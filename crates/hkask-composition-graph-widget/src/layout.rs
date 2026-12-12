@@ -291,7 +291,14 @@ fn order_by_barycenter(
             let mut sum = 0.0;
             let mut count = 0usize;
             for &(from, to) in dag {
-                let (current, neighbor) = if forward { (from, to) } else { (to, from) };
+                // Edges are source -> target with layers increasing source-to-target.
+                // Forward ordering at layer L reads incoming edges (the node is
+                // `to`, its neighbor is `from` in L-1); reverse ordering reads
+                // outgoing edges (the node is `from`, its neighbor is `to` in
+                // L+1). The previous assignment was reversed in both directions,
+                // so neighbor_rank never matched and barycenters fell back to the
+                // current rank.
+                let (current, neighbor) = if forward { (to, from) } else { (from, to) };
                 if current == node
                     && let Some(position) = neighbor_rank.get(&neighbor)
                 {
@@ -467,6 +474,38 @@ mod tests {
             edges,
             timeline: Vec::new(),
         }
+    }
+
+    #[test]
+    fn barycenter_uses_connected_neighbor_positions_in_both_directions() {
+        let layout_node = |id: &str| LayoutNode {
+            id: id.to_string(),
+            label: id.to_string(),
+            golem_class: golem::CHARACTER.to_string(),
+            layer: GraphLayer::Story,
+            source_path: None,
+            details: Vec::new(),
+            links: Vec::new(),
+            position: Point::new(px(0.0), px(0.0)),
+        };
+        let nodes = vec![
+            layout_node("a"),
+            layout_node("b"),
+            layout_node("c"),
+            layout_node("d"),
+        ];
+        // a -> d and b -> c. Forward at layer 1 must read incoming edges:
+        // d takes a's rank (0), c takes b's rank (1), so d sorts first.
+        let dag = vec![(0, 3), (1, 2)];
+        let mut layers = vec![vec![0, 1], vec![2, 3]];
+        order_by_barycenter(&mut layers, 1, &dag, &nodes, true);
+        assert_eq!(layers[1], vec![3, 2]);
+
+        // Reverse at layer 0 reads outgoing edges: a reaches d (rank 0 in
+        // layer 1), b reaches c (rank 1), so a sorts first.
+        let mut layers = vec![vec![0, 1], vec![3, 2]];
+        order_by_barycenter(&mut layers, 0, &dag, &nodes, false);
+        assert_eq!(layers[0], vec![0, 1]);
     }
 
     #[test]

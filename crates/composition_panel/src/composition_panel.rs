@@ -578,7 +578,7 @@ impl CompositionPanel {
                     cx,
                 ));
             }
-            let resume_payload = resume_payload(self.graph.as_ref(), &format!("decision:{index}"));
+            let resume_payload = resume_decision_payload(index, decision);
             actions = actions.child(
                 Button::new(
                     format!("resume-decision-{}", decision.timestamp),
@@ -751,17 +751,7 @@ fn resume_payload(graph: Option<&GraphFile>, node_id: &str) -> String {
     if let Some(index) = node_id.strip_prefix("decision:") {
         if let Ok(index) = index.parse::<usize>() {
             if let Some(decision) = graph.process.decisions.get(index) {
-                lines.push(format!(
-                    "decision: {} {} ({})",
-                    decision.decision, decision.kind, decision.form
-                ));
-                lines.push(format!("text: {}", decision.text));
-                if !decision.sources.is_empty() {
-                    lines.push(format!("sources: {}", decision.sources.join(", ")));
-                }
-                if !decision.links.is_empty() {
-                    lines.push(format!("links: {}", decision.links.join(", ")));
-                }
+                return resume_decision_payload(index, decision);
             }
         }
         return lines.join("\n");
@@ -789,6 +779,26 @@ fn resume_payload(graph: Option<&GraphFile>, node_id: &str) -> String {
         if let Some(path) = &thread.source_path {
             lines.push(format!("source_path: {path}"));
         }
+    }
+    lines.join("\n")
+}
+
+/// Build the resume payload for one decision from the list that was
+/// rendered. `render_process` renders `self.decisions` (decisions.md), so it
+/// must not read `graph.process.decisions` by index — the two lists can
+/// differ, and the clipboard would carry an unrelated decision.
+fn resume_decision_payload(index: usize, decision: &DecisionEntry) -> String {
+    let mut lines = vec![format!("Resume from here: decision:{index}")];
+    lines.push(format!(
+        "decision: {} {} ({})",
+        decision.decision, decision.kind, decision.form
+    ));
+    lines.push(format!("text: {}", decision.text));
+    if !decision.sources.is_empty() {
+        lines.push(format!("sources: {}", decision.sources.join(", ")));
+    }
+    if !decision.links.is_empty() {
+        lines.push(format!("links: {}", decision.links.join(", ")));
     }
     lines.join("\n")
 }
@@ -1107,6 +1117,24 @@ mod tests {
             resolve_source_path(root, std::path::Path::new("chapters/./ch_02.md")),
             Some(PathBuf::from("/project/chapters/ch_02.md"))
         );
+    }
+
+    #[test]
+    fn resume_decision_payload_uses_the_rendered_decision() {
+        let rendered = DecisionEntry {
+            timestamp: "2026-12-07T19:00:00Z".to_string(),
+            decision: "accepted".to_string(),
+            kind: "nudge".to_string(),
+            form: "action".to_string(),
+            text: "from decisions.md".to_string(),
+            sources: vec!["scene:ch-02".to_string()],
+            links: vec!["char:mara".to_string()],
+        };
+        let payload = resume_decision_payload(3, &rendered);
+        assert!(payload.starts_with("Resume from here: decision:3"));
+        assert!(payload.contains("text: from decisions.md"));
+        assert!(payload.contains("sources: scene:ch-02"));
+        assert!(payload.contains("links: char:mara"));
     }
 
     #[test]

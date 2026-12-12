@@ -138,8 +138,9 @@ pub fn build_graph(input: BuildInput) -> Result<BuildOutput> {
         ));
     }
     graph.version = 1;
-    graph.generated_at = Some(input.generated_at);
+    graph.generated_at = Some(strip_private_blocks(&input.generated_at));
     for source in input.sources {
+        let source = strip_private_blocks(&source);
         if !graph.sources.contains(&source) {
             graph.sources.push(source);
         }
@@ -181,6 +182,9 @@ pub fn build_graph(input: BuildInput) -> Result<BuildOutput> {
                 if changed {
                     push_unique(&mut diff.updated_nodes, id.clone());
                 }
+                // Aliases merged into an existing AI node must be resolvable
+                // by later relationships/timeline entries in this same build.
+                allocator.index_aliases(&id, &aliases);
             } else {
                 push_unique(&mut diff.preserved_nodes, id.clone());
             }
@@ -745,6 +749,58 @@ mod tests {
                 links: vec!["char:mara".to_string()],
             }],
         }
+    }
+
+    #[test]
+    fn aliases_merged_into_an_existing_ai_node_are_indexed_for_later_relationships() {
+        let first = build_graph(base_input()).expect("first build");
+        let mut second_input = base_input();
+        second_input.existing_graph = Some(first.graph);
+        second_input.entities = vec![entity(
+            "Mara",
+            "gc:G1_Character",
+            &["MV"],
+            "A harbor clerk.",
+        )];
+        second_input.relationships = vec![RelationshipUpdate {
+            source_character: "MV".to_string(),
+            target_character: "Elias".to_string(),
+            relation: "gc:G4_Social_Relationship".to_string(),
+            chapter_range: None,
+        }];
+        second_input.timeline = Vec::new();
+        second_input.facts = Vec::new();
+        second_input.threads = Vec::new();
+        second_input.decisions = Vec::new();
+
+        let second = build_graph(second_input).expect("the merged alias must resolve");
+        assert!(
+            second
+                .graph
+                .story
+                .edges
+                .iter()
+                .any(|edge| edge.source == "char:mara" && edge.target == "char:elias"),
+            "the relationship must use the merged alias: {:?}",
+            second.graph.story.edges
+        );
+    }
+
+    #[test]
+    fn private_blocks_are_stripped_from_generated_at_and_sources() {
+        let mut input = base_input();
+        input.generated_at =
+            "2026-12-07<!-- human-private -->secret<!-- /human-private -->".to_string();
+        input.sources = vec![
+            "codex: composition/codex.md<!-- human-private -->secret<!-- /human-private -->"
+                .to_string(),
+        ];
+        let output = build_graph(input).expect("build");
+        assert_eq!(output.graph.generated_at.as_deref(), Some("2026-12-07"));
+        assert_eq!(
+            output.graph.sources,
+            vec!["codex: composition/codex.md".to_string()]
+        );
     }
 
     #[test]

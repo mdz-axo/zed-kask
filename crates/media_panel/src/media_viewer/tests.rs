@@ -2064,6 +2064,54 @@ fn annotation_params_carry_the_exact_contract() {
     assert_eq!(delete["annotation_id"], serde_json::json!("ann-9"));
 }
 
+#[gpui::test]
+fn gallery_listing_selection_change_clears_annotation_edit(cx: &mut gpui::TestAppContext) {
+    let viewer = cx.new(|_| MediaViewer::new());
+    viewer.update(cx, |viewer, cx| {
+        viewer.assets = vec![
+            indexed_asset("/annotation-a.png", 1),
+            indexed_asset("/annotation-b.png", 2),
+        ];
+        viewer.selected = Some(0);
+        viewer.gallery_id = Some("gallery-1".into());
+        viewer.annotation_edit = Some(AnnotationEdit {
+            kind: "tag",
+            annotation_id: None,
+            buffer: LabelBuffer::from_str("draft for A"),
+        });
+
+        let row = |index, id: &str, path: &str| hkask_media::wire::GalleryAssetWireRow {
+            index,
+            id: Some(id.to_string()),
+            missing: false,
+            metadata_stale: false,
+            path: path.to_string(),
+            media_type: "image".to_string(),
+            width: 1,
+            height: 1,
+            format: "png".to_string(),
+            added_at: String::new(),
+        };
+        viewer.commit_gallery_listing(
+            GalleryListing {
+                gallery_id: "gallery-1".into(),
+                total: 1,
+                offset: 0,
+                limit: 100,
+                // A disappeared from the refreshed page, so selection
+                // moves to B and the draft for A must not follow it.
+                assets: vec![row(0, "asset-2", "/annotation-b.png")],
+            },
+            cx,
+        );
+
+        assert!(
+            viewer.annotation_edit.is_none(),
+            "a draft started on A must not survive a selection move to B"
+        );
+    });
+}
+
 /// dcterms:identifier: `MediaViewer::confirm_annotation_edit`
 /// expect: Confirming a new tag closes the editor and surfaces the
 /// dispatch outcome visibly (the unwired test invoker names itself);

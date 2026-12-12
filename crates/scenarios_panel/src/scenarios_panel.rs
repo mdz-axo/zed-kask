@@ -375,7 +375,11 @@ impl ScenariosPanel {
                                 if matches!(
                                     panel.active_form,
                                     Some(ActiveScenarioForm::ConfirmDeleteProject { .. })
+                                        | Some(ActiveScenarioForm::ConfirmDeleteEvent { .. })
                                 ) {
+                                    // Both confirmations are bound to the
+                                    // project that opened them; a replacement
+                                    // project must not inherit them.
                                     panel.active_form = None;
                                 }
                                 if panel.selected_project_id.is_some() {
@@ -454,16 +458,17 @@ impl ScenariosPanel {
                                     panel.last_tree_fingerprint = next_fp;
                                     panel.rebuild_graph_widget(&detail, cx);
                                 }
-                                // Disarm ConfirmDeleteEvent if its target vanished.
+                                // Disarm ConfirmDeleteEvent if its project or target vanished.
                                 if let Some(ActiveScenarioForm::ConfirmDeleteEvent {
+                                    project_id,
                                     event_id,
                                     ..
                                 }) = &panel.active_form
                                 {
-                                    let still_present = detail
-                                        .last_tree
-                                        .as_ref()
-                                        .is_some_and(|t| t.nodes.iter().any(|n| n.id == *event_id));
+                                    let still_present = detail.project_id == *project_id
+                                        && detail.last_tree.as_ref().is_some_and(|t| {
+                                            t.nodes.iter().any(|n| n.id == *event_id)
+                                        });
                                     if !still_present {
                                         panel.active_form = None;
                                     }
@@ -1264,7 +1269,10 @@ impl ScenariosPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tree) = self.detail.as_ref().and_then(|d| d.last_tree.as_ref()) else {
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        let Some(tree) = detail.last_tree.as_ref() else {
             return;
         };
         let Some(node) = tree.nodes.iter().find(|n| n.id == event_id) else {
@@ -1272,6 +1280,7 @@ impl ScenariosPanel {
         };
         self.mutation_error = None;
         self.active_form = Some(ActiveScenarioForm::ConfirmDeleteEvent {
+            project_id: detail.project_id.clone(),
             event_id: node.id.clone(),
             event_name: node.name.clone(),
             dependent_children: dependent_children_of(tree, event_id),
@@ -1284,14 +1293,29 @@ impl ScenariosPanel {
         if self.submitting {
             return;
         }
-        let Some(ActiveScenarioForm::ConfirmDeleteEvent { event_id, .. }) = &self.active_form
+        let Some(ActiveScenarioForm::ConfirmDeleteEvent {
+            project_id,
+            event_id,
+            ..
+        }) = &self.active_form
         else {
             return;
         };
-        let event_id = event_id.clone();
+        let (project_id, event_id) = (project_id.clone(), event_id.clone());
         let Some(detail) = &self.detail else {
             return;
         };
+        if detail.project_id != project_id {
+            // The confirmation was opened against a different project; the
+            // selection moved underneath it. Refuse rather than delete the
+            // replacement project's event.
+            self.active_form = None;
+            self.mutation_error = Some(
+                "The project changed before the delete was confirmed; nothing was deleted.".into(),
+            );
+            cx.notify();
+            return;
+        }
         let Some(tree) = &detail.last_tree else {
             return;
         };
@@ -2798,12 +2822,44 @@ mod tests {
             assert_eq!(panel.status_notice.as_deref(), Some("Quantified."));
         });
 
+        #[gpui::test]
+        async fn delete_event_confirmation_refuses_a_different_project(
+            cx: &mut gpui::TestAppContext,
+        ) {
+            let (panel, cx) = add_test_panel(cx);
+            cx.update(|window, cx| {
+                panel.update(cx, |panel, cx| {
+                    panel.detail = Some(sample_detail());
+                    panel.active_form = Some(ActiveScenarioForm::ConfirmDeleteEvent {
+                        project_id: "P2".into(),
+                        event_id: "e1".into(),
+                        event_name: "Event".into(),
+                        dependent_children: Vec::new(),
+                        is_last_event: true,
+                    });
+                    panel.submit_delete_event(window, cx);
+                });
+            });
+            panel.read_with(cx, |panel, _| {
+                assert!(panel.active_form.is_none());
+                assert!(
+                    panel
+                        .mutation_error
+                        .as_deref()
+                        .is_some_and(|error| error.contains("project changed")),
+                    "the refusal must be visible: {:?}",
+                    panel.mutation_error
+                );
+            });
+        }
+
         // final-event clear tree: intentionally does not touch last_changes.
         cx.update(|window, cx| {
             panel.update(cx, |panel, cx| {
                 panel.detail = Some(sample_detail());
                 panel.last_changes = Some(9);
                 panel.active_form = Some(ActiveScenarioForm::ConfirmDeleteEvent {
+                    project_id: "P1".into(),
                     event_id: "e1".into(),
                     event_name: "Event".into(),
                     dependent_children: Vec::new(),

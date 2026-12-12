@@ -347,10 +347,21 @@ impl GraphWidget {
             tracing::warn!(target: "hkask-graph-widget", %error, "posterior inference unavailable");
         }
         for (i, node) in self.layout.nodes.iter_mut().enumerate() {
-            node.marginal_probability = marginals
-                .as_ref()
-                .ok()
-                .and_then(|values| values.get(i).copied());
+            let base = self.base_marginals.get(i).copied().flatten();
+            node.marginal_probability = match marginals.as_ref().ok() {
+                Some(values) => match base {
+                    Some(_) => values.get(i).copied(),
+                    // A node whose block carried no marginal must not
+                    // acquire a fabricated 0% on recompute. Hard evidence is
+                    // a real observation; soft evidence cannot update an
+                    // unknown prior.
+                    None => match self.evidence.get(&i) {
+                        Some(EvidenceKind::Hard(value)) => Some(*value),
+                        _ => None,
+                    },
+                },
+                None => None,
+            };
             node.certainty_tier = node
                 .marginal_probability
                 .map(|p| hkask_forecast::certainty_tier(p).to_string());
@@ -1237,6 +1248,33 @@ mod tests {
                 probability_label(w.layout.nodes[0].marginal_probability),
                 "0%"
             );
+        });
+    }
+
+    #[gpui::test]
+    async fn missing_base_marginal_stays_none_after_evidence_reset(cx: &mut gpui::TestAppContext) {
+        let mut body = make_body();
+        body.nodes[0].marginal_probability = None;
+        let widget = cx.new(|cx| GraphWidget::new(body, cx));
+        // Keep this on the forward-only path: the fixture's zero base for
+        // the child makes the exact backward solver reject the evidence, and
+        // this test is about preserving an unknown base, not solver errors.
+        widget.update(cx, |w, _| w.backward_inference_available = false);
+
+        widget.update(cx, |w, cx| w.set_evidence(0, 0.9, cx));
+        assert_eq!(
+            widget.read_with(cx, |w, _| w.layout.nodes[0].marginal_probability),
+            Some(0.9),
+            "hard evidence is a real observation"
+        );
+
+        widget.update(cx, |w, cx| w.reset_evidence(0, cx));
+        widget.read_with(cx, |w, _| {
+            assert_eq!(
+                w.layout.nodes[0].marginal_probability, None,
+                "clearing evidence must not turn an unknown base into 0%"
+            );
+            assert_eq!(w.layout.nodes[0].certainty_tier, None);
         });
     }
 

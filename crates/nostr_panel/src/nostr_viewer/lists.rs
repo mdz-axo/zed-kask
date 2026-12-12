@@ -55,7 +55,7 @@ impl NostrViewer {
     }
 
     #[allow(clippy::type_complexity)]
-    fn extract_nip51_from_rows(
+    pub(super) fn extract_nip51_from_rows(
         rows: &[Row],
     ) -> (
         Option<(u64, BTreeSet<String>, Vec<Vec<String>>, Option<String>)>,
@@ -70,12 +70,16 @@ impl NostrViewer {
             Option<String>,
         )> = None;
         for row in rows {
-            let preserved_tags = |tags: &[Vec<String>]| -> Vec<Vec<String>> {
+            // `p` tags are rebuilt from the author set on every toggle. `e`
+            // tags are rebuilt from the bookmark set for kind 10003, but for
+            // kind 10000 they are event mutes with no other home — dropping
+            // them would delete every event mute on the next author toggle.
+            let preserved_tags = |tags: &[Vec<String>], keep_e: bool| -> Vec<Vec<String>> {
                 tags.iter()
                     .filter(|t| {
                         t.first()
                             .map(String::as_str)
-                            .is_some_and(|n| !n.is_empty() && n != "e" && n != "p")
+                            .is_some_and(|n| !n.is_empty() && n != "p" && (keep_e || n != "e"))
                     })
                     .cloned()
                     .collect()
@@ -91,7 +95,7 @@ impl NostrViewer {
                         newest_mute = Some((
                             row.event.created_at,
                             follows_of(&row.event),
-                            preserved_tags(&row.event.tags),
+                            preserved_tags(&row.event.tags, true),
                             preserved_content,
                         ));
                     }
@@ -114,7 +118,7 @@ impl NostrViewer {
                         newest_bookmarks = Some((
                             row.event.created_at,
                             ids,
-                            preserved_tags(&row.event.tags),
+                            preserved_tags(&row.event.tags, false),
                             preserved_content,
                         ));
                     }

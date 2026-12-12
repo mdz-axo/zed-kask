@@ -42,11 +42,7 @@ pub fn register_center_panel_actions<P, Toggle, ToggleFocus>(
         // not `ToggleFocus` (silent no-op when absent).
         workspace
             .register_action(move |workspace, _: &Toggle, window, cx| {
-                let existing = workspace
-                    .active_pane()
-                    .read(cx)
-                    .items()
-                    .find_map(|item| item.downcast::<P>());
+                let existing = workspace.item_of_type::<P>(cx);
 
                 if let Some(existing) = existing {
                     workspace.activate_item(&existing, true, true, window, cx);
@@ -63,11 +59,7 @@ pub fn register_center_panel_actions<P, Toggle, ToggleFocus>(
                 }
             })
             .register_action(move |workspace, _: &ToggleFocus, window, cx| {
-                let existing = workspace
-                    .active_pane()
-                    .read(cx)
-                    .items()
-                    .find_map(|item| item.downcast::<P>());
+                let existing = workspace.item_of_type::<P>(cx);
                 if let Some(existing) = existing {
                     workspace.activate_item(&existing, true, true, window, cx);
                 }
@@ -86,19 +78,34 @@ mod tests {
 
     const SOURCE: &str = include_str!("hkask_panel_ui.rs");
 
+    /// The production portion only: the test module's own assertion strings
+    /// must not satisfy the wiring pin.
+    fn production_source() -> &'static str {
+        SOURCE.split("#[cfg(test)]").next().unwrap_or(SOURCE)
+    }
+
     #[test]
     fn register_wires_toggle_and_toggle_focus_actions() {
+        let source = production_source();
         assert!(
-            SOURCE.contains("register_action(move |workspace, _: &Toggle, window, cx|"),
+            source.contains("register_action(move |workspace, _: &Toggle, window, cx|"),
             "register_center_panel_actions must register a Toggle handler"
         );
         assert!(
-            SOURCE.contains("register_action(move |workspace, _: &ToggleFocus, window, cx|"),
+            source.contains("register_action(move |workspace, _: &ToggleFocus, window, cx|"),
             "register_center_panel_actions must register a ToggleFocus handler"
         );
         assert!(
-            SOURCE.contains("focus_handle(cx).focus(window, cx)"),
+            source.contains("focus_handle(cx).focus(window, cx)"),
             "the Toggle path must focus the newly created panel"
+        );
+        assert!(
+            source.contains("workspace.item_of_type::<P>(cx)"),
+            "both actions must find a panel in any split, not only the active pane"
+        );
+        assert!(
+            !source.contains("active_pane()"),
+            "the active-pane-only lookup must be gone"
         );
     }
 }

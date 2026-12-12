@@ -16,6 +16,8 @@
 //! as the playback clock advances, keeping the streams aligned.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::transport::media_elapsed;
@@ -85,6 +87,9 @@ pub struct VideoPlayer {
     duration: Duration,
     #[cfg(feature = "video")]
     decoder: Option<VideoDecoderInner>,
+    /// Set by the widget to abort a blocking FFmpeg open/read in the worker.
+    #[cfg(feature = "video")]
+    cancel: Arc<AtomicBool>,
 }
 
 impl VideoPlayer {
@@ -102,7 +107,15 @@ impl VideoPlayer {
             duration: Duration::ZERO,
             #[cfg(feature = "video")]
             decoder: None,
+            #[cfg(feature = "video")]
+            cancel: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Share the worker's cancel flag with this player's FFmpeg inputs.
+    #[cfg(feature = "video")]
+    pub fn set_cancel_flag(&mut self, cancel: Arc<AtomicBool>) {
+        self.cancel = cancel;
     }
 
     /// Open a local video file and decode its poster frame without playing.
@@ -141,7 +154,7 @@ impl VideoPlayer {
     ) -> anyhow::Result<DecodedFrame> {
         #[cfg(feature = "video")]
         {
-            let mut decoder = VideoDecoderInner::open(video_path, audio_path)?;
+            let mut decoder = VideoDecoderInner::open(video_path, audio_path, self.cancel.clone())?;
             let first_frame = match decoder.decode_frame_at(Duration::ZERO)? {
                 DecodeOutcome::Frame(frame) => frame,
                 DecodeOutcome::Pending => {
@@ -493,6 +506,9 @@ pub(crate) struct WidgetVideoPlayer {
     generation: u64,
     last_sequence: u64,
     worker_disconnected_reported: bool,
+    /// Set before a command that must interrupt a blocking FFmpeg open/read
+    /// in the worker; the worker clears it when it handles the command.
+    cancel: Arc<AtomicBool>,
 }
 
 pub(crate) struct WidgetVideoPoll {
@@ -704,9 +720,11 @@ impl WidgetVideoPlayer {
         let (event_tx, event_rx) = std::sync::mpsc::channel();
         let frames = LatestFrameMailbox::default();
         let worker_frames = frames.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
         std::thread::Builder::new()
             .name("hkask-video-playback".to_string())
-            .spawn(move || run_video_worker(command_rx, event_tx, worker_frames))
+            .spawn(move || run_video_worker(command_rx, event_tx, worker_frames, worker_cancel))
             .map_err(|error| anyhow::anyhow!("failed to start video playback worker: {error}"))?;
         Ok(Self {
             commands: command_tx,
@@ -719,12 +737,14 @@ impl WidgetVideoPlayer {
             generation: 0,
             last_sequence: 0,
             worker_disconnected_reported: false,
+            cancel,
         })
     }
 
     pub fn open(&mut self, path: &Path) {
         let generation = self.begin_generation();
         self.reset_for_open();
+        self.cancel.store(true, Ordering::Relaxed);
         self.send(VideoCommand::OpenLocal {
             path: path.to_path_buf(),
             generation,
@@ -734,6 +754,7 @@ impl WidgetVideoPlayer {
     pub fn open_stream(&mut self, video_url: &str, audio_url: Option<&str>) {
         let generation = self.begin_generation();
         self.reset_for_open();
+        self.cancel.store(true, Ordering::Relaxed);
         self.send(VideoCommand::OpenStream {
             video_url: video_url.to_string(),
             audio_url: audio_url.map(str::to_string),
@@ -748,6 +769,7 @@ impl WidgetVideoPlayer {
 
     pub fn pause(&mut self) {
         self.state = PlaybackState::Paused;
+        self.cancel.store(true, Ordering::Relaxed);
         self.send(VideoCommand::Pause);
     }
 
@@ -755,6 +777,7 @@ impl WidgetVideoPlayer {
         let generation = self.begin_generation();
         self.state = PlaybackState::Stopped;
         self.position = Duration::ZERO;
+        self.cancel.store(true, Ordering::Relaxed);
         self.send(VideoCommand::Stop { generation });
     }
 
@@ -764,6 +787,7 @@ impl WidgetVideoPlayer {
         if self.state == PlaybackState::Finished {
             self.state = PlaybackState::Paused;
         }
+        self.cancel.store(true, Ordering::Relaxed);
         self.send(VideoCommand::Seek {
             position,
             generation,
@@ -928,6 +952,7 @@ impl WidgetVideoPlayer {
 
 impl Drop for WidgetVideoPlayer {
     fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
         if self.commands.send(VideoCommand::Shutdown).is_err() {
             log::debug!("hkask-media-widget: video worker already stopped");
         }
@@ -938,7 +963,10 @@ fn run_video_worker(
     commands: std::sync::mpsc::Receiver<VideoCommand>,
     events: std::sync::mpsc::Sender<VideoWorkerEvent>,
     frames: LatestFrameMailbox,
+    cancel: Arc<AtomicBool>,
 ) {
+    #[cfg(not(feature = "video"))]
+    let _ = &cancel;
     let mut player = VideoPlayer::new();
     let mut generation = 0_u64;
     let mut sequence = 0_u64;
@@ -963,6 +991,9 @@ fn run_video_worker(
             }) => {
                 generation = next_generation;
                 player = VideoPlayer::new();
+                #[cfg(feature = "video")]
+                player.set_cancel_flag(Arc::clone(&cancel));
+                cancel.store(false, Ordering::Relaxed);
                 match player.open(&path) {
                     Ok(frame) => {
                         sequence = sequence.saturating_add(1);
@@ -1001,6 +1032,9 @@ fn run_video_worker(
             }) => {
                 generation = next_generation;
                 player = VideoPlayer::new();
+                #[cfg(feature = "video")]
+                player.set_cancel_flag(Arc::clone(&cancel));
+                cancel.store(false, Ordering::Relaxed);
                 match player.open_stream(&video_url, audio_url.as_deref()) {
                     Ok(frame) => {
                         sequence = sequence.saturating_add(1);
@@ -1032,19 +1066,27 @@ fn run_video_worker(
                     }
                 }
             }
-            Some(VideoCommand::Play) => player.play(),
-            Some(VideoCommand::Pause) => player.pause(),
+            Some(VideoCommand::Play) => {
+                cancel.store(false, Ordering::Relaxed);
+                player.play();
+            }
+            Some(VideoCommand::Pause) => {
+                player.pause();
+                cancel.store(false, Ordering::Relaxed);
+            }
             Some(VideoCommand::Stop {
                 generation: next_generation,
             }) => {
                 generation = next_generation;
                 player.stop();
+                cancel.store(false, Ordering::Relaxed);
             }
             Some(VideoCommand::Seek {
                 position,
                 generation: next_generation,
             }) => {
                 generation = next_generation;
+                cancel.store(false, Ordering::Relaxed);
                 match player.seek_and_decode(position) {
                     Ok(frame) => {
                         sequence = sequence.saturating_add(1);
@@ -1122,6 +1164,10 @@ fn run_video_worker(
 #[cfg(feature = "video")]
 mod ffmpeg_impl {
     use super::{DecodeOutcome, DecodedFrame, media_elapsed};
+
+    #[allow(unsafe_code)]
+    mod ffmpeg_interrupt;
+    pub(super) use ffmpeg_interrupt::CancelableInput;
 
     pub(super) fn validated_frame_bytes(width: u32, height: u32) -> anyhow::Result<usize> {
         if width == 0 || height == 0 {
@@ -1212,23 +1258,29 @@ mod ffmpeg_impl {
     /// `.m3u8`/`.mpd` must not re-enable the network-manifest demuxer that the
     /// URL path just excluded. `max_redirects` is an HTTP protocol option and
     /// is only added for network sources.
-    pub(super) fn open_input(path: &Path) -> anyhow::Result<ffmpeg::format::context::Input> {
+    pub(super) fn open_input(
+        path: &Path,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> anyhow::Result<CancelableInput> {
         // Both local and network inputs need this: a local manifest can make
         // the demuxer fetch segment URIs, so the version gate must precede the
         // local-path branch as well.
         ensure_ffmpeg_enforces_network_guards(ffmpeg::format::version())?;
         let mut options = ffmpeg::Dictionary::new();
         options.set("format_whitelist", demuxer_whitelist());
-        let Some(canonical) = path.to_str().and_then(canonical_http_url) else {
-            return ffmpeg::format::input_with_dictionary(path, options)
-                .map_err(|error| anyhow::anyhow!(error));
-        };
-        options.set("max_redirects", "0");
+        let canonical = path.to_str().and_then(canonical_http_url);
+        if canonical.is_some() {
+            options.set("max_redirects", "0");
+            // Bound a stalled network read even if the cancel flag is not
+            // set (microseconds, the unit FFmpeg's protocol options use).
+            options.set("rw_timeout", "30000000");
+        }
         // Hand FFmpeg the canonical string, not the caller's raw spelling:
         // its URL parser disagrees with the `url` crate on backslashes and
         // userinfo, so the raw form could connect to a different host than
         // the one validation admitted.
-        ffmpeg::format::input_with_dictionary(Path::new(&canonical), options)
+        let open_path = canonical.as_deref().map(Path::new).unwrap_or(path);
+        ffmpeg_interrupt::CancelableInput::open(open_path, options, cancel)
             .map_err(|error| anyhow::anyhow!(error))
     }
 
@@ -1256,7 +1308,7 @@ mod ffmpeg_impl {
     /// advances. The `MixerDeviceSink` is stored to keep the audio device
     /// alive for the decoder's lifetime.
     pub struct VideoDecoderInner {
-        input: ffmpeg::format::context::Input,
+        input: ffmpeg_interrupt::CancelableInput,
         video_stream_index: usize,
         decoder: ffmpeg::decoder::Video,
         scaler: ffmpeg::software::scaling::Context,
@@ -1277,7 +1329,7 @@ mod ffmpeg_impl {
     /// The audio half of the decoder — its own demuxer, decoder, resampler,
     /// and output device.
     struct AudioPipeline {
-        input: ffmpeg::format::context::Input,
+        input: ffmpeg_interrupt::CancelableInput,
         stream_index: usize,
         time_base: ffmpeg::Rational,
         decoder: ffmpeg::decoder::Audio,
@@ -1316,11 +1368,15 @@ mod ffmpeg_impl {
         /// optional separate audio source. `audio_source` is `Some` for
         /// DASH streams where the video URL carries no audio; `None` opens
         /// audio from the same source as the video.
-        pub fn open(video_source: &Path, audio_source: Option<&Path>) -> anyhow::Result<Self> {
+        pub fn open(
+            video_source: &Path,
+            audio_source: Option<&Path>,
+            cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        ) -> anyhow::Result<Self> {
             ffmpeg::init()
                 .map_err(|error| anyhow::anyhow!("failed to initialize FFmpeg: {error}"))?;
 
-            let input = open_input(video_source)
+            let input = open_input(video_source, cancel.clone())
                 .map_err(|error| anyhow::anyhow!("failed to open video source: {error}"))?;
 
             let stream = input
@@ -1371,7 +1427,7 @@ mod ffmpeg_impl {
             // URL, so a failed audio open means the requirement (sound) is
             // unmet. Only an implicit same-source audio lookup may degrade
             // to silent (the source may genuinely have no audio stream).
-            let audio = match AudioPipeline::open(audio_source) {
+            let audio = match AudioPipeline::open(audio_source, cancel) {
                 Ok(audio) => Some(audio),
                 Err(error) => {
                     if audio_source_was_explicit {
@@ -1658,8 +1714,11 @@ mod ffmpeg_impl {
         /// Open the audio source and set up decode → resample → output.
         /// Errors when the source has no audio stream (the caller decides
         /// whether that is fatal — for the video decoder it is not).
-        fn open(source: &Path) -> anyhow::Result<Self> {
-            let input = open_input(source)
+        fn open(
+            source: &Path,
+            cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        ) -> anyhow::Result<Self> {
+            let input = open_input(source, cancel)
                 .map_err(|error| anyhow::anyhow!("failed to open audio source: {error}"))?;
 
             let stream = input
@@ -2065,7 +2124,10 @@ mod tests {
         let (base, stop, handle) = spawn_redirect_fixture(fixture);
         let noncanonical = format!("http:/{}", base.trim_start_matches("http://"));
         let noncanonical = format!("{}/redirect", noncanonical.trim_end_matches('/'));
-        let refused = ffmpeg_impl::open_input(std::path::Path::new(&noncanonical));
+        let refused = ffmpeg_impl::open_input(
+            std::path::Path::new(&noncanonical),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
         assert!(
             refused.is_err(),
             "non-canonical HTTP spelling must keep redirects disabled"
@@ -2076,7 +2138,10 @@ mod tests {
         let manifest = b"#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nhttp://127.0.0.1:1/segment.ts\n#EXT-X-ENDLIST\n".to_vec();
         let (base, stop_manifest, handle_manifest) = spawn_redirect_fixture(manifest);
         let manifest_url = format!("{base}/final.mp4");
-        let refused = ffmpeg_impl::open_input(std::path::Path::new(&manifest_url));
+        let refused = ffmpeg_impl::open_input(
+            std::path::Path::new(&manifest_url),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
         stop_manifest.store(true, Ordering::Relaxed);
         handle_manifest.join().expect("manifest fixture joins");
         assert!(
@@ -2143,7 +2208,10 @@ mod tests {
         );
         drop(control);
 
-        let refused = ffmpeg_impl::open_input(&manifest_path);
+        let refused = ffmpeg_impl::open_input(
+            &manifest_path,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
         assert!(
             refused.is_err(),
             "a local manifest must not reach FFmpeg's network-manifest demuxer"
@@ -2169,12 +2237,27 @@ mod tests {
         );
         drop(control);
 
-        let refused = ffmpeg_impl::open_input(redirect_path);
+        let refused = ffmpeg_impl::open_input(
+            redirect_path,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
         stop.store(true, Ordering::Relaxed);
         handle.join().expect("fixture thread joins");
         assert!(
             refused.is_err(),
             "the production input must refuse the redirect instead of opening the target"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "video")]
+    fn cancel_flag_aborts_a_blocking_ffmpeg_open() {
+        ffmpeg_next::init().expect("ffmpeg init");
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let result = ffmpeg_impl::open_input(&playback_fixture(), cancel);
+        assert!(
+            result.is_err(),
+            "a set cancel flag must abort the open through the interrupt callback"
         );
     }
 
@@ -2457,6 +2540,7 @@ mod tests {
             generation: 1,
             last_sequence: 2,
             worker_disconnected_reported: false,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
 
         assert!(player.poll().frame.is_none());
@@ -2499,6 +2583,7 @@ mod tests {
             generation: 7,
             last_sequence: 0,
             worker_disconnected_reported: false,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
 
         assert_eq!(
@@ -2532,6 +2617,7 @@ mod tests {
             generation: 0,
             last_sequence: 0,
             worker_disconnected_reported: false,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
 
         assert_eq!(

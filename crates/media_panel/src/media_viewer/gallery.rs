@@ -147,6 +147,9 @@ impl MediaViewer {
             self.detail_transcripts_request.invalidate();
             self.detail_annotations = None;
             self.detail_annotations_request.invalidate();
+            // An annotation draft belongs to the asset it was started on;
+            // selection moving must not save A's text against B.
+            self.annotation_edit = None;
             // The inspector keeps its Idle copy after a listing repair
             // moves the selection (the pane's reads follow the user's
             // actions — entry, selection change, toggle — not the
