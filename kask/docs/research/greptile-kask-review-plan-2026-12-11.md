@@ -1,6 +1,6 @@
 # Greptile-assisted comprehensive review plan — kask, MCP, GPUI panels
 
-**Status:** CLI real-diff smoke executed and verified; batch and API baseline reviews not yet run.
+**Status:** Baseline batch complete — 14 reviews, 128 findings, 124 confirmed and 4 rejected; CR-4 and local verification complete. Consolidated report: `kask/docs/research/greptile-kask-review-report-2026-12-12.md`. Remediation awaits separate approval.
 **Date:** 2026-12-11
 **CLI smoke result:** `greptile review --agent --json --base --branch origin/main` completed with `effort: "base"`, `confidence: 0`, and 7 `comments[]` (4 P1, 3 P2). JSON: `/tmp/greptile-kask/cli-smoke.json`; local verification: `/tmp/greptile-kask/cli-smoke-verification.json`. All 7 findings were confirmed against the reviewed commit; the documentation finding was already fixed in the concurrently edited working tree. The smoke exposed a CLI-vs-REST schema mismatch in the new adapter, which was corrected and re-verified on the real artifact (Algedonic review card `6d1f7266-d315-455e-8d67-9b65df2ee510`, closed).
 **CLI access verified:** `greptile` 3.9.0, signed in as `mdz@axolotl.partners`; `greptile init --json` reports `mdz-axo/zed-kask` enabled with `canManage: true`. No API key is needed for the CLI's OAuth session.
@@ -77,15 +77,15 @@ Greptile is change-centric. For a baseline review, use the API's `changeType: "D
 
 1. `git archive HEAD <slice paths> | tar -x -C /tmp/greptile-kask/<slice>` produces the committed snapshot. This is an archive, not a second working tree.
 2. From that directory, generate unified add-diffs with repo-relative paths (`git diff --no-index /dev/null <path>` per path, concatenated). `git diff --no-index` returns 1 for differences; capture and validate that rc instead of treating it as a pipeline success. Validate the combined patch with `git apply --numstat` and the path list, and require it to be below 2.5 MB (the API hard limit is 3,000,000 UTF-8 bytes).
-3. `POST /v1/code-reviews` with `repositoryId`, `changeType: "DIFF"`, the diff, `commitKeys` oldest-first (the documented example uses the empty-tree object and head), `sourceBranch`, `targetBranch`, `tier`, and focused `instructions`.
+3. `POST /v1/code-reviews` with `repositoryId`, `changeType: "DIFF"`, the diff, `commitKeys` oldest-first, `sourceBranch`, `targetBranch`, `tier`, and focused `instructions`. **`commitKeys` must be real commits on the remote.** The empty-tree object shown in the docs example is rejected with `commit_not_found`; for a baseline add-diff, use the parent of the first commit that introduced the slice's paths (verified for `hkask-panel-ui`).
 4. Poll `GET /v1/code-reviews/{id}` every 30 seconds, save the final JSON under `/tmp/greptile-kask/<slice>.json`, and treat `FAILED` or `SKIPPED` as **not reviewed**. `COMPLETED` with zero findings is a valid clean result, not proof of correctness.
 
 **Smoke gates (required):**
 
 1. **CLI real-diff smoke — executed.** The CLI session is authenticated and the repository is enabled. `greptile review --agent --json --base --branch origin/main` completed for the 16-commit `origin/main...HEAD` diff at `effort: "base"`. The actual CLI envelope is root `summary`, `confidence`, `confidenceReasoning`, `securitySummary`, `instructions`, `effort`, and `comments[]`; each comment uses `id`, `path`, `startLine`, `endLine`, `severity`, `title`, `body`, `suggestion`, `hunk`, and `securityIssue`. It is not the REST `result.findings[]` shape. The external-intake adapter now maps both shapes; 7 comments were locally verified and forwarded by CR-4. Cost: 1 credit. Uncommitted files were excluded (the CLI warned about 6).
-2. **API baseline-diff smoke.** Prove the synthetic `commitKeys` semantics on one small unit (`hkask-panel-ui`, Base, 1 credit) before the baseline batch. Verify that the review completes, cites repo-relative paths, and returns parseable findings. If the API rejects the baseline form, stop and use real branch/PR diffs (`changeType: COMMITS` or `MERGE_REQUEST`) for subsequent work; do not manufacture repository commits. The raw-diff API is documented at <https://www.greptile.com/docs/api-reference/run-a-review>.
+2. **API baseline-diff smoke — executed and verified.** Review `dbe768c6-0fcb-4b04-a09b-ef67acf925b5` completed at Base for `crates/hkask-panel-ui` (note: root `crates/`, not `kask/crates/`) with base `403aab1abff984dd9ebbacda2030f9078b3d3975` (the parent of the commit that introduced the crate) and head `1e4240fe54d72671e413e29fe10e9e1b38b0dbf7`. It returned 3 findings: 2 confirmed locally (cross-split action lookup; self-matching source test) and 1 rejected (the root workspace already declares the crate, inherited version, and `hkask_panel_ui` dependency; `cargo test -p hkask-panel-ui` passes 3 tests). The false positive shows that baseline add-diffs omit root-manifest context; every finding must be checked against the full local tree. Verification: `/tmp/greptile-kask/baseline-panel-ui/verification.json`. Cost: 1 credit.
 
-The API baseline smoke has not run; it needs an API key and explicit approval for off-machine diff sharing and the 1-credit spend.
+   For the batch, generate each slice's diff from the same pinned head and use a base commit that predates the slice's paths (the parent of their first addition, or an equivalent real ancestor). If a slice spans paths with different introduction commits, use the earliest parent and verify the add-diff does not duplicate files already present at that base.
 
 ### 5.3 Review units
 
@@ -124,6 +124,14 @@ The manifest may split a unit further, but may not drop a crate silently. The pl
 
 The two Apex units target the highest-authority surfaces; the ten Plus units cover the MCP/network/media boundaries; Base covers the remaining production surface. If the manifest shows a diff over 2.5 MB, split that unit rather than truncating it.
 
+### 5.3.1 Executed baseline (2026-12-12)
+
+The 28-unit planning shape was consolidated into 14 baseline reviews (A1, A2, P1, P2, C1A, C1B, C2, C3, C4A, C4B, C5A, C5B, C6A, C6B) plus the two smoke reviews. C4 (2,826,760 bytes), C5 (2,927,662 bytes), and C6 (2,919,871 bytes) exceeded the 2.5 MB split threshold and were split without dropping a path. Final baseline diff: 18,926,775 bytes; largest unit 2,237,215 bytes. All 780 in-scope code files are covered with zero omissions. Base `b400449a58507cca1fa007197929c2cfd6beabbe`, head `1e4240fe54d72671e413e29fe10e9e1b38b0dbf7`; local verification ran against the later working tree `c6270b5c8b`.
+
+Results: 128 baseline findings — 124 confirmed, 4 rejected, 0 unverified; CR-4 forwarded 124 with `invalid_confirmed: 0`. Including the two smokes: 138 findings, 133 confirmed, 5 rejected. Three P1 duplicates were removed (P1 `366255431`→A1 `366303081`, `366255432`→`366303084`, `366255433`→`366303083`); one confirmed interop finding (`366281387`) is scope-adjacent and excluded from the production queue; five smoke findings were already remediated. The open production queue is 124 items (72 P1, 52 P2), grouped by root cause in the consolidated report. The five rejected findings were baseline-diff context omissions (root manifests/fixtures/ontology sources), not code defects.
+
+Reviews ran sequentially because concurrent same-head submissions cancel one another. Six cancelled attempts were superseded by completed same-unit reviews and spent no credits. The campaign spent 46 baseline credits plus the two 1-credit smokes = 48 of the 80-credit cap. A 401 during one poll was recovered through the CLI's OAuth refresh. No finding was auto-applied.
+
 ### 5.4 Per-review instructions
 
 Every request carries the same core instructions plus a unit-specific focus:
@@ -161,22 +169,22 @@ Acceptance requires: every in-scope crate has a completed review or explicit exc
 
 ## 8. Cost, limits, and operator gates
 
-Published Greptile rates: Base 1 credit, Plus 3, Apex 10; TREX adds 3. The planning shape is 27 Greptile reviews: 15 Base + 10 Plus + 2 Apex = **65 credits ($65)**, plus the two 1-credit smoke tests (CLI real-diff and API baseline) and any retries. Request a first-pass cap of **80 credits ($80)** and stop for a new decision if the manifest requires more. The CLI smoke has spent 1 credit; 79 credits remain under that cap. Only completed reviews spend credits.
+Published Greptile rates: Base 1 credit, Plus 3, Apex 10; TREX adds 3. The planning shape was 27 Greptile reviews: 15 Base + 10 Plus + 2 Apex = **65 credits ($65)**, plus the two 1-credit smoke tests (CLI real-diff and API baseline) and any retries. The executed consolidated shape spent **48 credits** (46 baseline + 2 smoke), leaving **32** under the approved 80-credit cap. Only completed reviews spend credits; cancelled same-head attempts were not charged.
 
 The API is beta and rate-limited (700 review creations/hour/organization; poll at the returned `Retry-After`). Batch two or three reviews at a time and retain request/response metadata. An API key must have Member or Admin on the repository; supply it as `GREPTILE_API_KEY` in the environment, never in a command argument or a committed file.
 
 Operator gates before execution:
 
 1. Approve cloud processing of the selected source diffs and the provider-audit/retention review (the CLI smoke was separately approved and executed).
-2. Approve the 1-credit API baseline-diff smoke, or defer baseline reviews if no API key is available.
-3. Approve the batch manifest, tier allocation, and the remaining 79-credit cap.
-4. Approve any remediation separately; `fix_mode` is never inferred from a Greptile finding.
+2. **Done:** API baseline-diff smoke executed with the CLI's stored OAuth session; no environment API key was required.
+3. **Done:** batch tier allocation and 80-credit cap approved by "proceed with the greptile code review requested"; baseline executed and verified at 48 credits total, 32 remain. Consolidated report: `kask/docs/research/greptile-kask-review-report-2026-12-12.md`.
+4. Approve any remediation separately; `fix_mode` is never inferred from a Greptile finding. The 124-item open queue is recorded in the consolidated report and remains unstarted.
 
 ## 9. Open questions for the smoke gates
 
 - The CLI smoke confirmed the CLI 3.9.0 envelope (`comments[]`, root `confidence`/`effort`), not the REST `result.findings[]` envelope. The adapter now maps both; this was a real schema defect caught by the smoke and fixed under card `6d1f7266-d315-455e-8d67-9b65df2ee510`.
-- Does `changeType: "DIFF"` accept the empty-tree/HEAD `commitKeys` baseline form used in the documented example for a full-file add-diff? The API smoke test is the falsifying oracle.
-- Are findings placed only on added lines, or does the `commentsOutsideDiffSection` setting allow useful whole-file findings for a baseline diff? If it does not, use focused real-change branches for follow-up rather than claiming whole-file coverage.
+- **Resolved:** `commitKeys` must be real remote commits. The empty-tree object was rejected with `commit_not_found`; the parent of the path-introducing commit works for a baseline add-diff.
+- Greptile commented outside the added-line diff during the smoke (the root `Cargo.toml` finding), so baseline add-diffs can yield whole-context findings. This is useful but also produced a false positive because the root manifest was not in the slice diff; local verification remains mandatory.
 - Which Greptile knowledge-base documents exist for this repository, and do their architecture/glossary claims match the local tree? Treat them as secondary evidence until verified.
 - Does the current Greptile plan include CLI/API reviews at the required tier? The CLI requires a paid plan; verify before the smoke run.
 
