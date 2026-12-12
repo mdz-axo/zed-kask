@@ -23,6 +23,7 @@ use url::Url;
 #[derive(Debug, Clone)]
 pub(crate) struct ValidatingTransport {
     client: reqwest::Client,
+    max_response_bytes: usize,
 }
 
 impl ValidatingTransport {
@@ -32,8 +33,26 @@ impl ValidatingTransport {
             allow_loopback,
         )
         .map_err(|error| HttpError::Build(error.to_string()))?;
-        Ok(Self { client })
+        let max_response_bytes =
+            usize::try_from(hkask_mcp_server::server::resolve_max_read_bytes())
+                .unwrap_or(usize::MAX);
+        Ok(Self {
+            client,
+            max_response_bytes,
+        })
     }
+}
+
+/// Read a mint response body through the shared bounded reader. A mint is
+/// allowlisted, not trusted: a compromised or malfunctioning mint must not
+/// be able to OOM the wallet with an unbounded body.
+async fn read_body_capped(
+    response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, HttpError> {
+    hkask_mcp_server::http_guard::read_response_bytes_bounded(response, max_bytes)
+        .await
+        .map_err(|error| HttpError::Other(format!("mint response body read failed: {error}")))
 }
 
 fn map_reqwest(error: reqwest::Error) -> HttpError {
@@ -80,7 +99,7 @@ impl HttpTransport for ValidatingTransport {
         }
         let response = request.send().await.map_err(map_reqwest)?;
         let status = response.status().as_u16();
-        let body = response.bytes().await.map_err(map_reqwest)?.to_vec();
+        let body = read_body_capped(response, self.max_response_bytes).await?;
         Ok(RawResponse::new(status, body))
     }
 
@@ -100,7 +119,7 @@ impl HttpTransport for ValidatingTransport {
         }
         let response = request.send().await.map_err(map_reqwest)?;
         let status = response.status().as_u16();
-        let body = response.bytes().await.map_err(map_reqwest)?.to_vec();
+        let body = read_body_capped(response, self.max_response_bytes).await?;
         RawResponse::new(status, body).json_or_status_error()
     }
 
@@ -119,7 +138,7 @@ impl HttpTransport for ValidatingTransport {
         }
         let response = request.send().await.map_err(map_reqwest)?;
         let status = response.status().as_u16();
-        let body = response.bytes().await.map_err(map_reqwest)?.to_vec();
+        let body = read_body_capped(response, self.max_response_bytes).await?;
         Ok(RawResponse::new(status, body))
     }
 }
@@ -175,6 +194,20 @@ mod tests {
             .await
             .expect("loopback is allowed by this transport");
         assert_eq!(value["ok"], true);
+        server.await.expect("server task");
+    }
+
+    #[tokio::test]
+    async fn oversized_response_body_is_refused() {
+        let (port, server) = serve_once(r#"{"ok":true}"#).await;
+        let mut transport = ValidatingTransport::new(true).expect("transport");
+        transport.max_response_bytes = 4;
+        let url = Url::parse(&format!("http://localhost:{port}/")).expect("url");
+        let result = transport.http_get_raw(url, None).await;
+        assert!(
+            result.is_err(),
+            "a body over the cap must be refused before it is buffered: {result:?}"
+        );
         server.await.expect("server task");
     }
 

@@ -12,6 +12,11 @@ use std::time::{Duration, Instant};
 /// is reported as an explicit lost-id interval; it is never silently skipped.
 const MAX_PENDING_INFERENCE_EVENTS: usize = 256;
 
+/// Fail-closed deadline when a configured `open_duration` cannot be added to
+/// the current instant (an out-of-range setting). Matches the settings default
+/// so a bad value degrades to normal circuit behavior, never a panic.
+const FALLBACK_OPEN_DURATION: Duration = Duration::from_secs(30);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InferenceResilienceConfig {
     pub transient_failure_threshold: u32,
@@ -144,7 +149,7 @@ impl InferenceCircuit {
                     self.consecutive_transient_failures.saturating_add(1);
                 if self.consecutive_transient_failures >= self.config.transient_failure_threshold {
                     self.state = CircuitState::Open {
-                        until: now + self.config.open_duration,
+                        until: self.open_until(now),
                     };
                     self.consecutive_transient_failures = 0;
                     self.push_receipt(CircuitTransition::Opened);
@@ -152,12 +157,20 @@ impl InferenceCircuit {
             }
             CircuitState::HalfOpen { .. } => {
                 self.state = CircuitState::Open {
-                    until: now + self.config.open_duration,
+                    until: self.open_until(now),
                 };
                 self.push_receipt(CircuitTransition::Reopened);
             }
             CircuitState::Open { .. } => {}
         }
+    }
+
+    /// The instant a newly opened circuit admits a probe again. Total for any
+    /// configured duration: an out-of-range value falls back to the default
+    /// deadline instead of panicking the inference completion path.
+    fn open_until(&self, now: Instant) -> Instant {
+        now.checked_add(self.config.open_duration)
+            .unwrap_or(now + FALLBACK_OPEN_DURATION)
     }
 
     pub(crate) fn record_success(&mut self) {
@@ -363,7 +376,10 @@ impl Drop for InferenceCircuitPermit {
 
 #[cfg(test)]
 mod tests {
-    use super::{CircuitAdmission, CircuitState, InferenceCircuit, InferenceResilienceConfig};
+    use super::{
+        CircuitAdmission, CircuitState, FALLBACK_OPEN_DURATION, InferenceCircuit,
+        InferenceResilienceConfig,
+    };
     use std::time::{Duration, Instant};
 
     /// expect: "A transient inference storm stops new work before it amplifies the outage"
@@ -392,6 +408,33 @@ mod tests {
             CircuitAdmission::Rejected { .. }
         ));
         assert_eq!(circuit.observe_since(0).receipts.len(), 1);
+    }
+
+    /// An out-of-range configured duration must not panic the inference
+    /// completion path: the circuit opens fail-closed on the fallback
+    /// deadline and admits one probe after it.
+    #[test]
+    fn out_of_range_open_duration_opens_on_the_fallback_deadline() {
+        let start = Instant::now();
+        let mut circuit = InferenceCircuit::new(InferenceResilienceConfig {
+            transient_failure_threshold: 1,
+            open_duration: Duration::from_secs(u64::MAX),
+        });
+        circuit.record_transient_failure_at(start);
+        assert_eq!(
+            circuit.state,
+            CircuitState::Open {
+                until: start + FALLBACK_OPEN_DURATION
+            }
+        );
+        assert!(matches!(
+            circuit.admit_at(start),
+            CircuitAdmission::Rejected { .. }
+        ));
+        assert_eq!(
+            circuit.admit_at(start + FALLBACK_OPEN_DURATION),
+            CircuitAdmission::Admitted { probe: true }
+        );
     }
 
     /// expect: "Transition and permanent-failure receipts share one lossless observation cursor"

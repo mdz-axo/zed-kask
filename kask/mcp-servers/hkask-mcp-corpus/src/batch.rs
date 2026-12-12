@@ -390,17 +390,29 @@ impl AdaptiveLimiter {
         }
     }
 
-    /// Process-wide limiter for `ceiling`. Clones share one inner state, so
-    /// concurrent batch tool calls cannot each ramp to the configured
-    /// ceiling and multiply aggregate provider concurrency.
-    pub(crate) fn shared(ceiling: usize) -> Self {
+    /// Process-wide limiter at the operator's configured ceiling. Clones share
+    /// one inner state, so concurrent batch tool calls cannot multiply
+    /// aggregate provider concurrency. A caller's `concurrency` is advisory:
+    /// it cannot raise the ceiling — a request above it warns and is clamped,
+    /// which is the S1→S5 signal that the caller tried to exceed the
+    /// operator's bound.
+    pub(crate) fn shared(requested: usize) -> Self {
+        let ceiling = crate::max_concurrency().max(1);
+        if requested > ceiling {
+            tracing::warn!(
+                target: "reg.batch.concurrency",
+                requested,
+                ceiling,
+                "caller concurrency exceeds the operator ceiling — clamping"
+            );
+        }
         let registry =
             SHARED_LIMITERS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
         let mut registry = registry
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         registry
-            .entry(ceiling.max(1))
+            .entry(ceiling)
             .or_insert_with(|| std::sync::Arc::new(Self::new(ceiling, ADAPTIVE_CONCURRENCY_FLOOR)))
             .as_ref()
             .clone()
@@ -696,6 +708,21 @@ mod adaptive_limiter_tests {
     fn zero_ceiling_is_normalized_not_a_deadlock() {
         let limiter = AdaptiveLimiter::new(0, 0);
         assert_eq!(limiter.current(), 1);
+    }
+
+    /// expect: a caller-supplied concurrency can never create a limiter above
+    /// the operator's process-wide ceiling — the registry is keyed by the
+    /// operator value, so every caller shares one limiter.
+    #[test]
+    fn shared_keys_by_operator_ceiling_not_caller_value() {
+        let operator = crate::max_concurrency().max(1);
+        let high = AdaptiveLimiter::shared(usize::MAX);
+        let normal = AdaptiveLimiter::shared(operator);
+        assert!(
+            std::sync::Arc::ptr_eq(&high.inner, &normal.inner),
+            "all callers share one process-wide limiter"
+        );
+        assert_eq!(high.inner.ceiling, operator);
     }
 
     /// expect: "A caller-supplied concurrency of 100000 is a ceiling the ramp

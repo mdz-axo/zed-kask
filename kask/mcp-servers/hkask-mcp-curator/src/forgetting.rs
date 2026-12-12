@@ -48,7 +48,7 @@
 //! shared copies only, coverage-scoped deletion, idempotence, and the
 //! orphan sweep.
 
-use crate::distillation::{WATERMARK_PREFIX, parse_watermark_through};
+use crate::distillation::{CoverageWatermark, WATERMARK_PREFIX, parse_watermark_coverage};
 use crate::thread_turns::SHARED_TURN_PREFIX;
 use hkask_memory::{MemoryStore, MemoryStoreError};
 use hkask_storage::HMem;
@@ -194,10 +194,10 @@ pub(crate) fn forget_distilled_threads(
         if newest.observed_at >= cutoff {
             continue; // still inside the grace window
         }
-        // The coverage boundary: turns at or before `through` are proven
-        // distilled. Without a parseable `through` there is no proof — the
-        // thread is skipped rather than guessed at.
-        let Some(through) = parse_watermark_through(&newest) else {
+        // The coverage proof: turns strictly before `through`, plus the boundary
+        // turns whose ids the batch recorded. Without a parseable `through`
+        // there is no proof — the thread is skipped rather than guessed at.
+        let Some(coverage) = parse_watermark_coverage(&newest) else {
             tracing::warn!(
                 target: "hkask.mcp.curator.forgetting",
                 thread_id = %thread_id,
@@ -211,7 +211,7 @@ pub(crate) fn forget_distilled_threads(
         // returned the turns of any thread whose id began with this one's.
         let turns = memory.h_mems_by_entity(&shared_entity)?;
         let (deleted_rows, deleted_embeddings) =
-            forget_covered_turns(memory, &shared_entity, through, &turns)?;
+            forget_covered_turns(memory, &shared_entity, &coverage, &turns)?;
         // Count the thread only when work was done — a qualifying thread
         // whose covered turns are already deleted (a prior pass) is a no-op,
         // not a second forgetting. Pinned by forgetting_is_idempotent.
@@ -230,15 +230,16 @@ pub(crate) fn forget_distilled_threads(
 /// of their unambiguous passages. `turns` is the snapshot the caller read:
 /// a turn inserted after that read is absent from `covered`, so it survives
 /// with its embedding — the whole-entity fast path this replaced deleted it
-/// (F072).
+/// (F072). Coverage is the watermark's proof: strictly before `through`, or
+/// at `through` with a recorded boundary id.
 fn forget_covered_turns(
     memory: &MemoryStore,
     shared_entity: &str,
-    through: chrono::DateTime<chrono::Utc>,
+    coverage: &CoverageWatermark,
     turns: &[HMem],
 ) -> Result<(usize, usize), MemoryStoreError> {
     let (covered, uncovered): (Vec<&HMem>, Vec<&HMem>) =
-        turns.iter().partition(|turn| turn.observed_at <= through);
+        turns.iter().partition(|turn| coverage.covers(turn));
 
     // Embeddings carry no timestamp; their link to a chunk is the shared
     // passage text (ingest writes both from one string). A passage that also
@@ -867,8 +868,12 @@ mod tests {
         );
         seed_embedding(&memory, "curator:thread:race", "shared text", 0.0);
 
+        let coverage = CoverageWatermark {
+            through,
+            boundary_ids: std::collections::HashSet::new(),
+        };
         let (deleted_rows, deleted_embeddings) =
-            forget_covered_turns(&memory, "curator:thread:race", through, &snapshot)
+            forget_covered_turns(&memory, "curator:thread:race", &coverage, &snapshot)
                 .expect("delete covered");
         assert_eq!(deleted_rows, 1, "only the covered turn is deleted");
         assert_eq!(

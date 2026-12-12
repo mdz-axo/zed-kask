@@ -426,3 +426,54 @@ async fn build_prompts_accepts_qa_pairs_per_chunk_at_the_cap() -> anyhow::Result
     assert_eq!(prompts.len(), 1);
     Ok(())
 }
+
+/// expect: a caller-chosen context_k above the cap is refused before any
+/// neighbor selection, not turned into a caller-sized allocation.
+#[tokio::test]
+async fn build_prompts_rejects_context_k_above_the_cap() -> anyhow::Result<()> {
+    let directory = fixture()?;
+    let chunks = vec![chunk("a", "book-a")];
+    let mut request = request(directory.path(), "too-many-context", &chunks)?;
+    request.context_k = crate::services::prompt_builder::MAX_CONTEXT_K + 1;
+    let error = server()
+        .corpus_build_prompts(Parameters(request))
+        .await
+        .expect_err("an over-cap context_k must be refused");
+    assert!(error.message.contains("context_k"), "{error:?}");
+    Ok(())
+}
+
+/// expect: a neighbor whose text would exceed the per-chunk byte budget is
+/// excluded before cloning, and the summary reports the truncation.
+#[tokio::test]
+async fn context_byte_budget_truncates_neighbors_and_reports() -> anyhow::Result<()> {
+    let directory = fixture()?;
+    let server = server();
+    let primary = chunk("a", "book-a");
+    let mut oversized = chunk("b", "book-a");
+    oversized.text = "x".repeat(crate::services::prompt_builder::MAX_CONTEXT_BYTES_PER_CHUNK + 1);
+    let chunks = [primary, oversized];
+    seed(directory.path(), &chunks)?;
+
+    let mut contextual = request(directory.path(), "byte-budget", &chunks)?;
+    contextual.context_k = 1;
+    contextual.db_path = Some(directory.path().join("memory.db").to_string_lossy().into());
+    let (summary, prompts) = build(&server, contextual).await?;
+
+    assert_eq!(summary["context_truncated"], true);
+    let primary_prompt = prompts
+        .iter()
+        .find(|prompt| {
+            prompt
+                .passages
+                .first()
+                .is_some_and(|passage| passage.chunk_ref == chunks[0].entity_ref)
+        })
+        .expect("primary prompt");
+    assert_eq!(
+        primary_prompt.passages.len(),
+        1,
+        "the oversized neighbor must be excluded before cloning"
+    );
+    Ok(())
+}
