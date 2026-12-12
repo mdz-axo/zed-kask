@@ -1779,6 +1779,11 @@ pub struct PublishReplyRequest {
     pub reply_to_event_id: Option<String>,
     /// Target author pubkey (`npub`, `nprofile`, or 64-char hex).
     pub target_pubkey: String,
+    /// Author of the thread root when it differs from `target_pubkey` (a
+    /// nested NIP-22 comment). Defaults to `target_pubkey` for a top-level
+    /// reply, where the root and immediate parent are the same event.
+    #[serde(default)]
+    pub root_author_pubkey: Option<String>,
     /// Event kind of the root (default `1` → NIP-10 `kind: 1`; non-1 → NIP-22 `kind: 1111`).
     #[serde(default)]
     pub root_kind: Option<u16>,

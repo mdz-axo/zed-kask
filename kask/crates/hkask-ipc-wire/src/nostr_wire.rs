@@ -252,6 +252,11 @@ pub struct NostrReplyWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to_event_id_hex: Option<String>,
     pub target_pubkey_hex: String,
+    /// Author of the thread root when it differs from the immediate parent
+    /// (a nested NIP-22 comment). `None` means the root author is
+    /// `target_pubkey_hex`, the top-level reply case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_author_pubkey_hex: Option<String>,
     pub root_kind: u16,
     pub content: String,
     #[serde(default)]

@@ -1490,11 +1490,13 @@ fn sign_operation_with_key(
             let target = hkask_nostr_signer::ReplyTarget {
                 root_event_id_hex: reply.root_event_id_hex.clone(),
                 reply_to_event_id_hex: reply.reply_to_event_id_hex.clone(),
-                // The bridge's reply request names one target author; it is
-                // both the root author (for a top-level reply) and the
-                // parent author. NIP-22 callers that need distinct authors
-                // construct ReplyTarget directly.
-                root_author_pubkey_hex: reply.target_pubkey_hex.clone(),
+                // A top-level reply names one author for both roles. A nested
+                // NIP-22 comment may name the root author separately; the
+                // immediate parent author is always `target_pubkey_hex`.
+                root_author_pubkey_hex: reply
+                    .root_author_pubkey_hex
+                    .clone()
+                    .unwrap_or_else(|| reply.target_pubkey_hex.clone()),
                 parent_author_pubkey_hex: reply.target_pubkey_hex.clone(),
                 root_kind: reply.root_kind,
             };
@@ -3178,5 +3180,60 @@ mod tests {
         assert_eq!(parsed.kind(), hkask_nostr_signer::WON_OFFER_KIND);
 
         crate::delegation_grants::revoke_delegation_grant(&server);
+    }
+
+    #[test]
+    fn nested_reply_uses_distinct_root_and_parent_authors() {
+        let key = hkask_nostr_signer::SecretKey::from_nsec(EXAMPLE_NSEC).expect("key");
+        let root = "1".repeat(64);
+        let parent = "2".repeat(64);
+        let root_author = "4".repeat(64);
+        let parent_author = "5".repeat(64);
+
+        let operation = NostrSignOperation::Reply(NostrReplyWire {
+            created_at: 1_700_000_000,
+            root_event_id_hex: root.clone(),
+            reply_to_event_id_hex: Some(parent.clone()),
+            target_pubkey_hex: parent_author.clone(),
+            root_author_pubkey_hex: Some(root_author.clone()),
+            root_kind: 30023,
+            content: "nested comment".into(),
+            relays: vec![],
+            pow_bits: None,
+        });
+        let event = sign_operation_with_key(&key, &operation).expect("signs");
+        let tags = event.tags();
+        assert!(tags.contains(&vec!["E".into(), root, String::new(), root_author.clone()]));
+        assert!(tags.contains(&vec!["P".into(), root_author]));
+        assert!(tags.contains(&vec![
+            "e".into(),
+            parent,
+            String::new(),
+            parent_author.clone()
+        ]));
+        assert!(tags.contains(&vec!["p".into(), parent_author]));
+    }
+
+    #[test]
+    fn top_level_reply_defaults_the_root_author_to_the_target() {
+        let key = hkask_nostr_signer::SecretKey::from_nsec(EXAMPLE_NSEC).expect("key");
+        let root = "1".repeat(64);
+        let author = "4".repeat(64);
+        let operation = NostrSignOperation::Reply(NostrReplyWire {
+            created_at: 1_700_000_000,
+            root_event_id_hex: root.clone(),
+            reply_to_event_id_hex: None,
+            target_pubkey_hex: author.clone(),
+            root_author_pubkey_hex: None,
+            root_kind: 30023,
+            content: "top-level comment".into(),
+            relays: vec![],
+            pow_bits: None,
+        });
+        let event = sign_operation_with_key(&key, &operation).expect("signs");
+        let tags = event.tags();
+        assert!(tags.contains(&vec!["E".into(), root, String::new(), author.clone()]));
+        assert!(tags.contains(&vec!["P".into(), author.clone()]));
+        assert!(tags.contains(&vec!["p".into(), author]));
     }
 }

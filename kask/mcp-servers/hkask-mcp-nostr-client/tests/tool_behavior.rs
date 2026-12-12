@@ -919,6 +919,7 @@ async fn remaining_publish_tools_validate_inputs_and_refuse_without_relays() {
             root_event_id: hex.clone(),
             reply_to_event_id: None,
             target_pubkey: hex.clone(),
+            root_author_pubkey: None,
             root_kind: None,
             created_at: None,
             pow_bits: None,
@@ -937,6 +938,7 @@ async fn remaining_publish_tools_validate_inputs_and_refuse_without_relays() {
             root_event_id: hex.clone(),
             reply_to_event_id: None,
             target_pubkey: hex.clone(),
+            root_author_pubkey: None,
             root_kind: None,
             created_at: None,
             pow_bits: Some(0),
@@ -944,6 +946,25 @@ async fn remaining_publish_tools_validate_inputs_and_refuse_without_relays() {
         .await
         .expect_err("pow_bits=0 must fail");
     assert_eq!(reply_pow.kind, McpErrorKind::InvalidArgument, "{reply_pow}");
+
+    let reply_bad_root_author = srv
+        .nostr_publish_reply(Parameters(PublishReplyRequest {
+            content: "hi".to_string(),
+            root_event_id: hex.clone(),
+            reply_to_event_id: Some(hex.clone()),
+            target_pubkey: hex.clone(),
+            root_author_pubkey: Some("not-a-pubkey".to_string()),
+            root_kind: None,
+            created_at: None,
+            pow_bits: None,
+        }))
+        .await
+        .expect_err("a malformed root_author_pubkey must fail");
+    assert_eq!(
+        reply_bad_root_author.kind,
+        McpErrorKind::InvalidArgument,
+        "{reply_bad_root_author}"
+    );
 
     // nostr_publish_repost
     let repost_bad = srv
