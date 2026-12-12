@@ -349,7 +349,7 @@ impl NostrRelayServer {
     }
 
     #[tool(
-        description = "Copy the allowlisted authors' events from the operator's configured public relays into the local archive. Contacts those relays over the network (wss only). Every fetched event passes the relay's admission rule (author allowlist, refused kinds) and is verified before it is stored. Pull only: nothing is sent to any relay. Optional relays: a subset of the configured sync relays. Reports each relay's outcome and counts of events fetched, admitted, refused, stored, already present, and invalid."
+        description = "Copy the allowlisted authors' events from the operator's configured public relays into the local archive. Contacts those relays over the network (wss only). Every fetched event passes the relay's admission rule (author allowlist, refused kinds) and is verified before it is stored. Pull only: nothing is sent to any relay. Optional relays: a subset of the configured sync relays. Reports each relay's outcome and counts of events fetched, admitted, refused, stored, already present, and invalid, and discloses how many authors' archive lookups failed and whether the cursor file was written."
     )]
     pub async fn nostr_relay_sync(
         &self,

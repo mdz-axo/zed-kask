@@ -1151,7 +1151,15 @@ impl ProviderPool {
     /// circuit-breaker state without firing paid search/extract requests.
     pub fn health_check_all(&self) -> Vec<ProviderHealthEntry> {
         let mut entries = Vec::new();
-        let breaker_reason = |kind: &str| self.breakers.lock().ok().and_then(|reg| reg.check(kind));
+        // A poisoned lock still holds the registry's last state; recovering
+        // it keeps the report honest (an unreadable registry is not "no
+        // breaker tripped"), matching the codebase's other state locks.
+        let breaker_reason = |kind: &str| {
+            self.breakers
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .check(kind)
+        };
         for p in &self.search_providers {
             let k = p.kind().to_string();
             let err = breaker_reason(&k);

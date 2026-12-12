@@ -244,6 +244,13 @@ pub struct SyncReport {
     /// Allowlisted authors whose relay result cap prevents safe backfill
     /// completion. They are never silently treated as fully synced.
     pub stalled_authors: usize,
+    /// Allowlisted authors whose archived-newest lookup failed this run.
+    /// Their `since` fell back to the persisted cursor, so the archive was
+    /// not consulted for them — never read as "no archived events".
+    pub unreadable_archive_authors: usize,
+    /// `Some(reason)` when the per-author cursor file could not be written;
+    /// the next run re-fetches the current page (storing is idempotent).
+    pub state_persist_failed: Option<String>,
 }
 
 /// How long one sync waits on the network.
@@ -402,11 +409,21 @@ pub async fn run_with_options(
     let mut count_filters_by_relay: BTreeMap<String, Vec<(PublicKey, Filter)>> = BTreeMap::new();
     let mut since_by_relay_author: BTreeMap<(String, PublicKey), Option<u64>> = BTreeMap::new();
     for &author in gate.authors() {
-        let newest = store
-            .query(Filter::new().author(author).limit(1))
-            .await
-            .ok()
-            .and_then(|events| events.first().map(|event| event.created_at.as_secs()));
+        // Only Ok may mean "no archived events": a failed read falls back to
+        // the persisted cursor (the resume authority) and is counted, so the
+        // report never presents an unreadable archive as an empty one.
+        let newest = match store.query(Filter::new().author(author).limit(1)).await {
+            Ok(events) => events.first().map(|event| event.created_at.as_secs()),
+            Err(error) => {
+                tracing::warn!(
+                    author = %author,
+                    %error,
+                    "archive query failed; syncing from the persisted cursor"
+                );
+                report.unreadable_archive_authors += 1;
+                None
+            }
+        };
         let entry = sync_state.authors.entry(author.to_hex()).or_default();
         let mut author_all_complete = true;
         for url in connected.success.keys() {
@@ -463,6 +480,8 @@ pub async fn run_with_options(
                     .or_default()
                     .push((author, count_filter));
             }
+            // Invariant: relay_key comes from connected.success — the same
+            // map filters_by_relay was built from — so the entry exists.
             filters_by_relay
                 .get_mut(&relay_key)
                 .expect("connected relay has a filter list")
@@ -504,6 +523,7 @@ pub async fn run_with_options(
         report.truncated = true;
         if let Err(err) = sync_state.save(&state_file) {
             tracing::warn!(path = %state_file.display(), %err, "failed to persist sync state");
+            report.state_persist_failed = Some(err.to_string());
         }
         return Ok(report);
     }
@@ -635,6 +655,8 @@ pub async fn run_with_options(
                 );
             }
             if !filters.is_empty() {
+                // Invariant: mode keys are the string forms of RelayUrls
+                // parsed before entering the map, so re-parsing cannot fail.
                 followups.push((
                     RelayUrl::parse(&relay_key).expect("mode key is a relay url"),
                     filters,
@@ -753,6 +775,7 @@ pub async fn run_with_options(
     // idempotent), not skip ahead to older history.
     if let Err(err) = sync_state.save(&state_file) {
         tracing::warn!(path = %state_file.display(), %err, "failed to persist sync state");
+        report.state_persist_failed = Some(err.to_string());
     }
     Ok(report)
 }

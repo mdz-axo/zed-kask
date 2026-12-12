@@ -140,6 +140,8 @@ async fn locked_wallet_server_reports_locked_status_and_refuses_balance() {
         .expect("locked status succeeds");
     let status = parse_envelope(&status_json);
     assert_eq!(status["db_unlocked"], false);
+    // The count is unknown while the DB is locked, not zero.
+    assert!(status["pending_reconciliation_count"].is_null());
 
     let err = server
         .wallet_balance(Parameters(WalletBalanceParams {}))

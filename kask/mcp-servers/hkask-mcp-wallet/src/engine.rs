@@ -514,7 +514,10 @@ pub struct StatusReport {
     pub allowed_mints: Vec<String>,
     pub default_mint: String,
     pub nwc_label: String,
-    pub pending_reconciliation_count: u64,
+    /// Pending ledger rows needing reconciliation. `None` while the wallet
+    /// DB is locked or unreadable: unknown is not zero.
+    #[serde(default)]
+    pub pending_reconciliation_count: Option<u64>,
     /// Compressed `02`-prefixed 66-char secp256k1 P2PK pubkey derived from the
     /// wallet seed for NIP-61 inbound nutzaps (`None` while locked).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -834,7 +837,7 @@ impl WalletEngine {
             allowed_mints: self.config.allowed_mints.clone(),
             default_mint: self.config.default_mint.clone(),
             nwc_label: self.config.nwc_label.clone(),
-            pending_reconciliation_count: pending,
+            pending_reconciliation_count: Some(pending),
             p2pk_pubkey,
             p2pk_xonly_pubkey,
         })
