@@ -174,6 +174,11 @@ pub async fn build_mcp_server_env_with_sweep(
                 read
             }
         };
+        // Only a genuinely absent entry is a first-run provisioning
+        // candidate. A cached Transient (or Empty/InvalidUtf8/
+        // ProviderError) must not trigger another keychain read for
+        // every DB-backed server in the launch loop.
+        let should_provision = should_provision_default(&read);
         match read {
             KeychainCredentialRead::Loaded(value) => {
                 env.insert(env_var, value);
@@ -216,7 +221,9 @@ pub async fn build_mcp_server_env_with_sweep(
         // Startup-default passphrases: provision the first-run passphrase
         // before falling through to the missing-credential warning.
         // See `DEFAULT_PASSPHRASE_ENV_VARS` for why this tier exists at all.
-        if let Some(passphrase) = provision_default_passphrase(&env_var, cx).await {
+        if should_provision
+            && let Some(passphrase) = provision_default_passphrase(&env_var, cx).await
+        {
             // Mirror into zed's keychain so the primary ctx.credentials tier
             // (and the settings UI's `has_credential`) sees the provisioned
             // value on subsequent reads; the env insertion below serves this
@@ -337,6 +344,16 @@ pub(super) const DEFAULT_PASSPHRASE_ENV_VARS: [&str; 1] = ["HKASK_DB_PASSPHRASE"
 /// EXISTING key as `Missing` and told the operator to set keys that exist
 /// (observed live 2026-10-25 21:36 and 2026-10-26 11:07, the wedged secret
 /// portal; card db0d8e88).
+/// Whether a non-loaded keychain read should arm the first-run
+/// default-passphrase provisioning tier.
+///
+/// Only a genuinely absent entry qualifies. Empty, invalid, provider-error,
+/// and transient reads must not trigger a fresh keychain read for every
+/// DB-backed server in the launch loop.
+pub(super) fn should_provision_default(read: &KeychainCredentialRead) -> bool {
+    matches!(read, KeychainCredentialRead::Missing)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum KeychainCredentialRead {
     /// A non-empty value, trimmed for injection where trimming applies.

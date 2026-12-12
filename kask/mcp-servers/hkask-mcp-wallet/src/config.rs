@@ -68,16 +68,22 @@ impl WalletConfig {
 
         let mainnet_enabled = match std::env::var(MAINNET_ENABLED_ENV) {
             Ok(raw) => {
-                let enabled = raw.trim().eq_ignore_ascii_case("true");
-                if !enabled {
+                let trimmed = raw.trim();
+                if trimmed.eq_ignore_ascii_case("true") {
+                    true
+                } else if trimmed.eq_ignore_ascii_case("false") {
+                    // The normal disabled value is the literal "false"; it is
+                    // not a malformed setting and must not warn.
+                    false
+                } else {
                     tracing::warn!(
                         target: "hkask.mcp.env",
                         key = MAINNET_ENABLED_ENV,
                         raw,
-                        "wallet mainnet env var is not \"true\" — leaving mainnet disabled"
+                        "wallet mainnet env var is neither \"true\" nor \"false\" — leaving mainnet disabled"
                     );
+                    false
                 }
-                enabled
             }
             Err(_) => false,
         };
@@ -296,6 +302,11 @@ mod tests {
             let malformed_mainnet = run_child("malformed_mainnet", [None, None, None], Some("yes"));
             assert!(malformed_mainnet.contains("leaving mainnet disabled"));
             assert!(malformed_mainnet.contains(MAINNET_ENABLED_ENV));
+
+            // The normal disabled value is the literal "false" and must not
+            // produce the malformed-value warning.
+            let disabled_mainnet = run_child("disabled_mainnet", [None, None, None], Some("false"));
+            assert!(!disabled_mainnet.contains("leaving mainnet disabled"));
             return;
         }
 
@@ -327,6 +338,10 @@ mod tests {
                 assert!(!config.mainnet_enabled);
             }
             Ok("malformed_mainnet") => {
+                assert_eq!(caps, defaults);
+                assert!(!config.mainnet_enabled);
+            }
+            Ok("disabled_mainnet") => {
                 assert_eq!(caps, defaults);
                 assert!(!config.mainnet_enabled);
             }

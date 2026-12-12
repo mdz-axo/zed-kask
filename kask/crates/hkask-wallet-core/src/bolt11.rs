@@ -63,17 +63,24 @@ pub enum Bolt11Error {
     DescriptionHashMismatch,
 }
 
+/// Strip an optional `lightning:` URI prefix (case-insensitive) and trim
+/// surrounding whitespace.
+fn strip_lightning_prefix(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    match trimmed.get(.."lightning:".len()) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("lightning:") => {
+            trimmed["lightning:".len()..].trim()
+        }
+        _ => trimmed,
+    }
+}
+
 /// Decode a BOLT11 invoice string without contacting any network service.
 ///
 /// Strips an optional `lightning:` URI prefix (case-insensitive) and trims
 /// surrounding whitespace before parsing.
 pub fn decode_bolt11(raw: &str) -> Result<DecodedBolt11, Bolt11Error> {
-    let trimmed = raw.trim();
-    let stripped = trimmed
-        .strip_prefix("lightning:")
-        .or_else(|| trimmed.strip_prefix("LIGHTNING:"))
-        .unwrap_or(trimmed)
-        .trim();
+    let stripped = strip_lightning_prefix(raw);
 
     if stripped.is_empty() {
         return Err(Bolt11Error::InvalidFormat);
@@ -203,6 +210,16 @@ mod tests {
             expiry_secs: 3600,
             expires_at_secs,
         }
+    }
+
+    #[test]
+    fn lightning_prefix_is_stripped_case_insensitively() {
+        assert_eq!(strip_lightning_prefix("lightning:lnbc1abc"), "lnbc1abc");
+        assert_eq!(strip_lightning_prefix("LIGHTNING:lnbc1abc"), "lnbc1abc");
+        assert_eq!(strip_lightning_prefix("LiGhTnInG:lnbc1abc"), "lnbc1abc");
+        assert_eq!(strip_lightning_prefix("  Lightning:lnbc1abc  "), "lnbc1abc");
+        assert_eq!(strip_lightning_prefix("lnbc1abc"), "lnbc1abc");
+        assert_eq!(strip_lightning_prefix("lightning:"), "");
     }
 
     #[test]

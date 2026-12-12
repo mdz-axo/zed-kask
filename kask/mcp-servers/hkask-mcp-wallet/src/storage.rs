@@ -730,6 +730,30 @@ impl WalletLedger {
         }
         Ok(out)
     }
+
+    /// Read every row matching the filters, paging past the per-call limit.
+    ///
+    /// `list` is newest-first with a caller-supplied limit; recovery must not
+    /// silently stop at the first page and leave older unresolved rows behind.
+    pub(crate) fn list_all(
+        &self,
+        rail: Option<&str>,
+        status: Option<&str>,
+        since: Option<u64>,
+    ) -> Result<Vec<LedgerRow>, LedgerError> {
+        const PAGE: usize = 500;
+        let mut rows = Vec::new();
+        let mut offset = 0;
+        loop {
+            let page = self.list(rail, status, since, PAGE, offset)?;
+            let received = page.len();
+            rows.extend(page);
+            if received < PAGE {
+                return Ok(rows);
+            }
+            offset += PAGE;
+        }
+    }
 }
 
 fn row_to_ledger(row: &rusqlite::Row<'_>) -> Result<LedgerRow, SqliteError> {

@@ -1459,6 +1459,32 @@ fn all_mcp_servers_allowlists_match_source_env_reads() {
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", file.display()));
             // Stop at the first #[cfg(test)] marker so test-only env vars are ignored.
             let prod_content = content.split("#[cfg(test)]").next().unwrap_or(&content);
+
+            // Resolve simple `const NAME: &str = "VALUE";` declarations so
+            // reads like `std::env::var(MAINNET_ENABLED_ENV)` are checked too.
+            let mut const_values = std::collections::HashMap::new();
+            for line in prod_content.lines() {
+                let line = line.trim();
+                let Some(rest) = line.strip_prefix("const ") else {
+                    continue;
+                };
+                let Some(eq) = rest.find('=') else {
+                    continue;
+                };
+                let name = rest[..eq].split(':').next().unwrap_or("").trim();
+                let after_eq = &rest[eq + 1..];
+                let Some(start) = after_eq.find('"') else {
+                    continue;
+                };
+                let after_start = &after_eq[start + 1..];
+                let Some(end) = after_start.find('"') else {
+                    continue;
+                };
+                if !name.is_empty() {
+                    const_values.insert(name.to_string(), after_start[..end].to_string());
+                }
+            }
+
             for prefix in &prefixes {
                 let mut rest = prod_content;
                 while let Some(idx) = rest.find(prefix) {
@@ -1487,6 +1513,49 @@ fn all_mcp_servers_allowlists_match_source_env_reads() {
                     }
                 }
             }
+            // Whitespace- and const-argument forms that the literal-prefix scan
+            // above cannot see: `std::env::var(NAME)` and
+            // `std::env::var(\n    "NAME")`.
+            for prefix in [
+                "std::env::var(",
+                "env::var(",
+                "std::env::var_os(",
+                "env::var_os(",
+            ] {
+                let mut rest = prod_content;
+                while let Some(idx) = rest.find(prefix) {
+                    let preceded_by_ident = idx > 0
+                        && rest[..idx]
+                            .chars()
+                            .next_back()
+                            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+                    rest = &rest[idx + prefix.len()..];
+                    if preceded_by_ident {
+                        continue;
+                    }
+                    let arg = rest.trim_start();
+                    if let Some(after_quote) = arg.strip_prefix('"') {
+                        if let Some(end) = after_quote.find('"') {
+                            let var_name = &after_quote[..end];
+                            if var_name != "HOME" && var_name != "PATH" {
+                                read_vars.insert(var_name.to_string());
+                            }
+                        }
+                    } else {
+                        let ident: String = arg
+                            .chars()
+                            .take_while(|c| c.is_alphanumeric() || *c == '_')
+                            .collect();
+                        if let Some(value) = const_values.get(&ident)
+                            && value != "HOME"
+                            && value != "PATH"
+                        {
+                            read_vars.insert(value.clone());
+                        }
+                    }
+                }
+            }
+
             // Media model env constants in `hkask_mcp_media::models`.
             for (const_ref, env_name) in [
                 ("configured(STT_ENV)", "HKASK_MEDIA_STT_MODEL"),
@@ -1521,6 +1590,21 @@ fn all_mcp_servers_allowlists_match_source_env_reads() {
             );
         }
     }
+}
+
+#[test]
+fn only_missing_reads_arm_default_provisioning() {
+    assert!(should_provision_default(&KeychainCredentialRead::Missing));
+    assert!(!should_provision_default(&KeychainCredentialRead::Empty));
+    assert!(!should_provision_default(
+        &KeychainCredentialRead::InvalidUtf8
+    ));
+    assert!(!should_provision_default(
+        &KeychainCredentialRead::ProviderError("keychain locked".to_string())
+    ));
+    assert!(!should_provision_default(
+        &KeychainCredentialRead::Transient { timeout_secs: 5 }
+    ));
 }
 
 /// Pin the load-bearing filter order in `build_mcp_server_env`: config is

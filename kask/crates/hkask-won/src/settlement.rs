@@ -105,6 +105,14 @@ fn context_from(condition: &Condition, commit: &Commit) -> Result<SettlementCont
     let offeror_pub = parse_pubkey(&settlement.escrow_keys.offeror, "escrow_keys.offeror")?;
     let submitter_pub = parse_pubkey(&settlement.escrow_keys.submitter, "escrow_keys.submitter")?;
     let evaluator_pub = parse_pubkey(&settlement.escrow_keys.evaluator, "escrow_keys.evaluator")?;
+    if offeror_pub == submitter_pub
+        || offeror_pub == evaluator_pub
+        || submitter_pub == evaluator_pub
+    {
+        return Err(WonError::settlement(
+            "escrow offeror, submitter, and evaluator keys must be distinct",
+        ));
+    }
     let (witness_script, sorted_pubkeys) =
         multisig_script(&[offeror_pub, submitter_pub, evaluator_pub]);
     let addresses = PayoutAddresses {
@@ -281,6 +289,9 @@ fn verify_witness(
     for index in [1usize, 2] {
         let signature = EcdsaSignature::from_slice(&witness[index])
             .map_err(|_| WonError::settlement("signature parse"))?;
+        if signature.sighash_type != EcdsaSighashType::All {
+            return Err(WonError::settlement("unsupported signature sighash type"));
+        }
         let mut found = None;
         for pubkey in &ctx.sorted_pubkeys {
             if secp
@@ -658,26 +669,38 @@ mod tests {
     proptest! {
         #[test]
         fn transaction_parse_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..768)) {
-            let _ = std::panic::catch_unwind(|| {
+            if std::panic::catch_unwind(|| {
                 let _: Result<Transaction, _> = bitcoin::consensus::encode::deserialize(&bytes);
-            });
+            })
+            .is_err()
+            {
+                panic!("transaction parse panicked");
+            }
         }
 
         #[test]
         fn psbt_parse_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..768)) {
-            let _ = std::panic::catch_unwind(|| {
+            if std::panic::catch_unwind(|| {
                 let _ = Psbt::deserialize(&bytes);
-            });
+            })
+            .is_err()
+            {
+                panic!("PSBT parse panicked");
+            }
         }
 
         #[test]
         fn settlement_validation_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..768)) {
             let ctx = test_context();
             if let Ok(tx) = bitcoin::consensus::encode::deserialize::<Transaction>(&bytes) {
-                let _ = std::panic::catch_unwind(|| {
+                if std::panic::catch_unwind(|| {
                     let _ = check_shape(&tx, SettlementRow::Satisfied, &ctx);
                     let _ = verify_witness(&tx, SettlementRow::Satisfied, &ctx);
-                });
+                })
+                .is_err()
+                {
+                    panic!("settlement validation panicked");
+                }
             }
         }
     }

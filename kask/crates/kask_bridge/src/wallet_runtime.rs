@@ -68,6 +68,77 @@ fn wallet_tool_authorized(tool_grant: Option<&str>, tool_name: &str) -> bool {
         .is_some_and(|authority| crate::delegation_grants::grant_holds(tool_grant, authority))
 }
 
+fn wallet_auth_refusal(tool_name: &str) -> InferenceErrorPayload {
+    let detail = match required_wallet_authority(tool_name) {
+        Some(authority) => {
+            format!("wallet tool `{tool_name}` requires the parent-granted {authority} authority")
+        }
+        None => format!("unknown wallet tool `{tool_name}`"),
+    };
+    approval_error("Auth", detail)
+}
+
+/// Whether an engine failure proves that no payment was submitted, so the
+/// editor's rolling-spend reservation can be released safely.
+///
+/// Only explicit pre-settlement markers qualify. Ambiguous outcomes
+/// (timeouts, transport failures, `reconciling` rows) keep the reservation
+/// so the 24h budget never under-counts a possibly-settled spend.
+fn is_definite_pre_settlement_failure(error: &InferenceErrorPayload) -> bool {
+    // These kinds are decided before any payment is submitted (validation,
+    // policy, declined approval, duplicate/locked preconditions). If no
+    // reservation exists the release is a no-op.
+    if matches!(
+        error.code.as_str(),
+        "invalid_argument" | "permission_denied" | "failed_precondition" | "Auth"
+    ) {
+        return true;
+    }
+    // Explicit engine markers for failures that happen after approval but
+    // before the mint/network submission. Ambiguous outcomes (timeouts,
+    // transport failures, `reconciling` rows) match none of these.
+    error.message.contains("prepare_melt failed")
+        || error.message.contains("prepare_send failed")
+        || error.message.contains("pay_cashu_pending_write_failed")
+        || error.message.contains("pay_cashu_recovery_ref_failed")
+        || error.message.contains("send_ecash_pending_write_failed")
+}
+
+fn wallet_config_from_settings(settings: &KaskWalletSettings) -> WalletConfig {
+    WalletConfig {
+        network: settings.wallet_network(),
+        mainnet_enabled: settings.mainnet_enabled,
+        per_tx_cap_sats: settings.per_tx_cap_sats,
+        daily_cap_sats: settings.daily_cap_sats,
+        max_fee_sats: settings.max_fee_sats,
+        allowed_mints: settings.allowed_mints.clone(),
+        default_mint: settings.default_mint.clone(),
+        nwc_label: settings.nwc_label.clone(),
+        db_path: default_db_path(),
+    }
+}
+
+/// Locked status must report the saved editor settings, not the editor
+/// process environment (the HKASK_WALLET_* vars are injected only into the
+/// wallet child).
+fn locked_status_report(settings: &KaskWalletSettings) -> hkask_mcp_wallet::engine::StatusReport {
+    let config = wallet_config_from_settings(settings);
+    hkask_mcp_wallet::engine::StatusReport {
+        network: config.network.as_str().to_string(),
+        mainnet_enabled: config.mainnet_enabled,
+        db_unlocked: false,
+        per_tx_cap_sats: config.per_tx_cap_sats,
+        daily_cap_sats: config.daily_cap_sats,
+        max_fee_sats: config.max_fee_sats,
+        allowed_mints: config.allowed_mints,
+        default_mint: config.default_mint,
+        nwc_label: config.nwc_label,
+        pending_reconciliation_count: 0,
+        p2pk_pubkey: None,
+        p2pk_xonly_pubkey: None,
+    }
+}
+
 /// Invalidate the editor-hosted wallet engine after a seed/passphrase change.
 pub fn invalidate_wallet_runtime() {
     WALLET_GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -76,12 +147,17 @@ pub fn invalidate_wallet_runtime() {
 pub(crate) struct WalletToolRequest {
     pub(crate) tool_name: String,
     pub(crate) arguments: Value,
+    pub(crate) tool_grant: Option<String>,
     pub(crate) reply: oneshot::Sender<Result<Value, InferenceErrorPayload>>,
 }
 
 struct EditorApprovalPort {
     wallet_approval_tx: mpsc::Sender<WalletApprovalRequest>,
     grant: String,
+    /// Intent id of the most recent successful approval, used to release the
+    /// editor's rolling-spend reservation when the engine proves the payment
+    /// never reached settlement.
+    approved_intent: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 fn approval_error(code: &str, message: impl Into<String>) -> InferenceErrorPayload {
@@ -126,7 +202,12 @@ impl ApprovalPort for EditorApprovalPort {
             .await
             .map_err(|error| ApprovalError::Transport(error.to_string()))?;
         match response.await {
-            Ok(Ok(WalletApprovalResponse::SpendApproved(approval))) => Ok(approval),
+            Ok(Ok(WalletApprovalResponse::SpendApproved(approval))) => {
+                if let Ok(mut slot) = self.approved_intent.lock() {
+                    *slot = Some(approval.intent_id.clone());
+                }
+                Ok(approval)
+            }
             Ok(Ok(WalletApprovalResponse::NwcResult(_))) => Err(ApprovalError::InvalidResponse(
                 "unexpected NWC result for a spend approval".to_string(),
             )),
@@ -167,6 +248,7 @@ pub(crate) struct WalletRuntime {
     generation: u64,
     wallet_approval_tx: mpsc::Sender<WalletApprovalRequest>,
     grant: String,
+    approved_intent: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl WalletRuntime {
@@ -178,6 +260,7 @@ impl WalletRuntime {
             generation: WALLET_GENERATION.load(Ordering::SeqCst),
             wallet_approval_tx,
             grant,
+            approved_intent: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -185,6 +268,7 @@ impl WalletRuntime {
         Arc::new(EditorApprovalPort {
             wallet_approval_tx: self.wallet_approval_tx.clone(),
             grant: self.grant.clone(),
+            approved_intent: self.approved_intent.clone(),
         })
     }
 
@@ -228,9 +312,10 @@ impl WalletRuntime {
         {
             Ok(value) => value,
             Err(error) => {
-                let server = self.locked_server(error.message);
-                self.server = Some(server.clone());
-                return server;
+                // A keychain read can fail transiently (locked portal,
+                // timeout). Do not cache the locked server: the next call
+                // must retry instead of staying locked until restart.
+                return self.locked_server(error.message);
             }
         };
         let mnemonic = match wallet_approval::read_keychain_slot(
@@ -242,9 +327,7 @@ impl WalletRuntime {
         {
             Ok(value) => value,
             Err(error) => {
-                let server = self.locked_server(error.message);
-                self.server = Some(server.clone());
-                return server;
+                return self.locked_server(error.message);
             }
         };
         let seed_hex = match hkask_wallet_core::derive_nut13_seed_hex_from_mnemonic(&mnemonic) {
@@ -256,7 +339,7 @@ impl WalletRuntime {
             }
         };
         let seed_bytes = match hex::decode(seed_hex.as_str()) {
-            Ok(value) => value,
+            Ok(value) => Zeroizing::new(value),
             Err(error) => {
                 let server =
                     self.locked_server(format!("wallet seed encoding is invalid: {error}"));
@@ -269,17 +352,7 @@ impl WalletRuntime {
             self.server = Some(server.clone());
             return server;
         };
-        let config = WalletConfig {
-            network: wallet_settings.wallet_network(),
-            mainnet_enabled: wallet_settings.mainnet_enabled,
-            per_tx_cap_sats: wallet_settings.per_tx_cap_sats,
-            daily_cap_sats: wallet_settings.daily_cap_sats,
-            max_fee_sats: wallet_settings.max_fee_sats,
-            allowed_mints: wallet_settings.allowed_mints.clone(),
-            default_mint: wallet_settings.default_mint.clone(),
-            nwc_label: wallet_settings.nwc_label.clone(),
-            db_path: default_db_path(),
-        };
+        let config = wallet_config_from_settings(&wallet_settings);
         let approval = self.editor_approval();
         let connectors = Arc::new(HttpConnectorFactory::new(
             config.network.allows_loopback_urls(),
@@ -296,29 +369,60 @@ impl WalletRuntime {
             .await
         })
         .await;
-        let server = match opened {
-            Ok(Ok(engine)) => Arc::new(WalletServer::new(
-                WebID::new(),
-                Some(Arc::new(engine.with_approval_key(
-                    crate::wallet_approval::session_approval_hmac_key(),
-                ))),
-                None,
-                approval,
-                None,
-            )),
+        match opened {
+            Ok(Ok(engine)) => {
+                let server = Arc::new(WalletServer::new(
+                    WebID::new(),
+                    Some(Arc::new(engine.with_approval_key(
+                        crate::wallet_approval::session_approval_hmac_key(),
+                    ))),
+                    None,
+                    approval,
+                    None,
+                ));
+                self.server = Some(server.clone());
+                server
+            }
+            // Never cache a locked server: unlock failures can be transient
+            // (keychain portal, DB lock) and must be retried on the next call.
             Ok(Err(error)) => {
                 self.locked_server(format!("wallet engine failed to unlock: {error}"))
             }
             Err(error) => self.locked_server(format!("wallet engine task failed: {error}")),
-        };
-        self.server = Some(server.clone());
-        server
+        }
     }
 
     pub(crate) async fn handle(&mut self, request: WalletToolRequest, cx: &mut AsyncApp) {
+        // The request may have waited in the queue behind other work. Drop it
+        // if the caller went away, and re-check the child grant because it may
+        // have been revoked after admission.
+        if request.reply.is_closed() {
+            return;
+        }
+        if !wallet_tool_authorized(request.tool_grant.as_deref(), &request.tool_name) {
+            let _ = request
+                .reply
+                .send(Err(wallet_auth_refusal(&request.tool_name)));
+            return;
+        }
+        if let Ok(mut slot) = self.approved_intent.lock() {
+            *slot = None;
+        }
+
         let server = self.ensure_server(cx).await;
         let tool_name = request.tool_name.clone();
         let arguments = request.arguments;
+
+        // A locked server has no engine, so WalletServer::wallet_status would
+        // fall back to WalletConfig::from_env() in the editor process. Report
+        // the saved settings instead.
+        if tool_name == "wallet_status" && server.engine.is_none() {
+            let result = serde_json::to_value(locked_status_report(&self.config))
+                .map_err(|error| approval_error("Internal", error.to_string()));
+            let _ = request.reply.send(result);
+            return;
+        }
+
         let dispatched = gpui_tokio::Tokio::spawn(&*cx, async move {
             dispatch_wallet_tool(&server, &tool_name, arguments).await
         })
@@ -334,6 +438,22 @@ impl WalletRuntime {
                 format!("wallet engine task failed: {error}"),
             )),
         };
+
+        // A definite pre-settlement failure must not consume the rolling 24h
+        // allowance. Ambiguous outcomes keep the reservation for reconcile.
+        if let Err(error) = &result
+            && is_definite_pre_settlement_failure(error)
+        {
+            let intent_id = self
+                .approved_intent
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take());
+            if let Some(intent_id) = intent_id {
+                wallet_approval::release_spend_reservation(&intent_id);
+            }
+        }
+
         let _ = request.reply.send(result);
     }
 }
@@ -365,14 +485,8 @@ pub(crate) async fn dispatch_over_ipc(
     arguments: Value,
 ) -> InferenceOutcome {
     if !wallet_tool_authorized(tool_grant.as_deref(), &tool_name) {
-        let detail = match required_wallet_authority(&tool_name) {
-            Some(authority) => format!(
-                "wallet tool `{tool_name}` requires the parent-granted {authority} authority"
-            ),
-            None => format!("unknown wallet tool `{tool_name}`"),
-        };
         return InferenceOutcome::Error {
-            error: approval_error("Auth", detail),
+            error: wallet_auth_refusal(&tool_name),
         };
     }
     let sender = WALLET_TOOL_TX.lock().ok().and_then(|slot| slot.clone());
@@ -385,6 +499,7 @@ pub(crate) async fn dispatch_over_ipc(
     let request = WalletToolRequest {
         tool_name,
         arguments,
+        tool_grant,
         reply,
     };
     if let Err(error) = sender.send(request).await {
@@ -484,6 +599,79 @@ mod tests {
             Some(&runtime),
             crate::delegation_grants::WALLET_SPEND_APPROVE
         ));
+    }
+
+    #[test]
+    fn locked_status_uses_saved_settings_not_process_env() {
+        let settings = KaskWalletSettings {
+            network: crate::settings::WalletNetworkContent::Signet,
+            mainnet_enabled: true,
+            per_tx_cap_sats: 111,
+            daily_cap_sats: 222,
+            max_fee_sats: 33,
+            allowed_mints: vec!["https://mint.example".to_string()],
+            default_mint: "https://mint.example".to_string(),
+            nwc_label: "test-nwc".to_string(),
+        };
+        let report = locked_status_report(&settings);
+        assert_eq!(report.network, "signet");
+        assert!(report.mainnet_enabled);
+        assert!(!report.db_unlocked);
+        assert_eq!(report.per_tx_cap_sats, 111);
+        assert_eq!(report.daily_cap_sats, 222);
+        assert_eq!(report.max_fee_sats, 33);
+        assert_eq!(
+            report.allowed_mints,
+            vec!["https://mint.example".to_string()]
+        );
+        assert_eq!(report.default_mint, "https://mint.example");
+        assert_eq!(report.nwc_label, "test-nwc");
+    }
+
+    #[test]
+    fn pre_settlement_failure_classification_is_conservative() {
+        let definite = InferenceErrorPayload {
+            code: "Internal".to_string(),
+            message: "[Internal] prepare_melt failed: boom".to_string(),
+            status: None,
+        };
+        assert!(is_definite_pre_settlement_failure(&definite));
+
+        let reconciling = InferenceErrorPayload {
+            code: "Internal".to_string(),
+            message: "[Internal] melt did not settle cleanly (marked reconciling — run wallet_reconcile): boom"
+                .to_string(),
+            status: None,
+        };
+        assert!(!is_definite_pre_settlement_failure(&reconciling));
+
+        let timeout = InferenceErrorPayload {
+            code: "Unavailable".to_string(),
+            message: "[Unavailable] wallet engine task timed out".to_string(),
+            status: None,
+        };
+        assert!(!is_definite_pre_settlement_failure(&timeout));
+
+        let pending_write = InferenceErrorPayload {
+            code: "internal".to_string(),
+            message: "[internal] send_ecash_pending_write_failed: disk full".to_string(),
+            status: None,
+        };
+        assert!(is_definite_pre_settlement_failure(&pending_write));
+
+        let declined = InferenceErrorPayload {
+            code: "permission_denied".to_string(),
+            message: "[permission_denied] operator declined".to_string(),
+            status: None,
+        };
+        assert!(is_definite_pre_settlement_failure(&declined));
+    }
+
+    #[test]
+    fn closed_reply_is_detected_before_dispatch() {
+        let (reply, response) = oneshot::channel::<Result<Value, InferenceErrorPayload>>();
+        drop(response);
+        assert!(reply.is_closed());
     }
 
     #[test]

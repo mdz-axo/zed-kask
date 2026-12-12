@@ -104,6 +104,100 @@ fn load_spend_ledger() -> RollingSpendLedger {
     }
 }
 
+fn read_spend_ledger_from_path(path: &std::path::Path) -> Result<RollingSpendLedger, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(RollingSpendLedger::from_records)
+            .map_err(|error| error.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(RollingSpendLedger::new()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Cross-process lock for the shared spend-ledger file. Dev builds can run
+/// more than one editor, so the in-process mutex alone cannot keep two
+/// editors from overwriting each other's reservations.
+fn acquire_spend_ledger_file_lock_at(path: &std::path::Path) -> Result<std::fs::File, String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|error| error.to_string())?;
+    file.lock().map_err(|error| error.to_string())?;
+    Ok(file)
+}
+
+fn acquire_spend_ledger_file_lock() -> Result<std::fs::File, String> {
+    acquire_spend_ledger_file_lock_at(&spend_ledger_path().with_extension("lock"))
+}
+
+/// Run one load-modify-persist transaction against the spend ledger.
+///
+/// The file lock serializes editors; the reload makes the other editor's
+/// already-persisted reservations visible before this one reserves. The
+/// in-process mutex keeps same-process callers coherent.
+fn with_spend_ledger_txn<T>(
+    ledger: &Mutex<RollingSpendLedger>,
+    reload_from_disk: bool,
+    f: impl FnOnce(&mut RollingSpendLedger) -> Result<T, InferenceErrorPayload>,
+) -> Result<T, InferenceErrorPayload> {
+    let _file_lock = acquire_spend_ledger_file_lock().map_err(|error| {
+        refusal(
+            "Unavailable",
+            format!("wallet spend ledger lock unavailable: {error}"),
+        )
+    })?;
+    let mut guard = ledger
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if reload_from_disk {
+        let fresh = read_spend_ledger_from_path(&spend_ledger_path()).map_err(|error| {
+            refusal(
+                "Unavailable",
+                format!("wallet spend ledger could not be reloaded: {error}"),
+            )
+        })?;
+        *guard = fresh;
+    }
+    f(&mut guard)
+}
+
+fn release_reservation_and_persist(ledger: &Mutex<RollingSpendLedger>, intent_id: &str) {
+    let reload_from_disk = std::ptr::eq(ledger, &*SPEND_LEDGER);
+    let outcome = with_spend_ledger_txn(ledger, reload_from_disk, |ledger_guard| {
+        if ledger_guard.release(intent_id) {
+            persist_spend_ledger(ledger_guard).map_err(|error| {
+                refusal(
+                    "Unavailable",
+                    format!("wallet spend ledger could not be persisted after release: {error}"),
+                )
+            })?;
+        }
+        Ok(())
+    });
+    if let Err(error) = outcome {
+        tracing::warn!(
+            target: "hkask.wallet",
+            intent_id,
+            message = %error.message,
+            "failed to release spend reservation"
+        );
+    }
+}
+
+/// Release a reservation after a definite pre-settlement failure.
+///
+/// Ambiguous outcomes never reach this function; they stay reserved for
+/// `wallet_reconcile`.
+pub(crate) fn release_spend_reservation(intent_id: &str) {
+    release_reservation_and_persist(&SPEND_LEDGER, intent_id);
+}
+
 fn ensure_spend_ledger_available() -> Result<(), InferenceErrorPayload> {
     if SPEND_LEDGER_LOAD_FAILED.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(refusal(
@@ -725,6 +819,7 @@ pub(crate) async fn read_keychain_slot(
         cx.update(|cx| zed_credentials_provider::global(cx));
     match provider.read_credentials(url, cx).await {
         Ok(Some((_, bytes))) if !bytes.is_empty() => {
+            let bytes = Zeroizing::new(bytes);
             Ok(Zeroizing::new(String::from_utf8_lossy(&bytes).into_owned()))
         }
         Ok(_) => Err(refusal("NotConfigured", missing_message)),
@@ -978,6 +1073,20 @@ async fn handle_with_state(
                 )));
                 return;
             }
+            // The policy may have changed while the native dialog was open.
+            // Re-read it before reserving so the operator's current limits
+            // govern the settlement.
+            let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
+            if won.intent.network != policy.network {
+                let _ = reply.send(Err(refusal(
+                    "PolicyDenied",
+                    format!(
+                        "WoN settlement network ({}) does not match configured wallet network ({})",
+                        won.intent.network, policy.network
+                    ),
+                )));
+                return;
+            }
             let now_secs = current_unix_secs();
             let outcome =
                 finalize_won_after_approval(&won, &policy, ledger, hmac_key, now_secs, cx).await;
@@ -1069,6 +1178,55 @@ async fn handle_with_state(
                 return;
             }
 
+            // Re-check authority and policy after the dialog: either may have
+            // changed while the operator was deciding.
+            if !crate::delegation_grants::grant_holds(
+                Some(&grant),
+                crate::delegation_grants::WALLET_SPEND_APPROVE,
+            ) {
+                let _ = reply.send(Err(refusal(
+                    "Auth",
+                    "the wallet_spend_approve grant was revoked while the restore dialog was open",
+                )));
+                return;
+            }
+            let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
+            if restore.network != policy.network {
+                let _ = reply.send(Err(refusal(
+                    "PolicyDenied",
+                    format!(
+                        "restore network ({}) does not match configured wallet network ({})",
+                        restore.network, policy.network
+                    ),
+                )));
+                return;
+            }
+            let allow_loopback = policy.network.allows_loopback_urls();
+            let normalized_target = match hkask_wallet_core::validate_public_https_url(
+                &restore.mint_url,
+                allow_loopback,
+            ) {
+                Ok(url) => url,
+                Err(_) => {
+                    let _ = reply.send(Err(refusal(
+                        "PolicyDenied",
+                        "restore mint URL is not valid for the configured network",
+                    )));
+                    return;
+                }
+            };
+            let allowlisted = policy.allowed_mints.iter().any(|m| {
+                hkask_wallet_core::validate_public_https_url(m, allow_loopback)
+                    .is_ok_and(|a| a.as_str() == normalized_target.as_str())
+            });
+            if !allowlisted {
+                let _ = reply.send(Err(refusal(
+                    "PolicyDenied",
+                    "restore mint URL is not in kask.wallet.allowed_mints",
+                )));
+                return;
+            }
+
             let remaining_daily = ledger
                 .lock()
                 .ok()
@@ -1131,29 +1289,21 @@ async fn finalize_after_approval(
         }
     }
 
-    let remaining_after = {
-        let mut guard = ledger.lock().map_err(|_| {
-            refusal(
-                "Unavailable",
-                "wallet spend ledger mutex poisoned; failing closed",
-            )
-        })?;
-        guard
+    let reload_from_disk = std::ptr::eq(ledger, &*SPEND_LEDGER);
+    let remaining_after = with_spend_ledger_txn(ledger, reload_from_disk, |ledger| {
+        let ledger_guard = ledger;
+        let remaining = ledger_guard
             .reserve(policy, intent, now_secs)
-            .map_err(policy_refusal_to_ipc)?
-    };
-    {
-        let mut ledger_guard = ledger
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Err(error) = persist_spend_ledger(&ledger_guard) {
+            .map_err(policy_refusal_to_ipc)?;
+        if let Err(error) = persist_spend_ledger(ledger_guard) {
             ledger_guard.release(&intent.intent_id);
             return Err(refusal(
                 "Unavailable",
                 format!("wallet spend ledger could not be persisted: {error}"),
             ));
         }
-    }
+        Ok(remaining)
+    })?;
 
     let approval_id = uuid::Uuid::new_v4().to_string();
     let expires_at = now_secs.saturating_add(APPROVAL_RECEIPT_TTL_SECS);
@@ -1168,9 +1318,7 @@ async fn finalize_after_approval(
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| {
-                if let Ok(mut guard) = ledger.lock() {
-                    guard.release(&intent.intent_id);
-                }
+                release_reservation_and_persist(ledger, &intent.intent_id);
                 refusal(
                     "InvalidArgument",
                     "NWC spend approval requires intent.bolt11",
@@ -1178,9 +1326,7 @@ async fn finalize_after_approval(
             })?
             .to_string();
         let decoded = decode_bolt11(&bolt11).map_err(|e| {
-            if let Ok(mut guard) = ledger.lock() {
-                guard.release(&intent.intent_id);
-            }
+            release_reservation_and_persist(ledger, &intent.intent_id);
             refusal("InvalidArgument", e.to_string())
         })?;
         let nwc_uri = match read_keychain_slot(
@@ -1192,9 +1338,7 @@ async fn finalize_after_approval(
         {
             Ok(uri) => uri,
             Err(err) => {
-                if let Ok(mut guard) = ledger.lock() {
-                    guard.release(&intent.intent_id);
-                }
+                release_reservation_and_persist(ledger, &intent.intent_id);
                 return Err(err);
             }
         };
@@ -1236,9 +1380,7 @@ async fn finalize_after_approval(
                 // on Timeout or InvalidPreimage keep the reservation pending
                 // reconciliation so we never under-count in-flight spends.
                 if matches!(err, LightningError::PaymentFailed(_)) {
-                    if let Ok(mut guard) = ledger.lock() {
-                        guard.release(&intent.intent_id);
-                    }
+                    release_reservation_and_persist(ledger, &intent.intent_id);
                 }
                 return Err(lightning_err_to_ipc(err));
             }
@@ -1293,26 +1435,27 @@ async fn finalize_won_after_approval(
             ));
         }
     }
-    let mut ledger = ledger
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    ledger
-        .reserve(policy, &won.intent, now_secs)
-        .map_err(policy_refusal_to_ipc)?;
-    if let Err(error) = persist_spend_ledger(&ledger) {
-        ledger.release(&won.intent.intent_id);
-        return Err(refusal(
-            "Unavailable",
-            format!("wallet spend ledger could not be persisted: {error}"),
-        ));
-    }
-    let remaining_daily_cap_sats = policy.daily_cap_sats.as_u64().saturating_sub(
-        ledger
-            .spent_in_window(now_secs)
-            .map_err(|error| refusal("PolicyDenied", error.to_string()))?
-            .as_u64(),
-    );
-    drop(ledger);
+    let reload_from_disk = std::ptr::eq(ledger, &*SPEND_LEDGER);
+    let remaining_daily_cap_sats = with_spend_ledger_txn(ledger, reload_from_disk, |ledger| {
+        let ledger_guard = ledger;
+        ledger_guard
+            .reserve(policy, &won.intent, now_secs)
+            .map_err(policy_refusal_to_ipc)?;
+        if let Err(error) = persist_spend_ledger(ledger_guard) {
+            ledger_guard.release(&won.intent.intent_id);
+            return Err(refusal(
+                "Unavailable",
+                format!("wallet spend ledger could not be persisted: {error}"),
+            ));
+        }
+        let remaining = policy.daily_cap_sats.as_u64().saturating_sub(
+            ledger_guard
+                .spent_in_window(now_secs)
+                .map_err(|error| refusal("PolicyDenied", error.to_string()))?
+                .as_u64(),
+        );
+        Ok(remaining)
+    })?;
     let approval_id = uuid::Uuid::new_v4().to_string();
     let expires_at = now_secs.saturating_add(APPROVAL_RECEIPT_TTL_SECS);
     let receipt = mint_approval_receipt(hmac_key, approval_id, &won.intent, expires_at)
@@ -1794,6 +1937,50 @@ mod tests {
     }
 
     #[test]
+    fn spend_ledger_file_lock_excludes_a_second_writer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("spend-reservations.lock");
+        let first = acquire_spend_ledger_file_lock_at(&path).expect("first lock");
+
+        let second = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("open lock file");
+        assert!(
+            second.try_lock().is_err(),
+            "a second writer must not acquire the held lock"
+        );
+
+        drop(first);
+        assert!(
+            second.try_lock().is_ok(),
+            "the lock must be available after the first writer releases it"
+        );
+    }
+
+    #[test]
+    fn spend_ledger_refresh_reads_external_records() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("ledger.json");
+        let records = vec![hkask_wallet_core::policy::SpendReservation {
+            intent_id: "external-editor".to_string(),
+            total_sats: Satoshis::new(123),
+            timestamp_secs: 42,
+        }];
+        std::fs::write(&path, serde_json::to_vec(&records).expect("serialize")).expect("write");
+
+        let ledger = read_spend_ledger_from_path(&path).expect("read external ledger");
+        assert_eq!(ledger.records(), records);
+
+        let missing = read_spend_ledger_from_path(&dir.path().join("missing.json"))
+            .expect("missing ledger is empty");
+        assert!(missing.records().is_empty());
+    }
+
+    #[test]
     fn spend_ledger_persist_does_not_hold_guard_across_error_branch() {
         let source = include_str!("wallet_approval.rs");
         let start = source
@@ -1809,7 +1996,7 @@ mod tests {
             "the persist call must not hold a temporary guard into the error branch"
         );
         assert!(
-            body.contains("let mut ledger_guard = ledger"),
+            body.contains("let ledger_guard = ledger"),
             "the persist path must use a named guard"
         );
     }
