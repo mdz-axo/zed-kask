@@ -99,11 +99,19 @@ struct SyncAccumulator<'a> {
     report: &'a mut SyncReport,
 }
 
+/// Why one relay's fetch produced no events for the sync. Carried per
+/// relay so the other relays' pages still advance their own cursors.
+#[derive(Debug, thiserror::Error)]
+pub enum RelayFetchError {
+    #[error("{0}")]
+    Fetch(#[from] nostr_sdk::error::Error),
+}
+
 impl SyncAccumulator<'_> {
     fn absorb(
         &mut self,
         url: RelayUrl,
-        result: Result<BTreeSet<Event>, String>,
+        result: Result<BTreeSet<Event>, RelayFetchError>,
         counts: BTreeMap<PublicKey, usize>,
         round_counts: &mut BTreeMap<(String, PublicKey), usize>,
     ) {
@@ -508,7 +516,7 @@ pub async fn run_with_options(
                 .fetch_events(vec![(url.clone(), filters)])
                 .timeout(timeouts.fetch)
                 .await
-                .map_err(|error| error.to_string());
+                .map_err(RelayFetchError::Fetch);
             let mut counts = BTreeMap::new();
             if result.is_ok()
                 && let Ok(Some(relay)) = client.relay(url.clone()).await
@@ -624,7 +632,7 @@ pub async fn run_with_options(
                     .fetch_events(vec![(url.clone(), filters)])
                     .timeout(timeouts.fetch)
                     .await
-                    .map_err(|error| error.to_string());
+                    .map_err(RelayFetchError::Fetch);
                 (url, result, BTreeMap::new())
             }
         }))
