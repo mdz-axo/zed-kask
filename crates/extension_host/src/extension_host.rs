@@ -34,7 +34,7 @@ use gpui::{
     App, AppContext as _, AsyncApp, Context, Entity, EntityId, EventEmitter, Global, Subscription,
     Task, TaskExt, UpdateGlobal as _, WeakEntity, actions,
 };
-use http_client::{AsyncBody, HttpClient, HttpClientWithUrl};
+use http_client::{AsyncBody, HttpClient, HttpClientWithUrl, HttpRequestExt, Request};
 use language::{
     LanguageConfig, LanguageMatcher, LanguageName, LanguageQueries, LoadedLanguage, QueryFile,
     QueryFileContents, QueryFiles, Rope,
@@ -857,6 +857,11 @@ impl ExtensionStore {
             .detach_and_log_err(cx);
     }
 
+    const EXTENSION_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+    /// Extension archives are code payloads; 64 MiB is far above any legitimate
+    /// extension while bounding a hostile or broken endpoint's memory use.
+    const MAX_EXTENSION_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
+
     fn install_or_upgrade_extension_at_endpoint(
         &mut self,
         extension_id: Arc<str>,
@@ -885,8 +890,12 @@ impl ExtensionStore {
             });
 
             cx.background_spawn(async move {
+                let request = Request::get(url.as_ref())
+                    .follow_redirects(http_client::RedirectPolicy::FollowAll)
+                    .timeout(Self::EXTENSION_DOWNLOAD_TIMEOUT)
+                    .body(AsyncBody::default())?;
                 let mut response = http_client
-                    .get(url.as_ref(), Default::default(), true)
+                    .send(request)
                     .await
                     .context("downloading extension")?;
 
@@ -894,10 +903,27 @@ impl ExtensionStore {
                     .headers()
                     .get(http_client::http::header::CONTENT_LENGTH)
                     .and_then(|value| value.to_str().ok()?.parse::<usize>().ok());
+                if let Some(content_length) = content_length {
+                    if content_length > Self::MAX_EXTENSION_ARCHIVE_BYTES {
+                        bail!(
+                            "extension archive Content-Length {content_length} exceeds \
+                             {}-byte limit",
+                            Self::MAX_EXTENSION_ARCHIVE_BYTES
+                        );
+                    }
+                }
 
-                let mut body = BufReader::new(response.body_mut());
+                let body = BufReader::new(response.body_mut());
                 let mut tar_gz_bytes = Vec::new();
-                body.read_to_end(&mut tar_gz_bytes).await?;
+                body.take(Self::MAX_EXTENSION_ARCHIVE_BYTES as u64 + 1)
+                    .read_to_end(&mut tar_gz_bytes)
+                    .await?;
+                if tar_gz_bytes.len() > Self::MAX_EXTENSION_ARCHIVE_BYTES {
+                    bail!(
+                        "downloaded extension archive exceeded {}-byte limit",
+                        Self::MAX_EXTENSION_ARCHIVE_BYTES
+                    );
+                }
 
                 if let Some(content_length) = content_length {
                     let actual_len = tar_gz_bytes.len();

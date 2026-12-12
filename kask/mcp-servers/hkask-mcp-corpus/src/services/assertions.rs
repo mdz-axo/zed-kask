@@ -13,7 +13,7 @@ use hkask_types::Visibility;
 use hkask_types::template::LLMParameters;
 use serde_json::json;
 
-use crate::batch::{ADAPTIVE_CONCURRENCY_FLOOR, AdaptiveLimiter, MAX_RETRIES, retry_with_backoff};
+use crate::batch::{AdaptiveLimiter, MAX_RETRIES, retry_with_backoff};
 use crate::helpers::read_jsonl;
 use crate::tools::semantic::{
     abstract_namespace_tag_key, assertion_confidence, predicate_to_dimension,
@@ -157,7 +157,7 @@ impl AssertionsService {
         // Namespace is fixed to "doc" for corpus chunk extraction (no longer a request field).
         let ns = "doc".to_string();
 
-        let limiter = AdaptiveLimiter::new(concurrency, ADAPTIVE_CONCURRENCY_FLOOR);
+        let limiter = AdaptiveLimiter::shared(concurrency);
         let router = Arc::clone(&self.inference_router);
         let succeeded = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let failed = Arc::new(std::sync::atomic::AtomicUsize::new(0));

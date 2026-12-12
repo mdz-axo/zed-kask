@@ -1,7 +1,7 @@
 ---
 title: "Curator MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-04
+last_updated: 2026-12-11
 version: "0.42.3"
 status: "Active"
 domain: "Composition"
@@ -14,7 +14,7 @@ mds_categories: [domain, composition, trust, lifecycle]
 **Tools:** 18 — `curator_ping`, `curator_semantic_search`, `curator_federated_search`, `curator_memory_recall`, `curator_consult`, `curator_algedonic_log`, `reg_query`, `curator_report_skill_use_issue`, `curator_list_skill_use_issues`, `curator_resolve_skill_use_issue`, `memory_insert`, `memory_update`, `memory_resolve_contradiction`, `curator_memory_prune`, `curator_memory_dedup`, `curator_memory_backfill_embeddings`, `curator_memory_extract`, `curator_citation_staleness_sweep`
 **Auto-start:** Yes by default with the full built-in set; `kask.mcp.load_default=false` disables the fleet and `kask.mcp.overrides.curator=false` disables this server (server id `curator`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:80`).
 
-**Health scopes:** `curator_ping` is this MCP child's store-readiness probe
+**Health scopes:** `curator_ping` is this MCP child's store-readiness probe. Partial store outages (one of memory/regulation missing) are heal-eligible through `CuratorStoreSet::needs_heal`, while `is_down` remains the total-outage availability predicate (`kask/crates/hkask-memory/src/curator_store.rs:136-150`; `kask/mcp-servers/hkask-mcp-curator/src/db.rs:82-97`).
 (`scope: "child_store_readiness"`). The editor process's in-process memory
 health is a separate reading, `curator_status.editor_store_degraded`; neither
 probe substitutes for the other. The same `curator_status` readback carries

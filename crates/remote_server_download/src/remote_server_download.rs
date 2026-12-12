@@ -12,12 +12,14 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context as _, Result, bail, ensure};
 use client::Client;
 use gpui::AsyncApp;
-use http_client::{HttpClient, HttpClientWithUrl, StatusCode, Url};
+use http_client::{
+    AsyncBody, HttpClient, HttpClientWithUrl, HttpRequestExt, Request, Response, StatusCode, Url,
+};
 use paths::remote_servers_dir;
 use release_channel::ReleaseChannel;
 use semver::Version;
@@ -31,6 +33,49 @@ const MAX_RELEASE_REDIRECTS: usize = 5;
 const MAX_REMOTE_SERVER_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_SHA256_SIDECAR_BYTES: usize = 4 * 1024;
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+const RELEASE_METADATA_TIMEOUT: Duration = Duration::from_secs(30);
+const RELEASE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+const RELEASE_FETCH_MAX_ATTEMPTS: u32 = 3;
+
+/// Send a release request with a wall-clock deadline and bounded retry on
+/// transient transport failures and 5xx responses. The request is rebuilt per
+/// attempt because `AsyncBody` is not cloneable.
+async fn send_release_request(
+    client: &HttpClientWithUrl,
+    mut build: impl FnMut() -> Result<Request<AsyncBody>>,
+    what: &str,
+    executor: Option<&gpui::BackgroundExecutor>,
+) -> Result<Response<AsyncBody>> {
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        match client.send(build()?).await {
+            Ok(response) if response.status().is_server_error() => {
+                log::warn!(
+                    "{what}: server error {} (attempt {attempt}/{RELEASE_FETCH_MAX_ATTEMPTS})",
+                    response.status()
+                );
+            }
+            Ok(response) => return Ok(response),
+            Err(error) => {
+                log::warn!(
+                    "{what}: request failed: {error:#} (attempt {attempt}/{RELEASE_FETCH_MAX_ATTEMPTS})"
+                );
+            }
+        }
+        if attempt >= RELEASE_FETCH_MAX_ATTEMPTS {
+            return client
+                .send(build()?)
+                .await
+                .with_context(|| format!("{what} failed after {attempt} attempts"));
+        }
+        if let Some(executor) = executor {
+            executor
+                .timer(Duration::from_secs(1u64 << (attempt - 1)))
+                .await;
+        }
+    }
+}
 
 const ALLOWED_RELEASE_ASSET_HOSTS: &[&str] = &[
     "github.com",
@@ -72,16 +117,19 @@ pub async fn download_remote_server_release(
     set_status("Fetching remote server release", cx);
     validate_cache_path_segment("os", os)?;
     validate_cache_path_segment("arch", arch)?;
-    let release = get_release_asset(
-        &client,
-        release_channel,
-        version,
-        "zed-remote-server",
-        os,
-        arch,
-        cx,
-    )
-    .await?;
+    let release = {
+        let executor = cx.background_executor();
+        get_release_asset(
+            &client,
+            release_channel,
+            version,
+            "zed-remote-server",
+            os,
+            arch,
+            &executor,
+        )
+        .await?
+    };
 
     let servers_dir = remote_servers_dir();
     let (platform_dir, version_path) =
@@ -98,7 +146,8 @@ pub async fn download_remote_server_release(
             release.version
         );
         set_status("Downloading remote server", cx);
-        download_remote_server_binary(&version_path, release, http_client).await?;
+        let executor = cx.background_executor();
+        download_remote_server_binary(&version_path, release, http_client, Some(&executor)).await?;
     }
 
     if let Err(error) =
@@ -141,7 +190,7 @@ async fn get_release_asset(
     asset: &str,
     os: &str,
     arch: &str,
-    _cx: &mut AsyncApp,
+    executor: &gpui::BackgroundExecutor,
 ) -> Result<ReleaseAsset> {
     validate_cache_path_segment("os", os)?;
     validate_cache_path_segment("arch", arch)?;
@@ -161,9 +210,17 @@ async fn get_release_asset(
     let path = format!("/releases/{}/{}/asset", release_channel.dev_name(), version);
     let url = http_client.build_zed_cloud_url_with_query(&path, AssetQuery { os, arch, asset })?;
 
-    let mut response = http_client
-        .get(url.as_str(), Default::default(), false)
-        .await?;
+    let mut response = send_release_request(
+        &http_client,
+        || {
+            Ok(Request::get(url.as_str())
+                .timeout(RELEASE_METADATA_TIMEOUT)
+                .body(AsyncBody::default())?)
+        },
+        "release metadata",
+        Some(executor),
+    )
+    .await?;
     let mut body = Vec::new();
     response
         .body_mut()
@@ -280,12 +337,22 @@ async fn fetch_verified_https_bytes(
     client: &HttpClientWithUrl,
     initial_url: &str,
     max_bytes: usize,
+    timeout: Duration,
+    executor: Option<&gpui::BackgroundExecutor>,
 ) -> Result<Vec<u8>> {
     let mut current = validate_release_asset_url(initial_url)?;
     for _hop in 0..=MAX_RELEASE_REDIRECTS {
-        let mut response = client
-            .get(current.as_str(), Default::default(), false)
-            .await?;
+        let mut response = send_release_request(
+            client,
+            || {
+                Ok(Request::get(current.as_str())
+                    .timeout(timeout)
+                    .body(AsyncBody::default())?)
+            },
+            "release asset",
+            executor,
+        )
+        .await?;
         let status = response.status();
         if matches!(
             status,
@@ -342,14 +409,21 @@ fn parse_sha256_digest(text: &str) -> Result<String> {
 async fn resolve_expected_sha256(
     release: &ReleaseAsset,
     client: &HttpClientWithUrl,
+    executor: Option<&gpui::BackgroundExecutor>,
 ) -> Result<String> {
     if let Some(digest) = release.sha256.as_deref() {
         return parse_sha256_digest(digest);
     }
     let sidecar_url = format!("{}.sha256", release.url);
-    let sidecar_bytes = fetch_verified_https_bytes(client, &sidecar_url, MAX_SHA256_SIDECAR_BYTES)
-        .await
-        .context("release asset is missing required SHA-256 digest and .sha256 sidecar")?;
+    let sidecar_bytes = fetch_verified_https_bytes(
+        client,
+        &sidecar_url,
+        MAX_SHA256_SIDECAR_BYTES,
+        RELEASE_METADATA_TIMEOUT,
+        executor,
+    )
+    .await
+    .context("release asset is missing required SHA-256 digest and .sha256 sidecar")?;
     let sidecar_text =
         std::str::from_utf8(&sidecar_bytes).context(".sha256 sidecar is not valid UTF-8")?;
     parse_sha256_digest(sidecar_text)
@@ -359,12 +433,19 @@ async fn download_remote_server_binary(
     target_path: &PathBuf,
     release: ReleaseAsset,
     client: Arc<HttpClientWithUrl>,
+    executor: Option<&gpui::BackgroundExecutor>,
 ) -> Result<()> {
     validate_cache_path_segment("release.version", &release.version)?;
     validate_release_asset_url(&release.url)?;
-    let expected_sha256 = resolve_expected_sha256(&release, &client).await?;
-    let archive_bytes =
-        fetch_verified_https_bytes(&client, &release.url, MAX_REMOTE_SERVER_ARCHIVE_BYTES).await?;
+    let expected_sha256 = resolve_expected_sha256(&release, &client, executor).await?;
+    let archive_bytes = fetch_verified_https_bytes(
+        &client,
+        &release.url,
+        MAX_REMOTE_SERVER_ARCHIVE_BYTES,
+        RELEASE_DOWNLOAD_TIMEOUT,
+        executor,
+    )
+    .await?;
     ensure!(
         archive_bytes.len() > GZIP_MAGIC.len() && archive_bytes.starts_with(&GZIP_MAGIC),
         "downloaded remote server archive is empty or missing gzip header"
@@ -637,6 +718,7 @@ mod tests {
                         sha256: None,
                     },
                     client.clone(),
+                    None,
                 )
                 .await
                 .is_err(),
@@ -652,6 +734,7 @@ mod tests {
                         sha256: None,
                     },
                     client.clone(),
+                    None,
                 )
                 .await
                 .is_err(),
@@ -669,6 +752,7 @@ mod tests {
                         sha256: None,
                     },
                     client,
+                    None,
                 )
                 .await
                 .is_err(),
@@ -757,6 +841,7 @@ mod tests {
                     sha256: None,
                 },
                 client.clone(),
+                None,
             )
             .await
             .expect("verified GitHub release asset should succeed");
@@ -772,6 +857,7 @@ mod tests {
                         sha256: Some("0".repeat(64)),
                     },
                     client.clone(),
+                    None,
                 )
                 .await
                 .is_err()
@@ -788,6 +874,7 @@ mod tests {
                         sha256: Some(valid_digest),
                     },
                     client,
+                    None,
                 )
                 .await
                 .is_err()

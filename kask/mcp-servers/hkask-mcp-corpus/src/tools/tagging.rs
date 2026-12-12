@@ -4,9 +4,7 @@
 //! candidate terms. The server supplies universal dimensions, document type,
 //! default expertise and published ontology anchors.
 
-use crate::batch::{
-    ADAPTIVE_CONCURRENCY_FLOOR, AdaptiveLimiter, BatchOutcome, MAX_RETRIES, retry_with_backoff,
-};
+use crate::batch::{AdaptiveLimiter, BatchOutcome, MAX_RETRIES, retry_with_backoff};
 use crate::{
     Arc, CorpusServer, LLMParameters, McpToolError, Parameters, execute_tool, json,
     normalize_concept, read_jsonl_stream, tool, tool_router,
@@ -287,7 +285,7 @@ impl CorpusServer {
                 }));
             }
 
-            let limiter = AdaptiveLimiter::new(req.concurrency, ADAPTIVE_CONCURRENCY_FLOOR);
+            let limiter = AdaptiveLimiter::shared(req.concurrency);
             let router = Arc::clone(&self.inference_router);
             // Fail-visible: no configured classifier model is a typed
             // error naming the setting — never a hidden constant.

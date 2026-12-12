@@ -1,8 +1,8 @@
 ---
 title: "Wallet MCP Server (`hkask-mcp-wallet`) — Reference"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-09
-version: "0.42.1"
+last_updated: 2026-12-11
+version: "0.42.2"
 status: "Active"
 domain: "Wallet / Payments"
 mds_categories: [domain, composition, trust, security]
@@ -52,3 +52,5 @@ Pinned by `tool_surface_pin!` against `hkask_types::wallet_wire::WALLET_TOOL_NAM
 | `wallet_send_ecash` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | Idempotency (T8), native editor approval, bearer or NUT-11 P2PK-locked Cashu token creation. Approval mismatches and declines cancel the prepared send; successful cancellation terminalizes the row, failed cancellation leaves it `reconciling` for `wallet_reconcile` (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:169-194`, `:1617-1649`). |
 | `wallet_restore_from_seed` | Recovery (approval-gated) | `pko:StepExecution` / `bibo:Report` | NUT-09 / NUT-13 deterministic restore across allowlisted mints after native confirmation |
 | `wallet_won_settle` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | Verifies a WoN settlement transaction against its Condition and Commit and a caller-supplied chain snapshot, then requests mandatory native editor approval of the exact transaction. Does not sign or broadcast, and needs no wallet keys, so it works while the wallet DB is locked (`kask/mcp-servers/hkask-mcp-wallet/src/server.rs`, `src/won_settlement.rs`). |
+
+**Balance and mint resilience.** `wallet_balance` is per-mint fault-isolated: a mint that cannot be read appears in `mints` with an `error` field and zero balances, and the report totals exclude it rather than failing the whole read (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:850-927`). A configured NWC balance-query failure is surfaced as `nwc_error`, distinct from `nwc_configured: false` (`engine.rs:931-953`). Every Cashu mint call is bounded by `HKASK_WALLET_MINT_TIMEOUT_SECS` (default 30 s) through `TimeoutMintConnector` (`engine.rs:73-98`, `:104-230`), and mint DNS resolution has its own deadline; the CDK default transport has no request timeout of its own.

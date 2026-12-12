@@ -251,7 +251,7 @@ non-optional, so every server declares its credential boundary explicitly
 unknown ID no credentials (`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server`).
 Add an allowlist-alignment test beside the existing per-server tests, such as
 `research_allowlist_matches_actual_reads`
-(`kask/crates/kask_bridge/src/mcp_servers/tests.rs:657@research_allowlist_matches_actual_reads`).
+(`kask/crates/kask_bridge/src/mcp_servers/tests.rs:658@research_allowlist_matches_actual_reads`).
 
 #### 3. Declare the non-secret configuration boundary
 

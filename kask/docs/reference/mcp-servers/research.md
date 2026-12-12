@@ -1,7 +1,7 @@
 ---
 title: "Research MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-05
+last_updated: 2026-12-11
 version: "0.40.4"
 status: "Active"
 domain: "Inference"
@@ -667,6 +667,13 @@ Three changes from the zk-reference retrieval sweep's lessons:
   registrations and `health_check_all`; not executed with keys. This
   paragraph said nine until it was recounted: nine was the count before
   `web_browse` was removed.
+- `web_ping` now reports a `database` field (`ok`, `not_configured`, or
+  `unavailable`) and degrades `status` only when the configured research
+  ledger DB is unreachable (`kask/mcp-servers/hkask-mcp-research/src/hkask_mcp_research.rs:196-236`).
+  `resolve_paper` shares the per-tool rate budget
+  (`hkask_mcp_research.rs:1189-1192`), and the Tavily, Brave, Exa, and arXiv
+  providers read response bodies through the same bounded reader as the
+  other providers (`research/providers.rs:68-84`).
 
 ## Provider selection & closed-vocabulary boundary (2026-10-09)
 

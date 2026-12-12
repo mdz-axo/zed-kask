@@ -104,6 +104,7 @@ impl StoreLock {
     fn acquire(root: &Path) -> Result<Self, StorageError> {
         let file = OpenOptions::new()
             .create(true)
+            .truncate(false)
             .read(true)
             .write(true)
             .open(root.join("store.lock"))
@@ -117,6 +118,7 @@ impl StoreLock {
     fn try_acquire(root: &Path) -> Result<Self, StorageError> {
         let file = OpenOptions::new()
             .create(true)
+            .truncate(false)
             .read(true)
             .write(true)
             .open(root.join("store.lock"))
@@ -860,7 +862,6 @@ mod deletion_tests {
             })
         };
         let upload_thread = {
-            let barrier = barrier.clone();
             let sha256 = sha256.clone();
             let owner_b = owner_b.clone();
             std::thread::spawn(move || {

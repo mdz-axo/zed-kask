@@ -23,10 +23,7 @@ impl TavilyProvider {
     /// the success body text; the caller parses it with its own message.
     async fn read_body_or_classify_error(resp: reqwest::Response) -> Result<String, WebError> {
         let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| WebError::ProviderUnavailable(format!("Tavily body read failed: {e}")))?;
+        let body = super::read_provider_response_text(resp, "Tavily").await?;
         if !status.is_success() {
             return Err(match status.as_u16() {
                 401 | 403 => WebError::ProviderUnavailable(format!("Tavily auth error: {status}")),

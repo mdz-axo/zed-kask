@@ -194,6 +194,35 @@ impl ResearchServer {
             }
 
             let providers = self.pool.health_check().await;
+            let database = match &self.research_db {
+                None => "not_configured".to_string(),
+                Some(pool) => match pool.get() {
+                    Ok(connection) => match connection.query_row("SELECT 1", [], |_| Ok(())) {
+                        Ok(()) => "ok".to_string(),
+                        Err(error) => {
+                            tracing::warn!(
+                                target: "hkask.web",
+                                %error,
+                                "web_ping research DB probe failed"
+                            );
+                            "unavailable".to_string()
+                        }
+                    },
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "hkask.web",
+                            %error,
+                            "web_ping research DB pool acquisition failed"
+                        );
+                        "unavailable".to_string()
+                    }
+                },
+            };
+            let status = if database == "unavailable" {
+                "degraded"
+            } else {
+                "ok"
+            };
             // Static provider profiles live here (2026-09-30, zk-reference
             // lesson L5): the table is per-server-version constant, so it is
             // served once per ping instead of ~1KB on every web_search
@@ -206,8 +235,9 @@ impl ResearchServer {
                 .filter_map(|kind| provider_profile(kind).map(ProviderProfileOutput::from))
                 .collect();
             let output = PingOutput {
-                status: "ok".to_string(),
+                status: status.to_string(),
                 version: SERVER_VERSION.to_string(),
+                database,
                 providers,
                 provider_profiles,
             };
@@ -1157,6 +1187,9 @@ impl ResearchServer {
         }): Parameters<ResolvePaperRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "resolve_paper", async {
+            // resolve_paper reaches Crossref and OpenAlex; it shares the
+            // same per-tool rate budget as the other provider tools.
+            self.rate_limiter.check("resolve_paper")?;
             // Exactly one of query (identifier) / title (bibliographic) —
             // passing both is ambiguous, neither is empty input. Both
             // rejections name what was expected.

@@ -37,6 +37,11 @@ const COUNT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Overlap window subtracted from an author's newest archived timestamp during
 /// incremental sync, absorbing minor clock skew and delayed relay propagation.
 pub const SYNC_OVERLAP_SECS: u64 = 300;
+/// Hard bound on incremental follow-up rounds. A relay that keeps returning
+/// full pages must not keep a sync running forever.
+const MAX_INCREMENTAL_FOLLOWUP_ROUNDS: u32 = 100;
+/// Wall-clock budget for the incremental follow-up phase.
+const MAX_INCREMENTAL_FOLLOWUP_BUDGET: Duration = Duration::from_secs(600);
 /// How one author is synced this run.
 #[derive(Debug, Clone, Copy)]
 enum AuthorSyncMode {
@@ -568,7 +573,22 @@ pub async fn run_with_options(
     let mut last_round_oldest: BTreeMap<(String, PublicKey), u64> = BTreeMap::new();
     let mut incremental_truncated: BTreeSet<(String, PublicKey)> = BTreeSet::new();
     let mut followup_failed = false;
+    let mut followup_rounds = 0u32;
+    let followup_started = std::time::Instant::now();
     loop {
+        followup_rounds += 1;
+        if followup_rounds > MAX_INCREMENTAL_FOLLOWUP_ROUNDS
+            || followup_started.elapsed() >= MAX_INCREMENTAL_FOLLOWUP_BUDGET
+        {
+            tracing::warn!(
+                target: "hkask.mcp.nostr_relay",
+                rounds = followup_rounds,
+                elapsed_secs = followup_started.elapsed().as_secs(),
+                "incremental follow-up bound reached; stopping pagination"
+            );
+            followup_failed = true;
+            break;
+        }
         let mut followups: Vec<(RelayUrl, Vec<Filter>)> = Vec::new();
         for (url, relay_modes) in &modes {
             let relay_key = url.to_string();

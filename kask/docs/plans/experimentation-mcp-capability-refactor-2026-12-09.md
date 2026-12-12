@@ -1,7 +1,7 @@
 ---
 title: "Experimentation MCP Capability Recomposition — Refactor Architecture Plan"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 version: "0.1.0"
 status: "Implemented; evaluation pending"
 domain: "Experimentation"
@@ -31,7 +31,7 @@ researcher understands:
    continue, redirect, or stop?
 5. **Resolve honestly** — what did we learn, who decided, and what happens next?
 
-The eight-tool MCP surface remains. The registry remains a registry and lab
+The ten-tool MCP surface remains. The registry remains a registry and lab
 notebook; it does not become a search executor, an evaluator, or a paper
 writer. No Sakana repository is imported as a runtime dependency.
 
@@ -69,7 +69,7 @@ writer. No Sakana repository is imported as a runtime dependency.
 
 ### 1.4 Standing constraints
 
-- Preserve the existing eight-tool contract unless a behavior slice explicitly
+- Preserve the existing ten-tool contract unless a behavior slice explicitly
   changes it.
 - One domain per commit; structure-only commits have unchanged assertions and
   green tests; behavior changes are separate commits (`RA-CS-1`).
@@ -116,8 +116,8 @@ not edited by this plan.
 
 ### 2.4 Current-state anchors
 
-- Eight tools are registered and schema-pinned:
-  `kask/mcp-servers/hkask-mcp-experimentation/src/server.rs:350-817`,
+- Ten tools are registered and schema-pinned:
+  `kask/mcp-servers/hkask-mcp-experimentation/src/server.rs:531-1112`,
   `src/hkask_mcp_experimentation.rs:139-183`.
 - `ExperimentProposal` has thirteen fields and borrows caller data:
   `kask/crates/hkask-experimentation/src/store.rs:109-125`.
@@ -460,12 +460,11 @@ separates `evaluator_report_refs` from `declared_assumptions`; and
 
 **Changes**
 
-- Describe the five capabilities before the eight-tool inventory.
+- Describe the five capabilities before the ten-tool inventory.
 - Show continuation, stage, review, and evidence examples.
 - Delete superseded explanatory text that describes a flat tool list only.
-- Update the active predecessor plan
-  `predictive-curator-experimentation-refactor-plan-2026-12-07.md` only by
-  cross-reference; do not rewrite another session's history.
+- The predecessor reliability/readback plan was retired into git history
+  on 2026-12-11; this plan is its successor.
 
 ### Slice M — Executor math parity (conditional, not part of the registry)
 
@@ -727,7 +726,7 @@ cargo test -p hkask-mcp-experimentation --lib --tests
 - [x] Baseline, admission, confirmation, and held-out stages are distinguishable.
 - [x] `ReviewSnapshot` shows budget, stage coverage, evidence/assumptions,
       contract, and resolution without ranking a winner.
-- [x] The eight-tool surface and `algedonic_reference` invariant remain.
+- [x] The ten-tool surface and `algedonic_reference` invariant remain.
 - [x] No Python/TypeScript runtime or Sakana dependency is added.
 - [x] The mathematical parity specification is honored by any future executor
       implementation, including its deliberate divergences and undefined-value

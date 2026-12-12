@@ -2770,7 +2770,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "a qualitative change in a system's macroscopic state as a control parameter crosses a boundary: nonanalytic thermodynamic behavior (continuous) or phase coexistence with hysteresis (first-order)",
         definition: "Ehrenfest classification as sharpened by Onsager and Wilson: a continuous transition is marked by a vanishing order parameter and diverging susceptibility/correlation length; a first-order transition by discontinuous order parameter, coexistence, and hysteresis. In zed-kask it names the class of phenomenon the `patterns` skill diagnoses, never a license to call every regime shift a phase transition without an order parameter, a control parameter and a signature. The nameable violation: 'tipping point' used as an unanchored metaphor for any sudden change.",
         constituents: &["entropy", "order_parameter"],
-        authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Onsager, 'Crystal Statistics. I. A Two-Dimensional Model with an Order-Disorder Transition', Physical Review 65, 117 (1944), doi:10.1103/PhysRev.65.117; Wilson, 'Renormalization Group and Critical Phenomena. I', Physical Review B 4, 3174 (1971), doi:10.1103/physrevb.4.3174",
+        authority: "operator ruling 2026-12-01 (patterns skill design, .agents/skills/patterns/SKILL.md); Onsager, 'Crystal Statistics. I. A Two-Dimensional Model with an Order-Disorder Transition', Physical Review 65, 117 (1944), doi:10.1103/PhysRev.65.117; Wilson, 'Renormalization Group and Critical Phenomena. I', Physical Review B 4, 3174 (1971), doi:10.1103/physrevb.4.3174",
     },
     DerivedConcept {
         term: "order_parameter",
@@ -2778,7 +2778,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "the measurable quantity that is zero in the symmetric phase and non-zero in the symmetry-broken phase, vanishing continuously at a continuous transition",
         definition: "Landau–Ginzburg order-parameter construction, anchored here on the exactly solved Onsager lattice and Wilson's RG treatment: magnetization for the Ising case, mean alignment for flocking, pattern amplitude for Turing modes. In zed-kask it is the mandatory typed handle of a `patterns` skill claim — a diagnosis without a named order parameter is not a diagnosis. The nameable violation: naming an order parameter that is not measured, estimated, or explicitly declared absent.",
         constituents: &["phase_transition"],
-        authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Onsager, Physical Review 65, 117 (1944), doi:10.1103/PhysRev.65.117; Wilson, Physical Review B 4, 3174 (1971), doi:10.1103/physrevb.4.3174",
+        authority: "operator ruling 2026-12-01 (patterns skill design, .agents/skills/patterns/SKILL.md); Onsager, Physical Review 65, 117 (1944), doi:10.1103/PhysRev.65.117; Wilson, Physical Review B 4, 3174 (1971), doi:10.1103/physrevb.4.3174",
     },
     DerivedConcept {
         term: "renormalization_group",
@@ -2786,7 +2786,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "the transformation of a system's description to a coarser scale by integrating out short-scale degrees of freedom; its fixed points and flows organize universality classes and critical behavior",
         definition: "Wilson's transformation-group picture: successive coarse-grainings trace flow in coupling space; relevant operators grow, irrelevant ones die, and fixed points define universality classes and critical exponents. In zed-kask it grounds the claim that microscopically different systems share macroscopic fate — and is the theoretical basis for `patterns` treating scale invariance as evidence of a critical fixed point. The nameable violation: invoking 'renormalization' as a synonym for 'zooming out' with no fixed point, flow, or relevant/irrelevant distinction exhibited.",
         constituents: &["phase_transition"],
-        authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Wilson, Physical Review B 4, 3174 (1971), doi:10.1103/physrevb.4.3174; Wilson & Kogut, 'The renormalization group and the epsilon expansion', Physics Reports 12, 75 (1974), doi:10.1016/0370-1573(74)90023-4",
+        authority: "operator ruling 2026-12-01 (patterns skill design, .agents/skills/patterns/SKILL.md); Wilson, Physical Review B 4, 3174 (1971), doi:10.1103/physrevb.4.3174; Wilson & Kogut, 'The renormalization group and the epsilon expansion', Physics Reports 12, 75 (1974), doi:10.1016/0370-1573(74)90023-4",
     },
     DerivedConcept {
         term: "critical_exponent",
@@ -2798,7 +2798,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "the power-law exponent governing how a singular quantity (order parameter, susceptibility, correlation length, heat capacity) vanishes or diverges as the critical point is approached",
         definition: "Exponents beta, gamma, nu, eta, alpha and their scaling relations (e.g. hyperscaling 2 - alpha = d*nu) define a universality class. In zed-kask, a `measured_signature` tier claim under `patterns` must carry at least one named exponent (or an explicitly declared bounded estimate) with its source; unanchored exponent vocabulary without a measurement is structural_analogy at best. The nameable violation: quoting 'critical exponents' as atmosphere while the measurement, if any, lives in none of them.",
         constituents: &["phase_transition", "renormalization_group"],
-        authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Wilson, Physical Review B 4, 3174 (1971), doi:10.1103/physrevb.4.3174; Wilson & Kogut, Physics Reports 12, 75 (1974), doi:10.1016/0370-1573(74)90023-4",
+        authority: "operator ruling 2026-12-01 (patterns skill design, .agents/skills/patterns/SKILL.md); Wilson, Physical Review B 4, 3174 (1971), doi:10.1103/physrevb.4.3174; Wilson & Kogut, Physics Reports 12, 75 (1974), doi:10.1016/0370-1573(74)90023-4",
     },
     DerivedConcept {
         term: "universality_class",
@@ -2810,7 +2810,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "the set of microscopically distinct systems sharing the same critical exponents and scaling functions, fixed by dimensionality, symmetry and range of interactions rather than by microscopic detail",
         definition: "The renormalization-group explanation for why the Ising lattice, liquid-gas critical points and uniaxial ferromagnets share exponents: the fixed point, not the microscopic model, selects exponents. In zed-kask a `patterns` claim of 'same universality class' asserts shared exponents and requires the exponents (or unambiguous equivalents) to be exhibited; 'same qualitative behavior' is not a universality-class claim. The nameable violation: assigning a universality class by visual resemblance.",
         constituents: &["renormalization_group", "critical_exponent"],
-        authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Wilson, Physical Review B 4, 3174 (1971), doi:10.1103/physrevb.4.3174; Wilson & Kogut, Physics Reports 12, 75 (1974), doi:10.1016/0370-1573(74)90023-4",
+        authority: "operator ruling 2026-12-01 (patterns skill design, .agents/skills/patterns/SKILL.md); Wilson, Physical Review B 4, 3174 (1971), doi:10.1103/physrevb.4.3174; Wilson & Kogut, Physics Reports 12, 75 (1974), doi:10.1016/0370-1573(74)90023-4",
     },
     DerivedConcept {
         term: "self_similarity",
@@ -2823,7 +2823,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "invariance of form under change of scale, exact (self-similar fractals) or statistical, quantified by a fractal/box-counting dimension and the range of scales over which the scaling holds",
         definition: "Mandelbrot's fractal geometry: sets whose Hausdorff/box-counting dimension exceeds their topological dimension, with scale invariance over a bounded range (no real object is scale-free at all scales — the scaling range must be stated). In zed-kask it grounds the `patterns` scale-invariance mode: a claim ships with measured D and the measured scale range, or it is analogy, not measurement. The nameable violation: 'fractal' asserted from visual irregularity with no dimension estimate and no scaling range.",
         constituents: &["renormalization_group"],
-        authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Mandelbrot, The Fractal Geometry of Nature (Freeman, 1982); Mandelbrot, Fractals and Chaos (Springer, 2004), doi:10.1007/978-1-4757-4017-2",
+        authority: "operator ruling 2026-12-01 (patterns skill design, .agents/skills/patterns/SKILL.md); Mandelbrot, The Fractal Geometry of Nature (Freeman, 1982); Mandelbrot, Fractals and Chaos (Springer, 2004), doi:10.1007/978-1-4757-4017-2",
     },
     DerivedConcept {
         term: "self_organized_criticality",
@@ -2835,7 +2835,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "a driven dissipative system self-tunes to a critical operating point without an external tuning parameter, yielding scale-free event-size distributions and 1/f-type noise",
         definition: "Bak, Tang and Wiesenfeld's sandpile argument: slow driving plus fast local relaxation drives the bulk to a critical attractor; avalanche size and duration distributions are power laws with no characteristic scale. In zed-kask it is the required rubric for any 'everything is critical' claim: absent the separation of driving vs relaxation timescales, a power law is evidence of tuned criticality or of a market of causes, not of SOC. The nameable violation: reporting a power law and declaring self-organized criticality with no driving, dissipation and timescale separation exhibited.",
         constituents: &["phase_transition", "self_similarity"],
-        authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Bak, Tang & Wiesenfeld, 'Self-organized criticality: An explanation of the 1/f noise', Physical Review Letters 59, 381 (1987), doi:10.1103/PhysRevLett.59.381",
+        authority: "operator ruling 2026-12-01 (patterns skill design, .agents/skills/patterns/SKILL.md); Bak, Tang & Wiesenfeld, 'Self-organized criticality: An explanation of the 1/f noise', Physical Review Letters 59, 381 (1987), doi:10.1103/PhysRevLett.59.381",
     },
     DerivedConcept {
         term: "period_doubling",
@@ -2848,7 +2848,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "the universal cascade of period-doubling bifurcations by which a smooth one-parameter map accumulates at chaos, with bifurcation ratios converging to the Feigenbaum constant delta ~ 4.669",
         definition: "Feigenbaum's universality: the ratios of successive bifurcation intervals converge geometrically to delta = 4.669201..., independent of the specific unimodal map — the first quantitative evidence that routes to chaos are universal, later grounded in RG. In zed-kask it names the falsifiable content of 'this system is going chaotic': an Feigenbaum-ratio measurement, a Lyapunov exponent sign change, or both. 'Looks irregular' is not period doubling. The nameable violation: citing chaos for bounded irregularity with no cascade, exponent, or bifurcation diagram.",
         constituents: &["self_similarity"],
-        authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Feigenbaum, 'Quantitative Universality for a Class of Nonlinear Transformations', Journal of Statistical Physics 19, 25 (1978), doi:10.1007/bf01020332",
+        authority: "operator ruling 2026-12-01 (patterns skill design, .agents/skills/patterns/SKILL.md); Feigenbaum, 'Quantitative Universality for a Class of Nonlinear Transformations', Journal of Statistical Physics 19, 25 (1978), doi:10.1007/bf01020332",
     },
     DerivedConcept {
         term: "collective_motion",
@@ -2861,7 +2861,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "long-range ordered motion of self-propelled agents aligning their headings above a noise threshold, with Toner–Tu hydrodynamics replacing equilibrium XY physics in the ordered phase",
         definition: "Vicsek et al.'s self-driven particle transition (disorder to flocking as noise drops below a critical value) and Toner & Tu's hydrodynamic theory showing moving polar order is stable in 2D with anomalous sound modes. In zed-kask it grounds the `patterns` flocking mode: claims require an alignment mechanism (metric/topological), an order parameter (mean resultant direction), and motion (the order is moving, not static — the moving-XY distinction from equilibrium XY). The nameable violation: calling any correlated crowd 'a flock' without an alignment rule and a moving ordered phase.",
         constituents: &["order_parameter", "phase_transition"],
-        authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Vicsek, Czirók, Ben-Jacob, Cohen & Shochet, 'Novel Type of Phase Transition in a System of Self-Driven Particles', Physical Review Letters 75, 1226 (1995), doi:10.1103/physrevlett.75.1226; Toner & Tu, 'Long-Range Order in a Two-Dimensional Dynamical XY Model: How Birds Fly Together', Physical Review Letters 75, 4326 (1995), doi:10.1103/physrevlett.75.4326",
+        authority: "operator ruling 2026-12-01 (patterns skill design, .agents/skills/patterns/SKILL.md); Vicsek, Czirók, Ben-Jacob, Cohen & Shochet, 'Novel Type of Phase Transition in a System of Self-Driven Particles', Physical Review Letters 75, 1226 (1995), doi:10.1103/physrevlett.75.1226; Toner & Tu, 'Long-Range Order in a Two-Dimensional Dynamical XY Model: How Birds Fly Together', Physical Review Letters 75, 4326 (1995), doi:10.1103/physrevlett.75.4326",
     },
     DerivedConcept {
         term: "reaction_diffusion_pattern",
@@ -2874,7 +2874,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "stable spatial patterns arising when a homogeneous steady state of a reaction-diffusion system destabilizes under differential diffusion (activator-inhibitor), selecting a characteristic wavelength",
         definition: "Turing's 1952 mechanism: diffusion, normally homogenizing, destabilizes a well-mixed homogeneous state when the inhibitor diffuses sufficiently faster than the activator, yielding stationary periodic patterns (spots, stripes, labyrinths) with a selected wavelength. In zed-kask it is the reference for spot/stripe biological and chemical pattern claims: requires a candidate activator/inhibitor pair and a wavelength selection mechanism — a static pattern with no candidate kinetics is analogy, not diagnosis. The nameable violation: stripes 'look Turing' with no activator/inhibitor and no wavelength argument.",
         constituents: &["phase_transition"],
-        authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Turing, 'The chemical basis of morphogenesis', Philosophical Transactions of the Royal Society B 237, 37–72 (1952), doi:10.1098/rstb.1952.0012",
+        authority: "operator ruling 2026-12-01 (patterns skill design, .agents/skills/patterns/SKILL.md); Turing, 'The chemical basis of morphogenesis', Philosophical Transactions of the Royal Society B 237, 37–72 (1952), doi:10.1098/rstb.1952.0012",
     },
     DerivedConcept {
         term: "kuramoto_synchronization",
@@ -2887,7 +2887,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "collective frequency locking of a population of coupled phase oscillators above a critical coupling strength, with a smooth order-parameter transition analyzed exactly for uniform frequency distributions",
         definition: "Kuramoto's reduction of coupled-oscillator dynamics to phase equations: above critical coupling K_c, a macroscopic fraction of oscillators locks to a common frequency while the population's order parameter grows continuously from zero. In zed-kask it is the reference for synchronization claims — fireflies, neurons, power grids, metronomes: requires a population of identifiable oscillators, a coupling, and an order parameter, not merely 'things firing together'. The nameable violation: citing synchrony of events without oscillators, coupling, or a locking transition.",
         constituents: &["order_parameter", "phase_transition"],
-        authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Kuramoto, 'Self-entrainment of a population of coupled non-linear oscillators', in Lecture Notes in Physics 39, Springer (1975), doi:10.1007/bfb0013365 (as recorded in OpenAlex W2075032588); Kuramoto, Chemical Oscillations, Waves, and Turbulence, Springer (1984)",
+        authority: "operator ruling 2026-12-01 (patterns skill design, .agents/skills/patterns/SKILL.md); Kuramoto, 'Self-entrainment of a population of coupled non-linear oscillators', in Lecture Notes in Physics 39, Springer (1975), doi:10.1007/bfb0013365 (as recorded in OpenAlex W2075032588); Kuramoto, Chemical Oscillations, Waves, and Turbulence, Springer (1984)",
     },
     DerivedConcept {
         term: "structural_analogy",
@@ -2900,7 +2900,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "an alignment between two systems that maps relations between entities (not surface attributes), licensed by shared relational structure and disciplined by the mismatches it cannot map",
         definition: "Gentner's structure-mapping theory: analogies preserve and project relational systems (causes, roles, predicates) between base and target; systematicity is preferred over literal similarity or mere attribute overlap. In zed-kask it is the epistemic engine of the `patterns` skill — every pattern claim is a structure-mapping with declared mapped relations, declared mismatches, and a discriminating observation — not attribution by resemblance. The nameable violation: 'it looks like X' with no mapped relations, no mismatches, and no discriminator.",
         constituents: &["inductive_inference"],
-        authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Gentner, 'Structure-Mapping: A Theoretical Framework for Analogy', Cognitive Science 7(2), 155–170 (1983), doi:10.1207/s15516709cog0702_3",
+        authority: "operator ruling 2026-12-01 (patterns skill design, .agents/skills/patterns/SKILL.md); Gentner, 'Structure-Mapping: A Theoretical Framework for Analogy', Cognitive Science 7(2), 155–170 (1983), doi:10.1207/s15516709cog0702_3",
     },
     DerivedConcept {
         term: "magic_number",

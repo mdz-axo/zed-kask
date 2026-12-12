@@ -1,7 +1,7 @@
 ---
 title: "media_panel — Reference: Media Viewer Interaction Model"
 audience: [developers extending the media panel or media widget]
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 version: "3.5.1"
 status: "Active"
 domain: "Media"
@@ -223,7 +223,7 @@ file — the panel shows it on the status line like any other refused edit.
 Published assets, imports, transcript renders, and deletions carry
 `gallery_changed: true` only after their durable gallery transition succeeds —
 the viewer reads the completed-result field
-(`tool_result_changed_gallery`, `crates/media_panel/src/media_viewer/wire.rs:1987`)
+(`tool_result_changed_gallery`, `crates/media_panel/src/media_viewer/wire.rs:1957`)
 inside `ingest_tool_result`
 (`crates/media_panel/src/media_viewer.rs:1277`). The panel observes that
 completed-result field rather than classifying tool names; read-only

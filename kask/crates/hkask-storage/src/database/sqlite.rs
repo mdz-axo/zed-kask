@@ -137,7 +137,10 @@ impl SqliteDriver {
     /// — does NOT use `HKASK_DB_PASSPHRASE` / SQLCipher.
     pub fn file_pool(path: &str) -> Result<Pool<SqliteConnectionManager>, r2d2::Error> {
         let manager = SqliteConnectionManager::file(path).with_init(|conn| {
-            init_wal_pragmas(conn).ok();
+            // A silently skipped PRAGMA leaves the gallery on SQLite defaults
+            // (no WAL, busy_timeout=0), so contention fails immediately with
+            // SQLITE_BUSY instead of waiting. Fail pool creation instead.
+            init_wal_pragmas(conn)?;
             Ok(())
         });
         Pool::builder().build(manager)

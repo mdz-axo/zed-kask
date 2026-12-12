@@ -170,8 +170,22 @@ async fn selected_errors_are_unchanged_without_fallback() {
             std::mem::discriminant(&failure())
         );
         assert_eq!(error.to_string(), failure().to_string());
-        assert_eq!(calls.lock().expect("calls").len(), 1);
-        assert_eq!(calls.lock().expect("calls")[0].0, "openrouter");
+        // Transient connection failures are retried up to the default
+        // three attempts; permanent failures are not retried. Either way
+        // the error type/message is unchanged and no other provider runs.
+        let expected_calls = if matches!(failure(), InferenceError::Connection(_)) {
+            3
+        } else {
+            1
+        };
+        assert_eq!(calls.lock().expect("calls").len(), expected_calls);
+        assert!(
+            calls
+                .lock()
+                .expect("calls")
+                .iter()
+                .all(|call| call.0 == "openrouter")
+        );
     }
 }
 
@@ -577,7 +591,13 @@ async fn real_provider_http_failures_preserve_type_without_fallback() {
                 assert!(matches!(error, InferenceError::Auth(_)));
             }
             assert!(error.to_string().contains("sentinel rejection"));
-            assert_eq!(selected.requests.lock().expect("selected").len(), 1);
+            // 500 is transient and retried (3 attempts); 401 is permanent
+            // and dispatched once. The unselected provider is never called.
+            let expected_requests = if status == 500 { 3 } else { 1 };
+            assert_eq!(
+                selected.requests.lock().expect("selected").len(),
+                expected_requests
+            );
             assert!(other.requests.lock().expect("unselected").is_empty());
         }
     }

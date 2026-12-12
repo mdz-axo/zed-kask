@@ -3,9 +3,166 @@
 
 use hkask_types::{InferenceError, MediaGenerateParams};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Retry/breaker policy for the child-local media provider path.
+///
+/// The media server calls providers directly (no zed bridge), so it needs the
+/// same stability discipline the bridge applies to chat: bounded retries for
+/// transient failures and a per-provider circuit breaker. Permanent failures
+/// (auth, configuration, model/request errors) are never retried.
+#[derive(Debug, Clone)]
+pub struct MediaResilienceConfig {
+    pub max_attempts: u32,
+    pub base_delay: Duration,
+    pub max_delay: Duration,
+    pub failure_threshold: u32,
+    pub open_duration: Duration,
+}
+
+impl Default for MediaResilienceConfig {
+    fn default() -> Self {
+        Self {
+            max_attempts: 3,
+            base_delay: Duration::from_millis(500),
+            max_delay: Duration::from_secs(8),
+            failure_threshold: 3,
+            open_duration: Duration::from_secs(60),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct BreakerState {
+    consecutive_failures: u32,
+    open_until: Option<Instant>,
+    half_open_in_flight: bool,
+}
+
+/// Per-provider circuit breakers for media dispatch.
+#[derive(Debug)]
+pub struct MediaResilience {
+    config: MediaResilienceConfig,
+    breakers: Mutex<HashMap<&'static str, BreakerState>>,
+}
+
+impl Default for MediaResilience {
+    fn default() -> Self {
+        Self::new(MediaResilienceConfig::default())
+    }
+}
+
+impl MediaResilience {
+    #[must_use]
+    pub fn new(config: MediaResilienceConfig) -> Self {
+        Self {
+            config,
+            breakers: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn is_transient(error: &InferenceError) -> bool {
+        matches!(
+            error,
+            InferenceError::Timeout(_)
+                | InferenceError::Connection(_)
+                | InferenceError::Overloaded(_)
+        )
+    }
+
+    fn check(&self, provider: &'static str) -> Result<(), InferenceError> {
+        let mut breakers = self.breakers.lock().unwrap_or_else(|e| e.into_inner());
+        let state = breakers.entry(provider).or_default();
+        let now = Instant::now();
+        if let Some(open_until) = state.open_until {
+            if open_until > now {
+                return Err(InferenceError::CircuitOpen(format!(
+                    "media provider {provider} circuit is open"
+                )));
+            }
+            // Cooldown elapsed: allow exactly one half-open probe.
+            if state.half_open_in_flight {
+                return Err(InferenceError::CircuitOpen(format!(
+                    "media provider {provider} circuit is half-open"
+                )));
+            }
+            state.half_open_in_flight = true;
+        }
+        Ok(())
+    }
+
+    fn record_success(&self, provider: &'static str) {
+        let mut breakers = self.breakers.lock().unwrap_or_else(|e| e.into_inner());
+        breakers.insert(provider, BreakerState::default());
+    }
+
+    fn record_failure(&self, provider: &'static str) {
+        let mut breakers = self.breakers.lock().unwrap_or_else(|e| e.into_inner());
+        let state = breakers.entry(provider).or_default();
+        state.consecutive_failures = state.consecutive_failures.saturating_add(1);
+        state.half_open_in_flight = false;
+        if state.consecutive_failures >= self.config.failure_threshold {
+            state.open_until = Some(Instant::now() + self.config.open_duration);
+        }
+    }
+
+    fn backoff_delay(&self, attempt: u32) -> Duration {
+        let exponent = attempt.saturating_sub(1).min(16);
+        let scaled = self
+            .config
+            .base_delay
+            .checked_mul(1u32 << exponent)
+            .unwrap_or(self.config.max_delay)
+            .min(self.config.max_delay);
+        // Up to 25% jitter so concurrent callers do not retry in lockstep.
+        let jitter_ceiling_ms = (scaled.as_millis() as u64 / 4).max(1);
+        let jitter_ms = u64::from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0),
+        ) % jitter_ceiling_ms;
+        scaled + Duration::from_millis(jitter_ms)
+    }
+
+    async fn execute(
+        &self,
+        provider: &dyn MediaProvider,
+        op: MediaOp,
+        params: &MediaGenerateParams,
+    ) -> Result<Value, InferenceError> {
+        let provider_id = provider.id();
+        self.check(provider_id)?;
+        let mut attempt = 0u32;
+        loop {
+            attempt += 1;
+            match provider.execute(op, params).await {
+                Ok(value) => {
+                    self.record_success(provider_id);
+                    return Ok(value);
+                }
+                Err(error) if Self::is_transient(&error) => {
+                    self.record_failure(provider_id);
+                    if attempt >= self.config.max_attempts {
+                        return Err(error);
+                    }
+                    tokio::time::sleep(self.backoff_delay(attempt)).await;
+                }
+                Err(error) => {
+                    // The provider answered; the request was rejected. That is
+                    // not an availability failure, so it must not open the
+                    // breaker — but it is also not retried.
+                    self.record_success(provider_id);
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
 
 /// A research-media operation. Each provider declares which subset it
 /// [`MediaProvider::supports`].
@@ -82,6 +239,199 @@ mod tests {
                 async move { Ok(serde_json::json!({"provider": self.0, "model": params.model})) },
             )
         }
+    }
+
+    struct FlakyProvider {
+        id: &'static str,
+        remaining_failures: std::sync::atomic::AtomicU32,
+        calls: std::sync::atomic::AtomicU32,
+    }
+
+    impl MediaProvider for FlakyProvider {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn supports(&self, _: MediaOp) -> bool {
+            true
+        }
+        fn execute<'a>(
+            &'a self,
+            _: MediaOp,
+            _: &'a MediaGenerateParams,
+        ) -> Pin<Box<dyn Future<Output = Result<Value, InferenceError>> + Send + 'a>> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let fails = self
+                .remaining_failures
+                .try_update(
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                    |remaining| remaining.checked_sub(1),
+                )
+                .is_ok();
+            Box::pin(async move {
+                if fails {
+                    Err(InferenceError::Connection("transient".into()))
+                } else {
+                    Ok(serde_json::json!({"ok": true}))
+                }
+            })
+        }
+    }
+
+    struct AlwaysFailProvider {
+        id: &'static str,
+        calls: std::sync::atomic::AtomicU32,
+        error: fn() -> InferenceError,
+    }
+
+    impl MediaProvider for AlwaysFailProvider {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn supports(&self, _: MediaOp) -> bool {
+            true
+        }
+        fn execute<'a>(
+            &'a self,
+            _: MediaOp,
+            _: &'a MediaGenerateParams,
+        ) -> Pin<Box<dyn Future<Output = Result<Value, InferenceError>> + Send + 'a>> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let error = (self.error)();
+            Box::pin(async move { Err(error) })
+        }
+    }
+
+    fn test_resilience(max_attempts: u32, failure_threshold: u32) -> MediaResilience {
+        MediaResilience::new(MediaResilienceConfig {
+            max_attempts,
+            base_delay: Duration::from_millis(1),
+            max_delay: Duration::from_millis(2),
+            failure_threshold,
+            open_duration: Duration::from_secs(60),
+        })
+    }
+
+    #[tokio::test]
+    async fn transient_media_failures_retry_then_succeed() {
+        let provider = Arc::new(FlakyProvider {
+            id: "deepinfra",
+            remaining_failures: std::sync::atomic::AtomicU32::new(2),
+            calls: std::sync::atomic::AtomicU32::new(0),
+        });
+        let registry =
+            ProviderRegistry::with_resilience(vec![provider.clone()], test_resilience(3, 10));
+        let result = registry
+            .execute(
+                MediaOp::Transcribe,
+                &MediaGenerateParams {
+                    model: Some("DeepInfra/flaky-model".into()),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(result.is_ok(), "third attempt must succeed: {result:?}");
+        assert_eq!(
+            provider.calls.load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "two transient failures must be retried"
+        );
+    }
+
+    #[tokio::test]
+    async fn permanent_media_failures_are_not_retried() {
+        let provider = Arc::new(AlwaysFailProvider {
+            id: "deepinfra",
+            calls: std::sync::atomic::AtomicU32::new(0),
+            error: || InferenceError::Auth("bad key".into()),
+        });
+        let registry =
+            ProviderRegistry::with_resilience(vec![provider.clone()], test_resilience(3, 10));
+        let result = registry
+            .execute(
+                MediaOp::Transcribe,
+                &MediaGenerateParams {
+                    model: Some("DeepInfra/auth-model".into()),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(matches!(result, Err(InferenceError::Auth(_))));
+        assert_eq!(
+            provider.calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "an authorization failure must not be retried"
+        );
+    }
+
+    #[tokio::test]
+    async fn media_breaker_opens_and_short_circuits() {
+        let provider = Arc::new(AlwaysFailProvider {
+            id: "deepinfra",
+            calls: std::sync::atomic::AtomicU32::new(0),
+            error: || InferenceError::Connection("down".into()),
+        });
+        let registry =
+            ProviderRegistry::with_resilience(vec![provider.clone()], test_resilience(1, 2));
+        let params = MediaGenerateParams {
+            model: Some("DeepInfra/down-model".into()),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            assert!(matches!(
+                registry.execute(MediaOp::Transcribe, &params).await,
+                Err(InferenceError::Connection(_))
+            ));
+        }
+        assert!(matches!(
+            registry.execute(MediaOp::Transcribe, &params).await,
+            Err(InferenceError::CircuitOpen(_))
+        ));
+        assert_eq!(
+            provider.calls.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "an open breaker must not invoke the provider"
+        );
+    }
+
+    #[tokio::test]
+    async fn media_breaker_half_open_probe_closes_on_success() {
+        let provider = Arc::new(FlakyProvider {
+            id: "deepinfra",
+            remaining_failures: std::sync::atomic::AtomicU32::new(1),
+            calls: std::sync::atomic::AtomicU32::new(0),
+        });
+        let registry = ProviderRegistry::with_resilience(
+            vec![provider.clone()],
+            MediaResilience::new(MediaResilienceConfig {
+                max_attempts: 1,
+                base_delay: Duration::from_millis(1),
+                max_delay: Duration::from_millis(2),
+                failure_threshold: 1,
+                open_duration: Duration::from_millis(50),
+            }),
+        );
+        let params = MediaGenerateParams {
+            model: Some("DeepInfra/recovering-model".into()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            registry.execute(MediaOp::Transcribe, &params).await,
+            Err(InferenceError::Connection(_))
+        ));
+        assert!(matches!(
+            registry.execute(MediaOp::Transcribe, &params).await,
+            Err(InferenceError::CircuitOpen(_))
+        ));
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(
+            registry.execute(MediaOp::Transcribe, &params).await.is_ok(),
+            "the half-open probe must reach the recovered provider"
+        );
+        assert!(
+            registry.execute(MediaOp::Transcribe, &params).await.is_ok(),
+            "a successful probe must close the breaker"
+        );
     }
 
     /// expect: "My OpenRouter model never sends my media to DeepInfra."
@@ -180,12 +530,27 @@ pub(crate) fn validate_provider_local_model(model: &str) -> Result<(), Inference
 /// Registration order never grants permission to dispatch elsewhere.
 pub struct ProviderRegistry {
     providers: Vec<Arc<dyn MediaProvider>>,
+    resilience: MediaResilience,
 }
 
 impl ProviderRegistry {
     #[must_use]
     pub fn new(providers: Vec<Arc<dyn MediaProvider>>) -> Self {
-        Self { providers }
+        Self {
+            providers,
+            resilience: MediaResilience::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_resilience(
+        providers: Vec<Arc<dyn MediaProvider>>,
+        resilience: MediaResilience,
+    ) -> Self {
+        Self {
+            providers,
+            resilience,
+        }
     }
 
     /// expect: "My media goes only to the provider I selected, including on failure."
@@ -247,6 +612,8 @@ impl ProviderRegistry {
                 op.as_str()
             )));
         }
-        provider.execute(op, &params).await
+        self.resilience
+            .execute(provider.as_ref(), op, &params)
+            .await
     }
 }

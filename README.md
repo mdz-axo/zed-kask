@@ -20,16 +20,16 @@ See [`kask/docs/architecture/core/co-research-environment.md`](./kask/docs/archi
 
 - **Local, single-user, human-chaired.** Not a cloud platform, not an autonomous agent framework. The human is the principal investigator — holding the question, the judgment, and the veto — while agents hold the instruments, methods, and memory. There is no unattended autonomous loop by default: skills and the Curator escalate _to the user_, and privacy-marked threads (D100) lock model routing to local providers while disabling external-network MCP servers.
 - **Sovereign data.** Memory, ledgers, goals, experiment registries, and galleries live in local SQLCipher databases under a single passphrase (`hkask_db_passphrase`) held in your OS keychain; rotating it re-keys every managed database, with rollback on partial failure. Server infrastructure lives under a single rooted data tree (`{kask_data_dir}/`, including local Nostr relay and Blossom archives), and visible content outputs land in `~/Documents/zk-data/`. External services — inference providers (OpenRouter, DeepInfra, RunPod serverless endpoints), web research providers, and Nostr seed relays — are integrations you configure with your own credentials, not a host.
-- **Minimal-cost divergence.** Everything Kask lives under [`kask/`](./kask/) (additive — `git merge upstream/main` never touches it). Outside `kask/`, zed-kask minimizes ongoing upstream-merge, maintenance, and cognitive cost rather than raw edit count: every integration seam and every operator-approved elimination of an unused upstream subsystem is documented in [`DIVERGENCE.md`](./DIVERGENCE.md) (D1–D129; 85 active seams plus 11 removal records; 33 retired) and pinned by tests. Clean, low-coupling removals can cost less to carry than unused dependencies or brittle workarounds, while high-churn invasive edits remain discouraged. The current workspace release is **0.42.1**, tracking upstream Zed `7abc5cfe`.
+- **Minimal-cost divergence.** Everything Kask lives under [`kask/`](./kask/) (additive — `git merge upstream/main` never touches it). Outside `kask/`, zed-kask minimizes ongoing upstream-merge, maintenance, and cognitive cost rather than raw edit count: every integration seam and every operator-approved elimination of an unused upstream subsystem is documented in [`DIVERGENCE.md`](./DIVERGENCE.md) (D1–D129; 85 active seams plus 11 removal records; 33 retired) and pinned by tests. Clean, low-coupling removals can cost less to carry than unused dependencies or brittle workarounds, while high-churn invasive edits remain discouraged. The current workspace release is **0.42.2**, tracking upstream Zed `7abc5cfe`.
 
 ## What you get
 
 ### Skills
 
-**67 skills** execute inside the agent panel. A skill is a _process_, not a prompt: its `SKILL.md` body is injected into the conversation via the `skill` tool, and the model — the executor — self-iterates against the convergence criteria the body describes using built-in host instruments:
+**68 skills** execute inside the agent panel. A skill is a _process_, not a prompt: its `SKILL.md` body is injected into the conversation via the `skill` tool, and the model — the executor — self-iterates against the convergence criteria the body describes using built-in host instruments:
 
 - `lisp_eval` — a sandboxed Lisp interpreter (no I/O, no network, bounded steps and depth) for deterministic checks and arithmetic.
-- `render_template` — renders **250 Jinja2 templates across 62 namespaces** under [`kask/registry/templates/`](./kask/registry/templates/) for structured prompt scaffolding, with `context_path` support for large payloads.
+- `render_template` — renders **254 Jinja2 templates across 63 namespaces** under [`kask/registry/templates/`](./kask/registry/templates/) for structured prompt scaffolding, with `context_path` support for large payloads.
 - `onto_anchor` — resolves domain terms (and optional directed relation paths) along the published ontology fallback ladder (W3C RDF Data Cube, OMC, PKO/P-Plan/PROV, SEPIO, GOLEM/CIDOC-CRM, ML-Schema, derived concepts, SUMO, schema.org, Dublin Core/BIBO/CiTO, 5W1H).
 - `unfold_plan` and `lean_check` — deterministic DAG fan-out/reconsolidate planning and approval-gated local Lean/Lake proof checking.
 
@@ -56,14 +56,14 @@ The `media` MCP server is the fleet's largest (**81 tools**): research-evidence 
 
 ### MCP servers
 
-**11 built-in MCP servers** (**240 registered tools** fleet-wide, every count and generated `TOOL_NAMES` set pinned by `tool_surface_pin!` and CI-checked) are launched by the in-process governed `McpRuntime` (D3 — single spawn authority) as child processes over stdio and exposed as agent tools through `rmcp`. Each is a thin surface over in-process domain crates — the binary entrypoint is a one-line wrapper around a library `run()`. The fleet:
+**11 built-in MCP servers** (**243 registered tools** fleet-wide, every count and generated `TOOL_NAMES` set pinned by `tool_surface_pin!` and CI-checked) are launched by the in-process governed `McpRuntime` (D3 — single spawn authority) as child processes over stdio and exposed as agent tools through `rmcp`. Each is a thin surface over in-process domain crates — the binary entrypoint is a one-line wrapper around a library `run()`. The fleet:
 
 | Server | Surface | Tools |
 | --- | --- | ---: |
 | `corpus` | Document conversion, chunking, ontology-anchored tagging/embedding, grounded QA pipeline, style replicas, bundle export | 20 |
 | `curator` | Curator memory, federated corpus search, regulation query, algedonic signals, skill-use issue reporting | 18 |
-| `experimentation` | Experiment registry: pre-registered predictions, variant lineages, typed inquiry continuation, derived measurement stages, budget-enforced fitness records, held-out final evaluations, selection fossils, and a deterministic review snapshot | 8 |
-| `kata-kanban` | Toyota Kata task boards, offline NIP-100 export/import behind a privacy/path leak gate, Improvement/Coaching Kata state, and canonical functional goals | 28 |
+| `experimentation` | Experiment registry: pre-registered predictions, variant lineages, typed inquiry continuation, derived measurement stages, budget-enforced fitness records, held-out final evaluations, selection fossils, and a deterministic review snapshot | 10 |
+| `kata-kanban` | Toyota Kata task boards, offline NIP-100 export/import behind a privacy/path leak gate, Improvement/Coaching Kata state, and canonical functional goals | 29 |
 | `media` | Research-evidence ingestion, gallery annotation, transcription, educt transcript layers, time-keyed video/audio layers, reels, redactions | 81 |
 | `nostr-blossom` | Local Blossom media sidecar (`BUD-01`/`BUD-02`/`BUD-06`/`BUD-11`) storing allowlisted authors' content-addressed blobs | 3 |
 | `nostr-client` | Read Nostr across the local relay and seed relays, plus editor-signed publishing (notes, articles, profiles, highlights, NIP-34 Git, NIP-100 Kanban, lists, zaps) and Blossom archive/mirror | 27 |
@@ -100,7 +100,7 @@ reference corpus.
 
 Tagged releases publish a `zed-kask-<version>-x86_64-unknown-linux-gnu.tar.gz`
 archive and its `.sha256` checksum on the [GitHub Releases](https://github.com/mdz-axo/zed-kask/releases)
-page. For `v0.42.1`:
+page. For `v0.42.2`:
 
 #### 1. Install the system prerequisites
 
@@ -130,7 +130,7 @@ sudo pacman -S ffmpeg poppler
 #### 2. Download and install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --binary
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh | bash -s -- --binary
 ```
 
 The installer downloads the release archive, verifies it against the
@@ -142,7 +142,7 @@ Lean/Lake toolchain.
 The `zk-ref-open` reference corpus installs by default. To skip it:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --binary --skip-corpora
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh | bash -s -- --binary --skip-corpora
 ```
 
 To inspect the script before running it, replace `| bash -s --` with
@@ -207,7 +207,7 @@ cannot link against Zed's own bundled libraries.
 #### 2. Build and install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --source
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh | bash -s -- --source
 ```
 
 To build from an existing checkout, run the installer directly:
@@ -233,7 +233,7 @@ Environment variables the installer honors:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `HKASK_VERSION` | `0.42.1` (the bootstrap wrapper) | Pin a release tag (e.g. `0.42.1`) |
+| `HKASK_VERSION` | `0.42.2` (the bootstrap wrapper) | Pin a release tag (e.g. `0.42.2`) |
 | `HKASK_BINARY_MODE` | `false` | `true` for `--binary`, `false` for `--source` |
 | `HKASK_RELEASE_URL_BASE` | the `v<version>` GitHub release | Override the release archive directory |
 | `HKASK_CORPUS_URL_BASE` | GitHub releases; each corpus reads its manifest's `release_tag` (`corpus-<id>-<run_id>`; legacy manifests use the frozen rolling `corpus-<id>`) | Override the corpus bundle download base |

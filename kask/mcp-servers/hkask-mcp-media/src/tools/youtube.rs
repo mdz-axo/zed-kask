@@ -179,6 +179,9 @@ impl MediaServer {
         Parameters(YoutubeSearchRequest { query, max_results }): Parameters<YoutubeSearchRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "youtube_search", async {
+            // A paid provider request is heavy work; share the four-slot
+            // authority instead of bypassing it.
+            let _admission = self.admit_heavy_operation()?;
             if query.trim().is_empty() {
                 return Err(McpToolError::invalid_argument("query must not be empty"));
             }

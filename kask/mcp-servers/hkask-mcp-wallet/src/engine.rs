@@ -13,19 +13,30 @@
 //! - Zero secrets or raw spendable tokens appear in error messages or logs.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::str::FromStr as _;
 use std::sync::Arc;
+use std::time::Duration;
 
-use cdk::Amount;
 use cdk::amount::SplitTarget;
+use cdk::mint_url::MintUrl;
 use cdk::nuts::{
-    CurrencyUnit, PaymentMethod, Proof, PublicKey, SecretKey, SpendingConditions, Token,
+    BatchCheckMintQuoteRequest, BatchMintRequest, CheckStateRequest, CheckStateResponse,
+    CurrencyUnit, Id, KeySet, KeysetResponse, MeltRequest, MintInfo, MintRequest, MintResponse,
+    PaymentMethod, Proof, PublicKey, RestoreRequest, RestoreResponse, SecretKey,
+    SpendingConditions, SwapRequest, SwapResponse, Token,
 };
 use cdk::wallet::{
-    HttpClient, MintConnector, ReceiveOptions, SendMemo, SendOptions, Wallet, WalletBuilder,
+    AuthMintConnector, AuthWallet, HttpClient, LnurlPayInvoiceResponse, LnurlPayResponse,
+    MintConnector, ReceiveOptions, SendMemo, SendOptions, Wallet, WalletBuilder,
 };
+use cdk::{Amount, Error as CdkError, OidcClient};
 use cdk_common::database::WalletDatabase;
+use cdk_common::melt::{MeltQuoteCreateResponse, MeltQuoteRequest, MeltQuoteResponse};
 use cdk_common::nut00::KnownMethod;
+use cdk_common::nuts::nut22::AuthToken;
+use cdk_common::ws_client::{WsError, WsReceiver, WsSender};
+use cdk_common::{MintQuoteRequest, MintQuoteResponse};
 use hkask_ipc_wire::wallet_wire::{
     WalletNwcOperationWire, WalletNwcResultWire, WalletSpendApprovalWire, WalletSpendRequestWire,
 };
@@ -57,6 +68,205 @@ pub trait ConnectorFactory: Send + Sync {
     fn build(&self, mint_url: &str) -> Result<Arc<dyn MintConnector + Send + Sync>, WalletError>;
 }
 
+const DEFAULT_MINT_REQUEST_TIMEOUT_SECS: u64 = 30;
+
+fn mint_request_timeout() -> Duration {
+    match std::env::var("HKASK_WALLET_MINT_TIMEOUT_SECS") {
+        Ok(raw) if !raw.is_empty() => match raw.parse::<u64>() {
+            Ok(0) => {
+                tracing::warn!(
+                    target: "hkask.wallet",
+                    raw = %raw,
+                    "HKASK_WALLET_MINT_TIMEOUT_SECS is 0 — using default {DEFAULT_MINT_REQUEST_TIMEOUT_SECS}s"
+                );
+                Duration::from_secs(DEFAULT_MINT_REQUEST_TIMEOUT_SECS)
+            }
+            Ok(secs) => Duration::from_secs(secs),
+            Err(_) => {
+                tracing::warn!(
+                    target: "hkask.wallet",
+                    raw = %raw,
+                    "HKASK_WALLET_MINT_TIMEOUT_SECS is not a valid u64 — using default {DEFAULT_MINT_REQUEST_TIMEOUT_SECS}s"
+                );
+                Duration::from_secs(DEFAULT_MINT_REQUEST_TIMEOUT_SECS)
+            }
+        },
+        _ => Duration::from_secs(DEFAULT_MINT_REQUEST_TIMEOUT_SECS),
+    }
+}
+
+/// CDK's default `bitreq` transport has no request deadline unless the
+/// process-wide `BITREQ_TIMEOUT` env var is set. Wrapping the public
+/// `MintConnector` keeps the bound explicit, per-client, and testable: every
+/// mint call gets the same wall-clock ceiling, including non-NUT-19 calls that
+/// CDK does not wrap.
+#[derive(Debug)]
+struct TimeoutMintConnector {
+    inner: Arc<dyn MintConnector + Send + Sync>,
+    timeout: Duration,
+}
+
+async fn bounded_mint_call<F, T>(timeout: Duration, future: F) -> Result<T, CdkError>
+where
+    F: Future<Output = Result<T, CdkError>> + Send,
+{
+    match tokio::time::timeout(timeout, future).await {
+        Ok(result) => result,
+        Err(_) => Err(CdkError::Timeout),
+    }
+}
+
+impl TimeoutMintConnector {
+    async fn bounded<F, T>(&self, future: F) -> Result<T, CdkError>
+    where
+        F: Future<Output = Result<T, CdkError>> + Send,
+    {
+        bounded_mint_call(self.timeout, future).await
+    }
+}
+
+#[async_trait::async_trait]
+impl MintConnector for TimeoutMintConnector {
+    fn auth_connector(
+        &self,
+        mint_url: MintUrl,
+        cat: Option<AuthToken>,
+    ) -> Arc<dyn AuthMintConnector + Send + Sync> {
+        self.inner.auth_connector(mint_url, cat)
+    }
+
+    fn oidc_client(&self, openid_discovery: String, client_id: Option<String>) -> OidcClient {
+        self.inner.oidc_client(openid_discovery, client_id)
+    }
+
+    async fn connect_websocket(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<(WsSender, WsReceiver), WsError> {
+        self.inner.connect_websocket(url, headers).await
+    }
+
+    async fn fetch_lnurl_pay_request(&self, url: &str) -> Result<LnurlPayResponse, CdkError> {
+        self.bounded(self.inner.fetch_lnurl_pay_request(url)).await
+    }
+
+    async fn fetch_lnurl_invoice(&self, url: &str) -> Result<LnurlPayInvoiceResponse, CdkError> {
+        self.bounded(self.inner.fetch_lnurl_invoice(url)).await
+    }
+
+    async fn get_mint_keys(&self) -> Result<Vec<KeySet>, CdkError> {
+        self.bounded(self.inner.get_mint_keys()).await
+    }
+
+    async fn get_mint_keyset(&self, keyset_id: Id) -> Result<KeySet, CdkError> {
+        self.bounded(self.inner.get_mint_keyset(keyset_id)).await
+    }
+
+    async fn get_mint_keysets(&self) -> Result<KeysetResponse, CdkError> {
+        self.bounded(self.inner.get_mint_keysets()).await
+    }
+
+    async fn post_mint_quote(
+        &self,
+        request: MintQuoteRequest,
+    ) -> Result<MintQuoteResponse<String>, CdkError> {
+        self.bounded(self.inner.post_mint_quote(request)).await
+    }
+
+    async fn post_mint(
+        &self,
+        method: &PaymentMethod,
+        request: MintRequest<String>,
+    ) -> Result<MintResponse, CdkError> {
+        self.bounded(self.inner.post_mint(method, request)).await
+    }
+
+    async fn post_batch_check_mint_quote_status(
+        &self,
+        method: &PaymentMethod,
+        request: BatchCheckMintQuoteRequest<String>,
+    ) -> Result<Vec<MintQuoteResponse<String>>, CdkError> {
+        self.bounded(
+            self.inner
+                .post_batch_check_mint_quote_status(method, request),
+        )
+        .await
+    }
+
+    async fn post_batch_mint(
+        &self,
+        method: &PaymentMethod,
+        request: BatchMintRequest<String>,
+    ) -> Result<MintResponse, CdkError> {
+        self.bounded(self.inner.post_batch_mint(method, request))
+            .await
+    }
+
+    async fn post_melt_quote(
+        &self,
+        request: MeltQuoteRequest,
+    ) -> Result<MeltQuoteCreateResponse<String>, CdkError> {
+        self.bounded(self.inner.post_melt_quote(request)).await
+    }
+
+    async fn get_mint_quote_status(
+        &self,
+        method: PaymentMethod,
+        quote_id: &str,
+    ) -> Result<MintQuoteResponse<String>, CdkError> {
+        self.bounded(self.inner.get_mint_quote_status(method, quote_id))
+            .await
+    }
+
+    async fn get_melt_quote_status(
+        &self,
+        method: PaymentMethod,
+        quote_id: &str,
+    ) -> Result<MeltQuoteResponse<String>, CdkError> {
+        self.bounded(self.inner.get_melt_quote_status(method, quote_id))
+            .await
+    }
+
+    async fn post_melt(
+        &self,
+        method: &PaymentMethod,
+        request: MeltRequest<String>,
+    ) -> Result<MeltQuoteResponse<String>, CdkError> {
+        self.bounded(self.inner.post_melt(method, request)).await
+    }
+
+    async fn post_swap(&self, request: SwapRequest) -> Result<SwapResponse, CdkError> {
+        self.bounded(self.inner.post_swap(request)).await
+    }
+
+    async fn get_mint_info(&self) -> Result<MintInfo, CdkError> {
+        self.bounded(self.inner.get_mint_info()).await
+    }
+
+    async fn post_check_state(
+        &self,
+        request: CheckStateRequest,
+    ) -> Result<CheckStateResponse, CdkError> {
+        self.bounded(self.inner.post_check_state(request)).await
+    }
+
+    async fn post_restore(&self, request: RestoreRequest) -> Result<RestoreResponse, CdkError> {
+        self.bounded(self.inner.post_restore(request)).await
+    }
+
+    async fn get_auth_wallet(&self) -> Option<AuthWallet> {
+        tokio::time::timeout(self.timeout, self.inner.get_auth_wallet())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    async fn set_auth_wallet(&self, wallet: Option<AuthWallet>) {
+        let _ = tokio::time::timeout(self.timeout, self.inner.set_auth_wallet(wallet)).await;
+    }
+}
+
 /// Production HTTP connector factory enforcing the D110 SSRF perimeter and
 /// pre-connect DNS-rebinding IP validation (Threat T5).
 pub struct HttpConnectorFactory {
@@ -74,9 +284,13 @@ impl ConnectorFactory for HttpConnectorFactory {
     async fn verify_dns(&self, mint_url: &str) -> Result<(), WalletError> {
         let validated = hkask_wallet_core::validate_public_https_url(mint_url, self.allow_loopback)
             .map_err(|e| WalletError::PolicyDenied(format!("mint URL rejected: {e}")))?;
-        let addrs = tokio::net::lookup_host((validated.host(), validated.port()))
-            .await
-            .map_err(|e| WalletError::Cashu(format!("mint DNS resolution failed: {e}")))?;
+        let addrs = tokio::time::timeout(
+            mint_request_timeout(),
+            tokio::net::lookup_host((validated.host(), validated.port())),
+        )
+        .await
+        .map_err(|_| WalletError::Cashu("mint DNS resolution timed out".to_string()))?
+        .map_err(|e| WalletError::Cashu(format!("mint DNS resolution failed: {e}")))?;
         let mut count = 0usize;
         for addr in addrs {
             count += 1;
@@ -99,7 +313,11 @@ impl ConnectorFactory for HttpConnectorFactory {
             .as_str()
             .parse()
             .map_err(|_| WalletError::InvalidArgument("invalid mint URL".to_string()))?;
-        Ok(Arc::new(HttpClient::new(parsed, None)))
+        let inner = Arc::new(HttpClient::new(parsed, None));
+        Ok(Arc::new(TimeoutMintConnector {
+            inner,
+            timeout: mint_request_timeout(),
+        }))
     }
 }
 
@@ -264,6 +482,10 @@ pub struct MintBalanceSummary {
     pub confirmed_sats: u64,
     pub pending_sats: u64,
     pub reserved_sats: u64,
+    /// Present when this mint could not be read; its zero balances are not
+    /// included in the report totals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -275,6 +497,10 @@ pub struct BalanceReport {
     pub mints: Vec<MintBalanceSummary>,
     pub nwc_configured: bool,
     pub nwc_balance_sats: Option<u64>,
+    /// Present when NWC is configured but the balance query failed, so
+    /// "not configured" and "relay unreachable" stay distinguishable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nwc_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -622,55 +848,98 @@ impl WalletEngine {
         let mut total_reserved = Satoshis::ZERO;
 
         for allowed in &self.config.allowed_mints {
-            let wallet = self.wallet_for_mint(Some(allowed)).await?;
-            let confirmed = u64::from(
-                wallet
-                    .total_balance()
-                    .await
-                    .map_err(|e| WalletError::Cashu(e.to_string()))?,
-            );
-            let pending = u64::from(
-                wallet
-                    .total_pending_balance()
-                    .await
-                    .map_err(|e| WalletError::Cashu(e.to_string()))?,
-            );
-            let reserved = u64::from(
-                wallet
-                    .total_reserved_balance()
-                    .await
-                    .map_err(|e| WalletError::Cashu(e.to_string()))?,
-            );
-            total_confirmed = total_confirmed
-                .checked_add(Satoshis::new(confirmed))
-                .map_err(|e| WalletError::InvalidArgument(e.to_string()))?;
-            total_pending = total_pending
-                .checked_add(Satoshis::new(pending))
-                .map_err(|e| WalletError::InvalidArgument(e.to_string()))?;
-            total_reserved = total_reserved
-                .checked_add(Satoshis::new(reserved))
-                .map_err(|e| WalletError::InvalidArgument(e.to_string()))?;
-
-            mints.push(MintBalanceSummary {
-                mint_url: allowed.clone(),
-                confirmed_sats: confirmed,
-                pending_sats: pending,
-                reserved_sats: reserved,
-            });
+            let summary = match self.wallet_for_mint(Some(allowed)).await {
+                Ok(wallet) => {
+                    let balances = async {
+                        let confirmed = u64::from(
+                            wallet
+                                .total_balance()
+                                .await
+                                .map_err(|e| WalletError::Cashu(e.to_string()))?,
+                        );
+                        let pending = u64::from(
+                            wallet
+                                .total_pending_balance()
+                                .await
+                                .map_err(|e| WalletError::Cashu(e.to_string()))?,
+                        );
+                        let reserved = u64::from(
+                            wallet
+                                .total_reserved_balance()
+                                .await
+                                .map_err(|e| WalletError::Cashu(e.to_string()))?,
+                        );
+                        Ok::<_, WalletError>((confirmed, pending, reserved))
+                    }
+                    .await;
+                    match balances {
+                        Ok((confirmed, pending, reserved)) => {
+                            total_confirmed = total_confirmed
+                                .checked_add(Satoshis::new(confirmed))
+                                .map_err(|e| WalletError::InvalidArgument(e.to_string()))?;
+                            total_pending = total_pending
+                                .checked_add(Satoshis::new(pending))
+                                .map_err(|e| WalletError::InvalidArgument(e.to_string()))?;
+                            total_reserved = total_reserved
+                                .checked_add(Satoshis::new(reserved))
+                                .map_err(|e| WalletError::InvalidArgument(e.to_string()))?;
+                            MintBalanceSummary {
+                                mint_url: allowed.clone(),
+                                confirmed_sats: confirmed,
+                                pending_sats: pending,
+                                reserved_sats: reserved,
+                                error: None,
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                target: "hkask.wallet",
+                                mint = %allowed,
+                                %error,
+                                "mint balance unavailable"
+                            );
+                            MintBalanceSummary {
+                                mint_url: allowed.clone(),
+                                confirmed_sats: 0,
+                                pending_sats: 0,
+                                reserved_sats: 0,
+                                error: Some(error.to_string()),
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        target: "hkask.wallet",
+                        mint = %allowed,
+                        %error,
+                        "mint balance unavailable"
+                    );
+                    MintBalanceSummary {
+                        mint_url: allowed.clone(),
+                        confirmed_sats: 0,
+                        pending_sats: 0,
+                        reserved_sats: 0,
+                        error: Some(error.to_string()),
+                    }
+                }
+            };
+            mints.push(summary);
         }
 
         let nwc_configured = !self.config.nwc_label.is_empty();
-        let nwc_balance_sats = if nwc_configured {
+        let (nwc_balance_sats, nwc_error) = if nwc_configured {
             match self
                 .approval
                 .nwc_query(WalletNwcOperationWire::GetBalance)
                 .await
             {
-                Ok(WalletNwcResultWire::Balance { balance_sats }) => Some(balance_sats),
-                _ => None,
+                Ok(WalletNwcResultWire::Balance { balance_sats }) => (Some(balance_sats), None),
+                Ok(_) => (None, Some("unexpected NWC balance response".to_string())),
+                Err(error) => (None, Some(error.to_string())),
             }
         } else {
-            None
+            (None, None)
         };
 
         Ok(BalanceReport {
@@ -681,6 +950,7 @@ impl WalletEngine {
             mints,
             nwc_configured,
             nwc_balance_sats,
+            nwc_error,
         })
     }
 
@@ -1883,6 +2153,23 @@ pub fn decode_payment_input(input: &str) -> Result<DecodedPaymentReport, WalletE
 #[cfg(test)]
 mod custody_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn mint_transport_bounds_a_stalled_call() {
+        let result: Result<(), CdkError> = bounded_mint_call(Duration::from_millis(50), async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Ok(())
+        })
+        .await;
+        assert!(
+            matches!(result, Err(CdkError::Timeout)),
+            "a stalled mint call must hit the transport deadline: {result:?}"
+        );
+
+        let quick: Result<&str, CdkError> =
+            bounded_mint_call(Duration::from_millis(50), async { Ok("ok") }).await;
+        assert_eq!(quick.expect("fast call passes"), "ok");
+    }
     use crate::test_support::ApprovePort;
 
     fn test_config() -> WalletConfig {

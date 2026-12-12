@@ -211,12 +211,38 @@ fn ipc_read_timeout() -> std::time::Duration {
     }
 }
 
+/// Resolve the read deadline for one request.
+///
+/// The server honors a per-request `timeout_hint_secs` (for example the OCR
+/// pipeline's 1200s budget) on top of its global `inference_timeout`, so the
+/// client must outlast the larger of the two. Without this, a hinted request
+/// is cut off at the global deadline while the server is still working — the
+/// client closes the socket and the server's eventual write hits `BrokenPipe`.
+fn ipc_read_timeout_for(
+    base: std::time::Duration,
+    timeout_hint_secs: Option<u64>,
+) -> std::time::Duration {
+    match timeout_hint_secs {
+        Some(secs) if secs > 0 => {
+            base.max(std::time::Duration::from_secs(secs) + IPC_READ_TIMEOUT_GRACE)
+        }
+        _ => base,
+    }
+}
+
 /// Read one newline-delimited response from the socket, capped at
 /// `MAX_IPC_LINE_BYTES`. Returns `None` when the server closed the
 /// connection before sending any bytes; a line without a terminating
 /// newline (overlong or truncated) is an error.
-async fn read_response_line(stream: &mut UnixStream) -> Result<Option<String>, std::io::Error> {
-    read_response_line_with_timeout(stream, ipc_read_timeout()).await
+async fn read_response_line(
+    stream: &mut UnixStream,
+    timeout_hint_secs: Option<u64>,
+) -> Result<Option<String>, std::io::Error> {
+    read_response_line_with_timeout(
+        stream,
+        ipc_read_timeout_for(ipc_read_timeout(), timeout_hint_secs),
+    )
+    .await
 }
 
 /// Read one newline-delimited response with an explicit timeout.
@@ -426,7 +452,7 @@ impl InferenceIpcClient {
             .await
             .map_err(|e| IpcTransportError::Connection(format!("IPC flush failed: {e}")))?;
 
-        let line = read_response_line(&mut stream)
+        let line = read_response_line(&mut stream, request.params.parameters.timeout_hint_secs)
             .await
             .map_err(|e| IpcTransportError::Connection(format!("IPC read failed: {e}")))?;
         let line = match line {
@@ -1316,6 +1342,23 @@ mod tests {
             ));
             server.await.expect("server joined");
         }
+    }
+
+    #[test]
+    fn ipc_read_timeout_honors_request_hint() {
+        let base = std::time::Duration::from_secs(600);
+        // No hint: the env-derived base is the deadline.
+        assert_eq!(ipc_read_timeout_for(base, None), base);
+        // Zero disables the server timeout; it is not a client deadline.
+        assert_eq!(ipc_read_timeout_for(base, Some(0)), base);
+        // A short hint must not shorten the base deadline.
+        assert_eq!(ipc_read_timeout_for(base, Some(60)), base);
+        // A long hint (the OCR 1200s budget) extends past the server's
+        // hinted completion by the grace margin.
+        assert_eq!(
+            ipc_read_timeout_for(base, Some(1200)),
+            std::time::Duration::from_secs(1200) + IPC_READ_TIMEOUT_GRACE
+        );
     }
 
     #[test]

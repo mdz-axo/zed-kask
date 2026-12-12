@@ -1,7 +1,7 @@
 ---
 title: "Scenarios MCP Server Reference"
 audience: [developers, architects]
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 version: "0.47.1"
 status: "Active"
 domain: "Composition"
@@ -195,7 +195,7 @@ full derivation is in git history — see the Redesign record):
 - **Research entry:** `scenario_build` with research text (skip brainstorming if events are extracted from web text)
 - **Valuation bridge (skill layer):** `scenario_quantify` → the caller authors per-node impact mappings and branch returns → the `scenario-planning` skill composes them with the scenario tree; the shared `hkask_forecast` risk core (`scenario_risk_measure`, `fuse_volatility`) is exposed by the scenarios server's `scenario_risk_measure` tool over caller-supplied branch returns. (The former companies-server `scenario_impact_valuation` DCF bridge retired 2026-10-18.)
 - **Markets bridge:** `scenario_from_markets_set` (a single market is a set-of-1) → `scenario_quantify`; accepts caller-supplied annotated `MarketRecord` JSON (`hkask-mcp-prediction-markets` was retired 2026-11-28)
-- **Decision-model scoring (re-homed 2026-11-28):** `market_score_rationale` scores forecast rationales against the predictive 12 EQMs (`src/eqm.rs`) and `mcda_weight_score` weights decision criteria and scores alternatives (`src/mcda.rs`), both routed through `kask.models.decision_model` over the Decisions API (`src/decision_tools.rs`, never a chat endpoint; private-provenance calls refused before dispatch)
+- **Decision-model scoring (re-homed 2026-11-28):** `market_score_rationale` scores forecast rationales against the predictive 12 EQMs (`src/eqm.rs`) and `mcda_weight_score` weights decision criteria and scores alternatives (`src/mcda.rs`), both routed through `kask.models.decision_model` over the Decisions API (`src/decision_tools.rs`, never a chat endpoint; private-provenance calls refused before dispatch). Decisions API calls retry transient transport failures, HTTP 429, and 5xx up to 3 attempts with bounded jittered backoff (`kask/crates/hkask-inference/src/decisions.rs:153-190`).
 - **Update loop:** `scenario_propagate` re-propagates a tree after a prior revision; `scenario_update` applies a one-off Bayesian revision; `scenario_recompute_posteriors` recomputes under evidence in both directions (the shared `hkask_forecast::posterior` engine — the graph widget delegates to the same implementation)
 - **Independent:** `scenario_triage`, `scenario_status` callable at any point
 

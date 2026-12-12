@@ -184,9 +184,19 @@ where
                 }
                 let exp_secs = 2u64.pow(attempts);
                 let hint_secs = parse_retry_after_hint(&e.to_string()).unwrap_or(0);
-                let backoff = std::time::Duration::from_secs(
+                let base = std::time::Duration::from_secs(
                     exp_secs.max(hint_secs).min(RETRY_BACKOFF_CAP_SECS),
                 );
+                // Up to 25% jitter so a provider 429 wave does not wake every
+                // batch task in lockstep.
+                let jitter_ceiling_ms = (base.as_millis() as u64 / 4).max(1);
+                let jitter_ms = u64::from(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.subsec_nanos())
+                        .unwrap_or(0),
+                ) % jitter_ceiling_ms;
+                let backoff = base + std::time::Duration::from_millis(jitter_ms);
                 tracing::warn!(
                     target = target,
                     context = %context,
@@ -327,6 +337,10 @@ pub(crate) struct AdaptiveLimiter {
     inner: std::sync::Arc<AdaptiveLimiterInner>,
 }
 
+static SHARED_LIMITERS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<usize, std::sync::Arc<AdaptiveLimiter>>>,
+> = std::sync::OnceLock::new();
+
 impl Clone for AdaptiveLimiter {
     fn clone(&self) -> Self {
         Self {
@@ -374,6 +388,22 @@ impl AdaptiveLimiter {
                 slot_open: tokio::sync::Notify::new(),
             }),
         }
+    }
+
+    /// Process-wide limiter for `ceiling`. Clones share one inner state, so
+    /// concurrent batch tool calls cannot each ramp to the configured
+    /// ceiling and multiply aggregate provider concurrency.
+    pub(crate) fn shared(ceiling: usize) -> Self {
+        let registry =
+            SHARED_LIMITERS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        let mut registry = registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        registry
+            .entry(ceiling.max(1))
+            .or_insert_with(|| std::sync::Arc::new(Self::new(ceiling, ADAPTIVE_CONCURRENCY_FLOOR)))
+            .as_ref()
+            .clone()
     }
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, AdaptiveLimiterState> {

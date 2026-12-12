@@ -1,7 +1,7 @@
 ---
 title: "Media MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 version: "0.44.1"
 status: "Active"
 domain: "Composition"
@@ -94,6 +94,8 @@ Invalid model selection maps to `invalid_argument`; missing config/key or
 provider 401/403 maps to `permission_denied`. For migration, qualify saved
 research model settings and remove retired creative model overrides. See the
 [inference policy](../../diataxis/hkask-inference/reference.md#configure-strict-media-routing).
+
+**Provider resilience.** The child-local media path applies bounded retry (3 attempts, 500 ms doubling to an 8 s cap with up to 25% jitter) to transient `Timeout`/`Connection`/`Overloaded` failures and a per-provider circuit breaker (3 consecutive failures opens for 60 s; one half-open probe) in `kask/crates/hkask-inference/src/provider.rs`. Permanent failures (`Auth`, `NotConfigured`, `Model`, `VisionUnsupported`) are not retried and do not open the breaker. Provider HTTP 429 maps to `Overloaded` (`kask/crates/hkask-inference/src/media_providers.rs:74-81`). ffmpeg/ffprobe run under wall-clock bounds (`HKASK_MEDIA_FFMPEG_TIMEOUT_SECS` default 1800 s, `HKASK_MEDIA_FFPROBE_TIMEOUT_SECS` default 60 s) with the credential-scrubbed child environment (`kask/mcp-servers/hkask-mcp-media/src/video/ffmpeg.rs`). The four-slot heavy-operation authority covers `gallery_add_media`, `media_fetch_image`, and `youtube_search` as well as the other heavy RPCs (`kask/mcp-servers/hkask-mcp-media/src/tools/gallery.rs`, `fetch_image.rs`, `youtube.rs`).
 
 **Credentials:** the media server's registration allowlists `OPENROUTER_API_KEY`, `DEEPINFRA_API_KEY`, `HKASK_SERPAPI_API_KEY`, and `HKASK_DB_PASSPHRASE` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:282-287`). The first two serve the child-local `MediaRouter`; SerpApi supplies structured YouTube discovery metadata. Vision/chat/embed use the IPC bridge to zed's `LanguageModelRegistry`. The routes are distinct — `yt-dlp` is not a metadata provider and needs no credential.
 

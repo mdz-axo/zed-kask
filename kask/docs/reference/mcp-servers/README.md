@@ -1,7 +1,7 @@
 ---
 title: "MCP Server Registry — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 version: "0.47.1"
 status: "Active"
 domain: "Composition"
@@ -28,13 +28,13 @@ mds_categories: [composition, domain]
 
 ## Server Catalog
 
-11 built-in MCP servers, **240 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all eleven auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:169-177@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).
+11 built-in MCP servers, **243 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all eleven auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:169-177@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).
 
 | Server | Crate | Purpose | Tools |
 |--------|-------|---------|------:|
 | [Corpus](corpus.md) | `kask/mcp-servers/hkask-mcp-corpus` | Corpus gathering, document processing, QA generation, style replicas | 20 |
 | [Curator](curator.md) | `kask/mcp-servers/hkask-mcp-curator` | Curator agent metacognition (memory, regulation query, algedonic signals, skill-use issue reporting) | 18 |
-| [Experimentation](experimentation.md) | `kask/mcp-servers/hkask-mcp-experimentation` | Experiment registry for the sharded experimentation program: registered experiments with pre-registered predictions, variant lineages, fitness records (caller-asserted report references), selection fossils | 8 |
+| [Experimentation](experimentation.md) | `kask/mcp-servers/hkask-mcp-experimentation` | Experiment registry for the sharded experimentation program: registered experiments with pre-registered predictions, variant lineages, fitness records (caller-asserted report references), selection fossils | 10 |
 | [Kata Kanban](kata-kanban.md) | `kask/mcp-servers/hkask-mcp-kata-kanban` | Toyota Kata task boards (including offline NIP-100 export/import behind a privacy/path leak gate and service-seam `ReadOnlyMirror` guard) and retained canonical goals with separate human closure | 29 |
 | [Media](media.md) | `kask/mcp-servers/hkask-mcp-media` | Research evidence ingestion, annotation, transcription, source-linked excerpts, content-addressed reading-image fetch, and time-keyed media layers | 81 |
 | [Nostr Blossom](nostr-blossom.md) | `kask/mcp-servers/hkask-mcp-nostr-blossom` | Local Blossom media sidecar (`BUD-01`/`BUD-02`/`BUD-06`/`BUD-11`) storing allowlisted authors' content-addressed blobs with reference-counted deletes and announcing its loopback HTTP listener at `mcp/nostr-blossom/listener.json`: status, stored-blob listing, and decision log. Holds no key; refused on private threads | 3 |
@@ -46,11 +46,11 @@ mds_categories: [composition, domain]
 
 ### Count verification (unified 2026-10-05; re-verified 2026-12-04)
 
-Every server pins its exact tool surface with the shared `tool_surface_pin!` macro (landed `ede1ba0ca8`, 2026-10-05): one macro call pins the exact tool count and the generated `TOOL_NAMES` set against the live router, so additions, drops, and same-count renames fail CI instead of degrading to tool-not-found. `kask/scripts/check-mcp-registration.sh` gates on the pin's presence for every server in `mcp-servers.txt` (CI: `.github/workflows/kask-invariants.yml`). Live pin sites: corpus 20 (`hkask_mcp_corpus.rs` → `tool_surface_is_exactly_20_registered_tools`), curator 18 (`hkask_mcp_curator.rs` → `tool_surface_is_exactly_18_registered_tools`), experimentation 8 (`hkask_mcp_experimentation.rs` → `tool_surface_is_exactly_8_registered_tools`), kata-kanban 29 (`hkask_mcp_kata_kanban.rs` → `tool_surface_is_exactly_29_registered_tools`), media 81 (`tool_surface_tests.rs` → `tool_surface_is_exactly_81_registered_tools`), nostr-blossom 3 (`hkask_mcp_nostr_blossom.rs` → `tool_surface_is_exactly_3_registered_tools`), nostr-client 27 (`hkask_mcp_nostr_client.rs` → `tool_surface_is_exactly_27_registered_tools`), nostr-relay 4 (`hkask_mcp_nostr_relay.rs` → `tool_surface_is_exactly_4_registered_tools`), research 11 (`hkask_mcp_research.rs` → `tool_surface_is_exactly_11_registered_tools`), scenarios 29 (`hkask_mcp_scenarios.rs` → `tool_surface_is_exactly_29_registered_tools`), wallet 11 (`hkask_mcp_wallet.rs` → `tool_surface_is_exactly_11_registered_tools`).
+Every server pins its exact tool surface with the shared `tool_surface_pin!` macro (landed `ede1ba0ca8`, 2026-10-05): one macro call pins the exact tool count and the generated `TOOL_NAMES` set against the live router, so additions, drops, and same-count renames fail CI instead of degrading to tool-not-found. `kask/scripts/check-mcp-registration.sh` gates on the pin's presence for every server in `mcp-servers.txt` (CI: `.github/workflows/kask-invariants.yml`). Live pin sites: corpus 20 (`hkask_mcp_corpus.rs` → `tool_surface_is_exactly_20_registered_tools`), curator 18 (`hkask_mcp_curator.rs` → `tool_surface_is_exactly_18_registered_tools`), experimentation 10 (`hkask_mcp_experimentation.rs` → `tool_surface_is_exactly_10_registered_tools`), kata-kanban 29 (`hkask_mcp_kata_kanban.rs` → `tool_surface_is_exactly_29_registered_tools`), media 81 (`tool_surface_tests.rs` → `tool_surface_is_exactly_81_registered_tools`), nostr-blossom 3 (`hkask_mcp_nostr_blossom.rs` → `tool_surface_is_exactly_3_registered_tools`), nostr-client 27 (`hkask_mcp_nostr_client.rs` → `tool_surface_is_exactly_27_registered_tools`), nostr-relay 4 (`hkask_mcp_nostr_relay.rs` → `tool_surface_is_exactly_4_registered_tools`), research 11 (`hkask_mcp_research.rs` → `tool_surface_is_exactly_11_registered_tools`), scenarios 29 (`hkask_mcp_scenarios.rs` → `tool_surface_is_exactly_29_registered_tools`), wallet 11 (`hkask_mcp_wallet.rs` → `tool_surface_is_exactly_11_registered_tools`).
 
 Per-server specifics that survive the unification: the curator pin additionally asserts the removed escalation/advice-review tools stay unregistered (`curator_escalations`, `curator_escalation_resolve`, `curator_escalation_dismiss`, `curator_escalation_dismiss_by_pattern`, `curator_advice_mark_applied`, `curator_advice_reviews`); the experimentation tool-behavior suite drives every tool end-to-end over the real engine actor (`tests/tool_behavior.rs`).
 
-Arithmetic: `20 + 18 + 8 + 28 + 81 + 3 + 27 + 4 + 11 + 29 + 11 = 240`.
+Arithmetic: `20 + 18 + 10 + 29 + 81 + 3 + 27 + 4 + 11 + 29 + 11 = 243`.
 
 ## Common Patterns
 
@@ -247,7 +247,7 @@ prior), `scenario_calibrate` (Fermi/outside/inside-view estimate without automat
 
 - [Corpus MCP Server Reference](corpus.md) — 20 `#[tool]` methods: corpus gathering, document processing, QA generation, style replicas
 - [Curator MCP Server Reference](curator.md) — 18 `#[tool]` methods: memory recall/write, federated search, regulation query, algedonic signals
-- [Experimentation MCP Server Reference](experimentation.md) — 8 `#[tool]` methods: pre-registered experiments, variant lineages, seals, fitness and selection records
+- [Experimentation MCP Server Reference](experimentation.md) — 10 `#[tool]` methods: pre-registered experiments, variant lineages, seals, fitness and selection records
 - [Kata Kanban MCP Server Reference](kata-kanban.md) — 29 `#[tool]` methods: Toyota Kata boards, tasks, and canonical goals
 - [Media MCP Server Reference](media.md) — 81 `#[tool]` methods: gallery, transcription, educt timeline, media layers, voice, reading-image fetch
 - [Nostr Blossom MCP Server Reference](nostr-blossom.md) — 3 `#[tool]` methods: local Blossom sidecar status, blob list, decision log

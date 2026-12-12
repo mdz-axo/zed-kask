@@ -1,8 +1,8 @@
 ---
 title: "Kask Settings Reference"
 audience: [developers, operators, agents]
-last_updated: 2026-12-04
-version: "0.42.1"
+last_updated: 2026-12-11
+version: "0.42.2"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -391,6 +391,8 @@ Public spending policy for `hkask-mcp-wallet` (`kask.wallet.*` in `settings.json
 | `allowed_mints` | `Vec<String>` | `[]` | `HKASK_WALLET_ALLOWED_MINTS` | Operator-allowlisted Cashu mint URLs (`https://` only on signet/mainnet) |
 | `default_mint` | `String` | `""` | `HKASK_WALLET_DEFAULT_MINT` | Default Cashu mint URL (must be in `allowed_mints`) |
 | `nwc_label` | `String` | `""` | `HKASK_WALLET_NWC_LABEL` | Public display label (e.g. relay URL) — never the NWC secret URI |
+
+The wallet child also reads `HKASK_WALLET_MINT_TIMEOUT_SECS` (default `30`) for the per-call Cashu mint HTTP deadline (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:73-98@mint_request_timeout`). It is a child-process env var, not a `kask.wallet` settings field; the editor injects it through the wallet server's `config_env` allowlist (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs`).
 
 Saving a seed in Settings → Kask → Wallet grants `host/wallet_db_unlock` (editor-hosted wallet tool proxy access; the historical name is retained for settings compatibility) and `host/wallet_spend_approve` to `"wallet"` in `kask.mcp.delegated_tools`; Reset withdraws both. The wallet child never receives the seed or SQLCipher passphrase; the editor-hosted engine owns both. NIP-57/NIP-61 Nostr zaps use the separate `host/sign_nostr_zap` grant, which is never bypassed by `kask.nostr.autopublish`. `"wallet"` is in `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (D100).
 

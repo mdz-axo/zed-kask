@@ -11,6 +11,11 @@ use hkask_nostr_core::is_secret_key_like;
 use nostr_sdk::prelude::{PublicKey, RelayUrl, RelayUrlScheme};
 use url::Host;
 
+/// Fan-out bounds: one sync opens one concurrent fetch per relay, so an
+/// unbounded config is an unbounded connection burst.
+pub const MAX_SYNC_AUTHORS: usize = 500;
+pub const MAX_SYNC_RELAYS: usize = 32;
+
 /// What the server runs with.
 #[derive(Debug, Clone, Default)]
 pub struct Config {
@@ -144,6 +149,12 @@ impl Config {
         }
 
         for entry in entries(authors) {
+            if config.authors.len() >= MAX_SYNC_AUTHORS {
+                config.warnings.push(format!(
+                    "author allowlist capped at {MAX_SYNC_AUTHORS}; remaining entries were ignored"
+                ));
+                break;
+            }
             if is_secret_key_like(entry) {
                 config.warnings.push(
                     "author \"<redacted nsec>\" is a secret key, not a public npub or hex public key; it was not added to the allowlist"
@@ -165,6 +176,12 @@ impl Config {
         }
 
         for entry in entries(sync_relays) {
+            if config.sync_relays.len() >= MAX_SYNC_RELAYS {
+                config.warnings.push(format!(
+                    "sync relay list capped at {MAX_SYNC_RELAYS}; remaining entries were ignored"
+                ));
+                break;
+            }
             match validate_sync_relay(entry) {
                 Ok(url) => {
                     if !config.sync_relays.contains(&url) {

@@ -951,6 +951,10 @@ pub struct ProviderHealthEntry {
 pub(crate) struct PingOutput {
     pub status: String,
     pub version: String,
+    /// Research-ledger database health: `ok`, `not_configured` (no
+    /// passphrase/DB — web tools still work), or `unavailable` (configured
+    /// but unreachable). `status` degrades only for `unavailable`.
+    pub database: String,
     pub providers: Vec<ProviderHealthEntry>,
     /// Static profiles of all configured providers (cost, latency tier,
     /// strengths/weaknesses, best-for intents) — the metacognitive lookup

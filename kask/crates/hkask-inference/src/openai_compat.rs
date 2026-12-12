@@ -622,6 +622,24 @@ pub fn format_retrieval_query_for_model(model: &str, query: &str) -> String {
     }
 }
 
+/// Bounded backoff for embedding retries: 500ms doubling to a 4s cap, with
+/// up to 25% jitter so concurrent callers do not retry in lockstep.
+pub(crate) fn inference_retry_delay(attempt: u32) -> std::time::Duration {
+    let base = std::time::Duration::from_millis(500);
+    let scaled = base
+        .checked_mul(1u32 << (attempt.saturating_sub(1)).min(3))
+        .unwrap_or(std::time::Duration::from_secs(4))
+        .min(std::time::Duration::from_secs(4));
+    let jitter_ceiling_ms = (scaled.as_millis() as u64 / 4).max(1);
+    let jitter_ms = u64::from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0),
+    ) % jitter_ceiling_ms;
+    scaled + std::time::Duration::from_millis(jitter_ms)
+}
+
 /// Execute an OpenAI-compatible `/embeddings` HTTP POST over `reqwest` using
 /// the shared wire builder and parser. Used by `DirectEmbeddingPort` and by
 /// `InferenceIpcServer`'s cross-provider / local-ollama embedding dispatch.
@@ -637,39 +655,57 @@ pub async fn embed_via_reqwest(
     const EMBEDDING_HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
     let body = build_embedding_request_body(api_url, model_id, texts, dimensions)?;
     let uri = format!("{}/embeddings", api_url.trim_end_matches('/'));
-    let mut request = client
-        .post(&uri)
-        .header("Content-Type", "application/json")
-        .json(&body);
     let trimmed_key = api_key.trim();
-    if !trimmed_key.is_empty() {
-        request = request.header("Authorization", format!("Bearer {trimmed_key}"));
-    }
 
-    let (status, body_text) = tokio::time::timeout(EMBEDDING_HTTP_TIMEOUT, async {
-        let response = request.send().await.map_err(|e| {
-            hkask_types::EmbeddingGenerationError::Connection(format!(
-                "embedding HTTP request failed ({uri}): {}",
-                format_error_chain(&e)
-            ))
-        })?;
+    const MAX_EMBEDDING_ATTEMPTS: u32 = 3;
+    let mut attempt = 0u32;
+    let (status, body_text) = loop {
+        attempt += 1;
+        let mut request = client
+            .post(&uri)
+            .header("Content-Type", "application/json")
+            .json(&body);
+        if !trimmed_key.is_empty() {
+            request = request.header("Authorization", format!("Bearer {trimmed_key}"));
+        }
+        let outcome = tokio::time::timeout(EMBEDDING_HTTP_TIMEOUT, async {
+            let response = request.send().await.map_err(|e| {
+                hkask_types::EmbeddingGenerationError::Connection(format!(
+                    "embedding HTTP request failed ({uri}): {}",
+                    format_error_chain(&e)
+                ))
+            })?;
 
-        let status = response.status().as_u16();
-        let body_text = response.text().await.map_err(|e| {
-            hkask_types::EmbeddingGenerationError::Connection(format!(
-                "failed to read embedding response body ({uri}): {}",
-                format_error_chain(&e)
-            ))
-        })?;
-        Ok::<_, hkask_types::EmbeddingGenerationError>((status, body_text))
-    })
-    .await
-    .map_err(|_| {
-        hkask_types::EmbeddingGenerationError::Connection(format!(
-            "embedding HTTP request timed out after {}s ({uri})",
-            EMBEDDING_HTTP_TIMEOUT.as_secs()
-        ))
-    })??;
+            let status = response.status().as_u16();
+            let body_text = response.text().await.map_err(|e| {
+                hkask_types::EmbeddingGenerationError::Connection(format!(
+                    "failed to read embedding response body ({uri}): {}",
+                    format_error_chain(&e)
+                ))
+            })?;
+            Ok::<_, hkask_types::EmbeddingGenerationError>((status, body_text))
+        })
+        .await;
+        match outcome {
+            Ok(Ok(pair)) => break pair,
+            Ok(Err(error))
+                if attempt < MAX_EMBEDDING_ATTEMPTS
+                    && matches!(error, hkask_types::EmbeddingGenerationError::Connection(_)) =>
+            {
+                tokio::time::sleep(inference_retry_delay(attempt)).await;
+            }
+            Ok(Err(error)) => return Err(error),
+            Err(_) if attempt < MAX_EMBEDDING_ATTEMPTS => {
+                tokio::time::sleep(inference_retry_delay(attempt)).await;
+            }
+            Err(_) => {
+                return Err(hkask_types::EmbeddingGenerationError::Connection(format!(
+                    "embedding HTTP request timed out after {}s ({uri})",
+                    EMBEDDING_HTTP_TIMEOUT.as_secs()
+                )));
+            }
+        }
+    };
 
     parse_embedding_response(status, &body_text, requested_model.to_string(), texts.len())
 }

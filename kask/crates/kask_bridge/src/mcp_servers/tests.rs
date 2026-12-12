@@ -207,6 +207,7 @@ fn wallet_registration_entry_is_pinned() {
         "HKASK_WALLET_ALLOWED_MINTS",
         "HKASK_WALLET_DEFAULT_MINT",
         "HKASK_WALLET_NWC_LABEL",
+        "HKASK_WALLET_MINT_TIMEOUT_SECS",
     ];
     assert_eq!(server.config_env, expected_config);
 }

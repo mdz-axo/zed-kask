@@ -726,6 +726,43 @@ fn usage_from_wire(usage: Option<&ChatUsage>) -> hkask_types::InferenceUsage {
 /// direct port's chat and embeddings calls. The Bearer header is attached
 /// only when a key is set (local providers like Ollama need none), so the
 /// auth policy lives once for both call kinds.
+/// Classify a direct-chat provider failure by HTTP status.
+///
+/// The corpus batch retry policy treats `Connection`, `Overloaded`, and
+/// `Timeout` as transient and everything else as permanent. Mapping every
+/// non-2xx status to `Connection` (the former behavior) made a revoked key or
+/// a malformed request retryable and surfaced it as `unavailable` instead of
+/// the actionable `permission_denied`/`invalid_argument`. 401/403 are
+/// authorization failures, 429 is transient overload, 5xx is a transient
+/// connection-class failure, and other statuses are permanent model/request
+/// errors.
+fn direct_chat_status_error(
+    status: reqwest::StatusCode,
+    body: &str,
+) -> hkask_types::InferenceError {
+    let message = format!(
+        "chat API error: status {status}: {}",
+        crate::openai_compat::sanitize_error_body(body)
+    );
+    match status.as_u16() {
+        401 | 403 => hkask_types::InferenceError::Auth(message),
+        429 => hkask_types::InferenceError::Overloaded(message),
+        500..=599 => hkask_types::InferenceError::Connection(message),
+        _ => hkask_types::InferenceError::Model(message),
+    }
+}
+
+/// Classify an HTTP-200 provider error envelope by its embedded code.
+fn direct_chat_envelope_error(err_status: u16, err_msg: &str) -> hkask_types::InferenceError {
+    let message = format!("chat API error (HTTP 200 error envelope, code {err_status}): {err_msg}");
+    match err_status {
+        401 | 403 => hkask_types::InferenceError::Auth(message),
+        429 => hkask_types::InferenceError::Overloaded(message),
+        500..=599 => hkask_types::InferenceError::Connection(message),
+        _ => hkask_types::InferenceError::Model(message),
+    }
+}
+
 fn authorized_json_post(
     client: &reqwest::Client,
     uri: &str,
@@ -894,31 +931,36 @@ impl hkask_types::InferencePort for DirectEmbeddingPort {
                 .send()
                 .await
                 .map_err(|e| {
-                    hkask_types::InferenceError::Connection(format!(
+                    let message = format!(
                         "direct inference request failed: {}",
                         crate::openai_compat::format_error_chain(&e)
-                    ))
+                    );
+                    if e.is_timeout() {
+                        hkask_types::InferenceError::Timeout(message)
+                    } else {
+                        hkask_types::InferenceError::Connection(message)
+                    }
                 })?;
 
             let status = response.status();
             let body_text = response.text().await.map_err(|e| {
-                hkask_types::InferenceError::Connection(format!(
+                let message = format!(
                     "failed to read direct chat response body: {}",
                     crate::openai_compat::format_error_chain(&e)
-                ))
+                );
+                if e.is_timeout() {
+                    hkask_types::InferenceError::Timeout(message)
+                } else {
+                    hkask_types::InferenceError::Connection(message)
+                }
             })?;
             if !status.is_success() {
-                return Err(hkask_types::InferenceError::Connection(format!(
-                    "chat API error: status {status}: {}",
-                    crate::openai_compat::sanitize_error_body(&body_text)
-                )));
+                return Err(direct_chat_status_error(status, &body_text));
             }
             if let Some((err_status, err_msg)) =
                 crate::openai_compat::extract_provider_error_envelope(&body_text, 502)
             {
-                return Err(hkask_types::InferenceError::Connection(format!(
-                    "chat API error (HTTP 200 error envelope, code {err_status}): {err_msg}"
-                )));
+                return Err(direct_chat_envelope_error(err_status, &err_msg));
             }
 
             let parsed: ChatResponse = serde_json::from_str(&body_text).map_err(|e| {
@@ -1545,6 +1587,43 @@ mod tests {
         assert!(
             matches!(client_build, EmbeddingGenerationError::Connection(_)),
             "client-build failure is a system error, not a config one: {client_build:?}"
+        );
+    }
+
+    #[test]
+    fn direct_chat_status_errors_classify_by_http_status() {
+        use hkask_types::InferenceError;
+
+        let auth = direct_chat_status_error(reqwest::StatusCode::UNAUTHORIZED, "nope");
+        assert!(
+            matches!(auth, InferenceError::Auth(_)),
+            "401 must be an authorization failure, not retryable: {auth:?}"
+        );
+        let forbidden = direct_chat_status_error(reqwest::StatusCode::FORBIDDEN, "nope");
+        assert!(matches!(forbidden, InferenceError::Auth(_)));
+
+        let limited = direct_chat_status_error(reqwest::StatusCode::TOO_MANY_REQUESTS, "slow");
+        assert!(
+            matches!(limited, InferenceError::Overloaded(_)),
+            "429 is transient overload: {limited:?}"
+        );
+
+        let server = direct_chat_status_error(reqwest::StatusCode::BAD_GATEWAY, "down");
+        assert!(
+            matches!(server, InferenceError::Connection(_)),
+            "5xx stays transient connection-class: {server:?}"
+        );
+
+        let bad_request = direct_chat_status_error(reqwest::StatusCode::BAD_REQUEST, "malformed");
+        assert!(
+            matches!(bad_request, InferenceError::Model(_)),
+            "a permanent 4xx must not be retried as a connection failure: {bad_request:?}"
+        );
+
+        let envelope = direct_chat_envelope_error(401, "HTTP 200 error envelope, code 401");
+        assert!(
+            matches!(envelope, InferenceError::Auth(_)),
+            "an HTTP-200 auth envelope is still an authorization failure: {envelope:?}"
         );
     }
 }
