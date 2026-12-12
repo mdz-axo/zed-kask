@@ -270,7 +270,7 @@ impl SensorCoverageStatus {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct CuratorStatusOutput {
     pub status: String,
     /// Alerts the metacognition loop raised in its most recent cycle only.
@@ -1058,26 +1058,7 @@ impl AgentTool for CuratorStatusTool {
         cx.background_executor().spawn(async move {
             let input = input.recv().await.map_err(|_| CuratorStatusOutput {
                 status: "error: invalid input".to_string(),
-                escalation_count: None,
-                pending_escalations: None,
-                critical_alerts: None,
-                variety_deficit: None,
-                editor_store_degraded: None,
-                alert_log_count: None,
-                alert_log_cap: None,
-                alert_log_approaching_cap: None,
-                loop_reading: None,
-                regulation_enabled: None,
-                loop_cycles: None,
-                native_first_rate: None,
-                native_first_samples: None,
-                inference_forecast: None,
-                baseline_window: None,
-                baseline_coverage: None,
-                baseline_climatology: None,
-                baseline_analysis_error: None,
-                sensor_coverage: None,
-                declared_doors: Vec::new(),
+                ..Default::default()
             })?;
 
             // Distinguish "provider not wired" from "provider wired but
@@ -1088,26 +1069,7 @@ impl AgentTool for CuratorStatusTool {
             let Some(provider) = provider else {
                 return Ok(CuratorStatusOutput {
                     status: "provider not wired".to_string(),
-                    escalation_count: None,
-                    pending_escalations: None,
-                    critical_alerts: None,
-                    variety_deficit: None,
-                    editor_store_degraded: None,
-                    alert_log_count: None,
-                    alert_log_cap: None,
-                    alert_log_approaching_cap: None,
-                    loop_reading: None,
-                    regulation_enabled: None,
-                    loop_cycles: None,
-                    native_first_rate: None,
-                    native_first_samples: None,
-                    inference_forecast: None,
-                    baseline_window: None,
-                    baseline_coverage: None,
-                    baseline_climatology: None,
-                    baseline_analysis_error: None,
-                    sensor_coverage: None,
-                    declared_doors: Vec::new(),
+                    ..Default::default()
                 });
             };
             let analysis = provider.baseline_climatology_json().await;
@@ -1116,26 +1078,10 @@ impl AgentTool for CuratorStatusTool {
             let Some(snapshot) = provider.health_snapshot_json().await else {
                 return Ok(CuratorStatusOutput {
                     status: "snapshot unavailable".to_string(),
-                    escalation_count: None,
-                    pending_escalations: None,
-                    critical_alerts: None,
-                    variety_deficit: None,
-                    editor_store_degraded: None,
-                    alert_log_count: None,
-                    alert_log_cap: None,
-                    alert_log_approaching_cap: None,
-                    loop_reading: None,
-                    regulation_enabled: None,
-                    loop_cycles: None,
-                    native_first_rate: None,
-                    native_first_samples: None,
-                    inference_forecast: None,
-                    baseline_window: None,
                     baseline_coverage,
                     baseline_climatology,
                     baseline_analysis_error,
-                    sensor_coverage: None,
-                    declared_doors: Vec::new(),
+                    ..Default::default()
                 });
             };
             let loop_cycles = read_loop_cycles(&snapshot);

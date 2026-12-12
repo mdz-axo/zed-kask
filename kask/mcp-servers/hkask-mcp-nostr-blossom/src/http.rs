@@ -36,6 +36,20 @@ use crate::config::parse_pubkey;
 use crate::server::BlossomState;
 use crate::storage::{BlobRecord, DeleteOutcome, StorageError};
 
+/// Map an authentication failure to its HTTP status — the one authoritative
+/// policy shared by the head/upload/delete handlers.
+fn auth_error_status(err: &crate::auth::AuthError) -> StatusCode {
+    match err {
+        crate::auth::AuthError::MissingHeader | crate::auth::AuthError::InvalidScheme => {
+            StatusCode::UNAUTHORIZED
+        }
+        crate::auth::AuthError::AuthorNotAllowed | crate::auth::AuthError::ServerMismatch => {
+            StatusCode::FORBIDDEN
+        }
+        _ => StatusCode::BAD_REQUEST,
+    }
+}
+
 /// Run a synchronous store mutation off the async worker. The store's
 /// cross-process lock is a blocking `flock`; calling it directly from an async
 /// handler would park a runtime thread for the whole critical section.
@@ -519,15 +533,7 @@ fn handle_head_upload(
                 false,
                 err.reason().to_string(),
             );
-            let status = match err {
-                crate::auth::AuthError::MissingHeader | crate::auth::AuthError::InvalidScheme => {
-                    StatusCode::UNAUTHORIZED
-                }
-                crate::auth::AuthError::AuthorNotAllowed
-                | crate::auth::AuthError::ServerMismatch => StatusCode::FORBIDDEN,
-                _ => StatusCode::BAD_REQUEST,
-            };
-            return error_response(status, err.reason());
+            return error_response(auth_error_status(&err), err.reason());
         }
     };
 
@@ -617,15 +623,7 @@ async fn handle_put_upload(
         Ok(a) => a,
         Err(err) => {
             state.record_decision("upload", header_sha, None, false, err.reason().to_string());
-            let status = match err {
-                crate::auth::AuthError::MissingHeader | crate::auth::AuthError::InvalidScheme => {
-                    StatusCode::UNAUTHORIZED
-                }
-                crate::auth::AuthError::AuthorNotAllowed
-                | crate::auth::AuthError::ServerMismatch => StatusCode::FORBIDDEN,
-                _ => StatusCode::BAD_REQUEST,
-            };
-            return error_response(status, err.reason());
+            return error_response(auth_error_status(&err), err.reason());
         }
     };
 
@@ -1041,15 +1039,7 @@ fn handle_delete(
                 false,
                 err.reason().to_string(),
             );
-            let status = match err {
-                crate::auth::AuthError::MissingHeader | crate::auth::AuthError::InvalidScheme => {
-                    StatusCode::UNAUTHORIZED
-                }
-                crate::auth::AuthError::AuthorNotAllowed
-                | crate::auth::AuthError::ServerMismatch => StatusCode::FORBIDDEN,
-                _ => StatusCode::BAD_REQUEST,
-            };
-            return error_response(status, err.reason());
+            return error_response(auth_error_status(&err), err.reason());
         }
     };
 

@@ -254,34 +254,55 @@ struct RunFacts {
     config_file: serde_json::Value,
 }
 
+/// Running row aggregates: the one accumulation rule shared by the summary
+/// population and the `summary` subcommand.
+#[derive(Default)]
+struct RowAggregates {
+    n: u32,
+    counts: Counts,
+    wall_sum: f64,
+    tps_sum: f64,
+}
+
+impl RowAggregates {
+    fn observe(&mut self, v: &serde_json::Value) {
+        self.n += 1;
+        self.wall_sum += v["wall_secs"].as_f64().unwrap_or(0.0);
+        self.tps_sum += v["tok_per_sec"].as_f64().unwrap_or(0.0);
+        match v["label"].as_str().unwrap_or("") {
+            "correct_complete" => self.counts.correct_complete += 1,
+            "wrong_complete" => self.counts.wrong_complete += 1,
+            "hit_limit" => self.counts.hit_limit += 1,
+            _ => {}
+        }
+    }
+
+    fn means(&self) -> (f64, f64) {
+        if self.n > 0 {
+            (
+                self.wall_sum / f64::from(self.n),
+                self.tps_sum / f64::from(self.n),
+            )
+        } else {
+            (0.0, 0.0)
+        }
+    }
+}
+
 /// Aggregate the summary population of a rows file: `n`, the class
 /// counts, and the wall/throughput means all cover every non-empty row.
 fn summarize_row_population(path: &Path) -> Result<(u32, Counts, f64, f64)> {
-    let mut counts = Counts::default();
-    let mut n = 0u32;
-    let mut mean_wall = 0.0;
-    let mut mean_tps = 0.0;
+    let mut aggregates = RowAggregates::default();
     for line in std::io::BufReader::new(std::fs::File::open(path)?).lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
         let v: serde_json::Value = serde_json::from_str(&line)?;
-        n += 1;
-        mean_wall += v["wall_secs"].as_f64().unwrap_or(0.0);
-        mean_tps += v["tok_per_sec"].as_f64().unwrap_or(0.0);
-        match v["label"].as_str().unwrap_or("") {
-            "correct_complete" => counts.correct_complete += 1,
-            "wrong_complete" => counts.wrong_complete += 1,
-            "hit_limit" => counts.hit_limit += 1,
-            _ => {}
-        }
+        aggregates.observe(&v);
     }
-    if n > 0 {
-        mean_wall /= f64::from(n);
-        mean_tps /= f64::from(n);
-    }
-    Ok((n, counts, mean_wall, mean_tps))
+    let (mean_wall, mean_tps) = aggregates.means();
+    Ok((aggregates.n, aggregates.counts, mean_wall, mean_tps))
 }
 
 /// One probe row: render, complete (parity-verified), classify, receipt.
@@ -383,10 +404,7 @@ fn probe_row(
 /// carry (engine_version; the endpoint is not a row key and stays
 /// empty).
 pub fn summarize(rows: &Path, out: Option<&Path>) -> Result<()> {
-    let mut counts = Counts::default();
-    let mut n = 0u32;
-    let mut mean_wall = 0.0;
-    let mut mean_tps = 0.0;
+    let mut aggregates = RowAggregates::default();
     let mut cap = 0;
     let mut config = String::new();
     let mut first: Option<serde_json::Value> = None;
@@ -407,20 +425,11 @@ pub fn summarize(rows: &Path, out: Option<&Path>) -> Result<()> {
         {
             first_ids.push(id.to_string());
         }
-        n += 1;
-        mean_wall += v["wall_secs"].as_f64().unwrap_or(0.0);
-        mean_tps += v["tok_per_sec"].as_f64().unwrap_or(0.0);
-        match v["label"].as_str().unwrap_or("") {
-            "correct_complete" => counts.correct_complete += 1,
-            "wrong_complete" => counts.wrong_complete += 1,
-            "hit_limit" => counts.hit_limit += 1,
-            _ => {}
-        }
+        aggregates.observe(&v);
     }
-    if n > 0 {
-        mean_wall /= f64::from(n);
-        mean_tps /= f64::from(n);
-    }
+    let (mean_wall, mean_tps) = aggregates.means();
+    let n = aggregates.n;
+    let counts = aggregates.counts;
     let f = first.unwrap_or_default();
     let summary = StageSummary {
         ts: std::time::SystemTime::now()

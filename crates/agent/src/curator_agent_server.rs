@@ -331,29 +331,14 @@ pub fn interaction_mode_context_for_tools(
         && (tool_available("kanban_task_list") || tool_available("kanban_board_list"));
     match mode {
         Control => {
-            let directive = if tool_available("curator_directive") {
-                "`curator_directive`, "
-            } else {
-                ""
-            };
-            let review = if review_surface {
-                "algedonic\nreview"
-            } else {
-                "review"
-            };
-            format!(
-                "### Interaction mode: Level 1 — control\n\
-\n\
-The user is the controller and regulator of this work. You propose; the user\n\
-decides. Every proposal, {directive}skill change and {review} decision waits for the user's explicit decision — do not act under\n\
-standing grants. Present options with their evidence and consequences, and\n\
-give a recommendation when asked. Keep recording learning signals (issue\n\
-reports, evidenced lessons): they are observations, not decisions. Do not\n\
-keep working toward completion on your own authority: stop at the proposal\n\
-and wait for the user's explicit decision.\n\
-\n\
-The user sets this level in Settings > Kask > Curator. Never change it.\n"
-            )
+            let mut text = interaction_mode_context(Control).to_string();
+            if !tool_available("curator_directive") {
+                text = text.replace("`curator_directive`, ", "");
+            }
+            if !review_surface {
+                text = text.replace("algedonic\nreview", "review");
+            }
+            text
         }
         Collaboration => {
             if review_surface {
@@ -1164,6 +1149,22 @@ mod capability_claim_tests {
         assert!(control.contains("Every proposal, skill change"));
         assert!(control.contains("stop at the proposal"));
         assert!(control.contains("wait for the user's explicit decision"));
+
+        let directive_only =
+            interaction_mode_context_for_tools(Control, |tool| tool == "curator_directive");
+        assert!(
+            directive_only
+                .contains("Every proposal, `curator_directive`, skill change and review decision")
+        );
+        assert!(!directive_only.contains("algedonic\nreview"));
+
+        let review_only = interaction_mode_context_for_tools(Control, |tool| {
+            tool == "skill" || tool == "kanban_task_list"
+        });
+        assert!(
+            review_only.contains("Every proposal, skill change and algedonic\nreview decision")
+        );
+        assert!(!review_only.contains("curator_directive"));
 
         let collaboration_minimal = interaction_mode_context_for_tools(Collaboration, |_| false);
         assert!(!collaboration_minimal.contains("algedonic-review"));

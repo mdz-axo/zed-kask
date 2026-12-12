@@ -1,4 +1,4 @@
-3800
+3772
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -6,17 +6,25 @@
 # Bump in the same commit as the addition that justifies it; refresh after
 # removals and in the upstream-merge commit (together with the scan-base pin).
 #
-# 2026-12-12: 3804 -> 3800 after the post-R1-R8 duplication review. Four
-# behavior-preserving consolidations, each covered by existing tests:
-# - hkask-memory: MemoryStore::publish delegates to publish_with_guard
-#   with a no-op guard, leaving one publication path.
-# - hkask-inference: one crate-private jittered_backoff shared by the
-#   direct-embedding retry delay and the media circuit breaker.
-# - hkask-storage: the three atomic h_mem transitions use the existing
-#   pooled_sqlite_connection preamble and one infra_error mapper.
-# - extension_host: one emit_extension_installed helper for the install
-#   and rebuild-dev paths.
-# The remaining R1-R8 additions were adjudicated and kept: the
-# wallet_approval pre/post-dialog re-checks are deliberate security
-# invariants; the rest are self-contained test fixtures or coincidental
-# row-mapping shape.
+# 2026-12-12: 3800 -> 3772 after the fork-owned production duplication audit.
+# 24 verified smell classes consolidated (29 production clone clusters
+# removed; one self-contained test helper added):
+# - hkask-mcp-nostr-client: one Blossom upload outcome path (the
+#   RST_STREAM probe now shared by publish/plan/archive/mirror), one
+#   BUD-11 auth-signing helper, one relay credential-rejection helper
+#   (shared via hkask-mcp-server), one AuthError->HTTP status policy.
+# - kask_bridge / hkask-wallet-core / hkask-condenser: one mainnet
+#   consent guard, one BIP-39 validation path, one spillover read guard.
+# - hkask-media / hkask-media-widget / hkask-mcp-media: one yt-dlp
+#   candidate list, one video open-result publication protocol.
+# - media_panel / nostr_panel / scenarios_panel: one annotation-create
+#   protocol, one NIP-10 root predicate, one Steer excerpt sanitizer,
+#   one public seed-relay selection, one NIP-61 settlement rule, one
+#   latest-forecast reduction.
+# - hkask-won / dme-harness / hkask-git-nostr / hkask-kata-kanban /
+#   hkask-memory / hkask-storage: one commit-role binding, one row
+#   aggregation, one NIP-34 clone-tag builder, one task-mutation path,
+#   one tokenizer, one atomic h_mem update path, one create_private_file.
+# - agent: one interaction-mode prompt source, CuratorStatusOutput Default.
+# Test-code duplication (416 clones) and idiomatic/deliberate production
+# repetition were adjudicated and left alone.

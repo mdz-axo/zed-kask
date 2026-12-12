@@ -101,14 +101,7 @@ fn domain_is_public(name: &str) -> bool {
 /// validated addresses while preserving TLS SNI and the HTTP Host header.
 pub fn validate_sync_relay(raw: &str) -> Result<RelayUrl, RelayAddressError> {
     let url = RelayUrl::parse(raw.trim()).map_err(|_| RelayAddressError::Unparseable)?;
-    let text = url.as_str();
-    let authority = text
-        .split_once("://")
-        .map_or(text, |(_scheme, rest)| rest)
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default();
-    if authority.contains('@') {
+    if hkask_mcp_server::nostr_transport::relay_url_has_credentials(&url) {
         return Err(RelayAddressError::HasCredentials);
     }
     if url.scheme() != RelayUrlScheme::Wss {

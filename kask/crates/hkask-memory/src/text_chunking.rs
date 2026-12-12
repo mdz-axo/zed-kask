@@ -230,6 +230,18 @@ fn split_oversized_token<'a>(
 /// must call this instead of plain `split_whitespace()` so chunking and
 /// reconstruction share a single tokenizer.
 pub fn normalize_chunk_words(text: &str, max_words: usize, sentence_boundary: &str) -> String {
+    let (words, _) = tokenize_for_chunking(text, max_words, sentence_boundary);
+    words.join(" ")
+}
+
+/// The one tokenizer shared by chunking and chunk-to-source reconstruction:
+/// sanitize, split structural paragraphs, split oversized tokens, and record
+/// each paragraph's ending word index.
+fn tokenize_for_chunking(
+    text: &str,
+    max_words: usize,
+    sentence_boundary: &str,
+) -> (Vec<String>, Vec<usize>) {
     let effective_max_words = max_words.max(1);
     let max_chunk_chars = effective_max_words.saturating_mul(MAX_CHARS_PER_WORD_BUDGET);
     let sanitized = sanitize_text(text);
@@ -240,12 +252,15 @@ pub fn normalize_chunk_words(text: &str, max_words: usize, sentence_boundary: &s
         .collect();
     let token_char_limit = MAX_SINGLE_TOKEN_CHARS.min(max_chunk_chars.max(1));
     let mut words = Vec::new();
+    let mut structural_ends = Vec::new();
     for paragraph in &paragraphs {
         for raw_token in paragraph.split_whitespace() {
             split_oversized_token(raw_token, token_char_limit, &boundary_chars, &mut words);
         }
+        structural_ends.push(words.len());
     }
-    words.join(" ")
+    let words = words.into_iter().map(str::to_string).collect();
+    (words, structural_ends)
 }
 
 fn chunk_windows(
@@ -262,22 +277,12 @@ fn chunk_windows(
         .max(effective_overlap.saturating_add(1))
         .min(effective_max_words);
     let max_chunk_chars = effective_max_words.saturating_mul(MAX_CHARS_PER_WORD_BUDGET);
-
-    let sanitized = sanitize_text(text);
-    let paragraphs = split_structural(&sanitized);
     let boundary_chars: Vec<_> = sentence_boundary
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
-    let token_char_limit = MAX_SINGLE_TOKEN_CHARS.min(max_chunk_chars.max(1));
-    let mut words = Vec::new();
-    let mut structural_ends = Vec::new();
-    for paragraph in &paragraphs {
-        for raw_token in paragraph.split_whitespace() {
-            split_oversized_token(raw_token, token_char_limit, &boundary_chars, &mut words);
-        }
-        structural_ends.push(words.len());
-    }
+    let (words, structural_ends) =
+        tokenize_for_chunking(text, effective_max_words, sentence_boundary);
     let mut passages = Vec::new();
     let mut start = 0usize;
     while start < words.len() {
@@ -306,7 +311,7 @@ fn chunk_windows(
                 .or_else(|| {
                     (floor..=target)
                         .rev()
-                        .find(|&end| is_sentence_end(words[end - 1], &boundary_chars))
+                        .find(|&end| is_sentence_end(&words[end - 1], &boundary_chars))
                 })
                 .unwrap_or(target)
         }

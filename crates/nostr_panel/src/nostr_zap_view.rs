@@ -195,6 +195,42 @@ impl NostrZapView {
             .filter(|zap| zap.target_event_id == target_event_id)
     }
 
+    /// Apply a NIP-61 publish result to the zap state: set the per-target
+    /// status, clear the pending nutzap, and emit `ZapSettled` when at least
+    /// one relay accepted. `zero_relay_message` is the operation-specific
+    /// retry hint.
+    fn apply_nutzap_publish_result(
+        &mut self,
+        target_event_id: &str,
+        amount_sats: u64,
+        pub_res: Result<String, hkask_tool_invoker::InvokeError>,
+        zero_relay_message: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let settled = matches!(&pub_res, Ok(raw) if nutzap_relays_accepted(raw).unwrap_or(0) > 0);
+        if let Some(z) = self.zap_for_target_mut(target_event_id) {
+            z.status = match pub_res {
+                Ok(ref raw) => match nutzap_relays_accepted(raw) {
+                    Ok(n) if n > 0 => ZapStatus::Settled(format!(
+                        "Nutzapped {amount_sats} sats via Cashu (NIP-61 · {n} relay(s))"
+                    )),
+                    Ok(_) => ZapStatus::Failed(zero_relay_message.to_string()),
+                    Err(err) => ZapStatus::Failed(err),
+                },
+                Err(err) => ZapStatus::Failed(sanitize_untrusted_text(&err.to_string())),
+            };
+        }
+        if settled {
+            self.pending_nutzap = None;
+            cx.emit(ZapSettled {
+                target_event_id: target_event_id.to_string(),
+                amount_sats,
+                optimistic_bump: false,
+            });
+        }
+        cx.notify();
+    }
+
     pub(crate) fn dismiss_if_idle(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.zap.is_some() && !self.zap.as_ref().is_some_and(ZapDraftState::is_busy) {
             self.zap = None;
@@ -395,37 +431,13 @@ impl NostrZapView {
                 self._zap_task = Some(cx.spawn(async move |this, cx| {
                     let pub_res = pub_task.await;
                     this.update(cx, |this, cx| {
-                        let settled = match &pub_res {
-                            Ok(raw) => nutzap_relays_accepted(raw).unwrap_or(0) > 0,
-                            Err(_) => false,
-                        };
-                        if let Some(z) = this.zap_for_target_mut(&target_event_id) {
-                            z.status = match pub_res {
-                                Ok(ref raw) => match nutzap_relays_accepted(raw) {
-                                    Ok(n) if n > 0 => ZapStatus::Settled(format!(
-                                        "Nutzapped {} sats via Cashu (NIP-61 · {n} relay(s))",
-                                        pending.amount_sats
-                                    )),
-                                    Ok(_) => ZapStatus::Failed(
-                                        "Proofs already created, but 0 relays accepted kind:9321; click Nutzap to retry publishing without re-spending."
-                                            .to_string(),
-                                    ),
-                                    Err(err) => ZapStatus::Failed(err),
-                                },
-                                Err(err) => {
-                                    ZapStatus::Failed(sanitize_untrusted_text(&err.to_string()))
-                                }
-                            };
-                        }
-                        if settled {
-                            this.pending_nutzap = None;
-                            cx.emit(ZapSettled {
-                                target_event_id: pending.target_event_id.clone(),
-                                amount_sats: pending.amount_sats,
-                                optimistic_bump: false,
-                            });
-                        }
-                        cx.notify();
+                        this.apply_nutzap_publish_result(
+                            &pending.target_event_id,
+                            pending.amount_sats,
+                            pub_res,
+                            "Proofs already created, but 0 relays accepted kind:9321; click Nutzap to retry publishing without re-spending.",
+                            cx,
+                        );
                     })
                     .log_err();
                 }));
@@ -627,36 +639,13 @@ impl NostrZapView {
                 };
                 let pub_res = pub_task.await;
                 this.update(cx, |this, cx| {
-                    let settled = match &pub_res {
-                        Ok(raw) => nutzap_relays_accepted(raw).unwrap_or(0) > 0,
-                        Err(_) => false,
-                    };
-                    if let Some(z) = this.zap_for_target_mut(&target_event_id) {
-                        z.status = match pub_res {
-                            Ok(ref raw) => match nutzap_relays_accepted(raw) {
-                                Ok(n) if n > 0 => ZapStatus::Settled(format!(
-                                    "Nutzapped {amount_sats} sats via Cashu (NIP-61 · {n} relay(s))"
-                                )),
-                                Ok(_) => ZapStatus::Failed(
-                                    "Proofs created, but 0 relays accepted kind:9321; click Nutzap to retry publishing without re-spending."
-                                        .to_string(),
-                                ),
-                                Err(err) => ZapStatus::Failed(err),
-                            },
-                            Err(err) => {
-                                ZapStatus::Failed(sanitize_untrusted_text(&err.to_string()))
-                            }
-                        };
-                    }
-                    if settled {
-                        this.pending_nutzap = None;
-                        cx.emit(ZapSettled {
-                            target_event_id: target_event_id.clone(),
-                            amount_sats,
-                            optimistic_bump: false,
-                        });
-                    }
-                    cx.notify();
+                    this.apply_nutzap_publish_result(
+                        &target_event_id,
+                        amount_sats,
+                        pub_res,
+                        "Proofs created, but 0 relays accepted kind:9321; click Nutzap to retry publishing without re-spending.",
+                        cx,
+                    );
                 })
                 .log_err();
             }));

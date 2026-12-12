@@ -54,16 +54,6 @@ pub(crate) fn create_private_dir_all(path: &std::path::Path) -> std::io::Result<
 /// process's live connections. Another process could then conclude the
 /// database is unused and unlink the live WAL/SHM — the 2026-12-06 curator
 /// incident. `create_new(true)` also makes the claim atomic.
-#[cfg(unix)]
-pub(crate) fn create_private_file(path: &std::path::Path) -> std::io::Result<()> {
-    match create_new_private_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-#[cfg(not(unix))]
 pub(crate) fn create_private_file(path: &std::path::Path) -> std::io::Result<()> {
     match create_new_private_file(path) {
         Ok(()) => Ok(()),

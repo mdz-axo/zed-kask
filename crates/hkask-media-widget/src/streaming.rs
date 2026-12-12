@@ -234,18 +234,7 @@ fn is_direct_video_url(url: &str) -> bool {
 
 /// Probe candidates in shared priority order and return the newest valid version.
 async fn newest_yt_dlp_binary() -> Option<String> {
-    let mut candidates = vec![hkask_media::ytdlp::PATH_CANDIDATE.to_string()];
-    if let Ok(home) = std::env::var("HOME") {
-        candidates.push(format!(
-            "{home}/{}",
-            hkask_media::ytdlp::USER_CANDIDATE_SUFFIX
-        ));
-    }
-    candidates.extend(
-        hkask_media::ytdlp::SYSTEM_CANDIDATES
-            .iter()
-            .map(|candidate| (*candidate).to_string()),
-    );
+    let candidates = hkask_media::ytdlp::candidate_paths();
 
     let mut best: Option<(String, Vec<u64>)> = None;
     for candidate in candidates {

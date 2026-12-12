@@ -104,6 +104,33 @@ fn resolve_pinned(
     ))
 }
 
+/// The commit's role binding to its condition: the commit signer must be the
+/// condition author (offeror), and the commit's evaluator and human arbiter
+/// must match the condition's settlement roles.
+fn verify_commit_role_binding(
+    condition_event: &Event,
+    commit_event: &Event,
+    commit: &Commit,
+    condition: &Condition,
+) -> Result<(), WonError> {
+    if commit_event.pubkey() != condition_event.pubkey() {
+        return Err(WonError::ReferenceMismatch(
+            "commit signer is not the offeror".into(),
+        ));
+    }
+    if commit.roles.evaluator != condition.commission.settlement.evaluator {
+        return Err(WonError::ReferenceMismatch(
+            "commit evaluator does not match the condition".into(),
+        ));
+    }
+    if commit.roles.human_arbiter != condition.commission.settlement.human_arbiter {
+        return Err(WonError::ReferenceMismatch(
+            "commit human arbiter does not match the condition".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn verify_commitment(
     commit_event: &Event,
     artifacts: &dyn ArtifactStore,
@@ -161,21 +188,7 @@ pub fn verify_commitment(
             "offer publisher is not the condition author".into(),
         ));
     }
-    if commit_event.pubkey() != condition_event.pubkey() {
-        return Err(WonError::ReferenceMismatch(
-            "commit signer is not the offeror".into(),
-        ));
-    }
-    if commit.roles.evaluator != condition.commission.settlement.evaluator {
-        return Err(WonError::ReferenceMismatch(
-            "commit evaluator does not match the condition".into(),
-        ));
-    }
-    if commit.roles.human_arbiter != condition.commission.settlement.human_arbiter {
-        return Err(WonError::ReferenceMismatch(
-            "commit human arbiter does not match the condition".into(),
-        ));
-    }
+    verify_commit_role_binding(&condition_event, commit_event, &commit, &condition)?;
     Ok(VerifiedCommitment {
         condition,
         offer,
@@ -285,21 +298,12 @@ pub fn verify_work_chain(events: &WorkChainEvents) -> Result<(), WonError> {
             "offer publisher is not the condition author".into(),
         ));
     }
-    if events.commit_event.pubkey() != events.condition_event.pubkey() {
-        return Err(WonError::ReferenceMismatch(
-            "commit signer is not the offeror".into(),
-        ));
-    }
-    if commit.roles.evaluator != condition.commission.settlement.evaluator {
-        return Err(WonError::ReferenceMismatch(
-            "commit evaluator does not match the condition".into(),
-        ));
-    }
-    if commit.roles.human_arbiter != condition.commission.settlement.human_arbiter {
-        return Err(WonError::ReferenceMismatch(
-            "commit human arbiter does not match the condition".into(),
-        ));
-    }
+    verify_commit_role_binding(
+        events.condition_event,
+        events.commit_event,
+        &commit,
+        &condition,
+    )?;
     let submitter = hex::encode(events.submission_event.pubkey());
     if commit.roles.submitter != submitter {
         return Err(WonError::ReferenceMismatch(

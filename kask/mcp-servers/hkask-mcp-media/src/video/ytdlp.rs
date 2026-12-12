@@ -27,19 +27,7 @@ pub(crate) const MAX_DOWNLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// `/usr/local/bin` outrank `/usr/bin` because pip installs are typically
 /// newer than the distro package.
 fn candidate_paths() -> Vec<String> {
-    let mut candidates = vec![hkask_media::ytdlp::PATH_CANDIDATE.to_string()];
-    if let Ok(home) = std::env::var("HOME") {
-        candidates.push(format!(
-            "{home}/{}",
-            hkask_media::ytdlp::USER_CANDIDATE_SUFFIX
-        ));
-    }
-    candidates.extend(
-        hkask_media::ytdlp::SYSTEM_CANDIDATES
-            .iter()
-            .map(|candidate| (*candidate).to_string()),
-    );
-    candidates
+    hkask_media::ytdlp::candidate_paths()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

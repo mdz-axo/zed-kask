@@ -255,6 +255,17 @@ pub(crate) struct ReplyContext {
     pub(crate) root_kind: u16,
 }
 
+/// NIP-10 marked root: an `e` tag whose marker (index 3) is `root` and whose
+/// event id (index 1) is non-empty.
+fn marked_root_e_tag(event: &WireEvent) -> Option<&str> {
+    event.tags.iter().find_map(|t| {
+        (t.first().map(String::as_str) == Some("e") && t.get(3).map(String::as_str) == Some("root"))
+            .then(|| t.get(1).filter(|v| !v.is_empty()))
+            .flatten()
+            .map(String::as_str)
+    })
+}
+
 impl ReplyContext {
     pub(crate) fn nip_label(&self) -> &'static str {
         if self.root_kind == 1 {
@@ -284,15 +295,7 @@ impl ReplyContext {
                         .flatten()
                         .map(String::as_str)
                 })
-                .or_else(|| {
-                    event.tags.iter().find_map(|t| {
-                        (t.first().map(String::as_str) == Some("e")
-                            && t.get(3).map(String::as_str) == Some("root"))
-                        .then(|| t.get(1).filter(|v| !v.is_empty()))
-                        .flatten()
-                        .map(String::as_str)
-                    })
-                })
+                .or_else(|| marked_root_e_tag(event))
                 .or_else(|| {
                     event.tags.iter().find_map(|t| {
                         (t.first().map(String::as_str) == Some("e")
@@ -327,13 +330,7 @@ impl ReplyContext {
         }
 
         if event.kind == 1 {
-            let marked_root = event.tags.iter().find_map(|t| {
-                (t.first().map(String::as_str) == Some("e")
-                    && t.get(3).map(String::as_str) == Some("root"))
-                .then(|| t.get(1).filter(|v| !v.is_empty()))
-                .flatten()
-                .map(String::as_str)
-            });
+            let marked_root = marked_root_e_tag(event);
             let positional_root = if marked_root.is_none() {
                 event.tags.iter().find_map(|t| {
                     let marker = t.get(3).map(String::as_str);
