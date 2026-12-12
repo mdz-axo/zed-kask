@@ -100,8 +100,8 @@ pub fn init(cx: &mut App) {
     );
 }
 
-fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -> SharedString {
-    let project_clause = match (project_id, focal_question) {
+fn active_project_clause(project_id: Option<&str>, focal_question: Option<&str>) -> String {
+    match (project_id, focal_question) {
         (Some(id), Some(fq)) if !fq.trim().is_empty() => format!(
             "\nThe active scenario project is `{}` — focal question: \"{}\".",
             hkask_steer::sanitize_for_prompt(id),
@@ -112,7 +112,11 @@ fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -
             hkask_steer::sanitize_for_prompt(id)
         ),
         _ => String::new(),
-    };
+    }
+}
+
+fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -> SharedString {
+    let project_clause = active_project_clause(project_id, focal_question);
     let tool_section = hkask_steer::render_grouped_tool_advertisement(
         hkask_ipc_wire::scenarios_wire::SCENARIOS_TOOL_NAMES,
         &[
@@ -186,18 +190,7 @@ fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -
 /// Compact-profile panel context: scenario tools are unavailable on the
 /// 6-tool compact surface, so the full-surface claim is not made.
 fn steer_compact_prompt(project_id: Option<&str>, focal_question: Option<&str>) -> SharedString {
-    let project_clause = match (project_id, focal_question) {
-        (Some(id), Some(fq)) if !fq.trim().is_empty() => format!(
-            "\nThe active scenario project is `{}` — focal question: \"{}\".",
-            hkask_steer::sanitize_for_prompt(id),
-            hkask_steer::sanitize_for_prompt(fq),
-        ),
-        (Some(id), _) => format!(
-            "\nThe active scenario project is `{}`.",
-            hkask_steer::sanitize_for_prompt(id)
-        ),
-        _ => String::new(),
-    };
+    let project_clause = active_project_clause(project_id, focal_question);
     format!(
         "## Scenarios Panel — Steer Mode\n\
          You are in the Scenarios panel's Steer mode. This compact profile exposes\n\
@@ -214,6 +207,9 @@ pub struct ScenariosPanel {
     /// changes so async detail/linked-board responses captured under an older
     /// selection are dropped instead of overwriting the current project.
     selection_generation: hkask_panel_ui::RequestGeneration,
+    /// Monotonic mutation generation. Bumped on every dispatch so only the
+    /// newest mutation's response can change panel state.
+    mutation_generation: hkask_panel_ui::RequestGeneration,
     detail: Option<ProjectDetail>,
     linked_tasks: Vec<LinkedKanbanTask>,
     drifts: Vec<DriftKind>,
@@ -268,6 +264,7 @@ impl ScenariosPanel {
                 projects: Vec::new(),
                 selected_project_id: None,
                 selection_generation: hkask_panel_ui::RequestGeneration::new(),
+                mutation_generation: hkask_panel_ui::RequestGeneration::new(),
                 detail: None,
                 linked_tasks: Vec::new(),
                 drifts: Vec::new(),
@@ -378,7 +375,11 @@ impl ScenariosPanel {
                                 if matches!(
                                     panel.active_form,
                                     Some(ActiveScenarioForm::ConfirmDeleteProject { .. })
+                                        | Some(ActiveScenarioForm::ConfirmDeleteEvent { .. })
                                 ) {
+                                    // Both confirmations are bound to the
+                                    // project that opened them; a replacement
+                                    // project must not inherit them.
                                     panel.active_form = None;
                                 }
                                 if panel.selected_project_id.is_some() {
@@ -457,16 +458,17 @@ impl ScenariosPanel {
                                     panel.last_tree_fingerprint = next_fp;
                                     panel.rebuild_graph_widget(&detail, cx);
                                 }
-                                // Disarm ConfirmDeleteEvent if its target vanished.
+                                // Disarm ConfirmDeleteEvent if its project or target vanished.
                                 if let Some(ActiveScenarioForm::ConfirmDeleteEvent {
+                                    project_id,
                                     event_id,
                                     ..
                                 }) = &panel.active_form
                                 {
-                                    let still_present = detail
-                                        .last_tree
-                                        .as_ref()
-                                        .is_some_and(|t| t.nodes.iter().any(|n| n.id == *event_id));
+                                    let still_present = detail.project_id == *project_id
+                                        && detail.last_tree.as_ref().is_some_and(|t| {
+                                            t.nodes.iter().any(|n| n.id == *event_id)
+                                        });
                                     if !still_present {
                                         panel.active_form = None;
                                     }
@@ -766,12 +768,16 @@ impl ScenariosPanel {
         let Some(invoker) = shared_tool_invoker() else {
             return;
         };
+        let mutation_generation = self.mutation_generation.bump();
         self.submitting = true;
         self.mutation_error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = invoker.invoke_tool(SCENARIOS_SERVER, tool, args).await;
             let _ = this.update(cx, |panel, cx| {
+                if !panel.mutation_generation.is_current(mutation_generation) {
+                    return;
+                }
                 panel.submitting = false;
                 match result {
                     Ok(raw) => {
@@ -1263,7 +1269,10 @@ impl ScenariosPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tree) = self.detail.as_ref().and_then(|d| d.last_tree.as_ref()) else {
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        let Some(tree) = detail.last_tree.as_ref() else {
             return;
         };
         let Some(node) = tree.nodes.iter().find(|n| n.id == event_id) else {
@@ -1271,6 +1280,7 @@ impl ScenariosPanel {
         };
         self.mutation_error = None;
         self.active_form = Some(ActiveScenarioForm::ConfirmDeleteEvent {
+            project_id: detail.project_id.clone(),
             event_id: node.id.clone(),
             event_name: node.name.clone(),
             dependent_children: dependent_children_of(tree, event_id),
@@ -1283,14 +1293,29 @@ impl ScenariosPanel {
         if self.submitting {
             return;
         }
-        let Some(ActiveScenarioForm::ConfirmDeleteEvent { event_id, .. }) = &self.active_form
+        let Some(ActiveScenarioForm::ConfirmDeleteEvent {
+            project_id,
+            event_id,
+            ..
+        }) = &self.active_form
         else {
             return;
         };
-        let event_id = event_id.clone();
+        let (project_id, event_id) = (project_id.clone(), event_id.clone());
         let Some(detail) = &self.detail else {
             return;
         };
+        if detail.project_id != project_id {
+            // The confirmation was opened against a different project; the
+            // selection moved underneath it. Refuse rather than delete the
+            // replacement project's event.
+            self.active_form = None;
+            self.mutation_error = Some(
+                "The project changed before the delete was confirmed; nothing was deleted.".into(),
+            );
+            cx.notify();
+            return;
+        }
         let Some(tree) = &detail.last_tree else {
             return;
         };
@@ -2323,6 +2348,31 @@ mod tests {
         }
     }
 
+    struct QueuedInvoker {
+        responses: Arc<
+            std::sync::Mutex<
+                std::collections::VecDeque<Result<String, hkask_tool_invoker::InvokeError>>,
+            >,
+        >,
+    }
+
+    impl hkask_tool_invoker::ToolInvoker for QueuedInvoker {
+        fn invoke_tool(
+            &self,
+            _server: &str,
+            _tool: &str,
+            _args: serde_json::Value,
+        ) -> Task<Result<String, hkask_tool_invoker::InvokeError>> {
+            let response = self
+                .responses
+                .lock()
+                .expect("responses")
+                .pop_front()
+                .expect("one queued response per invocation");
+            Task::ready(response)
+        }
+    }
+
     fn test_panel(cx: &mut Context<ScenariosPanel>) -> ScenariosPanel {
         let weak = cx.weak_entity();
         let thread_picker = hkask_steer::steering_thread_picker(&weak, cx);
@@ -2330,6 +2380,7 @@ mod tests {
             projects: Vec::new(),
             selected_project_id: None,
             selection_generation: hkask_panel_ui::RequestGeneration::new(),
+            mutation_generation: hkask_panel_ui::RequestGeneration::new(),
             detail: None,
             linked_tasks: Vec::new(),
             drifts: Vec::new(),
@@ -2367,7 +2418,9 @@ mod tests {
         (panel, cx)
     }
 
-    fn install_invoker(invoker: FakeInvoker) -> std::sync::MutexGuard<'static, ()> {
+    fn install_invoker(
+        invoker: impl hkask_tool_invoker::ToolInvoker + 'static,
+    ) -> std::sync::MutexGuard<'static, ()> {
         let guard = INVOKER_TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2456,6 +2509,24 @@ mod tests {
         assert!(
             source.contains("register_serializable_item::<ScenariosPanel>(cx)"),
             "scenarios_panel::init must register the serializable item — dock persistence depends on it"
+        );
+    }
+
+    #[test]
+    fn active_project_clause_is_byte_identical() {
+        assert_eq!(active_project_clause(None, None), "");
+        assert_eq!(active_project_clause(None, Some("ignored")), "");
+        assert_eq!(
+            active_project_clause(Some("ACME"), None),
+            "\nThe active scenario project is `ACME`."
+        );
+        assert_eq!(
+            active_project_clause(Some("ACME"), Some("   ")),
+            "\nThe active scenario project is `ACME`."
+        );
+        assert_eq!(
+            active_project_clause(Some("ACME"), Some("Will ACME ship v2?")),
+            "\nThe active scenario project is `ACME` — focal question: \"Will ACME ship v2?\"."
         );
     }
 
@@ -2612,6 +2683,83 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn dispatch_mutation_ignores_a_stale_error_response(cx: &mut gpui::TestAppContext) {
+        let responses = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+            Err(hkask_tool_invoker::InvokeError::Unavailable("down".into())),
+            Ok(serde_json::json!({"content": {}}).to_string()),
+        ])));
+        let _guard = install_invoker(QueuedInvoker { responses });
+        let (panel, cx) = add_test_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({"project_id": "P1"}),
+                "First failed",
+                |panel, _cx| {
+                    panel.last_changes = Some(1);
+                },
+            );
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({"project_id": "P2"}),
+                "Second failed",
+                |panel, _cx| {
+                    panel.status_notice = Some("second".into());
+                },
+            );
+        });
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert!(!panel.submitting);
+            assert_eq!(panel.status_notice.as_deref(), Some("second"));
+            assert_eq!(panel.mutation_error, None);
+            assert_eq!(panel.last_changes, None);
+        });
+    }
+
+    #[gpui::test]
+    async fn dispatch_mutation_ignores_a_stale_success_response(cx: &mut gpui::TestAppContext) {
+        let responses = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+            Ok(serde_json::json!({"content": {}}).to_string()),
+            Ok(serde_json::json!({"content": {}}).to_string()),
+        ])));
+        let _guard = install_invoker(QueuedInvoker { responses });
+        let (panel, cx) = add_test_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({"project_id": "P1"}),
+                "First failed",
+                |panel, _cx| {
+                    panel.last_changes = Some(1);
+                    panel.status_notice = Some("first".into());
+                },
+            );
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({"project_id": "P2"}),
+                "Second failed",
+                |panel, _cx| {
+                    panel.status_notice = Some("second".into());
+                },
+            );
+        });
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert!(!panel.submitting);
+            assert_eq!(panel.status_notice.as_deref(), Some("second"));
+            assert_eq!(panel.mutation_error, None);
+            assert_eq!(panel.last_changes, None);
+        });
+    }
+
+    #[gpui::test]
     async fn dispatch_mutation_without_invoker_is_a_noop(cx: &mut gpui::TestAppContext) {
         let _guard = install_invoker(FakeInvoker::success());
         hkask_tool_invoker::set_tool_invoker(None);
@@ -2674,12 +2822,44 @@ mod tests {
             assert_eq!(panel.status_notice.as_deref(), Some("Quantified."));
         });
 
+        #[gpui::test]
+        async fn delete_event_confirmation_refuses_a_different_project(
+            cx: &mut gpui::TestAppContext,
+        ) {
+            let (panel, cx) = add_test_panel(cx);
+            cx.update(|window, cx| {
+                panel.update(cx, |panel, cx| {
+                    panel.detail = Some(sample_detail());
+                    panel.active_form = Some(ActiveScenarioForm::ConfirmDeleteEvent {
+                        project_id: "P2".into(),
+                        event_id: "e1".into(),
+                        event_name: "Event".into(),
+                        dependent_children: Vec::new(),
+                        is_last_event: true,
+                    });
+                    panel.submit_delete_event(window, cx);
+                });
+            });
+            panel.read_with(cx, |panel, _| {
+                assert!(panel.active_form.is_none());
+                assert!(
+                    panel
+                        .mutation_error
+                        .as_deref()
+                        .is_some_and(|error| error.contains("project changed")),
+                    "the refusal must be visible: {:?}",
+                    panel.mutation_error
+                );
+            });
+        }
+
         // final-event clear tree: intentionally does not touch last_changes.
         cx.update(|window, cx| {
             panel.update(cx, |panel, cx| {
                 panel.detail = Some(sample_detail());
                 panel.last_changes = Some(9);
                 panel.active_form = Some(ActiveScenarioForm::ConfirmDeleteEvent {
+                    project_id: "P1".into(),
                     event_id: "e1".into(),
                     event_name: "Event".into(),
                     dependent_children: Vec::new(),

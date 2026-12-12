@@ -5,11 +5,75 @@ use image::DynamicImage;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Rendered page images backed by short-lived PNG files.
+///
+/// The page bitmaps are decoded on iteration, not up front: a long scanned
+/// book no longer needs every page resident before OCR starts. The temporary
+/// render directories live as long as the iterator.
+pub(crate) struct RenderedPages {
+    _directories: Vec<tempfile::TempDir>,
+    pages: Vec<(usize, std::path::PathBuf)>,
+}
+
+fn decode_page(index: usize, path: &Path) -> Result<DynamicImage, PipelineError> {
+    image::open(path)
+        .map(|image| DynamicImage::ImageRgb8(image.to_rgb8()))
+        .map_err(|error| {
+            PipelineError::DecimationFailed(format!(
+                "Cannot load rendered page {}: {error}",
+                index + 1
+            ))
+        })
+}
+
+impl RenderedPages {
+    pub fn len(&self) -> usize {
+        self.pages.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty()
+    }
+
+    #[cfg(test)]
+    pub fn first(&self) -> Option<Result<DynamicImage, PipelineError>> {
+        self.pages
+            .first()
+            .map(|(index, path)| decode_page(*index, path))
+    }
+}
+
+impl IntoIterator for RenderedPages {
+    type Item = Result<DynamicImage, PipelineError>;
+    type IntoIter = RenderedPagesIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        RenderedPagesIter {
+            _directories: self._directories,
+            pages: self.pages.into_iter(),
+        }
+    }
+}
+
+pub(crate) struct RenderedPagesIter {
+    _directories: Vec<tempfile::TempDir>,
+    pages: std::vec::IntoIter<(usize, std::path::PathBuf)>,
+}
+
+impl Iterator for RenderedPagesIter {
+    type Item = Result<DynamicImage, PipelineError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (index, path) = self.pages.next()?;
+        Some(decode_page(index, &path))
+    }
+}
+
 /// Render all pages. `long_edge` is a pixel bound, not DPI.
 pub async fn pdf_to_images(
     pdf_path: &Path,
     long_edge: u32,
-) -> Result<Vec<DynamicImage>, PipelineError> {
+) -> Result<RenderedPages, PipelineError> {
     render_pages(pdf_path, long_edge, None).await
 }
 
@@ -19,9 +83,12 @@ pub async fn pdf_to_images_for_pages(
     pdf_path: &Path,
     long_edge: u32,
     page_indices: &[usize],
-) -> Result<Vec<DynamicImage>, PipelineError> {
+) -> Result<RenderedPages, PipelineError> {
     if page_indices.is_empty() {
-        return Ok(Vec::new());
+        return Ok(RenderedPages {
+            _directories: Vec::new(),
+            pages: Vec::new(),
+        });
     }
     render_pages(pdf_path, long_edge, Some(page_indices)).await
 }
@@ -30,35 +97,34 @@ async fn render_pages(
     pdf_path: &Path,
     long_edge: u32,
     selected: Option<&[usize]>,
-) -> Result<Vec<DynamicImage>, PipelineError> {
+) -> Result<RenderedPages, PipelineError> {
     if long_edge == 0 {
-        return Err(decimation_failed(
+        return Err(PipelineError::DecimationFailed(
             "OCR image pixel bound must be positive".into(),
         ));
     }
     if !pdf_path.is_file() {
-        return Err(decimation_failed(format!(
+        return Err(PipelineError::DecimationFailed(format!(
             "PDF file not found: {}",
             pdf_path.display()
         )));
     }
 
     let Some(indices) = selected else {
-        let images = render_run(pdf_path, long_edge, None).await?;
-        for (expected, actual) in images.keys().enumerate() {
+        let (directory, files) = render_run(pdf_path, long_edge, None).await?;
+        for (expected, actual) in files.keys().enumerate() {
             if expected != *actual {
-                return Err(decimation_failed(format!(
+                return Err(PipelineError::DecimationFailed(format!(
                     "Missing rendered page {}",
                     expected + 1
                 )));
             }
         }
-        return Ok(images.into_values().collect());
+        return Ok(RenderedPages {
+            _directories: vec![directory],
+            pages: files.into_iter().collect(),
+        });
     };
-
-    if indices.is_empty() {
-        return Ok(Vec::new());
-    }
 
     // Render only contiguous runs of the requested indices. The previous
     // implementation passed `-f min -l max`, so a sparse selection such as
@@ -67,29 +133,38 @@ async fn render_pages(
     let mut normalized = indices.to_vec();
     normalized.sort_unstable();
     normalized.dedup();
-    let mut rendered: BTreeMap<usize, DynamicImage> = BTreeMap::new();
+    let mut directories = Vec::new();
+    let mut rendered: BTreeMap<usize, std::path::PathBuf> = BTreeMap::new();
     for (first, last) in contiguous_runs(&normalized) {
-        for (index, image) in render_run(pdf_path, long_edge, Some((first, last))).await? {
-            if rendered.insert(index, image).is_some() {
-                return Err(decimation_failed(format!(
+        let (directory, files) = render_run(pdf_path, long_edge, Some((first, last))).await?;
+        directories.push(directory);
+        for (index, path) in files {
+            if rendered.insert(index, path).is_some() {
+                return Err(PipelineError::DecimationFailed(format!(
                     "Duplicate rendered page index {index}"
                 )));
             }
         }
     }
 
-    indices
+    let pages = indices
         .iter()
         .map(|index| {
-            rendered.get(index).cloned().ok_or_else(|| {
-                decimation_failed(format!("Requested page {} was not rendered", index + 1))
-            })
+            rendered
+                .get(index)
+                .map(|path| (*index, path.clone()))
+                .ok_or_else(|| {
+                    PipelineError::DecimationFailed(format!(
+                        "Requested page {} was not rendered",
+                        index + 1
+                    ))
+                })
         })
-        .collect()
-}
-
-fn decimation_failed(message: String) -> PipelineError {
-    PipelineError::DecimationFailed(message)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(RenderedPages {
+        _directories: directories,
+        pages,
+    })
 }
 
 /// Inclusive 0-based runs from a sorted, deduplicated index list.
@@ -119,9 +194,10 @@ async fn render_run(
     pdf_path: &Path,
     long_edge: u32,
     range: Option<(usize, usize)>,
-) -> Result<BTreeMap<usize, DynamicImage>, PipelineError> {
-    let directory = tempfile::tempdir()
-        .map_err(|e| decimation_failed(format!("Cannot create page-render directory: {e}")))?;
+) -> Result<(tempfile::TempDir, BTreeMap<usize, std::path::PathBuf>), PipelineError> {
+    let directory = tempfile::tempdir().map_err(|e| {
+        PipelineError::DecimationFailed(format!("Cannot create page-render directory: {e}"))
+    })?;
     let mut command = tokio::process::Command::new("pdftoppm");
     command
         .kill_on_drop(true)
@@ -130,10 +206,10 @@ async fn render_run(
     if let Some((first, last)) = range {
         let first_page = first
             .checked_add(1)
-            .ok_or_else(|| decimation_failed("Invalid first page index".into()))?;
+            .ok_or_else(|| PipelineError::DecimationFailed("Invalid first page index".into()))?;
         let last_page = last
             .checked_add(1)
-            .ok_or_else(|| decimation_failed("Invalid last page index".into()))?;
+            .ok_or_else(|| PipelineError::DecimationFailed("Invalid last page index".into()))?;
         command
             .arg("-f")
             .arg(first_page.to_string())
@@ -146,10 +222,12 @@ async fn render_run(
         .output()
         .await
         .map_err(|e| {
-            decimation_failed(format!("Cannot run pdftoppm; install poppler-utils: {e}"))
+            PipelineError::DecimationFailed(format!(
+                "Cannot run pdftoppm; install poppler-utils: {e}"
+            ))
         })?;
     if !output.status.success() {
-        return Err(decimation_failed(format!(
+        return Err(PipelineError::DecimationFailed(format!(
             "pdftoppm failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )));
@@ -157,10 +235,12 @@ async fn render_run(
 
     let mut files = BTreeMap::new();
     for entry in std::fs::read_dir(directory.path())
-        .map_err(|e| decimation_failed(format!("Cannot read rendered pages: {e}")))?
+        .map_err(|e| PipelineError::DecimationFailed(format!("Cannot read rendered pages: {e}")))?
     {
         let path = entry
-            .map_err(|e| decimation_failed(format!("Cannot enumerate rendered page: {e}")))?
+            .map_err(|e| {
+                PipelineError::DecimationFailed(format!("Cannot enumerate rendered page: {e}"))
+            })?
             .path();
         if path.extension().is_none_or(|ext| ext != "png") {
             continue;
@@ -172,34 +252,37 @@ async fn render_run(
             .and_then(|number| number.parse::<usize>().ok())
             .and_then(|number| number.checked_sub(1))
             .ok_or_else(|| {
-                decimation_failed(format!(
+                PipelineError::DecimationFailed(format!(
                     "Invalid rendered page identity: {}",
                     path.display()
                 ))
             })?;
         if files.insert(index, path).is_some() {
-            return Err(decimation_failed(format!(
+            return Err(PipelineError::DecimationFailed(format!(
                 "Duplicate rendered page index {index}"
             )));
         }
     }
     if files.is_empty() {
-        return Err(decimation_failed("pdftoppm produced no pages".into()));
+        return Err(PipelineError::DecimationFailed(
+            "pdftoppm produced no pages".into(),
+        ));
     }
 
-    let mut images = BTreeMap::new();
-    for (index, path) in files {
-        let image = image::open(&path).map_err(|e| {
-            decimation_failed(format!("Cannot load rendered page {}: {e}", index + 1))
-        })?;
-        images.insert(index, DynamicImage::ImageRgb8(image.to_rgb8()));
-    }
-    Ok(images)
+    Ok((directory, files))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn empty_selection_does_not_render() {
+        let images = pdf_to_images_for_pages(Path::new(""), 0, &[])
+            .await
+            .expect("empty selection needs no file or renderer");
+        assert!(images.is_empty());
+    }
 
     #[test]
     fn sparse_indices_become_separate_render_runs() {

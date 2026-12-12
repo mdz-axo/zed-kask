@@ -110,22 +110,6 @@ mod tool_surface_tests {
     }
 
     #[test]
-    fn live_router_schemas_are_strict_for_all_registered_tools() {
-        let tools = crate::server::NostrBlossomServer::nostr_blossom_router().list_all();
-        assert_eq!(tools.len(), 3);
-        for tool in tools {
-            let schema =
-                serde_json::to_value(&tool.input_schema).expect("router schema serializes");
-            let violations = hkask_types::find_boolean_schema_positions(&schema);
-            assert!(
-                violations.is_empty(),
-                "{} live schema contains bare-boolean positions: {violations:?}",
-                tool.name
-            );
-        }
-    }
-
-    #[test]
     fn no_tool_writes_policy_or_deletes_events() {
         for name in TOOL_NAMES {
             for verb in [

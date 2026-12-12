@@ -98,7 +98,9 @@ enum SemanticRecallError {
 /// Zero fragments with failures > 0 means recall degraded, not an empty
 /// store; callers surface the failure count so the two cannot be confused.
 struct SemanticRecall {
-    fragments: Vec<(hkask_storage::HMem, f64)>,
+    /// `(store index, h_mem, distance)` — the index names the store the
+    /// row came from so the caller can refresh exactly the rows it returns.
+    fragments: Vec<(usize, hkask_storage::HMem, f64)>,
     resolution_failures: usize,
     /// KNN hits excluded because their stored model matches neither the
     /// query's requested nor its provider-confirmed actual model — surfaced
@@ -738,7 +740,7 @@ impl CuratorServer {
         let memories = read_memories_for_call(&self.db)
             .map_err(|source| SemanticRecallError::MemoryUnavailable { source })?;
         let knn_limit = limit.saturating_mul(MAX_FRAGMENTS_PER_ENTITY).max(limit);
-        let mut fragments = Vec::new();
+        let mut candidates: Vec<(usize, hkask_storage::HMem, f64)> = Vec::new();
         let mut resolution_failures = 0usize;
         let mut excluded_model_mismatch = 0usize;
         // M5: the privacy filter's surfaced exclusion count (never a
@@ -746,23 +748,13 @@ impl CuratorServer {
         let mut excluded_private = 0usize;
         let mut seen_h_mem_ids: std::collections::HashSet<String> =
             std::collections::HashSet::new();
-        let mut per_entity_counts: std::collections::HashMap<String, usize> =
-            std::collections::HashMap::new();
-        for memory in &memories {
+        for (store_index, memory) in memories.iter().enumerate() {
             let outcome = memory
                 .search_similar(query_vector, knn_limit, query_model, query_actual_model)
                 .map_err(|source| SemanticRecallError::Search { source })?;
             excluded_model_mismatch += outcome.excluded_model_mismatch;
             for result in outcome.results {
                 let entity_ref = result.embedding.entity_ref.clone();
-                if per_entity_counts
-                    .get(entity_ref.as_str())
-                    .copied()
-                    .unwrap_or(0)
-                    >= MAX_FRAGMENTS_PER_ENTITY
-                {
-                    continue;
-                }
                 match memory.query_deduped_untouched(&entity_ref) {
                     Ok(mut h_mems) => {
                         if let Some(passage) = result.embedding.passage_text.as_deref() {
@@ -784,14 +776,6 @@ impl CuratorServer {
                         }
                         h_mems.sort_by_key(|h_mem| std::cmp::Reverse(h_mem.observed_at));
                         for h_mem in h_mems {
-                            if per_entity_counts
-                                .get(entity_ref.as_str())
-                                .copied()
-                                .unwrap_or(0)
-                                >= MAX_FRAGMENTS_PER_ENTITY
-                            {
-                                break;
-                            }
                             if !seen_h_mem_ids.insert(h_mem.id.to_string()) {
                                 continue;
                             }
@@ -803,11 +787,7 @@ impl CuratorServer {
                                 excluded_private += 1;
                                 continue;
                             }
-                            per_entity_counts
-                                .entry(entity_ref.to_string())
-                                .and_modify(|count| *count += 1)
-                                .or_insert(1);
-                            fragments.push((h_mem, result.distance));
+                            candidates.push((store_index, h_mem, result.distance));
                         }
                     }
                     Err(error) => {
@@ -822,7 +802,23 @@ impl CuratorServer {
                 }
             }
         }
-        fragments.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        // Merge stores by distance first, then apply the per-entity cap:
+        // a weaker private hit must not consume the cap before a closer
+        // public hit is considered.
+        candidates.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+        let mut per_entity_counts: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        let mut fragments = Vec::new();
+        for (store_index, h_mem, distance) in candidates {
+            let count = per_entity_counts
+                .entry(h_mem.entity.to_string())
+                .or_insert(0);
+            if *count >= MAX_FRAGMENTS_PER_ENTITY {
+                continue;
+            }
+            *count += 1;
+            fragments.push((store_index, h_mem, distance));
+        }
         Ok(SemanticRecall {
             fragments,
             resolution_failures,
@@ -847,7 +843,19 @@ impl CuratorServer {
                     .fragments
                     .iter()
                     .take(limit)
-                    .map(|(t, distance)| h_mem_with_distance(t, distance))
+                    .map(|(store_index, h_mem, distance)| {
+                        // Semantic use is use: refresh the decay clock for
+                        // exactly the fragments this response returns.
+                        if let Err(error) = memories[*store_index].touch_recall(&h_mem.id) {
+                            tracing::warn!(
+                                target: "hkask.mcp.curator",
+                                error = %error,
+                                h_mem_id = %h_mem.id,
+                                "Failed to refresh recalled_at for semantic recall"
+                            );
+                        }
+                        h_mem_with_distance(h_mem, distance)
+                    })
                     .collect();
                 let count = fragments.len();
                 let note = degradation_note(
@@ -1034,7 +1042,7 @@ impl CuratorServer {
                         .fragments
                         .into_iter()
                         .enumerate()
-                        .filter_map(|(index, (h_mem, distance))| {
+                        .filter_map(|(index, (_store_index, h_mem, distance))| {
                             hkask_memory::semantic_passage_for_h_mem(&h_mem).map(|text| {
                                 hkask_memory::FederatedHit {
                                     source_id: "curator".to_string(),
@@ -1751,6 +1759,98 @@ async fn publish_semantic_write(
         .map_err(|error| map_memory_store_error(error, "Failed to publish memory and embedding"))
 }
 
+/// In-transaction temporal contradiction guard for `memory_insert`.
+///
+/// The tool's pre-check reads outside the write transaction, so two
+/// concurrent inserts of different values for the same (entity, attribute)
+/// with overlapping validity could both pass it. This guard re-reads the
+/// same `IMMEDIATE` transaction after the new row is inserted — a
+/// concurrent insert that committed between the pre-check and this
+/// publication is visible — and a clash rolls the whole publication back.
+/// Comparison stays in the inserted row's provenance lane (S044-F02) and
+/// the inserted row itself is excluded by id.
+fn temporal_clash_guard(
+    txn: &hkask_storage::TxnReads<'_, '_>,
+    inserted: &hkask_storage::HMem,
+) -> Result<(), McpToolError> {
+    let inserted_id = inserted.id.to_string();
+    let incoming_payload = comparable_payload(&inserted.value);
+    let incoming_hash = hkask_memory::canonical_json_hash(&incoming_payload);
+    let incoming_span = hkask_memory::ValiditySpan::from_json_payload(&inserted.value);
+
+    let rows = txn.rows_by_entity(&inserted.entity)?;
+    let mut same_key_rows: Vec<(String, [u8; 32], hkask_memory::ValiditySpan)> = Vec::new();
+    for (id, attribute, value, provenance) in rows {
+        if id == inserted_id
+            || attribute != inserted.attribute
+            || provenance != inserted.inference_provenance.as_str()
+        {
+            continue;
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(&value).map_err(hkask_storage::HMemError::from)?;
+        let payload = comparable_payload(&value);
+        same_key_rows.push((
+            id,
+            hkask_memory::canonical_json_hash(&payload),
+            hkask_memory::ValiditySpan::from_json_payload(&value),
+        ));
+    }
+
+    let mut timed_facts: Vec<hkask_memory::TimedFact<'_>> =
+        Vec::with_capacity(same_key_rows.len() + 1);
+    for (id, hash, span) in &same_key_rows {
+        timed_facts.push(hkask_memory::TimedFact {
+            id: id.as_str(),
+            entity: inserted.entity.as_str(),
+            attribute: inserted.attribute.as_str(),
+            value_hash: *hash,
+            span: *span,
+        });
+    }
+    timed_facts.push(hkask_memory::TimedFact {
+        id: &inserted_id,
+        entity: inserted.entity.as_str(),
+        attribute: inserted.attribute.as_str(),
+        value_hash: incoming_hash,
+        span: incoming_span,
+    });
+
+    let ids: Vec<String> = hkask_memory::detect_temporal_clashes(&timed_facts)
+        .into_iter()
+        .filter(|group| group.fact_ids.iter().any(|id| id == &inserted_id))
+        .flat_map(|group| group.fact_ids)
+        .filter(|id| id != &inserted_id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    Err(McpToolError::failed_precondition(format!(
+        "contradiction: {} existing h_mem(s) for '{}/{}' hold a different value ({ids:?}). \
+         Resolve via memory_resolve_contradiction (forget or update_confidence on the \
+         wrong one) or memory_update (revise by id); a differing value for the same \
+         key may not coexist silently",
+        ids.len(),
+        inserted.entity,
+        inserted.attribute
+    )))
+}
+
+/// [`publish_semantic_write`] with the temporal contradiction guard run
+/// inside the publication transaction — the `memory_insert` write path.
+async fn publish_semantic_write_with_temporal_guard(
+    inference_port: &dyn hkask_types::InferencePort,
+    write: hkask_memory::memory_store::SemanticWrite<'_>,
+) -> Result<hkask_storage::HMemId, McpToolError> {
+    let (vector, model) = semantic_embedding(
+        inference_port,
+        write.passage(),
+        write.inference_provenance(),
+    )
+    .await?;
+    write.publish_with_guard(&vector, &model, temporal_clash_guard)
+}
+
 async fn publish_provenance_upgraded_revision(
     inference_port: &dyn hkask_types::InferencePort,
     source_memory: &Arc<hkask_memory::MemoryStore>,
@@ -1786,23 +1886,38 @@ async fn publish_provenance_upgraded_revision(
     // F073: the revision now lives in the target store, so consume the
     // source row — otherwise a private resolution of a public incident
     // leaves the public row open and the logical incident exists twice.
-    // If the source delete fails, compensate by removing the target
-    // write so the stores cannot disagree about which row is current.
-    if let Err(error) = source_memory.delete_h_mem(previous_id) {
-        if let Err(compensation_error) = target_memory.delete_h_mem(&written_id) {
-            tracing::error!(
-                target: "hkask.mcp.curator",
-                %error,
-                %compensation_error,
-                "Cross-store revision could not consume the source row or roll back the target write"
-            );
+    // The consume is conditional: a concurrent revision that already
+    // removed the source makes this one roll back its target write, so one
+    // source row yields exactly one replacement.
+    match source_memory.delete_h_mem_if_present(previous_id) {
+        Ok(true) => Ok(written_id),
+        Ok(false) => {
+            if let Err(compensation_error) = target_memory.delete_h_mem(&written_id) {
+                tracing::error!(
+                    target: "hkask.mcp.curator",
+                    %compensation_error,
+                    "Cross-store revision lost the source race and could not roll back the target write"
+                );
+            }
+            Err(McpToolError::failed_precondition(
+                "memory revision was already consumed by a concurrent revision",
+            ))
         }
-        return Err(map_memory_store_error(
-            error,
-            "Failed to consume the source memory revision",
-        ));
+        Err(error) => {
+            if let Err(compensation_error) = target_memory.delete_h_mem(&written_id) {
+                tracing::error!(
+                    target: "hkask.mcp.curator",
+                    %error,
+                    %compensation_error,
+                    "Cross-store revision could not consume the source row or roll back the target write"
+                );
+            }
+            Err(map_memory_store_error(
+                error,
+                "Failed to consume the source memory revision",
+            ))
+        }
     }
-    Ok(written_id)
 }
 
 /// Embed `text` under `entity` so semantic recall finds the h_mem being
@@ -1950,6 +2065,126 @@ mod tests {
             passphrase.required,
             "HKASK_DB_PASSPHRASE must be required — the curator has no in-memory fallback, \
              so an optional declaration starts a server whose every DB-backed tool call fails"
+        );
+    }
+
+    /// The race the tool's pre-check cannot close: a conflicting row commits
+    /// after `memory_insert` read its pre-check snapshot but before its
+    /// publication. Calling the guarded publication directly models that
+    /// window — the pre-check is bypassed, so only the in-transaction guard
+    /// can refuse the write, and the refusal must roll the row back.
+    fn guarded_test_store() -> hkask_memory::MemoryStore {
+        let driver = hkask_storage::database::sqlite::SqliteDriver::in_memory_driver();
+        hkask_memory::MemoryStore::new(
+            hkask_storage::HMemStore::from_driver(std::sync::Arc::clone(&driver)),
+            hkask_storage::EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim())
+                .expect("embedding store"),
+        )
+    }
+
+    #[test]
+    fn temporal_guard_refuses_a_clashing_insert_that_bypassed_the_pre_check() {
+        let memory = guarded_test_store();
+        let existing = hkask_storage::HMem::new(
+            "company:acme",
+            "ceo",
+            serde_json::json!({
+                "value": "Alice",
+                "valid_from": "2024-01-01T00:00:00Z",
+                "valid_to": "2025-01-01T00:00:00Z"
+            }),
+            hkask_types::WebID::new(),
+        );
+        let existing_id = existing.id.to_string();
+        memory.store(existing).expect("seed the committed row");
+
+        let incoming = hkask_storage::HMem::new(
+            "company:acme",
+            "ceo",
+            serde_json::json!({
+                "value": "Carol",
+                "valid_from": "2024-06-01T00:00:00Z",
+                "valid_to": "2024-12-01T00:00:00Z"
+            }),
+            hkask_types::WebID::new(),
+        );
+        let write = memory
+            .prepare_semantic_write(incoming)
+            .expect("prepare the racing write");
+        let error = write
+            .publish_with_guard(
+                &vec![0.1; hkask_storage::embedding_dim()],
+                "test-model",
+                super::temporal_clash_guard,
+            )
+            .expect_err("the in-transaction guard must refuse the overlapping value");
+
+        assert!(
+            matches!(error.kind, hkask_types::McpErrorKind::FailedPrecondition),
+            "a temporal clash is a failed precondition — got: {error:?}"
+        );
+        assert!(
+            error.message.contains(&existing_id),
+            "the refusal names the committed row — got: {error:?}"
+        );
+        let rows = memory
+            .h_mems_by_entity("company:acme")
+            .expect("read back the entity");
+        assert_eq!(
+            rows.len(),
+            1,
+            "the refused publication rolled its row back — got: {rows:?}"
+        );
+        assert_eq!(rows[0].id.to_string(), existing_id);
+        assert_eq!(
+            memory.embedding_count().expect("embedding count"),
+            0,
+            "the refused publication wrote no vector"
+        );
+    }
+
+    #[test]
+    fn temporal_guard_admits_a_non_overlapping_successor() {
+        let memory = guarded_test_store();
+        let existing = hkask_storage::HMem::new(
+            "company:acme",
+            "ceo",
+            serde_json::json!({
+                "value": "Alice",
+                "valid_from": "2024-01-01T00:00:00Z",
+                "valid_to": "2025-01-01T00:00:00Z"
+            }),
+            hkask_types::WebID::new(),
+        );
+        memory.store(existing).expect("seed the bounded row");
+
+        let successor = hkask_storage::HMem::new(
+            "company:acme",
+            "ceo",
+            serde_json::json!({
+                "value": "Bob",
+                "valid_from": "2025-01-01T00:00:00Z"
+            }),
+            hkask_types::WebID::new(),
+        );
+        let write = memory
+            .prepare_semantic_write(successor)
+            .expect("prepare the successor");
+        write
+            .publish_with_guard(
+                &vec![0.1; hkask_storage::embedding_dim()],
+                "test-model",
+                super::temporal_clash_guard,
+            )
+            .expect("a contiguous successor is not a contradiction");
+
+        let rows = memory
+            .h_mems_by_entity("company:acme")
+            .expect("read back the entity");
+        assert_eq!(
+            rows.len(),
+            2,
+            "both succession rows coexist — got: {rows:?}"
         );
     }
 }
@@ -2115,6 +2350,31 @@ mod tool_surface_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn corrected_descriptions_carry_the_p6_08_facts() {
+        let tools = CuratorServer::tool_router().list_all();
+        let description = |name: &str| {
+            tools
+                .iter()
+                .find(|tool| tool.name == name)
+                .unwrap_or_else(|| panic!("tool {name} present"))
+                .description
+                .clone()
+                .unwrap_or_default()
+        };
+
+        let backfill = description("curator_memory_backfill_embeddings");
+        assert!(
+            backfill.contains("thread turns are recoverable"),
+            "the backfill description must say thread turns are recoverable: {backfill}"
+        );
+        let resolve = description("curator_resolve_skill_use_issue");
+        assert!(
+            resolve.contains("the returned h_mem_id is new"),
+            "the resolution description must say the incident row is replaced: {resolve}"
+        );
     }
 
     // mcp-tool-review CU-32 pin: DELETED 2026-11-16 — the invariant moved to

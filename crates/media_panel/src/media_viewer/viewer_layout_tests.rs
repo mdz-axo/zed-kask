@@ -147,6 +147,23 @@ impl gpui::Render for NarrowPaneHost {
     }
 }
 
+fn attach_narrow_viewer(
+    cx: &mut TestAppContext,
+    viewer: Entity<MediaViewer>,
+) -> &mut gpui::VisualTestContext {
+    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost { viewer });
+    cx
+}
+
+fn resize_and_park(
+    cx: &mut gpui::VisualTestContext,
+    width: impl Into<gpui::Pixels>,
+    height: impl Into<gpui::Pixels>,
+) {
+    cx.simulate_resize(size(width.into(), height.into()));
+    cx.run_until_parked();
+}
+
 /// The theme/settings globals the viewer's render reads — shared by
 /// this module's layout tests.
 fn init_layout_test_globals(cx: &mut TestAppContext) {
@@ -203,11 +220,8 @@ fn transcript_pane_wraps_within_narrow_dock(cx: &mut TestAppContext) {
         cx.notify();
     });
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     // The sub-surface's chrome (purpose line + header row, T3) sits
     // above the list, so the 140px pinned player row and the header
@@ -273,11 +287,8 @@ fn label_editor_fits_narrow_dock(cx: &mut TestAppContext) {
         cx.notify();
     });
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     let bounds = cx
         .debug_bounds("media-transcript-label-editor")
@@ -318,9 +329,7 @@ fn viewer_content_fits_narrow_pane(cx: &mut TestAppContext) {
         viewer.ingest_tool_result(&Value::String(output), "video_fetch", cx)
     });
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
+    let cx = attach_narrow_viewer(cx, viewer.clone());
 
     // (dock width, pane available) — the split is horizontal
     // (top/bottom panes), so the viewer spans the dock's full width;
@@ -332,8 +341,7 @@ fn viewer_content_fits_narrow_pane(cx: &mut TestAppContext) {
         (px(480.), px(480.)),
         (px(700.), px(700.)),
     ] {
-        cx.simulate_resize(size(dock_width, px(600.)));
-        cx.run_until_parked();
+        resize_and_park(cx, dock_width, 600.);
         assert_viewer_fits_narrow_pane(cx, dock_width, pane_available);
     }
 }
@@ -392,17 +400,14 @@ fn closing_transcript_leaves_widget_inside_pane(cx: &mut TestAppContext) {
         }
     }
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
+    let cx = attach_narrow_viewer(cx, viewer.clone());
 
     // A short pane (the host halves the window: the viewer area is
     // ~159px at 320px, far below the player's former 240px floor) and
     // a tall one — the invariant holds at every height, exercised over
     // the open→close transition each time.
     for window_height in [px(320.), px(900.)] {
-        cx.simulate_resize(size(px(480.), window_height));
-        cx.run_until_parked();
+        resize_and_park(cx, 480., window_height);
 
         // Open the sub-surface — the player rides the clipped 140px
         // header row — then close: the transition the operator
@@ -503,11 +508,8 @@ fn follow_scroll_keeps_the_pinned_player_in_view(cx: &mut TestAppContext) {
         source_words: Vec::new(),
     };
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     viewer.update(cx, |viewer, cx| {
         viewer.transcript = Some(deep_state);
@@ -582,11 +584,8 @@ fn selection_popover_opens_for_drag_and_two_click_ranges(cx: &mut TestAppContext
         viewer.inspector_open = false;
         cx.notify();
     });
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     use gpui::VisualContext as _;
     // Drag completion (S2 core → tray): press on word 2, hover word 5,
@@ -677,11 +676,8 @@ fn selection_popover_keys_highlight_cut_and_dismiss(cx: &mut TestAppContext) {
         viewer.inspector_open = false;
         cx.notify();
     });
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     use gpui::VisualContext as _;
     // Enter routes to Highlight: the label editor opens over the tray's
@@ -839,11 +835,8 @@ fn reanchored_selection_tray_corrects_only(cx: &mut gpui::TestAppContext) {
         viewer.inspector_open = false;
         cx.notify();
     });
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     use gpui::VisualContext as _;
     // A completed drag opens the correction tray on a re_anchored view
@@ -1063,15 +1056,12 @@ fn transcript_search_finds_cycles_and_lands_the_current_match(cx: &mut TestAppCo
         viewer.inspector_open = false;
         cx.notify();
     });
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
+    let cx = attach_narrow_viewer(cx, viewer.clone());
     // A taller window than the other layout tests: the search row sits
     // BELOW the 140px player row, so the first fold must cover the whole
     // header for the input to paint — and its focus path to register
     // (focus events dispatch from the painted frame's focus path).
-    cx.simulate_resize(size(px(480.), px(900.)));
-    cx.run_until_parked();
+    resize_and_park(cx, 480., 900.);
 
     // The search input renders in the header from the first paint.
     assert!(
@@ -1176,11 +1166,8 @@ fn transcript_search_rescan_debounces_the_burst(cx: &mut TestAppContext) {
         viewer.inspector_open = false;
         cx.notify();
     });
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     viewer.update(cx, |viewer, cx| {
         for character in "dun".chars() {
@@ -1227,15 +1214,12 @@ fn transcript_search_focus_suspends_follow_and_blur_restores(cx: &mut TestAppCon
         viewer.inspector_open = false;
         cx.notify();
     });
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
+    let cx = attach_narrow_viewer(cx, viewer.clone());
     // The search row sits below the 140px player row — the fold must
     // cover the header for the input to paint and register its focus
     // path (focus events dispatch from the painted frame's focus path,
     // so an off-screen input never gains focus events).
-    cx.simulate_resize(size(px(480.), px(900.)));
-    cx.run_until_parked();
+    resize_and_park(cx, 480., 900.);
 
     use gpui::VisualContext as _;
     // The test platform's windows start INACTIVE: the focus-change event
@@ -1367,9 +1351,7 @@ fn transcript_media_failure_keeps_navigation_and_curation_reachable(cx: &mut Tes
         cx.notify();
     });
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
+    let cx = attach_narrow_viewer(cx, viewer.clone());
     // 480x600, not the old 480x320: the composed two-pane fix (2026-11-07)
     // pins the interaction band (player + chips + search) above the list,
     // capped at 55% of the workspace so the reading area keeps the
@@ -1379,8 +1361,7 @@ fn transcript_media_failure_keeps_navigation_and_curation_reachable(cx: &mut Tes
     // select chip are now reachable WITHOUT scrolling — strictly
     // stronger than the old scroll-to-reach). The harness halves the
     // window, so the viewer area here is ~300px.
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    resize_and_park(cx, 480., 600.);
 
     // The close affordance rides in the sub-surface's header row above
     // the list — always visible, never virtualized away, reachable
@@ -1466,11 +1447,8 @@ fn follow_along_scrolls_the_marked_block_into_view(cx: &mut TestAppContext) {
         cx.notify();
     });
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     // The mark lands on a late block — the follow must scroll that
     // block into view (the loop calls the same method each tick;
@@ -1537,11 +1515,8 @@ fn manual_scroll_suspends_follow_and_the_toggle_re_enables(cx: &mut TestAppConte
         cx.notify();
     });
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     // Baseline the tick, scroll by hand, and observe the next tick:
     // the offset changed with no follow reveal pending, so tracking
@@ -1681,11 +1656,8 @@ fn transcribe_affordance_renders_and_degrades_honestly(cx: &mut TestAppContext) 
         cx.notify();
     });
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(320.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 320.);
 
     // The Transcribe affordance renders on the not-transcribed
     // recording's Library row; the operator can take the recording to
@@ -1741,11 +1713,8 @@ fn library_transcript_rows_delete_confirms_and_closes_the_edit(cx: &mut TestAppC
         cx.notify();
     });
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(320.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 320.);
 
     // The Delete affordance is laid out on the row, alongside the open
     // affordance — the operator can always remove a stored transcript;
@@ -1836,11 +1805,8 @@ fn activity_drawer_renders_rows_cancel_and_disclosure(cx: &mut TestAppContext) {
         cx.notify();
     });
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(320.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 320.);
 
     assert!(
         cx.debug_bounds("media-activity-toggle").is_some(),
@@ -1915,11 +1881,8 @@ fn library_rows_badge_live_jobs(cx: &mut TestAppContext) {
         cx.notify();
     });
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(320.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 320.);
 
     assert!(
         cx.debug_bounds("media-library-activity-0").is_some(),
@@ -2055,11 +2018,8 @@ fn events_surface_renders_rows_and_authoring_section(cx: &mut TestAppContext) {
         viewer
     });
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     // The list paints items only within its viewport (virtualized):
     // the toggle chips are what the first frame guarantees in view
@@ -2186,11 +2146,8 @@ fn events_surface_truncation_note_renders_below_the_event_rows(cx: &mut TestAppC
     init_layout_test_globals(cx);
     let viewer = cx.new(|_| events_surface_viewer(events_state(1200)));
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     // The truncated page carries one extra tail item: the fixed
     // header, the two event rows, the truncation note, then the
@@ -2244,11 +2201,8 @@ fn events_surface_full_page_renders_no_truncation_note(cx: &mut TestAppContext) 
     init_layout_test_globals(cx);
     let viewer = cx.new(|_| events_surface_viewer(events_state(2)));
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     viewer.read_with(cx, |viewer, _| {
         assert_eq!(
@@ -2312,11 +2266,8 @@ fn pointer_two_click_selection_opens_the_tray(cx: &mut TestAppContext) {
             viewer.inspector_open = false;
             cx.notify();
         });
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
 
     // Test windows start inactive — activate before the pointer path
     // can dispatch (the production window is active on first click).
@@ -2440,11 +2391,8 @@ fn right_click_opens_context_menu_with_highlight_and_strike(cx: &mut TestAppCont
             viewer.inspector_open = false;
             cx.notify();
         });
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
     cx.update_window_entity(&viewer, |_, window, _| window.activate_window());
     cx.run_until_parked();
     let paragraph = cx
@@ -2536,11 +2484,8 @@ fn context_menu_escape_dismisses(cx: &mut TestAppContext) {
             viewer.inspector_open = false;
             cx.notify();
         });
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
     cx.update_window_entity(&viewer, |_, window, _| window.activate_window());
     cx.run_until_parked();
     let paragraph = cx
@@ -2608,11 +2553,8 @@ fn right_click_after_selection_strikes_the_selection(cx: &mut TestAppContext) {
             viewer.inspector_open = false;
             cx.notify();
         });
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
-    cx.simulate_resize(size(px(480.), px(600.)));
-    cx.run_until_parked();
+    let cx = attach_narrow_viewer(cx, viewer.clone());
+    resize_and_park(cx, 480., 600.);
     cx.update_window_entity(&viewer, |_, window, _| window.activate_window());
     cx.run_until_parked();
     let paragraph = cx
@@ -2726,9 +2668,7 @@ fn transcript_workspace_does_not_panic_when_recording_widget_fails_to_bind(
         });
     });
 
-    let (_, cx) = cx.add_window_view(|_window, _cx| NarrowPaneHost {
-        viewer: viewer.clone(),
-    });
+    let cx = attach_narrow_viewer(cx, viewer.clone());
     cx.run_until_parked();
     viewer.read_with(cx, |viewer, _| {
         assert!(

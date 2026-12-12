@@ -702,29 +702,7 @@ impl MediaServer {
             .get_all_tags(&ga.gallery_id)
             .map_err(|e| map_media_error(e.into()))?;
 
-        // Group captions by image path and embed them
-        let mut candidates: Vec<(String, String)> = Vec::new();
-        let mut current_path = String::new();
-        let mut current_captions: Vec<String> = Vec::new();
-        for (tag, path) in &all_tags {
-            if tag.tag_type != "caption" {
-                continue;
-            }
-            if path != &current_path {
-                if !current_captions.is_empty() {
-                    candidates.push((
-                        std::mem::take(&mut current_path),
-                        current_captions.join(" "),
-                    ));
-                    current_captions.clear();
-                }
-                current_path = path.clone();
-            }
-            current_captions.push(tag.value.clone());
-        }
-        if !current_captions.is_empty() {
-            candidates.push((current_path, current_captions.join(" ")));
-        }
+        let candidates = group_caption_candidates(&all_tags);
 
         if candidates.is_empty() {
             return Ok(serde_json::json!({
@@ -1021,11 +999,15 @@ impl MediaServer {
             require_one_of("style", style_str, &CAPTION_STYLES)?;
             let _admission = self.admit_heavy_operation()?;
             // Local files must lie within allowed read roots (SEC-01); network
-            // URLs pass DNS-validated SSRF checks.
-            if crate::is_local_media_path(&image_url) {
-                crate::admit_local_media_read(&image_url)?;
-            } else {
-                validate_tool_url_with_dns(&image_url).await?;
+            // URLs pass DNS-validated SSRF checks. Inline data: URIs are
+            // decoded by load_image_as_png_base64 directly — they are not
+            // HTTP(S) URLs and must not reach the URL validator.
+            if !image_url.starts_with("data:") {
+                if crate::is_local_media_path(&image_url) {
+                    crate::admit_local_media_read(&image_url)?;
+                } else {
+                    validate_tool_url_with_dns(&image_url).await?;
+                }
             }
             let mut vars = HashMap::new();
             vars.insert("style", style_str);
@@ -2144,9 +2126,71 @@ pub(super) mod tests {
         )
     }
 
+    struct DescribeVision;
+    crate::test_support::media_inference_stub!(DescribeVision,
+        generate(self, _prompt): {
+            Box::pin(async { panic!("describe_image must not call text generate") })
+        },
+        generate_vision(self, _prompt, _images): {
+            Box::pin(async {
+                Ok(hkask_types::InferenceResult {
+                    text: "a tiny image".to_string(),
+                    model: "test-vision".into(),
+                    usage: Default::default(),
+                    finish_reason: "stop".into(),
+                    tool_calls: vec![],
+                    reasoning: None,
+                })
+            })
+        }
+    );
+
+    struct VisionEnvGuard(Option<String>);
+    impl Drop for VisionEnvGuard {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(value) => unsafe { std::env::set_var(crate::models::VISION_ENV, value) },
+                None => unsafe { std::env::remove_var(crate::models::VISION_ENV) },
+            }
+        }
+    }
+
     pub(crate) fn payload(response: &str) -> serde_json::Value {
         let response = serde_json::from_str(response).expect("tool response JSON");
         hkask_types::tool_response::unwrap_tool_envelope(response)
+    }
+
+    #[test]
+    fn semantic_candidates_group_captions_by_image_id_not_adjacency() {
+        let tag = |image_id: &str, value: &str| {
+            (
+                crate::gallery::TagRecord {
+                    id: format!("{image_id}-{value}"),
+                    image_id: image_id.to_string(),
+                    tag_type: "caption".to_string(),
+                    value: value.to_string(),
+                    confidence: 1.0,
+                    model_used: "test".to_string(),
+                    created_at: "now".to_string(),
+                },
+                format!("{image_id}.jpg"),
+            )
+        };
+        let tags = vec![
+            tag("a", "user caption"),
+            tag("b", "other"),
+            tag("a", "model caption"),
+        ];
+        let candidates = group_caption_candidates(&tags);
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(
+            candidates[0],
+            (
+                "a.jpg".to_string(),
+                "user caption model caption".to_string()
+            )
+        );
+        assert_eq!(candidates[1], ("b.jpg".to_string(), "other".to_string()));
     }
 
     /// MD-C5: the first semantic pass over a caption embeds it once and
@@ -3351,6 +3395,43 @@ pub(super) mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn describe_image_accepts_inline_data_uris() -> Result<(), Box<dyn std::error::Error>> {
+        let _lock = crate::ARTIFACTS_ENV_LOCK.lock().await;
+        let prior = std::env::var(crate::models::VISION_ENV).ok();
+        unsafe { std::env::set_var(crate::models::VISION_ENV, "OpenRouter/test-vision") };
+        let _env = VisionEnvGuard(prior);
+
+        let dir = crate::test_support::contained_tempdir()?;
+        let image = dir.path().join("pixel.png");
+        image::RgbImage::from_pixel(2, 2, image::Rgb([7, 8, 9])).save(&image)?;
+        let bytes = std::fs::read(&image)?;
+        let data_uri = format!(
+            "data:image/png;base64,{}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes)
+        );
+        let store = GalleryStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let server = MediaServer::new(
+            hkask_types::WebID::new(),
+            Arc::new(DescribeVision),
+            Arc::new(Mutex::new(None)),
+            Arc::new(store),
+            templates::create_env().expect("templates"),
+            FfmpegRunner::detect(),
+            YtDlpRunner::detect(),
+            jobs::new_job_store(),
+            None,
+            Default::default(),
+        );
+        let result = server
+            .describe_image(wire(
+                serde_json::json!({"image_url": data_uri, "style": "descriptive"}),
+            )?)
+            .await?;
+        assert_eq!(payload(&result)["description"], "a tiny image");
+        Ok(())
+    }
+
     /// dcterms:identifier: `MediaServer::describe_image`
     /// expect: A style the caption template has no branch for is refused
     /// before anything is sent to the vision model.
@@ -3373,4 +3454,30 @@ pub(super) mod tests {
         }
         Ok(())
     }
+}
+
+/// Group caption tags by image id, preserving first-seen order. Tag rows
+/// arrive ordered by `created_at`, so one image's captions need not be
+/// adjacent; grouping by id keeps semantic candidates unique per image.
+fn group_caption_candidates(
+    all_tags: &[(crate::gallery::TagRecord, String)],
+) -> Vec<(String, String)> {
+    let mut by_image: std::collections::HashMap<String, (String, Vec<String>)> =
+        std::collections::HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for (tag, path) in all_tags {
+        if tag.tag_type != "caption" {
+            continue;
+        }
+        let entry = by_image.entry(tag.image_id.clone()).or_insert_with(|| {
+            order.push(tag.image_id.clone());
+            (path.clone(), Vec::new())
+        });
+        entry.1.push(tag.value.clone());
+    }
+    order
+        .into_iter()
+        .filter_map(|image_id| by_image.remove(&image_id))
+        .map(|(path, captions)| (path, captions.join(" ")))
+        .collect()
 }

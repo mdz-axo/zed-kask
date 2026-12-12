@@ -186,6 +186,15 @@ impl NostrZapView {
             .is_some_and(|z| z.target_event_id == event_id)
     }
 
+    /// Mutate the draft only when it still belongs to `target_event_id`.
+    /// Async payment tasks capture their target and use this so a task for a
+    /// previous target can never write into a newly opened draft.
+    fn zap_for_target_mut(&mut self, target_event_id: &str) -> Option<&mut ZapDraftState> {
+        self.zap
+            .as_mut()
+            .filter(|zap| zap.target_event_id == target_event_id)
+    }
+
     pub(crate) fn dismiss_if_idle(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.zap.is_some() && !self.zap.as_ref().is_some_and(ZapDraftState::is_busy) {
             self.zap = None;
@@ -227,6 +236,11 @@ impl NostrZapView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.zap.as_ref().is_some_and(ZapDraftState::is_busy) {
+            // A payment is in flight for another target. Replacing the draft
+            // would cancel its task between spend and proof persistence.
+            return;
+        }
         self.clear_zap_editors(window, cx);
         self.ensure_zap_editors(window, cx);
         let mut draft = ZapDraftState::new(target_event_id, recipient_pubkey, recipient_label);
@@ -257,6 +271,11 @@ impl NostrZapView {
                 self.clear_zap_editors(window, cx);
             }
         } else {
+            if self.zap.as_ref().is_some_and(ZapDraftState::is_busy) {
+                // Do not replace a busy draft for a different target: the
+                // in-flight payment must keep its own target and task.
+                return;
+            }
             self.zap = Some(ZapDraftState::new(event_id, author, label));
             self.clear_zap_editors(window, cx);
             self.fetch_zap_wallet_status(cx);
@@ -274,10 +293,13 @@ impl NostrZapView {
     }
 
     fn fetch_zap_wallet_status(&mut self, cx: &mut Context<Self>) {
+        let Some(target_event_id) = self.zap.as_ref().map(|z| z.target_event_id.clone()) else {
+            return;
+        };
         let task = match invoke(WALLET_SERVER_ID, WALLET_STATUS_TOOL, json!({})) {
             Ok(task) => task,
             Err(err) => {
-                if let Some(z) = self.zap.as_mut() {
+                if let Some(z) = self.zap_for_target_mut(&target_event_id) {
                     z.wallet = WalletBadge::Unavailable(err);
                 }
                 return;
@@ -286,7 +308,7 @@ impl NostrZapView {
         self._zap_wallet_task = Some(cx.spawn(async move |this, cx| {
             let res = task.await;
             this.update(cx, |this, cx| {
-                if let Some(z) = this.zap.as_mut() {
+                if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                     z.wallet = match res {
                         Ok(raw) => match parse_wallet_status(&raw) {
                             Ok(summary) => WalletBadge::Ready(summary),
@@ -377,7 +399,7 @@ impl NostrZapView {
                             Ok(raw) => nutzap_relays_accepted(raw).unwrap_or(0) > 0,
                             Err(_) => false,
                         };
-                        if let Some(z) = this.zap.as_mut() {
+                        if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                             z.status = match pub_res {
                                 Ok(ref raw) => match nutzap_relays_accepted(raw) {
                                     Ok(n) if n > 0 => ZapStatus::Settled(format!(
@@ -454,7 +476,7 @@ impl NostrZapView {
                     Ok(raw) => raw,
                     Err(err) => {
                         this.update(cx, |this, cx| {
-                            if let Some(z) = this.zap.as_mut() {
+                            if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                                 z.status = ZapStatus::Failed(format!(
                                     "Could not verify recipient NIP-61 kind:10019 nutzap info: {}",
                                     sanitize_untrusted_text(&err.to_string())
@@ -470,7 +492,7 @@ impl NostrZapView {
                     Ok(v) => v,
                     Err(err) => {
                         this.update(cx, |this, cx| {
-                            if let Some(z) = this.zap.as_mut() {
+                            if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                                 z.status = ZapStatus::Failed(err);
                             }
                             cx.notify();
@@ -483,7 +505,7 @@ impl NostrZapView {
                 let p2pk_pubkey = validated.p2pk_pubkey;
 
                 this.update(cx, |this, cx| {
-                    if let Some(z) = this.zap.as_mut() {
+                    if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                         z.status = ZapStatus::PayingInvoice;
                     }
                     cx.notify();
@@ -511,7 +533,7 @@ impl NostrZapView {
                     Ok(t) => t,
                     Err(err) => {
                         this.update(cx, |this, cx| {
-                            if let Some(z) = this.zap.as_mut() {
+                            if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                                 z.status = ZapStatus::Failed(err);
                             }
                             cx.notify();
@@ -524,7 +546,7 @@ impl NostrZapView {
                     Ok(raw) => raw,
                     Err(err) => {
                         this.update(cx, |this, cx| {
-                            if let Some(z) = this.zap.as_mut() {
+                            if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                                 z.status =
                                     ZapStatus::Failed(sanitize_untrusted_text(&err.to_string()));
                             }
@@ -554,7 +576,7 @@ impl NostrZapView {
                     .unwrap_or_default();
                 if proofs_json.is_empty() {
                     this.update(cx, |this, cx| {
-                        if let Some(z) = this.zap.as_mut() {
+                        if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                             z.status = ZapStatus::Failed(
                                 "wallet_send_ecash did not return P2PK-locked Cashu proofs."
                                     .to_string(),
@@ -594,7 +616,7 @@ impl NostrZapView {
                     Ok(t) => t,
                     Err(err) => {
                         this.update(cx, |this, cx| {
-                            if let Some(z) = this.zap.as_mut() {
+                            if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                                 z.status = ZapStatus::Failed(err);
                             }
                             cx.notify();
@@ -609,7 +631,7 @@ impl NostrZapView {
                         Ok(raw) => nutzap_relays_accepted(raw).unwrap_or(0) > 0,
                         Err(_) => false,
                     };
-                    if let Some(z) = this.zap.as_mut() {
+                    if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                         z.status = match pub_res {
                             Ok(ref raw) => match nutzap_relays_accepted(raw) {
                                 Ok(n) if n > 0 => ZapStatus::Settled(format!(
@@ -666,7 +688,7 @@ impl NostrZapView {
                 Ok(raw) => raw,
                 Err(err) => {
                     this.update(cx, |this, cx| {
-                        if let Some(z) = this.zap.as_mut() {
+                        if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                             z.status = ZapStatus::Failed(format!(
                                 "Profile lookup failed: {}",
                                 sanitize_untrusted_text(&err.to_string())
@@ -682,7 +704,7 @@ impl NostrZapView {
 
             let Some(lud16) = lud16 else {
                 this.update(cx, |this, cx| {
-                    if let Some(z) = this.zap.as_mut() {
+                    if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                         z.status = ZapStatus::Failed(
                             "Recipient profile has no Lightning Address (lud16). Switch to Cashu Nutzap (NIP-61) instead."
                                 .to_string(),
@@ -696,7 +718,7 @@ impl NostrZapView {
 
             // 2. Prepare NIP-57 zap request + verified BOLT11 invoice.
             this.update(cx, |this, cx| {
-                if let Some(z) = this.zap.as_mut() {
+                if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                     z.status = ZapStatus::PreparingInvoice;
                 }
                 cx.notify();
@@ -715,7 +737,7 @@ impl NostrZapView {
                 Ok(t) => t,
                 Err(err) => {
                     this.update(cx, |this, cx| {
-                        if let Some(z) = this.zap.as_mut() {
+                        if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                             z.status = ZapStatus::Failed(err);
                         }
                         cx.notify();
@@ -728,7 +750,7 @@ impl NostrZapView {
                 Ok(raw) => raw,
                 Err(err) => {
                     this.update(cx, |this, cx| {
-                        if let Some(z) = this.zap.as_mut() {
+                        if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                             z.status = ZapStatus::Failed(sanitize_untrusted_text(&err.to_string()));
                         }
                         cx.notify();
@@ -742,7 +764,7 @@ impl NostrZapView {
                 .and_then(|v| v.get("bolt11").and_then(Value::as_str).map(str::to_string))
             else {
                 this.update(cx, |this, cx| {
-                    if let Some(z) = this.zap.as_mut() {
+                    if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                         z.status = ZapStatus::Failed(
                             "nostr_prepare_zap did not return a verified bolt11 invoice."
                                 .to_string(),
@@ -769,7 +791,7 @@ impl NostrZapView {
                 Ok(rail) => rail,
                 Err(err) => {
                     this.update(cx, |this, cx| {
-                        if let Some(z) = this.zap.as_mut() {
+                        if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                             z.status = ZapStatus::Failed(format!("Wallet unavailable: {err}"));
                         }
                         cx.notify();
@@ -780,7 +802,7 @@ impl NostrZapView {
             };
 
             this.update(cx, |this, cx| {
-                if let Some(z) = this.zap.as_mut() {
+                if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                     z.status = ZapStatus::PayingInvoice;
                 }
                 cx.notify();
@@ -806,7 +828,7 @@ impl NostrZapView {
                 Ok(t) => t,
                 Err(err) => {
                     this.update(cx, |this, cx| {
-                        if let Some(z) = this.zap.as_mut() {
+                        if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                             z.status = ZapStatus::Failed(err);
                         }
                         cx.notify();
@@ -818,7 +840,7 @@ impl NostrZapView {
             let pay_result = pay_task.await;
             this.update(cx, |this, cx| {
                 let settled = pay_result.is_ok();
-                if let Some(z) = this.zap.as_mut() {
+                if let Some(z) = this.zap_for_target_mut(&target_event_id) {
                     z.status = match pay_result {
                         Ok(_) => ZapStatus::Settled(format!(
                             "Zapped {amount_sats} sats via {rail} (NIP-57)"
@@ -1028,6 +1050,18 @@ mod tests {
         ));
         assert!(view.is_open_for("ev1"));
         assert!(!view.is_open_for("ev2"));
+    }
+
+    #[test]
+    fn zap_for_target_mut_only_returns_the_matching_draft() {
+        let mut view = NostrZapView::new();
+        view.zap = Some(ZapDraftState::new(
+            "ev1".to_string(),
+            "a".repeat(64),
+            "@alice".to_string(),
+        ));
+        assert!(view.zap_for_target_mut("ev2").is_none());
+        assert!(view.zap_for_target_mut("ev1").is_some());
     }
 
     #[test]

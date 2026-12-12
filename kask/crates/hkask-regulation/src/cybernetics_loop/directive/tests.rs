@@ -459,3 +459,31 @@ async fn explicit_escalation_best_effort_sink_reports_attempted() {
     assert_eq!(acks.len(), 1);
     assert_eq!(outcome_of(&acks[0]), "attempted");
 }
+
+#[tokio::test]
+async fn replenish_priority_scales_credit() {
+    let sink = Arc::new(CapturingSink(Mutex::new(Vec::new())));
+    let (loop_b, tx_b) = loop_with_sink(Arc::clone(&sink) as Arc<dyn hkask_types::RegulationSink>);
+    let agent = WebID::from_persona(b"priority-agent");
+    let cap_manager = loop_b.call_cap_manager.read().await;
+    cap_manager.register_call_cap(agent, 100).await;
+    for _ in 0..10 {
+        cap_manager.charge_metered(&agent).await;
+    }
+    drop(cap_manager);
+    assert_eq!(cap_status(&loop_b, agent).await, (100, 90));
+
+    tx_b.send(CuratorDirective::ReplenishBudget {
+        agent,
+        amount: 10,
+        priority: Some(0.5),
+    })
+    .expect("send priority replenish");
+    loop_b.process_inbox().await;
+
+    assert_eq!(
+        cap_status(&loop_b, agent).await,
+        (100, 95),
+        "priority 0.5 must credit half of 10 calls"
+    );
+}

@@ -340,11 +340,18 @@ impl WebExtractProvider for RawFetchProvider {
                     url: final_url.to_string(),
                     content: page.text,
                     format: "markdown".to_string(),
-                    metadata: Some(match page.title {
-                        Some(title) => {
-                            serde_json::json!({ EXTRACTED_FROM: FROM_HTML, "title": title })
+                    metadata: Some({
+                        let mut metadata = match page.title {
+                            Some(title) => serde_json::json!({
+                                EXTRACTED_FROM: FROM_HTML,
+                                "title": title,
+                            }),
+                            None => serde_json::json!({ EXTRACTED_FROM: FROM_HTML }),
+                        };
+                        if page.truncated {
+                            metadata["truncated"] = serde_json::json!(true);
                         }
-                        None => serde_json::json!({ EXTRACTED_FROM: FROM_HTML }),
+                        metadata
                     }),
                 })
             }
@@ -479,6 +486,31 @@ mod tests {
             extracted.content.contains("Footer text"),
             "{}",
             extracted.content
+        );
+    }
+
+    #[tokio::test]
+    async fn raw_fetch_marks_parser_truncated_pages() {
+        let huge = "x".repeat(crate::research::MAX_EXTRACT_CONTENT_BYTES + 100);
+        let (url, _) = http_fixture(typed_response(
+            "text/html; charset=utf-8",
+            &format!("<html><body><p>{huge}</p></body></html>"),
+        ))
+        .await;
+        let provider = RawFetchProvider::new().expect("provider");
+        let extracted = provider
+            .extract(&format!("{url}/page"), &extract_options())
+            .await
+            .expect("extracts");
+        assert_eq!(
+            extracted
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get("truncated"))
+                .and_then(|value| value.as_bool()),
+            Some(true),
+            "the parser cap must be visible in metadata: {:?}",
+            extracted.metadata
         );
     }
 

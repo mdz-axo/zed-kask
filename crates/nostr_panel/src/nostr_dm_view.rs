@@ -9,6 +9,7 @@ use gpui::{
     AnyElement, Context, Entity, Focusable, IntoElement, Render, ScrollHandle, Task, Window,
 };
 use hkask_ipc_wire::nostr_wire::NOSTR_CLIENT_SERVER;
+use hkask_panel_ui::{RequestGeneration, response_is_current};
 use kask_bridge::KaskSettings;
 use kask_bridge::nostr_dm::{self, DmMessage, DmThreadSummary};
 use serde_json::json;
@@ -63,6 +64,9 @@ pub(crate) struct NostrDmView {
     _peer_task: Option<Task<()>>,
     /// Local thread-list loads — separate for the same reason.
     _threads_task: Option<Task<()>>,
+    /// Bumped on every peer selection/clear so a slow load for a previous
+    /// selection cannot overwrite the current conversation.
+    peer_generation: RequestGeneration,
 }
 
 impl NostrDmView {
@@ -82,6 +86,7 @@ impl NostrDmView {
             _task: None,
             _peer_task: None,
             _threads_task: None,
+            peer_generation: RequestGeneration::new(),
         }
     }
 
@@ -188,19 +193,41 @@ impl NostrDmView {
         }));
     }
 
-    fn select_peer(&mut self, peer_hex: String, cx: &mut Context<Self>) {
-        self.selected_peer = Some(peer_hex.clone());
+    /// Update selection state for `peer_hex` and return the generation the
+    /// load must present. Separated from the spawn so the stale-response
+    /// guard is testable without a database.
+    fn begin_peer_selection(&mut self, peer_hex: &str) -> u64 {
+        let changed = self.selected_peer.as_deref() != Some(peer_hex);
+        self.selected_peer = Some(peer_hex.to_string());
+        if changed {
+            // Do not leave the previous conversation on screen while the new
+            // peer's messages load.
+            self.messages.clear();
+        }
         if let Some(t) = self
             .threads
             .iter()
-            .find(|t| t.peer_pubkey_hex.eq_ignore_ascii_case(&peer_hex))
+            .find(|t| t.peer_pubkey_hex.eq_ignore_ascii_case(peer_hex))
         {
             self.seen_counts
                 .insert(t.peer_pubkey_hex.clone(), t.message_count);
         }
+        self.peer_generation.bump()
+    }
+
+    fn select_peer(&mut self, peer_hex: String, cx: &mut Context<Self>) {
+        let generation = self.begin_peer_selection(&peer_hex);
         self._peer_task = Some(cx.spawn(async move |this, cx| {
             let result = nostr_dm::load_local_messages(peer_hex.clone()).await;
             this.update(cx, |this, cx| {
+                if !response_is_current(
+                    &peer_hex,
+                    generation,
+                    this.selected_peer.as_ref(),
+                    this.peer_generation.get(),
+                ) {
+                    return;
+                }
                 match result {
                     Ok(messages) => {
                         this.seen_counts.insert(peer_hex, messages.len());
@@ -464,6 +491,8 @@ impl Render for NostrDmView {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.selected_peer = None;
                                 this.messages.clear();
+                                this.peer_generation.bump();
+                                this._peer_task = None;
                                 cx.notify();
                             })),
                     )
@@ -758,6 +787,32 @@ mod task_slot_tests {
         }
     }
 
+    #[gpui::test]
+    fn selecting_a_different_peer_clears_messages_and_bumps_generation(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let view = cx.new(|_| NostrDmView::new());
+        view.update(cx, |view, _cx| {
+            view.selected_peer = Some("aa".repeat(32));
+            view.messages = vec![DmMessage {
+                rumor_id: "r1".into(),
+                peer_pubkey_hex: "aa".repeat(32),
+                sender_pubkey_hex: "aa".repeat(32),
+                created_at: 1,
+                content: "old conversation".into(),
+                outgoing: false,
+            }];
+            let before = view.peer_generation.get();
+            view.begin_peer_selection(&"bb".repeat(32));
+            assert!(view.messages.is_empty(), "the old conversation is cleared");
+            assert_ne!(
+                view.peer_generation.get(),
+                before,
+                "a new selection generation invalidates the old load"
+            );
+        });
+    }
+
     /// expect: selecting a peer never drops the sync/send operation task
     /// (F022) — peer loads have their own slot.
     #[gpui::test]
@@ -770,7 +825,12 @@ mod task_slot_tests {
                 let _guard = DropFlag(flag);
                 std::future::pending::<()>().await;
             }));
-            view.select_peer("ab".repeat(32), cx);
+            // Exercise the selection state without spawning the real
+            // keychain-backed load; the slot separation is what this pins.
+            view.begin_peer_selection(&"ab".repeat(32));
+            view._peer_task = Some(cx.spawn(async move |_this, _cx| {
+                std::future::pending::<()>().await;
+            }));
             assert!(
                 view._peer_task.is_some(),
                 "the peer load runs in its own slot"

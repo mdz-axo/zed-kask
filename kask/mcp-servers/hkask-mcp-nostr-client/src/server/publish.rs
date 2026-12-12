@@ -920,7 +920,7 @@ impl NostrClientServer {
                 .unwrap_or(0);
             let amount_sats =
                 hkask_ipc_wire::nostr_wire::sum_nutzap_proof_amounts(&request.proofs_json)
-                    .map_err(McpToolError::invalid_argument)?;
+                    .map_err(|error| McpToolError::invalid_argument(error.to_string()))?;
             let nutzap_wire = hkask_ipc_wire::nostr_wire::NostrNutzapWire {
                 created_at: now_secs,
                 recipient_pubkey_hex: recipient_hex.clone(),
@@ -1034,6 +1034,17 @@ impl NostrClientServer {
             let target_pubkey_hex = identifiers::parse_public_key(&request.target_pubkey)
                 .map_err(|error| refused("target_pubkey", error))?
                 .to_hex();
+            let root_author_pubkey_hex = request
+                .root_author_pubkey
+                .as_deref()
+                .map(str::trim)
+                .filter(|raw| !raw.is_empty())
+                .map(|raw| {
+                    identifiers::parse_public_key(raw)
+                        .map_err(|error| refused("root_author_pubkey", error))
+                        .map(|key| key.to_hex())
+                })
+                .transpose()?;
             let root_kind = request.root_kind.unwrap_or(1);
             let explicit_ts = request.created_at;
             let content = request.content;
@@ -1052,6 +1063,7 @@ impl NostrClientServer {
                     root_event_id_hex,
                     reply_to_event_id_hex,
                     target_pubkey_hex,
+                    root_author_pubkey_hex,
                     root_kind,
                     content,
                     relays: targets,

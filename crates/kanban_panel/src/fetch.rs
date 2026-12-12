@@ -402,9 +402,10 @@ impl KanbanPanel {
         if current_detail != self.last_detail_open {
             self.last_detail_open = current_detail.clone();
             if let Some(task_id) = current_detail {
-                if !self.task_comments.contains_key(&task_id) {
-                    self.fetch_task_comments(task_id, cx);
-                }
+                // Refetch on every open: the cache is a render optimization,
+                // not a freshness gate. Agents and other users add comments
+                // while the task stays open, and reopening must show them.
+                self.fetch_task_comments(task_id, cx);
             }
         }
     }

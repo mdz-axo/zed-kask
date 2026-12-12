@@ -19,11 +19,15 @@ impl DocumentBackend for XlsxBackend {
 
         let sheet_names = workbook.sheet_names().to_vec();
         let mut blocks = Vec::new();
+        let mut skipped = Vec::new();
 
         for sheet_name in &sheet_names {
             let range = match workbook.worksheet_range(sheet_name) {
                 Ok(r) => r,
-                Err(_) => continue,
+                Err(error) => {
+                    skipped.push(format!("{sheet_name} ({error})"));
+                    continue;
+                }
             };
             let rows: Vec<Vec<String>> = range
                 .rows()
@@ -34,6 +38,13 @@ impl DocumentBackend for XlsxBackend {
             }
         }
 
+        if !skipped.is_empty() {
+            return Err(BackendError::Parse {
+                format: "xlsx",
+                path: path.to_string(),
+                message: format!("sheets could not be read: {}", skipped.join("; ")),
+            });
+        }
         if blocks.is_empty() {
             return Err(BackendError::Parse {
                 format: "xlsx",
@@ -62,8 +73,11 @@ fn cell_to_string(cell: &Data) -> String {
         Data::DurationIso(s) => s.clone(),
         Data::Int(i) => i.to_string(),
         Data::Float(f) => {
-            // Avoid trailing ".0" for whole numbers
-            if *f == f.trunc() && f.is_finite() {
+            // Avoid trailing ".0" for whole numbers, but only when the value
+            // is exactly representable as i64. Rust's float-to-int cast
+            // saturates, so 1e20 would otherwise become i64::MAX.
+            const I64_UPPER_EXCLUSIVE: f64 = 9_223_372_036_854_775_808.0; // 2^63
+            if *f == f.trunc() && *f >= i64::MIN as f64 && *f < I64_UPPER_EXCLUSIVE {
                 format!("{}", *f as i64)
             } else {
                 format!("{}", f)
@@ -71,5 +85,21 @@ fn cell_to_string(cell: &Data) -> String {
         }
         Data::Bool(b) => b.to_string(),
         Data::Error(e) => format!("#ERR:{:?}", e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_floats_outside_i64_keep_their_value() {
+        assert_eq!(cell_to_string(&Data::Float(42.0)), "42");
+        assert_eq!(
+            cell_to_string(&Data::Float(1.0e20)),
+            "100000000000000000000"
+        );
+        assert_eq!(cell_to_string(&Data::Float(1.0e18)), "1000000000000000000");
+        assert_eq!(cell_to_string(&Data::Float(3.5)), "3.5");
     }
 }

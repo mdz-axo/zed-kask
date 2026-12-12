@@ -285,11 +285,37 @@ fn cancel_pending_db_rotation_with(
 /// before the keychain carries the new passphrase. On failure the
 /// databases and keychain keep the old passphrase, the pending intent
 /// survives with its recorded error, and the next startup retries.
+fn env_override_blocks_rotation(value: Option<std::ffi::OsString>) -> bool {
+    value.is_some_and(|value| !value.is_empty())
+}
+
+fn env_passphrase_override_active() -> bool {
+    env_override_blocks_rotation(std::env::var_os("HKASK_DB_PASSPHRASE"))
+}
+
+fn rotation_artifact_for(path: &Path) -> Option<PathBuf> {
+    [".old", ".new"].into_iter().find_map(|suffix| {
+        let candidate = PathBuf::from(format!("{}{suffix}", path.display()));
+        candidate.is_file().then_some(candidate)
+    })
+}
+
 pub fn run_pending_db_passphrase_rotation() -> Result<bool, PassphraseRotationError> {
     let record_path = pending_rotation_path();
     let Some(state) = read_pending_rotation_state()? else {
         return Ok(false);
     };
+    // The env-first resolver would keep using the old passphrase after the
+    // keychain is updated, leaving every restarted consumer unable to open
+    // the rotated databases. Refuse to apply until the override is removed;
+    // the pending record stays intact.
+    if env_passphrase_override_active() {
+        return Err(PassphraseRotationError::Inconsistent {
+            detail: "HKASK_DB_PASSPHRASE is set and overrides the keychain; unset it \
+                     before applying the scheduled passphrase rotation"
+                .to_string(),
+        });
+    }
     let new_passphrase_bytes = Keychain.retrieve_by_key(KEY_DB_PASSPHRASE_PENDING)?;
     let new_passphrase = std::str::from_utf8(&new_passphrase_bytes).map_err(|error| {
         PassphraseRotationError::InvalidNewPassphrase(format!(
@@ -397,6 +423,20 @@ where
     let mut missing = Vec::new();
     for path in paths {
         if !path.is_file() {
+            // A missing original with a surviving `.old`/`.new` artifact is
+            // an interrupted rotation, not a missing database. Skipping it
+            // would let the runner replace the main key and clear the
+            // pending record, stranding the backup's only key.
+            if let Some(artifact) = rotation_artifact_for(path) {
+                return Err(PassphraseRotationError::Inconsistent {
+                    detail: format!(
+                        "database {} is missing but rotation artifact {} exists; restore it \
+                         before applying the scheduled passphrase rotation",
+                        path.display(),
+                        artifact.display()
+                    ),
+                });
+            }
             missing.push(path.clone());
             continue;
         }
@@ -606,6 +646,32 @@ mod tests {
             "rotated: {}",
             probe(&blocked, "new-passphrase")
         );
+    }
+
+    #[test]
+    fn env_override_blocks_rotation_only_when_nonempty() {
+        assert!(env_override_blocks_rotation(Some("old-passphrase".into())));
+        assert!(!env_override_blocks_rotation(Some(String::new().into())));
+        assert!(!env_override_blocks_rotation(None));
+    }
+
+    #[test]
+    fn missing_database_with_rotation_artifact_is_not_skipped() {
+        let directory = tempfile::tempdir().expect("temporary databases");
+        let path = directory.path().join("interrupted.db");
+        std::fs::write(format!("{}.old", path.display()), b"old-key backup").expect("artifact");
+
+        let error = apply_db_rotation(
+            "old-passphrase",
+            "new-passphrase",
+            std::slice::from_ref(&path),
+        )
+        .expect_err("an interrupted rotation must not be treated as missing");
+        assert!(
+            matches!(error, PassphraseRotationError::Inconsistent { .. }),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains(".old"), "{error}");
     }
 
     #[test]

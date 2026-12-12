@@ -412,6 +412,24 @@ pub async fn run_paragraph_pass(
         )
         .await?;
         model = window_model;
+        // The model sees window-local indices: reject a break outside this
+        // window before offsetting it into transcript space. The merged
+        // layer's later validation only checks the transcript bound, so a
+        // first-window 2500 would otherwise attach to the wrong passage.
+        for local in &output.breaks_after {
+            if *local >= window.len() {
+                PARAGRAPH_PASS_REJECTIONS.fetch_add(1, Ordering::Relaxed);
+                if matches!(mode, PassMode::Structured) {
+                    STRUCTURED_PASS_REJECTIONS.fetch_add(1, Ordering::Relaxed);
+                }
+                return Err(PassError::Validation(
+                    LayerValidationError::WordIndexOutOfBounds {
+                        index: *local,
+                        len: window.len(),
+                    },
+                ));
+            }
+        }
         breaks_after.extend(output.breaks_after.iter().map(|local| local + offset));
     }
     // Windows return disjoint index ranges; sort + dedupe keeps the merged

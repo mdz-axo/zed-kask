@@ -34,6 +34,12 @@
 #     "impl Type" (an impl block). A single-"::" NAME that matches no
 #     impl falls back to the plain-definitions search, so use paths
 #     like "std::fmt" still resolve.
+#   resolve-citation-anchor.sh --extent FILE NAME
+#     Prints "START<TAB>END" (1-based lines, END inclusive) of the
+#     definition named NAME — the full current extent, for re-anchoring
+#     range citations to what the definition now spans. Same NAME forms,
+#     exit 1/2 semantics, and innermost-qualification rules as --find;
+#     the only difference is the printed pair.
 #
 # Exit 3 is a usage/tooling error (bad args, missing tool).
 set -uo pipefail
@@ -44,7 +50,7 @@ DEFS_RULE="$SCRIPT_DIR/../ast-grep/rules/rust-definitions.yml"
 IMPLS_RULE="$SCRIPT_DIR/../ast-grep/rules/rust-impls.yml"
 
 usage() {
-  echo "usage: $0 FILE LINE | $0 --find FILE NAME | $0 --find FILE 'Type::method' | $0 --find FILE 'impl Type'" >&2
+  echo "usage: $0 FILE LINE | $0 --find FILE NAME | $0 --find FILE 'Type::method' | $0 --find FILE 'impl Type' | $0 --extent FILE NAME" >&2
   exit 3
 }
 
@@ -86,29 +92,31 @@ impls() {
 }
 
 # The plain-definitions arm of --find: exact name match over defs().
+# Emits START<TAB>END (1-based, END inclusive) — --find prints the start,
+# --extent prints the pair.
 find_plain() {
-  defs "$1" | awk -F'\t' -v N="$2" '$1 == N { print $2 }'
+  defs "$1" | awk -F'\t' -v N="$2" '$1 == N { print $2 "\t" $3 }'
 }
 
 # The impl-qualified arm: methods named M inside impl blocks of type T
-# (generics normalized off both sides).
+# (generics normalized off both sides). Emits START<TAB>END per match.
 find_qualified() {
   local file=$1 qtype=$2 qmethod=$3
   local impl_spans
   impl_spans=$(impls "$file" | awk -F'\t' -v QT="$qtype" '{ t = $1; sub(/^impl /, "", t); sub(/<.*/, "", t); if (t == QT) print $2 "\t" $3 }')
   [ -n "$impl_spans" ] || return 1
-  defs "$file" | awk -F'\t' -v M="$qmethod" '$1 == M { print $2 }' \
-    | while IFS= read -r ds; do
+  defs "$file" | awk -F'\t' -v M="$qmethod" '$1 == M { print $2 "\t" $3 }' \
+    | while IFS=$'\t' read -r ds de; do
         while IFS=$'\t' read -r is ie; do
           if [ "$ds" -ge "$is" ] && [ "$ds" -le "$ie" ]; then
-            printf '%s\n' "$ds"
+            printf '%s\t%s\n' "$ds" "$de"
           fi
         done <<< "$impl_spans"
       done | sort -u
 }
 
 case "${1:-}" in
-  --find)
+  --find|--extent)
     [ $# -eq 3 ] || usage
     file=$2
     name=$3
@@ -118,7 +126,7 @@ case "${1:-}" in
     }
     if [[ "$name" == "impl "* ]]; then
       qtype=$(printf '%s' "${name#impl }" | sed 's/<.*//')
-      hits=$(impls "$file" | awk -F'\t' -v QT="$qtype" '{ t = $1; sub(/^impl /, "", t); sub(/<.*/, "", t); if (t == QT) print $2 }')
+      hits=$(impls "$file" | awk -F'\t' -v QT="$qtype" '{ t = $1; sub(/^impl /, "", t); sub(/<.*/, "", t); if (t == QT) print $2 "\t" $3 }')
     elif [[ "$name" == *"::"* ]]; then
       qtype=$(printf '%s' "${name%%::*}" | sed 's/<.*//')
       qmethod=${name##*::}
@@ -135,10 +143,14 @@ case "${1:-}" in
       exit 1
     elif [ "$count" -gt 1 ]; then
       echo "ambiguous: $count definitions named '$name' in $file:" >&2
-      printf '%s\n' "$hits" >&2
+      printf '%s\n' "$hits" | cut -f1 >&2
       exit 2
     fi
-    printf '%s\n' "$hits"
+    if [ "$1" = "--find" ]; then
+      printf '%s\n' "$hits" | cut -f1
+    else
+      printf '%s\n' "$hits"
+    fi
     ;;
   *)
     [ $# -eq 2 ] || usage

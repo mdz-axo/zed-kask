@@ -282,6 +282,25 @@ fn one_entry_block(key: &[u8], value: &[u8]) -> Vec<u8> {
     data
 }
 
+fn ldb_with_timestamped_message(id: &[u8], ts: [u8; 8], text: &[u8]) -> Vec<u8> {
+    let mut key = b"row".to_vec();
+    key.extend(257u64.to_le_bytes()); // sequence 1, value type 1
+    let mut table = Vec::new();
+    let data = table_block(
+        &one_entry_block(&key, &message_with_timestamp(id, ts, text)),
+        0,
+        &mut table,
+    );
+    let meta = table_block(&[0, 0, 0, 0, 1, 0, 0, 0], 0, &mut table);
+    let index = table_block(&one_entry_block(&key, &data), 0, &mut table);
+    let start = table.len();
+    table.extend(meta);
+    table.extend(index);
+    table.resize(start + 40, 0);
+    table.extend(0xdb4775248b80fb57u64.to_le_bytes());
+    table
+}
+
 fn ldb_with_one_message(id: &[u8], text: &[u8]) -> Vec<u8> {
     let mut key = b"row".to_vec();
     key.extend(257u64.to_le_bytes()); // sequence 1, value type 1
@@ -518,6 +537,37 @@ fn dedup_keeps_the_wal_version_over_an_older_table() {
     let stdout = std::str::from_utf8(&out.stdout).unwrap();
     assert!(stdout.contains("v2-new"), "{stdout}");
     assert!(!stdout.contains("v1-old"), "{stdout}");
+}
+
+#[test]
+fn dedup_prefers_the_newer_same_rank_edit() {
+    let dir = Fixture::new();
+    let id = b"false_mychat_D";
+    fs::write(
+        dir.0.join("000001.ldb"),
+        ldb_with_timestamped_message(id, 1.0f64.to_le_bytes(), b"old-text"),
+    )
+    .unwrap();
+    fs::write(
+        dir.0.join("000002.ldb"),
+        ldb_with_timestamped_message(id, 2.0f64.to_le_bytes(), b"edited-text"),
+    )
+    .unwrap();
+    let out = run("thread", &dir.0, &["mychat"]);
+    receipt(
+        &out,
+        0,
+        &[
+            "status=success",
+            "message_records=2",
+            "unique_messages=1",
+            "duplicate_records=1",
+            "emitted_rows=1",
+        ],
+    );
+    let stdout = std::str::from_utf8(&out.stdout).unwrap();
+    assert!(stdout.contains("edited-text"), "{stdout}");
+    assert!(!stdout.contains("old-text"), "{stdout}");
 }
 
 #[test]

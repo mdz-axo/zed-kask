@@ -123,11 +123,21 @@ impl IngestionReport {
     }
 }
 
+fn embedding_model_label(requested_model: String, actual_model: Option<String>) -> String {
+    // The provider's own model identity wins: an alias can resolve to a
+    // different concrete model, and same-width vectors must not be mixed
+    // under the requested alias. An empty provider value is not an identity.
+    actual_model
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or(requested_model)
+}
+
 /// Embed one batch of chunk texts through `port` at the store's width —
 /// the shared request/response ladder for the public (configured cloud)
 /// and private (local ollama) ingest legs. A count mismatch and every
 /// failure are surfaced as a warned `None` (chunks stored
-/// keyword-recallable only, never blocking the write).
+/// keyword-recallable only, never blocking the write). Returns the vectors
+/// and the provider-reported model label they must be stored under.
 async fn embed_chunk_batch(
     port: &LanguageModelEmbeddingPort,
     model: &str,
@@ -135,7 +145,7 @@ async fn embed_chunk_batch(
     dimensions: u32,
     tokio_handle: &tokio::runtime::Handle,
     thread_id: &str,
-) -> Option<Vec<Vec<f32>>> {
+) -> Option<(Vec<Vec<f32>>, String)> {
     let expected = texts.len();
     let texts = texts.to_vec();
     let model = model.to_string();
@@ -144,12 +154,15 @@ async fn embed_chunk_batch(
         .spawn(async move {
             port.embed_with_dimensions(&model, &texts, Some(dimensions))
                 .await
-                .map(|batch| batch.vectors)
+                .map(|batch| {
+                    let label = embedding_model_label(batch.requested_model, batch.actual_model);
+                    (batch.vectors, label)
+                })
         })
         .await
     {
-        Ok(Ok(vectors)) if vectors.len() == expected => Some(vectors),
-        Ok(Ok(vectors)) => {
+        Ok(Ok((vectors, label))) if vectors.len() == expected => Some((vectors, label)),
+        Ok(Ok((vectors, _))) => {
             tracing::warn!(
                 target: "reg.memory",
                 thread_id = %thread_id,
@@ -361,7 +374,7 @@ pub(crate) async fn write_turn(
     // the configured cloud embedder never sees private content
     // (degrade-not-leak, lifted). An unwired or failed local port keeps
     // the keyword-only degrade, surfaced.
-    let vectors: Option<Vec<Vec<f32>>> = if private_turn {
+    let embedded: Option<(Vec<Vec<f32>>, String)> = if private_turn {
         match (
             ctx.private_embedding_port,
             ctx.private_embedding_model.is_empty(),
@@ -429,15 +442,23 @@ pub(crate) async fn write_turn(
     }
     // FR-4 (D-2): hoisted once — the provenance stamps every chunk below.
     let inference_provenance = record.inference_provenance;
-    // The model string that produced `vectors` — the LEG's model, not the
-    // other leg's. The store's KNN model gate joins on this label: a
-    // private chunk embedded locally must carry the LOCAL model string or
-    // the private-context query (embedded with the same local model)
-    // would exclude it as a mismatch (D100 item 3).
-    let leg_embedding_model: &str = if private_turn {
-        ctx.private_embedding_model
-    } else {
-        ctx.embedding_model
+    // The model string that produced `vectors` — the provider's actual
+    // identity when reported, else the requested leg model. The store's
+    // KNN model gate joins on this label: a private chunk embedded locally
+    // must carry the LOCAL model string or the private-context query
+    // (embedded with the same local model) would exclude it as a mismatch
+    // (D100 item 3). Using the actual identity also stops an alias change
+    // from mixing same-width vectors under one label.
+    let (vectors, leg_embedding_model) = match embedded {
+        Some((vectors, label)) => (Some(vectors), label),
+        None => (
+            None,
+            if private_turn {
+                ctx.private_embedding_model.to_string()
+            } else {
+                ctx.embedding_model.to_string()
+            },
+        ),
     };
     for (index, chunk_text) in chunk_texts.iter().enumerate() {
         let author = record.agent_id.as_deref().map(str::to_lowercase);
@@ -485,7 +506,7 @@ pub(crate) async fn write_turn(
                 match curator_store.store_embedding(
                     &entity,
                     vector,
-                    leg_embedding_model,
+                    &leg_embedding_model,
                     Some(chunk_text),
                 ) {
                     Ok(_embedding_id) => {
@@ -735,6 +756,22 @@ async fn tag_chunks_with_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedding_label_prefers_the_provider_actual_model() {
+        assert_eq!(
+            embedding_model_label("alias/model".to_string(), Some("provider/real".to_string())),
+            "provider/real"
+        );
+        assert_eq!(
+            embedding_model_label("alias/model".to_string(), Some("  ".to_string())),
+            "alias/model"
+        );
+        assert_eq!(
+            embedding_model_label("alias/model".to_string(), None),
+            "alias/model"
+        );
+    }
 
     #[test]
     fn clean_turn_text_prefixes_roles_and_skips_empty_sides() {

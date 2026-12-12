@@ -191,8 +191,14 @@ fn provider_destination(model: &str, config: &hkask_inference::InferenceConfig) 
     format!("{base}/chat/completions")
 }
 
-/// The canonical dispatch envelope. The digest binds exactly these bytes:
+/// The server's dispatch envelope. The digest binds exactly these bytes:
 /// destination, model, messages, sampling parameters, and run count.
+///
+/// This is the server-issued approval contract, not a portable canonical-JSON
+/// format: a caller returns the digest produced by `dry_run`; it does not
+/// rebuild the digest from request data. Field insertion order is therefore
+/// part of the contract. Do not sort keys or otherwise normalize the envelope
+/// without intentionally changing every outstanding approval and receipt.
 fn dispatch_body(
     destination: &str,
     model: &str,
@@ -222,6 +228,7 @@ fn dispatch_body(
     })
 }
 
+/// Hash the exact serialized envelope bytes; no key sorting or normalization.
 fn request_digest(body: &serde_json::Value) -> String {
     let bytes = serde_json::to_vec(body).unwrap_or_default();
     let mut hasher = Sha256::new();
@@ -1192,8 +1199,65 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{dispatch_destination_with, provider_destination};
+    use super::{
+        DispatchMessage, dispatch_body, dispatch_destination_with, provider_destination,
+        request_digest,
+    };
     use hkask_inference::InferenceConfig;
+
+    #[test]
+    fn dispatch_digest_binds_the_server_constructed_byte_order() {
+        let messages = [DispatchMessage {
+            role: "user".to_string(),
+            content: "Reply with A".to_string(),
+        }];
+        let body = dispatch_body(
+            "https://openrouter.example/api/v1/chat/completions",
+            "OpenRouter/test-model",
+            &messages,
+            0.6,
+            0.85,
+            1,
+        );
+        let object = body.as_object().expect("dispatch envelope object");
+        assert_eq!(
+            object.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "destination",
+                "model",
+                "messages",
+                "parameters",
+                "run_count"
+            ]
+        );
+        assert_eq!(
+            object["parameters"]
+                .as_object()
+                .expect("parameters object")
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["temperature", "top_p"]
+        );
+        assert_eq!(
+            object["messages"][0]
+                .as_object()
+                .expect("message object")
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["role", "content"]
+        );
+
+        let reordered = serde_json::json!({
+            "run_count": 1,
+            "parameters": {"top_p": 0.85, "temperature": 0.6},
+            "messages": [{"content": "Reply with A", "role": "user"}],
+            "model": "OpenRouter/test-model",
+            "destination": "https://openrouter.example/api/v1/chat/completions",
+        });
+        assert_ne!(request_digest(&body), request_digest(&reordered));
+    }
 
     #[test]
     fn provider_prefixes_are_ascii_case_insensitive() {

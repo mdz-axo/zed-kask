@@ -669,11 +669,15 @@ impl ContextInjector for BridgeContextInjector {
 
             // Split recalled snippets by provenance. Curator knowledge-layer
             // rows are operator-local; raw episodic turn storage
-            // (`curator:thread:`) is untrusted. External corpus passages are
-            // always untrusted. Each class becomes its own message so the
-            // N1 sanitizer can hide exactly the untrusted classes.
-            let is_knowledge =
-                |snippet: &MemorySnippet| !snippet.entity.starts_with("curator:thread:");
+            // (`curator:thread:`) and goal snapshots (`curator:goal:`,
+            // which can embed assessment artifact contents) are untrusted.
+            // External corpus passages are always untrusted. Each class
+            // becomes its own message so the N1 sanitizer can hide exactly
+            // the untrusted classes.
+            let is_knowledge = |snippet: &MemorySnippet| {
+                !snippet.entity.starts_with("curator:thread:")
+                    && !snippet.entity.starts_with("curator:goal:")
+            };
             let (prompt_trusted, prompt_episodic): (Vec<_>, Vec<_>) = prompt_filtered
                 .iter()
                 .cloned()
@@ -1406,6 +1410,34 @@ mod tests {
             .expect("episodic message");
         assert_eq!(
             episodic.mark.as_ref().map(|mark| mark.label),
+            Some(TrustLabel::UntrustedExternal)
+        );
+
+        // Goal snapshots can embed assessment artifact contents and are
+        // untrusted for the same reason as raw episodic turns.
+        let goal = hkask_storage::HMem::new(
+            "curator:goal:test-goal",
+            "current",
+            serde_json::json!("zephyr protocol goal snapshot"),
+            hkask_types::WebID::from_persona(b"curator"),
+        )
+        .with_perspective(hkask_types::WebID::from_persona(b"curator"));
+        let write = store
+            .prepare_semantic_write(goal)
+            .expect("prepare goal h_mem");
+        let passage = write.passage().to_string();
+        write
+            .publish(&embed(&passage), "test-model")
+            .expect("publish goal h_mem");
+        let messages = injector
+            .inject_context("provenance-thread", "zephyr protocol goal snapshot", false)
+            .await;
+        let goal_message = messages
+            .iter()
+            .find(|message| message.message.string_contents().contains("goal snapshot"))
+            .expect("goal snapshot message");
+        assert_eq!(
+            goal_message.mark.as_ref().map(|mark| mark.label),
             Some(TrustLabel::UntrustedExternal)
         );
     }

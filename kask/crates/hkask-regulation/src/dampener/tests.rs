@@ -36,3 +36,29 @@ fn routine_directives_use_standard_dedup_window() {
         "an immediate repeat must be suppressed by the 300s standard window even though the metacognitive window is zero"
     );
 }
+
+/// expect: "Domain-scoped directives dedup per domain, not across unrelated domains" [P9]
+#[test]
+fn distinct_domains_do_not_suppress_each_other() {
+    let dampener = Dampener::with_windows(Duration::from_secs(300), Duration::ZERO, Duration::ZERO);
+    let inference = CuratorDirective::EscalateDomain {
+        domain: "inference".to_string(),
+        severity: hkask_types::EscalationSeverity::Warning,
+        evidence: "variety deficit".to_string(),
+    };
+    let storage = CuratorDirective::EscalateDomain {
+        domain: "storage".to_string(),
+        severity: hkask_types::EscalationSeverity::Warning,
+        evidence: "variety deficit".to_string(),
+    };
+
+    assert!(!dampener.should_dampen_directive(&inference));
+    assert!(
+        !dampener.should_dampen_directive(&storage),
+        "a directive for a different domain must not be suppressed"
+    );
+    assert!(
+        dampener.should_dampen_directive(&inference),
+        "an immediate same-domain repeat must still be suppressed"
+    );
+}

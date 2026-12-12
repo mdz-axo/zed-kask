@@ -190,6 +190,16 @@ fn validate_commission(commission: &Commission) -> Result<(), WonError> {
             "expected compressed secp256k1 keys",
         ));
     }
+    if commission.settlement.escrow_keys.offeror == commission.settlement.escrow_keys.submitter
+        || commission.settlement.escrow_keys.offeror == commission.settlement.escrow_keys.evaluator
+        || commission.settlement.escrow_keys.submitter
+            == commission.settlement.escrow_keys.evaluator
+    {
+        return Err(WonError::field(
+            "commission.settlement.escrow_keys",
+            "offeror, submitter, and evaluator keys must be distinct",
+        ));
+    }
     if !is_lower_hex(&commission.settlement.evaluator, 64)
         || !is_lower_hex(&commission.settlement.human_arbiter, 64)
     {

@@ -60,7 +60,12 @@
 # the citation gates' export mode verified 2026-11-02), so a busy
 # working tree can neither block nor redden a push: a push of sha S
 # is gated on exactly S's content. --no-verify remains the explicit
-# bypass.
+# bypass. 2026-12-11: a citation-drift rejection also names the batch
+# repair tool kask/scripts/reanchor-doc-citations.sh (advisory hint
+# only — the gating set is unchanged): the drift is discovered at push
+# time but repaired in the tree, so the hint points at the repair path
+# rather than leaving the pusher to hand-re-anchor, the friction of
+# four consecutive red batches (2026-12-10/11).
 #
 # stdin (git pre-push protocol), one line per ref being pushed:
 #   <local_ref> <local_sha> <remote_ref> <remote_sha>
@@ -273,6 +278,17 @@ if [ "${#gate_failures[@]}" -gt 0 ]; then
   echo "The gates read the PUSHED COMMIT, not the working tree — in-flight work" >&2
   echo "in the tree is not the cause; fix the pushed commits, or push with" >&2
   echo "--no-verify as an explicit operator choice." >&2
+  # citation-drift is the one red with a mechanical repair: the batch
+  # re-anchorer runs the same gate, resolves each finding's symbol, and
+  # rewrites the citations in the tree — so the next push ships the fix
+  # instead of re-discovering the drift (four consecutive batches,
+  # 2026-12-10/11, reddened on it before this hint existed).
+  case " ${gate_failures[*]} " in
+    *" citation-drift "*)
+      echo "hint: kask/scripts/reanchor-doc-citations.sh re-anchors @sym drift" >&2
+      echo "      mechanically (run it, commit the re-anchored docs, re-push)." >&2
+      ;;
+  esac
   exit 1
 fi
 

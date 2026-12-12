@@ -115,6 +115,7 @@ struct ReviewedQaAdjudicationRow {
     prompt_id: String,
     chunk_ref: String,
     source: String,
+    passage_sha256: String,
     passage: ReviewedPassageRow,
     levels: Vec<ReviewedLevelRow>,
 }
@@ -225,6 +226,12 @@ pub(crate) fn read_complete_adjudications(
         if row.chunk_ref != prompt.primary().chunk_ref || row.source != prompt.primary().source {
             return Err(McpToolError::invalid_argument(format!(
                 "Adjudication '{}' does not match its prepared chunk_ref and source",
+                row.prompt_id
+            )));
+        }
+        if row.passage_sha256 != prompt.passage_sha256 {
+            return Err(McpToolError::invalid_argument(format!(
+                "Adjudication '{}' does not match its prepared passage content",
                 row.prompt_id
             )));
         }
@@ -345,6 +352,7 @@ mod tests {
             }],
             candidate_terms: Vec::new(),
             qa_types: vec![QaType::Factual, QaType::Conceptual],
+            passage_sha256: hkask_types::hashing::sha256_bytes(b"Source text."),
         }
     }
 
@@ -354,6 +362,7 @@ mod tests {
             "prompt_id": id,
             "chunk_ref": format!("chunk-{id}"),
             "source": "source.txt",
+            "passage_sha256": hkask_types::hashing::sha256_bytes(b"Source text."),
             "passage": {"decision":"admit","reason":null},
             "levels": [
                 {"level":"factual","decision":"generate","relation":null,"reason":null},
@@ -368,6 +377,7 @@ mod tests {
             "prompt_id": id,
             "chunk_ref": format!("chunk-{id}"),
             "source": "source.txt",
+            "passage_sha256": hkask_types::hashing::sha256_bytes(b"Source text."),
             "passage": {"decision":"skip","reason":"contaminated_or_garbled"},
             "levels": [
                 {"level":"factual","decision":"skip","relation":null,"reason":"contaminated_or_garbled"},
@@ -479,6 +489,16 @@ mod tests {
                 "{field}: {error:?}"
             );
         }
+        let mut wrong_content = examples[0].clone();
+        wrong_content["passage_sha256"] = json!("00".repeat(32));
+        let path = write_rows(&directory, &[wrong_content])?;
+        let error = read_complete_adjudications(&path, std::slice::from_ref(&prepared))
+            .err()
+            .ok_or("passage content mismatch must be rejected")?;
+        assert!(
+            format!("{error:?}").contains("does not match its prepared passage content"),
+            "{error:?}"
+        );
         let mut context_identity = examples[0].clone();
         context_identity["chunk_ref"] = json!(prepared.passages[1].chunk_ref);
         context_identity["source"] = json!(prepared.passages[1].source);

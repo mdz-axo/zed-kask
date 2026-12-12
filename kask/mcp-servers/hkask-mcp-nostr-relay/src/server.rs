@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use hkask_mcp_server::server::{McpToolError, execute_tool};
+use hkask_nostr_core::is_secret_key_like;
 use nostr_lmdb::NostrLmdb;
 use nostr_sdk::prelude::*;
 use rmcp::handler::server::wrapper::Parameters;
@@ -23,7 +24,7 @@ use crate::admission::{
     DECISION_LOG_CAPACITY, Gate, MAX_EVENT_CONTENT_CHARS, MAX_EVENT_TAGS,
     MAX_FUTURE_CREATED_AT_SECS, MIN_POW_DIFFICULTY, REJECTED_KINDS, WebsocketPolicy,
 };
-use crate::config::{Config, is_secret_key_like, redact_sensitive_input};
+use crate::config::{Config, redact_sensitive_input};
 use crate::sync::{self, SyncError};
 use crate::won_policy::WonAdmissionPolicy;
 

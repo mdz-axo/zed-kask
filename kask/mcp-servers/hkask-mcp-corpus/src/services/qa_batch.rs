@@ -601,6 +601,9 @@ mod tests {
             }],
             candidate_terms: vec!["grounded answer".into()],
             qa_types: vec![QaType::Factual, QaType::Conceptual],
+            passage_sha256: hkask_types::hashing::sha256_bytes(
+                b"Grounded answer one. Grounded answer two.",
+            ),
         }
     }
 
@@ -658,6 +661,7 @@ mod tests {
                     "prompt_id": prompt.prompt_id,
                     "chunk_ref": prompt.primary().chunk_ref,
                     "source": prompt.primary().source,
+                    "passage_sha256": prompt.passage_sha256,
                     "passage": {"decision":"admit","reason":null},
                     "levels": [
                         {"level":"factual","decision":"generate","relation":null,"reason":null},
@@ -726,6 +730,9 @@ mod tests {
                 "prompt_id": "qa-1",
                 "chunk_ref": "chunk-qa-1",
                 "source": "source.txt",
+                "passage_sha256": hkask_types::hashing::sha256_bytes(
+                    b"Grounded answer one. Grounded answer two.",
+                ),
                 "passage": {"decision":decision,"reason":reason},
                 "levels": levels,
             }),
@@ -744,6 +751,9 @@ mod tests {
                 "prompt_id": "qa-1",
                 "chunk_ref": "chunk-qa-1",
                 "source": "source.txt",
+                "passage_sha256": hkask_types::hashing::sha256_bytes(
+                    b"Grounded answer one. Grounded answer two.",
+                ),
                 "passage": {"decision":"admit","reason":null},
                 "levels": [
                     {"level":"factual","decision":"generate","relation":null,"reason":null},

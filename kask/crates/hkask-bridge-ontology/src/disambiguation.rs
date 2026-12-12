@@ -169,12 +169,7 @@ fn metadata_contains(text: Option<&str>, normalized_context: &str) -> bool {
 
 /// Score one candidate against the context. The score is a selection aid,
 /// never an index mutation: every reason is surfaced for inspection.
-fn score_candidate(
-    term: &str,
-    context: &[String],
-    concept: &str,
-    context_concepts: &[String],
-) -> SenseCandidate {
+fn score_candidate(term: &str, context: &[String], concept: &str) -> SenseCandidate {
     let resolution = resolve_term(concept);
     let mut score = 0;
     let mut reasons = Vec::new();
@@ -184,6 +179,10 @@ fn score_candidate(
         if normalized_context.is_empty() {
             continue;
         }
+        // Resolve this context term's concepts once per term. The former
+        // whole-context set was tested inside this loop, so one matching
+        // term awarded the same points for every unrelated term.
+        let term_concepts = context_concepts(std::slice::from_ref(context_term));
 
         for entry in lexicon_entries(term) {
             if entry.concept == concept
@@ -209,10 +208,7 @@ fn score_candidate(
             }
         }
 
-        if context_concepts
-            .iter()
-            .any(|candidate| candidate == concept)
-        {
+        if term_concepts.iter().any(|candidate| candidate == concept) {
             score += 2;
             reasons.push(format!("context concept: {context_term}"));
         }
@@ -221,7 +217,7 @@ fn score_candidate(
             if published_term
                 .parents
                 .iter()
-                .any(|parent| context_concepts.iter().any(|candidate| candidate == parent))
+                .any(|parent| term_concepts.iter().any(|candidate| candidate == parent))
             {
                 score += 1;
                 reasons.push(format!("parent concept: {context_term}"));
@@ -232,7 +228,7 @@ fn score_candidate(
             let constituent_matches = derived_concept.constituents.iter().any(|constituent| {
                 let resolved = resolve_term(constituent);
                 resolved.tier != "core"
-                    && context_concepts
+                    && term_concepts
                         .iter()
                         .any(|candidate| candidate == &resolved.concept)
             });
@@ -283,10 +279,9 @@ pub fn disambiguate(term: &str, context: &[&str]) -> Disambiguation {
         };
     }
 
-    let context_concepts = context_concepts(&context);
     let mut candidates: Vec<SenseCandidate> = concepts
         .iter()
-        .map(|concept| score_candidate(term, &context, concept, &context_concepts))
+        .map(|concept| score_candidate(term, &context, concept))
         .collect();
 
     candidates.sort_by(|left, right| {
@@ -391,6 +386,21 @@ mod tests {
             disambiguate("zephyr coefficient", &["programming language"]),
             Disambiguation::Unresolved { .. }
         ));
+    }
+
+    #[test]
+    fn unrelated_context_terms_add_no_score() {
+        let baseline = score_candidate("Rust", &["iron oxide".to_string()], "sumo:Rust");
+        let with_noise = score_candidate(
+            "Rust",
+            &["iron oxide".to_string(), "zzzz-not-a-concept".to_string()],
+            "sumo:Rust",
+        );
+        assert_eq!(
+            baseline.score, with_noise.score,
+            "an unrelated context term must not award points: {with_noise:?}"
+        );
+        assert_eq!(baseline.reasons, with_noise.reasons);
     }
 
     #[test]

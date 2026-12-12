@@ -831,23 +831,25 @@ async fn dead_connection_is_reaped_from_the_runtime() {
 
     Fixture::kill(original_pid);
 
-    // The keeper task reaps asynchronously. Wait up to 5s for `is_connected`
-    // to flip false — it returns false once the transport is closed OR the
-    // connection is reaped, both of which follow from the child dying.
+    // The keeper task reaps asynchronously. Wait up to 5s for the connection
+    // object to be cleared from the entry. `is_connected` alone is not
+    // enough: it flips false as soon as the transport closes, before the
+    // keeper has actually reaped the entry.
     wait_for(
         || {
-            // `is_connected` is async; block_on a quick check inside the
-            // multi-thread runtime. Use `tokio::task::block_in_place` to
-            // avoid starving the runtime while polling.
             tokio::task::block_in_place(|| {
-                tokio::runtime::Handle::current().block_on(runtime.is_connected("fixture"))
+                !tokio::runtime::Handle::current().block_on(runtime.has_connection_entry("fixture"))
             })
         },
         Duration::from_secs(5),
         Duration::from_millis(50),
-        "is_connected to flip false after SIGKILL",
+        "connection entry to be reaped after SIGKILL",
     )
     .await;
+    assert!(
+        !runtime.is_connected("fixture").await,
+        "a reaped connection must not report live"
+    );
 
     runtime.shutdown_all().await;
 }

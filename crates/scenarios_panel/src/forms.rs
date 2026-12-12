@@ -71,6 +71,7 @@ pub enum ActiveScenarioForm {
     },
     /// Two-step confirmation before deleting an event node.
     ConfirmDeleteEvent {
+        project_id: String,
         event_id: String,
         event_name: String,
         dependent_children: Vec<String>,
@@ -453,6 +454,7 @@ pub(crate) fn render_active_form(
             event_name,
             dependent_children,
             is_last_event,
+            ..
         } => {
             let note = if *is_last_event {
                 "This is the only event in the tree — deleting it clears the project's event tree (the project charter stays intact).".to_string()

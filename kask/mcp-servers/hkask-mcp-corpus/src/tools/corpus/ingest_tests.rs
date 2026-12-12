@@ -59,6 +59,15 @@ fn two_flat_rows() -> [String; 2] {
     ]
 }
 
+/// The stable QA entity identity: dataset, source, primary chunk, and the
+/// candidate row's content hash (never the enumeration index).
+fn qa_entity(dataset: &str, source: &str, chunk_ref: &str, raw_row: &str) -> String {
+    format!(
+        "corpus:qa:{dataset}:{source}:{chunk_ref}:{}",
+        hkask_types::hashing::sha256_bytes(raw_row.as_bytes())
+    )
+}
+
 /// The paraphrase-answer candidate row: the answer paraphrases its citation
 /// ("about thirty, give or take" vs "The measured count is thirty."), so the
 /// honest bundle records the answer as model_inference — never verified.
@@ -488,16 +497,17 @@ async fn ingest_reports_partial_storage_failure() -> anyhow::Result<()> {
         &req.db_path,
         PASSPHRASE,
     )?;
+    let rejected_entity = qa_entity("brooks-test", "brooks.txt", "corpus:brooks:1", &rows[1]);
     let database = hkask_storage::Database::open(&req.db_path, PASSPHRASE)?;
     database
         .sqlite_pool()
         .expect("SQLCipher pool")
         .get()?
-        .execute_batch(
+        .execute_batch(&format!(
             "CREATE TRIGGER reject_second_qa BEFORE INSERT ON hmems
-         WHEN NEW.entity = 'corpus:qa:brooks-test:brooks.txt:1'
-         BEGIN SELECT RAISE(ABORT, 'injected QA storage failure'); END;",
-        )?;
+         WHEN NEW.entity = '{rejected_entity}'
+         BEGIN SELECT RAISE(ABORT, 'injected QA storage failure'); END;"
+        ))?;
     let result = content(server.corpus_ingest_qa(Parameters(req)).await?)?;
     reconciles(&result);
     assert_eq!(result["status"], "partial_failure");
@@ -506,7 +516,7 @@ async fn ingest_reports_partial_storage_failure() -> anyhow::Result<()> {
     assert_eq!(result["failed"], 1);
     let errors = result["storage_errors"].as_array().expect("visible errors");
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0]["entity"], "corpus:qa:brooks-test:brooks.txt:1");
+    assert_eq!(errors[0]["entity"], rejected_entity.as_str());
     assert!(
         errors[0]["error"]
             .as_str()
@@ -514,10 +524,46 @@ async fn ingest_reports_partial_storage_failure() -> anyhow::Result<()> {
             .contains("injected QA storage failure")
     );
     assert_eq!(store.h_mem_count()?, 1);
+    assert!(store.query_deduped_untouched(&rejected_entity)?.is_empty());
+    Ok(())
+}
+
+/// expect: The QA export may not alias the database it is about to open.
+#[tokio::test]
+async fn ingest_refuses_output_aliasing_the_database() -> anyhow::Result<()> {
+    let directory = fixture()?;
+    let server = server();
+    let mut req = request(directory.path(), false);
+    req.output = req.db_path.clone();
+    let error = server
+        .corpus_ingest_qa(Parameters(req))
+        .await
+        .expect_err("alias refused");
+    assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
+    assert!(error.message.contains("must be different files"), "{error}");
+    Ok(())
+}
+
+/// expect: A bundle is bound to the exact source bytes it was grounded
+/// against; changing the source after grounding cannot reuse the bundle.
+#[tokio::test]
+async fn ingest_rejects_source_bytes_changed_after_grounding() -> anyhow::Result<()> {
+    let directory = fixture()?;
+    let server = server();
+    let req = request(directory.path(), false);
+    let rows = two_flat_rows();
+    write_candidates_and_ground(&server, directory.path(), &rows).await?;
+    let chunks_path = directory.path().join("chunks.jsonl");
+    let mut content = std::fs::read_to_string(&chunks_path)?;
+    content.push(' ');
+    std::fs::write(&chunks_path, content)?;
+    let error = server
+        .corpus_ingest_qa(Parameters(req))
+        .await
+        .expect_err("stale bundle");
     assert!(
-        store
-            .query_deduped_untouched("corpus:qa:brooks-test:brooks.txt:1")?
-            .is_empty()
+        error.message.contains("Source chunks do not match"),
+        "{error}"
     );
     Ok(())
 }
@@ -977,6 +1023,7 @@ async fn exact_source_grounded_qa_round_trips_with_manifest() -> anyhow::Result<
         ],
         candidate_terms: vec!["test concept".into()],
         qa_types: vec![QaType::Factual, QaType::Conceptual],
+        passage_sha256: hkask_types::hashing::sha256_bytes(passage.as_bytes()),
     };
     let prompts = directory.path().join("prompts.jsonl");
     std::fs::write(&prompts, serde_json::to_string(&prompt)?)?;
@@ -990,6 +1037,7 @@ async fn exact_source_grounded_qa_round_trips_with_manifest() -> anyhow::Result<
             "prompt_id": prompt.prompt_id,
             "chunk_ref": "corpus:brooks:0",
             "source": "brooks.txt",
+            "passage_sha256": hkask_types::hashing::sha256_bytes(passage.as_bytes()),
             "passage": {"decision":"admit","reason":null},
             "levels": [
                 {"level":"factual","decision":"generate","relation":null,"reason":null},
@@ -1050,9 +1098,13 @@ async fn exact_source_grounded_qa_round_trips_with_manifest() -> anyhow::Result<
     reconciles(&summary);
     assert_eq!(summary["stored"], 2);
     assert_eq!(summary["grounding_manifest_sha256"], manifest_sha256);
-    let generated_rows: Vec<Value> = std::fs::read_to_string(&req.generated_jsonl)?
+    let generated_lines: Vec<String> = std::fs::read_to_string(&req.generated_jsonl)?
         .lines()
-        .map(serde_json::from_str)
+        .map(str::to_string)
+        .collect();
+    let generated_rows: Vec<Value> = generated_lines
+        .iter()
+        .map(|line| serde_json::from_str(line))
         .collect::<Result<_, _>>()?;
     let training: Vec<Value> = std::fs::read_to_string(&req.output)?
         .lines()
@@ -1063,7 +1115,12 @@ async fn exact_source_grounded_qa_round_trips_with_manifest() -> anyhow::Result<
         &req.db_path,
         PASSPHRASE,
     )?;
-    for (index, (envelope, flat)) in generated_rows.iter().zip(&training).enumerate() {
+    for (index, ((raw, envelope), flat)) in generated_lines
+        .iter()
+        .zip(&generated_rows)
+        .zip(&training)
+        .enumerate()
+    {
         for key in ["chunk_ref", "source", "qa_type", "prompt_id", "provenance"] {
             assert_eq!(flat[key], envelope[key], "{key}");
         }
@@ -1079,8 +1136,9 @@ async fn exact_source_grounded_qa_round_trips_with_manifest() -> anyhow::Result<
         let prompt_id = envelope["prompt_id"].as_str().expect("prompt id");
         assert!(row_key.starts_with(&format!("{prompt_id}|")));
         assert!(row_key.ends_with(&format!("|line-{}", index + 1)));
-        let records =
-            store.query_deduped_untouched(&format!("corpus:qa:brooks-test:brooks.txt:{index}"))?;
+        let chunk_ref = envelope["chunk_ref"].as_str().expect("chunk_ref");
+        let entity = qa_entity("brooks-test", "brooks.txt", chunk_ref, raw);
+        let records = store.query_deduped_untouched(&entity)?;
         let record = records
             .first()
             .ok_or_else(|| anyhow::anyhow!("missing stored QA"))?;

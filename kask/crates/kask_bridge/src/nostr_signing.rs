@@ -993,15 +993,9 @@ pub(crate) fn admit_won(
 /// refuse anything else before it is signed into a public event.
 fn validate_public_upstream_fork_tag(raw: &str) -> Result<(), InferenceErrorPayload> {
     let trimmed = raw.trim();
-    if let Some(rest) = trimmed.strip_prefix("30617:") {
-        let mut parts = rest.splitn(2, ':');
-        let pubkey = parts.next().unwrap_or_default();
-        let d_tag = parts.next().unwrap_or_default();
-        let valid_pubkey = pubkey.len() == 64
-            && pubkey
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        if !valid_pubkey || d_tag.is_empty() {
+    match hkask_git_nostr::classify_upstream_fork_coordinate(trimmed) {
+        hkask_git_nostr::UpstreamForkCoordinate::Valid => return Ok(()),
+        hkask_git_nostr::UpstreamForkCoordinate::Malformed => {
             return Err(refusal(
                 "PermissionDenied",
                 format!(
@@ -1009,7 +1003,7 @@ fn validate_public_upstream_fork_tag(raw: &str) -> Result<(), InferenceErrorPayl
                 ),
             ));
         }
-        return Ok(());
+        hkask_git_nostr::UpstreamForkCoordinate::NotCoordinate => {}
     }
     let parsed = url::Url::parse(trimmed).map_err(|err| {
         refusal(
@@ -1496,7 +1490,14 @@ fn sign_operation_with_key(
             let target = hkask_nostr_signer::ReplyTarget {
                 root_event_id_hex: reply.root_event_id_hex.clone(),
                 reply_to_event_id_hex: reply.reply_to_event_id_hex.clone(),
-                target_pubkey_hex: reply.target_pubkey_hex.clone(),
+                // A top-level reply names one author for both roles. A nested
+                // NIP-22 comment may name the root author separately; the
+                // immediate parent author is always `target_pubkey_hex`.
+                root_author_pubkey_hex: reply
+                    .root_author_pubkey_hex
+                    .clone()
+                    .unwrap_or_else(|| reply.target_pubkey_hex.clone()),
+                parent_author_pubkey_hex: reply.target_pubkey_hex.clone(),
                 root_kind: reply.root_kind,
             };
             hkask_nostr_signer::sign_reply_with_pow(
@@ -3072,11 +3073,30 @@ mod tests {
         let error = validate_nip34_git_payload(&payload, &[]).expect_err("loopback u tag");
         assert_eq!(error.code, "PermissionDenied");
 
-        payload.tags[2] = vec!["u".into(), format!("30617:{}:upstream", "a".repeat(64))];
-        assert!(
-            validate_nip34_git_payload(&payload, &[]).is_ok(),
-            "a public coordinate u tag is admitted"
-        );
+        let pubkey = "a".repeat(64);
+        for coordinate in [
+            format!("30617:{pubkey}:upstream"),
+            format!(" 30617:{pubkey}:upstream:repo\n"),
+            format!("30617:{pubkey}:upstream repo"),
+        ] {
+            payload.tags[2] = vec!["u".into(), coordinate];
+            assert!(
+                validate_nip34_git_payload(&payload, &[]).is_ok(),
+                "a public coordinate u tag is admitted"
+            );
+        }
+
+        for coordinate in [
+            "30617:abc:upstream".to_string(),
+            format!("30617:{}:upstream", "A".repeat(64)),
+            format!("30617:{pubkey}:"),
+        ] {
+            payload.tags[2] = vec!["u".into(), coordinate];
+            let error = validate_nip34_git_payload(&payload, &[])
+                .expect_err("malformed public coordinate must be refused");
+            assert_eq!(error.code, "PermissionDenied");
+            assert!(error.message.contains("coordinate"), "{error:?}");
+        }
     }
 
     #[test]
@@ -3160,5 +3180,60 @@ mod tests {
         assert_eq!(parsed.kind(), hkask_nostr_signer::WON_OFFER_KIND);
 
         crate::delegation_grants::revoke_delegation_grant(&server);
+    }
+
+    #[test]
+    fn nested_reply_uses_distinct_root_and_parent_authors() {
+        let key = hkask_nostr_signer::SecretKey::from_nsec(EXAMPLE_NSEC).expect("key");
+        let root = "1".repeat(64);
+        let parent = "2".repeat(64);
+        let root_author = "4".repeat(64);
+        let parent_author = "5".repeat(64);
+
+        let operation = NostrSignOperation::Reply(NostrReplyWire {
+            created_at: 1_700_000_000,
+            root_event_id_hex: root.clone(),
+            reply_to_event_id_hex: Some(parent.clone()),
+            target_pubkey_hex: parent_author.clone(),
+            root_author_pubkey_hex: Some(root_author.clone()),
+            root_kind: 30023,
+            content: "nested comment".into(),
+            relays: vec![],
+            pow_bits: None,
+        });
+        let event = sign_operation_with_key(&key, &operation).expect("signs");
+        let tags = event.tags();
+        assert!(tags.contains(&vec!["E".into(), root, String::new(), root_author.clone()]));
+        assert!(tags.contains(&vec!["P".into(), root_author]));
+        assert!(tags.contains(&vec![
+            "e".into(),
+            parent,
+            String::new(),
+            parent_author.clone()
+        ]));
+        assert!(tags.contains(&vec!["p".into(), parent_author]));
+    }
+
+    #[test]
+    fn top_level_reply_defaults_the_root_author_to_the_target() {
+        let key = hkask_nostr_signer::SecretKey::from_nsec(EXAMPLE_NSEC).expect("key");
+        let root = "1".repeat(64);
+        let author = "4".repeat(64);
+        let operation = NostrSignOperation::Reply(NostrReplyWire {
+            created_at: 1_700_000_000,
+            root_event_id_hex: root.clone(),
+            reply_to_event_id_hex: None,
+            target_pubkey_hex: author.clone(),
+            root_author_pubkey_hex: None,
+            root_kind: 30023,
+            content: "top-level comment".into(),
+            relays: vec![],
+            pow_bits: None,
+        });
+        let event = sign_operation_with_key(&key, &operation).expect("signs");
+        let tags = event.tags();
+        assert!(tags.contains(&vec!["E".into(), root, String::new(), author.clone()]));
+        assert!(tags.contains(&vec!["P".into(), author.clone()]));
+        assert!(tags.contains(&vec!["p".into(), author]));
     }
 }

@@ -370,6 +370,148 @@ fn worksheet_shows_proposals_in_human_mediated_mode() {
 }
 
 #[test]
+fn advisory_ai_unknown_does_not_block_threshold_acceptance() {
+    let criteria = criteria();
+    let findings = vec![
+        finding(
+            &criteria[0],
+            Verdict::Pass,
+            "ci",
+            ProducedBy::Agent,
+            Some("alice"),
+        ),
+        finding(
+            &criteria[1],
+            Verdict::Pass,
+            "ci",
+            ProducedBy::Agent,
+            Some("alice"),
+        ),
+        finding(
+            &criteria[2],
+            Verdict::Pass,
+            "alice",
+            ProducedBy::Human,
+            Some("alice"),
+        ),
+        finding(
+            &criteria[3],
+            Verdict::Unknown,
+            "judge-1",
+            ProducedBy::Agent,
+            Some("alice"),
+        ),
+    ];
+    let receipt = compute_decision(&criteria, &findings, Some(0.75));
+    assert_eq!(
+        receipt.status,
+        DecisionStatus::ReadyForHumanReviewWithAdvisoryFlags
+    );
+    assert!(!receipt.blocks_acceptance);
+}
+
+#[test]
+fn threshold_without_a_quality_score_is_not_established() {
+    let criteria = criteria();
+    let gate_and_disqualifier = vec![criteria[0].clone(), criteria[1].clone()];
+    let findings = vec![
+        finding(
+            &gate_and_disqualifier[0],
+            Verdict::Pass,
+            "ci",
+            ProducedBy::Agent,
+            Some("alice"),
+        ),
+        finding(
+            &gate_and_disqualifier[1],
+            Verdict::Pass,
+            "ci",
+            ProducedBy::Agent,
+            Some("alice"),
+        ),
+    ];
+    let receipt = compute_decision(&gate_and_disqualifier, &findings, Some(0.75));
+    assert_eq!(receipt.status, DecisionStatus::ScoreThresholdNotEstablished);
+}
+
+#[test]
+fn anchored_failure_keeps_partial_credit() {
+    let anchored = Criterion {
+        id: "q3".into(),
+        class: CriterionClass::Quality,
+        statement: "partial credit".into(),
+        authority: Authority::NamedHuman,
+        weight: 1,
+        tier: Some(QualityTier::Mandatory),
+        scale: Scale::Anchored02,
+        evidence_rule: "review".into(),
+    };
+    let mut finding = finding(
+        &anchored,
+        Verdict::Fail,
+        "alice",
+        ProducedBy::Human,
+        Some("alice"),
+    );
+    finding.rating = Some(1.0);
+    let receipt = compute_decision(&[anchored], &[finding], None);
+    assert_eq!(receipt.quality_score, Some(0.5));
+}
+
+#[test]
+fn mandatory_failure_is_not_masked_by_an_unknown() {
+    let criteria = criteria();
+    let mut second = criteria[2].clone();
+    second.id = "q3".into();
+    let findings = vec![
+        finding(
+            &criteria[2],
+            Verdict::Fail,
+            "alice",
+            ProducedBy::Human,
+            Some("alice"),
+        ),
+        finding(
+            &second,
+            Verdict::Unknown,
+            "alice",
+            ProducedBy::Human,
+            Some("alice"),
+        ),
+    ];
+    let receipt = compute_decision(&[criteria[2].clone(), second], &findings, None);
+    assert_eq!(receipt.status, DecisionStatus::MandatoryQualityNotPassed);
+}
+
+#[test]
+fn execution_transitions_must_chain() {
+    let mut assessment = human_mediated_assessment();
+    assessment.execution.transitions = vec![
+        StageTransition {
+            from: ExecutionStage::AutomatedAgenticVerification,
+            to: ExecutionStage::HumanMediated,
+            reason: "escalate".into(),
+            actor: "alice".into(),
+            created_at: 1,
+        },
+        StageTransition {
+            from: ExecutionStage::HumanManaged,
+            to: ExecutionStage::HumanManaged,
+            reason: "skip".into(),
+            actor: "alice".into(),
+            created_at: 2,
+        },
+    ];
+    let error = validate_execution(
+        &assessment.criteria,
+        &assessment.execution,
+        &assessment.findings,
+    )
+    .expect_err("a transition chain with a gap must be rejected");
+    assert!(error.to_string().contains("must chain"), "{error}");
+}
+
+#[test]
 fn decision_precedence_matches_the_gate_contract() {
     let criteria = criteria();
     let mut findings = vec![

@@ -184,6 +184,14 @@ pub fn load_spec(path: &Path) -> Result<EditSpec> {
     Ok(parsed)
 }
 
+fn ensure_finite_trigger(values: &[f32]) -> Result<()> {
+    anyhow::ensure!(
+        values.iter().all(|value| value.is_finite()),
+        "dense trigger contains NaN or infinite values — refusing to poison the edit"
+    );
+    Ok(())
+}
+
 pub(crate) fn validate_spec(spec: &EditSpec) -> Result<()> {
     anyhow::ensure!(!spec.layers.is_empty(), "no edit layers");
     if let TriggerSpec::Columns { count, dim, .. } = &spec.trigger {
@@ -445,6 +453,7 @@ pub fn run(spec: &EditSpec) -> Result<()> {
                 }
                 None => (k, None),
             };
+            ensure_finite_trigger(&k_eff)?;
             let nonzero: Vec<f32> = k_eff.iter().copied().filter(|v| *v != 0.0).collect();
             anyhow::ensure!(
                 !nonzero.is_empty(),
@@ -631,6 +640,13 @@ mod tests {
     /// `channels` field — which no archived artifact ever used — fails to
     /// parse loudly: unknown fields are ignored, the missing required
     /// `trigger` is not.
+    #[test]
+    fn dense_trigger_rejects_non_finite_values() {
+        assert!(ensure_finite_trigger(&[1.0, f32::NAN]).is_err());
+        assert!(ensure_finite_trigger(&[1.0, f32::INFINITY]).is_err());
+        assert!(ensure_finite_trigger(&[1.0, -0.0]).is_ok());
+    }
+
     #[test]
     fn trigger_is_the_one_required_spelling() {
         let unified = r#"{"layers":[15],"tensor":"ffn_down","alpha":8.0,

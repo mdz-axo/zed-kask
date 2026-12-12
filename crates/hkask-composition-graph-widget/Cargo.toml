@@ -12,6 +12,7 @@ doctest = false
 
 [dependencies]
 gpui.workspace = true
+hkask_graph_core.workspace = true
 hkask-bridge-ontology.workspace = true
 theme.workspace = true
 ui.workspace = true

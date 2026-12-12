@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use hkask_nostr_core::is_secret_key_like;
 use nostr_sdk::prelude::{PublicKey, RelayUrl, RelayUrlScheme};
 use url::Host;
 
@@ -38,21 +39,6 @@ pub enum RelayAddressError {
     NotPublic,
     #[error("the address carries a user name or password")]
     HasCredentials,
-}
-
-/// Whether `raw` looks like a bech32 Nostr secret key (`nsec1` or `ncryptsec1`,
-/// with or without a `nostr:` URI prefix, case-insensitive).
-pub fn is_secret_key_like(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    let stripped = match trimmed.get(..6) {
-        Some(prefix) if prefix.eq_ignore_ascii_case("nostr:") => trimmed[6..].trim(),
-        _ => trimmed,
-    };
-    let lower = stripped.to_ascii_lowercase();
-    lower.starts_with("nsec1")
-        || lower.starts_with("ncryptsec1")
-        || lower.contains("nsec1")
-        || lower.contains("ncryptsec1")
 }
 
 /// Scrub secret-key material (`nsec1...` / `ncryptsec1...`) and URL userinfo
@@ -96,17 +82,18 @@ fn ipv6_is_public(ip: Ipv6Addr) -> bool {
 }
 
 fn domain_is_public(name: &str) -> bool {
-    hkask_types::net_guard::is_public_hostname(name)
+    // Single-label names resolve through local search domains, so they are
+    // not public sync endpoints.
+    hkask_types::net_guard::is_public_fqdn(name)
 }
 
 /// Accept a relay address for sync only if it is `wss://`, carries no
 /// credentials, and its host is not this machine or a private network.
 ///
-/// This startup check inspects the literal host; `sync::run_with` also
-/// resolves DNS before connecting and refuses any `wss://` relay whose
-/// resolved addresses include a non-public IP (note: `nostr-sdk`'s connector
-/// performs its own dial-time lookup, so a mid-handshake DNS rebind remains a
-/// residual transport limit).
+/// This startup check inspects the literal host. At connection time,
+/// `sync::run_with` uses the shared guarded transport, which resolves once,
+/// refuses any non-public address in the answer, and connects only to the
+/// validated addresses while preserving TLS SNI and the HTTP Host header.
 pub fn validate_sync_relay(raw: &str) -> Result<RelayUrl, RelayAddressError> {
     let url = RelayUrl::parse(raw.trim()).map_err(|_| RelayAddressError::Unparseable)?;
     let text = url.as_str();
@@ -330,6 +317,17 @@ mod tests {
         }
         let config = Config::from_values(None, None, Some("wss://127.0.0.1 wss://nos.lol"));
         assert_eq!(config.sync_relays.len(), 1);
+        assert_eq!(config.warnings.len(), 1);
+    }
+
+    #[test]
+    fn a_single_label_sync_relay_domain_is_refused() {
+        assert_eq!(
+            validate_sync_relay("wss://intranet"),
+            Err(RelayAddressError::NotPublic)
+        );
+        let config = Config::from_values(None, None, Some("wss://intranet"));
+        assert!(config.sync_relays.is_empty());
         assert_eq!(config.warnings.len(), 1);
     }
 

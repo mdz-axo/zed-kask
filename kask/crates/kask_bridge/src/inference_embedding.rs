@@ -36,7 +36,14 @@ fn validate_local_ollama_leg(
         return None;
     };
     let prefix_matches = trimmed.split_once('/').is_some_and(|(prefix, rest)| {
-        !rest.is_empty() && prefix.eq_ignore_ascii_case(credentials.provider.id)
+        !rest.is_empty()
+            && prefix.eq_ignore_ascii_case(credentials.provider.id)
+            // The provider prefix alone is not enough: an Ollama
+            // cloud-proxied model (e.g. `ollama/glm-5.3:cloud`) would pass
+            // the prefix check and route private content off-box. Use the
+            // same canonical local-model predicate as the thread gates and
+            // `mcp_env`.
+            && settings_content::is_private_thread_local_model(credentials.provider.id, rest)
     });
     if !prefix_matches {
         tracing::warn!(
@@ -171,6 +178,18 @@ mod private_port_tests {
                 .expect("the local default wires the private port");
         // Construction wires a bound port; no HTTP happens until an embed.
         drop(port);
+    }
+
+    #[test]
+    fn cloud_proxied_ollama_models_are_refused_for_private_legs() {
+        assert!(
+            resolve_private_classifier_model("ollama/glm-5.3:cloud").is_none(),
+            "an Ollama cloud-proxied model must not serve private tagging"
+        );
+        assert!(
+            resolve_private_classifier_model("ollama/qwen3.5:4b").is_some(),
+            "a local Ollama model remains eligible"
+        );
     }
 
     #[test]

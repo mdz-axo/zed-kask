@@ -38,6 +38,32 @@ use crate::storage::{BlobRecord, DeleteOutcome, StorageError};
 
 const MAX_CONCURRENT_UPLOADS: usize = 16;
 const UPLOAD_BODY_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Removes a staged upload file on drop unless disarmed. The connection
+/// timeout wraps the whole handler, so the explicit cleanup branches cannot
+/// cover cancellation.
+struct StagedUploadGuard {
+    path: std::path::PathBuf,
+    armed: bool,
+}
+
+impl StagedUploadGuard {
+    fn new(path: std::path::PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for StagedUploadGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
 const HTTP_CONNECTION_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub enum BlossomBody {
@@ -641,6 +667,7 @@ async fn handle_put_upload(
         }
     };
     let mut temp_file = tokio::fs::File::from_std(staged_file);
+    let mut staged_guard = StagedUploadGuard::new(temp_path.clone());
 
     let mut body = req.into_body();
     let mut hasher = Sha256::new();
@@ -811,6 +838,7 @@ async fn handle_put_upload(
         state.config.max_bytes,
     ) {
         Ok(outcome) => {
+            staged_guard.disarm();
             state.record_decision(
                 "upload",
                 Some(computed_sha),
@@ -1173,4 +1201,32 @@ pub async fn serve(listener: TcpListener, state: Arc<BlossomState>, port: u16) {
         }
     });
     hkask_mcp_server::loopback::serve_loopback(listener, "blossom", handler).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StagedUploadGuard;
+
+    #[test]
+    fn staged_upload_guard_removes_file_on_drop_unless_disarmed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let dropped = dir.path().join("dropped.tmp");
+        std::fs::write(&dropped, b"partial").expect("write");
+        drop(StagedUploadGuard::new(dropped.clone()));
+        assert!(
+            !dropped.exists(),
+            "a dropped guard must remove the staged upload"
+        );
+
+        let kept = dir.path().join("kept.tmp");
+        std::fs::write(&kept, b"complete").expect("write");
+        let mut guard = StagedUploadGuard::new(kept.clone());
+        guard.disarm();
+        drop(guard);
+        assert!(
+            kept.exists(),
+            "a disarmed guard leaves the committed upload in place"
+        );
+    }
 }

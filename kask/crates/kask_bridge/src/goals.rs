@@ -11,6 +11,8 @@ use hkask_types::{ChatMessage, Confidence, GoalID, Visibility, WebID};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use zeroize::Zeroizing;
+
 // Resource bounds, not outcome policy. One tick never dispatches an unbounded backlog.
 const GOALS_PER_TICK: usize = 8;
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
@@ -119,6 +121,12 @@ struct GoalDrain {
     retries: HashMap<GoalID, GoalRetry>,
 }
 
+struct ProjectionStoreRetry {
+    registry: hkask_storage::DatabaseRegistry,
+    passphrase: Zeroizing<String>,
+    embedding_dim: usize,
+}
+
 pub struct GoalHost {
     // Trusted composition identity, not the initiating session's attribution.
     execution_owner: WebID,
@@ -126,6 +134,13 @@ pub struct GoalHost {
     #[cfg(test)]
     ledger: HMemStore,
     memory: Option<Arc<hkask_memory::MemoryStore>>,
+    /// Retry material for the projection store. `memory` is the startup
+    /// result; when it was unavailable, `project` re-opens the store on
+    /// demand instead of staying degraded until restart.
+    projection_retry: Option<ProjectionStoreRetry>,
+    /// Successful on-demand reopen, cached so a recovered store is not
+    /// reopened for every goal on every drain tick.
+    projection_cache: std::sync::Mutex<Option<Arc<hkask_memory::MemoryStore>>>,
     chat: Arc<
         dyn Fn(Vec<ChatMessage>, String) -> hkask_types::InferenceFuture<'static> + Send + Sync,
     >,
@@ -182,6 +197,8 @@ impl GoalHost {
             ledger: ledger.clone(),
             service: KanbanService::new(ledger),
             memory,
+            projection_retry: None,
+            projection_cache: std::sync::Mutex::new(None),
             chat: Arc::new(chat),
             embed: Arc::new(embed),
             assessor_model,
@@ -223,7 +240,7 @@ impl GoalHost {
             passphrase,
         )?;
         let driver = Arc::new(hkask_storage::SqliteDriver::new(db.sqlite_pool()?));
-        let host = Self::new(
+        let mut host = Self::new(
             execution_owner,
             HMemStore::from_driver(driver),
             memory,
@@ -233,6 +250,11 @@ impl GoalHost {
             embedding_model,
             embedding_dim,
         );
+        host.projection_retry = Some(ProjectionStoreRetry {
+            registry: registry.clone(),
+            passphrase: Zeroizing::new(passphrase.to_string()),
+            embedding_dim: embedding_dim as usize,
+        });
         Ok(host)
     }
 
@@ -392,8 +414,46 @@ impl GoalHost {
         ));
         Ok(reply)
     }
+    fn projection_store(&self) -> Option<Arc<hkask_memory::MemoryStore>> {
+        if let Some(memory) = &self.memory {
+            return Some(memory.clone());
+        }
+        if let Some(store) = self
+            .projection_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            return Some(store.clone());
+        }
+        let retry = self.projection_retry.as_ref()?;
+        match hkask_memory::MemoryStore::open_existing(
+            &retry.registry,
+            &hkask_memory::resolve_curator_db_path(),
+            retry.passphrase.as_str(),
+            retry.embedding_dim,
+        ) {
+            Ok(store) => {
+                let store = Arc::new(store);
+                *self
+                    .projection_cache
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(store.clone());
+                Some(store)
+            }
+            Err(error) => {
+                tracing::warn!(
+                    target: "hkask.goals",
+                    %error,
+                    "goal projection store still unavailable; backlog retained"
+                );
+                None
+            }
+        }
+    }
+
     async fn project(&self, goal: &Goal) -> anyhow::Result<()> {
-        let memory = self.memory.as_ref().ok_or_else(|| {
+        let memory = self.projection_store().ok_or_else(|| {
             anyhow::anyhow!("curator projection store unavailable; backlog retained")
         })?;
         self.service

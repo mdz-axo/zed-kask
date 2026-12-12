@@ -1546,6 +1546,13 @@ impl Request {
         epoch
     }
 
+    /// Invalidate any in-flight request without starting a new one. A late
+    /// response for the invalidated epoch is dropped by `finish`.
+    pub(crate) fn invalidate(&mut self) {
+        self.generation.bump();
+        self.state = Load::Idle;
+    }
+
     /// Record the outcome of request `epoch`; false if a newer request has
     /// been made since.
     pub(crate) fn finish(&mut self, epoch: u64, error: Option<String>) -> bool {
@@ -1714,6 +1721,18 @@ pub(crate) fn format_steer_research_prompt(event: &WireEvent, author_label: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalidate_drops_a_late_request_finish() {
+        let mut request = Request::new();
+        let epoch = request.begin();
+        request.invalidate();
+        assert!(
+            !request.finish(epoch, None),
+            "a response from before the invalidation must not apply"
+        );
+        assert_eq!(request.state, Load::Idle);
+    }
 
     #[test]
     fn replaceable_list_state_refuses_mutation_when_unloaded_loading_or_errored() {

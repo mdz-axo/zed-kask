@@ -56,7 +56,40 @@ pub struct TxnReads<'a, 'conn> {
     transaction: &'a rusqlite::Transaction<'conn>,
 }
 
-impl TxnReads<'_, '_> {
+impl<'a, 'conn> TxnReads<'a, 'conn> {
+    pub(crate) fn new(transaction: &'a rusqlite::Transaction<'conn>) -> Self {
+        Self { transaction }
+    }
+
+    /// `(id, attribute, value, inference_provenance)` for every row stored
+    /// under `entity`, read inside the caller's write transaction.
+    pub fn rows_by_entity(
+        &self,
+        entity: &EntityRef,
+    ) -> Result<Vec<(String, String, String, String)>, HMemError> {
+        let database = |error: rusqlite::Error| {
+            HMemError::Infra(InfrastructureError::database(error.to_string()))
+        };
+        let mut statement = self
+            .transaction
+            .prepare(
+                "SELECT id, attribute, value, inference_provenance \
+                 FROM hmems WHERE entity = ?1",
+            )
+            .map_err(database)?;
+        let rows = statement
+            .query_map(rusqlite::params![entity], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(database)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(database)
+    }
+
     /// Attributes (row keys) of every row stored under `entity`, sorted
     /// ascending — the canonical id list of an index entity.
     pub fn attributes_by_entity(&self, entity: &EntityRef) -> Result<Vec<String>, HMemError> {
@@ -674,6 +707,25 @@ impl HMemStore {
         self.insert_batch_with_controls(h_mems, None, Some((required_entity, required_attribute)))
     }
 
+    /// [`Self::insert_batch_if_key_exists_atomic`] with a caller guard that
+    /// reads the same write transaction before the batch is inserted. The
+    /// guard's error type is the caller's; `None` means the required key was
+    /// absent and nothing was written.
+    pub fn insert_batch_if_key_exists_atomic_with_reads<T, E: From<HMemError>>(
+        &self,
+        h_mems: &[HMem],
+        required_entity: &EntityRef,
+        required_attribute: &str,
+        guard: impl FnOnce(&TxnReads<'_, '_>) -> Result<T, E>,
+    ) -> Result<Option<T>, E> {
+        self.insert_batch_with_controls_inner(
+            h_mems,
+            None,
+            Some((required_entity, required_attribute)),
+            guard,
+        )
+    }
+
     fn insert_batch_with_controls(
         &self,
         h_mems: &[HMem],
@@ -683,18 +735,38 @@ impl HMemStore {
         if h_mems.is_empty() && required.is_none() {
             return Ok(true);
         }
+        Ok(self
+            .insert_batch_with_controls_inner(h_mems, replacement, required, |_| {
+                Ok::<(), HMemError>(())
+            })?
+            .is_some())
+    }
 
+    fn insert_batch_with_controls_inner<T, E: From<HMemError>>(
+        &self,
+        h_mems: &[HMem],
+        replacement: Option<(&EntityRef, &str)>,
+        required: Option<(&EntityRef, &str)>,
+        guard: impl FnOnce(&TxnReads<'_, '_>) -> Result<T, E>,
+    ) -> Result<Option<T>, E> {
+        let storage_error = |error: rusqlite::Error| {
+            E::from(HMemError::Infra(InfrastructureError::database(
+                error.to_string(),
+            )))
+        };
         let pool = self.driver.sqlite_pool().ok_or_else(|| {
-            HMemError::Infra(InfrastructureError::database(
+            E::from(HMemError::Infra(InfrastructureError::database(
                 "atomic h_mem batch publication requires a SqliteDriver",
-            ))
+            )))
         })?;
-        let mut conn = pool
-            .get()
-            .map_err(|error| HMemError::Infra(InfrastructureError::database(error.to_string())))?;
+        let mut conn = pool.get().map_err(|error| {
+            E::from(HMemError::Infra(InfrastructureError::database(
+                error.to_string(),
+            )))
+        })?;
         let transaction = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|error| HMemError::Infra(InfrastructureError::database(error.to_string())))?;
+            .map_err(storage_error)?;
         if let Some((entity, attribute)) = required {
             let exists = transaction
                 .query_row(
@@ -702,30 +774,25 @@ impl HMemStore {
                     rusqlite::params![entity, attribute],
                     |row| row.get::<_, bool>(0),
                 )
-                .map_err(|error| {
-                    HMemError::Infra(InfrastructureError::database(error.to_string()))
-                })?;
+                .map_err(storage_error)?;
             if !exists {
-                return Ok(false);
+                return Ok(None);
             }
         }
+        let guard_value = guard(&TxnReads::new(&transaction))?;
         if let Some((entity, attribute)) = replacement {
             transaction
                 .execute(
                     "DELETE FROM hmems WHERE entity = ?1 AND attribute = ?2",
                     rusqlite::params![entity, attribute],
                 )
-                .map_err(|error| {
-                    HMemError::Infra(InfrastructureError::database(error.to_string()))
-                })?;
+                .map_err(storage_error)?;
         }
         for h_mem in h_mems {
-            Self::insert_on(&transaction, h_mem)?;
+            Self::insert_on(&transaction, h_mem).map_err(E::from)?;
         }
-        transaction
-            .commit()
-            .map_err(|error| HMemError::Infra(InfrastructureError::database(error.to_string())))?;
-        Ok(true)
+        transaction.commit().map_err(storage_error)?;
+        Ok(Some(guard_value))
     }
 
     /// Transform one EAV value under a single SQLite IMMEDIATE transaction.
@@ -1197,6 +1264,49 @@ impl HMemStore {
         self.warn_on_cap("query_by_entity_prefix_since", prefix, rows.len(), limit);
         Ok(rows)
     }
+
+    /// Query h_mems by entity prefix in `(valid_from, id)` keyset order.
+    ///
+    /// `after` is the last row of the previous page as `(valid_from, id)` in
+    /// the exact text form `store` writes. The predicate is strict, so a page
+    /// boundary inside a run of equal `valid_from` values neither repeats nor
+    /// skips rows — the failure mode of advancing a bare timestamp cursor.
+    ///
+    /// expect: "The system provides durable storage for h_mem data"
+    /// pre:  `after` is a `(valid_from, id)` pair previously returned by this
+    ///       query; `limit > 0`
+    /// post: returns up to `limit` matching h_mems strictly after the cursor,
+    ///       ordered by `valid_from ASC, id ASC`; a full page means more rows
+    ///       may remain
+    #[must_use = "result must be used"]
+    pub fn query_by_entity_prefix_keyset(
+        &self,
+        prefix: &str,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<HMem>, HMemError> {
+        let (predicate, bounds) = Self::prefix_predicate(prefix);
+        let mut params: Vec<DbValue> = bounds.into_iter().map(DbValue::Text).collect();
+        let cursor = match after {
+            Some((valid_from, id)) => {
+                params.push(DbValue::Text(valid_from.to_string()));
+                params.push(DbValue::Text(valid_from.to_string()));
+                params.push(DbValue::Text(id.to_string()));
+                "AND (valid_from > ? OR (valid_from = ? AND id > ?))"
+            }
+            None => "",
+        };
+        params.push(DbValue::Integer(limit as i64));
+        self.query_rows(
+            &format!(
+                "SELECT {HMEM_COLUMNS} FROM hmems \
+                 WHERE {predicate} {cursor} \
+                 ORDER BY valid_from ASC, id ASC LIMIT ?"
+            ),
+            &params,
+        )
+    }
+
     /// Query h_mems by entity and attribute.
     ///
     /// expect: "The system provides durable storage for h_mem data"
@@ -1984,6 +2094,55 @@ mod tests {
         Ok(())
     }
 
+    /// A page boundary inside a run of equal `valid_from` values must resume
+    /// inside the tie: a bare timestamp cursor re-reads the page and then
+    /// advances past the remaining tied rows.
+    #[test]
+    fn keyset_prefix_scan_resumes_inside_timestamp_ties() -> anyhow::Result<()> {
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
+        let observed_at = DateTime::parse_from_rfc3339("2000-01-02T00:00:00+00:00")
+            .expect("timestamp")
+            .with_timezone(&Utc);
+        let mut ids = Vec::new();
+        for index in 0..5 {
+            let mut row = HMem::new(
+                "bulk:tie",
+                &format!("fact{index}"),
+                serde_json::json!(index),
+                WebID::new(),
+            );
+            row.observed_at = observed_at;
+            ids.push(row.id.to_string());
+            store.insert(&row)?;
+        }
+        ids.sort();
+
+        let mut seen = Vec::new();
+        let mut cursor: Option<(String, String)> = None;
+        loop {
+            let page = store.query_by_entity_prefix_keyset(
+                "bulk:tie",
+                cursor
+                    .as_ref()
+                    .map(|(valid_from, id)| (valid_from.as_str(), id.as_str())),
+                2,
+            )?;
+            let page_len = page.len();
+            if let Some(last) = page.last() {
+                cursor = Some((last.observed_at.to_rfc3339(), last.id.to_string()));
+            }
+            seen.extend(page.into_iter().map(|row| row.id.to_string()));
+            if page_len < 2 {
+                break;
+            }
+        }
+        assert_eq!(
+            seen, ids,
+            "every tied row is returned exactly once, in keyset order"
+        );
+        Ok(())
+    }
+
     /// CU-26: the tight successor bound. ASCII increments stay ASCII,
     /// continuation-byte increments stay valid UTF-8, and the two bytes whose
     /// successors are never valid UTF-8 bytes (0x7F -> 0x80, 0xBF -> 0xC0)
@@ -2608,6 +2767,43 @@ mod tests {
             .get_int(0)?;
         assert_eq!(raw_count, 1);
         assert!(store.get_by_id(&retained.id)?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn conditional_batch_insert_reports_commit_and_missing_key() -> anyhow::Result<()> {
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
+        let owner = WebID::new();
+        let parent = HMem::new("kanban:board", "board-1", serde_json::json!({}), owner);
+        store.insert(&parent)?;
+
+        let child = HMem::new("kanban:task", "task-1", serde_json::json!({}), owner);
+        let inserted = store.insert_batch_if_key_exists_atomic(
+            &[child],
+            &EntityRef::from("kanban:board"),
+            "board-1",
+        )?;
+        assert!(inserted, "a present required key commits the batch");
+        assert_eq!(
+            store
+                .query_by_entity(&EntityRef::from("kanban:task"))?
+                .len(),
+            1
+        );
+
+        let orphan = HMem::new("kanban:task", "task-2", serde_json::json!({}), owner);
+        let inserted = store.insert_batch_if_key_exists_atomic(
+            &[orphan],
+            &EntityRef::from("kanban:board"),
+            "missing-board",
+        )?;
+        assert!(!inserted, "an absent required key writes nothing");
+        assert_eq!(
+            store
+                .query_by_entity(&EntityRef::from("kanban:task"))?
+                .len(),
+            1
+        );
         Ok(())
     }
 }

@@ -433,6 +433,42 @@ fn validate_clone_url(
     Ok(trimmed.to_string())
 }
 
+/// Syntax class of a NIP-34 upstream-fork coordinate.
+///
+/// This is deliberately permissive about the `d-tag`: it recognizes the
+/// `30617:<64-lowercase-hex>:<d-tag>` form used by `u` tags, while local
+/// repository IDs keep their stricter `validate_repo_address` policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpstreamForkCoordinate {
+    /// The text does not start with `30617:` and may be a URL instead.
+    NotCoordinate,
+    /// The coordinate's public key and non-empty `d-tag` are well formed.
+    Valid,
+    /// The text starts with `30617:` but is not a well-formed coordinate.
+    Malformed,
+}
+
+/// Classify an upstream-fork coordinate without imposing local repository-ID
+/// rules on the upstream `d-tag`.
+pub fn classify_upstream_fork_coordinate(raw: &str) -> UpstreamForkCoordinate {
+    let trimmed = raw.trim();
+    let Some(rest) = trimmed.strip_prefix("30617:") else {
+        return UpstreamForkCoordinate::NotCoordinate;
+    };
+    let mut parts = rest.splitn(2, ':');
+    let pubkey = parts.next().unwrap_or_default();
+    let d_tag = parts.next().unwrap_or_default();
+    let valid_pubkey = pubkey.len() == 64
+        && pubkey
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if valid_pubkey && !d_tag.is_empty() {
+        UpstreamForkCoordinate::Valid
+    } else {
+        UpstreamForkCoordinate::Malformed
+    }
+}
+
 /// NC-1: the NIP-34 `u` (upstream fork) tag is URL-bearing too. Public
 /// announcements may name a `30617:<64-hex>:<d-tag>` coordinate or a public
 /// HTTPS URL; private announcements may additionally use the same
@@ -448,20 +484,14 @@ fn validate_upstream_fork(
             "upstream fork must not be empty".to_string(),
         ));
     }
-    if let Some(rest) = trimmed.strip_prefix("30617:") {
-        let mut parts = rest.splitn(2, ':');
-        let pubkey = parts.next().unwrap_or_default();
-        let d_tag = parts.next().unwrap_or_default();
-        let valid_pubkey = pubkey.len() == 64
-            && pubkey
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        if !valid_pubkey || d_tag.is_empty() {
+    match classify_upstream_fork_coordinate(trimmed) {
+        UpstreamForkCoordinate::Valid => return Ok(trimmed.to_string()),
+        UpstreamForkCoordinate::Malformed => {
             return Err(GitNostrError::InvalidCloneUrl(format!(
                 "upstream fork coordinate `{trimmed}` must be 30617:<64-lowercase-hex>:<d-tag>"
             )));
         }
-        return Ok(trimmed.to_string());
+        UpstreamForkCoordinate::NotCoordinate => {}
     }
     let parsed = Url::parse(trimmed).map_err(|err| {
         GitNostrError::InvalidCloneUrl(format!("upstream fork `{trimmed}`: {err}"))

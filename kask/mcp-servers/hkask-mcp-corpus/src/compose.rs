@@ -271,15 +271,40 @@ impl ComposeService {
             .ok_or(hkask_types::EmbeddingGenerationError::EmptyResponse)
             .map_err(map_embedding_error)?;
 
-        // 3. KNN search for exemplar passages, gated on model identity
-        let outcome = store
-            .search_similar(
-                &prompt_vector,
-                request.cognition.embedding.retrieval.k_max,
-                &request.cognition.embedding.model,
-                prompt_batch.actual_model.as_deref(),
-            )
-            .map_err(|error| McpToolError::invalid_argument(error.to_string()))?;
+        // 3. KNN search for exemplar passages, gated on model identity. The
+        // author/type filters run after the KNN, so over-fetch until the
+        // author has k_max eligible candidates or the store is exhausted —
+        // a shared DB must not let other authors fill the whole window.
+        let prefix = format!("style:{}:", request.cognition.author);
+        let k_max = request.cognition.embedding.retrieval.k_max;
+        let total_embeddings = store.embedding_count().unwrap_or(usize::MAX);
+        let mut fetch = k_max.max(1);
+        let outcome = loop {
+            let outcome = store
+                .search_similar(
+                    &prompt_vector,
+                    fetch,
+                    &request.cognition.embedding.model,
+                    prompt_batch.actual_model.as_deref(),
+                )
+                .map_err(|error| McpToolError::invalid_argument(error.to_string()))?;
+            let author_matches = outcome
+                .results
+                .iter()
+                .filter(|r| {
+                    r.embedding.entity_ref.starts_with(&prefix)
+                        && r.embedding.entity_ref != request.cognition.embedding.centroid_entity_ref
+                        && hkask_types::corpus::is_corpus_passage_ref(&r.embedding.entity_ref)
+                })
+                .count();
+            // A short page caused by model-mismatch filtering is not exhaustion:
+            // more matching rows may sit beyond the window.
+            let exhausted = outcome.results.len() < fetch && outcome.excluded_model_mismatch == 0;
+            if author_matches >= k_max || exhausted || fetch >= total_embeddings {
+                break outcome;
+            }
+            fetch = fetch.saturating_mul(4).min(total_embeddings.max(fetch));
+        };
         if outcome.excluded_model_mismatch > 0 {
             tracing::warn!(
                 target: "hkask.mcp.corpus.compose",
@@ -307,7 +332,6 @@ impl ComposeService {
         }
 
         // 4. Filter by prefix, centroid exclusion, rule exclusion, distance threshold
-        let prefix = format!("style:{}", request.cognition.author);
         let retrieval = &request.cognition.embedding.retrieval;
         let mut matched: Vec<(f64, String, f64)> = Vec::new(); // (distance, entity_ref, salience)
         let mut method_signals_missing = 0;
@@ -479,6 +503,15 @@ impl ComposeService {
                 &request.cognition.embedding.centroid_entity_ref,
             )) {
                 Ok(centroid_embedding) => {
+                    if centroid_embedding.model != request.cognition.embedding.model {
+                        return Err(McpToolError::failed_precondition(format!(
+                            "Centroid '{}' was embedded with model '{}', but the configured \
+                             model is '{}'; re-run style_centroid before validating",
+                            request.cognition.embedding.centroid_entity_ref,
+                            centroid_embedding.model,
+                            request.cognition.embedding.model
+                        )));
+                    }
                     let prose_vector = inference
                         .embed_with_dimensions(
                             &request.cognition.embedding.model,

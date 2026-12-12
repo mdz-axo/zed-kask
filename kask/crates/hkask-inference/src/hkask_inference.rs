@@ -743,6 +743,16 @@ fn authorized_json_post(
     request
 }
 
+fn serialize_tools(
+    tools: &[hkask_types::ChatToolDefinition],
+) -> Result<serde_json::Value, hkask_types::InferenceError> {
+    serde_json::to_value(tools).map_err(|error| {
+        hkask_types::InferenceError::Generation(format!(
+            "failed to serialize tool definitions: {error}"
+        ))
+    })
+}
+
 impl hkask_types::InferencePort for DirectEmbeddingPort {
     fn generate(
         &self,
@@ -792,7 +802,7 @@ impl hkask_types::InferencePort for DirectEmbeddingPort {
         messages: &[hkask_types::ChatMessage],
         parameters: &hkask_types::template::LLMParameters,
         model_override: Option<&str>,
-        _tools: Option<&[hkask_types::ChatToolDefinition]>,
+        tools: Option<&[hkask_types::ChatToolDefinition]>,
     ) -> hkask_types::InferenceFuture<'_> {
         // Resolve the model — the visible chain only (the operator's
         // spec: no hidden code constant may be the effective inference
@@ -857,6 +867,13 @@ impl hkask_types::InferencePort for DirectEmbeddingPort {
         let top_p = parameters.top_p;
         let thinking_allowed = parameters.thinking_allowed;
         let messages = messages.to_vec();
+        let tools = match tools {
+            Some(tools) => match serialize_tools(tools) {
+                Ok(value) => Some(value),
+                Err(error) => return Box::pin(futures_util::future::ready(Err(error))),
+            },
+            None => None,
+        };
 
         Box::pin(async move {
             let uri = format!("{api_url}/chat/completions");
@@ -866,6 +883,9 @@ impl hkask_types::InferencePort for DirectEmbeddingPort {
                 "temperature": temperature,
                 "top_p": top_p,
             });
+            if let Some(tools) = tools {
+                body["tools"] = tools;
+            }
             if !thinking_allowed {
                 body["reasoning"] = serde_json::json!({"effort": "none"});
             }
@@ -1022,6 +1042,21 @@ mod tests {
     /// The routing policy is a pure decision: a connected bridge wins, and
     /// its absence selects the direct leg. Pinning the decision (rather than
     /// the source text) keeps the policy testable without a socket.
+    #[test]
+    fn direct_chat_serializes_tool_definitions() {
+        let tools = vec![hkask_types::ChatToolDefinition {
+            tool_type: "function".to_string(),
+            function: hkask_types::ChatToolFunction {
+                name: "memory/recall".to_string(),
+                description: "Recall memory".to_string(),
+                parameters: serde_json::json!({"type": "object"}),
+            },
+        }];
+        let value = serialize_tools(&tools).expect("tool definitions serialize");
+        assert_eq!(value[0]["type"], "function");
+        assert_eq!(value[0]["function"]["name"], "memory/recall");
+    }
+
     #[test]
     fn route_prefers_bridge_and_falls_back_to_direct() {
         assert!(matches!(

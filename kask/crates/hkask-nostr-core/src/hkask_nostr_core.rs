@@ -26,7 +26,9 @@ pub use kinds::{
     KIND_WON_RUBRIC_RESULT, KIND_WON_SUBMISSION, MAX_KANBAN_CONTENT_BYTES, MAX_PATCH_BYTES,
     MAX_WON_CONTENT_BYTES,
 };
-pub use nip19::{IdentifierError, decode_note, decode_npub, encode_note, encode_npub};
+pub use nip19::{
+    IdentifierError, decode_note, decode_npub, encode_note, encode_npub, is_secret_key_like,
+};
 pub use zaps::{
     NUTZAP_INFO_KIND, NUTZAP_KIND, ParsedNutzap, ParsedNutzapInfo, ZAP_RECEIPT_KIND,
     ZAP_REQUEST_KIND, ZapParseError, parse_nutzap, parse_nutzap_info_tags,

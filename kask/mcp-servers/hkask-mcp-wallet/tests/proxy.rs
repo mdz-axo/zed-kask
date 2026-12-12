@@ -41,7 +41,11 @@ async fn wallet_status_is_proxied_without_key_material() {
         let response = InferenceResponse {
             id: request.id,
             outcome: InferenceOutcome::WalletToolResult {
-                result: json!({ "proxied": true }),
+                result: json!({
+                    "content": { "proxied": true },
+                    "duration_ms": 1,
+                    "usage": null,
+                }),
             },
         };
         let mut stream = reader.into_inner();
@@ -66,5 +70,9 @@ async fn wallet_status_is_proxied_without_key_material() {
         .expect("proxied status");
     let value: Value = serde_json::from_str(&text).expect("status JSON");
     assert_eq!(value["content"]["proxied"], true);
+    assert!(
+        value["content"].get("content").is_none(),
+        "remote wallet response must carry exactly one envelope: {value}"
+    );
     server_task.await.expect("server task");
 }

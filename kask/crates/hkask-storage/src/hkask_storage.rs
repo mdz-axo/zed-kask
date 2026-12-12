@@ -23,6 +23,13 @@
 //! disguise which vocabulary a failure belongs to. Keep new code on the
 //! vocabulary of the layer it is in.
 
+// sqlite-vec is a link-only dependency: its native `sqlite_vec0` library
+// supplies the loadable extension, and `core::connection` hand-rolls the
+// init FFI because the crate's own declaration has the wrong signature.
+// `as _` keeps the crate (and its static library) in the link without
+// importing an API this crate deliberately does not use.
+use sqlite_vec as _;
+
 pub(crate) mod core;
 pub mod database;
 mod maintenance_inventory;
@@ -38,7 +45,10 @@ pub use core::connection::{
     Database, DatabaseError, DatabaseRegistry, LeasedSqliteConnection, SqliteConnectionManager,
     SqlitePoolError, pragma_key_sql,
 };
-pub use core::{embedding_dim, open_database, open_database_with_registry, sanitize_path};
+pub use core::{
+    embedding_dim, open_database, open_database_quiesced, open_database_with_registry,
+    sanitize_path,
+};
 pub use database::{DatabaseDriver, SqliteDriver, WAL_PRAGMA_BATCH, init_wal_pragmas};
 pub use hkask_types::time::now_rfc3339;
 pub use rotation::{

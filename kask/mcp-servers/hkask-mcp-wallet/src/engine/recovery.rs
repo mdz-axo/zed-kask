@@ -55,24 +55,30 @@ pub(crate) async fn reconcile_cashu_sagas(
         .into_iter()
         .map(|saga| saga.id)
         .collect();
-    let mut candidate_rows = ledger.list(Some("cashu"), Some("reconciling"), None, 500, 0)?;
+    let mut candidate_rows = ledger.list_all(Some("cashu"), Some("reconciling"), None)?;
     // A `pending` row is only safe to resolve when it provably reached
     // `prepare_melt` (its saga id was persisted, or its quote is on an
-    // incomplete saga). A pending row with no saga could belong to an
-    // in-flight payment between the status write and `prepare_melt`;
-    // touching it would race that payment.
-    let pending_rows = ledger.list(Some("cashu"), Some("pending"), None, 500, 0)?;
+    // incomplete saga). A pending row with neither reference is the crash
+    // window between the status write and `prepare_melt`; after a grace
+    // period no in-flight payment can still be in that window, so it is safe
+    // to compensate and release the active payment_hash.
+    const PENDING_WITHOUT_SAGA_GRACE_SECS: u64 = 300;
+    let now = now_unix_secs();
+    let pending_rows = ledger.list_all(Some("cashu"), Some("pending"), None)?;
     candidate_rows.extend(pending_rows.into_iter().filter(|row| {
         row.saga_id.is_some()
             || row
                 .quote_id
                 .as_deref()
                 .is_some_and(|quote_id| saga_by_quote.contains_key(quote_id))
+            || (row.saga_id.is_none()
+                && row.quote_id.is_none()
+                && now.saturating_sub(row.updated_at) >= PENDING_WITHOUT_SAGA_GRACE_SECS)
     }));
     // A spend row is written `awaiting_approval` before the approval
     // round-trip. A crash in that window must not leave the row, its reserved
     // proofs, or its melt quote outside reconciliation forever.
-    let awaiting_rows = ledger.list(Some("cashu"), Some("awaiting_approval"), None, 500, 0)?;
+    let awaiting_rows = ledger.list_all(Some("cashu"), Some("awaiting_approval"), None)?;
     candidate_rows.extend(
         awaiting_rows
             .into_iter()
@@ -89,6 +95,16 @@ pub(crate) async fn reconcile_cashu_sagas(
             },
             None => None,
         };
+        if row_saga_id.is_none() && row.quote_id.is_none() {
+            // The row never reached `prepare_melt`, so no payment was
+            // submitted. Compensate it and release the active payment_hash.
+            warn_ledger_err(
+                "reconcile_cashu_compensated",
+                &row.id,
+                ledger.update_recovery(&row.id, "compensated", Some(0), None, now_unix_secs()),
+            );
+            continue;
+        }
         let Some(quote_id) = row.quote_id.clone() else {
             // Send rows carry a saga id but no melt quote. Their outcome is
             // the CDK transaction status recovery left behind: Completed

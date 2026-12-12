@@ -8,6 +8,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,30 @@ use serde::{Deserialize, Serialize};
 /// Connect deadline for the liveness probe that decides whether an existing
 /// loopback listener owns the announced address.
 const LOOPBACK_LIVENESS_CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
+
+static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Serialize the live-listener check and the write+rename across processes.
+/// Without this, two starters can both pass the check and clobber each
+/// other's staging file or overwrite a live announcement.
+fn lock_announcement(path: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path.with_extension("lock"))?;
+    file.lock()?;
+    Ok(file)
+}
+
+fn staging_path(path: &Path) -> PathBuf {
+    let sequence = STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
+    path.with_extension(format!("json.new.{}.{}", std::process::id(), sequence))
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct LoopbackAnnouncement {
@@ -81,6 +106,7 @@ pub fn announce_loopback_listener(
     scheme: &str,
     path: &Path,
 ) -> std::io::Result<AnnouncementGuard> {
+    let _announcement_lock = lock_announcement(path)?;
     match address {
         Some(address) => {
             if let Some((_, existing_addr)) = read_announced_loopback(path, scheme)
@@ -97,7 +123,7 @@ pub fn announce_loopback_listener(
                 address: address_text.clone(),
             };
             let text = serde_json::to_string(&announcement).map_err(std::io::Error::other)?;
-            let staging = path.with_extension("json.new");
+            let staging = staging_path(path);
             std::fs::write(&staging, text)?;
             std::fs::rename(&staging, path)?;
             Ok(AnnouncementGuard {

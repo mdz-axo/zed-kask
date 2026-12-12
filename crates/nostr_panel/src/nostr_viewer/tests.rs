@@ -305,6 +305,44 @@ fn an_events_derived_view_is_decided_by_the_nip_01_range() {
 /// outside the table is named by its range with the count, never a
 /// made-up app label.
 #[test]
+fn mute_list_preserves_event_mutes_but_not_rebuilt_pubkeys() {
+    let author = "a".repeat(64);
+    let muted_author = "b".repeat(64);
+    let muted_event = "c".repeat(64);
+    let row = wire_row(&authored_event(
+        &author,
+        10_000,
+        "mute",
+        1,
+        "",
+        &[&["p", &muted_author], &["e", &muted_event], &["t", "topic"]],
+    ));
+
+    let (mute, _) = NostrViewer::extract_nip51_from_rows(&[row]);
+    let (_, authors, preserved, _) = mute.expect("mute list");
+    assert!(authors.contains(&muted_author));
+    assert!(
+        preserved
+            .iter()
+            .any(|tag| tag.first().map(String::as_str) == Some("e")
+                && tag.get(1) == Some(&muted_event)),
+        "event mutes must survive the next author toggle: {preserved:?}"
+    );
+    assert!(
+        !preserved
+            .iter()
+            .any(|tag| tag.first().map(String::as_str) == Some("p")),
+        "author tags are rebuilt from the set: {preserved:?}"
+    );
+    assert!(
+        preserved
+            .iter()
+            .any(|tag| tag.first().map(String::as_str) == Some("t")),
+        "unrelated tags are preserved: {preserved:?}"
+    );
+}
+
+#[test]
 fn a_row_says_what_it_is_with_a_count_from_its_tags() {
     let author: String = "a".repeat(64);
     let one = wire_row(&authored_event(

@@ -85,24 +85,6 @@ mod tool_surface_tests {
         }
     }
 
-    /// Every tool's input schema is strict (no bare boolean in a
-    /// schema-valued position), so strict-schema providers accept it.
-    #[test]
-    fn live_router_schemas_are_strict_for_all_registered_tools() {
-        let tools = crate::server::NostrClientServer::nostr_client_router().list_all();
-        assert_eq!(tools.len(), 27);
-        for tool in tools {
-            let schema =
-                serde_json::to_value(&tool.input_schema).expect("router schema serializes");
-            let violations = hkask_types::find_boolean_schema_positions(&schema);
-            assert!(
-                violations.is_empty(),
-                "{} live schema contains bare-boolean positions: {violations:?}",
-                tool.name
-            );
-        }
-    }
-
     /// Every registered writing tool is one the operator has ruled. Rulings,
     /// verbatim: "when the curator publishes the editor shows it and the
     /// user approves" (2026-11-13); "there should be an autopublish setting

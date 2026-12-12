@@ -28,6 +28,7 @@ struct StoredPassage {
     source: String,
     text: String,
     vector: Vec<f32>,
+    model: String,
 }
 
 /// One compact prepared-request builder. Provider messages are rendered later
@@ -259,6 +260,12 @@ impl PromptBuilderService {
                         if reference.as_str() == chunk.entity_ref.as_str() {
                             continue;
                         }
+                        // Equal-width vectors from different embedding models
+                        // are not comparable; a partial migration must not
+                        // select cross-model neighbors.
+                        if candidate.model != primary.model {
+                            continue;
+                        }
                         if candidate.vector.len() != primary.vector.len() {
                             return Err(McpToolError::failed_precondition(format!(
                                 "Embedding dimensions differ for '{reference}'"
@@ -295,14 +302,19 @@ impl PromptBuilderService {
         let mut prompts_written = 0usize;
         let mut pairs_requested = 0usize;
         let mut context_links = 0usize;
+        // The type rotation continues across chunks: restarting at ordinal 0
+        // for every chunk would request only the first `qa_pairs_per_chunk`
+        // levels of the distribution.
+        let mut type_ordinal = 0usize;
         for chunk in &chunks {
             if pairs_requested == pair_limit {
                 break;
             }
             let pair_count = request.qa_pairs_per_chunk.min(pair_limit - pairs_requested);
             let qa_types = (0..pair_count)
-                .map(|ordinal| rotation[ordinal % rotation.len()])
+                .map(|ordinal| rotation[(type_ordinal + ordinal) % rotation.len()])
                 .collect::<Vec<QaType>>();
+            type_ordinal += pair_count;
             let type_key = qa_types
                 .iter()
                 .map(QaType::as_str)
@@ -332,6 +344,7 @@ impl PromptBuilderService {
                 passages: prepared_passages,
                 candidate_terms: chunk.candidate_terms.clone(),
                 qa_types,
+                passage_sha256: hkask_types::hashing::sha256_bytes(chunk.text.as_bytes()),
             };
             prompt.validate()?;
             output.push_str(&serde_json::to_string(&prompt).map_err(|error| {
@@ -381,7 +394,7 @@ fn load_source_pool(
         let rows = driver
             .query(
                 &format!(
-                    "SELECT e.entity_ref, v.embedding, e.passage_text, e.dimensions FROM embeddings e \
+                    "SELECT e.entity_ref, v.embedding, e.passage_text, e.dimensions, e.model FROM embeddings e \
                      JOIN vec_embeddings v ON v.rowid = e.rowid \
                      WHERE e.entity_ref IN ({placeholders})"
                 ),
@@ -422,6 +435,16 @@ fn load_source_pool(
                     "QA context '{reference}' dimensions read failed: {error}"
                 ))
             })?;
+            let model = row.get_str(4).map_err(|error| {
+                McpToolError::internal(format!(
+                    "QA context '{reference}' model read failed: {error}"
+                ))
+            })?;
+            if model.trim().is_empty() {
+                return Err(McpToolError::failed_precondition(format!(
+                    "QA context '{reference}' has no recorded embedding model"
+                )));
+            }
             if dimensions <= 0 {
                 return Err(McpToolError::failed_precondition(format!(
                     "QA context '{reference}' has an invalid embedding"
@@ -451,6 +474,7 @@ fn load_source_pool(
                         source: source.to_string(),
                         text: text.to_string(),
                         vector,
+                        model: model.to_string(),
                     },
                 )
                 .is_some()

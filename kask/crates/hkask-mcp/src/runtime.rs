@@ -737,6 +737,10 @@ struct ServerEntry {
     reconnect_pacing: ReconnectPacing,
     /// Consecutive health-check failures (circuit-breaker input).
     health_failures: u32,
+    /// Serializes restart attempts for this server across the on-demand
+    /// reconnect path and the health supervisor. Without it, a start that
+    /// outlives the pacing delay lets another caller spawn a duplicate child.
+    restart_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Clone)]
@@ -1052,13 +1056,27 @@ impl McpRuntime {
             let task = {
                 let cancel = child_cancel.clone();
                 let server_id = server_id.to_string();
+                // Capture the process-group id before `wait` reaps the
+                // leader: `Child::id` may be None afterwards, and helpers
+                // spawned into the group must still be killed.
+                #[cfg(unix)]
+                let child_pgid = child.id().and_then(|pid| i32::try_from(pid).ok());
                 tokio::spawn(async move {
                     let result = tokio::select! {
                         biased;
                         _ = cancel.cancelled() => {
                             shutdown_child(&mut child, DEFAULT_SHUTDOWN_KILL_GRACE).await
                         }
-                        result = child.wait() => result.map(|_| ()),
+                        result = child.wait() => {
+                            // The leader exited, but helpers it spawned in
+                            // the same process group may survive. Reap the
+                            // group before the owner task returns.
+                            #[cfg(unix)]
+                            if let Some(pgid) = child_pgid {
+                                send_signal_to_pgid(pgid, nix::sys::signal::Signal::SIGKILL);
+                            }
+                            result.map(|_| ())
+                        }
                     };
                     if let Err(error) = result {
                         warn!(target: "hkask.mcp", %server_id, %error, "MCP child termination/reap failed");
@@ -1114,13 +1132,42 @@ impl McpRuntime {
                 })
             });
 
-            let handshake =
-                tokio::time::timeout(self.config.startup_timeout, ().into_dyn().serve(transport))
-                    .await
-                    .map_err(|_| ServerStartError::TimedOut {
+            let handshake = match tokio::time::timeout(
+                self.config.startup_timeout,
+                ().into_dyn().serve(transport),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => {
+                    // A handshake stall is a failed attempt, not a
+                    // terminal error: clean up this child and fall
+                    // through to the same retry/backoff path as a
+                    // handshake refusal.
+                    drop(child_guard);
+                    if let Some(stderr_task) = stderr_task {
+                        let _ = tokio::time::timeout(Duration::from_millis(50), stderr_task).await;
+                    }
+                    last_error = Some(ServerStartError::TimedOut {
                         server_id: server_id.to_string(),
                         phase: "handshake",
-                    })?;
+                    });
+                    warn!(
+                        target: "hkask.mcp",
+                        server_id = %server_id,
+                        attempt = attempt + 1,
+                        max = self.config.startup_max_retries,
+                        "MCP server handshake timed out — will retry"
+                    );
+                    if attempt + 1 >= self.config.startup_max_retries {
+                        break None;
+                    }
+                    tokio::time::sleep(backoff).await;
+                    backoff = std::cmp::min(backoff * 2, self.config.startup_max_backoff);
+                    attempt += 1;
+                    continue;
+                }
+            };
             match handshake {
                 Ok(running) => break Some((running, child_guard, stderr_tail)),
                 Err(e) => {
@@ -1588,6 +1635,20 @@ impl McpRuntime {
         self.get_peer(server_id).await.is_some()
     }
 
+    /// Test seam: whether the entry still holds a connection object.
+    ///
+    /// Distinct from `is_connected`: a dead transport can make `is_connected`
+    /// false while the keeper has not yet cleared `entry.connection`. The
+    /// reap test must observe the latter.
+    #[cfg(feature = "test-fixture")]
+    pub async fn has_connection_entry(&self, server_id: &str) -> bool {
+        self.entries
+            .read()
+            .await
+            .get(server_id)
+            .is_some_and(|entry| entry.connection.is_some())
+    }
+
     /// Test seam: the health supervisor's consecutive-failure count for a
     /// server. When it reaches `max_consecutive_health_failures`, auto-healing
     /// is disabled for that server — the crash-loop protection (invariant I5
@@ -1686,6 +1747,39 @@ impl McpRuntime {
         server_id: &str,
         spec: LaunchSpec,
     ) -> Result<(), ServerStartError> {
+        // Serialize restarts per server. A slow start must not let a second
+        // caller pass the pacing gate and spawn a duplicate child.
+        let restart_lock = {
+            let entries = self.entries.read().await;
+            entries
+                .get(server_id)
+                .map(|entry| entry.restart_lock.clone())
+        };
+        let Some(restart_lock) = restart_lock else {
+            return Err(ServerStartError::Cancelled(server_id.to_string()));
+        };
+        let _restart_guard = restart_lock.lock().await;
+
+        // A restart that completed while this caller waited may already have
+        // restored the connection. A deliberate stop clears `spec`, and a
+        // settings change cancels the superseded spec this caller carries.
+        if spec.cancel.is_cancelled() {
+            return Err(ServerStartError::Cancelled(server_id.to_string()));
+        }
+        let still_desired = self
+            .entries
+            .read()
+            .await
+            .get(server_id)
+            .and_then(|entry| entry.spec.as_ref())
+            .is_some_and(|current| !current.cancel.is_cancelled());
+        if !still_desired {
+            return Err(ServerStartError::Cancelled(server_id.to_string()));
+        }
+        if self.get_peer(server_id).await.is_some() {
+            return Ok(());
+        }
+
         let handle = tokio::runtime::Handle::try_current()
             .ok()
             .or_else(configured_spawn_runtime)

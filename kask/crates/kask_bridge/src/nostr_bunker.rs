@@ -69,10 +69,6 @@ impl UnsignedApprovedEvent {
     }
 }
 
-fn is_disallowed_ip(ip: IpAddr) -> bool {
-    !hkask_types::net_guard::is_public_ip(ip)
-}
-
 /// Validate a bunker relay URL as a clean public `wss://` endpoint without
 /// credentials or private/loopback addresses.
 pub(crate) fn validate_public_wss_relay(raw: &str) -> Result<String, String> {
@@ -99,7 +95,7 @@ pub(crate) fn validate_public_wss_relay(raw: &str) -> Result<String, String> {
         return Err("bunker relay host must be a public hostname".to_string());
     }
     if let Ok(ip) = lower_host.parse::<IpAddr>()
-        && is_disallowed_ip(ip)
+        && !hkask_types::net_guard::is_public_ip(ip)
     {
         return Err("bunker relay IP must be publicly routable".to_string());
     }

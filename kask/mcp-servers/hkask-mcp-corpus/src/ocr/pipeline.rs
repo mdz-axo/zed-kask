@@ -196,6 +196,25 @@ pub async fn run_pipeline(
     model: &str,
     max_concurrency: Option<usize>,
 ) -> PipelineOutcome {
+    run_pipeline_lazy(
+        pages.into_iter().map(Ok),
+        expected_pages,
+        executor,
+        model,
+        max_concurrency,
+    )
+    .await
+}
+
+/// Lazy variant: page images are produced (and decoded) on demand, so a
+/// long document does not need every page resident before OCR starts.
+pub async fn run_pipeline_lazy(
+    pages: impl IntoIterator<Item = Result<DynamicImage, PipelineError>>,
+    expected_pages: usize,
+    executor: Arc<dyn OcrExecutor>,
+    model: &str,
+    max_concurrency: Option<usize>,
+) -> PipelineOutcome {
     match max_concurrency {
         Some(n) if n > 1 => run_pipeline_parallel(pages, expected_pages, executor, model, n).await,
         _ => run_pipeline_sequential(pages, expected_pages, &*executor, model).await,
@@ -204,7 +223,7 @@ pub async fn run_pipeline(
 
 /// Sequential pipeline — the `None`/`Some(1)` path.
 async fn run_pipeline_sequential(
-    pages: impl IntoIterator<Item = DynamicImage>,
+    pages: impl IntoIterator<Item = Result<DynamicImage, PipelineError>>,
     expected_pages: usize,
     executor: &(dyn OcrExecutor + '_),
     model: &str,
@@ -216,6 +235,13 @@ async fn run_pipeline_sequential(
     let watch = EndpointWatch::default();
 
     for (page_index, image) in pages.into_iter().enumerate() {
+        let image = match image {
+            Ok(image) => image,
+            Err(error) => {
+                errors.push(error);
+                continue;
+            }
+        };
         // A tripped endpoint watch fails the remaining pages fast — no
         // vision call, no slot, no cooldown cycle against a dead endpoint.
         if watch.tripped() {
@@ -254,7 +280,7 @@ async fn run_pipeline_sequential(
 
 /// Parallel pipeline — uses `Arc<Semaphore>` + `tokio::spawn` for concurrent page processing.
 async fn run_pipeline_parallel(
-    pages: impl IntoIterator<Item = DynamicImage>,
+    pages: impl IntoIterator<Item = Result<DynamicImage, PipelineError>>,
     expected_pages: usize,
     executor: Arc<dyn OcrExecutor>,
     model: &str,
@@ -285,8 +311,26 @@ async fn run_pipeline_parallel(
     let completed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let last_progress = Arc::new(tokio::sync::Mutex::new(Instant::now()));
 
-    for (page_index, image) in pages.into_iter().enumerate() {
-        let sem = Arc::clone(&semaphore);
+    let mut pages = pages.into_iter().enumerate();
+    loop {
+        // Acquire the slot before pulling the next page: the iterator decodes
+        // lazily, so at most `max_concurrency` page bitmaps are resident.
+        let permit = semaphore
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("page semaphore is never closed");
+        let Some((page_index, image)) = pages.next() else {
+            break;
+        };
+        let image = match image {
+            Ok(image) => image,
+            Err(error) => {
+                let mut errs_guard = errors_slots.lock().await;
+                errs_guard.push(error);
+                continue;
+            }
+        };
         let results = Arc::clone(&results_slots);
         let errs = Arc::clone(&errors_slots);
         let exec = Arc::clone(&executor);
@@ -296,7 +340,7 @@ async fn run_pipeline_parallel(
         let watch = Arc::clone(&watch);
 
         join_set.spawn(async move {
-            let _permit = sem.acquire().await;
+            let _permit = permit;
             // A tripped endpoint watch fails this page fast — no vision
             // call, no slot, no cooldown cycle against a dead endpoint.
             if watch.tripped() {
@@ -450,6 +494,25 @@ mod tests {
 
     fn blank_page() -> DynamicImage {
         DynamicImage::new_rgb8(100, 100)
+    }
+
+    #[tokio::test]
+    async fn lazy_pipeline_records_decode_errors_as_page_errors() {
+        let executor = Arc::new(MockExecutor {
+            results: vec![Ok("page one".into())],
+        });
+        let pages = vec![
+            Ok(blank_page()),
+            Err(PipelineError::DecimationFailed("decode failed".into())),
+        ];
+        let outcome = run_pipeline_lazy(pages, 2, executor, "mock-model", None).await;
+        assert_eq!(outcome.results.len(), 1);
+        assert_eq!(outcome.errors.len(), 1);
+        assert!(
+            matches!(outcome.errors[0], PipelineError::DecimationFailed(_)),
+            "{:?}",
+            outcome.errors[0]
+        );
     }
 
     /// Scripted executor: consumes canned outcomes by CALL order (not

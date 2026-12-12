@@ -3101,6 +3101,69 @@ async fn educt_paragraph_pass_windows_long_transcripts() {
 }
 
 #[tokio::test]
+async fn educt_paragraph_pass_rejects_a_break_outside_its_window() {
+    struct SequencedPass {
+        responses: std::sync::Mutex<Vec<String>>,
+    }
+    crate::test_support::media_inference_stub!(SequencedPass,
+        generate(self, _prompt): {
+            let response = {
+                let mut responses = self.responses.lock().expect("responses");
+                if responses.is_empty() {
+                    "{\"breaks_after\": []}".to_string()
+                } else {
+                    responses.remove(0)
+                }
+            };
+            Box::pin(async move {
+                Ok(hkask_types::InferenceResult {
+                    text: response,
+                    model: "test-pass".into(),
+                    usage: Default::default(),
+                    finish_reason: "stop".into(),
+                    tool_calls: vec![],
+                    reasoning: None,
+                })
+            })
+        }
+    );
+    // The first 2,000-word window returns 2500: in bounds for the
+    // 4,500-word transcript, but not for the window that produced it.
+    let server = make_server_with_port(Arc::new(SequencedPass {
+        responses: std::sync::Mutex::new(vec![
+            "{\"breaks_after\": [2500]}".to_string(),
+            "{\"breaks_after\": []}".to_string(),
+            "{\"breaks_after\": []}".to_string(),
+        ]),
+    }));
+    let transcript_id = store_n_word_transcript(&server, 4_500).await;
+    let error = server
+        .educt_paragraph_pass(Parameters(crate::types::EductParagraphPassRequest {
+            transcript_id: transcript_id.clone(),
+            model: Some("test-stt-model".to_string()),
+            structured: None,
+        }))
+        .await
+        .expect_err("a window-local break outside its window must be rejected");
+    assert!(
+        error.message.contains("out of bounds"),
+        "the named invariant must surface: {}",
+        error.message
+    );
+    let layers = server
+        .educt_list_layers(Parameters(crate::types::EductListLayersRequest {
+            transcript_id,
+        }))
+        .await
+        .expect("list layers succeeds");
+    assert_eq!(
+        hkask_mcp_test_support::parse_envelope(&layers)["count"].as_u64(),
+        Some(0),
+        "the rejected pass must persist nothing"
+    );
+}
+
+#[tokio::test]
 async fn educt_paragraph_pass_stores_a_valid_layer() {
     let server = make_pass_server("{\"breaks_after\": [0]}".to_string());
     let transcript_id = store_two_word_transcript(&server).await;

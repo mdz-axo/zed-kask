@@ -101,9 +101,9 @@ impl super::CyberneticsLoop {
             CuratorDirective::ReplenishBudget {
                 agent,
                 amount,
-                priority: _,
+                priority,
             } => {
-                self.apply_credit_calls(agent, amount).await;
+                self.apply_credit_calls(agent, amount, priority).await;
                 (DirectiveOutcome::Applied, None)
             }
             CuratorDirective::EscalateDomain {
@@ -219,12 +219,17 @@ impl super::CyberneticsLoop {
             .await;
     }
 
-    /// Credit `amount` calls to an agent (curation `ReplenishBudget` directive).
-    async fn apply_credit_calls(&self, agent: WebID, amount: u64) {
+    /// Credit `amount` calls to an agent (curation `ReplenishBudget` directive),
+    /// scaled by the directive's priority weight (0.0–1.0, default 1.0).
+    async fn apply_credit_calls(&self, agent: WebID, amount: u64, priority: Option<f64>) {
+        let weight = priority.unwrap_or(1.0).clamp(0.0, 1.0);
+        let scaled = (amount as f64 * weight)
+            .round()
+            .clamp(0.0, f64::from(u32::MAX)) as u32;
         self.call_cap_manager
             .read()
             .await
-            .credit(&agent, amount as u32)
+            .credit(&agent, scaled)
             .await;
     }
 

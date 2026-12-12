@@ -839,20 +839,40 @@ impl KanbanService {
         owner: WebID,
     ) -> Result<Task, KanbanError> {
         Self::validate_task_title(&spec.title)?;
-        if let Some(board) = self.board_get(board_id)? {
-            Self::require_mutable_board(&board)?;
+        let board = self.board_get(board_id)?;
+        if let Some(board) = &board {
+            Self::require_mutable_board(board)?;
         }
         self.validate_goal_citations(&spec.advances, owner)?;
         let task = Task::new(board_id, spec, owner);
         let records = Self::task_h_mems(&task)?;
         let board_id_text = board_id.to_string();
-        let inserted = self
-            .store
-            .insert_batch_if_key_exists_atomic(&records, &eref(BOARD_ENTITY), &board_id_text)
-            .map_err(|error| {
-                KanbanError::Internal(format!("atomic task publication failed: {error}"))
-            })?;
-        if !inserted {
+        let backlog_limit = board
+            .as_ref()
+            .and_then(|board| board.column_for_status(TaskStatus::Backlog))
+            .and_then(|column| column.wip_limit);
+        // The Backlog WIP check runs inside the publication transaction:
+        // concurrent creates cannot both pass a pre-check and exceed the
+        // declared limit.
+        let inserted = self.store.insert_batch_if_key_exists_atomic_with_reads(
+            &records,
+            &eref(BOARD_ENTITY),
+            &board_id_text,
+            |reads| {
+                if let Some(limit) = backlog_limit {
+                    let count = Self::count_status_in_txn(reads, board_id, TaskStatus::Backlog)?;
+                    if count >= limit as usize {
+                        return Err(KanbanError::WipLimitExceeded {
+                            column: "Backlog".to_string(),
+                            limit,
+                            current: count as u32,
+                        });
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        if inserted.is_none() {
             return Err(KanbanError::NotFound(NotFound {
                 entity_type: "board".to_string(),
                 id: board_id_text,

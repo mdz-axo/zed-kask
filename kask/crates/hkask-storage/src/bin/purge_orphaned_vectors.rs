@@ -26,7 +26,9 @@
 //! this crate and loaded per connection by `Database::open`; the system
 //! `sqlcipher` CLI has no vec0 module, so issuing the delete there would
 //! corrupt the index. This binary therefore opens each database through the
-//! same pool every production reader uses.
+//! same pool every production reader uses, under the exclusive maintenance
+//! lease (`open_database_quiesced`): a cooperating writer cannot interleave
+//! with the sweep, and an active consumer fails it with `MaintenanceLease`.
 //!
 //! # Usage
 //!
@@ -71,12 +73,9 @@ fn main() -> ExitCode {
         }
     };
 
-    // One registry per process: every database this sweep opens shares the
-    // composition root's pool map.
-    let registry = hkask_storage::DatabaseRegistry::new();
     let mut failures = 0_usize;
     for path in &databases {
-        match sweep_one(&registry, path, &passphrase) {
+        match sweep_one(path, &passphrase) {
             Ok(outcome) => {
                 println!(
                     "{path}\tembeddings={}\torphans_removed={}\tremaining={}",
@@ -103,15 +102,11 @@ struct Outcome {
     remaining: usize,
 }
 
-fn sweep_one(
-    registry: &hkask_storage::DatabaseRegistry,
-    path: &str,
-    passphrase: &str,
-) -> Result<Outcome, String> {
+fn sweep_one(path: &str, passphrase: &str) -> Result<Outcome, String> {
     if !Path::new(path).is_file() {
         return Err("not found".to_string());
     }
-    let database = hkask_storage::open_database_with_registry(registry, path, passphrase)
+    let database = hkask_storage::open_database_quiesced(path, passphrase)
         .map_err(|error| format!("open failed: {error}"))?;
     let pool = database
         .sqlite_pool()

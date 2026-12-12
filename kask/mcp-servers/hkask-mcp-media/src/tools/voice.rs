@@ -462,12 +462,32 @@ impl MediaServer {
                     preprocessing: embedded.fingerprint.preprocessing.clone(),
                     dimension: embedded.fingerprint.dimension,
                 };
-                let record = crate::transcript_store::store_layer(
-                    driver,
-                    &transcript_id,
-                    &TranscriptLayer::Identification(identification),
-                )
-                .map_err(map_store_error)?;
+                let record = {
+                    // Removal deletes the profile and its derived layers
+                    // under the same lock: re-check existence here so a
+                    // match cannot be written after a successful
+                    // voice_remove/voice_prune.
+                    let _profile_guard = store.lock_profiles();
+                    if !store.profile_exists(&profile.id).map_err(map_voice_error)? {
+                        unknown += 1;
+                        span_results.push(serde_json::json!({
+                            "start_word": span.start_word,
+                            "end_word": span.end_word,
+                            "start_ms": start_ms,
+                            "end_ms": end_ms,
+                            "embedded_ms": embedded_ms,
+                            "status": "unknown",
+                            "reason": "the matched profile was removed during identification",
+                        }));
+                        continue;
+                    }
+                    crate::transcript_store::store_layer(
+                        driver,
+                        &transcript_id,
+                        &TranscriptLayer::Identification(identification),
+                    )
+                    .map_err(map_store_error)?
+                };
                 identified += 1;
                 span_results.push(serde_json::json!({
                     "start_word": span.start_word,

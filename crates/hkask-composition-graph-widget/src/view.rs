@@ -28,12 +28,20 @@ use crate::layout::{
     compute_layout,
 };
 use crate::model::{CompositionGraph, GraphFilter, GraphLayer};
+use hkask_graph_core::{
+    FitPolicy, HitOrder, HitPolicy, ZoomPolicy, hit_test as graph_hit_test,
+    screen_to_graph as graph_screen_to_graph, transform as graph_transform, zoom_about_cursor,
+};
 
-const ZOOM_SCROLL_FACTOR: f32 = 0.01;
-const ZOOM_MIN: f32 = 0.2;
-const ZOOM_MAX: f32 = 4.0;
+const ZOOM_POLICY: ZoomPolicy = ZoomPolicy::new(0.2, 4.0, 0.01);
 const ZOOM_STEP: f32 = 1.25;
 const CLICK_DRAG_THRESHOLD: f32 = 4.0;
+const FIT_POLICY: FitPolicy = FitPolicy::CapAtOne;
+const HIT_POLICY: HitPolicy = HitPolicy {
+    radius: HIT_RADIUS,
+    order: HitOrder::Reverse,
+    inclusive: true,
+};
 
 /// Events the host panel may act on. The widget itself never writes files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,12 +172,12 @@ impl CompositionGraphView {
     }
 
     pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
-        self.zoom = (self.zoom * ZOOM_STEP).clamp(ZOOM_MIN, ZOOM_MAX);
+        self.zoom = ZOOM_POLICY.clamp(self.zoom * ZOOM_STEP);
         cx.notify();
     }
 
     pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
-        self.zoom = (self.zoom / ZOOM_STEP).clamp(ZOOM_MIN, ZOOM_MAX);
+        self.zoom = ZOOM_POLICY.clamp(self.zoom / ZOOM_STEP);
         cx.notify();
     }
 
@@ -217,35 +225,24 @@ impl CompositionGraphView {
         screen: Point<Pixels>,
         bounds: Bounds<Pixels>,
     ) -> Option<Point<Pixels>> {
-        let (scale, ox, oy) = transform(
+        graph_screen_to_graph(
+            screen,
             bounds,
             self.layout.width,
             self.layout.height,
             self.pan,
             self.zoom,
-        );
-        if scale <= 0.0 {
-            return None;
-        }
-        Some(point(
-            px((screen.x.as_f32() - ox) / scale),
-            px((screen.y.as_f32() - oy) / scale),
-        ))
+            FIT_POLICY,
+        )
     }
 
     fn node_at(&self, graph_point: Point<Pixels>) -> Option<String> {
-        let gx = graph_point.x.as_f32();
-        let gy = graph_point.y.as_f32();
-        self.layout
-            .nodes
-            .iter()
-            .rev()
-            .find(|node| {
-                let dx = node.position.x.as_f32() - gx;
-                let dy = node.position.y.as_f32() - gy;
-                dx * dx + dy * dy <= HIT_RADIUS * HIT_RADIUS
-            })
-            .map(|node| node.id.clone())
+        graph_hit_test(
+            self.layout.nodes.iter().map(|node| node.position),
+            graph_point,
+            HIT_POLICY,
+        )
+        .map(|index| self.layout.nodes[index].id.clone())
     }
 
     fn handle_mouse_down(
@@ -310,39 +307,21 @@ impl CompositionGraphView {
             return;
         };
         let delta_y = event.delta.pixel_delta(window.line_height()).y.as_f32();
-        let factor = 1.0 - delta_y * ZOOM_SCROLL_FACTOR;
-        let new_zoom = (self.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
-        if (new_zoom - self.zoom).abs() < 1e-4 {
-            return;
-        }
-        let (scale_old, ox_old, oy_old) = transform(
+        let Some((new_zoom, new_pan)) = zoom_about_cursor(
             bounds,
             self.layout.width,
             self.layout.height,
             self.pan,
             self.zoom,
-        );
-        if scale_old <= 0.0 {
+            event.position,
+            delta_y,
+            ZOOM_POLICY,
+            FIT_POLICY,
+        ) else {
             return;
-        }
-        let graph_x = (event.position.x.as_f32() - ox_old) / scale_old;
-        let graph_y = (event.position.y.as_f32() - oy_old) / scale_old;
-        let fit = fit_scale(bounds, self.layout.width, self.layout.height);
-        let new_scale = fit * new_zoom;
-        let center_offset_x =
-            (bounds.size.width.as_f32() - self.layout.width.as_f32() * new_scale) / 2.0;
-        let center_offset_y =
-            (bounds.size.height.as_f32() - self.layout.height.as_f32() * new_scale) / 2.0;
-        let new_pan_x = event.position.x.as_f32()
-            - bounds.origin.x.as_f32()
-            - center_offset_x
-            - graph_x * new_scale;
-        let new_pan_y = event.position.y.as_f32()
-            - bounds.origin.y.as_f32()
-            - center_offset_y
-            - graph_y * new_scale;
+        };
         self.zoom = new_zoom;
-        self.pan = point(px(new_pan_x), px(new_pan_y));
+        self.pan = new_pan;
         cx.notify();
     }
 
@@ -564,12 +543,13 @@ impl Render for CompositionGraphView {
             move |_, _, _| {},
             move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
                 let was_none = last_bounds.replace(Some(bounds)).is_none();
-                let (scale, ox, oy) = transform(
+                let (scale, ox, oy) = graph_transform(
                     bounds,
                     draw_layout.width,
                     draw_layout.height,
                     draw_pan,
                     draw_zoom,
+                    FIT_POLICY,
                 );
                 paint_graph(
                     &draw_layout,
@@ -594,12 +574,13 @@ impl Render for CompositionGraphView {
 
         let mut labels: Vec<AnyElement> = Vec::new();
         if let Some(bounds) = self.last_bounds.get() {
-            let (scale, ox, oy) = transform(
+            let (scale, ox, oy) = graph_transform(
                 bounds,
                 self.layout.width,
                 self.layout.height,
                 self.pan,
                 self.zoom,
+                FIT_POLICY,
             );
             let bx = bounds.origin.x.as_f32();
             let by = bounds.origin.y.as_f32();
@@ -645,39 +626,6 @@ impl Render for CompositionGraphView {
             )
             .into_any_element()
     }
-}
-
-fn fit_scale(bounds: Bounds<Pixels>, graph_w: Pixels, graph_h: Pixels) -> f32 {
-    let bw = bounds.size.width.as_f32();
-    let bh = bounds.size.height.as_f32();
-    let gw = graph_w.as_f32();
-    let gh = graph_h.as_f32();
-    if gw <= 0.0 || gh <= 0.0 {
-        return 1.0;
-    }
-    (bw / gw).min(bh / gh).min(1.0)
-}
-
-/// The fit+zoom+pan map: graph-space → screen-space.
-fn transform(
-    bounds: Bounds<Pixels>,
-    graph_w: Pixels,
-    graph_h: Pixels,
-    pan: Point<Pixels>,
-    zoom: f32,
-) -> (f32, f32, f32) {
-    let gw = graph_w.as_f32();
-    let gh = graph_h.as_f32();
-    if gw <= 0.0 || gh <= 0.0 {
-        return (1.0, bounds.origin.x.as_f32(), bounds.origin.y.as_f32());
-    }
-    let scale = fit_scale(bounds, graph_w, graph_h) * zoom;
-    let ox =
-        bounds.origin.x.as_f32() + (bounds.size.width.as_f32() - gw * scale) / 2.0 + pan.x.as_f32();
-    let oy = bounds.origin.y.as_f32()
-        + (bounds.size.height.as_f32() - gh * scale) / 2.0
-        + pan.y.as_f32();
-    (scale, ox, oy)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1008,11 +956,11 @@ mod tests {
         for _ in 0..20 {
             view.update(cx, |view, cx| view.zoom_in(cx));
         }
-        assert_eq!(view.read_with(cx, |view, _| view.zoom()), ZOOM_MAX);
+        assert_eq!(view.read_with(cx, |view, _| view.zoom()), ZOOM_POLICY.max);
         for _ in 0..20 {
             view.update(cx, |view, cx| view.zoom_out(cx));
         }
-        assert_eq!(view.read_with(cx, |view, _| view.zoom()), ZOOM_MIN);
+        assert_eq!(view.read_with(cx, |view, _| view.zoom()), ZOOM_POLICY.min);
         view.update(cx, |view, cx| view.reset_view(cx));
         assert_eq!(view.read_with(cx, |view, _| view.zoom()), 1.0);
     }
@@ -1023,5 +971,15 @@ mod tests {
         assert_eq!(class_label(golem::NARRATIVE_LOCATION), "Narrative Location");
         assert_eq!(class_label("process:Decision"), "Decision");
         assert_eq!(class_label("custom"), "custom");
+    }
+
+    #[test]
+    fn interaction_policy_matches_the_legacy_widget() {
+        assert_eq!(FIT_POLICY, FitPolicy::CapAtOne);
+        assert_eq!(ZOOM_POLICY.min, 0.2);
+        assert_eq!(ZOOM_POLICY.max, 4.0);
+        assert_eq!(HIT_POLICY.radius, HIT_RADIUS);
+        assert_eq!(HIT_POLICY.order, HitOrder::Reverse);
+        assert!(HIT_POLICY.inclusive);
     }
 }

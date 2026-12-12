@@ -100,6 +100,11 @@ pub(crate) fn decode_text_bytes(bytes: &[u8]) -> (String, &'static str) {
         .find("charset=")
         .map(|at| {
             let rest = &head[at + "charset=".len()..];
+            // `charset="shift_jis"` starts with the quote, so the label
+            // must be read after stripping the opening quote (and any
+            // whitespace), not up to it.
+            let rest =
+                rest.trim_start_matches(|c: char| c == '"' || c == '\'' || c.is_whitespace());
             let end = rest
                 .find(|c: char| c == '"' || c == '\'' || c == ';' || c == '>' || c.is_whitespace())
                 .unwrap_or(rest.len());
@@ -395,6 +400,15 @@ pub(crate) fn sanitize_links(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quoted_charset_labels_are_honored() {
+        let (encoded, _, _) = encoding_rs::SHIFT_JIS.encode("こんにちは");
+        let mut bytes = b"<meta charset=\"shift_jis\">".to_vec();
+        bytes.extend_from_slice(&encoded);
+        let (text, encoding) = decode_text_bytes(&bytes);
+        assert_eq!(encoding, "Shift_JIS");
+        assert!(text.contains("こんにちは"), "{text}");
+    }
     use super::*;
     use hkask_bridge_ontology::dc_bibo;
 

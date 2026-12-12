@@ -643,6 +643,11 @@ impl NostrViewer {
         if self.tab != tab {
             self.suspend_retained_players(cx);
             self.media_detail_selection = None;
+            if self.tab == ViewerTab::Conversation {
+                // A thread response that arrives after the user left the
+                // Thread tab must not pull them back into it.
+                self.thread_request.invalidate();
+            }
             self.tab = tab;
             self.selected = None;
         }
@@ -787,7 +792,13 @@ impl NostrViewer {
         }
         if let Some(conversation) = conversation {
             self.load_reactions_for_rows(&conversation.rows, true, cx);
-            self.show_conversation(conversation);
+            if self.tab == ViewerTab::Conversation {
+                self.show_conversation(conversation);
+            } else {
+                // Keep the fetched thread for when the user returns, but
+                // never switch tabs from a late response.
+                self.conversation = Some(conversation);
+            }
         }
         cx.notify();
     }
@@ -888,8 +899,9 @@ impl NostrViewer {
             Err(error) => return self.apply_fetched_image(id, epoch, Err(error), cx),
         };
         cx.spawn(async move |this, cx| {
-            let result = async {
-                let content = content_of(MEDIA_FETCH_IMAGE_TOOL, task.await)?;
+            let content = content_of(MEDIA_FETCH_IMAGE_TOOL, task.await);
+            let decode = cx.background_spawn(async move {
+                let content = content?;
                 let path = content
                     .get("path")
                     .and_then(Value::as_str)
@@ -898,8 +910,8 @@ impl NostrViewer {
                 let bytes = std::fs::read(&path)
                     .map_err(|error| format!("read the fetched image {path}: {error}"))?;
                 decode_fetched_image(&bytes)
-            }
-            .await;
+            });
+            let result = decode.await;
             this.update(cx, |this, cx| {
                 this.apply_fetched_image(id, epoch, result, cx)
             })
@@ -1381,6 +1393,7 @@ impl NostrViewer {
         match parse_surfaced(&content, FeedOrigin::Conversation) {
             Some(Ok(Surfaced::Feed(feed))) => {
                 self.show_feed(feed, cx);
+                self.thread_request.invalidate();
                 self.tab = ViewerTab::Timeline;
                 // The result on screen is the conversation's, whatever an
                 // archive load still in flight returns.
@@ -2220,6 +2233,7 @@ impl NostrViewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.thread_request.invalidate();
         self.tab = ViewerTab::Messages;
         let dm_view = self.ensure_dm_view(cx);
         dm_view.update(cx, |view, cx| {

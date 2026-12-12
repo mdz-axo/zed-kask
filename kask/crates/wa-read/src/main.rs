@@ -361,7 +361,17 @@ impl Extraction {
             self.messages
                 .entry(id)
                 .and_modify(|existing| {
-                    if row.body.rank() > existing.body.rank() {
+                    // Same-rank edits (e.g. a corrected message) must
+                    // replace the older record; a strictly better body
+                    // rank still wins regardless of timestamp.
+                    let replace = row.body.rank() > existing.body.rank()
+                        || (row.body.rank() == existing.body.rank()
+                            && match (existing.timestamp, row.timestamp) {
+                                (Some(old), Some(new)) => new > old,
+                                (None, Some(_)) => true,
+                                _ => false,
+                            });
+                    if replace {
                         std::mem::swap(existing, &mut row);
                     }
                 })

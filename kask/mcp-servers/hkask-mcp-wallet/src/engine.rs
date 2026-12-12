@@ -707,46 +707,66 @@ impl WalletEngine {
     pub async fn reconcile(&self) -> Result<ReconcileReport, WalletError> {
         let _operation = self.operation_lock.lock().await;
         let mut mint_reports = Vec::new();
+        let mut first_mint_error: Option<WalletError> = None;
         for allowed in &self.config.allowed_mints {
-            let wallet = self.wallet_for_mint(Some(allowed)).await?;
+            // One unreachable mint must not skip the remaining mints or the
+            // NWC pass. Collect the first error and surface it after every
+            // mint has had its chance to reconcile.
+            let result = async {
+                let wallet = self.wallet_for_mint(Some(allowed)).await?;
 
-            // 1. Recover incomplete send/melt/swap sagas and reconcile their
-            // wallet_ledger rows (the mapping lives in `recovery`).
-            let recovered_sagas =
-                recovery::reconcile_cashu_sagas(wallet.as_ref(), &self.ledger, allowed).await?;
+                // 1. Recover incomplete send/melt/swap sagas and reconcile their
+                // wallet_ledger rows (the mapping lives in `recovery`).
+                let recovered_sagas =
+                    recovery::reconcile_cashu_sagas(wallet.as_ref(), &self.ledger, allowed).await?;
 
-            // 2. Check all pending proofs via NUT-07 and reclaim unspent
-            let checked = wallet
-                .check_all_pending_proofs()
-                .await
-                .map_err(|e| WalletError::Cashu(format!("NUT-07 pending check failed: {e}")))?;
+                // 2. Check all pending proofs via NUT-07 and reclaim unspent
+                let checked = wallet
+                    .check_all_pending_proofs()
+                    .await
+                    .map_err(|e| WalletError::Cashu(format!("NUT-07 pending check failed: {e}")))?;
 
-            // 3. Mint any paid-but-unissued NUT-04 mint quotes
-            let unissued = wallet
-                .get_unissued_mint_quotes()
-                .await
-                .map_err(|e| WalletError::Cashu(format!("unissued quotes query failed: {e}")))?;
-            let mut minted_count = 0usize;
-            for q in unissued {
-                if let Ok(updated) = wallet.check_mint_quote_status(&q.id).await {
-                    if updated.state == cdk::nuts::MintQuoteState::Paid {
-                        if wallet
-                            .mint(&q.id, SplitTarget::default(), None)
-                            .await
-                            .is_ok()
-                        {
-                            minted_count += 1;
+                // 3. Mint any paid-but-unissued NUT-04 mint quotes
+                let unissued = wallet.get_unissued_mint_quotes().await.map_err(|e| {
+                    WalletError::Cashu(format!("unissued quotes query failed: {e}"))
+                })?;
+                let mut minted_count = 0usize;
+                for q in unissued {
+                    if let Ok(updated) = wallet.check_mint_quote_status(&q.id).await {
+                        if updated.state == cdk::nuts::MintQuoteState::Paid {
+                            if wallet
+                                .mint(&q.id, SplitTarget::default(), None)
+                                .await
+                                .is_ok()
+                            {
+                                minted_count += 1;
+                            }
                         }
                     }
                 }
-            }
 
-            mint_reports.push(ReconcileMintReport {
-                mint_url: allowed.clone(),
-                recovered_sagas,
-                pending_proofs_checked_sats: u64::from(checked),
-                minted_paid_quotes: minted_count,
-            });
+                Ok::<_, WalletError>(ReconcileMintReport {
+                    mint_url: allowed.clone(),
+                    recovered_sagas,
+                    pending_proofs_checked_sats: u64::from(checked),
+                    minted_paid_quotes: minted_count,
+                })
+            }
+            .await;
+            match result {
+                Ok(report) => mint_reports.push(report),
+                Err(error) => {
+                    tracing::warn!(
+                        target: "hkask.wallet",
+                        mint = %allowed,
+                        %error,
+                        "mint reconciliation failed; continuing with remaining mints"
+                    );
+                    if first_mint_error.is_none() {
+                        first_mint_error = Some(error);
+                    }
+                }
+            }
         }
 
         // Reconcile any pending/reconciling NWC payments via editor-side lookup_invoice
@@ -755,7 +775,7 @@ impl WalletEngine {
         for status_filter in ["pending", "reconciling", "awaiting_approval"] {
             let rows = self
                 .ledger
-                .list(Some("nwc"), Some(status_filter), None, 200, 0)?;
+                .list_all(Some("nwc"), Some(status_filter), None)?;
             for row in rows {
                 let Some(payment_hash) = row.payment_hash.as_deref() else {
                     continue;
@@ -805,6 +825,10 @@ impl WalletEngine {
                     }
                 }
             }
+        }
+
+        if let Some(error) = first_mint_error {
+            return Err(error);
         }
 
         let pending_remaining = self.ledger.count_pending()?;
@@ -1240,13 +1264,17 @@ impl WalletEngine {
                     }
                 };
 
-                self.ledger.update_status(
-                    &intent_id,
-                    "pending",
-                    None,
-                    Some(&approval.approval_id),
-                    now_unix_secs(),
-                )?;
+                self.ledger
+                    .update_status(
+                        &intent_id,
+                        "pending",
+                        None,
+                        Some(&approval.approval_id),
+                        now_unix_secs(),
+                    )
+                    .map_err(|error| {
+                        WalletError::Cashu(format!("pay_cashu_pending_write_failed: {error}"))
+                    })?;
 
                 // Execute NUT-05 melt (CDK automatically includes NUT-08 change outputs)
                 let prepared = match wallet.prepare_melt(&quote.id, HashMap::new()).await {
@@ -1286,7 +1314,9 @@ impl WalletEngine {
                         "failed",
                         cancel_result,
                     );
-                    return Err(WalletError::Ledger(error));
+                    return Err(WalletError::Cashu(format!(
+                        "pay_cashu_recovery_ref_failed: {error}"
+                    )));
                 }
 
                 match prepared.confirm().await {
@@ -1565,7 +1595,9 @@ impl WalletEngine {
                 "failed",
                 cancel_result,
             );
-            return Err(WalletError::Ledger(error));
+            return Err(WalletError::Cashu(format!(
+                "send_ecash_pending_write_failed: {error}"
+            )));
         }
 
         let send_memo = memo.map(|m| SendMemo::for_token(&m));
@@ -1620,13 +1652,23 @@ impl WalletEngine {
                         }
                     }
                 };
-                self.ledger.update_status(
+                if let Err(error) = self.ledger.update_status(
                     &intent_id,
                     "settled",
                     Some(fee_sats),
                     Some(&approval.approval_id),
                     now_unix_secs(),
-                )?;
+                ) {
+                    // The token is already confirmed and is the caller's
+                    // funds. Never drop it because the ledger write failed;
+                    // surface the storage problem and still return the token.
+                    tracing::error!(
+                        target: "hkask.wallet",
+                        intent_id = %intent_id,
+                        %error,
+                        "send settled but ledger status update failed; returning token"
+                    );
+                }
                 Ok(SendEcashReport {
                     ledger_id: intent_id,
                     approval_id: approval.approval_id,

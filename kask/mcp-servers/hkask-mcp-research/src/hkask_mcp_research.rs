@@ -514,12 +514,24 @@ impl ResearchServer {
                 "Regulation web_search metadata"
             );
 
-            let answer_box = compound.answer_box.clone().map(|mut ab| {
-                if let Some(snippet) = ab.snippet {
-                    ab.snippet = Some(clamp_utf8_bytes(snippet, MAX_SEARCH_ANSWER_BOX_BYTES).0);
-                }
-                ab
-            });
+            let answer_box = compound
+                .answer_box
+                .clone()
+                .filter(|ab| {
+                    ab.url.as_deref().is_none_or(|url| {
+                        search_url_in_domains(
+                            url,
+                            &search_query.include_domains,
+                            &search_query.exclude_domains,
+                        )
+                    })
+                })
+                .map(|mut ab| {
+                    if let Some(snippet) = ab.snippet {
+                        ab.snippet = Some(clamp_utf8_bytes(snippet, MAX_SEARCH_ANSWER_BOX_BYTES).0);
+                    }
+                    ab
+                });
 
             let search_output = SearchOutput {
                 query: compound.query.clone(),
@@ -871,6 +883,12 @@ impl ResearchServer {
                     "web_extract captured a near-empty body; surfacing degradation note"
                 );
             }
+            let parser_truncated = extracted
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get("truncated"))
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
             let (content, note) = if extracted.content.len() > MAX_EXTRACT_CONTENT_BYTES {
                 let original_bytes = extracted.content.len();
                 if extracted.format == "json" {
@@ -898,6 +916,16 @@ impl ResearchServer {
                     None => Some(trunc_note),
                 };
                 (clamped, combined_note)
+            } else if parser_truncated {
+                let trunc_note = format!(
+                    "page text was truncated at the parser's \
+                     {MAX_EXTRACT_CONTENT_BYTES}-byte cap"
+                );
+                let combined_note = match note {
+                    Some(existing) => Some(format!("{existing}; {trunc_note}")),
+                    None => Some(trunc_note),
+                };
+                (extracted.content, combined_note)
             } else {
                 (extracted.content, note)
             };
@@ -2328,6 +2356,88 @@ mod search_order_tests {
         assert!(
             answer_snippet.len()
                 <= crate::research::types::MAX_SEARCH_ANSWER_BOX_BYTES + '…'.len_utf8()
+        );
+    }
+
+    #[tokio::test]
+    async fn web_search_drops_an_answer_box_outside_the_domain_filters() {
+        struct AnswerProvider;
+
+        #[async_trait]
+        impl WebSearchProvider for AnswerProvider {
+            fn kind(&self) -> &str {
+                "tavily"
+            }
+            fn capabilities(&self) -> Vec<SearchCapability> {
+                vec![SearchCapability::Keyword]
+            }
+            async fn search(&self, _query: &SearchQuery) -> Result<ProviderSearchOutput, WebError> {
+                Ok(ProviderSearchOutput {
+                    results: vec![SearchResult {
+                        title: "Result".to_string(),
+                        url: "https://example.org/result".to_string(),
+                        description: None,
+                        source: Some("example.org".to_string()),
+                        published: None,
+                        oa_pdf_url: None,
+                    }],
+                    answer_box: Some(crate::research::types::AnswerBox {
+                        title: Some("Answer".to_string()),
+                        snippet: Some("snippet".to_string()),
+                        url: Some("https://other.example/answer".to_string()),
+                    }),
+                    ..Default::default()
+                })
+            }
+        }
+
+        let server = server(vec![Box::new(AnswerProvider)]);
+        let request: SearchRequest = serde_json::from_value(serde_json::json!({
+            "query": "answer",
+            "strategy": "quick",
+            "include_domains": ["example.org"]
+        }))
+        .expect("arguments decode");
+        let body = hkask_mcp_test_support::parse_envelope(
+            &server
+                .web_search(Parameters(request))
+                .await
+                .expect("search succeeds"),
+        );
+        assert!(
+            body["answer_box"].is_null(),
+            "an answer box outside include_domains must be dropped: {body}"
+        );
+
+        let request: SearchRequest = serde_json::from_value(serde_json::json!({
+            "query": "answer",
+            "strategy": "quick",
+            "exclude_domains": ["other.example"]
+        }))
+        .expect("arguments decode");
+        let body = hkask_mcp_test_support::parse_envelope(
+            &server
+                .web_search(Parameters(request))
+                .await
+                .expect("search succeeds"),
+        );
+        assert!(
+            body["answer_box"].is_null(),
+            "an answer box inside exclude_domains must be dropped: {body}"
+        );
+
+        let request: SearchRequest =
+            serde_json::from_value(serde_json::json!({"query": "answer", "strategy": "quick"}))
+                .expect("arguments decode");
+        let body = hkask_mcp_test_support::parse_envelope(
+            &server
+                .web_search(Parameters(request))
+                .await
+                .expect("search succeeds"),
+        );
+        assert!(
+            !body["answer_box"].is_null(),
+            "without a domain filter the answer box is retained: {body}"
         );
     }
 

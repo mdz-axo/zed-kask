@@ -11,6 +11,7 @@ doctest = false
 
 [dependencies]
 gpui.workspace = true
+hkask_graph_core.workspace = true
 theme.workspace = true
 anyhow.workspace = true
 hkask-forecast.workspace = true

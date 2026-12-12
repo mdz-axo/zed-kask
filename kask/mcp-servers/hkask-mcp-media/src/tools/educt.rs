@@ -1625,10 +1625,18 @@ impl MediaServer {
                 word_range_to_time_range(&bundle.words, WordRange::new(start_word, end_word))
                     .map_err(|error| McpToolError::failed_precondition(error.to_string()))?;
             admit_media_source(&bundle.audio_path).await?;
+            // ffmpeg's protocol whitelist is file,pipe: a remote recording
+            // is captured to a private local snapshot before clipping.
+            let snapshot = super::processing::capture_remote_ffmpeg_input(
+                &self.gallery_store,
+                &bundle.audio_path,
+            )
+            .await?;
+            let clip_input = super::processing::ffmpeg_input_path(&bundle.audio_path, &snapshot);
             let span = self
                 .ffmpeg
                 .clip(
-                    &bundle.audio_path,
+                    &clip_input,
                     start_ms as f32 / 1000.0,
                     end_ms as f32 / 1000.0,
                 )
@@ -2133,11 +2141,18 @@ impl MediaServer {
 
             let media_path = bundle.audio_path.clone();
             crate::admit_media_source(&media_path).await?;
+            // ffmpeg's protocol whitelist is file,pipe: a remote recording
+            // is captured to a private local snapshot before probing and
+            // rendering. The render record keeps the caller's source.
+            let snapshot =
+                super::processing::capture_remote_ffmpeg_input(&self.gallery_store, &media_path)
+                    .await?;
+            let render_input = super::processing::ffmpeg_input_path(&media_path, &snapshot);
             let ffmpeg = self.require_ffmpeg()?;
-            let audio = source_is_audio_only(ffmpeg, &media_path).await?;
+            let audio = source_is_audio_only(ffmpeg, &render_input).await?;
             let (output, format, _intermediates) = crate::assets::render_time_plan(
                 ffmpeg,
-                &media_path,
+                &render_input,
                 &plan_secs,
                 audio,
                 "EDL render",
