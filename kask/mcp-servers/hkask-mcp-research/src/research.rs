@@ -35,7 +35,7 @@ pub(crate) use providers::{ExaProvider, ProviderPool, WebSearchPort};
 pub(crate) use runs::{NewResearchRun, RunSourceRecord};
 pub(crate) use types::RateLimiter;
 pub(crate) use types::{
-    AnnotateResearchRunRequest, BeginResearchRunRequest, CiteSourcesRequest,
+    AnnotateResearchRunRequest, BeginResearchRunRequest, CONTENT_TRUST, CiteSourcesRequest,
     DEFAULT_CACHE_MAX_ENTRIES, DEFAULT_CACHE_TTL_SECS, EvaluateEvidenceRequest, ExtractOptions,
     ExtractOutput, ExtractRequest, FindSimilarOutput, FindSimilarRequest, FindSimilarResultOutput,
     FinishResearchRunRequest, GetResearchRunRequest, MAX_CACHE_MAX_ENTRIES, MAX_CACHE_TTL_SECS,

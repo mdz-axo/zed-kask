@@ -589,3 +589,33 @@ async fn an_empty_purge_prefix_is_refused_on_the_wire() {
         "the refusal names the rule: {message}"
     );
 }
+
+/// expect: corpus_query answers carry the untrusted-content trust label —
+/// retrieved passages (and any answer generated over them) are data, not
+/// instructions (the nostr client's positive-control pattern, extended per
+/// S1 finding R-01).
+/// pre: a served server whose embedding port answers (CountingPort).
+/// post: the response content object carries content_trust naming untrusted
+/// document text.
+#[tokio::test]
+async fn a_query_answer_carries_the_untrusted_content_trust_label() {
+    crate::retrieval_tests::ensure_offline_embedding_model_env();
+    let mut wire = Wire::start(crate::helpers::corpus_test_server(Arc::new(
+        CountingPort::default(),
+    )))
+    .await;
+    let result = wire
+        .call(
+            "corpus_query",
+            json!({"query": "ledger", "include_text": true}),
+        )
+        .await;
+    let content = content("corpus_query", &result);
+    let label = content["content_trust"]
+        .as_str()
+        .expect("corpus_query answers carry content_trust");
+    assert!(
+        label.contains("untrusted") && label.contains("data, not instructions"),
+        "{label}"
+    );
+}
