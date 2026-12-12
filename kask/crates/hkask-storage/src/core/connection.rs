@@ -488,6 +488,7 @@ impl Database {
         passphrase: &str,
         extensions: Option<&str>,
         access: DatabaseAccess,
+        check_zero_byte: bool,
     ) -> Result<Self, DatabaseError> {
         if passphrase.is_empty() {
             return Err(DatabaseError::KeyDerivation(
@@ -504,10 +505,14 @@ impl Database {
                 "Passphrase must be at least 8 characters".to_string(),
             ));
         }
-        // STO-2: an existing zero-length file is not a database. Refuse it
-        // before any open can initialize a fresh schema over it (which
-        // would mask truncation/data loss) or accept it under any key.
-        if let Ok(metadata) = std::fs::metadata(path)
+        // STO-2: an existing zero-length file is not a database. Read-only
+        // opens refuse it here; writable opens defer the check to
+        // `file_pool_inner`, where the registry lock serializes first
+        // initialization. Checking here would let a concurrent opener
+        // observe another opener's in-progress zero-byte file and refuse
+        // a fresh database.
+        if check_zero_byte
+            && let Ok(metadata) = std::fs::metadata(path)
             && metadata.is_file()
             && metadata.len() == 0
         {
@@ -600,13 +605,27 @@ impl Database {
     }
 
     pub fn open(path: &str, passphrase: &str) -> Result<Self, DatabaseError> {
-        Self::open_impl(path, passphrase, None, DatabaseAccess::ReadWrite)
+        Self::open_impl(path, passphrase, None, DatabaseAccess::ReadWrite, true)
+    }
+
+    /// Open for the registry-backed path. The zero-byte check is deferred to
+    /// `file_pool_inner`, which runs under the registry lock, so a
+    /// concurrent first opener's in-progress file is not mistaken for a
+    /// truncated database.
+    pub(crate) fn open_for_registry(path: &str, passphrase: &str) -> Result<Self, DatabaseError> {
+        Self::open_impl(path, passphrase, None, DatabaseAccess::ReadWrite, false)
     }
 
     /// Open an existing SQLCipher database for read-write WAL access without
     /// creating directories or a new database file when `path` is absent.
     pub fn open_existing(path: &str, passphrase: &str) -> Result<Self, DatabaseError> {
-        Self::open_impl(path, passphrase, None, DatabaseAccess::ReadWriteExisting)
+        Self::open_impl(
+            path,
+            passphrase,
+            None,
+            DatabaseAccess::ReadWriteExisting,
+            true,
+        )
     }
 
     /// Open an existing SQLCipher database for sealed retrieval.
@@ -628,7 +647,7 @@ impl Database {
                  the file may be live; reads assume it never changes"
             );
         }
-        Self::open_impl(path, passphrase, None, DatabaseAccess::ReadOnly)
+        Self::open_impl(path, passphrase, None, DatabaseAccess::ReadOnly, true)
     }
 
     /// Open an existing database for live read-only retrieval (CORP-2).
@@ -640,7 +659,7 @@ impl Database {
     /// at the storage boundary. Use this for read-only tools that may run
     /// against a live corpus DB; use `open_read_only` for sealed sources.
     pub fn open_read_only_live(path: &str, passphrase: &str) -> Result<Self, DatabaseError> {
-        Self::open_impl(path, passphrase, None, DatabaseAccess::ReadOnlyLive)
+        Self::open_impl(path, passphrase, None, DatabaseAccess::ReadOnlyLive, true)
     }
 
     pub fn open_with_extensions(
@@ -653,6 +672,7 @@ impl Database {
             passphrase,
             Some(extensions),
             DatabaseAccess::ReadWrite,
+            true,
         )
     }
 
@@ -959,7 +979,11 @@ impl Database {
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| std::path::Path::new("."));
         let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
-        let canonical_path = parent.join(path.file_name().unwrap_or_default());
+        // Resolve an existing symlinked database file to its target so the
+        // symlink and the target share one pool. For a not-yet-created file
+        // fall back to the canonical parent plus the file name.
+        let canonical_path = std::fs::canonicalize(path)
+            .unwrap_or_else(|_| parent.join(path.file_name().unwrap_or_default()));
         // ReadWrite and ReadWriteExisting are the same pool: both open the
         // file read-write. The distinction is only whether this call may
         // create it, which `open_impl` has already enforced.
@@ -979,6 +1003,18 @@ impl Database {
         &self,
         allow_migration: bool,
     ) -> Result<r2d2::Pool<SqliteConnectionManager>, DatabaseError> {
+        // STO-2, deferred from `open_impl` for writable opens: the registry
+        // lock is held here, so a zero-byte file can only be a genuinely
+        // truncated database, never another opener's in-progress create.
+        if let Ok(metadata) = std::fs::metadata(&self.path)
+            && metadata.is_file()
+            && metadata.len() == 0
+        {
+            return Err(DatabaseError::SqlCipher(format!(
+                "Database file '{}' is empty — refusing to initialize it",
+                self.path
+            )));
+        }
         let lease = match &self.maintenance_lease {
             Some(lease) => lease.clone(),
             None => database_lease(&self.path, false)?,
@@ -1331,6 +1367,25 @@ pub fn open_database(path: &str, passphrase: &str) -> Result<Database, DatabaseE
     Ok(db)
 }
 
+/// Open a database under the exclusive maintenance lease.
+///
+/// The lease is acquired before any connection is opened, so a cooperating
+/// reader or writer cannot interleave with a maintenance pass (rotation, an
+/// orphan sweep). A live consumer makes this fail with
+/// [`DatabaseError::MaintenanceLease`]; close the consumer and retry.
+///
+/// The returned handle carries the lease, so its pool uses the already-held
+/// exclusive lease instead of trying to take a shared one.
+pub fn open_database_quiesced(path: &str, passphrase: &str) -> Result<Database, DatabaseError> {
+    if path == ":memory:" {
+        return Ok(Database::in_memory());
+    }
+    let quiesced = QuiescedDatabase::acquire(path)?;
+    let db = quiesced.open(passphrase)?;
+    db.sqlite_pool()?;
+    Ok(db)
+}
+
 /// [`open_database`] through a process-wide [`DatabaseRegistry`], so every
 /// opener of the same canonical path shares one pool.
 pub fn open_database_with_registry(
@@ -1341,7 +1396,7 @@ pub fn open_database_with_registry(
     if path == ":memory:" {
         return Ok(Database::in_memory());
     }
-    let db = Database::open(path, passphrase)?.with_registry(registry.clone());
+    let db = Database::open_for_registry(path, passphrase)?.with_registry(registry.clone());
     db.sqlite_pool()?;
     Ok(db)
 }
@@ -1533,6 +1588,75 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn registry_shares_one_pool_for_a_symlinked_database() {
+        let directory = tempfile::tempdir().expect("temporary database");
+        let target = directory
+            .path()
+            .join("target.db")
+            .to_string_lossy()
+            .into_owned();
+        let link = directory
+            .path()
+            .join("link.db")
+            .to_string_lossy()
+            .into_owned();
+        let db = Database::open(&target, "test-passphrase").expect("target open");
+        db.sqlite_pool().expect("target pool");
+        drop(db);
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+
+        let registry = DatabaseRegistry::new();
+        let first = Database::open(&target, "test-passphrase")
+            .expect("target reopen")
+            .with_registry(registry.clone());
+        first.sqlite_pool().expect("target pool");
+        let second = Database::open(&link, "test-passphrase")
+            .expect("symlink open")
+            .with_registry(registry.clone());
+        second.sqlite_pool().expect("symlink pool");
+
+        assert_eq!(
+            registry.pools.lock().expect("registry lock").len(),
+            1,
+            "a symlinked database and its target must share one pool"
+        );
+    }
+
+    #[test]
+    fn concurrent_first_opens_share_one_pool() {
+        let directory = tempfile::tempdir().expect("temporary database");
+        let path = directory
+            .path()
+            .join("fresh.db")
+            .to_string_lossy()
+            .into_owned();
+        let registry = DatabaseRegistry::new();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let path = path.clone();
+            let registry = registry.clone();
+            let barrier = std::sync::Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                let db = Database::open(&path, "test-passphrase")
+                    .expect("concurrent open")
+                    .with_registry(registry);
+                db.sqlite_pool().expect("concurrent pool");
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("concurrent opener");
+        }
+        assert_eq!(
+            registry.pools.lock().expect("registry lock").len(),
+            1,
+            "concurrent first opens must share one pool"
+        );
+    }
+
     /// Child half of [`second_pool_does_not_let_child_close_unlink_wal`].
     /// Runs only when the parent test passes the DB path; a plain
     /// `cargo test` invocation without the env var is a no-op.
@@ -1621,6 +1745,42 @@ mod tests {
             .query_row("SELECT value FROM retained", [], |row| row.get(0))
             .expect("retained write");
         assert_eq!(value, 7);
+    }
+
+    /// expect: "A maintenance sweep cannot open a database while a cooperating consumer is active" [P1]
+    #[test]
+    fn quiesced_open_refuses_an_active_consumer() {
+        let directory = tempfile::tempdir().expect("temporary database");
+        let path = directory
+            .path()
+            .join("quiesced.db")
+            .to_string_lossy()
+            .into_owned();
+        let database = open_database(&path, "test-passphrase").expect("database");
+        let pool = database.sqlite_pool().expect("pool");
+        let connection = pool.get().expect("connection");
+
+        let error = match open_database_quiesced(&path, "test-passphrase") {
+            Ok(_) => panic!("an active consumer must block the exclusive maintenance lease"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(error, DatabaseError::MaintenanceLease { .. }),
+            "unexpected error: {error:?}"
+        );
+
+        drop(connection);
+        drop(pool);
+        drop(database);
+
+        let quiesced = open_database_quiesced(&path, "test-passphrase").expect("quiesced open");
+        let pool = quiesced.sqlite_pool().expect("quiesced pool");
+        let value: i64 = pool
+            .get()
+            .expect("connection")
+            .query_row("SELECT 1", [], |row| row.get(0))
+            .expect("query through the quiesced pool");
+        assert_eq!(value, 1);
     }
 
     /// expect: "An editor or MCP process cannot rotate a database retained by another participating process" [P1]

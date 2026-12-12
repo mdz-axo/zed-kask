@@ -223,7 +223,8 @@ impl SpilloverStore {
         self.entries.is_empty()
     }
 
-    /// Current sum of stored `sliceable_text` bytes across resident entries.
+    /// Current accounted bytes across resident entries: sliceable text plus
+    /// the line-offset index.
     #[must_use]
     pub fn total_stored_bytes(&self) -> usize {
         self.total_stored_bytes
@@ -260,7 +261,8 @@ impl SpilloverStore {
             build_sliceable_view(raw_text, self.max_entry_bytes);
         let line_offsets = compute_line_offsets(&sliceable_text);
         let total_lines = line_offsets.len().max(1);
-        let entry_bytes = sliceable_text.len();
+        let stored_bytes = sliceable_text.len();
+        let entry_bytes = accounted_entry_bytes(&sliceable_text, &line_offsets);
 
         while !self.entries.is_empty()
             && (self.entries.len() >= self.max_entries
@@ -287,7 +289,7 @@ impl SpilloverStore {
             uri,
             blake3_hex,
             raw_bytes: raw_text.len(),
-            stored_bytes: entry_bytes,
+            stored_bytes,
             total_lines,
             pretty_projected_json,
             truncated_entry,
@@ -575,9 +577,12 @@ impl SpilloverStore {
         if let Some(oldest_hash) = self.lru_order.pop_front()
             && let Some(removed) = self.entries.remove(&oldest_hash)
         {
-            self.total_stored_bytes = self
-                .total_stored_bytes
-                .saturating_sub(removed.sliceable_text.len());
+            self.total_stored_bytes =
+                self.total_stored_bytes
+                    .saturating_sub(accounted_entry_bytes(
+                        &removed.sliceable_text,
+                        &removed.line_offsets,
+                    ));
         }
     }
 }
@@ -810,6 +815,18 @@ pub fn condense_text_with_spillover(
     }
 }
 
+/// Bytes charged against `max_total_bytes` for one entry: the sliceable
+/// text plus its line-offset index. Newline-heavy entries can have a large
+/// index relative to their text, so omitting it lets the store exceed the
+/// budget by orders of magnitude.
+fn accounted_entry_bytes(sliceable_text: &str, line_offsets: &[usize]) -> usize {
+    sliceable_text.len().saturating_add(
+        line_offsets
+            .len()
+            .saturating_mul(std::mem::size_of::<usize>()),
+    )
+}
+
 fn build_sliceable_view(raw_text: &str, max_entry_bytes: usize) -> (String, bool, bool) {
     if raw_text.len() > max_entry_bytes {
         let cut = floor_utf8_boundary(raw_text, max_entry_bytes);
@@ -887,6 +904,25 @@ fn line_number_at(line_offsets: &[usize], byte: usize) -> u32 {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn line_index_bytes_count_against_the_total_budget() {
+        let mut store = SpilloverStore::with_limits(10, 512, 256);
+        let text = "x\n".repeat(200);
+        store.put("tool", &text, SpilloverPrivacy::Public);
+        assert!(
+            store.total_stored_bytes() > 512,
+            "a single entry may exceed the aggregate budget"
+        );
+
+        store.put("tool2", "y\n", SpilloverPrivacy::Public);
+        assert!(
+            store.total_stored_bytes() <= 512,
+            "the line-offset index must drive eviction: {}",
+            store.total_stored_bytes()
+        );
+        assert_eq!(store.len(), 1);
+    }
 
     #[test]
     fn put_and_read_slice_preserves_blake3_and_enforces_d100_non_interference() {

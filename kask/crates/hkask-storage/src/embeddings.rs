@@ -126,6 +126,23 @@ pub struct EmbeddingStore {
     dim: usize,
     driver: Arc<dyn crate::database::driver::DatabaseDriver>,
 }
+/// Build a `LIKE` prefix pattern with SQL wildcards escaped.
+///
+/// `prefix` is caller data, not a pattern: `%`, `_`, and the escape
+/// character itself must match literally or a prefix read mixes unrelated
+/// entity_refs.
+fn like_prefix_pattern(prefix: &str) -> String {
+    let mut pattern = String::with_capacity(prefix.len() + 1);
+    for ch in prefix.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(ch);
+    }
+    pattern.push('%');
+    pattern
+}
+
 impl EmbeddingStore {
     /// Create from a DatabaseDriver.
     ///
@@ -1055,13 +1072,14 @@ impl EmbeddingStore {
         prefix: &str,
     ) -> Result<Vec<(String, Vec<f32>)>, EmbeddingError> {
         let dim = self.dim();
-        let pattern = format!("{}%", prefix);
+        let pattern = like_prefix_pattern(prefix);
         let conn = self
             .pool
             .get()
             .map_err(|e| InfrastructureError::database(e.to_string()))?;
-        let mut stmt =
-            conn.prepare("SELECT e.entity_ref, v.embedding FROM embeddings e JOIN vec_embeddings v ON v.rowid = e.rowid WHERE e.entity_ref LIKE ?1")?;
+        let mut stmt = conn.prepare(
+            "SELECT e.entity_ref, v.embedding FROM embeddings e JOIN vec_embeddings v ON v.rowid = e.rowid WHERE e.entity_ref LIKE ?1 ESCAPE '\\'",
+        )?;
         let rows = stmt.query_map(rusqlite::params![pattern], |row| {
             let entity_ref: String = row.get(0)?;
             let blob: Vec<u8> = row.get(1)?;
@@ -1084,13 +1102,13 @@ impl EmbeddingStore {
     /// pre:  prefix is non-empty
     /// post: returns Vec of entity_refs matching prefix
     pub fn query_by_prefix(&self, prefix: &str) -> Result<Vec<String>, EmbeddingError> {
-        let pattern = format!("{}%", prefix);
+        let pattern = like_prefix_pattern(prefix);
         let conn = self
             .pool
             .get()
             .map_err(|e| InfrastructureError::database(e.to_string()))?;
         let mut stmt =
-            conn.prepare("SELECT entity_ref FROM embeddings WHERE entity_ref LIKE ?1")?;
+            conn.prepare("SELECT entity_ref FROM embeddings WHERE entity_ref LIKE ?1 ESCAPE '\\'")?;
         let rows = stmt.query_map(rusqlite::params![pattern], |row| row.get(0))?;
         let mut refs = Vec::new();
         for row in rows {
@@ -1533,6 +1551,28 @@ mod tests {
 
         assert_eq!(outcome.results.len(), 1);
         assert_eq!(outcome.excluded_model_mismatch, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn prefix_reads_treat_like_wildcards_literally() -> anyhow::Result<()> {
+        let dim = crate::embedding_dim();
+        let store = EmbeddingStore::from_driver(
+            crate::database::sqlite::SqliteDriver::in_memory_driver(),
+            dim,
+        )?;
+        let vector = vec![0.1; dim];
+        store.store(&crate::EntityRef::from("a%literal"), &vector, "model", None)?;
+        store.store(&crate::EntityRef::from("aXother"), &vector, "model", None)?;
+        store.store(&crate::EntityRef::from("a_b"), &vector, "model", None)?;
+        store.store(&crate::EntityRef::from("aXb"), &vector, "model", None)?;
+
+        let hits = store.get_all_by_prefix("a%")?;
+        assert_eq!(hits.len(), 1, "'%' must be literal, not a wildcard");
+        assert_eq!(hits[0].0, "a%literal");
+
+        let refs = store.query_by_prefix("a_")?;
+        assert_eq!(refs, vec!["a_b".to_string()], "'_' must be literal");
         Ok(())
     }
 }

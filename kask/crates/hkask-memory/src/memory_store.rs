@@ -723,6 +723,21 @@ impl MemoryStore {
             .map_err(Into::into)
     }
 
+    /// Query h_mems by entity prefix in `(valid_from, id)` keyset order,
+    /// without decay or dedup. Maintenance scans page with this so a page
+    /// boundary inside a run of equal timestamps resumes after the last row
+    /// instead of skipping the rest of the tie.
+    pub fn h_mems_by_prefix_keyset(
+        &self,
+        prefix: &str,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<HMem>, MemoryStoreError> {
+        self.h_mem_store
+            .query_by_entity_prefix_keyset(prefix, after, limit)
+            .map_err(Into::into)
+    }
+
     /// Query by attribute, applying confidence decay and resetting the recall
     /// clocks. Exports and candidate scans should use the untouched variant.
     pub fn query_by_attribute(&self, attribute: &str) -> Result<Vec<HMem>, MemoryStoreError> {

@@ -682,7 +682,7 @@ impl Keychain {
         secret: &[u8],
     ) -> Result<(), KeychainError> {
         let keyring = open_keyring();
-        laned_async(
+        match laned_async(
             Self::store_url(
                 keyring,
                 url.to_string(),
@@ -693,6 +693,16 @@ impl Keychain {
             std::time::Duration::from_secs(KEYCHAIN_READ_TIMEOUT_SECS),
         )
         .await
+        {
+            Err(error @ KeychainError::Timeout { .. }) => {
+                // Match the read paths: a store that neither answered nor
+                // errored leaves the cached session suspect, so the next
+                // operation must negotiate a fresh one.
+                poison_keyring_epoch();
+                Err(error)
+            }
+            result => result,
+        }
     }
 
     async fn store_url(
@@ -1358,6 +1368,10 @@ mod integration_tests {
             ("retrieve_by_key", "BoundedOutcome::TimedOut => {"),
             (
                 "retrieve_by_url_async",
+                "Err(error @ KeychainError::Timeout { .. }) => {",
+            ),
+            (
+                "store_by_url_async",
                 "Err(error @ KeychainError::Timeout { .. }) => {",
             ),
         ] {

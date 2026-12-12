@@ -1197,6 +1197,49 @@ impl HMemStore {
         self.warn_on_cap("query_by_entity_prefix_since", prefix, rows.len(), limit);
         Ok(rows)
     }
+
+    /// Query h_mems by entity prefix in `(valid_from, id)` keyset order.
+    ///
+    /// `after` is the last row of the previous page as `(valid_from, id)` in
+    /// the exact text form `store` writes. The predicate is strict, so a page
+    /// boundary inside a run of equal `valid_from` values neither repeats nor
+    /// skips rows — the failure mode of advancing a bare timestamp cursor.
+    ///
+    /// expect: "The system provides durable storage for h_mem data"
+    /// pre:  `after` is a `(valid_from, id)` pair previously returned by this
+    ///       query; `limit > 0`
+    /// post: returns up to `limit` matching h_mems strictly after the cursor,
+    ///       ordered by `valid_from ASC, id ASC`; a full page means more rows
+    ///       may remain
+    #[must_use = "result must be used"]
+    pub fn query_by_entity_prefix_keyset(
+        &self,
+        prefix: &str,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<HMem>, HMemError> {
+        let (predicate, bounds) = Self::prefix_predicate(prefix);
+        let mut params: Vec<DbValue> = bounds.into_iter().map(DbValue::Text).collect();
+        let cursor = match after {
+            Some((valid_from, id)) => {
+                params.push(DbValue::Text(valid_from.to_string()));
+                params.push(DbValue::Text(valid_from.to_string()));
+                params.push(DbValue::Text(id.to_string()));
+                "AND (valid_from > ? OR (valid_from = ? AND id > ?))"
+            }
+            None => "",
+        };
+        params.push(DbValue::Integer(limit as i64));
+        self.query_rows(
+            &format!(
+                "SELECT {HMEM_COLUMNS} FROM hmems \
+                 WHERE {predicate} {cursor} \
+                 ORDER BY valid_from ASC, id ASC LIMIT ?"
+            ),
+            &params,
+        )
+    }
+
     /// Query h_mems by entity and attribute.
     ///
     /// expect: "The system provides durable storage for h_mem data"
@@ -1981,6 +2024,55 @@ mod tests {
             10,
         )?;
         assert_eq!(since.len(), 1, "the since-variant stays literal too");
+        Ok(())
+    }
+
+    /// A page boundary inside a run of equal `valid_from` values must resume
+    /// inside the tie: a bare timestamp cursor re-reads the page and then
+    /// advances past the remaining tied rows.
+    #[test]
+    fn keyset_prefix_scan_resumes_inside_timestamp_ties() -> anyhow::Result<()> {
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
+        let observed_at = DateTime::parse_from_rfc3339("2000-01-02T00:00:00+00:00")
+            .expect("timestamp")
+            .with_timezone(&Utc);
+        let mut ids = Vec::new();
+        for index in 0..5 {
+            let mut row = HMem::new(
+                "bulk:tie",
+                &format!("fact{index}"),
+                serde_json::json!(index),
+                WebID::new(),
+            );
+            row.observed_at = observed_at;
+            ids.push(row.id.to_string());
+            store.insert(&row)?;
+        }
+        ids.sort();
+
+        let mut seen = Vec::new();
+        let mut cursor: Option<(String, String)> = None;
+        loop {
+            let page = store.query_by_entity_prefix_keyset(
+                "bulk:tie",
+                cursor
+                    .as_ref()
+                    .map(|(valid_from, id)| (valid_from.as_str(), id.as_str())),
+                2,
+            )?;
+            let page_len = page.len();
+            if let Some(last) = page.last() {
+                cursor = Some((last.observed_at.to_rfc3339(), last.id.to_string()));
+            }
+            seen.extend(page.into_iter().map(|row| row.id.to_string()));
+            if page_len < 2 {
+                break;
+            }
+        }
+        assert_eq!(
+            seen, ids,
+            "every tied row is returned exactly once, in keyset order"
+        );
         Ok(())
     }
 

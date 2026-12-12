@@ -104,40 +104,34 @@ pub struct DedupReport {
 /// Scan every h_mem under `prefix`, paginating past the storage layer's
 /// 100,000-row page cap.
 ///
-/// `h_mems_by_prefix_since` returns at most 100,000 rows per call. A single
-/// call therefore cannot back a maintenance pass: a full page means more
-/// rows may remain. This helper advances the `observed_at` cursor until a
-/// short page, de-duplicating rows that share a timestamp across pages.
+/// Pages are read in `(valid_from, id)` keyset order and the next page starts
+/// strictly after the last row of the previous one. A page boundary inside a
+/// run of equal `valid_from` values therefore resumes inside the tie instead
+/// of re-reading the same page and then advancing a timestamp cursor past the
+/// remaining rows.
 pub fn scan_hmems_by_prefix_uncapped(
     memory: &MemoryStore,
     prefix: &str,
 ) -> Result<Vec<HMem>, MemoryStoreError> {
     const PAGE_CAP: usize = 100_000;
-    let mut cursor = chrono::DateTime::from_timestamp(-62_135_596_800, 0).unwrap_or_default();
-    let mut seen_ids = HashSet::new();
+    let mut cursor: Option<(String, String)> = None;
     let mut all = Vec::new();
     loop {
-        let page = memory.h_mems_by_prefix_since(prefix, cursor)?;
+        let page = memory.h_mems_by_prefix_keyset(
+            prefix,
+            cursor
+                .as_ref()
+                .map(|(valid_from, id)| (valid_from.as_str(), id.as_str())),
+            PAGE_CAP,
+        )?;
         let page_len = page.len();
-        let mut max_ts = cursor;
-        let mut added = 0usize;
-        for row in page {
-            if row.observed_at > max_ts {
-                max_ts = row.observed_at;
-            }
-            if seen_ids.insert(row.id) {
-                all.push(row);
-                added += 1;
-            }
+        if let Some(last) = page.last() {
+            cursor = Some((last.observed_at.to_rfc3339(), last.id.to_string()));
         }
+        all.extend(page);
         if page_len < PAGE_CAP {
             break;
         }
-        cursor = if added == 0 {
-            max_ts + chrono::Duration::nanoseconds(1)
-        } else {
-            max_ts
-        };
     }
     Ok(all)
 }
@@ -539,5 +533,33 @@ mod tests {
 
         let rows = scan_hmems_by_prefix_uncapped(&store, "").expect("uncapped scan");
         assert_eq!(rows.len(), 100_001, "the scan must cross the 100k page cap");
+    }
+
+    #[test]
+    fn scan_hmems_by_prefix_uncapped_does_not_skip_timestamp_ties() {
+        let (driver, store) = store_with_driver();
+        let webid = WebID::from_persona(b"curator");
+        let mut template = HMem::new("bulk:tie", "fact", serde_json::json!("unique-0"), webid);
+        template.observed_at = chrono::DateTime::parse_from_rfc3339("2000-01-03T00:00:00+00:00")
+            .expect("timestamp")
+            .with_timezone(&chrono::Utc);
+        let template_id = template.id.as_uuid();
+        store.store(template).expect("template row");
+
+        driver
+            .execute_batch(&format!(
+                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100001)
+                 INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, confidence, perspective, visibility, owner_webid, ontology, provenance, inference_provenance)
+                 SELECT '00000000-0000-0000-0000-' || substr('000000000000' || x, -12), 'bulk:tie', 'fact', '{{\"v\":\"v\"}}', '2000-01-02T00:00:00+00:00', '2000-01-02T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, NULL, 'model_inference', 'public_provider'
+                 FROM cnt, hmems WHERE hmems.id = '{template_id}'"
+            ))
+            .expect("bulk insert");
+
+        let rows = scan_hmems_by_prefix_uncapped(&store, "").expect("uncapped scan");
+        assert_eq!(
+            rows.len(),
+            100_002,
+            "a page boundary inside the tied timestamp must not skip rows"
+        );
     }
 }

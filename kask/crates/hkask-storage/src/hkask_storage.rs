@@ -45,7 +45,10 @@ pub use core::connection::{
     Database, DatabaseError, DatabaseRegistry, LeasedSqliteConnection, SqliteConnectionManager,
     SqlitePoolError, pragma_key_sql,
 };
-pub use core::{embedding_dim, open_database, open_database_with_registry, sanitize_path};
+pub use core::{
+    embedding_dim, open_database, open_database_quiesced, open_database_with_registry,
+    sanitize_path,
+};
 pub use database::{DatabaseDriver, SqliteDriver, WAL_PRAGMA_BATCH, init_wal_pragmas};
 pub use hkask_types::time::now_rfc3339;
 pub use rotation::{

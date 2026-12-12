@@ -376,61 +376,69 @@ pub fn export_database_keyed(
             error,
         },
     )?;
-    let canonical =
-        std::fs::canonicalize(source_path).map_err(|error| RotationError::Filesystem {
-            path: source_path.to_string(),
-            error,
+    // The destination file is claimed before the fallible open/acquire steps.
+    // Any early error must remove it, or a retry sees AlreadyExists and the
+    // export can never succeed.
+    let outcome = (|| -> Result<String, RotationError> {
+        let canonical =
+            std::fs::canonicalize(source_path).map_err(|error| RotationError::Filesystem {
+                path: source_path.to_string(),
+                error,
+            })?;
+        let source = canonical
+            .to_str()
+            .ok_or_else(|| RotationError::Filesystem {
+                path: source_path.to_string(),
+                error: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Canonical source path is not UTF-8",
+                ),
+            })?;
+        let quiesced = QuiescedDatabase::acquire(source).map_err(|source_error| {
+            RotationError::ConsumersActive {
+                path: source.into(),
+                source: source_error,
+            }
         })?;
-    let source = canonical
-        .to_str()
-        .ok_or_else(|| RotationError::Filesystem {
-            path: source_path.to_string(),
-            error: std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Canonical source path is not UTF-8",
-            ),
-        })?;
-    let quiesced = QuiescedDatabase::acquire(source).map_err(|source_error| {
-        RotationError::ConsumersActive {
-            path: source.into(),
-            source: source_error,
+        let source_db =
+            quiesced
+                .open(source_passphrase)
+                .map_err(|e| RotationError::OldPassphraseMismatch {
+                    path: source.to_string(),
+                    source: e,
+                })?;
+        let source_pool =
+            source_db
+                .sqlite_pool()
+                .map_err(|e| RotationError::OldPassphraseMismatch {
+                    path: source.to_string(),
+                    source: e,
+                })?;
+        copy_all_tables(
+            &source_pool,
+            source,
+            destination_path,
+            destination_passphrase,
+        )?;
+        Ok(source.to_string())
+    })();
+    match outcome {
+        Ok(source) => {
+            tracing::info!(
+                target: "reg.storage",
+                source = %source,
+                destination = %destination_path,
+                "Keyed database export complete — source untouched, destination under the new passphrase"
+            );
+            Ok(())
         }
-    })?;
-    let source_db =
-        quiesced
-            .open(source_passphrase)
-            .map_err(|e| RotationError::OldPassphraseMismatch {
-                path: source.to_string(),
-                source: e,
-            })?;
-    let source_pool =
-        source_db
-            .sqlite_pool()
-            .map_err(|e| RotationError::OldPassphraseMismatch {
-                path: source.to_string(),
-                source: e,
-            })?;
-    let result = copy_all_tables(
-        &source_pool,
-        source,
-        destination_path,
-        destination_passphrase,
-    );
-    drop(source_pool);
-    drop(source_db);
-    if let Err(error) = result {
-        remove_artifact(destination_path);
-        remove_artifact(&format!("{destination_path}-wal"));
-        remove_artifact(&format!("{destination_path}-shm"));
-        return Err(error);
+        Err(error) => {
+            remove_artifact(destination_path);
+            remove_artifact(&format!("{destination_path}-wal"));
+            remove_artifact(&format!("{destination_path}-shm"));
+            Err(error)
+        }
     }
-    tracing::info!(
-        target: "reg.storage",
-        source = %source,
-        destination = %destination_path,
-        "Keyed database export complete — source untouched, destination under the new passphrase"
-    );
-    Ok(())
 }
 
 /// Drop producer-owned tables that a read-only distribution copy never
@@ -1579,6 +1587,45 @@ pub(crate) mod tests {
             !target.exists(),
             "must not export through an unknown symlink"
         );
+    }
+
+    /// A failed export must not leave its claimed destination behind, or a
+    /// retry sees AlreadyExists and can never succeed.
+    #[test]
+    fn failed_export_removes_destination_so_retry_succeeds() {
+        let directory = tempfile::tempdir().expect("temporary database");
+        let source = make_test_db(directory.path(), "source.db", "old-passphrase");
+        let destination = directory.path().join("export.db");
+        let missing = directory.path().join("missing.db");
+
+        let error = lease_after_close(|| {
+            export_database_keyed(
+                &missing.to_string_lossy(),
+                "old-passphrase",
+                &destination.to_string_lossy(),
+                "bundle-key-1234",
+            )
+        })
+        .expect_err("a missing source must fail the export");
+        assert!(
+            matches!(error, RotationError::Filesystem { .. }),
+            "{error:?}"
+        );
+        assert!(
+            !destination.exists(),
+            "the failed export must remove its destination"
+        );
+
+        lease_after_close(|| {
+            export_database_keyed(
+                &source,
+                "old-passphrase",
+                &destination.to_string_lossy(),
+                "bundle-key-1234",
+            )
+        })
+        .expect("retry after cleanup");
+        assert!(destination.is_file());
     }
 
     /// STO-5: an export destination that is a dangling symlink is refused

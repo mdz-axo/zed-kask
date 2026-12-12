@@ -209,7 +209,7 @@ pub fn validate_execution(
         }
     }
 
-    for transition in &execution.transitions {
+    for (index, transition) in execution.transitions.iter().enumerate() {
         if stage_rank(transition.to) < stage_rank(transition.from) {
             return Err(RubricError::ExecutionStage(
                 "execution stage cannot de-escalate within a run".into(),
@@ -223,6 +223,15 @@ pub fn validate_execution(
         if transition.created_at == 0 {
             return Err(RubricError::ExecutionStage(
                 "stage transitions require a positive created_at".into(),
+            ));
+        }
+        if let Some(previous) = index
+            .checked_sub(1)
+            .and_then(|i| execution.transitions.get(i))
+            && transition.from != previous.to
+        {
+            return Err(RubricError::ExecutionStage(
+                "stage transitions must chain: each `from` must equal the previous `to`".into(),
             ));
         }
     }
@@ -330,7 +339,9 @@ fn count_decision(criteria: &[Criterion], findings: &[Finding]) -> DecisionCount
         let Some(finding) = findings.iter().find(|f| f.criterion_id == criterion.id) else {
             continue;
         };
-        if finding.verdict == Verdict::Unknown {
+        if finding.verdict == Verdict::Unknown && criterion.authority != Authority::PinnedAiJudge {
+            // Advisory AI unknowns are surfaced through ai_pass/ai_total;
+            // they must not block threshold acceptance.
             counts.unknown_count += 1;
         }
         match criterion.class {
@@ -363,12 +374,19 @@ fn count_decision(criteria: &[Criterion], findings: &[Finding]) -> DecisionCount
                 } else {
                     let weight = f64::from(criterion.weight);
                     weight_total += weight;
-                    let value = match (criterion.scale, finding.verdict) {
-                        (_, Verdict::Fail | Verdict::Unknown) => 0.0,
-                        (Scale::Binary, Verdict::Pass) => 1.0,
-                        (Scale::Anchored02, Verdict::Pass) => {
-                            finding.rating.map_or(0.0, |rating| rating / 2.0)
-                        }
+                    let value = match criterion.scale {
+                        Scale::Binary => match finding.verdict {
+                            Verdict::Pass => 1.0,
+                            Verdict::Fail | Verdict::Unknown => 0.0,
+                        },
+                        // The authored contract is rating/2 for every known
+                        // finding, including a Fail with a partial rating.
+                        Scale::Anchored02 => match finding.verdict {
+                            Verdict::Unknown => 0.0,
+                            Verdict::Pass | Verdict::Fail => {
+                                finding.rating.map_or(0.0, |rating| rating / 2.0)
+                            }
+                        },
                     };
                     weighted += weight * value;
                 }
@@ -401,11 +419,11 @@ pub fn compute_decision(
         DecisionStatus::BlockedByUnknownDisqualifier
     } else if counts.det_passed + counts.det_unknown < counts.det_total {
         DecisionStatus::FailedDeterministicGate
-    } else if counts.mandatory_not_passed > counts.mandatory_unknown {
+    } else if counts.mandatory_not_passed > 0 {
         DecisionStatus::MandatoryQualityNotPassed
     } else if counts.det_unknown > 0 || counts.mandatory_unknown > 0 {
         DecisionStatus::RequiredConditionNotEstablished
-    } else if threshold.is_some() && counts.unknown_count > 0 {
+    } else if threshold.is_some() && (counts.quality_score.is_none() || counts.unknown_count > 0) {
         DecisionStatus::ScoreThresholdNotEstablished
     } else if threshold.is_some()
         && counts
@@ -617,6 +635,14 @@ pub fn validate_assessment(assessment: &RubricAssessment) -> Result<(), RubricEr
         &assessment.findings,
     )?;
 
+    if let Some(threshold) = assessment.decision.threshold
+        && !(0.0..=1.0).contains(&threshold)
+    {
+        return Err(RubricError::field(
+            "decision.threshold",
+            "threshold must be within 0.0..=1.0",
+        ));
+    }
     let expected = compute_decision(
         &assessment.criteria,
         &assessment.findings,
