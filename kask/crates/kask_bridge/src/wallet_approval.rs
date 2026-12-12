@@ -1437,19 +1437,21 @@ async fn finalize_won_after_approval(
     }
     let reload_from_disk = std::ptr::eq(ledger, &*SPEND_LEDGER);
     let remaining_daily_cap_sats = with_spend_ledger_txn(ledger, reload_from_disk, |ledger| {
-        let ledger_guard = ledger;
-        ledger_guard
+        // Distinct from the ordinary path's `ledger_guard` so the P2.9
+        // lexical witness can pin WoN persistence independently.
+        let won_ledger_guard = ledger;
+        won_ledger_guard
             .reserve(policy, &won.intent, now_secs)
             .map_err(policy_refusal_to_ipc)?;
-        if let Err(error) = persist_spend_ledger(ledger_guard) {
-            ledger_guard.release(&won.intent.intent_id);
+        if let Err(error) = persist_spend_ledger(won_ledger_guard) {
+            won_ledger_guard.release(&won.intent.intent_id);
             return Err(refusal(
                 "Unavailable",
                 format!("wallet spend ledger could not be persisted: {error}"),
             ));
         }
         let remaining = policy.daily_cap_sats.as_u64().saturating_sub(
-            ledger_guard
+            won_ledger_guard
                 .spent_in_window(now_secs)
                 .map_err(|error| refusal("PolicyDenied", error.to_string()))?
                 .as_u64(),

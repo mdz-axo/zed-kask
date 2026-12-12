@@ -505,12 +505,14 @@ impl Database {
                 "Passphrase must be at least 8 characters".to_string(),
             ));
         }
-        // STO-2: an existing zero-length file is not a database. Read-only
-        // opens refuse it here; writable opens defer the check to
-        // `file_pool_inner`, where the registry lock serializes first
-        // initialization. Checking here would let a concurrent opener
-        // observe another opener's in-progress zero-byte file and refuse
-        // a fresh database.
+        // STO-2: an existing zero-length file is not a database. Callers
+        // that can race a concurrent first create pass
+        // `check_zero_byte = false` (the registry path) and defer the
+        // check to `file_pool_inner`, where the registry lock serializes
+        // first initialization. Checking here would let a concurrent
+        // opener observe another opener's in-progress zero-byte file and
+        // refuse a fresh database. Other opens refuse it here, before any
+        // pool work.
         if check_zero_byte
             && let Ok(metadata) = std::fs::metadata(path)
             && metadata.is_file()
@@ -1641,7 +1643,11 @@ mod tests {
             let barrier = std::sync::Arc::clone(&barrier);
             handles.push(std::thread::spawn(move || {
                 barrier.wait();
-                let db = Database::open(&path, "test-passphrase")
+                // The registry entry point defers the zero-byte check to
+                // `file_pool_inner`, which runs under the registry lock.
+                // `Database::open` checks at open time and would race the
+                // other opener's in-progress create.
+                let db = Database::open_for_registry(&path, "test-passphrase")
                     .expect("concurrent open")
                     .with_registry(registry);
                 db.sqlite_pool().expect("concurrent pool");
