@@ -318,6 +318,22 @@ pub struct CuratorStatusOutput {
     /// see the loop turning behind an `unobserved` impact reading. `None`
     /// when the metacognition provider isn't wired.
     pub loop_cycles: Option<u64>,
+    /// Latest cycle's retained-disposition fraction. `None` when the
+    /// provider isn't wired or no cycle has completed. Delivery only.
+    #[serde(default)]
+    pub delivery_coverage: Option<f64>,
+    /// Latest cycle's verified-outcome fraction. `None` when no outcome has
+    /// been observed — unknown, never a fabricated 0%.
+    #[serde(default)]
+    pub outcome_coverage: Option<f64>,
+    /// Retained interventions awaiting an outcome observation. `None` when
+    /// the provider isn't wired or the snapshot predates the field.
+    #[serde(default)]
+    pub outcome_pending: Option<u64>,
+    /// Dispositions with no outcome path (Notify). `None` when the provider
+    /// isn't wired or the snapshot predates the field.
+    #[serde(default)]
+    pub outcome_not_applicable: Option<u64>,
     /// Rolling native-first rate: the fraction of completed substantive
     /// agent turns (user prompt ≥ 20 words) that used zero kask
     /// instruments — no context-server tool call and none of `lisp_eval` /
@@ -709,6 +725,10 @@ mod status_snapshot_tests {
             loop_reading: Some("homeostatic".to_string()),
             regulation_enabled: Some(true),
             loop_cycles: Some(720),
+            delivery_coverage: Some(1.0),
+            outcome_coverage: None,
+            outcome_pending: Some(1),
+            outcome_not_applicable: Some(0),
             native_first_rate: None,
             native_first_samples: None,
             inference_forecast: None,
@@ -724,6 +744,12 @@ mod status_snapshot_tests {
                 let text = text.to_string();
                 assert!(text.contains("Loop Cycles: 720"), "got: {text}");
                 assert!(text.contains("Loop Reading: homeostatic"), "got: {text}");
+                assert!(text.contains("Delivery Coverage: 100%"), "got: {text}");
+                assert!(
+                    text.contains("Outcome Coverage: not available (1 intervention(s) pending)"),
+                    "got: {text}"
+                );
+                assert!(text.contains("Outcome Pending: 1"), "got: {text}");
                 assert!(
                     text.contains("homeostasis observed"),
                     "the loop reading names the observed homeostasis; got: {text}"
@@ -747,6 +773,10 @@ mod status_snapshot_tests {
             alert_log_approaching_cap: None,
             loop_reading: None,
             loop_cycles: None,
+            delivery_coverage: None,
+            outcome_coverage: None,
+            outcome_pending: None,
+            outcome_not_applicable: None,
             native_first_rate: None,
             native_first_samples: None,
             inference_forecast: None,
@@ -811,6 +841,10 @@ mod status_snapshot_tests {
             loop_reading: None,
             regulation_enabled: Some(true),
             loop_cycles: None,
+            delivery_coverage: None,
+            outcome_coverage: None,
+            outcome_pending: None,
+            outcome_not_applicable: None,
             native_first_rate: Some(0.62),
             native_first_samples: Some(26),
             inference_forecast: None,
@@ -870,6 +904,10 @@ mod status_snapshot_tests {
             loop_reading: None,
             regulation_enabled: Some(true),
             loop_cycles: None,
+            delivery_coverage: None,
+            outcome_coverage: None,
+            outcome_pending: None,
+            outcome_not_applicable: None,
             native_first_rate: None,
             native_first_samples: None,
             sensor_coverage: None,
@@ -1132,6 +1170,18 @@ impl AgentTool for CuratorStatusTool {
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
             let sensor_coverage = read_sensor_coverage(&snapshot);
+            let delivery_coverage = snapshot
+                .get("delivery_coverage")
+                .and_then(|v| v.as_f64())
+                .filter(|rate| (0.0..=1.0).contains(rate));
+            let outcome_coverage = snapshot
+                .get("outcome_coverage")
+                .and_then(|v| v.as_f64())
+                .filter(|rate| (0.0..=1.0).contains(rate));
+            let outcome_pending = snapshot.get("outcome_pending").and_then(|v| v.as_u64());
+            let outcome_not_applicable = snapshot
+                .get("outcome_not_applicable")
+                .and_then(|v| v.as_u64());
             let regulation_enabled = snapshot.get("regulation_enabled").and_then(|v| v.as_bool());
             // Declared human doors for Manual/Prompted stages (Fermi
             // STAGE_ACTIONS). Each entry is (trigger, stage, [tool_names]).
@@ -1181,6 +1231,10 @@ impl AgentTool for CuratorStatusTool {
                 loop_reading,
                 regulation_enabled,
                 loop_cycles,
+                delivery_coverage,
+                outcome_coverage,
+                outcome_pending,
+                outcome_not_applicable,
                 native_first_rate,
                 native_first_samples,
                 declared_doors,
@@ -1209,6 +1263,9 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
              Loop Reading: {}\n\
              Sensor Coverage: {}\n\
              Loop Cycles: {}\n\
+             Delivery Coverage: {}\n\
+             Outcome Coverage: {}\n\
+             Outcome Pending: {}\n\
              Native First Rate: {}\n\
              Declared Doors: {}\n\
              E4 Baseline Window: {}\n\
@@ -1270,6 +1327,28 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
             output
                 .loop_cycles
                 .map(|c| c.to_string())
+                .unwrap_or_else(|| "not available".to_string()),
+            output
+                .delivery_coverage
+                .map(|rate| format!("{:.0}%", rate * 100.0))
+                .unwrap_or_else(|| "not available".to_string()),
+            match (
+                output.outcome_coverage,
+                output.outcome_pending,
+                output.outcome_not_applicable,
+            ) {
+                (Some(rate), _, _) => format!("{:.0}%", rate * 100.0),
+                (None, Some(pending), _) if pending > 0 => {
+                    format!("not available ({pending} intervention(s) pending)")
+                }
+                (None, _, Some(not_applicable)) if not_applicable > 0 => {
+                    format!("not available ({not_applicable} without an outcome path)")
+                }
+                _ => "not available (no outcome evidence)".to_string(),
+            },
+            output
+                .outcome_pending
+                .map(|count| count.to_string())
                 .unwrap_or_else(|| "not available".to_string()),
             match (output.native_first_rate, output.native_first_samples) {
                 (Some(rate), Some(samples)) => {

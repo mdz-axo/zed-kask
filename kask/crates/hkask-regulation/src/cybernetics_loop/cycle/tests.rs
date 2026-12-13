@@ -400,12 +400,16 @@ async fn cap_exhaustion_is_observed_once_without_tick_reset() {
     // is durable retention: the cap alert is typed and retained.
     let tally = regulation_loop.act(&[]).await;
     assert_eq!(
-        tally,
+        tally.delivery,
         crate::cybernetics_loop::DeliveryTally {
             typed: 1,
             retained: 1,
             lost: 0,
         }
+    );
+    assert_eq!(
+        tally.outcome.pending, 1,
+        "a retained cap-exhaustion escalation awaits an outcome"
     );
 
     {
@@ -451,7 +455,7 @@ async fn cap_exhaustion_is_observed_once_without_tick_reset() {
     // Control: a second act() with no new charges does not re-alert or
     // contribute another typed disposition.
     assert_eq!(
-        regulation_loop.act(&[]).await,
+        regulation_loop.act(&[]).await.delivery,
         crate::cybernetics_loop::DeliveryTally::default()
     );
     tokio::time::advance(std::time::Duration::from_secs(10)).await;
@@ -548,13 +552,18 @@ async fn delivery_tally_counts_notify_and_confirmed_escalation_as_retained() {
         .await;
 
     assert_eq!(
-        tally,
+        tally.delivery,
         crate::cybernetics_loop::DeliveryTally {
             typed: 2,
             retained: 2,
             lost: 0,
         }
     );
+    assert_eq!(
+        tally.outcome.not_applicable, 1,
+        "Notify has no outcome path"
+    );
+    assert_eq!(tally.outcome.pending, 1, "retained Escalate is pending");
 }
 
 /// expect: "A computed escalation with no board, archive, or live channel is lost, not handled"
@@ -565,12 +574,16 @@ async fn delivery_tally_marks_sinkless_escalation_lost() {
     let tally = regulation_loop.act(&[fallback_alert_action()]).await;
 
     assert_eq!(
-        tally,
+        tally.delivery,
         crate::cybernetics_loop::DeliveryTally {
             typed: 1,
             retained: 0,
             lost: 1,
         }
+    );
+    assert_eq!(
+        tally.outcome.pending, 0,
+        "a lost escalation has no outcome path"
     );
 }
 
@@ -611,13 +624,14 @@ async fn delivery_tally_separates_retained_from_lost() {
     let tally = regulation_loop.act(&[fallback_alert_action(), lost]).await;
 
     assert_eq!(
-        tally,
+        tally.delivery,
         crate::cybernetics_loop::DeliveryTally {
             typed: 2,
             retained: 1,
             lost: 1,
         }
     );
+    assert_eq!(tally.outcome.pending, 1);
 }
 
 /// expect: "A repeat is written once to its open card and does not replay the live alert" [P9]
@@ -1021,7 +1035,7 @@ fn from_cycle_fidelity_requires_typed_metric() {
         0,
         &[deviation],
         &[action],
-        &crate::loops::core::DeliveryTally::default(),
+        &crate::loops::core::CycleOutcome::default(),
         0,
         TriggerOrigin::Scheduled,
     );

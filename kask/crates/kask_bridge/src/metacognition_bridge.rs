@@ -201,6 +201,10 @@ mod tests {
             json!(["tool_reliability"])
         );
         assert_eq!(snapshot["sensor_coverage"]["unavailable"], json!([]));
+        assert_eq!(snapshot["delivery_coverage"], json!(null));
+        assert_eq!(snapshot["outcome_coverage"], json!(null));
+        assert_eq!(snapshot["outcome_pending"], json!(0));
+        assert_eq!(snapshot["outcome_not_applicable"], json!(0));
     }
 
     /// expect: "A disabled Curator still reports its mode and its board backlog"
@@ -354,6 +358,12 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
 
                 "escalation_count": s.escalation_count,
                 "metacognition_delivery_failures": s.metacognition_delivery_failures,
+                // Delivery and outcome are separate measurements. Null
+                // outcome coverage means no outcome evidence, never 0%.
+                "delivery_coverage": s.delivery_coverage,
+                "outcome_coverage": s.outcome_coverage,
+                "outcome_pending": s.outcome_pending,
+                "outcome_not_applicable": s.outcome_not_applicable,
                 // Advisory inference-health forecast (null when the sensor is
                 // disabled or has not produced a forecast yet).
                 "inference_forecast": s.inference_forecast,

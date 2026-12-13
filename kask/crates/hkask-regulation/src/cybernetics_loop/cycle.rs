@@ -549,7 +549,7 @@ impl super::CyberneticsLoop {
         actions
     }
 
-    pub(super) async fn act(&self, actions: &[RegulatoryAction]) -> super::DeliveryTally {
+    pub(super) async fn act(&self, actions: &[RegulatoryAction]) -> super::CycleOutcome {
         // Reconcile the pending-alert ledger against the conditions this
         // cycle's actions carry: a condition that left the action set clears,
         // so a later recurrence is a new transition and emits again.
@@ -649,8 +649,11 @@ impl super::CyberneticsLoop {
                 }
                 // Cap exhaustion is a typed disposition like any other: a
                 // fresh alert that no durable surface retained is a delivery
-                // failure, not handled work.
-                self.record_delivery(board_confirmed || archive_persisted);
+                // failure, not handled work. Its outcome stays pending while
+                // the retained review is unresolved.
+                let retained = board_confirmed || archive_persisted;
+                self.record_delivery(retained);
+                self.record_outcome_path(ActionType::Escalate, retained);
             }
         }
 
@@ -667,8 +670,11 @@ impl super::CyberneticsLoop {
             .unwrap_or_else(|error| error.into_inner())
             .end_cycle();
         // Sense-phase escalations and this act phase have both recorded by
-        // now; hand the cycle's delivery truth to `tick`.
-        self.take_delivery_tally()
+        // now; hand the cycle's delivery and outcome truth to `tick`.
+        super::CycleOutcome {
+            delivery: self.take_delivery_tally(),
+            outcome: self.take_outcome_tally(),
+        }
     }
 
     /// Route an escalation through the review board, live Curator channel,
@@ -687,12 +693,14 @@ impl super::CyberneticsLoop {
     ///
     /// Returns true only when the board or archive confirms retention.
     ///
-    /// This boundary records the outcome into the cycle's `DeliveryTally`:
-    /// a typed disposition that was not retained is a delivery failure even
-    /// though an action exists.
+    /// This boundary records the delivery and outcome path: a typed
+    /// disposition that was not retained is a delivery failure even though
+    /// an action exists; a retained Escalate is pending an outcome; Notify
+    /// has no outcome path.
     async fn route_action_as_alert(&self, action: &RegulatoryAction) -> bool {
         let retained = self.route_action_as_alert_inner(action).await;
         self.record_delivery(retained);
+        self.record_outcome_path(action.action_type, retained);
         retained
     }
 
