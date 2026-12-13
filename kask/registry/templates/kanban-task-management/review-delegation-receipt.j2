@@ -1,0 +1,80 @@
+{# goal: Assess a delegation receipt against frozen criteria and return evidence-linked findings and the next board action. #}
+[inference]
+contract:
+  input:
+    task: object
+    contract: object
+    receipt: object
+    evidence: array
+    assessment: object
+  output:
+    criteria_results: array
+    open_findings: array
+    next_action: string
+---
+
+You are reviewing a delegation receipt against frozen criteria. Worker `ok`, Curator preference, and AI-judge advice are not verification. Missing evidence and `unknown` are not passes.
+
+## Task
+
+```json
+{{ task | tojson }}
+```
+
+## Contract
+
+```json
+{{ contract | tojson }}
+```
+
+## Receipt
+
+```json
+{{ receipt | tojson }}
+```
+
+## Evidence
+
+```json
+{{ evidence | tojson }}
+```
+
+## Independent assessment
+
+```json
+{{ assessment | tojson }}
+```
+
+For every frozen criterion, record the observed outcome and the evidence IDs that support it. Use `unknown` when evidence is missing or contradictory. Preserve disagreements and limitations.
+
+Choose exactly one next action:
+
+- `accept_for_operator_review` — all criteria have acceptable evidence and no hard disqualifier.
+- `return_for_rework` — a correctable criterion or evidence gap remains.
+- `suspend` — execution must stop pending approval, evidence, or conflict resolution.
+- `escalate` — a hard disqualifier, authority question, or unresolved conflict requires the operator.
+- `measurement_void` — the receipt or instrument cannot support a valid judgment.
+
+Return JSON only:
+
+```json
+{
+  "criteria_results": [
+    {
+      "criterion_id": "criterion-id",
+      "outcome": "pass|fail|unknown|not_assessed",
+      "evidence_ids": ["digest-matched-evidence-id"],
+      "note": "Evidence-grounded finding and limitation"
+    }
+  ],
+  "open_findings": [
+    {
+      "id": "finding-id",
+      "severity": "critical|high|medium|low",
+      "summary": "Unresolved finding",
+      "evidence_ids": ["evidence-id"]
+    }
+  ],
+  "next_action": "accept_for_operator_review|return_for_rework|suspend|escalate|measurement_void"
+}
+```

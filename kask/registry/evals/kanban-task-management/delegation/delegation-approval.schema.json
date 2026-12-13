@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "delegation-approval.schema.json",
+  "title": "Delegation Approval v1 — proposal, not implemented",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "approval_id",
+    "kind",
+    "decision",
+    "contract_id",
+    "contract_digest",
+    "envelope_id",
+    "board_id",
+    "task_id",
+    "checkpoint_id",
+    "request_id",
+    "management_mode",
+    "approver",
+    "approved_at",
+    "expires_at",
+    "supersedes_approval_id",
+    "native_receipt",
+    "notes"
+  ],
+  "properties": {
+    "schema_version": { "const": "delegation-approval-v1" },
+    "approval_id": { "type": "string", "minLength": 1 },
+    "kind": {
+      "enum": ["envelope", "assignment", "checkpoint", "resume", "export", "publication"]
+    },
+    "decision": { "enum": ["approved", "rejected"] },
+    "contract_id": { "type": "string", "minLength": 1 },
+    "contract_digest": { "$ref": "delegation-contract.schema.json#/$defs/sha256" },
+    "envelope_id": { "type": "string", "minLength": 1 },
+    "board_id": { "type": ["string", "null"], "minLength": 1 },
+    "task_id": { "type": ["string", "null"], "minLength": 1 },
+    "checkpoint_id": { "type": ["string", "null"], "minLength": 1 },
+    "request_id": { "type": ["string", "null"], "minLength": 1 },
+    "management_mode": { "enum": ["curator_managed", "co_managed"] },
+    "approver": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "const": "human" },
+        "id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "approved_at": { "type": "string", "format": "date-time" },
+    "expires_at": { "type": ["string", "null"], "format": "date-time" },
+    "supersedes_approval_id": { "type": ["string", "null"], "minLength": 1 },
+    "native_receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["receipt_id", "digest", "issuer"],
+      "properties": {
+        "receipt_id": { "type": "string", "minLength": 1 },
+        "digest": { "$ref": "delegation-contract.schema.json#/$defs/sha256" },
+        "issuer": { "const": "native_host" }
+      }
+    },
+    "notes": { "type": ["string", "null"] }
+  }
+}

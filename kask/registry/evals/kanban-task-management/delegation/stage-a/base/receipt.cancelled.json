@@ -1,0 +1,179 @@
+{
+  "schema_version": "delegation-receipt-v1",
+  "receipt_id": "receipt-cancelled-1",
+  "run_id": "run-cancelled-1",
+  "contract_id": "contract-co-managed-v1",
+  "contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "envelope_id": "envelope-1",
+  "attempt": 0,
+  "executor": {
+    "kind": "scripted_fake",
+    "implementation": "stage-a-fixture",
+    "version": "1"
+  },
+  "events": [
+    {
+      "event_id": "event-envelope-1",
+      "sequence": 0,
+      "recorded_at": "2026-12-13T00:00:00Z",
+      "actor": { "kind": "human", "id": "operator" },
+      "kind": "envelope_approved",
+      "payload": {
+        "envelope_id": "envelope-1",
+        "approval_id": "approval-envelope-1",
+        "contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "event_id": "event-assignment-1",
+      "sequence": 1,
+      "recorded_at": "2026-12-13T00:00:01Z",
+      "actor": { "kind": "human", "id": "operator" },
+      "kind": "assignment_approved",
+      "payload": {
+        "contract_id": "contract-co-managed-v1",
+        "approval_id": "approval-assignment-1",
+        "contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "event_id": "event-spawn-1",
+      "sequence": 2,
+      "recorded_at": "2026-12-13T00:00:02Z",
+      "actor": { "kind": "harness", "id": "scripted-fake" },
+      "kind": "spawned",
+      "payload": {
+        "session_id": "session-1",
+        "parent_thread_id": "thread-parent-1",
+        "child_thread_id": "thread-child-1",
+        "depth": 1,
+        "delegation_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+        "spawn_edge_status": "completed",
+        "idempotency_key": "spawn-contract-co-managed-v1-attempt-0"
+      }
+    },
+    {
+      "event_id": "event-evidence-1",
+      "sequence": 3,
+      "recorded_at": "2026-12-13T00:00:03Z",
+      "actor": { "kind": "subagent", "id": "worker-1" },
+      "kind": "evidence_attached",
+      "payload": { "evidence_id": "ev1" }
+    },
+    {
+      "event_id": "event-worker-report-1",
+      "sequence": 4,
+      "recorded_at": "2026-12-13T00:00:04Z",
+      "actor": { "kind": "subagent", "id": "worker-1" },
+      "kind": "worker_reported",
+      "payload": {
+        "report": {
+          "status": "ok",
+          "answer": "Synthetic answer supported by ev1.",
+          "evidence": [
+            {
+              "source": "fixture://evidence/ev1",
+              "snippet": "Synthetic evidence supporting c1.",
+              "supports": "c1"
+            }
+          ],
+          "unresolved_issues": []
+        }
+      }
+    },
+    {
+      "event_id": "event-stop-request-1",
+      "sequence": 5,
+      "recorded_at": "2026-12-13T00:00:05Z",
+      "actor": { "kind": "human", "id": "operator" },
+      "kind": "stop_requested",
+      "payload": {
+        "request_id": "stop-1",
+        "reason": "Human stop for synthetic cancellation conformance."
+      }
+    },
+    {
+      "event_id": "event-stop-confirmed-1",
+      "sequence": 6,
+      "recorded_at": "2026-12-13T00:00:06Z",
+      "actor": { "kind": "harness", "id": "scripted-fake" },
+      "kind": "stop_confirmed",
+      "payload": {
+        "request_id": "stop-1",
+        "pending_permissions_cancelled": true,
+        "confirmed_idle": true,
+        "terminal_state": "cancelled"
+      }
+    },
+    {
+      "event_id": "event-terminal-1",
+      "sequence": 7,
+      "recorded_at": "2026-12-13T00:00:07Z",
+      "actor": { "kind": "harness", "id": "scripted-fake" },
+      "kind": "execution_terminated",
+      "payload": {
+        "terminal_state": "cancelled",
+        "reason": "Human stop was confirmed before assessment."
+      }
+    },
+    {
+      "event_id": "event-assessment-1",
+      "sequence": 8,
+      "recorded_at": "2026-12-13T00:00:08Z",
+      "actor": { "kind": "assessor", "id": "human-pi" },
+      "kind": "assessment_recorded",
+      "payload": {
+        "assessment_id": "assessment-1",
+        "input_snapshot_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    }
+  ],
+  "evidence_manifest": [
+    {
+      "evidence_id": "ev1",
+      "source": "fixture://evidence/ev1",
+      "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "byte_length": 42,
+      "media_type": "text/plain",
+      "supports": ["c1"],
+      "availability": "available"
+    }
+  ],
+  "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_input_tokens": 0,
+    "cache_creation_input_tokens": 0,
+    "elapsed_ms": 100,
+    "entries": 1
+  },
+  "assessments": [
+    {
+      "assessment_id": "assessment-1",
+      "authority": "named_human",
+      "assessor_id": "human-pi",
+      "input_snapshot_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "worker_labels_excluded": true,
+      "criteria_results": [
+        {
+          "criterion_id": "c1",
+          "outcome": "unknown",
+          "evidence_ids": ["ev1"],
+          "note": "The run was cancelled before named-human acceptance."
+        }
+      ],
+      "limitations": []
+    }
+  ],
+  "derived_verdict": {
+    "status": "unknown",
+    "disqualifier_ids": [],
+    "deterministic_checks": { "passed": 4, "total": 4 },
+    "evidence_complete": true,
+    "named_human_acceptance": "unknown",
+    "projection_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "derived": true,
+    "rationale": ["The run was cancelled before acceptance; the outcome remains unknown."]
+  },
+  "native_closure_ref": null
+}

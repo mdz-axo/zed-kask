@@ -1,0 +1,90 @@
+{# goal: Classify a delegation request as ephemeral or durable and return the admission fields for the deterministic gate. #}
+[inference]
+contract:
+  input:
+    work_request: string
+    goal: object
+    board: object
+    task_cards: array
+    contract: object
+    management_mode: string
+    approvals: object
+  output:
+    work_shape: string
+    goal_confirmed: boolean
+    board_present: boolean
+    task_cards: array
+    contract_present: boolean
+    contract_task_linked: boolean
+    low_consequence: boolean
+    envelope_approved: boolean
+    assignment_approved: boolean
+    board_wip_admitted: boolean
+    management_mode: string
+    rationale: string
+    unknowns: array
+---
+
+You are classifying a delegation request for the bounded-delegation admission gate. Do not authorize execution and do not infer a missing goal, board, card, contract, or approval.
+
+## Request
+
+{{ work_request }}
+
+## Goal
+
+```json
+{{ goal | tojson }}
+```
+
+## Board
+
+```json
+{{ board | tojson }}
+```
+
+## Task cards
+
+```json
+{{ task_cards | tojson }}
+```
+
+## Candidate contract
+
+```json
+{{ contract | tojson }}
+```
+
+## Management mode
+
+{{ management_mode }}
+
+## Approval evidence
+
+```json
+{{ approvals | tojson }}
+```
+
+Classify the work as `ephemeral` only when it is one short-lived, low-consequence subtask with no shared state. Classify it as `durable_team` when it involves multiple agents or tasks, dependencies, shared write sets, work across sessions, consequential side effects, or external participants.
+
+Extract the admission fields from the supplied evidence. Use `false` for an absent condition and retain uncertainty in `unknowns`; do not convert missing evidence into `true`.
+
+Return JSON only:
+
+```json
+{
+  "work_shape": "ephemeral|durable_team",
+  "goal_confirmed": true,
+  "board_present": true,
+  "task_cards": [],
+  "contract_present": true,
+  "contract_task_linked": true,
+  "low_consequence": true,
+  "envelope_approved": true,
+  "assignment_approved": true,
+  "board_wip_admitted": true,
+  "management_mode": "curator_managed|co_managed",
+  "rationale": "Evidence-grounded classification rationale",
+  "unknowns": ["Missing or uncertain evidence"]
+}
+```

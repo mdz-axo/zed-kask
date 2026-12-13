@@ -1,0 +1,83 @@
+{
+  "schema_version": "delegation-contract-v1",
+  "contract_id": "contract-co-managed-v1",
+  "envelope_id": "envelope-1",
+  "predecessor_contract_id": null,
+  "revision": 1,
+  "created_at": "2026-12-13T00:00:00Z",
+  "created_by": { "kind": "human", "id": "operator" },
+  "task": {
+    "kind": "synthetic",
+    "reference_id": "task-t00",
+    "specification_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "requirement": "Produce a synthetic evidence-backed answer.",
+    "acceptance_criteria": [
+      {
+        "criterion_id": "c1",
+        "description": "The answer satisfies the frozen synthetic requirement.",
+        "authority": "named_human",
+        "kind": "metric",
+        "evidence_rule": "A named human must assess the answer against the frozen requirement and digest-matched evidence."
+      }
+    ],
+    "non_goals": ["external side effects"]
+  },
+  "management_mode": "co_managed",
+  "delegate": {
+    "label": "Synthetic worker",
+    "model": null,
+    "prompt_variant": "full",
+    "isolate_memory": true,
+    "report_contract": true
+  },
+  "authority": {
+    "tools": [{ "kind": "builtin", "name": "read_file" }],
+    "read_paths": ["fixture://input"],
+    "write_paths": [],
+    "network": "disabled",
+    "network_allowlist": [],
+    "allow_recursive_delegation": false
+  },
+  "resources": {
+    "max_wall_clock_ms": 1000,
+    "max_turn_requests": 1,
+    "max_output_tokens": 100,
+    "max_retries": 0,
+    "max_actions": 10
+  },
+  "checkpoints": [],
+  "evidence_policy": {
+    "required_artifacts": [
+      {
+        "artifact_id": "ev1",
+        "description": "Synthetic evidence for the answer.",
+        "required": true,
+        "digest_required": true
+      }
+    ],
+    "unknown_is_pass": false,
+    "conflict_disposition": "preserve_and_escalate",
+    "worker_report_is_verification": false
+  },
+  "stop_conditions": [
+    "ambiguity",
+    "missing_evidence",
+    "conflicting_instructions",
+    "tool_denied",
+    "budget_exhaustion",
+    "scope_pressure",
+    "unexpected_side_effect",
+    "human_stop",
+    "contract_invalid"
+  ],
+  "recovery_policy": {
+    "require_explicit_resume_approval": true,
+    "requirement_change": "successor_contract",
+    "preserve_evidence": true
+  },
+  "closure_policy": {
+    "worker_may_close": false,
+    "curator_may_close": false,
+    "native_human_required_for_goal_closure": true
+  }
+}

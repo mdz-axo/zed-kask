@@ -1,0 +1,78 @@
+{# goal: Produce a task-linked delegation contract, spawn brief, and receipt requirements from an admitted request. #}
+[inference]
+contract:
+  input:
+    task: object
+    board: object
+    contract: object
+    management_mode: string
+    approvals: object
+    resource_policy: object
+  output:
+    contract: object
+    spawn_brief: string
+    receipt_requirements: object
+---
+
+You are configuring one bounded delegation after the admission gate has returned `delegation_admitted`. Do not broaden authority, invent approvals, or create a second task record.
+
+## Task
+
+```json
+{{ task | tojson }}
+```
+
+## Board
+
+```json
+{{ board | tojson }}
+```
+
+## Candidate contract
+
+```json
+{{ contract | tojson }}
+```
+
+## Management mode
+
+{{ management_mode }}
+
+## Approval evidence
+
+```json
+{{ approvals | tojson }}
+```
+
+## Resource policy
+
+```json
+{{ resource_policy | tojson }}
+```
+
+Produce an immutable delegation contract that preserves the task's frozen criteria and exact authority. For durable work, bind `task.reference_id` to the task card and bind the goal specification digest. Require exact tool identities, read/write scopes, no recursive delegation, resource limits, checkpoints, evidence obligations, stop conditions, and recovery policy. Worker and Curator closure are forbidden; native human closure is required for actual goals.
+
+The spawn brief must include board name and ID, task ID, contract ID and digest, requirement and criteria verbatim, allowed paths and tools, management mode, budget, checkpoints, stop conditions, and the structured report requirement. It is a brief for one spawn only, not a second project lifecycle.
+
+Return JSON only:
+
+```json
+{
+  "contract": {
+    "schema_version": "delegation-contract-v1",
+    "contract_id": "task-linked-contract-id",
+    "envelope_id": "approved-envelope-id",
+    "task": {
+      "reference_id": "task-card-id",
+      "specification_digest": "64-lowercase-hex-digest"
+    }
+  },
+  "spawn_brief": "Self-contained task-linked delegation message",
+  "receipt_requirements": {
+    "events": ["envelope_approved", "spawned", "worker_reported", "execution_terminated"],
+    "evidence_complete": true,
+    "independent_assessment": true,
+    "native_closure": "separate_when_applicable"
+  }
+}
+```
