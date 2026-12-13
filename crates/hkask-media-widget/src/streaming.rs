@@ -690,17 +690,66 @@ mod tests {
         );
     }
 
+    /// The fake yt-dlp scripts are written once per test process, before any
+    /// test can spawn one. Writing a script while another test's child is
+    /// between fork and exec lets that child inherit the write fd; the
+    /// writer's own exec then fails `ETXTBSY` ("Text file busy"). Keeping the
+    /// scripts static removes the write/spawn overlap entirely.
     #[cfg(unix)]
-    fn fake_ytdlp(body: &str) -> anyhow::Result<(tempfile::TempDir, String)> {
+    struct FakeYtDlp {
+        _directory: tempfile::TempDir,
+        canonical_url: String,
+        auth_failure: String,
+        js_warning: String,
+        timeout: String,
+        over_budget: String,
+        timeout_marker: std::path::PathBuf,
+    }
+
+    #[cfg(unix)]
+    static FAKE_YT_DLP: std::sync::OnceLock<FakeYtDlp> = std::sync::OnceLock::new();
+
+    #[cfg(unix)]
+    fn fake_ytdlp_scripts() -> &'static FakeYtDlp {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let directory = tempfile::tempdir()?;
-        let executable = directory.path().join("yt-dlp");
-        std::fs::write(&executable, format!("#!/bin/sh\n{body}\n"))?;
-        let mut permissions = std::fs::metadata(&executable)?.permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&executable, permissions)?;
-        Ok((directory, executable.to_string_lossy().into_owned()))
+        FAKE_YT_DLP.get_or_init(|| {
+            let directory = tempfile::tempdir().expect("fake yt-dlp tempdir");
+            let write = |name: &str, body: &str| {
+                let executable = directory.path().join(name);
+                std::fs::write(&executable, format!("#!/bin/sh\n{body}\n"))
+                    .expect("write fake yt-dlp");
+                let mut permissions = std::fs::metadata(&executable)
+                    .expect("fake yt-dlp metadata")
+                    .permissions();
+                permissions.set_mode(0o755);
+                std::fs::set_permissions(&executable, permissions).expect("chmod fake yt-dlp");
+                executable.to_string_lossy().into_owned()
+            };
+            let timeout_marker = directory.path().join("child-survived");
+            let timeout_body = format!(
+                "sleep 1; printf survived > '{}'",
+                timeout_marker.display()
+            );
+            FakeYtDlp {
+                canonical_url: write(
+                    "canonical-yt-dlp",
+                    "for arg in \"$@\"; do last=\"$arg\"; done; echo \"$last\"",
+                ),
+                auth_failure: write(
+                    "auth-failure-yt-dlp",
+                    "echo 'ERROR: Sign in to confirm your age' >&2; exit 1",
+                ),
+                js_warning: write(
+                    "js-warning-yt-dlp",
+                    "echo 'WARNING: No supported JavaScript runtime could be found; some formats may be missing' >&2; echo 'https://93.184.216.34/video.mp4'",
+                ),
+                timeout: write("timeout-yt-dlp", &timeout_body),
+                over_budget: write("over-budget-yt-dlp", "head -c 8192 /dev/zero"),
+                timeout_marker,
+                _directory: directory,
+            }
+        })
     }
 
     /// expect: yt-dlp receives the canonical URL, not a parser-differential
@@ -708,11 +757,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn yt_dlp_receives_the_canonical_url() -> anyhow::Result<()> {
-        let (_directory, binary) =
-            fake_ytdlp("for arg in \"$@\"; do last=\"$arg\"; done; echo \"$last\"")?;
+        let binary = &fake_ytdlp_scripts().canonical_url;
         let resolved = smol::block_on(resolve_with_yt_dlp_binary_at_height(
             "http://example.com\\@127.0.0.1:18081/watch",
-            &binary,
+            binary,
             DEFAULT_STREAM_MAX_HEIGHT,
         ))
         .map_err(anyhow::Error::msg)?;
@@ -725,11 +773,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn platform_resolution_failure_is_classified_without_host_mutation() -> anyhow::Result<()> {
-        let (_directory, binary) =
-            fake_ytdlp("echo 'ERROR: Sign in to confirm your age' >&2; exit 1")?;
+        let binary = &fake_ytdlp_scripts().auth_failure;
         let error = smol::block_on(resolve_with_yt_dlp_binary_at_height(
             "https://www.youtube.com/watch?v=example",
-            &binary,
+            binary,
             DEFAULT_STREAM_MAX_HEIGHT,
         ))
         .expect_err("authorization must fail");
@@ -743,12 +790,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn successful_javascript_degradation_is_returned_as_warning() -> anyhow::Result<()> {
-        let (_directory, binary) = fake_ytdlp(
-            "echo 'WARNING: No supported JavaScript runtime could be found; some formats may be missing' >&2; echo 'https://93.184.216.34/video.mp4'",
-        )?;
+        let binary = &fake_ytdlp_scripts().js_warning;
         let resolved = smol::block_on(resolve_with_yt_dlp_binary_at_height(
             "https://www.youtube.com/watch?v=example",
-            &binary,
+            binary,
             DEFAULT_STREAM_MAX_HEIGHT,
         ))
         .map_err(anyhow::Error::msg)?;
@@ -767,16 +812,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn yt_dlp_timeout_kills_the_child() -> anyhow::Result<()> {
-        let marker_dir = tempfile::tempdir()?;
-        let marker = marker_dir.path().join("child-survived");
-        let (_directory, binary) = fake_ytdlp(&format!(
-            "sleep 1; printf survived > '{}'",
-            marker.display()
-        ))?;
+        let scripts = fake_ytdlp_scripts();
+        let _ = std::fs::remove_file(&scripts.timeout_marker);
         let started = std::time::Instant::now();
         let error = smol::block_on(resolve_with_yt_dlp_binary_budget(
             "https://example.com/watch",
-            &binary,
+            &scripts.timeout,
             DEFAULT_STREAM_MAX_HEIGHT,
             Duration::from_millis(100),
             1024,
@@ -786,7 +827,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
         std::thread::sleep(Duration::from_millis(1_200));
         assert!(
-            !marker.exists(),
+            !scripts.timeout_marker.exists(),
             "killed child continued and wrote its marker"
         );
         Ok(())
@@ -795,10 +836,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn yt_dlp_output_over_budget_is_refused() -> anyhow::Result<()> {
-        let (_directory, binary) = fake_ytdlp("head -c 8192 /dev/zero")?;
+        let binary = &fake_ytdlp_scripts().over_budget;
         let error = smol::block_on(resolve_with_yt_dlp_binary_budget(
             "https://example.com/watch",
-            &binary,
+            binary,
             DEFAULT_STREAM_MAX_HEIGHT,
             Duration::from_secs(5),
             1024,
