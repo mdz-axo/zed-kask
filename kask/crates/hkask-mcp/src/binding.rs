@@ -6,8 +6,48 @@
 //! shared strict check: the caller's arguments must satisfy the tool's
 //! discovered JSON Schema before dispatch. It never repairs or invents values.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
 use serde_json::Value;
 use thiserror::Error;
+
+/// Compiled validators are immutable and a discovered server's tool schemas
+/// are stable, so compile once per distinct schema. The cap is a backstop
+/// against a long-lived process churning dynamic servers; the fleet's
+/// declared surface is a few hundred schemas.
+const MAX_CACHED_SCHEMAS: usize = 1024;
+
+type CompiledValidator = jsonschema::Validator;
+
+fn validator_cache() -> &'static Mutex<HashMap<String, Arc<CompiledValidator>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<CompiledValidator>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn compiled_validator(
+    tool_name: &str,
+    schema: &Value,
+) -> Result<Arc<CompiledValidator>, BindingError> {
+    let key = schema.to_string();
+    let mut cache = validator_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(validator) = cache.get(&key) {
+        return Ok(Arc::clone(validator));
+    }
+    let validator = Arc::new(jsonschema::validator_for(schema).map_err(|error| {
+        BindingError::InvalidSchema {
+            tool_name: tool_name.to_string(),
+            detail: error.to_string(),
+        }
+    })?);
+    if cache.len() >= MAX_CACHED_SCHEMAS {
+        cache.clear();
+    }
+    cache.insert(key, Arc::clone(&validator));
+    Ok(validator)
+}
 
 /// Why a tool call was refused at the binding rung.
 #[derive(Debug, Error)]
@@ -34,11 +74,7 @@ pub(crate) fn validate_tool_arguments(
     if schema.is_null() {
         return Ok(());
     }
-    let validator =
-        jsonschema::validator_for(schema).map_err(|error| BindingError::InvalidSchema {
-            tool_name: tool_name.to_string(),
-            detail: error.to_string(),
-        })?;
+    let validator = compiled_validator(tool_name, schema)?;
     let errors: Vec<String> = validator
         .iter_errors(args)
         .map(|error| error.to_string())
@@ -114,5 +150,13 @@ mod tests {
             .expect_err("an invalid schema must not silently admit the call")
             .to_string();
         assert!(error.contains("invalid declared input schema"), "{error}");
+    }
+
+    #[test]
+    fn compiled_schema_is_cached_across_calls() {
+        let schema = schema();
+        let first = compiled_validator("read_file", &schema).expect("valid schema");
+        let second = compiled_validator("read_file", &schema).expect("valid schema");
+        assert!(Arc::ptr_eq(&first, &second));
     }
 }
