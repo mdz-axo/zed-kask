@@ -244,6 +244,33 @@ pub struct ScenariosPanel {
     _refresh_task: Task<()>,
 }
 
+/// Decode one successful tool response into `T`, surfacing the two failure
+/// shapes (a tool-error envelope, an undecodable payload) on `fetch_error`.
+/// Returns `None` after surfacing the error so the caller just returns.
+fn decode_tool_payload<T: serde::de::DeserializeOwned>(
+    raw: &str,
+    panel: &mut ScenariosPanel,
+    cx: &mut Context<ScenariosPanel>,
+    parse_error_label: &str,
+) -> Option<T> {
+    if let Some(err) = parse_tool_error(raw) {
+        panel.fetch_error = Some(err.message.into());
+        cx.notify();
+        return None;
+    }
+    match parse_tool_response(raw)
+        .ok_or_else(|| anyhow::anyhow!("empty tool response"))
+        .and_then(|value| serde_json::from_value::<T>(value).map_err(Into::into))
+    {
+        Ok(value) => Some(value),
+        Err(err) => {
+            panel.fetch_error = Some(format!("{parse_error_label}: {err}").into());
+            cx.notify();
+            None
+        }
+    }
+}
+
 impl ScenariosPanel {
     pub fn new(
         workspace: &Workspace,
@@ -354,65 +381,55 @@ impl ScenariosPanel {
                 }
                 match result {
                     Ok(raw) => {
-                        if let Some(err) = parse_tool_error(&raw) {
-                            panel.fetch_error = Some(err.message.into());
-                            cx.notify();
+                        let Some(resp) = decode_tool_payload::<ProjectListResponse>(
+                            &raw,
+                            panel,
+                            cx,
+                            "Failed to parse project list",
+                        ) else {
                             return;
-                        }
-                        match parse_tool_response(&raw)
-                            .ok_or_else(|| anyhow::anyhow!("empty tool response"))
-                            .and_then(|v| {
-                                serde_json::from_value::<ProjectListResponse>(v).map_err(Into::into)
-                            }) {
-                            Ok(resp) => {
-                                let changed = panel.last_changes != Some(resp.changes);
-                                panel.last_changes = Some(resp.changes);
-                                panel.projects = resp.projects;
-                                panel.store_errors = resp.store_errors;
-                                panel.fetch_error = None;
+                        };
+                        let changed = panel.last_changes != Some(resp.changes);
+                        panel.last_changes = Some(resp.changes);
+                        panel.projects = resp.projects;
+                        panel.store_errors = resp.store_errors;
+                        panel.fetch_error = None;
 
-                                // Reconcile selection against the fresh list so an
-                                // externally or locally deleted project never leaves
-                                // stale detail or an armed delete dialog behind.
-                                let reconciled = reconcile_selected_project(
-                                    panel.selected_project_id.as_deref(),
-                                    &panel.projects,
-                                );
-                                if reconciled != panel.selected_project_id {
-                                    panel.selected_project_id = reconciled;
-                                    panel.selection_generation.bump();
-                                    panel.detail = None;
-                                    panel.graph_widget = None;
-                                    panel.last_tree_fingerprint = None;
-                                    panel.linked_tasks.clear();
-                                    panel.drifts.clear();
-                                    panel.steer.invalidate();
-                                    if matches!(
-                                        panel.active_form,
-                                        Some(ActiveScenarioForm::ConfirmDeleteProject { .. })
-                                            | Some(ActiveScenarioForm::ConfirmDeleteEvent { .. })
-                                    ) {
-                                        // Both confirmations are bound to the
-                                        // project that opened them; a replacement
-                                        // project must not inherit them.
-                                        panel.active_form = None;
-                                    }
-                                    if panel.selected_project_id.is_some() {
-                                        panel.fetch_project_detail(cx);
-                                    }
-                                } else if panel.selected_project_id.is_some()
-                                    && (changed || panel.detail.is_none())
-                                {
-                                    panel.fetch_project_detail(cx);
-                                }
-                                cx.notify();
+                        // Reconcile selection against the fresh list so an
+                        // externally or locally deleted project never leaves
+                        // stale detail or an armed delete dialog behind.
+                        let reconciled = reconcile_selected_project(
+                            panel.selected_project_id.as_deref(),
+                            &panel.projects,
+                        );
+                        if reconciled != panel.selected_project_id {
+                            panel.selected_project_id = reconciled;
+                            panel.selection_generation.bump();
+                            panel.detail = None;
+                            panel.graph_widget = None;
+                            panel.last_tree_fingerprint = None;
+                            panel.linked_tasks.clear();
+                            panel.drifts.clear();
+                            panel.steer.invalidate();
+                            if matches!(
+                                panel.active_form,
+                                Some(ActiveScenarioForm::ConfirmDeleteProject { .. })
+                                    | Some(ActiveScenarioForm::ConfirmDeleteEvent { .. })
+                            ) {
+                                // Both confirmations are bound to the
+                                // project that opened them; a replacement
+                                // project must not inherit them.
+                                panel.active_form = None;
                             }
-                            Err(err) => {
-                                panel.fetch_error =
-                                    Some(format!("Failed to parse project list: {err}").into());
-                                cx.notify();
+                            if panel.selected_project_id.is_some() {
+                                panel.fetch_project_detail(cx);
                             }
+                        } else if panel.selected_project_id.is_some()
+                            && (changed || panel.detail.is_none())
+                        {
+                            panel.fetch_project_detail(cx);
                         }
+                        cx.notify();
                     }
                     Err(err) => {
                         panel.fetch_error =
@@ -454,59 +471,50 @@ impl ScenariosPanel {
                 }
                 match result {
                     Ok(raw) => {
-                        if let Some(err) = parse_tool_error(&raw) {
-                            panel.fetch_error = Some(err.message.into());
-                            cx.notify();
+                        let Some(detail) = decode_tool_payload::<ProjectDetail>(
+                            &raw,
+                            panel,
+                            cx,
+                            "Failed to parse project detail",
+                        ) else {
                             return;
+                        };
+                        panel.last_changes = Some(detail.changes);
+                        // Root-cause fix #2: only rebuild GraphWidget when the
+                        // event tree fingerprint actually changed, so non-tree
+                        // edits (signposts, charter, linked board) preserve
+                        // pan, zoom, and uncommitted what-if branches.
+                        let next_fp = tree_fingerprint(&detail);
+                        if next_fp != panel.last_tree_fingerprint {
+                            panel.last_tree_fingerprint = next_fp;
+                            panel.rebuild_graph_widget(&detail, cx);
                         }
-                        match parse_tool_response(&raw)
-                            .ok_or_else(|| anyhow::anyhow!("empty tool response"))
-                            .and_then(|v| {
-                                serde_json::from_value::<ProjectDetail>(v).map_err(Into::into)
-                            }) {
-                            Ok(detail) => {
-                                panel.last_changes = Some(detail.changes);
-                                // Root-cause fix #2: only rebuild GraphWidget when the
-                                // event tree fingerprint actually changed, so non-tree
-                                // edits (signposts, charter, linked board) preserve
-                                // pan, zoom, and uncommitted what-if branches.
-                                let next_fp = tree_fingerprint(&detail);
-                                if next_fp != panel.last_tree_fingerprint {
-                                    panel.last_tree_fingerprint = next_fp;
-                                    panel.rebuild_graph_widget(&detail, cx);
-                                }
-                                // Disarm ConfirmDeleteEvent if its project or target vanished.
-                                if let Some(ActiveScenarioForm::ConfirmDeleteEvent {
-                                    project_id,
-                                    event_id,
-                                    ..
-                                }) = &panel.active_form
-                                {
-                                    let still_present = detail.project_id == *project_id
-                                        && detail.last_tree.as_ref().is_some_and(|t| {
-                                            t.nodes.iter().any(|n| n.id == *event_id)
-                                        });
-                                    if !still_present {
-                                        panel.active_form = None;
-                                    }
-                                }
-                                let linked_board = detail.linked_board_id.clone();
-                                panel.detail = Some(detail);
-                                panel.fetch_error = None;
-                                if let Some(board_id) = linked_board {
-                                    panel.fetch_linked_board_tasks(board_id, cx);
-                                } else {
-                                    panel.linked_tasks.clear();
-                                    panel.drifts.clear();
-                                }
-                                cx.notify();
-                            }
-                            Err(err) => {
-                                panel.fetch_error =
-                                    Some(format!("Failed to parse project detail: {err}").into());
-                                cx.notify();
+                        // Disarm ConfirmDeleteEvent if its project or target vanished.
+                        if let Some(ActiveScenarioForm::ConfirmDeleteEvent {
+                            project_id,
+                            event_id,
+                            ..
+                        }) = &panel.active_form
+                        {
+                            let still_present = detail.project_id == *project_id
+                                && detail
+                                    .last_tree
+                                    .as_ref()
+                                    .is_some_and(|t| t.nodes.iter().any(|n| n.id == *event_id));
+                            if !still_present {
+                                panel.active_form = None;
                             }
                         }
+                        let linked_board = detail.linked_board_id.clone();
+                        panel.detail = Some(detail);
+                        panel.fetch_error = None;
+                        if let Some(board_id) = linked_board {
+                            panel.fetch_linked_board_tasks(board_id, cx);
+                        } else {
+                            panel.linked_tasks.clear();
+                            panel.drifts.clear();
+                        }
+                        cx.notify();
                     }
                     Err(err) => {
                         panel.fetch_error = Some(format!("Failed to fetch project: {err}").into());

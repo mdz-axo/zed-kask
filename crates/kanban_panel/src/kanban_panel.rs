@@ -928,17 +928,7 @@ impl KanbanPanel {
                         }
                         this.update(cx, |this, cx| {
                             this.mutation_error = None;
-                            if let Some(fixup) = before_refresh {
-                                fixup(this, fixup_arg.as_deref().unwrap_or_default());
-                            }
-                            match refresh {
-                                RefreshTarget::Tasks => this.fetch_tasks(cx),
-                                RefreshTarget::Boards => this.fetch_boards(cx),
-                                RefreshTarget::BoardsAndTasks => {
-                                    this.fetch_boards(cx);
-                                    this.fetch_tasks(cx);
-                                }
-                            }
+                            this.apply_refresh(refresh, before_refresh, fixup_arg.as_deref(), cx);
                         })
                         .log_err();
                         return;
@@ -955,17 +945,12 @@ impl KanbanPanel {
                                 this.mutation_error =
                                     Some(exhausted_mutation_message(label, saw_unknown_outcome));
                                 if saw_unknown_outcome {
-                                    if let Some(fixup) = before_refresh {
-                                        fixup(this, fixup_arg.as_deref().unwrap_or_default());
-                                    }
-                                    match refresh {
-                                        RefreshTarget::Tasks => this.fetch_tasks(cx),
-                                        RefreshTarget::Boards => this.fetch_boards(cx),
-                                        RefreshTarget::BoardsAndTasks => {
-                                            this.fetch_boards(cx);
-                                            this.fetch_tasks(cx);
-                                        }
-                                    }
+                                    this.apply_refresh(
+                                        refresh,
+                                        before_refresh,
+                                        fixup_arg.as_deref(),
+                                        cx,
+                                    );
                                 }
                                 cx.notify();
                             })
@@ -1013,17 +998,12 @@ impl KanbanPanel {
                             // is the only source of truth about whether the
                             // mutation landed.
                             if outcome_unknown {
-                                if let Some(fixup) = before_refresh {
-                                    fixup(this, fixup_arg.as_deref().unwrap_or_default());
-                                }
-                                match refresh {
-                                    RefreshTarget::Tasks => this.fetch_tasks(cx),
-                                    RefreshTarget::Boards => this.fetch_boards(cx),
-                                    RefreshTarget::BoardsAndTasks => {
-                                        this.fetch_boards(cx);
-                                        this.fetch_tasks(cx);
-                                    }
-                                }
+                                this.apply_refresh(
+                                    refresh,
+                                    before_refresh,
+                                    fixup_arg.as_deref(),
+                                    cx,
+                                );
                             }
                             cx.notify();
                         })
@@ -1034,6 +1014,29 @@ impl KanbanPanel {
             }
         })
         .detach();
+    }
+
+    /// Apply the optional pre-refresh fixup, then re-read the lists `refresh`
+    /// selects. Every terminal arm of the mutation retry loop routes through
+    /// here so the success and unknown-outcome paths cannot drift apart.
+    fn apply_refresh(
+        &mut self,
+        refresh: RefreshTarget,
+        before_refresh: Option<fn(&mut Self, &str)>,
+        fixup_arg: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(fixup) = before_refresh {
+            fixup(self, fixup_arg.unwrap_or_default());
+        }
+        match refresh {
+            RefreshTarget::Tasks => self.fetch_tasks(cx),
+            RefreshTarget::Boards => self.fetch_boards(cx),
+            RefreshTarget::BoardsAndTasks => {
+                self.fetch_boards(cx);
+                self.fetch_tasks(cx);
+            }
+        }
     }
 
     /// Build a `KanbanBlockBody` from the fetched tasks and create or update

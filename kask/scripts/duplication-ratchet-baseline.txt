@@ -1,4 +1,4 @@
-3772
+3793
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -28,3 +28,11 @@
 # - agent: one interaction-mode prompt source, CuratorStatusOutput Default.
 # Test-code duplication (416 clones) and idiomatic/deliberate production
 # repetition were adjudicated and left alone.
+#
+# 2026-12-13: 3772 -> 3793 across the 0.42.2 release-prep commits. 33 new
+# clones, 7 removed; the 5 new production clones were consolidated in this
+# change (kanban_panel apply_refresh, wallet transport send_raw,
+# scenarios_panel decode_tool_payload). The remaining 28 are test-code
+# clones (test setup/invoker boilerplate, test_panel constructor mirrors,
+# noop-provider stubs) — the same class adjudicated and left alone on
+# 2026-12-12.

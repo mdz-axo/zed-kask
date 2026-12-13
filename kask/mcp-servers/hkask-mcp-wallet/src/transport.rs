@@ -41,6 +41,16 @@ impl ValidatingTransport {
             max_response_bytes,
         })
     }
+
+    /// Send a prepared request and read the bounded body into a
+    /// [`RawResponse`]. Every verb routes through this one send path so the
+    /// status capture and body cap cannot drift between methods.
+    async fn send_raw(&self, request: reqwest::RequestBuilder) -> Result<RawResponse, HttpError> {
+        let response = request.send().await.map_err(map_reqwest)?;
+        let status = response.status().as_u16();
+        let body = read_body_capped(response, self.max_response_bytes).await?;
+        Ok(RawResponse::new(status, body))
+    }
 }
 
 /// Read a mint response body through the shared bounded reader. A mint is
@@ -97,10 +107,7 @@ impl HttpTransport for ValidatingTransport {
         if let Some(auth) = auth {
             request = request.header(auth.header_key(), auth.to_string());
         }
-        let response = request.send().await.map_err(map_reqwest)?;
-        let status = response.status().as_u16();
-        let body = read_body_capped(response, self.max_response_bytes).await?;
-        Ok(RawResponse::new(status, body))
+        self.send_raw(request).await
     }
 
     async fn http_post<P, R>(
@@ -117,10 +124,7 @@ impl HttpTransport for ValidatingTransport {
         if let Some(auth) = auth_token {
             request = request.header(auth.header_key(), auth.to_string());
         }
-        let response = request.send().await.map_err(map_reqwest)?;
-        let status = response.status().as_u16();
-        let body = read_body_capped(response, self.max_response_bytes).await?;
-        RawResponse::new(status, body).json_or_status_error()
+        self.send_raw(request).await?.json_or_status_error()
     }
 
     async fn http_post_form_raw<P>(
@@ -136,10 +140,7 @@ impl HttpTransport for ValidatingTransport {
         if let Some(auth) = auth_token {
             request = request.header(auth.header_key(), auth.to_string());
         }
-        let response = request.send().await.map_err(map_reqwest)?;
-        let status = response.status().as_u16();
-        let body = read_body_capped(response, self.max_response_bytes).await?;
-        Ok(RawResponse::new(status, body))
+        self.send_raw(request).await
     }
 }
 
