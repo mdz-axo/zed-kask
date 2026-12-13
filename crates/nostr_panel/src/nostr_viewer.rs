@@ -84,7 +84,6 @@ use hkask_ipc_wire::wallet_wire::WALLET_SERVER_ID;
 use hkask_media_widget::{MediaKind, MediaRef, MediaWidget, approve_gallery_media_path};
 use hkask_tool_invoker::InvokeError;
 use kask_bridge::KaskSettings;
-use kask_bridge::nostr_dm;
 use markdown::{Markdown, MarkdownElement, MarkdownFont, MarkdownStyle};
 use serde_json::{Value, json};
 use settings::Settings as _;

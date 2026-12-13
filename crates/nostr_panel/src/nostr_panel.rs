@@ -39,6 +39,16 @@ use workspace::{Workspace, item::ItemEvent, register_serializable_item};
 
 pub use nostr_viewer::NostrViewer;
 
+/// Resolve the configured `kask.nostr.npub` setting to its 64-char hex pubkey.
+pub(crate) fn configured_pubkey_hex(cx: &App) -> Option<String> {
+    use settings::Settings as _;
+    kask_bridge::nostr_dm::parse_recipient_pubkey(
+        &kask_bridge::KaskSettings::get_global(cx).nostr.npub,
+    )
+    .ok()
+    .map(|pk| pk.to_hex())
+}
+
 actions!(
     nostr_panel,
     [

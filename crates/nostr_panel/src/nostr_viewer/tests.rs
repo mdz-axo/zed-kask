@@ -1460,11 +1460,7 @@ fn a_media_row_offers_a_labelled_fetch_and_shows_the_fetched_image(cx: &mut Test
 /// offered for a retry — an unwired invoker's refusal included.
 #[gpui::test]
 fn a_fetch_refusal_is_visible_and_the_click_is_offered_again(cx: &mut TestAppContext) {
-    let _invoker_guard = INVOKER_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
-    hkask_tool_invoker::set_tool_invoker(None);
+    let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(None);
     cx.update(|cx| {
         if !cx.has_global::<settings::SettingsStore>() {
             settings::init(cx);
@@ -1531,11 +1527,7 @@ fn a_fetch_refusal_is_visible_and_the_click_is_offered_again(cx: &mut TestAppCon
 /// observable proof that the click reached the handler.
 #[gpui::test]
 fn decode_button_runs_the_decode_action(cx: &mut TestAppContext) {
-    let _invoker_guard = INVOKER_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
-    hkask_tool_invoker::set_tool_invoker(None);
+    let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(None);
     cx.update(|cx| {
         if !cx.has_global::<settings::SettingsStore>() {
             settings::init(cx);
@@ -2111,18 +2103,6 @@ fn embedded_video_marks_the_retained_widget_visible(cx: &mut TestAppContext) {
     );
 }
 
-static INVOKER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Restore the process-global tool invoker on every test exit path, including
-/// panic. The lock excludes concurrent observers; this guard removes the
-/// sequential residue.
-struct InvokerRestore(Option<std::sync::Arc<dyn hkask_tool_invoker::ToolInvoker>>);
-impl Drop for InvokerRestore {
-    fn drop(&mut self) {
-        hkask_tool_invoker::set_tool_invoker(self.0.take());
-    }
-}
-
 #[derive(Clone)]
 struct FakePublishInvoker {
     response: std::sync::Arc<std::sync::Mutex<Result<String, InvokeError>>>,
@@ -2248,10 +2228,7 @@ fn publish_feedback_preserves_each_action_message(cx: &mut TestAppContext) {
             settings::init(cx);
         }
     });
-    let _guard = INVOKER_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
+    let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(None);
     let response = std::sync::Arc::new(std::sync::Mutex::new(Ok(publish_receipt(true))));
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(FakePublishInvoker {
@@ -2278,10 +2255,7 @@ fn publish_feedback_preserves_each_action_message(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn publish_feedback_helper_preserves_error_classes(cx: &mut TestAppContext) {
-    let _guard = INVOKER_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
+    let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(None);
     let viewer = cx.new(|_| NostrViewer::new());
 
     viewer.update(cx, |viewer, cx| {
@@ -2340,15 +2314,13 @@ fn publish_feedback_helper_preserves_error_classes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn publish_actions_keep_the_reentrancy_guard(cx: &mut TestAppContext) {
-    let _guard = INVOKER_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(FakePublishInvoker {
-        response: std::sync::Arc::new(std::sync::Mutex::new(Ok(publish_receipt(true)))),
-        calls: calls.clone(),
-    })));
+    let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(Some(std::sync::Arc::new(
+        FakePublishInvoker {
+            response: std::sync::Arc::new(std::sync::Mutex::new(Ok(publish_receipt(true)))),
+            calls: calls.clone(),
+        },
+    )));
     let viewer = cx.new(|_| NostrViewer::new());
     for action in PublishAction::all() {
         viewer.update(cx, |viewer, cx| {

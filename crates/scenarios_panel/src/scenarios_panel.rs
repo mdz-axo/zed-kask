@@ -2332,8 +2332,6 @@ mod tests {
     use crate::model::{EventNodeView, EventTreeView};
     use workspace::item::SerializableItem;
 
-    static INVOKER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[derive(Clone)]
     struct FakeInvoker {
         calls: Arc<std::sync::Mutex<Vec<(String, String, serde_json::Value)>>>,
@@ -2506,12 +2504,8 @@ mod tests {
 
     fn install_invoker(
         invoker: impl hkask_tool_invoker::ToolInvoker + 'static,
-    ) -> std::sync::MutexGuard<'static, ()> {
-        let guard = INVOKER_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        hkask_tool_invoker::set_tool_invoker(Some(Arc::new(invoker)));
-        guard
+    ) -> hkask_tool_invoker::ScopedToolInvoker {
+        hkask_tool_invoker::ScopedToolInvoker::install(Some(Arc::new(invoker)))
     }
 
     fn init_test_globals(cx: &mut gpui::TestAppContext) {

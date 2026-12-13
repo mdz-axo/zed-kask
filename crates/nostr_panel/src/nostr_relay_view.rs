@@ -11,7 +11,7 @@ use gpui::{
 };
 use hkask_ipc_wire::nostr_wire::{NOSTR_BLOSSOM_SERVER, NOSTR_CLIENT_SERVER, NOSTR_RELAY_SERVER};
 use hkask_ipc_wire::wallet_wire::WALLET_SERVER_ID;
-use kask_bridge::{KaskSettings, nostr_dm};
+use kask_bridge::KaskSettings;
 use serde_json::{Value, json};
 use settings::Settings as _;
 use ui::{LabelSize, WithScrollbar as _, prelude::*};
@@ -99,9 +99,7 @@ impl NostrRelayView {
     }
 
     fn my_pubkey_hex(&self, cx: &Context<Self>) -> Option<String> {
-        nostr_dm::parse_recipient_pubkey(&KaskSettings::get_global(cx).nostr.npub)
-            .ok()
-            .map(|pk| pk.to_hex())
+        crate::configured_pubkey_hex(cx)
     }
 
     /// Read the local relay's state and its admission decisions, plus local

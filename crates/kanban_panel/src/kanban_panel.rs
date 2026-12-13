@@ -1796,24 +1796,10 @@ mod tests {
 
     use super::KanbanPanel;
 
-    static INVOKER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    struct InvokerRestore(Option<std::sync::Arc<dyn hkask_tool_invoker::ToolInvoker>>);
-    impl Drop for InvokerRestore {
-        fn drop(&mut self) {
-            hkask_tool_invoker::set_tool_invoker(self.0.take());
-        }
-    }
-
     fn install_invoker(
         invoker: impl hkask_tool_invoker::ToolInvoker + 'static,
-    ) -> (std::sync::MutexGuard<'static, ()>, InvokerRestore) {
-        let guard = INVOKER_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
-        hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(invoker)));
-        (guard, restore)
+    ) -> hkask_tool_invoker::ScopedToolInvoker {
+        hkask_tool_invoker::ScopedToolInvoker::install(Some(std::sync::Arc::new(invoker)))
     }
 
     /// An invoker that returns pre-built tasks, so a test decides exactly when
@@ -2811,7 +2797,7 @@ mod tests {
         let (tx2, rx2) = futures::channel::oneshot::channel();
         let (tx3, rx3) = futures::channel::oneshot::channel();
         let (tx4, rx4) = futures::channel::oneshot::channel();
-        let (_guard, _restore) = install_invoker(QueuedTaskInvoker::new(vec![
+        let _invoker = install_invoker(QueuedTaskInvoker::new(vec![
             executor.spawn(async move { rx1.await.expect("tx1") }),
             executor.spawn(async move { rx2.await.expect("tx2") }),
             executor.spawn(async move { rx3.await.expect("tx3") }),
@@ -2848,7 +2834,7 @@ mod tests {
         let (tx2, rx2) = futures::channel::oneshot::channel();
         let (tx3, rx3) = futures::channel::oneshot::channel();
         let (tx4, rx4) = futures::channel::oneshot::channel();
-        let (_guard, _restore) = install_invoker(QueuedTaskInvoker::new(vec![
+        let _invoker = install_invoker(QueuedTaskInvoker::new(vec![
             executor.spawn(async move { rx1.await.expect("tx1") }),
             executor.spawn(async move { rx2.await.expect("tx2") }),
             executor.spawn(async move { rx3.await.expect("tx3") }),
