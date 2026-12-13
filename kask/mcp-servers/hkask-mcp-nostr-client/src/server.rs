@@ -24,7 +24,7 @@ use crate::blossom::{
     download_and_verify_blob, encode_blossom_auth_header, extract_imeta_candidates,
     list_local_blobs, prepare_local_media, probe_local_blossom, read_local_blossom,
     report_blossom_servers, resolve_blossom_plan, resolve_blossom_targets,
-    upload_prepared_media_with_plan, upload_single_blob,
+    upload_prepared_media_with_plan, upload_single_blob, validate_media_content_preflight,
 };
 use crate::config::{Config, Identity};
 use crate::identifiers::{self, IdentifierRefusal};

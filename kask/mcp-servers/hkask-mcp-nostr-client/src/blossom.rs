@@ -1497,6 +1497,70 @@ pub fn compose_note_content(caption: &str, attachments: &[NostrMediaAttachment])
     text
 }
 
+/// Validate the composed caption before any Blossom bytes are uploaded.
+///
+/// The preflight uses the longest canonical URL in the resolved plan so a
+/// short-server estimate cannot admit a caption that a longer target would
+/// push over the note limit. A caption containing only a media hash is not
+/// treated as already containing the URL: `compose_note_content` appends the
+/// actual URL unless the complete URL is present. Returned descriptor URLs
+/// are checked again after upload because a server may use a different
+/// canonical host or path.
+pub(crate) fn validate_media_content_preflight(
+    caption: &str,
+    files: &[PreparedMedia],
+    plan: &BlossomPlan,
+) -> Result<(), McpToolError> {
+    let mut base_urls: Vec<&String> = plan
+        .public_targets
+        .iter()
+        .map(|target| &target.base_url)
+        .collect();
+    if !plan.has_public_relays {
+        if let Some(local) = &plan.local_target {
+            base_urls.push(&local.base_url);
+        }
+    }
+    if plan.local_target.is_some()
+        && let Some(public_base) = &plan.public_base_url
+    {
+        base_urls.push(&public_base.base_url);
+    }
+    let Some(longest_base) = base_urls
+        .into_iter()
+        .max_by_key(|base_url| base_url.chars().count())
+    else {
+        return Err(McpToolError::failed_precondition(
+            "no Blossom URL is available for media content validation",
+        ));
+    };
+
+    let planned_attachments: Vec<NostrMediaAttachment> = files
+        .iter()
+        .map(|file| {
+            let extension = hkask_ipc_wire::nostr_wire::blossom_extension_for_mime(&file.mime_type)
+                .unwrap_or("");
+            NostrMediaAttachment {
+                url: format!("{longest_base}/{}{extension}", file.sha256),
+                mime_type: file.mime_type.clone(),
+                sha256: file.sha256.clone(),
+                size: file.size,
+                dimensions: file.dimensions,
+                fallback_urls: Vec::new(),
+            }
+        })
+        .collect();
+    let composed = compose_note_content(caption, &planned_attachments);
+    let composed_chars = composed.chars().count();
+    if composed_chars > hkask_ipc_wire::nostr_wire::MAX_CONTENT_CHARS {
+        return Err(McpToolError::invalid_argument(format!(
+            "content with uploaded media URLs is {composed_chars} characters, over the maximum of {}; nothing was uploaded",
+            hkask_ipc_wire::nostr_wire::MAX_CONTENT_CHARS
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1671,6 +1735,36 @@ mod tests {
             compose_note_content("Watch https://cdn.example/a.mp4 now", &[att]),
             "Watch https://cdn.example/a.mp4 now"
         );
+    }
+
+    #[test]
+    fn preflight_composes_media_urls_even_when_caption_contains_only_the_hash() {
+        let sha256 = "a".repeat(64);
+        let caption = format!("{}{}", "x".repeat(3_900), sha256);
+        let files = vec![PreparedMedia {
+            path: "clip.mp4".to_string(),
+            mime_type: "video/mp4".to_string(),
+            sha256,
+            size: 1,
+            dimensions: None,
+            bytes: Vec::new(),
+        }];
+        let target = BlossomTarget {
+            base_url: "https://cdn.example".to_string(),
+            upload_url: "https://cdn.example/upload".to_string(),
+            server_domain: "cdn.example".to_string(),
+        };
+        let plan = BlossomPlan {
+            local_target: None,
+            public_targets: vec![target],
+            public_base_url: None,
+            has_public_relays: true,
+        };
+
+        let error = validate_media_content_preflight(&caption, &files, &plan)
+            .expect_err("the composed caption and media URL exceed the note limit");
+        assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
+        assert!(error.to_string().contains("4000"), "{error}");
     }
 
     #[test]

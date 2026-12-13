@@ -1975,6 +1975,26 @@ async fn memory_citation_round_trip_from_tool_surface() {
     );
 }
 
+/// A blank entity is an argument error at the tool boundary, before evidence
+/// lookup can turn the request into an unrelated not_found error or an
+/// EntityRef assertion.
+#[tokio::test]
+async fn memory_insert_rejects_blank_entity_before_evidence_lookup() {
+    let server = make_server();
+    let error = server
+        .memory_insert(Parameters(MemoryInsertRequest {
+            entity: " \t ".to_string(),
+            attribute: "attribute".to_string(),
+            value: serde_json::json!("value").into(),
+            evidence_h_mem_id: "00000000-0000-0000-0000-000000000000".to_string(),
+            note: None,
+        }))
+        .await
+        .expect_err("a blank entity must be refused before evidence lookup");
+    assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
+    assert!(error.message.contains("entity"), "{error}");
+}
+
 /// Evidence citations that name no existing h_mem must be rejected as
 /// `not_found`, while a malformed ID that cannot parse as a UUID is rejected
 /// as `invalid_argument`.

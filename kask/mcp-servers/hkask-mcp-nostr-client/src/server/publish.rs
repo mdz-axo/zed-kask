@@ -202,6 +202,9 @@ impl NostrClientServer {
                     BUILD_ADDRESS_POLICY,
                 )?)
             };
+            if let Some(ref plan) = blossom_plan {
+                validate_media_content_preflight(&request.content, &prepared_media, plan)?;
+            }
 
             // The targets: the local relay and the usable seed relays; the
             // local relay only when none is set is the operator's ruled
@@ -250,26 +253,6 @@ impl NostrClientServer {
                     let auth_created_at = now_secs.saturating_sub(BUD11_AUTH_BACKDATE_SECS);
                     let auth_expiration = now_secs.saturating_add(BUD11_AUTH_EXPIRATION_SECS);
                     let auth_targets = plan.all_auth_targets();
-                    let min_base_chars = auth_targets
-                        .iter()
-                        .map(|t| t.base_url.chars().count())
-                        .min()
-                        .unwrap_or(20);
-                    let trimmed_caption = request.content.trim_end();
-                    let mut estimated_chars = trimmed_caption.chars().count();
-                    for media in &prepared_media {
-                        if !trimmed_caption.contains(&media.sha256) {
-                            if estimated_chars > 0 {
-                                estimated_chars += 1;
-                            }
-                            estimated_chars += min_base_chars + 1 + 64;
-                        }
-                    }
-                    if estimated_chars > MAX_CONTENT_CHARS {
-                        return Err(McpToolError::invalid_argument(format!(
-                            "content with uploaded media URLs is at least {estimated_chars} characters, over the maximum of {MAX_CONTENT_CHARS}; nothing was uploaded"
-                        )));
-                    }
 
                     let server_domains: Vec<String> = auth_targets
                         .iter()

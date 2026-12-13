@@ -230,6 +230,7 @@ pub(crate) struct PublishPayload {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LastSubmittedPayload {
     pub(crate) content: String,
+    pub(crate) created_at: u64,
     pub(crate) reply_target: Option<ReplyContext>,
     pub(crate) quote_target: Option<QuoteContext>,
     pub(crate) media_paths: Vec<String>,
@@ -553,6 +554,7 @@ pub(crate) struct ComposerState {
     pub(crate) error: Option<String>,
     pub(crate) last_outcome: Option<PublishOutcome>,
     pub(crate) last_submitted: Option<LastSubmittedPayload>,
+    retry_created_at: Option<u64>,
 }
 
 /// Sanitize untrusted third-party text (relay addresses/reasons) by replacing
@@ -778,6 +780,7 @@ impl ComposerState {
         self.error = None;
         self.last_outcome = None;
         self.last_submitted = None;
+        self.retry_created_at = None;
         self.phase = ComposerPhase::Idle;
     }
 
@@ -819,8 +822,23 @@ impl ComposerState {
         } else {
             Vec::new()
         };
+        let retry_created_at = self.retry_created_at.take();
+        let created_at = match retry_created_at {
+            Some(timestamp)
+                if self.last_submitted.as_ref().is_some_and(|last| {
+                    last.content == self.draft
+                        && last.reply_target == self.reply_target
+                        && last.quote_target == self.quote_target
+                        && last.media_paths == media_paths
+                }) =>
+            {
+                timestamp
+            }
+            _ => now_unix_secs,
+        };
         self.last_submitted = Some(LastSubmittedPayload {
             content: content.clone(),
+            created_at,
             reply_target: self.reply_target.clone(),
             quote_target: self.quote_target.clone(),
             media_paths: media_paths.clone(),
@@ -830,7 +848,7 @@ impl ComposerState {
         self.phase = ComposerPhase::Publishing;
         Ok(PublishPayload {
             content,
-            created_at: now_unix_secs,
+            created_at,
             media_paths,
         })
     }
@@ -853,6 +871,7 @@ impl ComposerState {
         let Some(last) = self.last_submitted.clone() else {
             return false;
         };
+        self.retry_created_at = Some(last.created_at);
         self.draft = last.content;
         self.reply_target = last.reply_target;
         self.quote_target = last.quote_target;
@@ -1054,6 +1073,8 @@ mod tests {
         assert!(state.restore_last_for_retry());
         assert_eq!(state.draft, "retry me");
         assert!(state.is_open());
+        let retry = state.begin_publish(1_700_000_100).expect("valid retry");
+        assert_eq!(retry.created_at, 1_700_000_000);
     }
 
     #[test]

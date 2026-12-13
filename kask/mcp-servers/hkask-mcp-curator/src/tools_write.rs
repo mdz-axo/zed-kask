@@ -151,6 +151,7 @@ impl CuratorServer {
         Parameters(req): Parameters<MemoryInsertRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "memory_insert", async {
+            require_text("entity", &req.entity)?;
             require_text("attribute", &req.attribute)?;
             let (_evidence_memory, _evidence_id, evidence) = fetch_existing_h_mem_routed(
                 &self.db,
