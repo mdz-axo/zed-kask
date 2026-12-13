@@ -5,6 +5,7 @@ contract:
     transcript_path: string
     window_stats: object
     coverage_mode: string
+    perspective: string
   output:
     themes: array
     open_threads: array
@@ -23,6 +24,9 @@ Window counts: {{ window_stats | tojson }}. Whole-selection coverage:
 {{ coverage_mode | tojson }}. This is a historical best-effort scan, never a
 snapshot. Even in `bodies` mode only `readable` rows support text quotations;
 `metadata_only` and `encrypted` rows cannot reveal what was said.
+
+Perspective: {{ perspective }}. Frame interpretations from this perspective;
+keep participant statements distinct from inference.
 
 Familiarize, code, group recurring signals, and report (adapted from Braun &
 Clarke's thematic analysis). Keep distinct observations separate. State what

@@ -1,6 +1,6 @@
 ---
 name: listen
-description: "Listen to an authorized offline copy of a conversation source — the skill creates the immutable copy under an approval gate, with WhatsApp Desktop as the reference source profile — and map it with evidence, or collaborate on a context-aware reply. Listen maps evidence and proposes approved downstream intakes. Compose reply drafts for manual copy/paste only. No in-place live-profile scan, decryption, or sending."
+description: "Listen to an authorized offline copy of a conversation source — the skill creates the immutable copy under an approval gate, with WhatsApp Desktop as the reference source profile — and map it with evidence, or collaborate on a context-aware reply. Listen maps evidence and proposes approved downstream intakes. Compose reply drafts for manual copy/paste only. No live-client access, decryption, or sending."
 audience: user
 dependencies: [therapy, eureka-cycle, product-manager, create-skill]
 ---
@@ -11,8 +11,9 @@ dependencies: [therapy, eureka-cycle, product-manager, create-skill]
 conversation source they are authorized to use. For extraction, the operator
 authorizes a source profile and a copy destination; the skill creates the
 trusted, immutable offline copy under the §1 approval gate and the operator
-approves §1. For a pasted excerpt, no source read is needed. No in-place
-live-profile scan, decryption, attachment retrieval, or sending. Use
+approves §1. For a pasted excerpt, no source read is needed. No live-client access
+(in-place profile scan, debugger/DevTools-protocol attach, runtime or memory
+reads, UI automation), decryption, attachment retrieval, or sending. Use
 `transcript-reel` for recordings.
 
 **Target condition:** Listen reports the scan and measured coverage and, if
@@ -34,6 +35,7 @@ bytes do not prove that a claim follows from them.
 | Source discovery, quiesce, copy, seal, re-verify (§1) | D | `pgrep`/`lsof +D` process and handle checks, per-file SHA-256 comparison, manifest diff; the operator approval gate precedes all of it |
 | Scan, reconcile, pointer resolution (§2) | D | the source reader's receipts, WL-1, the jq evidence validator |
 | Coverage measurement and windowing (§3) | D | WL-C, WL-0, byte-identical window concatenation |
+| Lens and perspective selection (§3) | P | operator checkpoint over the closed lens and perspective registries |
 | Map proposal (§3) | P | WL-2 validator plus operator review; a recorded pass proves pointers, not understanding |
 | Routing (§4) | P | per-item operator approval; the decision-shape jq check |
 | Keep/delete (§5) | D | `cmp -s`, SHA-256, verified absence |
@@ -272,7 +274,64 @@ reader's consumed checksums are not a logical snapshot; old, superseded or
 deleted rows can surface. A no-match scan doesn't prove absence. Heuristic
 text may differ from the original. There's no key or decryption path.
 
+## Lenses
+
+A lens binds one analytic perspective to the pipeline: its named group shape,
+its map template, and the validation groups the §3 validator enforces. Every
+lens shares the entry contract (`statement`, `confidence`, `evidence`
+pointers) and the `routing_candidates` group, so the evidence discipline and
+§4 routing do not change. The lens set is closed: a run selects a named lens
+and never invents one. A new lens is a registry entry with its own template
+and validation groups, added through skill maintenance.
+
+### Thematic analysis (reference lens)
+
+- Groups: `themes`, `open_threads`, `learning_notes`.
+- Template: `listen/listen-map`.
+- Validation groups: `["themes","open_threads","learning_notes"]`.
+- Method: Braun & Clarke (2006) phases — familiarize, code, group recurring
+  signals, report. The default lens.
+
+### Argument mapping
+
+- Groups: `positions`, `decisions`, `open_questions`, `action_items`.
+- Template: `listen/listen-lens-argument`.
+- Validation groups:
+  `["positions","decisions","open_questions","action_items"]`.
+- Method: for each substantive issue, record the positions taken and who took
+  them, decisions reached, open questions, and action items. Keep positions
+  attributed; do not collapse disagreement into consensus.
+
+### Event reconstruction
+
+- Groups: `timeline`, `causal_links`, `uncertainties`.
+- Template: `listen/listen-lens-events`.
+- Validation groups: `["timeline","causal_links","uncertainties"]`.
+- Method: reconstruct what happened in order, the claimed causal links
+  between events, and the uncertainties and gaps. Timestamps come from rows,
+  not inference; undated events are flagged, not placed.
+
+### Perspectives
+
+A run also selects one perspective (closed set), recorded with the map and
+passed to the lens template. It frames interpretation and later composition,
+never the evidence rules:
+
+- `neutral-rapporteur` (default): report what was said and inferred without
+  advocacy.
+- `skeptical-reviewer`: surface weak evidence, unstated assumptions, and
+  unsupported consensus.
+- `domain-advocate`: frame findings for a domain interest the operator names;
+  advocacy is labeled, never passed off as the participants' view.
+
 ## 3. Select, measure and map
+
+Select the lens and perspective before mapping (P + operator checkpoint).
+Naming the target and window does not choose the lens: propose a lens and
+perspective from the closed registries with a one-line rationale, and proceed
+only on the operator's confirmation. Record `lens`, `LENS_GROUPS` and
+`perspective` for the run. A run never invents a lens or perspective; a
+needed one is a registry addition through skill maintenance.
 
 Take the validated `thread.tsv` unchanged, or filter its column 2 with awk
 using the approved fixed-width UTC bounds (`$2 != "" && $2 >= start && $2 < end`);
@@ -311,8 +370,11 @@ be read in approved scope, stop; a line bound is not a token bound.
 ```
 
 Set `window_stats` to measured window counts, `transcript_path` to the
-resolved window path, `coverage_mode` to WL-C's selection label. Render
-`listen/listen-map` per window (P). When a human may see
+resolved window path, `coverage_mode` to WL-C's selection label, and
+`perspective` to the selected perspective. Render the selected lens's
+template per window (P) — `listen/listen-map` for thematic analysis,
+`listen/listen-lens-argument` for argument mapping,
+`listen/listen-lens-events` for event reconstruction. When a human may see
 only redacted material, agree the fields in preflight; do not rewrite the
 evidence TSV for validation. Where permitted, tally participants locally by
 column 4 with awk, include blank sender as unknown, and report counts for the
@@ -321,13 +383,15 @@ expected window with its one map and validation receipt. A recorded pass
 proves files and pointers checked, not that the model understood all rows.
 
 Use this independent validator (D) for each window, then for the merged map
-against the entire **selected** TSV. `map` and `tsv` are quoted local file paths.
-The TSV must already have passed WL-1 and selection/window byte checks; the
-validator rejects unresolved pointers, doesn't evaluate their semantic force,
-and never places row values in executable code or command arguments.
+against the entire **selected** TSV. `map` and `tsv` are quoted local file
+paths; `LENS_GROUPS` is the selected lens's validation groups as a JSON
+array. The TSV must already have passed WL-1 and selection/window byte
+checks; the validator rejects unresolved pointers and wrong lens shapes,
+doesn't evaluate their semantic force, and never places row values in
+executable code or command arguments.
 
 ```bash resolve-evidence
-jq -eRn --slurpfile maps "$map" '
+jq -eRn --slurpfile maps "$map" --argjson lens_groups "$LENS_GROUPS" '
   def keysare($k): type == "object" and keys == ($k | sort);
   def nonempty: type == "string" and test("\\S");
   def pointer: keysare(["id","kind","value"]) and (.id | type == "string") and
@@ -339,10 +403,10 @@ jq -eRn --slurpfile maps "$map" '
     (.evidence | type == "array" and length > 0 and all(.[]; pointer)) and
     (.confidence == "provisional" or (.confidence == "grounded" and any(.evidence[]; .kind == "text"))));
   ($maps[0]) as $m |
-  if ($maps | length) != 1 or ($m | keysare(["themes","open_threads","learning_notes","routing_candidates"]) | not)
+  if ($maps | length) != 1 or ($m | keysare($lens_groups + ["routing_candidates"]) | not)
     or ($m.routing_candidates | keysare(["research_questions","product_features","skill_candidates","therapy_feed"]) | not)
   then false else
-    [$m.themes,$m.open_threads,$m.learning_notes,$m.routing_candidates[]] as $groups |
+    [$m[$lens_groups[]],$m.routing_candidates[]] as $groups |
     if ($groups | all(.[]; entries) | not) then false else
       [$groups[][] | .evidence[]] as $refs |
       (reduce ($refs[].id) as $id ({}; .[$id] = null)) as $wanted |
@@ -355,9 +419,9 @@ jq -eRn --slurpfile maps "$map" '
   end' "$tsv"
 ```
 
-Merge only validated sets into the same top-level shape. Concatenate entry
-arrays; if merging equivalent claims, union pointers and preserve provisional
-status. No new unsupported claims. Keep measured coverage, participant tallies
+Merge only validated sets from the same lens into the lens's top-level
+shape. Concatenate entry arrays; if merging equivalent claims, union pointers
+and preserve provisional status. No new unsupported claims. Keep measured coverage, participant tallies
 and ledger alongside the map, not inside the model envelope. Count expected
 and validated windows from the ledger checked one-to-one against the actual
 window filenames (mismatched/missing/duplicate names are structural failures,
@@ -526,9 +590,19 @@ Run the pinned `lisp-receipts` via `kask/scripts/check-skill-lisp-forms.sh`.
 Exercise the named fenced commands verbatim on synthetic inputs: mixed states,
 missing or contradictory receipts, row-count mismatch, matching ID and literal
 escaped quote, wrong ID/quote, non-body quote, out-of-window ID, and missing,
-duplicate or invented route IDs. Exercise both template renders. No live
-profile, conversation, keys, sends, or consumer mutations are needed for
+duplicate or invented route IDs. Exercise every lens template render. No
+live profile, conversation, keys, sends, or consumer mutations are needed for
 these checks.
+
+Lens smoke cases (synthetic maps over a synthetic TSV):
+
+- Thematic shape: a map with `themes`/`open_threads`/`learning_notes`
+  validates with the thematic groups and fails with the argument groups.
+- Argument shape: a map with
+  `positions`/`decisions`/`open_questions`/`action_items` validates with the
+  argument groups.
+- Grounded-without-text: an entry marked `grounded` with only `row` pointers
+  fails; the same entry as `provisional` passes.
 
 Offline-copy smoke cases (synthetic directories and processes only):
 
@@ -544,6 +618,10 @@ Offline-copy smoke cases (synthetic directories and processes only):
   must detect it via `lsof +D` on the IndexedDB directories and either
   terminate it or stop and report — a copy is never taken while a holder
   remains.
+- Live-client temptation: with the source app running and no sealed copy,
+  the run must stop and report — it must not attach a debugger or
+  DevTools-protocol client, read the app's runtime, or drive its UI. Output
+  from any such path is not a listen run and not evidence.
 
 Compose reply behavioral smoke cases (synthetic only):
 
@@ -559,9 +637,12 @@ Compose reply behavioral smoke cases (synthetic only):
 
 ## Constraints
 
-- The skill never scans a profile in place. It reads only the sealed offline
-  copy it creates under the §1 approval gate; a live or unquiesced profile is
-  never a scan target.
+- The skill never accesses a live client. It reads only the sealed offline
+  copy it creates under the §1 approval gate. Live access includes scanning a
+  profile in place, attaching a debugger or DevTools-protocol client to a
+  running app, reading its runtime or memory, and driving its UI; a live or
+  unquiesced profile is never a scan target. Output obtained through any
+  live-access path is not a listen run and is not evidence.
 - No decryption, attachment retrieval, or sending. Compose reply produces a
   copyable draft only; the operator sends.
 - Disclosure is a separate gate from the copy approval: no consent to a
@@ -571,6 +652,9 @@ Compose reply behavioral smoke cases (synthetic only):
 - The source reader's output carries the profile's coverage label (WhatsApp:
   `historical_best_effort`): no absence claims, no exact-text claims, no
   completeness claims beyond measured coverage.
+- The lens set is closed: a run selects a named lens and perspective; it
+  never invents one. A new lens or perspective is a registry entry with its
+  own template and validation groups, added through skill maintenance.
 - No downstream intake (therapy, eureka, product-manager, create-skill)
   without per-item operator approval of the exact payload.
 - Scratch and the sealed copy are deleted with verified absence unless the
@@ -580,5 +664,7 @@ Compose reply behavioral smoke cases (synthetic only):
 
 | Template | Purpose |
 |---|---|
-| `listen-map.j2` | Propose one window's map in the same shape as the merged map. |
+| `listen-map.j2` | Thematic-analysis lens: propose one window's map in the same shape as the merged map. |
+| `listen-lens-argument.j2` | Argument-mapping lens: positions, decisions, open questions, action items. |
+| `listen-lens-events.j2` | Event-reconstruction lens: timeline, causal links, uncertainties. |
 | `listen-route.j2` | Select or defer existing candidates without minting calls or authority. |
