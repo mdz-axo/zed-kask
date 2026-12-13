@@ -85,7 +85,7 @@ directive. An empty list is a measurement: nothing of that kind was reported.
 
 ## Blast Radius
 
-{% if reference_results | length == 0 %}
+{% if reference_results | default([], true) | length == 0 %}
 `find_references` was not run on the types being changed. The blast radius is
 unknown: do not estimate a number of call sites, do not claim the design
 converged, and report the result as unverified. Never substitute grep or any
@@ -95,13 +95,13 @@ The `find_references` output for the types being changed, as returned, one
 entry per symbol asked. An entry saying no references were found is a
 measurement: nothing else uses that type.
 ```json
-{{ reference_results | tojson }}
+{{ reference_results | default([], true) | tojson }}
 ```
 Name the call sites the proposal breaks or forces to change; cite them in the
 gap's `location`.
 {% endif %}
 
-{% if compiler_facts.unsafe_lines | length > 0 %}
+{% if compiler_facts.unsafe_lines | default([], true) | length > 0 %}
 ## `unsafe` in the Proposal
 
 These lines contain `unsafe` (Principle 8 — unsafe as contract):

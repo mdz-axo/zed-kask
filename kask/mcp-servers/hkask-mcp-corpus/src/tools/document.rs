@@ -139,6 +139,20 @@ impl CorpusServer {
                 .await;
         }
 
+        // File conversion writes `output` as a file. An existing directory
+        // there is a caller error; refuse it by name instead of letting the
+        // atomic writer surface a raw EISDIR.
+        if let Some(output_path) = output.as_deref() {
+            hkask_mcp_server::validate_path("output", output_path, 4096)?;
+            let destination = crate::path_safety::contain_for_write(output_path)?;
+            if destination.is_dir() {
+                return Err(McpToolError::invalid_argument(format!(
+                    "'output' must be a file path for single-file conversion; '{}' is a directory",
+                    destination.display()
+                )));
+            }
+        }
+
         execute_tool(
             self,
             "corpus_convert",

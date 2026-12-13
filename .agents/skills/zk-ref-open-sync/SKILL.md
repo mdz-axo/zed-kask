@@ -228,6 +228,15 @@ re-enter per the gate — never silently bypass a failed tool.
      `~/Documents/zk-data/corpus-mcp/extracted/zk-ref-open/`. For PDFs
      requiring OCR triage, delegate to `build-corpus-pipeline` Stage 1 via the
      `skill` tool.
+   - **Path-policy boundary (incident 04eef5f2):** a direct editor
+     `corpus_convert` call on a source under
+     `~/Documents/zk-data/zk-reference-open/sources/` may be refused with
+     `path escapes all allowed roots` — the corpus server's write/read roots
+     are narrower than the editor file-tool roots, and this is policy, not a
+     conversion defect. Use the repository host-call script, which runs the
+     same tool with the server's own root policy:
+     `kask/scripts/audit/call-corpus-tool-via-host.sh corpus_convert <arguments.json> <response.json> <server.log>`.
+     Do not retry the refused direct call.
    - Verify the extraction report's recorded input hash matches the pool copy's
      `sha256sum`.
 3. Update both `calibration-spec-zkref-open.json` and the revision's

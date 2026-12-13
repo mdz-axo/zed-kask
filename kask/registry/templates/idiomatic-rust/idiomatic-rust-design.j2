@@ -43,7 +43,7 @@ Guidelines checklist, enforced in the design phase.
 
 ## LSP Code Actions
 
-{% if code_actions | length == 0 %}
+{% if code_actions | default([], true) | length == 0 %}
 `get_code_actions` was not run. Every design decision below is your own
 reasoning; leave `compiler_actions_used` empty. Do not substitute another
 tool's suggestions and call them compiler-verified.
