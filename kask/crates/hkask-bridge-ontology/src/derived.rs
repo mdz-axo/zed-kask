@@ -3324,6 +3324,26 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         constituents: &["familiarization", "coding", "theme", "report"],
         authority: "operator ruling 2026-12-10 (the listen skill's anchor ruling, card 340197d4); Braun & Clarke, 'Using thematic analysis in psychology', Qualitative Research in Psychology 3(2), 2006",
     },
+    DerivedConcept {
+        term: "cybernetic_system",
+        aliases: &["cybernetic systems"],
+        identity: "a composed system whose operations are governed by closed-loop feedback against explicit set points, requisite-variety matching, and a viable policy/algedonic channel",
+        definition: "Norbert Wiener, Cybernetics (1948), W. Ross Ashby, An Introduction to Cybernetics (1956), and Stafford Beer, Brain of the Firm (1972): an organized whole that senses its own state, compares observations against reference set points, enacts corrective responses whose variety matches its disturbance classes, and escalates policy breaches through an algedonic channel. Distinct from open-loop automation or unverified telemetry. In zed-kask it names the composed editor, Curator, MCP server, skill, and Regulation architecture.",
+        constituents: &[
+            "cybernetic_feedback_loop",
+            "requisite_variety",
+            "viable_system_model",
+        ],
+        authority: "operator ruling 2026-12-13; Wiener, Cybernetics (1948); Ashby, An Introduction to Cybernetics (1956); Beer, Brain of the Firm (1972)",
+    },
+    DerivedConcept {
+        term: "human_agency",
+        aliases: &["operator agency", "agency"],
+        identity: "the accountable human capacity to originate intent, exercise judgment, accept or refuse outcomes, and retain veto over automated instruments",
+        definition: "Albert Bandura, 'Toward a Psychology of Human Agency', Perspectives on Psychological Science 1(2):164-180 (2006), and Leo XIV, Magnifica Humanitas (2026, V1 ontological dignity, V3 accountability, V6 dignity of work): the human person's capacity for intentionality, forethought, self-reactiveness, and moral accountability that cannot be delegated to or simulated by software. In zed-kask it grounds native human ActionChoice goal closure, spend/signing approval gates, and the co-researcher charter ('the human holds the question, the judgment, and the veto').",
+        constituents: &["decision", "human", "action"],
+        authority: "operator ruling 2026-12-13; Bandura, Perspectives on Psychological Science 1(2):164-180 (2006); Leo XIV, Magnifica Humanitas (2026)",
+    },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase Unicode
 /// alphanumerics only, separators and case folded away.
