@@ -652,6 +652,10 @@ pub struct KanbanPanel {
     /// an async task response captured under an older selection is dropped
     /// instead of overwriting the newly selected board's tasks.
     selection_generation: hkask_panel_ui::RequestGeneration,
+    /// Monotonic generation for the board-list fetch. A slow list response
+    /// must not overwrite a newer list or reconcile selection against stale
+    /// rows.
+    board_list_generation: hkask_panel_ui::RequestGeneration,
     /// Board name for display.
     board_name: Option<SharedString>,
     /// Available boards (from `kanban_board_list`).
@@ -750,6 +754,7 @@ impl KanbanPanel {
                 focus_handle: cx.focus_handle(),
                 selected_board_id: None,
                 selection_generation: hkask_panel_ui::RequestGeneration::new(),
+                board_list_generation: hkask_panel_ui::RequestGeneration::new(),
                 board_name: None,
                 boards: Vec::new(),
                 tasks: Vec::new(),
@@ -825,7 +830,7 @@ impl KanbanPanel {
         refresh: RefreshTarget,
         cx: &mut Context<Self>,
     ) {
-        self.dispatch_mutation_with(tool, args, label, refresh, None, false, cx);
+        self.dispatch_mutation_with(tool, args, label, refresh, None, None, false, cx);
     }
 
     /// [`Self::dispatch_mutation`] plus an optional state fixup applied before
@@ -835,7 +840,10 @@ impl KanbanPanel {
     /// refresh depends on — deleting the selected board must clear the selection
     /// before the board list is re-read, or the panel would fetch tasks for a
     /// board that no longer exists. It runs on success and on an unknown outcome
-    /// (where the mutation may have landed), never on a clean failure.
+    /// (where the mutation may have landed), never on a clean failure. It
+    /// receives `fixup_arg` so the fixup can scope itself to the entity captured
+    /// at dispatch: a delete that completes after the operator switched boards
+    /// must not clear the newer selection.
     ///
     /// `capture_created_board` extends the success path for board-minting
     /// gestures (create/import): the response's `board_id` is stashed in
@@ -848,7 +856,8 @@ impl KanbanPanel {
         args: serde_json::Value,
         label: &'static str,
         refresh: RefreshTarget,
-        before_refresh: Option<fn(&mut Self)>,
+        before_refresh: Option<fn(&mut Self, &str)>,
+        fixup_arg: Option<String>,
         capture_created_board: bool,
         cx: &mut Context<Self>,
     ) {
@@ -920,7 +929,7 @@ impl KanbanPanel {
                         this.update(cx, |this, cx| {
                             this.mutation_error = None;
                             if let Some(fixup) = before_refresh {
-                                fixup(this);
+                                fixup(this, fixup_arg.as_deref().unwrap_or_default());
                             }
                             match refresh {
                                 RefreshTarget::Tasks => this.fetch_tasks(cx),
@@ -947,7 +956,7 @@ impl KanbanPanel {
                                     Some(exhausted_mutation_message(label, saw_unknown_outcome));
                                 if saw_unknown_outcome {
                                     if let Some(fixup) = before_refresh {
-                                        fixup(this);
+                                        fixup(this, fixup_arg.as_deref().unwrap_or_default());
                                     }
                                     match refresh {
                                         RefreshTarget::Tasks => this.fetch_tasks(cx),
@@ -1005,7 +1014,7 @@ impl KanbanPanel {
                             // mutation landed.
                             if outcome_unknown {
                                 if let Some(fixup) = before_refresh {
-                                    fixup(this);
+                                    fixup(this, fixup_arg.as_deref().unwrap_or_default());
                                 }
                                 match refresh {
                                     RefreshTarget::Tasks => this.fetch_tasks(cx),
@@ -1774,9 +1783,146 @@ mod tests {
         refresh_target, selected_identity_from_boards, selection_is_stale, steer_compact_prompt,
         steer_system_prompt, tasks_should_refetch,
     };
+    use gpui::{AppContext, Entity, Task};
     use hkask_panel_ui::response_is_current;
+    use hkask_steer::SteerSurface;
     use hkask_tool_invoker::InvokeError;
+    use std::collections::HashMap;
     use std::time::Duration;
+    use ui::PopoverMenuHandle;
+
+    use super::KanbanPanel;
+
+    static INVOKER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct InvokerRestore(Option<std::sync::Arc<dyn hkask_tool_invoker::ToolInvoker>>);
+    impl Drop for InvokerRestore {
+        fn drop(&mut self) {
+            hkask_tool_invoker::set_tool_invoker(self.0.take());
+        }
+    }
+
+    fn install_invoker(
+        invoker: impl hkask_tool_invoker::ToolInvoker + 'static,
+    ) -> (std::sync::MutexGuard<'static, ()>, InvokerRestore) {
+        let guard = INVOKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
+        hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(invoker)));
+        (guard, restore)
+    }
+
+    /// An invoker that returns pre-built tasks, so a test decides exactly when
+    /// each response lands.
+    struct QueuedTaskInvoker {
+        tasks: std::sync::Arc<
+            std::sync::Mutex<std::collections::VecDeque<Task<Result<String, InvokeError>>>>,
+        >,
+    }
+
+    impl QueuedTaskInvoker {
+        fn new(tasks: Vec<Task<Result<String, InvokeError>>>) -> Self {
+            Self {
+                tasks: std::sync::Arc::new(std::sync::Mutex::new(tasks.into())),
+            }
+        }
+    }
+
+    impl hkask_tool_invoker::ToolInvoker for QueuedTaskInvoker {
+        fn invoke_tool(
+            &self,
+            _server: &str,
+            _tool: &str,
+            _args: serde_json::Value,
+        ) -> Task<Result<String, InvokeError>> {
+            self.tasks
+                .lock()
+                .expect("tasks")
+                .pop_front()
+                .expect("one queued task per invocation")
+        }
+    }
+
+    fn init_test_globals(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            if !cx.has_global::<settings::SettingsStore>() {
+                settings::init(cx);
+            }
+            if !cx.has_global::<theme::GlobalTheme>() {
+                theme_settings::init(theme::LoadThemes::JustBase, cx);
+            }
+        });
+    }
+
+    fn test_panel(cx: &mut gpui::TestAppContext) -> Entity<KanbanPanel> {
+        init_test_globals(cx);
+        cx.new(|cx| {
+            let panel_handle = cx.weak_entity();
+            let thread_picker = hkask_steer::steering_thread_picker(&panel_handle, cx);
+            KanbanPanel {
+                focus_handle: cx.focus_handle(),
+                selected_board_id: None,
+                selection_generation: hkask_panel_ui::RequestGeneration::new(),
+                board_list_generation: hkask_panel_ui::RequestGeneration::new(),
+                board_name: None,
+                boards: Vec::new(),
+                tasks: Vec::new(),
+                last_seen_changes: None,
+                columns: Vec::new(),
+                kanban_widget: None,
+                fetching: false,
+                error: None,
+                mutation_error: None,
+                unreadable_boards: 0,
+                unreadable_tasks: 0,
+                refresh_task: None,
+                last_detail_open: None,
+                task_comments: HashMap::new(),
+                active_action: None,
+                create_task_form: None,
+                edit_task_form: None,
+                spawn_task_form: None,
+                create_board_editor: None,
+                rename_board_editor: None,
+                board_picker: None,
+                board_picker_handle: PopoverMenuHandle::default(),
+                pending_select_board: None,
+                steer: SteerSurface::new(),
+                project: None,
+                fs: None,
+                workspace_handle: None,
+                thread_picker,
+                split: hkask_steer::VerticalSplitState::default(),
+                _subscriptions: Vec::new(),
+            }
+        })
+    }
+
+    fn board_list_response(boards: &[(&str, &str)], changes: u64) -> String {
+        let boards: Vec<_> = boards
+            .iter()
+            .map(|(id, name)| serde_json::json!({ "board_id": id, "name": name, "columns": [] }))
+            .collect();
+        serde_json::json!({
+            "content": { "boards": boards, "changes": changes }
+        })
+        .to_string()
+    }
+
+    fn task_list_response() -> String {
+        serde_json::json!({ "content": { "tasks": [] } }).to_string()
+    }
+
+    fn board(id: &str) -> BoardInfo {
+        BoardInfo {
+            board_id: id.into(),
+            name: id.into(),
+            columns: Vec::new(),
+            done_requires_verification: false,
+            mode: "local".into(),
+        }
+    }
 
     #[test]
     fn serializable_item_registration_is_pinned() {
@@ -2648,5 +2794,84 @@ mod tests {
                 "dispatch literal `{tool}` is not in the nostr-client server's TOOL_NAMES"
             );
         }
+    }
+
+    /// expect: a delete completion clears the selection only when the deleted
+    /// board is still the selected board.
+    #[gpui::test]
+    async fn delete_completion_does_not_clear_a_newer_board_selection(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let panel = test_panel(cx);
+        let executor = cx.background_executor.clone();
+        let (tx1, rx1) = futures::channel::oneshot::channel();
+        let (tx2, rx2) = futures::channel::oneshot::channel();
+        let (tx3, rx3) = futures::channel::oneshot::channel();
+        let (tx4, rx4) = futures::channel::oneshot::channel();
+        let (_guard, _restore) = install_invoker(QueuedTaskInvoker::new(vec![
+            executor.spawn(async move { rx1.await.expect("tx1") }),
+            executor.spawn(async move { rx2.await.expect("tx2") }),
+            executor.spawn(async move { rx3.await.expect("tx3") }),
+            executor.spawn(async move { rx4.await.expect("tx4") }),
+        ]));
+        panel.update(cx, |panel, _| {
+            panel.boards = vec![board("A"), board("B")];
+            panel.selected_board_id = Some("A".into());
+            panel.board_name = Some("A".into());
+        });
+
+        panel.update(cx, |panel, cx| panel.execute_delete_board(cx));
+        panel.update(cx, |panel, cx| panel.select_board("B".into(), cx));
+        tx1.send(Ok(serde_json::json!({ "content": {} }).to_string()))
+            .unwrap();
+        tx2.send(Ok(task_list_response())).unwrap();
+        tx3.send(Ok(board_list_response(&[("A", "A"), ("B", "B")], 2)))
+            .unwrap();
+        tx4.send(Ok(task_list_response())).unwrap();
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.selected_board_id.as_deref(), Some("B"));
+        });
+    }
+
+    /// expect: a slow board-list response cannot clear a selection made after
+    /// the request was dispatched.
+    #[gpui::test]
+    async fn stale_board_list_does_not_clear_newer_selection(cx: &mut gpui::TestAppContext) {
+        let panel = test_panel(cx);
+        let executor = cx.background_executor.clone();
+        let (tx1, rx1) = futures::channel::oneshot::channel();
+        let (tx2, rx2) = futures::channel::oneshot::channel();
+        let (tx3, rx3) = futures::channel::oneshot::channel();
+        let (tx4, rx4) = futures::channel::oneshot::channel();
+        let (_guard, _restore) = install_invoker(QueuedTaskInvoker::new(vec![
+            executor.spawn(async move { rx1.await.expect("tx1") }),
+            executor.spawn(async move { rx2.await.expect("tx2") }),
+            executor.spawn(async move { rx3.await.expect("tx3") }),
+            executor.spawn(async move { rx4.await.expect("tx4") }),
+        ]));
+        panel.update(cx, |panel, _| {
+            panel.boards = vec![board("B")];
+            panel.selected_board_id = Some("B".into());
+            panel.board_name = Some("B".into());
+            panel.last_seen_changes = None;
+        });
+
+        panel.update(cx, |panel, cx| panel.fetch_boards(cx));
+        panel.update(cx, |panel, cx| panel.fetch_boards(cx));
+        tx2.send(Ok(board_list_response(&[("A", "A"), ("B", "B")], 2)))
+            .unwrap();
+        tx3.send(Ok(task_list_response())).unwrap();
+        cx.run_until_parked();
+        tx1.send(Ok(board_list_response(&[("A", "A")], 1))).unwrap();
+        tx4.send(Ok(task_list_response())).unwrap();
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.selected_board_id.as_deref(), Some("B"));
+            assert_eq!(panel.boards.len(), 2);
+            assert_eq!(panel.last_seen_changes, Some(2));
+        });
     }
 }

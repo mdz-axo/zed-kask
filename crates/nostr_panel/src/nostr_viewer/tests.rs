@@ -1460,6 +1460,11 @@ fn a_media_row_offers_a_labelled_fetch_and_shows_the_fetched_image(cx: &mut Test
 /// offered for a retry — an unwired invoker's refusal included.
 #[gpui::test]
 fn a_fetch_refusal_is_visible_and_the_click_is_offered_again(cx: &mut TestAppContext) {
+    let _invoker_guard = INVOKER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
+    hkask_tool_invoker::set_tool_invoker(None);
     cx.update(|cx| {
         if !cx.has_global::<settings::SettingsStore>() {
             settings::init(cx);
@@ -1519,6 +1524,75 @@ fn a_fetch_refusal_is_visible_and_the_click_is_offered_again(cx: &mut TestAppCon
         cx.debug_bounds("nostr-load-image-1").is_some(),
         "a refused fetch leaves the click offered for a retry"
     );
+}
+
+/// expect: the toolbar decode toggle opens the decode bar, and the Decode
+/// button dispatches run_decode — the unwired invoker's refusal is the
+/// observable proof that the click reached the handler.
+#[gpui::test]
+fn decode_button_runs_the_decode_action(cx: &mut TestAppContext) {
+    let _invoker_guard = INVOKER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
+    hkask_tool_invoker::set_tool_invoker(None);
+    cx.update(|cx| {
+        if !cx.has_global::<settings::SettingsStore>() {
+            settings::init(cx);
+        }
+        if !cx.has_global::<theme::GlobalTheme>() {
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+        }
+    });
+    let viewer = cx.new(|_| NostrViewer::new());
+
+    struct Host {
+        viewer: Entity<NostrViewer>,
+    }
+    impl Render for Host {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.viewer.clone())
+        }
+    }
+    let (_, cx) = cx.add_window_view(|_window, _cx| Host {
+        viewer: viewer.clone(),
+    });
+    cx.simulate_resize(size(px(400.), px(700.)));
+    cx.run_until_parked();
+
+    let toggle = cx
+        .debug_bounds("nostr-viewer-decode")
+        .expect("the decode toolbar toggle is laid out");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+
+    let run = cx
+        .debug_bounds("nostr-decode-run")
+        .expect("the decode bar opens with a Decode button");
+    cx.update(|window, cx| {
+        viewer.update(cx, |viewer, cx| {
+            let editor = viewer
+                .decode_editor
+                .as_ref()
+                .expect("the decode editor is created when the bar opens");
+            editor.update(cx, |editor, cx| {
+                editor.set_text("a".repeat(64), window, cx);
+            });
+        });
+    });
+    cx.simulate_click(run.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+
+    viewer.read_with(cx, |viewer, _| {
+        let result = viewer
+            .decode_result
+            .as_ref()
+            .expect("the Decode click produced a result");
+        assert!(
+            result.is_err(),
+            "the unwired invoker's refusal is surfaced by the Decode button"
+        );
+    });
 }
 
 /// expect: the detail keeps the exact UTC reading; the local forms
@@ -2037,7 +2111,17 @@ fn embedded_video_marks_the_retained_widget_visible(cx: &mut TestAppContext) {
     );
 }
 
-static PUBLISH_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static INVOKER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Restore the process-global tool invoker on every test exit path, including
+/// panic. The lock excludes concurrent observers; this guard removes the
+/// sequential residue.
+struct InvokerRestore(Option<std::sync::Arc<dyn hkask_tool_invoker::ToolInvoker>>);
+impl Drop for InvokerRestore {
+    fn drop(&mut self) {
+        hkask_tool_invoker::set_tool_invoker(self.0.take());
+    }
+}
 
 #[derive(Clone)]
 struct FakePublishInvoker {
@@ -2164,9 +2248,10 @@ fn publish_feedback_preserves_each_action_message(cx: &mut TestAppContext) {
             settings::init(cx);
         }
     });
-    let _guard = PUBLISH_TEST_LOCK
+    let _guard = INVOKER_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
     let response = std::sync::Arc::new(std::sync::Mutex::new(Ok(publish_receipt(true))));
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(FakePublishInvoker {
@@ -2193,9 +2278,10 @@ fn publish_feedback_preserves_each_action_message(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn publish_feedback_helper_preserves_error_classes(cx: &mut TestAppContext) {
-    let _guard = PUBLISH_TEST_LOCK
+    let _guard = INVOKER_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
     let viewer = cx.new(|_| NostrViewer::new());
 
     viewer.update(cx, |viewer, cx| {
@@ -2254,9 +2340,10 @@ fn publish_feedback_helper_preserves_error_classes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn publish_actions_keep_the_reentrancy_guard(cx: &mut TestAppContext) {
-    let _guard = PUBLISH_TEST_LOCK
+    let _guard = INVOKER_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(FakePublishInvoker {
         response: std::sync::Arc::new(std::sync::Mutex::new(Ok(publish_receipt(true)))),

@@ -34,6 +34,7 @@ workspace.workspace = true
 
 [dev-dependencies]
 db = { workspace = true, features = ["test-support"] }
+futures.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 hkask-kata-kanban.workspace = true
 settings.workspace = true

@@ -182,6 +182,7 @@ impl CompositionPanel {
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
         self.load_error = None;
+        cx.notify();
         let fs = self.fs.clone();
         let graph_path = self.graph_path.clone();
         let decisions_path = self.decisions_path.clone();
@@ -1058,6 +1059,50 @@ mod panel_tests {
             assert_eq!(view.graph().nodes.len(), 3);
             assert!(view.graph().node("char:elias").is_some());
         });
+    }
+
+    /// expect: starting a reload invalidates the view so the loading state
+    /// can render before the async read completes.
+    #[gpui::test]
+    async fn reload_notifies_when_loading_starts(cx: &mut TestAppContext) {
+        if !cx.has_global::<settings::SettingsStore>() {
+            cx.update(|cx| settings::init(cx));
+        }
+        if !cx.has_global::<theme::GlobalTheme>() {
+            cx.update(|cx| theme_settings::init(theme::LoadThemes::JustBase, cx));
+        }
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            "/project",
+            serde_json::json!({
+                "composition": {
+                    "graph.yaml": "version: 1\nstory:\n  nodes:\n    - id: char:mara\n      golem_class: gc:G1_Character\n      label: Mara\n",
+                    "decisions.md": ""
+                }
+            }),
+        )
+        .await;
+
+        let project = Project::test(fs.clone(), ["/project".as_ref()], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace =
+            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        let panel = workspace.update_in(cx, |workspace, window, cx| {
+            CompositionPanel::new(workspace, window, cx)
+        });
+        cx.run_until_parked();
+
+        let notified = std::rc::Rc::new(std::cell::Cell::new(false));
+        let flag = notified.clone();
+        let _subscription = cx.update(|_window, cx| cx.observe(&panel, move |_, _| flag.set(true)));
+        panel.update(cx, |panel, cx| panel.reload(cx));
+
+        assert!(
+            notified.get(),
+            "reload must notify when it sets the loading state"
+        );
+        cx.run_until_parked();
     }
 }
 

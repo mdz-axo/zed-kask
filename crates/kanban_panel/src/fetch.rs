@@ -40,6 +40,7 @@ impl KanbanPanel {
             return;
         };
 
+        let generation = self.board_list_generation.bump();
         self.fetching = true;
         self.error = None;
         cx.notify();
@@ -58,6 +59,9 @@ impl KanbanPanel {
                 // classification the `Err(_)` branch uses below.
                 if let Some(err) = parse_tool_error(&output) {
                     this.update(cx, |this, cx| {
+                        if !this.board_list_generation.is_current(generation) {
+                            return;
+                        }
                         this.fetching = false;
                         this.error = Some(classify_kanban_fetch_error(
                             err.is_retryable(),
@@ -71,6 +75,9 @@ impl KanbanPanel {
                 let parsed = parse_tool_response(&output)
                     .and_then(|content| serde_json::from_value::<BoardListResponse>(content).ok());
                 this.update(cx, |this, cx| {
+                    if !this.board_list_generation.is_current(generation) {
+                        return;
+                    }
                     this.fetching = false;
                     match parsed {
                         Some(response) => {
@@ -172,6 +179,9 @@ impl KanbanPanel {
             }
             Err(error) => {
                 this.update(cx, |this, cx| {
+                    if !this.board_list_generation.is_current(generation) {
+                        return;
+                    }
                     this.fetching = false;
                     // A transport loss is transient: the refresh loop re-attempts
                     // the board list (it no longer skips ticks when no board is

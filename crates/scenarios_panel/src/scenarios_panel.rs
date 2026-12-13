@@ -207,9 +207,17 @@ pub struct ScenariosPanel {
     /// changes so async detail/linked-board responses captured under an older
     /// selection are dropped instead of overwriting the current project.
     selection_generation: hkask_panel_ui::RequestGeneration,
+    /// Monotonic generation for the project-list fetch. A slow list response
+    /// must not overwrite a newer list or reconcile selection against stale
+    /// rows.
+    project_list_generation: hkask_panel_ui::RequestGeneration,
     /// Monotonic mutation generation. Bumped on every dispatch so only the
     /// newest mutation's response can change panel state.
     mutation_generation: hkask_panel_ui::RequestGeneration,
+    /// Monotonic generation for evidence commits. Separate from
+    /// `mutation_generation` so a commit cannot strand a concurrent
+    /// dispatch_mutation's `submitting` flag.
+    evidence_generation: hkask_panel_ui::RequestGeneration,
     detail: Option<ProjectDetail>,
     linked_tasks: Vec<LinkedKanbanTask>,
     drifts: Vec<DriftKind>,
@@ -264,7 +272,9 @@ impl ScenariosPanel {
                 projects: Vec::new(),
                 selected_project_id: None,
                 selection_generation: hkask_panel_ui::RequestGeneration::new(),
+                project_list_generation: hkask_panel_ui::RequestGeneration::new(),
                 mutation_generation: hkask_panel_ui::RequestGeneration::new(),
+                evidence_generation: hkask_panel_ui::RequestGeneration::new(),
                 detail: None,
                 linked_tasks: Vec::new(),
                 drifts: Vec::new(),
@@ -333,75 +343,82 @@ impl ScenariosPanel {
             cx.notify();
             return;
         };
+        let generation = self.project_list_generation.bump();
         cx.spawn(async move |this, cx| {
             let result = invoker
                 .invoke_tool(SCENARIOS_SERVER, PROJECT_LIST_TOOL, serde_json::json!({}))
                 .await;
-            let _ = this.update(cx, |panel, cx| match result {
-                Ok(raw) => {
-                    if let Some(err) = parse_tool_error(&raw) {
-                        panel.fetch_error = Some(err.message.into());
-                        cx.notify();
-                        return;
-                    }
-                    match parse_tool_response(&raw)
-                        .ok_or_else(|| anyhow::anyhow!("empty tool response"))
-                        .and_then(|v| {
-                            serde_json::from_value::<ProjectListResponse>(v).map_err(Into::into)
-                        }) {
-                        Ok(resp) => {
-                            let changed = panel.last_changes != Some(resp.changes);
-                            panel.last_changes = Some(resp.changes);
-                            panel.projects = resp.projects;
-                            panel.store_errors = resp.store_errors;
-                            panel.fetch_error = None;
+            let _ = this.update(cx, |panel, cx| {
+                if !panel.project_list_generation.is_current(generation) {
+                    return;
+                }
+                match result {
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.fetch_error = Some(err.message.into());
+                            cx.notify();
+                            return;
+                        }
+                        match parse_tool_response(&raw)
+                            .ok_or_else(|| anyhow::anyhow!("empty tool response"))
+                            .and_then(|v| {
+                                serde_json::from_value::<ProjectListResponse>(v).map_err(Into::into)
+                            }) {
+                            Ok(resp) => {
+                                let changed = panel.last_changes != Some(resp.changes);
+                                panel.last_changes = Some(resp.changes);
+                                panel.projects = resp.projects;
+                                panel.store_errors = resp.store_errors;
+                                panel.fetch_error = None;
 
-                            // Reconcile selection against the fresh list so an
-                            // externally or locally deleted project never leaves
-                            // stale detail or an armed delete dialog behind.
-                            let reconciled = reconcile_selected_project(
-                                panel.selected_project_id.as_deref(),
-                                &panel.projects,
-                            );
-                            if reconciled != panel.selected_project_id {
-                                panel.selected_project_id = reconciled;
-                                panel.selection_generation.bump();
-                                panel.detail = None;
-                                panel.graph_widget = None;
-                                panel.last_tree_fingerprint = None;
-                                panel.linked_tasks.clear();
-                                panel.drifts.clear();
-                                panel.steer.invalidate();
-                                if matches!(
-                                    panel.active_form,
-                                    Some(ActiveScenarioForm::ConfirmDeleteProject { .. })
-                                        | Some(ActiveScenarioForm::ConfirmDeleteEvent { .. })
-                                ) {
-                                    // Both confirmations are bound to the
-                                    // project that opened them; a replacement
-                                    // project must not inherit them.
-                                    panel.active_form = None;
-                                }
-                                if panel.selected_project_id.is_some() {
+                                // Reconcile selection against the fresh list so an
+                                // externally or locally deleted project never leaves
+                                // stale detail or an armed delete dialog behind.
+                                let reconciled = reconcile_selected_project(
+                                    panel.selected_project_id.as_deref(),
+                                    &panel.projects,
+                                );
+                                if reconciled != panel.selected_project_id {
+                                    panel.selected_project_id = reconciled;
+                                    panel.selection_generation.bump();
+                                    panel.detail = None;
+                                    panel.graph_widget = None;
+                                    panel.last_tree_fingerprint = None;
+                                    panel.linked_tasks.clear();
+                                    panel.drifts.clear();
+                                    panel.steer.invalidate();
+                                    if matches!(
+                                        panel.active_form,
+                                        Some(ActiveScenarioForm::ConfirmDeleteProject { .. })
+                                            | Some(ActiveScenarioForm::ConfirmDeleteEvent { .. })
+                                    ) {
+                                        // Both confirmations are bound to the
+                                        // project that opened them; a replacement
+                                        // project must not inherit them.
+                                        panel.active_form = None;
+                                    }
+                                    if panel.selected_project_id.is_some() {
+                                        panel.fetch_project_detail(cx);
+                                    }
+                                } else if panel.selected_project_id.is_some()
+                                    && (changed || panel.detail.is_none())
+                                {
                                     panel.fetch_project_detail(cx);
                                 }
-                            } else if panel.selected_project_id.is_some()
-                                && (changed || panel.detail.is_none())
-                            {
-                                panel.fetch_project_detail(cx);
+                                cx.notify();
                             }
-                            cx.notify();
-                        }
-                        Err(err) => {
-                            panel.fetch_error =
-                                Some(format!("Failed to parse project list: {err}").into());
-                            cx.notify();
+                            Err(err) => {
+                                panel.fetch_error =
+                                    Some(format!("Failed to parse project list: {err}").into());
+                                cx.notify();
+                            }
                         }
                     }
-                }
-                Err(err) => {
-                    panel.fetch_error = Some(format!("Scenarios server unreachable: {err}").into());
-                    cx.notify();
+                    Err(err) => {
+                        panel.fetch_error =
+                            Some(format!("Scenarios server unreachable: {err}").into());
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -636,6 +653,7 @@ impl ScenariosPanel {
             "persist": true,
         });
 
+        let evidence_generation = self.evidence_generation.bump();
         self.mutation_error = None;
         self.status_notice = Some("Saving probability update…".into());
         cx.notify();
@@ -644,23 +662,28 @@ impl ScenariosPanel {
             let result = invoker
                 .invoke_tool(SCENARIOS_SERVER, RECOMPUTE_POSTERIORS_TOOL, args)
                 .await;
-            let _ = this.update(cx, |panel, cx| match result {
-                _ if panel.selected_project_id.as_deref() != Some(project_id.as_str()) => {}
-                Ok(raw) => {
-                    if let Some(err) = parse_tool_error(&raw) {
-                        panel.mutation_error = Some(err.message.into());
-                        panel.status_notice = None;
-                    } else {
-                        panel.mutation_error = None;
-                        panel.status_notice = Some("Evidence update saved.".into());
-                        panel.fetch_project_detail(cx);
-                    }
-                    cx.notify();
+            let _ = this.update(cx, |panel, cx| {
+                if !panel.evidence_generation.is_current(evidence_generation) {
+                    return;
                 }
-                Err(err) => {
-                    panel.mutation_error = Some(format!("Commit failed: {err}").into());
-                    panel.status_notice = None;
-                    cx.notify();
+                match result {
+                    _ if panel.selected_project_id.as_deref() != Some(project_id.as_str()) => {}
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.mutation_error = Some(err.message.into());
+                            panel.status_notice = None;
+                        } else {
+                            panel.mutation_error = None;
+                            panel.status_notice = Some("Evidence update saved.".into());
+                            panel.fetch_project_detail(cx);
+                        }
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        panel.mutation_error = Some(format!("Commit failed: {err}").into());
+                        panel.status_notice = None;
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -1777,6 +1800,7 @@ impl ScenariosPanel {
         let Some(invoker) = shared_tool_invoker() else {
             return;
         };
+        let generation = self.selection_generation.get();
         let args = serde_json::json!({
             "board_id": board_id,
             "title": question,
@@ -1787,26 +1811,31 @@ impl ScenariosPanel {
             let result = invoker
                 .invoke_tool(KANBAN_SERVER_NAME, KANBAN_TASK_CREATE_TOOL, args)
                 .await;
-            let _ = this.update(cx, |panel, cx| match result {
-                Ok(raw) => {
-                    if let Some(err) = parse_tool_error(&raw) {
-                        panel.mutation_error = Some(err.message.into());
-                    } else {
-                        panel.status_notice =
-                            Some(format!("Created linked task for {event_id}.").into());
-                        if let Some(bid) = panel
-                            .detail
-                            .as_ref()
-                            .and_then(|d| d.linked_board_id.clone())
-                        {
-                            panel.fetch_linked_board_tasks(bid, cx);
-                        }
-                    }
-                    cx.notify();
+            let _ = this.update(cx, |panel, cx| {
+                if !panel.selection_generation.is_current(generation) {
+                    return;
                 }
-                Err(err) => {
-                    panel.mutation_error = Some(format!("Create task failed: {err}").into());
-                    cx.notify();
+                match result {
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.mutation_error = Some(err.message.into());
+                        } else {
+                            panel.status_notice =
+                                Some(format!("Created linked task for {event_id}.").into());
+                            if let Some(bid) = panel
+                                .detail
+                                .as_ref()
+                                .and_then(|d| d.linked_board_id.clone())
+                            {
+                                panel.fetch_linked_board_tasks(bid, cx);
+                            }
+                        }
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        panel.mutation_error = Some(format!("Create task failed: {err}").into());
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -2373,6 +2402,54 @@ mod tests {
         }
     }
 
+    /// An invoker that returns pre-built tasks, so a test decides exactly when
+    /// each response lands — including an older request landing after a newer one.
+    struct QueuedTaskInvoker {
+        tasks: Arc<
+            std::sync::Mutex<
+                std::collections::VecDeque<Task<Result<String, hkask_tool_invoker::InvokeError>>>,
+            >,
+        >,
+    }
+
+    impl QueuedTaskInvoker {
+        fn new(tasks: Vec<Task<Result<String, hkask_tool_invoker::InvokeError>>>) -> Self {
+            Self {
+                tasks: Arc::new(std::sync::Mutex::new(tasks.into())),
+            }
+        }
+    }
+
+    impl hkask_tool_invoker::ToolInvoker for QueuedTaskInvoker {
+        fn invoke_tool(
+            &self,
+            _server: &str,
+            _tool: &str,
+            _args: serde_json::Value,
+        ) -> Task<Result<String, hkask_tool_invoker::InvokeError>> {
+            self.tasks
+                .lock()
+                .expect("tasks")
+                .pop_front()
+                .expect("one queued task per invocation")
+        }
+    }
+
+    fn project_list_response(projects: &[(&str, &str)], changes: u64) -> String {
+        let projects: Vec<_> = projects
+            .iter()
+            .map(|(id, subject)| serde_json::json!({ "project_id": id, "subject": subject }))
+            .collect();
+        serde_json::json!({
+            "content": { "projects": projects, "changes": changes, "store_errors": [] }
+        })
+        .to_string()
+    }
+
+    fn tool_error(message: &str) -> String {
+        serde_json::json!({ "error": message, "kind": "unavailable" }).to_string()
+    }
+
     fn test_panel(cx: &mut Context<ScenariosPanel>) -> ScenariosPanel {
         let weak = cx.weak_entity();
         let thread_picker = hkask_steer::steering_thread_picker(&weak, cx);
@@ -2380,7 +2457,9 @@ mod tests {
             projects: Vec::new(),
             selected_project_id: None,
             selection_generation: hkask_panel_ui::RequestGeneration::new(),
+            project_list_generation: hkask_panel_ui::RequestGeneration::new(),
             mutation_generation: hkask_panel_ui::RequestGeneration::new(),
+            evidence_generation: hkask_panel_ui::RequestGeneration::new(),
             detail: None,
             linked_tasks: Vec::new(),
             drifts: Vec::new(),
@@ -2961,5 +3040,200 @@ mod tests {
                 "dispatch literal `{tool}` is not in the kata-kanban server's TOOL_NAMES"
             );
         }
+    }
+
+    /// expect: a slow project-list response cannot overwrite a newer list or
+    /// move the selection to a project the operator did not choose.
+    #[gpui::test]
+    async fn stale_project_list_response_does_not_replace_newer_selection(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (panel, cx) = add_test_panel(cx);
+        let executor = cx.background_executor.clone();
+        let (tx1, rx1) = futures::channel::oneshot::channel();
+        let (tx2, rx2) = futures::channel::oneshot::channel();
+        let (tx3, rx3) = futures::channel::oneshot::channel();
+        let (tx4, rx4) = futures::channel::oneshot::channel();
+        let _guard = install_invoker(QueuedTaskInvoker::new(vec![
+            executor.spawn(async move { rx1.await.expect("tx1") }),
+            executor.spawn(async move { rx2.await.expect("tx2") }),
+            executor.spawn(async move { rx3.await.expect("tx3") }),
+            executor.spawn(async move { rx4.await.expect("tx4") }),
+        ]));
+        panel.update(cx, |panel, _| {
+            panel.selected_project_id = Some("P1".into());
+            panel.detail = None;
+            panel.last_changes = None;
+        });
+
+        panel.update(cx, |panel, cx| panel.fetch_projects(cx));
+        panel.update(cx, |panel, cx| panel.fetch_projects(cx));
+        tx2.send(Ok(project_list_response(&[("P1", "P1"), ("P2", "P2")], 2)))
+            .unwrap();
+        tx3.send(Ok(tool_error("skip"))).unwrap();
+        cx.run_until_parked();
+        tx1.send(Ok(project_list_response(&[("P2", "P2")], 1)))
+            .unwrap();
+        tx4.send(Ok(tool_error("skip"))).unwrap();
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.selected_project_id.as_deref(), Some("P1"));
+            assert_eq!(
+                panel
+                    .projects
+                    .iter()
+                    .map(|project| project.project_id.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["P1", "P2"]
+            );
+            assert_eq!(panel.last_changes, Some(2));
+        });
+    }
+
+    /// expect: an older evidence-commit failure cannot overwrite the newer
+    /// commit's success status.
+    #[gpui::test]
+    async fn stale_evidence_commit_does_not_overwrite_newer_status(cx: &mut gpui::TestAppContext) {
+        let (panel, cx) = add_test_panel(cx);
+        let executor = cx.background_executor.clone();
+        let (tx1, rx1) = futures::channel::oneshot::channel();
+        let (tx2, rx2) = futures::channel::oneshot::channel();
+        let (tx3, rx3) = futures::channel::oneshot::channel();
+        let _guard = install_invoker(QueuedTaskInvoker::new(vec![
+            executor.spawn(async move { rx1.await.expect("tx1") }),
+            executor.spawn(async move { rx2.await.expect("tx2") }),
+            executor.spawn(async move { rx3.await.expect("tx3") }),
+        ]));
+        panel.update(cx, |panel, _| {
+            panel.selected_project_id = Some("P1".into());
+            panel.detail = Some(sample_detail());
+            panel.mutation_error = None;
+            panel.status_notice = None;
+        });
+        let items = vec![EvidenceCommitItem {
+            event_id: "e1".into(),
+            kind: EvidenceKind::Hard(1.0),
+        }];
+
+        panel.update(cx, |panel, cx| {
+            panel.commit_graph_evidence("P1", items.clone(), cx)
+        });
+        panel.update(cx, |panel, cx| panel.commit_graph_evidence("P1", items, cx));
+        tx2.send(Ok(serde_json::json!({ "content": {} }).to_string()))
+            .unwrap();
+        tx3.send(Ok(tool_error("skip"))).unwrap();
+        cx.run_until_parked();
+        tx1.send(Ok(tool_error("first commit failed"))).unwrap();
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.mutation_error, None);
+            assert_eq!(
+                panel.status_notice.as_deref(),
+                Some("Evidence update saved.")
+            );
+        });
+    }
+
+    /// expect: an evidence commit does not invalidate a concurrent
+    /// dispatch_mutation, whose submitting flag must still clear.
+    #[gpui::test]
+    async fn evidence_commit_does_not_strand_a_concurrent_mutation(cx: &mut gpui::TestAppContext) {
+        let (panel, cx) = add_test_panel(cx);
+        let executor = cx.background_executor.clone();
+        let (tx1, rx1) = futures::channel::oneshot::channel();
+        let (tx2, rx2) = futures::channel::oneshot::channel();
+        let (tx3, rx3) = futures::channel::oneshot::channel();
+        let _guard = install_invoker(QueuedTaskInvoker::new(vec![
+            executor.spawn(async move { rx1.await.expect("tx1") }),
+            executor.spawn(async move { rx2.await.expect("tx2") }),
+            executor.spawn(async move { rx3.await.expect("tx3") }),
+        ]));
+        panel.update(cx, |panel, _| {
+            panel.selected_project_id = Some("P1".into());
+            panel.detail = Some(sample_detail());
+            panel.mutation_error = None;
+            panel.status_notice = None;
+        });
+        let items = vec![EvidenceCommitItem {
+            event_id: "e1".into(),
+            kind: EvidenceKind::Hard(1.0),
+        }];
+
+        panel.update(cx, |panel, cx| {
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({}),
+                "test mutation",
+                |panel, _cx| {
+                    panel.status_notice = Some("dispatch done".into());
+                },
+            );
+        });
+        panel.update(cx, |panel, cx| panel.commit_graph_evidence("P1", items, cx));
+        tx2.send(Ok(serde_json::json!({ "content": {} }).to_string()))
+            .unwrap();
+        tx3.send(Ok(tool_error("skip"))).unwrap();
+        cx.run_until_parked();
+        tx1.send(Ok(serde_json::json!({ "content": {} }).to_string()))
+            .unwrap();
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert!(!panel.submitting);
+            assert_eq!(panel.status_notice.as_deref(), Some("dispatch done"));
+        });
+    }
+
+    /// expect: linked-task completion feedback belongs to the project that
+    /// started it, not whichever project is selected when it lands.
+    #[gpui::test]
+    async fn linked_task_feedback_does_not_leak_into_a_new_project(cx: &mut gpui::TestAppContext) {
+        let (panel, cx) = add_test_panel(cx);
+        let executor = cx.background_executor.clone();
+        let (tx1, rx1) = futures::channel::oneshot::channel();
+        let (tx2, rx2) = futures::channel::oneshot::channel();
+        let _guard = install_invoker(QueuedTaskInvoker::new(vec![
+            executor.spawn(async move { rx1.await.expect("tx1") }),
+            executor.spawn(async move { rx2.await.expect("tx2") }),
+        ]));
+        panel.update(cx, |panel, _| {
+            panel.selected_project_id = Some("P1".into());
+            let mut detail = sample_detail();
+            detail.linked_board_id = Some("B1".into());
+            panel.detail = Some(detail);
+            panel.status_notice = None;
+            panel.mutation_error = None;
+        });
+
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.create_linked_kanban_task("e1".into(), "Question?".into(), window, cx)
+            });
+        });
+        panel.update(cx, |panel, cx| panel.select_project("P2".into(), cx));
+        panel.update(cx, |panel, _| {
+            let mut detail = sample_detail();
+            detail.project_id = "P2".into();
+            detail.linked_board_id = Some("B2".into());
+            panel.detail = Some(detail);
+        });
+        tx1.send(Ok(
+            serde_json::json!({ "content": { "task_id": "t1" } }).to_string()
+        ))
+        .unwrap();
+        cx.run_until_parked();
+        tx2.send(Ok(
+            serde_json::json!({ "content": { "tasks": [] } }).to_string()
+        ))
+        .unwrap();
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.status_notice, None);
+            assert_eq!(panel.mutation_error, None);
+        });
     }
 }
