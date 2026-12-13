@@ -489,7 +489,7 @@ refresh/steer/stale-selection coverage but no board-identity coverage):
   board's id.
 - **T10 (R2)**: the steer system prompt carries the active board's name and
   id (extend `steer_prompt_is_scoped_to_the_selected_board`,
-  `kanban_panel.rs:1943-1966`).
+  `crates/kanban_panel/src/tests.rs:599-622`).
 - **T11 (G8, red-first)**: after the selected board's row changes in a
   board-list read (rename, external edit), the panel's identity surfaces show
   the new name within one refresh tick. Falsifier: today the identity never
