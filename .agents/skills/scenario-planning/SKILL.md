@@ -60,10 +60,11 @@ Keep project-goal acceptance separate from scenario event resolution and project
    proceeding; if well_specified, a base rate may suffice — say so and
    stop unless the operator wants the full project anyway.
 2. Render `scenario-planning/type-framing` with the scenario type (one
-   of MAIA's four: company_update, company_analysis, emerging_economic,
-   economic_potential — from the framing conversation's use case or the
-   operator's declaration) and the subject. Carry its defaults — horizon,
-   subject semantics, event question patterns — into the framing
+   of the four generalized types grounded in Börjeson et al. 2006 / van Notten
+   et al. 2003 / van der Heijden: `periodic_tracking`, `strategic_decision`,
+   `structural_shift`, `normative_pathway` — from the framing conversation's
+   use case or the operator's declaration) and the subject. Carry its defaults
+   — horizon, subject semantics, event question patterns — into the framing
    conversation.
 3. Call `scenario_frame` with the subject. Run the 7-turn framing
    conversation it prescribes WITH the operator — you are the coach,
@@ -249,9 +250,9 @@ declarations remain unscored history; never repair them by post-outcome admissio
 
 `bash kask/scripts/check-skill-lisp-forms.sh` evaluates the authored `SP-1`, `SP-2`, and `SP-3` (their `lisp-receipts` blocks beside the forms): `SP-1` over two distinct high-importance/high-uncertainty axes, fewer than two uncertainties, an axis outside Q1, duplicate axes with a non-numeric rating, and malformed `driving_forces`; `SP-2` over four divergent scenarios at 0.8/0.7/0.6 (pass), divergence 0.59 and 0.5 (revise, named), three scenarios, the parametric flag set, a render whose findings disagree with the computed verdict, a textual score and a score above 1 (malformed); `SP-3` over two past-deadline events both scored (complete), a third past-deadline event unscored (unresolved, named), an unmatched outcome id, zero scored, a null response, and twelve scored (calibration claimable). `bash kask/scripts/cargo-test-nonzero.sh -p agent --lib scenario_planning_` runs the authored `due.jq` over events before, on and after today.
 
-Render `scenario-planning/type-framing` once per MAIA type
-(company_update, company_analysis, emerging_economic,
-economic_potential) — each render emits that type's default horizon,
+Render `scenario-planning/type-framing` once per scenario type
+(`periodic_tracking`, `strategic_decision`, `structural_shift`,
+`normative_pathway`) — each render emits that type's default horizon,
 subject semantics, and event question patterns. Render
 `scenario-planning/scenario-quality-gate` with a FOUR-scenario
 divergent set (one per quadrant — the exactly-four threshold is part of
@@ -276,7 +277,7 @@ Copyable `render_template` context blocks (field names and types from each templ
 `scenario-planning/type-framing`:
 ```json
 {
-  "scenario_type": "<company_update|company_analysis|emerging_economic|economic_potential>",
+  "scenario_type": "<periodic_tracking|strategic_decision|structural_shift|normative_pathway>",
   "subject": "<subject>"
 }
 ```

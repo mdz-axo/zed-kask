@@ -188,7 +188,7 @@ pub(crate) fn build_event_tree(events: &[ScenarioEvent]) -> Result<EventTree, Sc
     let scenario_type = events
         .first()
         .map(|e| e.scenario_type)
-        .unwrap_or(ScenarioType::CompanyAnalysis);
+        .unwrap_or(ScenarioType::StrategicDecision);
 
     Ok(EventTree {
         subject,
@@ -440,7 +440,7 @@ mod tests {
             question: format!("Does event {id} occur?"),
             deadline: NaiveDate::from_ymd_opt(2027, 12, 31).expect("valid static date"),
             time_horizon: TimeHorizon::Strategic,
-            scenario_type: ScenarioType::CompanyAnalysis,
+            scenario_type: ScenarioType::StrategicDecision,
             subject: "topo-tests".to_string(),
             probability: 0.5,
             basis: None,

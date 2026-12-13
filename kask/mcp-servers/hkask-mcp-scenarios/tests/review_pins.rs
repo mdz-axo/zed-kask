@@ -76,7 +76,7 @@ fn event(id: &str, probability: f64, depends_on: Value) -> Value {
     json!({
         "id": id, "name": id, "question": format!("Will {id} happen?"),
         "deadline": "2026-10-20", "time_horizon": "tactical",
-        "scenario_type": "emerging_economic", "subject": "pins",
+        "scenario_type": "structural_shift", "subject": "pins",
         "probability": probability, "depends_on": depends_on,
         "sub_questions": [], "update_count": 0
     })
@@ -133,7 +133,7 @@ async fn a_value_outside_a_closed_vocabulary_is_refused_by_name() {
             json!({"subject": "pins", "scenario_type": "long_term"})
         ),
         InvalidArgument,
-        "company_update, company_analysis, emerging_economic, economic_potential",
+        "periodic_tracking, strategic_decision, structural_shift, normative_pathway",
     );
     refused(
         wire!(server, scenario_frame, json!({"subject": " "})),

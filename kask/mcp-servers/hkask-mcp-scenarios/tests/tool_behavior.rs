@@ -420,7 +420,7 @@ fn independent_event(identifier: &str, name: &str, probability: f64) -> Scenario
         question: format!("Will {name} occur by 2027-12-31?"),
         deadline: before_cutoff().date_naive(),
         time_horizon: TimeHorizon::Strategic,
-        scenario_type: ScenarioType::CompanyAnalysis,
+        scenario_type: ScenarioType::StrategicDecision,
         subject: "ACME".to_string(),
         probability,
         basis: None,
@@ -2297,7 +2297,7 @@ async fn scenario_build_extracts_an_event_scaffold() {
         BuildEventsRequest {
             subject: "ACME".into(),
             time_horizon: Some("strategic".into()),
-            scenario_type: Some("company_analysis".into()),
+            scenario_type: Some("strategic_decision".into()),
             context: Some("ACME faces margin pressure from input costs.".into()),
             max_events: Some(3),
         }
@@ -3120,7 +3120,7 @@ async fn project_list_and_get_match_the_literal_wire_shape() {
     assert_eq!(summary["focal_question"], "Will ACME ship v2 by Q4?");
     assert_eq!(summary["action_deadline"], "2027-06-01");
     assert_eq!(summary["time_horizon"], "tactical");
-    assert_eq!(summary["scenario_type"], "company_analysis");
+    assert_eq!(summary["scenario_type"], "strategic_decision");
     assert_eq!(summary["event_count"], 2);
     assert!(summary["joint_probability"].is_f64());
     assert_eq!(summary["linked_board_id"], "board-acme");
@@ -3223,7 +3223,7 @@ async fn project_list_and_get_match_the_literal_wire_shape() {
     );
     assert_eq!(tree["subject"], "ACME");
     assert_eq!(tree["time_horizon"], "strategic");
-    assert_eq!(tree["scenario_type"], "company_analysis");
+    assert_eq!(tree["scenario_type"], "strategic_decision");
     assert_eq!(tree["event_count"], 2);
     assert!(tree["joint_probability"].is_f64());
     assert!(tree["root_ids"].is_array());
@@ -3257,7 +3257,7 @@ async fn project_list_and_get_match_the_literal_wire_shape() {
     assert!(node["question"].is_string());
     assert!(node["deadline"].is_string());
     assert_eq!(node["time_horizon"], "strategic");
-    assert_eq!(node["scenario_type"], "company_analysis");
+    assert_eq!(node["scenario_type"], "strategic_decision");
     assert_eq!(node["subject"], "ACME");
     assert!(node["probability"].is_f64());
     assert!(node["marginal_probability"].is_f64());

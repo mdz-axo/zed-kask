@@ -48,7 +48,7 @@ fn event(id: &str, probability: f64, depends_on: Vec<EventDependency>) -> Scenar
         question: format!("Does event {id} occur?"),
         deadline: NaiveDate::from_ymd_opt(2027, 12, 31).expect("valid static date"),
         time_horizon: TimeHorizon::Strategic,
-        scenario_type: ScenarioType::CompanyAnalysis,
+        scenario_type: ScenarioType::StrategicDecision,
         subject: "property-tests".to_string(),
         probability,
         basis: None,

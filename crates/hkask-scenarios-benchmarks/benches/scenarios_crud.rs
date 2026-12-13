@@ -53,7 +53,7 @@ fn synthetic_project(event_count: usize) -> (ProjectDetail, Vec<LinkedKanbanTask
             question: format!("Will milestone {i} occur before {deadline}?"),
             deadline: deadline.clone(),
             time_horizon: horizon.to_string(),
-            scenario_type: "company_analysis".to_string(),
+            scenario_type: "strategic_decision".to_string(),
             subject: "BENCH".to_string(),
             probability: prob,
             marginal_probability: prob,
@@ -107,7 +107,7 @@ fn synthetic_project(event_count: usize) -> (ProjectDetail, Vec<LinkedKanbanTask
         last_tree: Some(EventTreeView {
             subject: "BENCH".to_string(),
             time_horizon: "strategic".to_string(),
-            scenario_type: "company_analysis".to_string(),
+            scenario_type: "strategic_decision".to_string(),
             event_count,
             joint_probability: 0.05,
             root_ids,

@@ -1349,7 +1349,7 @@ impl ScenariosServer {
                      - deadline: YYYY-MM-DD\n\
                      - time_horizon: 'tactical', 'strategic', or 'long_term'
 \
-                     - scenario_type: 'company_update', 'company_analysis', 'emerging_economic', or 'economic_potential'
+                     - scenario_type: 'periodic_tracking', 'strategic_decision', 'structural_shift', or 'normative_pathway'
 \
                      - subject: the subject under analysis
 \
@@ -2413,7 +2413,7 @@ fn parse_time_horizon(value: Option<&str>) -> Result<TimeHorizon, McpToolError> 
 
 fn parse_scenario_type(value: Option<&str>) -> Result<ScenarioType, McpToolError> {
     let Some(value) = value else {
-        return Ok(ScenarioType::CompanyAnalysis);
+        return Ok(ScenarioType::StrategicDecision);
     };
     ScenarioType::parse(value).ok_or_else(|| {
         McpToolError::invalid_argument(format!(
