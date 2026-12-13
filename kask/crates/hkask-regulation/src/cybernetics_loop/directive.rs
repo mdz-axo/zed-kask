@@ -4,10 +4,11 @@
 //! facade) drains the directive channel and calls `handle_curation_directive`,
 //! which dampens repeated directives, applies each via `apply_directive`, and
 //! persists an acknowledgment carrying the ACTUAL outcome (`DirectiveOutcome`):
-//! "applied" when a supported effect changed live state, and the escalation
-//! delivery states ("confirmed"/"attempted"/"missing_sink") for
-//! `EscalateDomain`. Dampened directives produce no acknowledgment. The
-//! `apply_*` methods are directive-internal.
+//! "applied" when a supported effect changed live state, "no_effect" when the
+//! requested state already held, and the escalation delivery states
+//! ("confirmed"/"attempted"/"missing_sink") for `EscalateDomain`. Dampened
+//! directives produce no acknowledgment. The `apply_*` methods are
+//! directive-internal.
 
 use hkask_types::CuratorDirective;
 use hkask_types::WebID;
@@ -21,6 +22,8 @@ use hkask_types::event::{CyclePhase, RegulationRecord, Span, SpanKind};
 enum DirectiveOutcome {
     /// A supported effect was applied to live state.
     Applied,
+    /// The requested state already held; nothing changed.
+    NoEffect,
     /// An explicit escalation was routed to the review board.
     Escalated(EscalationDelivery),
 }
@@ -43,9 +46,18 @@ enum EscalationDelivery {
 }
 
 impl DirectiveOutcome {
+    fn from_effect(changed: bool) -> Self {
+        if changed {
+            Self::Applied
+        } else {
+            Self::NoEffect
+        }
+    }
+
     fn as_str(&self) -> &'static str {
         match self {
             Self::Applied => "applied",
+            Self::NoEffect => "no_effect",
             Self::Escalated(EscalationDelivery::Confirmed(_)) => "confirmed",
             Self::Escalated(EscalationDelivery::Attempted) => "attempted",
             Self::Escalated(EscalationDelivery::MissingSink) => "missing_sink",
@@ -87,24 +99,24 @@ impl super::CyberneticsLoop {
                 domain,
                 new_threshold,
             } => {
-                self.apply_calibrate_threshold(&domain, new_threshold).await;
-                (DirectiveOutcome::Applied, None)
+                let changed = self.apply_calibrate_threshold(&domain, new_threshold).await;
+                (DirectiveOutcome::from_effect(changed), None)
             }
             CuratorDirective::OverrideEnergyBudget { agent, new_budget } => {
                 self.apply_override_cap(agent, new_budget).await;
                 (DirectiveOutcome::Applied, None)
             }
             CuratorDirective::ClearOverride { agent } => {
-                self.apply_clear_override(agent).await;
-                (DirectiveOutcome::Applied, None)
+                let changed = self.apply_clear_override(agent).await;
+                (DirectiveOutcome::from_effect(changed), None)
             }
             CuratorDirective::ReplenishBudget {
                 agent,
                 amount,
                 priority,
             } => {
-                self.apply_credit_calls(agent, amount, priority).await;
-                (DirectiveOutcome::Applied, None)
+                let changed = self.apply_credit_calls(agent, amount, priority).await;
+                (DirectiveOutcome::from_effect(changed), None)
             }
             CuratorDirective::EscalateDomain {
                 domain,
@@ -187,16 +199,19 @@ impl super::CyberneticsLoop {
         (DirectiveOutcome::Escalated(delivery), Some(payload))
     }
 
-    async fn apply_calibrate_threshold(&self, domain: &str, new_threshold: u64) {
+    async fn apply_calibrate_threshold(&self, domain: &str, new_threshold: u64) -> bool {
         let ledger = self.ledger.read().await;
-        ledger.calibrate_threshold(domain, new_threshold).await;
+        let changed = ledger.calibrate_threshold(domain, new_threshold).await;
         drop(ledger);
-        tracing::info!(
-            target: "reg.cybernetics",
-            domain = domain,
-            new_threshold = new_threshold,
-            "Applied CalibrateThreshold directive from Curation"
-        );
+        if changed {
+            tracing::info!(
+                target: "reg.cybernetics",
+                domain = domain,
+                new_threshold = new_threshold,
+                "Applied CalibrateThreshold directive from Curation"
+            );
+        }
+        changed
     }
 
     /// Curation override: install a new call ceiling for an agent. Survives
@@ -211,17 +226,17 @@ impl super::CyberneticsLoop {
 
     /// Removes a curation override, restoring the agent's original ceiling and
     /// resetting its remaining calls to that ceiling.
-    async fn apply_clear_override(&self, agent: WebID) {
+    async fn apply_clear_override(&self, agent: WebID) -> bool {
         self.call_cap_manager
             .read()
             .await
             .clear_override(agent)
-            .await;
+            .await
     }
 
     /// Credit `amount` calls to an agent (curation `ReplenishBudget` directive),
     /// scaled by the directive's priority weight (0.0–1.0, default 1.0).
-    async fn apply_credit_calls(&self, agent: WebID, amount: u64, priority: Option<f64>) {
+    async fn apply_credit_calls(&self, agent: WebID, amount: u64, priority: Option<f64>) -> bool {
         let weight = priority.unwrap_or(1.0).clamp(0.0, 1.0);
         let scaled = (amount as f64 * weight)
             .round()
@@ -230,7 +245,7 @@ impl super::CyberneticsLoop {
             .read()
             .await
             .credit(&agent, scaled)
-            .await;
+            .await
     }
 
     fn persist_directive_acknowledgment(

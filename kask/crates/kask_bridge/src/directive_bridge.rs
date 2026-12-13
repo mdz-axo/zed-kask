@@ -7,6 +7,7 @@
 //! unbounded channel that `CyberneticsLoop::process_inbox` drains.
 
 use agent::CuratorDirectiveRequest;
+use agent::CuratorDirectiveSeverity;
 use agent::CuratorDirectiveSink;
 use hkask_types::WebID;
 use hkask_types::curator::{CuratorDirective, EscalationSeverity};
@@ -18,7 +19,7 @@ use tokio::sync::mpsc::UnboundedSender;
 /// backpressure). Dampening is checked asynchronously in
 /// `CyberneticsLoop::process_inbox`, not at send time — `send_directive`
 /// returns `Ok(true)` when the directive is queued, and the Curator can
-/// verify the outcome via `curator_status` on the next tick.
+/// verify the outcome from the loop's directive acknowledgment.
 ///
 /// When the composition root did not start regulation ticking
 /// (`kask.curator.always_on=false`), the sink refuses the directive instead
@@ -39,11 +40,11 @@ impl BridgeCuratorDirectiveSink {
     }
 }
 
-fn parse_severity(s: &str) -> EscalationSeverity {
-    match s.to_lowercase().as_str() {
-        "info" => EscalationSeverity::Info,
-        "critical" => EscalationSeverity::Critical,
-        _ => EscalationSeverity::Warning,
+fn convert_severity(severity: CuratorDirectiveSeverity) -> EscalationSeverity {
+    match severity {
+        CuratorDirectiveSeverity::Info => EscalationSeverity::Info,
+        CuratorDirectiveSeverity::Warning => EscalationSeverity::Warning,
+        CuratorDirectiveSeverity::Critical => EscalationSeverity::Critical,
     }
 }
 
@@ -80,7 +81,7 @@ fn convert(req: CuratorDirectiveRequest) -> CuratorDirective {
             evidence,
         } => CuratorDirective::EscalateDomain {
             domain,
-            severity: parse_severity(&severity),
+            severity: convert_severity(severity),
             evidence,
         },
     }
@@ -115,7 +116,7 @@ mod tests {
     fn escalate() -> CuratorDirectiveRequest {
         CuratorDirectiveRequest::EscalateDomain {
             domain: "inference".to_string(),
-            severity: "critical".to_string(),
+            severity: CuratorDirectiveSeverity::Critical,
             evidence: "provider wedged".to_string(),
         }
     }
@@ -140,5 +141,32 @@ mod tests {
 
         assert_eq!(sink.send_directive(escalate()), Ok(true));
         assert!(rx.try_recv().is_ok());
+    }
+
+    /// The closed tool-local vocabulary converts exhaustively; no unknown
+    /// string can fall through to Warning.
+    #[test]
+    fn severity_conversion_is_total() {
+        for (input, expected) in [
+            (CuratorDirectiveSeverity::Info, EscalationSeverity::Info),
+            (
+                CuratorDirectiveSeverity::Warning,
+                EscalationSeverity::Warning,
+            ),
+            (
+                CuratorDirectiveSeverity::Critical,
+                EscalationSeverity::Critical,
+            ),
+        ] {
+            let converted = convert(CuratorDirectiveRequest::EscalateDomain {
+                domain: "inference".to_string(),
+                severity: input,
+                evidence: "evidence".to_string(),
+            });
+            let CuratorDirective::EscalateDomain { severity, .. } = converted else {
+                panic!("escalate directive must convert to EscalateDomain");
+            };
+            assert_eq!(severity, expected);
+        }
     }
 }

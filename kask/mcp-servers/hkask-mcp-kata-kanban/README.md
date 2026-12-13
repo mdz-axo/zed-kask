@@ -28,7 +28,7 @@ Twenty-nine registered tools (pinned against the live `tool_router()` by
 | `kanban_task_move` | Move a task to a new column (status transition); on verification-gated boards (e.g. the Algedonic review board), Done is reachable only via `kanban_task_verify` |
 | `kanban_task_assign` | Claim an unassigned task as the authenticated caller (no arbitrary-agent assignment; the caller's identity is the assignee) |
 | `kanban_task_claim_next` | Pull the next claimable task: one transaction assigns the caller and moves the oldest unassigned Ready task to In Progress, skipping operator-reserved tasks and honoring the In Progress WIP limit (replay-protected by an optional idempotency key) |
-| `kanban_task_verify` | Record verification evidence for a Review task — the user's confirmation text is the pass signal (criteria guide work but do not gate completion; only the operator's relayed confirmation moves Review to Done) |
+| `kanban_task_verify` | Record caller-supplied task-owner verification evidence for a Review task and move it to Done (criteria guide work but do not gate completion). The evidence is not a native human acceptance; goal closure carries that authority separately. |
 | `kanban_task_reopen` | Reopen a completed task (Done → InProgress); refused when In Progress is at its WIP limit or the board has no In Progress column |
 | `kanban_task_delete` | Delete a task and its board index entry (task owner only) |
 | `kanban_task_unassign` | Remove a task's assignee (task owner only) |

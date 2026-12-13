@@ -37,6 +37,9 @@ pub struct RuntimeAlert {
     pub deficit: u64,
     pub threshold: u64,
     pub severity: EscalationSeverity,
+    /// Whether this alert is on the escalation path (Critical in the
+    /// constructors). This is not a reviewed/delivered flag: reviewed-clear
+    /// retains every Critical alert regardless of this bit.
     pub escalated: bool,
     #[serde(default = "default_datetime")]
     pub timestamp: DateTime<Utc>,
@@ -248,11 +251,21 @@ impl AlgedonicManager {
         self.outcome_critical_threshold = critical;
     }
 
-    /// Set expected variety for a specific domain.
+    /// Set expected variety for a specific domain. Returns whether the
+    /// effective value changed; setting the current value is a no-op.
     ///
     /// expect: "The system escalates variety deficits through binary-threshold algedonic alerting"
-    pub(crate) fn set_expected_variety(&mut self, domain: &str, expected: u64) {
+    pub(crate) fn set_expected_variety(&mut self, domain: &str, expected: u64) -> bool {
+        let current = self
+            .expected_variety
+            .get(domain)
+            .copied()
+            .unwrap_or(self.default_expected_variety);
+        if current == expected {
+            return false;
+        }
         self.expected_variety.insert(domain.to_string(), expected);
+        true
     }
 
     /// Check variety counter and generate alert using binary thresholds.
@@ -526,20 +539,17 @@ impl AlgedonicManager {
     }
 
     /// Clear non-critical diagnostic history as an explicit maintenance
-    /// action, not as a board-review step. Retains unresolved Critical alerts;
+    /// action, not as a board-review step. Retains every Critical alert;
     /// clearing those could discard the live signal.
     ///
-    /// `retain_unresolved` controls what survives: when `true` (the default
-    /// from `RegulationLedger`), only Info and Warning alerts and already-
-    /// escalated Critical alerts are cleared. When `false`, the entire log
-    /// is cleared.
-    pub(crate) fn clear_reviewed(&mut self, retain_unresolved: bool) {
-        if retain_unresolved {
-            // Retain Critical alerts that have not been escalated yet —
-            // these are the live signals the operator needs to act on.
-            // Everything else (Info, Warning, escalated Critical) has been
-            // reviewed or persisted and can be cleared.
-            self.alerts.retain(|a| a.is_critical() && !a.escalated);
+    /// `retain_critical` controls what survives: when `true` (the default
+    /// from `RegulationLedger`), only Info and Warning alerts are cleared.
+    /// `RuntimeAlert::escalated` marks escalation-worthiness, not human review,
+    /// so it cannot distinguish a reviewed Critical from an unreviewed one.
+    /// When `false`, the entire log is cleared.
+    pub(crate) fn clear_reviewed(&mut self, retain_critical: bool) {
+        if retain_critical {
+            self.alerts.retain(|a| a.is_critical());
         } else {
             self.alerts.clear();
         }

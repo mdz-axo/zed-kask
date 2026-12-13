@@ -27,9 +27,11 @@ impl VerificationCriterion {
 
 /// Verification — result of task verification.
 ///
-/// Produced by `task_verify`: a human-in-the-loop confirmation — the user's
-/// evidence text is the pass signal (criteria guide work but do not gate
-/// completion; there is no LLM-mediated evaluation path in task_verify).
+/// Produced by `task_verify`: task-owner evidence recorded through the
+/// governed tool boundary. The evidence is caller-supplied, not a native
+/// human acceptance; goal closure carries that authority separately.
+/// Criteria guide work but do not gate completion, and there is no
+/// LLM-mediated evaluation path in task_verify.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Verification {

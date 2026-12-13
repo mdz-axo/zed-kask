@@ -772,19 +772,19 @@ impl RegulationLedger {
     /// Clear reviewed alerts from the in-memory algedonic log.
     ///
     /// Separate log-maintenance operation; the review workflow neither calls
-    /// it nor uses it to verify a board card. Retains unresolved Critical
-    /// alerts so the live signal is not lost.
+    /// it nor uses it to verify a board card. Retains every Critical alert
+    /// so the live signal is not lost.
     ///
     /// expect: "The system provides homeostatic self-regulation through variety tracking, algedonic alerting, and regulation record observation"
     /// \[P9\] Motivating: Homeostatic Self-Regulation — clearing reviewed alerts closes the review loop
-    /// post: reviewed alerts cleared from the in-memory log; unresolved Critical alerts retained
+    /// post: reviewed alerts cleared from the in-memory log; every Critical alert retained
     pub async fn clear_reviewed_alerts(&self) {
         let state = self.state.write().await;
         let mut mgr = state.algedonic.write();
         mgr.clear_reviewed(true);
     }
 
-    /// Clear ALL alerts from the in-memory log, including unresolved Critical.
+    /// Clear ALL alerts from the in-memory log, including Critical alerts.
     /// Use with caution — this loses live signals. The operator should only
     /// call this only for a separately authorized log reset.
     ///
@@ -1090,16 +1090,16 @@ impl RegulationLedger {
     /// \[P7\] Motivating: Evolutionary Architecture — threshold parameter emerged from real usage
     /// \[P4\] Constraining: Clear Boundaries — threshold gating enforces boundary
     /// pre:  domain is non-empty, new_threshold > 0
-    /// post: threshold updated for domain
-    pub async fn calibrate_threshold(&self, domain: &str, new_threshold: u64) {
+    /// post: threshold updated for domain; returns false when the effective
+    /// threshold was already `new_threshold`
+    pub async fn calibrate_threshold(&self, domain: &str, new_threshold: u64) -> bool {
         let state = self.state.write().await;
-        {
-            state
-                .algedonic
-                .write()
-                .set_expected_variety(domain, new_threshold);
-        }
+        let changed = state
+            .algedonic
+            .write()
+            .set_expected_variety(domain, new_threshold);
         drop(state);
+        changed
     }
 }
 

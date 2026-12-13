@@ -87,9 +87,12 @@ impl CallCap {
         }
     }
 
-    /// Credit `amount` calls, saturating at the ceiling.
-    pub fn credit(&mut self, amount: u32) {
+    /// Credit `amount` calls, saturating at the ceiling. Returns whether the
+    /// remaining count changed.
+    pub fn credit(&mut self, amount: u32) -> bool {
+        let before = self.remaining;
         self.remaining = self.remaining.saturating_add(amount).min(self.ceiling);
+        self.remaining != before
     }
 
     /// Reset remaining to the ceiling.
@@ -302,10 +305,13 @@ impl CallCapManager {
         exhausted
     }
 
-    /// Credit `amount` calls to an agent (saturating at the ceiling).
-    pub async fn credit(&self, agent: &WebID, amount: u32) {
+    /// Credit `amount` calls to an agent (saturating at the ceiling). Returns
+    /// false for an unknown agent or when the credit changes nothing.
+    pub async fn credit(&self, agent: &WebID, amount: u32) -> bool {
         if let Some(entry) = self.caps.write().await.get_mut(agent) {
-            entry.cap.credit(amount);
+            entry.cap.credit(amount)
+        } else {
+            false
         }
     }
 
@@ -361,8 +367,9 @@ impl CallCapManager {
     }
 
     /// Remove a curation override, restoring the agent's original ceiling and
-    /// resetting its remaining calls to that ceiling.
-    pub async fn clear_override(&self, agent: WebID) {
+    /// resetting its remaining calls to that ceiling. Returns false when no
+    /// override was installed.
+    pub async fn clear_override(&self, agent: WebID) -> bool {
         let mut overrides = self.overrides.write().await;
         let removed = overrides.remove(&agent);
         if let Some(rec) = removed {
@@ -373,6 +380,9 @@ impl CallCapManager {
                 entry.reset_at = Instant::now() + CALL_CAP_WINDOW;
                 entry.arm_if_exhausted();
             }
+            true
+        } else {
+            false
         }
     }
 }

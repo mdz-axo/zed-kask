@@ -1336,9 +1336,11 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
 pub trait CuratorDirectiveSink: Send + Sync {
     /// Send a directive to the cybernetics regulation loop.
     ///
-    /// Returns `Ok(accepted)` where `accepted` is `true` if the directive was
-    /// sent, `false` if it was dampened (duplicate within cooldown). Returns
-    /// `Err` if the channel is closed or the sink is unwired.
+    /// Returns `Ok(true)` when the directive was queued for the regulation
+    /// loop, or `Ok(false)` when a synchronous sink refused/dampened it.
+    /// The bridge queues; the loop dampens repeats asynchronously and its
+    /// later acknowledgment is the outcome of record. Returns `Err` if the
+    /// channel is closed or the sink is unwired.
     fn send_directive(&self, directive: CuratorDirectiveRequest) -> Result<bool, String>;
 }
 
@@ -1373,16 +1375,16 @@ fn curator_directive_sink() -> Option<Arc<dyn CuratorDirectiveSink>> {
 /// context (`background_executor().spawn`).
 #[async_trait::async_trait]
 pub trait AlgedonicLogSink: Send + Sync {
-    /// Clear reviewed alerts from the in-memory log. Retains unresolved
-    /// Critical alerts (those that have not been escalated yet) so the live
-    /// signal is not lost.
+    /// Clear reviewed alerts from the in-memory log. Retains every Critical
+    /// alert: `escalated` marks escalation-worthiness, not human review, so
+    /// the live signal is not lost.
     ///
     /// Returns `Ok(cleared_count)` where `cleared_count` is the number of
     /// alerts removed. Returns `Err` if the sink is unwired or the clear
     /// failed.
     async fn clear_reviewed_alerts(&self) -> Result<usize, String>;
 
-    /// Clear ALL alerts from the in-memory log, including unresolved Critical.
+    /// Clear ALL alerts from the in-memory log, including Critical alerts.
     /// Use with caution — this loses live signals. The operator should only
     /// call this only for a separately authorized log reset, not to complete
     /// algedonic review.
@@ -1418,8 +1420,8 @@ fn algedonic_log_sink() -> Option<Arc<dyn AlgedonicLogSink>> {
 
 /// Clear reviewed alerts from the in-memory algedonic alert log.
 ///
-/// Separate from the board review workflow. Retains unresolved Critical
-/// alerts when used without `clear_all`. Reviewed-clear is low-friction; the
+/// Separate from the board review workflow. Retains every Critical alert
+/// when used without `clear_all`. Reviewed-clear is low-friction; the
 /// destructive `clear_all` path requires the ordinary tool-permission gate
 /// (the default is `confirm`).
 pub struct CuratorClearAlgedonicLogTool;
@@ -1427,9 +1429,9 @@ pub struct CuratorClearAlgedonicLogTool;
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub struct CuratorClearAlgedonicLogInput {
-    /// When true, clear ALL alerts including unresolved Critical (use with
-    /// caution — loses live signals). Requires tool permission. Default false
-    /// (retain unresolved Critical, no permission prompt).
+    /// When true, clear ALL alerts including Critical (use with caution —
+    /// loses live signals). Requires tool permission. Default false
+    /// (retain every Critical alert, no permission prompt).
     #[serde(default)]
     pub clear_all: bool,
 }
@@ -1488,7 +1490,7 @@ impl AgentTool for CuratorClearAlgedonicLogTool {
                 let authorize = cx.update(|cx| {
                     let context = ToolPermissionContext::new(Self::NAME, vec!["clear_all".into()]);
                     event_stream.authorize(
-                        "Clear ALL algedonic alerts, including unresolved Critical",
+                        "Clear ALL algedonic alerts, including Critical",
                         context,
                         cx,
                     )
@@ -1518,9 +1520,8 @@ impl AgentTool for CuratorClearAlgedonicLogTool {
                 };
 
                 // Route `clear_all`: when true, clear ALL alerts (including
-                // unresolved Critical) — the hard-reset path. When false
-                // (default), clear only reviewed alerts, retaining unresolved
-                // Critical.
+                // Critical) — the hard-reset path. When false (default),
+                // clear only reviewed alerts, retaining every Critical alert.
                 let cleared = if input.clear_all {
                     sink.clear_all_alerts().await
                 } else {
@@ -1537,7 +1538,7 @@ impl AgentTool for CuratorClearAlgedonicLogTool {
                     if input.clear_all {
                         "No alerts to clear (log is empty)".to_string()
                     } else {
-                        "No reviewed alerts to clear (log is empty or all alerts are unresolved Critical)"
+                        "No reviewed alerts to clear (log is empty or all remaining alerts are Critical)"
                             .to_string()
                     }
                 } else if input.clear_all {
@@ -1573,6 +1574,23 @@ impl From<CuratorClearAlgedonicLogOutput> for language_model::LanguageModelToolR
 }
 
 // ── Curator Directive Tool ───────────────────────────────────────────────────
+
+/// Closed severity vocabulary for `EscalateDomain` at the agent boundary.
+///
+/// The agent crate intentionally does not depend on `hkask-types`; this
+/// mirrors `EscalationSeverity` and the composition root converts it
+/// exhaustively. Unknown strings are rejected by serde rather than silently
+/// downgraded to Warning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CuratorDirectiveSeverity {
+    #[serde(alias = "Info", alias = "INFO")]
+    Info,
+    #[serde(alias = "Warning", alias = "WARNING")]
+    Warning,
+    #[serde(alias = "Critical", alias = "CRITICAL")]
+    Critical,
+}
 
 /// A directive the Curator model issues to the cybernetics regulation loop.
 ///
@@ -1617,7 +1635,7 @@ pub enum CuratorDirectiveRequest {
         /// Domain identifier (e.g., "inference", "storage").
         domain: String,
         /// Severity level: "info", "warning", or "critical".
-        severity: String,
+        severity: CuratorDirectiveSeverity,
         /// Human-readable evidence summary.
         evidence: String,
     },
@@ -1629,11 +1647,13 @@ pub enum CuratorDirectiveRequest {
 /// concerns. Non-escalation directives use the ordinary tool-permission gate;
 /// at Level 1 the gate always prompts, while Levels 2/3 honor recorded grants.
 /// `EscalateDomain` never requires permission so the human safety channel
-/// cannot be suppressed. The cybernetics loop dampens repeated directives to
-/// prevent feedback oscillation — a dampened directive returns
-/// `accepted: false`. When the directive channel is not wired, or the
-/// Curator is disabled by `kask.curator.always_on=false`, returns an error
-/// instead of queueing work that cannot run.
+/// cannot be suppressed. The bridge queues directives, so `accepted: true`
+/// means queued, not applied or delivered. The cybernetics loop dampens
+/// repeated directives asynchronously to prevent feedback oscillation and
+/// persists an acknowledgment for each processed directive; a dampened
+/// repeat produces no acknowledgment. When the directive channel is not
+/// wired, or the Curator is disabled by `kask.curator.always_on=false`,
+/// returns an error instead of queueing work that cannot run.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy, Default)]
 pub struct CuratorDirectiveTool;
 
@@ -1664,13 +1684,27 @@ where
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CuratorDirectiveOutput {
-    /// `true` if the directive was accepted; `false` if dampened (duplicate
-    /// within cooldown) or refused because regulation is disabled.
+    /// `true` if the directive was queued for the regulation loop; `false`
+    /// if refused or synchronously dampened. It does not mean the directive
+    /// was applied or delivered.
     pub accepted: bool,
     /// Human-readable status message.
     pub message: String,
     /// The directive variant name that was issued (for logging).
     pub directive_type: String,
+}
+
+/// The immediate tool response is a queue receipt, not an outcome claim.
+/// The loop's persisted acknowledgment carries the later result.
+fn queued_directive_message(directive_type: &str) -> String {
+    let queued = if directive_type == "escalate_domain" {
+        "queued for delivery to the review board; delivery is not yet confirmed"
+    } else {
+        "queued for application to live state; application is not yet confirmed and the directive is not replayed after restart"
+    };
+    format!(
+        "directive '{directive_type}' {queued}. The regulation loop's directive acknowledgment is the outcome of record; a dampened repeat produces no acknowledgment."
+    )
 }
 
 impl AgentTool for CuratorDirectiveTool {
@@ -1758,20 +1792,11 @@ impl AgentTool for CuratorDirectiveTool {
             };
 
             match sink.send_directive(input.directive) {
-                Ok(true) => {
-                    let durability = if directive_type == "escalate_domain" {
-                        "delivered to the review board"
-                    } else {
-                        "applied to live state; not replayed after restart"
-                    };
-                    Ok(CuratorDirectiveOutput {
-                        accepted: true,
-                        message: format!(
-                            "directive '{directive_type}' accepted by the regulation loop ({durability})"
-                        ),
-                        directive_type,
-                    })
-                }
+                Ok(true) => Ok(CuratorDirectiveOutput {
+                    accepted: true,
+                    message: queued_directive_message(&directive_type),
+                    directive_type,
+                }),
                 Ok(false) => Ok(CuratorDirectiveOutput {
                     accepted: false,
                     message: format!(
@@ -1831,11 +1856,48 @@ mod directive_input_tests {
             parsed.directive,
             CuratorDirectiveRequest::EscalateDomain {
                 domain: "credentials".to_string(),
-                severity: "critical".to_string(),
+                severity: CuratorDirectiveSeverity::Critical,
                 evidence: "portal wedged".to_string(),
             }
         );
         assert_eq!(parsed.directive.variant_name(), "escalate_domain");
+    }
+
+    /// Unknown severity strings fail at the tool boundary instead of being
+    /// silently downgraded to Warning by the bridge.
+    #[test]
+    fn directive_rejects_unknown_severity() {
+        let input = serde_json::json!({
+            "directive": {
+                "escalate_domain": {
+                    "domain": "inference",
+                    "severity": "catastrophic",
+                    "evidence": "unknown severity"
+                }
+            }
+        });
+        let err = serde_json::from_value::<CuratorDirectiveInput>(input)
+            .expect_err("unknown severity must fail");
+        let message = err.to_string();
+        assert!(
+            message.contains("directive:") && message.contains("escalate_domain"),
+            "error teaches the directive shape: {message}"
+        );
+    }
+
+    /// The immediate response is a queue receipt, not an application or
+    /// delivery claim.
+    #[test]
+    fn queued_message_reports_queue_not_completion() {
+        let calibrate = queued_directive_message("calibrate_threshold");
+        assert!(calibrate.contains("queued for application to live state"));
+        assert!(calibrate.contains("not yet confirmed"));
+        assert!(calibrate.contains("acknowledgment is the outcome of record"));
+        assert!(!calibrate.contains("applied to live state;"));
+
+        let escalate = queued_directive_message("escalate_domain");
+        assert!(escalate.contains("queued for delivery to the review board"));
+        assert!(!escalate.contains("delivered to the review board"));
     }
 
     /// The canonical object form is unchanged.
@@ -1942,7 +2004,7 @@ mod authority_characterization_tests {
                 ToolInput::resolved(CuratorDirectiveInput {
                     directive: CuratorDirectiveRequest::EscalateDomain {
                         domain: "inference".to_string(),
-                        severity: "warning".to_string(),
+                        severity: CuratorDirectiveSeverity::Warning,
                         evidence: "escalation reaches the human".to_string(),
                     },
                 }),
