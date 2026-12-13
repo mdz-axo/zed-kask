@@ -50,7 +50,7 @@ Every server pins its exact tool surface with the shared `tool_surface_pin!` mac
 
 Per-server specifics that survive the unification: the curator pin additionally asserts the removed escalation/advice-review tools stay unregistered (`curator_escalations`, `curator_escalation_resolve`, `curator_escalation_dismiss`, `curator_escalation_dismiss_by_pattern`, `curator_advice_mark_applied`, `curator_advice_reviews`); the experimentation tool-behavior suite drives every tool end-to-end over the real engine actor (`tests/tool_behavior.rs`).
 
-Arithmetic: `20 + 18 + 10 + 29 + 81 + 3 + 27 + 4 + 11 + 29 + 11 = 243`.
+Arithmetic: `20 + 18 + 10 + 29 + 81 + 3 + 27 + 4 + 11 + 28 + 11 = 242`.
 
 ## Common Patterns
 

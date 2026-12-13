@@ -146,23 +146,24 @@ fn start_context_server_health_polling(
     cx.spawn({
         async move |cx| {
             while update_receiver.next().await.is_some() {
-                // Pre-login gate: user-configured context servers launch with
-                // no login gating (`maintain_servers` checks only
-                // `disable_ai`) and can legitimately sit in `Starting`
-                // pre-login — counting them toward the fleet total produced
-                // the `ContextServerFleetDegraded` alert storm every tick.
+                // Pre-login gate applies ONLY to ContextServerStore:
+                // user-configured context servers launch with no login gating
+                // (`maintain_servers` checks only `disable_ai`) and can
+                // legitimately sit in `Starting` pre-login. Kask's governed
+                // `McpRuntime` servers have no dependency on Zed Cloud login
+                // (`Client::user_id()`), so they are always observed — gating
+                // them on `user_id` permanently blinded `ContextServerHealthSensor`
+                // in solo/offline sessions.
                 let user_id = cx.update(|cx| Client::global(cx).user_id());
-                if !context_server_fleet_observable(user_id) {
-                    health_source.update(0, 0);
-                    continue;
-                }
-                // Read ContextServerStore statuses synchronously on the foreground.
-                let css_statuses =
-                    cx.update(|cx| read_context_server_statuses(&workspace_store, cx));
-                // Query McpRuntime running servers asynchronously.
-                let mrt_running = mcp_runtime.running_server_ids().await;
+                let css_statuses = if context_server_fleet_observable(user_id) {
+                    cx.update(|cx| read_context_server_statuses(&workspace_store, cx))
+                } else {
+                    std::collections::HashMap::new()
+                };
+                // Query McpRuntime managed server statuses (both live and degraded).
+                let mrt_statuses = mcp_runtime.server_health_statuses().await;
                 // Merge and update.
-                let (healthy, total) = merge_fleet_health(css_statuses, mrt_running);
+                let (healthy, total) = merge_fleet_health(css_statuses, mrt_statuses);
                 health_source.update(healthy, total);
             }
         }
@@ -249,24 +250,25 @@ fn read_context_server_statuses(
 /// Merge ContextServerStore and McpRuntime fleet health into (healthy, total).
 ///
 /// A server is healthy if it is `Running` in the ContextServerStore OR has a
-/// live connection in the McpRuntime. The total is the union of all server IDs
-/// from both paths — no double-counting.
+/// live connection in the McpRuntime. A managed McpRuntime server whose
+/// connection failed or dropped reports `false` in `mrt_statuses` and still
+/// counts toward `total`. The total is the union of all server IDs from both
+/// paths — no double-counting.
 fn merge_fleet_health(
     css_statuses: std::collections::HashMap<String, bool>,
-    mrt_running: Vec<String>,
+    mrt_statuses: std::collections::HashMap<String, bool>,
 ) -> (usize, usize) {
     use std::collections::HashSet;
 
     let mut all_servers: HashSet<String> = HashSet::new();
     all_servers.extend(css_statuses.keys().cloned());
-    all_servers.extend(mrt_running.iter().cloned());
+    all_servers.extend(mrt_statuses.keys().cloned());
 
     let total = all_servers.len();
     let healthy = all_servers
         .iter()
         .filter(|id| {
-            *css_statuses.get(*id).unwrap_or(&false)
-                || mrt_running.iter().any(|mrt_id| mrt_id == *id)
+            *css_statuses.get(*id).unwrap_or(&false) || *mrt_statuses.get(*id).unwrap_or(&false)
         })
         .count();
 
@@ -619,7 +621,10 @@ mod tests {
             ("curator".to_string(), true),
             ("corpus".to_string(), true),
         ]);
-        let mrt = vec!["curator".to_string(), "corpus".to_string()];
+        let mrt = std::collections::HashMap::from([
+            ("curator".to_string(), true),
+            ("corpus".to_string(), true),
+        ]);
         let (healthy, total) = super::merge_fleet_health(css, mrt);
         assert_eq!(healthy, 2);
         assert_eq!(total, 2);
@@ -629,7 +634,10 @@ mod tests {
     fn merge_mrt_only_server_is_healthy() {
         // A server only in McpRuntime (not in ContextServerStore) is still healthy.
         let css = std::collections::HashMap::from([("curator".to_string(), true)]);
-        let mrt = vec!["curator".to_string(), "companies".to_string()];
+        let mrt = std::collections::HashMap::from([
+            ("curator".to_string(), true),
+            ("research".to_string(), true),
+        ]);
         let (healthy, total) = super::merge_fleet_health(css, mrt);
         assert_eq!(healthy, 2);
         assert_eq!(total, 2);
@@ -642,7 +650,7 @@ mod tests {
         let css = std::collections::HashMap::from([
             ("media".to_string(), false), // Error in CSS
         ]);
-        let mrt = vec!["media".to_string()]; // Running in MRT
+        let mrt = std::collections::HashMap::from([("media".to_string(), true)]); // Running in MRT
         let (healthy, total) = super::merge_fleet_health(css, mrt);
         assert_eq!(healthy, 1);
         assert_eq!(total, 1);
@@ -651,7 +659,7 @@ mod tests {
     #[test]
     fn merge_both_empty_is_zero() {
         let css = std::collections::HashMap::new();
-        let mrt = vec![];
+        let mrt = std::collections::HashMap::new();
         let (healthy, total) = super::merge_fleet_health(css, mrt);
         assert_eq!(healthy, 0);
         assert_eq!(total, 0);
@@ -661,9 +669,37 @@ mod tests {
     fn merge_no_double_counting() {
         // Same server in both paths — counted once.
         let css = std::collections::HashMap::from([("curator".to_string(), true)]);
-        let mrt = vec!["curator".to_string()];
+        let mrt = std::collections::HashMap::from([("curator".to_string(), true)]);
         let (healthy, total) = super::merge_fleet_health(css, mrt);
         assert_eq!(healthy, 1);
         assert_eq!(total, 1);
+    }
+
+    #[test]
+    fn merge_mrt_degraded_server_lowers_healthy_below_total() {
+        // A crashed or failed-to-start McpRuntime server reports `false` and
+        // stays in the denominator so ContextServerHealthSensor sees the drop.
+        let css = std::collections::HashMap::new();
+        let mrt = std::collections::HashMap::from([
+            ("curator".to_string(), true),
+            ("corpus".to_string(), false),
+        ]);
+        let (healthy, total) = super::merge_fleet_health(css, mrt);
+        assert_eq!(healthy, 1);
+        assert_eq!(total, 2);
+    }
+
+    #[test]
+    fn merge_pre_login_empty_css_still_observes_mrt_fleet() {
+        // Without Zed Cloud login, ContextServerStore is gated to empty, but
+        // governed McpRuntime servers remain observable.
+        let css = std::collections::HashMap::new();
+        let mrt = std::collections::HashMap::from([
+            ("curator".to_string(), true),
+            ("media".to_string(), true),
+        ]);
+        let (healthy, total) = super::merge_fleet_health(css, mrt);
+        assert_eq!(healthy, 2);
+        assert_eq!(total, 2);
     }
 }
