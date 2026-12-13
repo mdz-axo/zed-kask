@@ -7,6 +7,19 @@
 //! discovered JSON Schema before dispatch. It never repairs or invents values.
 
 use serde_json::Value;
+use thiserror::Error;
+
+/// Why a tool call was refused at the binding rung.
+#[derive(Debug, Error)]
+pub(crate) enum BindingError {
+    /// The tool's discovered schema could not be compiled — a configuration
+    /// error, so the call fails closed.
+    #[error("tool '{tool_name}' has an invalid declared input schema: {detail}")]
+    InvalidSchema { tool_name: String, detail: String },
+    /// The caller's arguments do not satisfy the declared schema.
+    #[error("Invalid arguments for tool '{tool_name}': {detail}")]
+    InvalidArguments { tool_name: String, detail: String },
+}
 
 /// Validate `args` against a tool's declared input schema.
 ///
@@ -17,13 +30,15 @@ pub(crate) fn validate_tool_arguments(
     tool_name: &str,
     schema: &Value,
     args: &Value,
-) -> Result<(), String> {
+) -> Result<(), BindingError> {
     if schema.is_null() {
         return Ok(());
     }
-    let validator = jsonschema::validator_for(schema).map_err(|error| {
-        format!("tool '{tool_name}' has an invalid declared input schema: {error}")
-    })?;
+    let validator =
+        jsonschema::validator_for(schema).map_err(|error| BindingError::InvalidSchema {
+            tool_name: tool_name.to_string(),
+            detail: error.to_string(),
+        })?;
     let errors: Vec<String> = validator
         .iter_errors(args)
         .map(|error| error.to_string())
@@ -31,10 +46,10 @@ pub(crate) fn validate_tool_arguments(
     if errors.is_empty() {
         Ok(())
     } else {
-        Err(format!(
-            "Invalid arguments for tool '{tool_name}': {}",
-            errors.join("; ")
-        ))
+        Err(BindingError::InvalidArguments {
+            tool_name: tool_name.to_string(),
+            detail: errors.join("; "),
+        })
     }
 }
 
@@ -64,7 +79,8 @@ mod tests {
     #[test]
     fn rejects_missing_required_fields_before_dispatch() {
         let error = validate_tool_arguments("read_file", &schema(), &json!({}))
-            .expect_err("missing path must be refused");
+            .expect_err("missing path must be refused")
+            .to_string();
         assert!(error.contains("path"), "{error}");
     }
 
@@ -74,6 +90,7 @@ mod tests {
         assert!(
             validate_tool_arguments("read_file", &schema(), &wrong_type)
                 .expect_err("integer path must be refused")
+                .to_string()
                 .contains("string")
         );
 
@@ -81,6 +98,7 @@ mod tests {
         assert!(
             validate_tool_arguments("read_file", &schema(), &unknown)
                 .expect_err("unknown field must be refused")
+                .to_string()
                 .contains("surprise")
         );
     }
@@ -93,7 +111,8 @@ mod tests {
     #[test]
     fn malformed_schema_fails_closed() {
         let error = validate_tool_arguments("broken", &json!({"type": 7}), &json!({}))
-            .expect_err("an invalid schema must not silently admit the call");
+            .expect_err("an invalid schema must not silently admit the call")
+            .to_string();
         assert!(error.contains("invalid declared input schema"), "{error}");
     }
 }

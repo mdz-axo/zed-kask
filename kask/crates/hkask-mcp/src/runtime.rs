@@ -2040,7 +2040,7 @@ impl McpRuntime {
                 "refused tool call before dispatch: {detail}"
             );
             return Err(crate::tool_port::ToolPortError::InvocationFailed {
-                detail,
+                detail: detail.to_string(),
                 kind: Some(hkask_types::McpErrorKind::InvalidArgument),
             });
         }
