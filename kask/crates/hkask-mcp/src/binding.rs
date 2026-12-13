@@ -1,0 +1,99 @@
+//! Runtime binding validation — the verification ladder's fifth rung.
+//!
+//! Agent-originated tool calls are validated and syntactically repaired in
+//! `crates/agent/src/tool_input_validation.rs`. Panel, IPC, and child-server
+//! calls enter `McpRuntime` directly and bypass that path. This module is the
+//! shared strict check: the caller's arguments must satisfy the tool's
+//! discovered JSON Schema before dispatch. It never repairs or invents values.
+
+use serde_json::Value;
+
+/// Validate `args` against a tool's declared input schema.
+///
+/// A null schema means the tool declared no contract (test fixtures and
+/// legacy metadata); there is nothing to bind. A non-null schema that cannot
+/// be compiled is a configuration error and fails closed.
+pub(crate) fn validate_tool_arguments(
+    tool_name: &str,
+    schema: &Value,
+    args: &Value,
+) -> Result<(), String> {
+    if schema.is_null() {
+        return Ok(());
+    }
+    let validator = jsonschema::validator_for(schema).map_err(|error| {
+        format!("tool '{tool_name}' has an invalid declared input schema: {error}")
+    })?;
+    let errors: Vec<String> = validator
+        .iter_errors(args)
+        .map(|error| error.to_string())
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Invalid arguments for tool '{tool_name}': {}",
+            errors.join("; ")
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "limit": {"type": "integer"}
+            },
+            "required": ["path"],
+            "additionalProperties": false
+        })
+    }
+
+    #[test]
+    fn accepts_arguments_matching_the_declared_schema() {
+        let args = json!({"path": "src/main.rs", "limit": 10});
+        assert!(validate_tool_arguments("read_file", &schema(), &args).is_ok());
+    }
+
+    #[test]
+    fn rejects_missing_required_fields_before_dispatch() {
+        let error = validate_tool_arguments("read_file", &schema(), &json!({}))
+            .expect_err("missing path must be refused");
+        assert!(error.contains("path"), "{error}");
+    }
+
+    #[test]
+    fn rejects_wrong_types_and_unknown_fields() {
+        let wrong_type = json!({"path": 7});
+        assert!(
+            validate_tool_arguments("read_file", &schema(), &wrong_type)
+                .expect_err("integer path must be refused")
+                .contains("string")
+        );
+
+        let unknown = json!({"path": "src/main.rs", "surprise": true});
+        assert!(
+            validate_tool_arguments("read_file", &schema(), &unknown)
+                .expect_err("unknown field must be refused")
+                .contains("surprise")
+        );
+    }
+
+    #[test]
+    fn null_schema_is_an_explicit_no_contract_case() {
+        assert!(validate_tool_arguments("fixture", &Value::Null, &json!({"x": 1})).is_ok());
+    }
+
+    #[test]
+    fn malformed_schema_fails_closed() {
+        let error = validate_tool_arguments("broken", &json!({"type": 7}), &json!({}))
+            .expect_err("an invalid schema must not silently admit the call");
+        assert!(error.contains("invalid declared input schema"), "{error}");
+    }
+}

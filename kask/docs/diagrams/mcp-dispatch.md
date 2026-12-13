@@ -11,9 +11,8 @@ mds_categories: [trust, composition, domain]
 # MCP Dispatch Diagrams
 
 Consolidated diagrams for the MCP dispatch path: the `McpRuntime::invoke`
-metering flow, the end-to-end tool-call sequence from the agent's tool-use
-loop, and the CMP research tool-call flow across servers. Unique
-`DIAGRAM_ALIGNMENT` IDs are preserved from the originals.
+metering flow and the end-to-end tool-call sequence from the agent's tool-use
+loop. Unique `DIAGRAM_ALIGNMENT` IDs are preserved from the originals.
 
 ## MCP Runtime Invoke — Metering and Dispatch Flow
 

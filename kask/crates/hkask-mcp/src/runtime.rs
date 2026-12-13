@@ -875,6 +875,22 @@ impl McpRuntime {
             .collect()
     }
 
+    /// The discovered input schema for one server's tool, when metadata is
+    /// available. Used by the runtime binding gate; a missing server, tool, or
+    /// schema means there is no declared contract to bind against.
+    async fn tool_input_schema(&self, server: &str, tool: &str) -> Option<Value> {
+        self.entries
+            .read()
+            .await
+            .get(server)?
+            .metadata
+            .as_ref()?
+            .tools
+            .iter()
+            .find(|candidate| candidate.name == tool)
+            .map(|candidate| candidate.input_schema.clone())
+    }
+
     /// A receiver that fires on tool discovery/removal or connection liveness
     /// changes (including an unexpected disconnect). Executor-agnostic —
     /// `tokio::sync::watch` registers no timers, so it is awaitable from any
@@ -2010,6 +2026,25 @@ impl McpRuntime {
         // S1 Phase 1: observe before dispatch; never blocks.
         observe_ifc_mcp_invoke(server, tool, &agent);
 
+        // Binding rung: every dispatch path (agent, panel, IPC, child) must
+        // satisfy the tool's discovered input schema before any side effect.
+        // The agent path additionally repairs safe syntactic quirks; this
+        // gate is strict and never invents or rewrites values.
+        if let Some(schema) = self.tool_input_schema(server, tool).await
+            && let Err(detail) = crate::binding::validate_tool_arguments(tool, &schema, &args)
+        {
+            tracing::warn!(
+                target: "reg.mcp.binding",
+                server,
+                tool,
+                "refused tool call before dispatch: {detail}"
+            );
+            return Err(crate::tool_port::ToolPortError::InvocationFailed {
+                detail,
+                kind: Some(hkask_types::McpErrorKind::InvalidArgument),
+            });
+        }
+
         // Metering + span emit. Skipped when governance is not configured
         // (tests, lightweight embedders).
         if let Some(governance) = &self.governance {
@@ -3002,6 +3037,8 @@ mod reconnect_path_tests {
 #[cfg(test)]
 mod tool_identity_tests {
     use super::*;
+    use crate::ToolPortError;
+    use hkask_types::WebID;
 
     fn tool_on(server: &str, name: &str) -> McpTool {
         McpTool {
@@ -3038,6 +3075,59 @@ mod tool_identity_tests {
                 tools: vec![tool_on(server, "lookup")],
             });
         }
+    }
+
+    /// The runtime binding gate rejects malformed arguments before dispatch,
+    /// including for panel/IPC callers that bypass the agent's repair path.
+    #[tokio::test]
+    async fn binding_gate_rejects_malformed_arguments_before_dispatch() {
+        let runtime = McpRuntime::new();
+        runtime.entries.write().await.insert(
+            "alpha".to_string(),
+            ServerEntry {
+                metadata: Some(McpServer {
+                    id: "alpha".to_string(),
+                    tools: vec![McpTool {
+                        name: "lookup".to_string(),
+                        description: String::new(),
+                        input_schema: serde_json::json!({
+                            "type": "object",
+                            "properties": {"path": {"type": "string"}},
+                            "required": ["path"],
+                            "additionalProperties": false
+                        }),
+                    }],
+                }),
+                ..Default::default()
+            },
+        );
+
+        let error = runtime
+            .invoke("alpha", "lookup", serde_json::json!({}), WebID::new())
+            .await
+            .expect_err("missing required path must be refused");
+        match error {
+            ToolPortError::InvocationFailed { detail, kind } => {
+                assert_eq!(kind, Some(hkask_types::McpErrorKind::InvalidArgument));
+                assert!(detail.contains("path"), "{detail}");
+            }
+            other => panic!("expected binding refusal, got {other:?}"),
+        }
+
+        // A valid call passes the gate and reaches the transport layer, which
+        // reports the absent connection rather than a binding failure.
+        let valid = runtime
+            .invoke(
+                "alpha",
+                "lookup",
+                serde_json::json!({"path": "src/main.rs"}),
+                WebID::new(),
+            )
+            .await;
+        assert!(
+            matches!(valid, Err(ToolPortError::Unavailable(_))),
+            "valid arguments must pass the binding gate: {valid:?}"
+        );
     }
 
     /// Two servers exposing the same tool name must each resolve their own

@@ -2337,7 +2337,22 @@ async fn scenario_calibration_reports_the_declared_forecast() {
     );
     assert_eq!(parsed["total_forecasts"], 1);
     assert_eq!(parsed["resolved_forecasts"], 1);
-    assert!(parsed["bins"].as_array().is_some());
+    let bins = parsed["bins"].as_array().expect("bins");
+    let populated = bins
+        .iter()
+        .find(|bin| bin["count"] == 1)
+        .expect("one populated bin");
+    let interval = populated["hit_rate_ci"]
+        .as_object()
+        .expect("Wilson interval");
+    assert_eq!(interval["low"], 0.0);
+    assert!(
+        interval["high"]
+            .as_f64()
+            .is_some_and(|high| high > 0.0 && high <= 1.0)
+    );
+    // Below MIN_N_FOR_HEADLINE the point-estimate headline is withheld.
+    assert!(populated["hit_rate_pct"].is_null());
     assert_eq!(parsed["evidence_status"], "insufficient");
 }
 

@@ -323,23 +323,7 @@ pub fn select_ontology_anchor(domain: &str) -> OntologyAnchor {
             concept: pko::PROCEDURE.to_string(),
         };
     }
-    // Prediction markets → DC+BIBO dual-axis (state). A market is a general
-    // entity, not a financial instrument — Dublin Core's data space is
-    // the generalist state axis where it has a place (operator decision
-    // 2026-08-29). Market records/quotes are datasets.
-    if [
-        "prediction-markets",
-        "prediction_markets",
-        "prediction markets",
-    ]
-    .iter()
-    .any(|kw| matches_kw(kw))
-    {
-        return OntologyAnchor::DualAxis {
-            axis: OntologyAxis::DcBibo,
-            concept: dc_bibo::DATASET.to_string(),
-        };
-    }
+
     // Entity metadata → DC+BIBO dual-axis.
     if ["file", "web", "registry"].iter().any(|kw| matches_kw(kw)) {
         return OntologyAnchor::DualAxis {
@@ -368,8 +352,7 @@ mod tests {
 
     /// Pin the operator decision (2026-08-29): never force a concept into an
     /// ontology that has no place for it in its graph. Forecasting and
-    /// scenario-building are processes → PKO; prediction markets are general
-    /// market entities → Dublin Core.
+    /// scenario-building are processes → PKO.
     #[test]
     fn dispatch_routes_concepts_to_ontologies_that_have_them() {
         // Forecasting / scenarios are processes → PKO dual-axis.
@@ -384,22 +367,7 @@ mod tests {
                 "domain '{domain}' must anchor on the PKO process axis"
             );
         }
-        // Prediction markets are market entities → DC state axis (datasets).
-        for domain in [
-            "prediction-markets",
-            "prediction_markets",
-            "prediction markets",
-        ] {
-            let anchor = select_ontology_anchor(domain);
-            assert_eq!(
-                anchor,
-                OntologyAnchor::DualAxis {
-                    axis: OntologyAxis::DcBibo,
-                    concept: dc_bibo::DATASET.to_string(),
-                },
-                "domain '{domain}' must anchor on the Dublin Core state axis"
-            );
-        }
+
         assert_eq!(
             select_ontology_anchor("data_cube"),
             OntologyAnchor::DomainSupplement {

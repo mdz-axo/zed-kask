@@ -79,10 +79,10 @@ proptest! {
         );
     }
 
-    /// Hypothesis: zero total confidence always yields the neutral prior — no
-    /// estimate can drag the aggregate when nothing is trusted.
+    /// Hypothesis: zero total confidence is an evidence gap, never a
+    /// synthesized neutral prior.
     #[test]
-    fn fermi_zero_total_confidence_is_always_neutral(
+    fn fermi_zero_total_confidence_is_refused(
         estimates in proptest::collection::vec(0.0..=1.0, 1..10),
     ) {
         let qs: Vec<FermiQuestion> = estimates
@@ -92,8 +92,10 @@ proptest! {
                 FermiQuestion::new(format!("sub-question {i}"), estimate, 0.0)
             })
             .collect();
-        let aggregate = calibrate_from_fermi(&qs).expect("zero weights are the neutral case");
-        prop_assert!((aggregate - 0.5).abs() < 1e-12);
+        prop_assert!(matches!(
+            calibrate_from_fermi(&qs),
+            Err(ForecastError::NoFermiEvidence)
+        ));
     }
 
 

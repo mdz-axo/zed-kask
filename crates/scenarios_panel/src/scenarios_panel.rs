@@ -135,7 +135,6 @@ fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -
                     "scenario_frame",
                     "scenario_brainstorm",
                     "scenario_build",
-                    "scenario_from_markets_set",
                 ],
             ),
             (

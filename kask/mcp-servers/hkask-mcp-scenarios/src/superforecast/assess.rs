@@ -44,6 +44,9 @@ mod assess_tiers {
     pub const OVERALL_STRONG: f64 = 0.7;
     pub const OVERALL_ADEQUATE: f64 = 0.5;
     pub const OVERALL_FOUNDATIONAL: f64 = 0.3;
+    /// Minimum composite triage score for the `goldilocks` band. Named so the
+    /// boundary is a policy constant, not an inline literal.
+    pub const TRIAGE_GOLDILOCKS_MIN: f64 = 0.4;
     pub const RECOMMENDATION_THRESHOLD: f64 = 0.6;
     pub const DISSENT_SUMMARY_MIN: f64 = 0.3;
     pub const CONSENSUS_HIGH_MAX: f64 = 0.1;
@@ -599,11 +602,15 @@ pub fn compute_calibration_curve(store: &ForecastStore) -> Result<CalibrationCur
             let low = i as f64 * 0.1;
             let high = (i + 1) as f64 * 0.1;
             let hit_rate = (count > 0).then_some(hits as f64 / count as f64);
+            let hit_rate_wilson_95 = (count > 0)
+                .then(|| hkask_forecast::wilson_bounds(hits as usize, count as usize))
+                .flatten();
             let expected = (count > 0).then_some(probability_sum / count as f64);
             CalibrationBin {
                 probability_range: format!("{:.0}–{:.0}%", low * 100.0, high * 100.0),
                 forecast_count: count,
                 hit_rate,
+                hit_rate_wilson_95,
                 expected_rate: expected,
                 signed_probability_error: expected
                     .zip(hit_rate)
@@ -672,7 +679,7 @@ pub(crate) fn triage_question(
             "Well-specified with clear resolution criteria. Simple base-rate extrapolation may suffice — consider whether the full superforecasting pipeline is worth the effort.",
             true,
         )
-    } else if overall >= 0.4 {
+    } else if overall >= assess_tiers::TRIAGE_GOLDILOCKS_MIN {
         (
             "goldilocks",
             "In the Goldilocks zone — difficult enough to reward careful analysis, specific enough to be scored. Run the full pipeline: Fermi decomposition → outside view → Bayesian updating.",

@@ -7925,6 +7925,7 @@ dependencies = [
  "futures 0.3.34",
  "hkask-regulation",
  "hkask-types",
+ "jsonschema",
  "libc",
  "nix 0.30.1",
  "rmcp",
@@ -8469,6 +8470,16 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "hkask-research-rubrics"
+version = "0.42.2"
+dependencies = [
+ "hkask-rubric",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

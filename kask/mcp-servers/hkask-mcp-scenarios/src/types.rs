@@ -426,6 +426,8 @@ pub(crate) struct CalibrationBin {
     pub forecast_count: u64,
     /// Observed occurrence frequency in this bin.
     pub hit_rate: Option<f64>,
+    /// 95% Wilson score interval for the hit rate; absent for an empty bin.
+    pub hit_rate_wilson_95: Option<(f64, f64)>,
     /// Mean declared probability; absent for an empty bin.
     pub expected_rate: Option<f64>,
     /// Mean declared p minus observed occurrence frequency. Its sign depends

@@ -11,7 +11,7 @@
 //! Shared engine: Fermi decomposition, outside/inside view, Bayesian updating,
 //! Brier scoring, dragonfly-eye synthesis, calibration tracking, cross-validation.
 //!
-//! ## Tools (29) — pinned by `tool_surface_is_exactly_29_registered_tools`
+//! ## Tools (28) — pinned by `tool_surface_is_exactly_28_registered_tools`
 //! - `scenario_status` — Server state: pipeline overview, calibration summary, last stored tree
 //! - `scenario_project_list` — List all stored scenario projects with summary counts and monotonic change counter
 //! - `scenario_project_get` — Get one scenario project's framing document, event tree, links, signposts, update history, and forecasts
@@ -34,7 +34,7 @@
 //! - `scenario_calibration` — Frequencies and descriptive signed probability error
 //! - `scenario_cross_validate` — LLM vs computation cross-validation
 //! - `scenario_assess` — Chermack five-phase project evaluation, anchored on the project record
-//! - `scenario_from_markets_set` — Compose annotated MarketRecord JSON into a multi-record EventTree
+
 //! - `forecast_persist` — Persist a pre-computed equity price target for later Brier scoring (ported from the companies server)
 //! - `forecast_record` — Record a forecast outcome and close the Brier loop (ported from the companies server)
 //! - `forecast_list` — List durable equity forecasts for a symbol (ported from the companies server)
@@ -98,7 +98,8 @@ fn map_scenario_error(error: ScenarioError) -> McpToolError {
         ScenarioError::Forecast(forecast_error) => match forecast_error {
             hkask_forecast::ForecastError::InvalidProbability(..)
             | hkask_forecast::ForecastError::BrierLengthMismatch(..)
-            | hkask_forecast::ForecastError::BrierNoData => McpToolError::invalid_argument(
+            | hkask_forecast::ForecastError::BrierNoData
+            | hkask_forecast::ForecastError::NoFermiEvidence => McpToolError::invalid_argument(
                 format!("forecast computation failed: {forecast_error}",),
             ),
         },
@@ -289,27 +290,6 @@ fn provenance(tool: &str, extra: serde_json::Map<String, serde_json::Value>) -> 
         map.insert(key, value);
     }
     serde_json::Value::Object(map)
-}
-
-/// Serialize an EventTree's nodes to the standard JSON shape.
-fn tree_nodes_json(tree: &EventTree) -> Vec<serde_json::Value> {
-    tree.nodes
-        .iter()
-        .map(|n| {
-            let node = serde_json::json!({
-                "id": n.event.id,
-                "question": n.event.question,
-                "marginal_probability": n.marginal_probability,
-                "depends_on": n.event.depends_on.iter().map(|d| serde_json::json!({
-                    "parent_event_ids": d.parent_event_ids,
-                    "conditionals": d.conditionals,
-                })).collect::<Vec<_>>(),
-                "base_rate": n.event.base_rate,
-                "certainty_distance": n.certainty_distance,
-            });
-            node
-        })
-        .collect()
 }
 
 /// One forecast row in the shared read-model shape used by
@@ -1017,71 +997,6 @@ impl ScenariosServer {
     /// but never invents conditional probabilities).
     ///
     /// MATURITY NOTE: this is the detailed end of the scenario-modeling
-    /// ladder. The simple path — `scenario_quantify` on this server over a
-    /// small independent event set → `scenario_risk_measure` over
-    /// caller-supplied branch returns — is the intended on-ramp; an analyst
-    /// typically arrives at a full tree only after research (company,
-    /// industry, economy, technology, management, domain experts) reveals
-    /// which events actually condition each other. The flat-tree mode is
-    /// retained as a first-class citizen, not a legacy path.
-    #[tool(
-        description = "Compose a set of annotated prediction-market records (MarketRecord JSON) into a validated EventTree with caller-authored dependency edges. Each record passes the per-record market-bridge gates: a closed or resolved market is refused; a low reliability tier or a match confidence of low withholds that record's base rate and leaves a 0.5 scaffold. Question-overlap duplicates are flagged; cycles, more than 4 parents per edge and wrong-length conditional tables are rejected. Returns the resolved tree (marginals, joint probability) plus composition warnings; multiply-connected graphs are refused. Detailed-mode tool: the simpler path (scenario_quantify, then scenario_risk_measure over caller-supplied branch returns) is the intended on-ramp before wiring full trees."
-    )]
-    pub async fn scenario_from_markets_set(
-        &self,
-        Parameters(req): Parameters<MarketsSetBridgeRequest>,
-    ) -> Result<String, McpToolError> {
-        execute_tool(self, "scenario_from_markets_set", async {
-            let records: Vec<hkask_forecast::market_contract::MarketRecord> =
-                serde_json::from_value(req.market_records.into())
-                    .map_err(|e| McpToolError::invalid_argument(format!("invalid market records JSON array: {e}")))?;
-
-            let confidences = req.match_confidences.unwrap_or_else(|| vec![None; records.len()]);
-            if let Some(unknown) = confidences.iter().flatten().find(|c| !MATCH_CONFIDENCES.contains(&c.as_str())) {
-                return Err(McpToolError::invalid_argument(format!(
-                    "match confidence '{unknown}' must be one of: {} (or null)",
-                    MATCH_CONFIDENCES.join(", ")
-                )));
-            }
-            let specs: Vec<superforecast::DependencySpec> = req
-                .dependency_specs
-                .unwrap_or_default()
-                .into_iter()
-                .map(|s| superforecast::DependencySpec {
-                    child_market_id: s.child_market_id,
-                    parent_market_ids: s.parent_market_ids,
-                    conditionals: s.conditionals,
-                })
-                .collect();
-
-            let (tree, warnings) = superforecast::compose_market_tree(&records, &confidences, &specs)
-            .map_err(map_scenario_error)?;
-
-            let nodes = tree_nodes_json(&tree);
-
-            let output = serde_json::json!({
-                "tree": {
-                    "subject": tree.subject,
-                    "root_ids": tree.root_ids,
-                    "topo_order": tree.topo_order,
-                    "joint_probability": tree.joint_probability,
-                    "nodes": nodes,
-                },
-                "warnings": warnings,
-                "provenance": provenance("scenario_from_markets_set", {
-                    let mut m = serde_json::Map::new();
-                    m.insert("market_count".into(), records.len().into());
-                    m.insert("dependency_edge_count".into(), specs.len().into());
-                    m
-                }),
-                "bridge_note": "Dependency edges and their conditionals are caller-authored; the server validates structure and computes marginals/joints but never invents conditional probabilities. base_rate is None on records refused by the per-market gates.",
-            });
-
-            Ok(output)
-        })
-        .await
-    }
-
     /// Cross-validate two probability estimates to close the learning loop.
     #[tool(
         description = "Cross-validate two probability estimates for the same event — typically an LLM-generated estimate from the superforecasting skill against a server-computed estimate from scenario_calibrate. Computes per-sub-question divergence to identify where estimates differ most. Flags for review when overall divergence exceeds threshold (default 0.15). Both estimates and the threshold must be in [0, 1]. Returns CrossValidation with divergence, per-sub-question breakdown, and recommendation. Closes the learning loop: if divergence > 0.15, activate grill-me skill to interrogate assumptions."
@@ -2522,7 +2437,7 @@ fn require_subject(subject: &str) -> Result<(), McpToolError> {
 mod tests {
     use super::*;
 
-    // The scenarios server registers exactly 29 tools. Adding, removing,
+    // The scenarios server registers exactly 28 tools. Adding, removing,
     // or renaming a tool is an intentional surface change — the pin catches
     // accidental drift. One macro call: the count test plus the
     // build.rs-generated TOOL_NAMES set against the live router.
@@ -2530,8 +2445,8 @@ mod tests {
     hkask_mcp_server::tool_surface_pin!(
         ScenariosServer::combined_router(),
         "combined_router",
-        29,
-        tool_surface_is_exactly_29_registered_tools,
+        28,
+        tool_surface_is_exactly_28_registered_tools,
     );
 
     #[test]

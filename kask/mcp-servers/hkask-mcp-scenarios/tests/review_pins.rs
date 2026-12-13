@@ -158,11 +158,6 @@ async fn a_value_outside_a_closed_vocabulary_is_refused_by_name() {
             "{tool} enumerates its horizons"
         );
     }
-    assert_eq!(
-        schemas["scenario_from_markets_set"]["properties"]["match_confidences"]["anyOf"][0]["items"]
-            ["anyOf"][0]["enum"],
-        json!(["high", "medium", "low"])
-    );
 }
 
 #[tokio::test]

@@ -1,8 +1,8 @@
 ---
 title: "The Verification Ladder: Five Rungs and Their zed-kask Homes"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-09
-version: "1.2.0"
+last_updated: 2026-12-13
+version: "1.3.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [trust, composition, domain]
@@ -31,7 +31,7 @@ is findable.
 | 2. Liveness | Does the writer ever run? | `kask/crates/hkask-regulation/src/loops/core.rs:279@LivenessTrust` (`LivenessTrust`: `Live`/`Stale`/`NeverRun`), `kask/crates/hkask-regulation/src/loops/core.rs:296@Reading` (`Reading`), `kask/crates/hkask-regulation/src/loops/core.rs:354@LoopView` (`LoopView`), `kask/crates/hkask-regulation/src/loops/core.rs:415@LoopView::compute_reading` (`compute_reading`) | per regulation tick | a loop that reports success while having never run — `WiringClosed`, the dominant failure mode |
 | 3. Truth | Does the stored value equal its source of truth? | the `grounding-verify` skill's Step 3 mechanical re-derivation (`.agents/skills/grounding-verify/SKILL.md` — `lisp_eval` re-derives every computed number against its inputs); `kask/crates/hkask-regulation/src/loops/core.rs:259@OutcomeTrust` (`OutcomeTrust`: impact verified / untrusted / unverified); source-backed outcome resolution (`forecast_record`, market observations, native human goal closure); Brier checks loss arithmetic, not source truth | per claim at verification; at resolution for forecasts | a derived number that does not re-derive; an outcome label unsupported by its declared source (a probabilistic forecast can legitimately lose on one event) |
 | 4. Grounding | Could this value have come from any available tool? | the `grounding-verify` skill's provenance lattice (verification-time, skill-applied: `tool_verified` requires a mechanical match against retained source output, never mere tool-call presence) | per verification run | a fabricated measurement — a value no tool of the agent's could have supplied |
-| 5. Binding | Does the invocation match the declared interface? | **not yet enforced** — no equivalent binding gate currently exists, so this rung is applied as a review criterion, not a machine check | per request | prose sent to a structured-only port; a document that contradicts its declared type |
+| 5. Binding | Does the invocation match the declared interface? | `hkask-mcp`'s runtime binding gate (`kask/crates/hkask-mcp/src/binding.rs`, called from `runtime.rs`'s `invoke_governed`) validates every agent, panel, IPC, and child-server call against the tool's discovered input schema before dispatch; the agent path additionally repairs safe syntactic quirks in `crates/agent/src/tool_input_validation.rs` before the same strict contract | per request | prose sent to a structured-only port; a missing required field, wrong type, or unknown field |
 
 ## The two ladder properties
 
@@ -46,6 +46,13 @@ registry read; liveness is a per-tick count; truth is a re-derivation against
 retained bytes; grounding is a per-delegation gate; binding is a per-request
 check. The spread of clocks is what makes running all five affordable — no
 rung is asked to carry a heavier schedule than its cost warrants.
+
+**Binding is input binding.** The runtime gate validates arguments against the
+tool's discovered `inputSchema`; it never repairs or invents values. A null
+schema is an explicit no-contract case (test fixtures and legacy metadata),
+not a silent pass for a declared contract. MCP tools do not generally declare
+output schemas, so output binding remains with per-tool typed errors and
+tests.
 
 ## The provenance lattice (inside the grounding rung)
 
