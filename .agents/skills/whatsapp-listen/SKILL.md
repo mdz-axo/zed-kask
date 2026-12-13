@@ -35,18 +35,40 @@ Matching bytes do not prove that a claim follows from them.
 
 ## 1. Preflight and private scratch
 
-Before any source read, agree on the exact offline input, target chat (or
-permission to list), and the whole thread or UTC window `[start, end)` (say
-that undated rows are excluded from a date window). Confirm the copy won't
-change during the run. State what goes where: original copy stays untouched;
-local reader, TSV and receipts in private scratch; if model analysis is
-approved, specify the minimum rows/fields, configured provider, thread and
-tool surfaces receiving them (including previews, tool outputs and retries),
-and applicable retention/logging limits. Model-visible reads are disclosure,
-not offline processing. Use the known effective settings, not assumptions;
-if limits cannot be established, disclose unknowns before consent. Offer a
-local stats-only stop; don't display chat names or rows without permission.
-No consent to a destination means no disclosure to it. Reconfirm on expansion.
+Resolve before asking. The Curator resolves everything technical and states
+it; the operator decides only what is theirs — that the offline copy is
+authorized and where their data goes. A repeat run starts from the
+persistent preflight record, never from zero.
+
+Curator-resolved (state, don't ask):
+- Known inputs: read the persistent preflight record (memory entity
+  `whatsapp-listen:known-inputs`) for previously authorized offline copies,
+  chat IDs, window conventions and disclosure grants; reuse what still
+  holds and re-ask only what changed. Write new answers back at run end.
+- Window: interpret a relative window ("last N months") against the session
+  date into fixed UTC bounds `[start, end)` and state the interpretation;
+  undated rows are excluded from a date window.
+- Destination: read the configured provider/model from the runtime, never
+  from assumptions; name the thread and tool surfaces that will carry rows
+  (including previews, tool outputs and retries) and disclose retention or
+  logging limits as known or unknown.
+- Chat identity: naming the target chat authorizes the `chats` discovery
+  listing needed to resolve its exact ID; show only what the operator needs
+  to confirm the match.
+
+Operator-owned (one behavioral confirmation, plain language):
+- The offline copy: the operator supplies a trusted, immutable offline
+  copy; the skill never discovers or copies a live profile. Confirm the
+  copy won't change during the run.
+- Disclosure: state what rows/fields will be read and to which provider,
+  and offer a local stats-only stop. No consent to a destination means no
+  disclosure to it. Reconfirm on expansion (for example, fetching links
+  shared in the chat).
+
+State what goes where: original copy stays untouched; local reader, TSV and
+receipts in private scratch. Model-visible reads are disclosure, not
+offline processing. At run start, surface any uncleaned scratch from prior
+runs and include it in this run's cleanup.
 
 Run local commands with `umask 077`; use `RUN=$(mktemp -d /tmp/whatsapp-listen.XXXXXXXX)`
 and verify the new directory is owned by the current user, mode `700`, not a
@@ -342,6 +364,11 @@ If the map is kept without the selected TSV, state that its pointers cannot
 be re-resolved from the kept files alone. The offline input remains. Local unlink is not secure erase and says nothing
 about backups, conversation history, provider/tool logs, retention, prior
 copies, or approved downstream records. Do not promise or infer deletion there.
+
+Record the run's resolved inputs — chat ID, source description, window
+convention, and the disclosure grant with its date — to the persistent
+preflight record (memory entity `whatsapp-listen:known-inputs`) so the next
+run starts from knowledge. This record holds no message content.
 
 ## 6. Compose reply — no dispatch
 
