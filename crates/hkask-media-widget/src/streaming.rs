@@ -22,9 +22,11 @@
 //! open both inputs.
 
 use futures::io::{AsyncRead, AsyncReadExt};
+use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request};
 use smol::future::FutureExt;
 use smol::process::{Command, Stdio};
 use std::net::ToSocketAddrs as _;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// File extensions that FFmpeg can stream directly over http/https.
@@ -112,10 +114,27 @@ pub enum StreamError {
         "HLS/DASH manifests are not streamed directly because their segment URLs cannot be validated"
     )]
     ManifestNotStreamable,
+    /// The redirect probe's HTTP request could not be built or sent.
+    #[error("media URL request failed: {0}")]
+    Request(String),
+    /// The redirect probe reached the server but it refused the request.
+    #[error("media URL returned HTTP {0}")]
+    HttpStatus(u16),
+    /// A redirect response carried no usable `Location` header.
+    #[error("media URL redirect had no usable Location header")]
+    MissingRedirectLocation,
+    /// The redirect chain exceeded the bounded hop count.
+    #[error("media URL redirected more than {0} times")]
+    TooManyRedirects(usize),
 }
 
 /// Default maximum stream height (720p) for platform video resolution.
 pub use hkask_media::media_limits::DEFAULT_STREAM_MAX_HEIGHT;
+
+/// Redirect hops followed before a direct media URL is handed to FFmpeg.
+const MAX_MEDIA_REDIRECTS: usize = 5;
+/// Bound on one redirect-probe request.
+const REDIRECT_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Build the yt-dlp format selector for a maximum stream height.
 ///
@@ -212,6 +231,150 @@ pub(crate) async fn validate_network_url(url: &str) -> Result<(), StreamError> {
     crate::media_ref::validate_remote_url_with_addresses(url, &addresses)
         .map(|_| ())
         .map_err(StreamError::UnsafeUrl)
+}
+
+/// Resolve the redirect chain of direct stream URLs before FFmpeg opens them.
+///
+/// FFmpeg is opened with `max_redirects=0` (the SSRF guard in
+/// `video_decoder::ffmpeg_impl::open_input`), so a public media URL that
+/// legitimately redirects to a CDN — Blossom servers do exactly this —
+/// fails with `EIO` unless the final URL is resolved first. Every hop is
+/// canonicalized and validated with the same policy as the original URL,
+/// and the probe uses `GET` because some servers answer `HEAD` differently
+/// (Blossom returns 200 to `HEAD` and 302 to `GET`). Platform URLs that
+/// yt-dlp resolved to a different host are left untouched.
+pub(crate) async fn resolve_stream_redirects(
+    client: &Arc<dyn HttpClient>,
+    original_url: &str,
+    urls: StreamUrls,
+) -> Result<StreamUrls, StreamError> {
+    let original = canonical_network_url(original_url)?;
+    let StreamUrls {
+        video,
+        audio,
+        mut warning,
+    } = urls;
+    let video = if should_resolve_redirects(&original, &video) {
+        match resolve_redirects(client, &video).await {
+            Ok(resolved) => resolved,
+            Err(error) if probe_failure_is_recoverable(&error) => {
+                append_warning(
+                    &mut warning,
+                    format!("redirect probe failed ({error}); trying the original URL"),
+                );
+                video
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        video
+    };
+    let audio = match audio {
+        Some(audio) if should_resolve_redirects(&original, &audio) => {
+            match resolve_redirects(client, &audio).await {
+                Ok(resolved) => Some(resolved),
+                Err(error) if probe_failure_is_recoverable(&error) => {
+                    append_warning(
+                        &mut warning,
+                        format!("audio redirect probe failed ({error}); trying the original URL"),
+                    );
+                    Some(audio)
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        other => other,
+    };
+    Ok(StreamUrls {
+        video,
+        audio,
+        warning,
+    })
+}
+
+/// A probe that could not reach or read the server must not take away a URL
+/// FFmpeg might still open directly. Redirect-policy and manifest refusals
+/// stay fail-closed: they name a boundary the player must not cross.
+fn probe_failure_is_recoverable(error: &StreamError) -> bool {
+    match error {
+        StreamError::Request(_) => true,
+        StreamError::HttpStatus(status) => matches!(*status, 401 | 403 | 405 | 406 | 416),
+        _ => false,
+    }
+}
+
+fn append_warning(warning: &mut Option<String>, note: String) {
+    *warning = Some(match warning.take() {
+        Some(existing) => format!("{existing}; {note}"),
+        None => note,
+    });
+}
+
+/// A direct media URL (by extension) or a yt-dlp passthrough of the caller's
+/// own URL can be a CDN redirect; a platform URL yt-dlp resolved to a
+/// different host is left to the player, which already refuses redirects.
+fn should_resolve_redirects(original: &str, resolved: &str) -> bool {
+    is_direct_video_url(resolved) || resolved == original
+}
+
+async fn resolve_redirects(client: &Arc<dyn HttpClient>, url: &str) -> Result<String, StreamError> {
+    let mut current = canonical_network_url(url)?;
+    for _ in 0..=MAX_MEDIA_REDIRECTS {
+        validate_network_url(&current).await?;
+        let (mut status, mut location) = probe_redirect(client, &current, true).await?;
+        if status == http_client::StatusCode::FORBIDDEN
+            || status == http_client::StatusCode::RANGE_NOT_SATISFIABLE
+        {
+            // Some servers reject a ranged probe but serve the same URL
+            // normally; retry once without the Range header.
+            (status, location) = probe_redirect(client, &current, false).await?;
+        }
+        if status.is_redirection() {
+            let location = location.ok_or(StreamError::MissingRedirectLocation)?;
+            let base = url::Url::parse(&current)
+                .map_err(|error| StreamError::Request(format!("invalid media URL: {error}")))?;
+            let next = base.join(&location).map_err(|error| {
+                StreamError::Request(format!("invalid redirect target {location:?}: {error}"))
+            })?;
+            current = canonical_network_url(next.as_str())?;
+            continue;
+        }
+        if status.is_success() {
+            if is_streaming_manifest(&current) {
+                return Err(StreamError::ManifestNotStreamable);
+            }
+            return Ok(current);
+        }
+        return Err(StreamError::HttpStatus(status.as_u16()));
+    }
+    Err(StreamError::TooManyRedirects(MAX_MEDIA_REDIRECTS))
+}
+
+async fn probe_redirect(
+    client: &Arc<dyn HttpClient>,
+    url: &str,
+    range: bool,
+) -> Result<(http_client::StatusCode, Option<String>), StreamError> {
+    let mut request = Request::get(url)
+        .follow_redirects(RedirectPolicy::NoFollow)
+        .timeout(REDIRECT_PROBE_TIMEOUT);
+    if range {
+        request = request.header("Range", "bytes=0-0");
+    }
+    let request = request
+        .body(AsyncBody::default())
+        .map_err(|error| StreamError::Request(format!("invalid media request: {error}")))?;
+    let response = client
+        .send(request)
+        .await
+        .map_err(|error| StreamError::Request(error.to_string()))?;
+    let status = response.status();
+    let location = response
+        .headers()
+        .get("location")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    Ok((status, location))
 }
 
 /// Check whether a URL points directly to a video file (has a known video
@@ -445,6 +608,7 @@ async fn resolve_with_yt_dlp_binary_budget(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http_client::StatusCode;
 
     #[test]
     fn detects_direct_video_urls() {
@@ -657,5 +821,263 @@ mod tests {
             &[2026, 8, 20],
             &current
         ));
+    }
+
+    fn probe_response(
+        status: StatusCode,
+        location: Option<&str>,
+    ) -> http_client::Response<AsyncBody> {
+        let mut builder = http_client::Response::builder().status(status);
+        if let Some(location) = location {
+            builder = builder.header("location", location);
+        }
+        builder.body(AsyncBody::default()).expect("response")
+    }
+
+    fn stream_urls(video: &str) -> StreamUrls {
+        StreamUrls {
+            video: video.to_string(),
+            audio: None,
+            warning: None,
+        }
+    }
+
+    fn resolve_for_test(
+        client: &Arc<dyn HttpClient>,
+        url: &str,
+    ) -> Result<StreamUrls, StreamError> {
+        smol::block_on(resolve_stream_redirects(client, url, stream_urls(url)))
+    }
+
+    #[test]
+    fn redirect_probe_follows_get_redirects_to_the_final_url() {
+        use std::sync::Mutex;
+
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        let client: Arc<dyn HttpClient> = http_client::FakeHttpClient::create(move |request| {
+            let method = request.method().clone();
+            let has_range = request.headers().contains_key("range");
+            let mut seen = seen.lock().unwrap();
+            seen.push((method, has_range));
+            let response = if seen.len() == 1 {
+                probe_response(StatusCode::FOUND, Some("https://93.184.216.35/final.mp4"))
+            } else {
+                probe_response(StatusCode::PARTIAL_CONTENT, None)
+            };
+            async move { Ok(response) }
+        });
+
+        let resolved = resolve_for_test(&client, "https://93.184.216.34/video.mp4")
+            .expect("redirect resolves");
+
+        assert_eq!(resolved.video, "https://93.184.216.35/final.mp4");
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        // GET, not HEAD: Blossom answers HEAD with 200 and GET with the
+        // redirect the player must follow.
+        assert_eq!(requests[0].0, http_client::Method::GET);
+        assert!(requests[0].1, "the probe carries the Range header");
+        assert_eq!(requests[1].0, http_client::Method::GET);
+    }
+
+    #[test]
+    fn platform_resolved_urls_are_not_probed() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let client: Arc<dyn HttpClient> = http_client::FakeHttpClient::create(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            async { Ok(probe_response(StatusCode::OK, None)) }
+        });
+        let platform = "https://rr1---sn.googlevideo.com/videoplayback?id=abc";
+
+        let resolved = smol::block_on(resolve_stream_redirects(
+            &client,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            StreamUrls {
+                video: platform.to_string(),
+                audio: None,
+                warning: None,
+            },
+        ))
+        .expect("a platform URL passes through");
+
+        assert_eq!(resolved.video, platform);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "a yt-dlp-resolved platform URL is not probed"
+        );
+    }
+
+    #[test]
+    fn extensionless_passthrough_is_probed() {
+        let client: Arc<dyn HttpClient> = http_client::FakeHttpClient::create(|request| {
+            let response = if request.uri().path() == "/final" {
+                probe_response(StatusCode::OK, None)
+            } else {
+                probe_response(StatusCode::FOUND, Some("https://93.184.216.35/final"))
+            };
+            async move { Ok(response) }
+        });
+        let original = "https://93.184.216.34/extensionless";
+
+        let resolved = smol::block_on(resolve_stream_redirects(
+            &client,
+            original,
+            stream_urls(original),
+        ))
+        .expect("an extensionless passthrough resolves its redirect");
+
+        assert_eq!(resolved.video, "https://93.184.216.35/final");
+    }
+
+    #[test]
+    fn redirect_probe_refuses_a_private_redirect_target() {
+        let client: Arc<dyn HttpClient> = http_client::FakeHttpClient::create(|_| async {
+            Ok(probe_response(
+                StatusCode::FOUND,
+                Some("https://127.0.0.1/secret.mp4"),
+            ))
+        });
+
+        let error = resolve_for_test(&client, "https://93.184.216.34/video.mp4")
+            .expect_err("a loopback redirect target must be refused");
+
+        assert!(matches!(error, StreamError::UnsafeUrl(_)), "{error}");
+    }
+
+    #[test]
+    fn redirect_probe_surfaces_http_errors() {
+        let client: Arc<dyn HttpClient> = http_client::FakeHttpClient::create(|_| async {
+            Ok(probe_response(StatusCode::NOT_FOUND, None))
+        });
+
+        let error = resolve_for_test(&client, "https://93.184.216.34/video.mp4")
+            .expect_err("a 404 must be surfaced");
+
+        assert!(matches!(error, StreamError::HttpStatus(404)), "{error}");
+    }
+
+    #[test]
+    fn redirect_probe_http_403_falls_back_to_the_original_url() {
+        let client: Arc<dyn HttpClient> = http_client::FakeHttpClient::create(|_| async {
+            Ok(probe_response(StatusCode::FORBIDDEN, None))
+        });
+
+        let resolved = resolve_for_test(&client, "https://93.184.216.34/video.mp4")
+            .expect("a probe refusal must not take away a URL FFmpeg may open");
+
+        assert_eq!(resolved.video, "https://93.184.216.34/video.mp4");
+        let warning = resolved.warning.expect("the fallback is surfaced");
+        assert!(warning.contains("403"), "{warning}");
+    }
+
+    #[test]
+    fn redirect_probe_transport_failure_falls_back_to_the_original_url() {
+        let client: Arc<dyn HttpClient> = http_client::FakeHttpClient::create(|_| async {
+            Err(anyhow::anyhow!("probe transport is down"))
+        });
+
+        let resolved = resolve_for_test(&client, "https://93.184.216.34/video.mp4")
+            .expect("a probe transport failure must not take away the URL");
+
+        assert_eq!(resolved.video, "https://93.184.216.34/video.mp4");
+        let warning = resolved.warning.expect("the fallback is surfaced");
+        assert!(warning.contains("probe transport is down"), "{warning}");
+    }
+
+    #[test]
+    fn redirect_probe_404_is_not_hidden() {
+        let client: Arc<dyn HttpClient> = http_client::FakeHttpClient::create(|_| async {
+            Ok(probe_response(StatusCode::NOT_FOUND, None))
+        });
+
+        let error = resolve_for_test(&client, "https://93.184.216.34/video.mp4")
+            .expect_err("a gone URL must be surfaced, not retried blindly");
+
+        assert!(matches!(error, StreamError::HttpStatus(404)), "{error}");
+    }
+
+    #[test]
+    fn redirect_probe_bounds_the_chain() {
+        let client: Arc<dyn HttpClient> = http_client::FakeHttpClient::create(|_| async {
+            Ok(probe_response(
+                StatusCode::FOUND,
+                Some("https://93.184.216.34/video.mp4"),
+            ))
+        });
+
+        let error = resolve_for_test(&client, "https://93.184.216.34/video.mp4")
+            .expect_err("an endless redirect chain must be bounded");
+
+        assert!(
+            matches!(error, StreamError::TooManyRedirects(MAX_MEDIA_REDIRECTS)),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn redirect_probe_retries_without_range_when_refused() {
+        use std::sync::Mutex;
+
+        let ranges = Arc::new(Mutex::new(Vec::new()));
+        let seen = ranges.clone();
+        let client: Arc<dyn HttpClient> = http_client::FakeHttpClient::create(move |request| {
+            let has_range = request.headers().contains_key("range");
+            seen.lock().unwrap().push(has_range);
+            let response = if has_range {
+                probe_response(StatusCode::FORBIDDEN, None)
+            } else {
+                probe_response(StatusCode::OK, None)
+            };
+            async move { Ok(response) }
+        });
+
+        let resolved = resolve_for_test(&client, "https://93.184.216.34/video.mp4")
+            .expect("the un-ranged retry resolves");
+
+        assert_eq!(resolved.video, "https://93.184.216.34/video.mp4");
+        assert_eq!(*ranges.lock().unwrap(), vec![true, false]);
+    }
+
+    #[test]
+    fn redirect_probe_refuses_a_manifest_target() {
+        let client: Arc<dyn HttpClient> = http_client::FakeHttpClient::create(|request| {
+            let response = if request.uri().path().ends_with(".m3u8") {
+                probe_response(StatusCode::OK, None)
+            } else {
+                probe_response(
+                    StatusCode::FOUND,
+                    Some("https://93.184.216.35/playlist.m3u8"),
+                )
+            };
+            async move { Ok(response) }
+        });
+
+        let error = resolve_for_test(&client, "https://93.184.216.34/video.mp4")
+            .expect_err("a redirect to an HLS manifest must be refused");
+
+        assert!(
+            matches!(error, StreamError::ManifestNotStreamable),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn redirect_probe_requires_a_location_header() {
+        let client: Arc<dyn HttpClient> = http_client::FakeHttpClient::create(|_| async {
+            Ok(probe_response(StatusCode::FOUND, None))
+        });
+
+        let error = resolve_for_test(&client, "https://93.184.216.34/video.mp4")
+            .expect_err("a redirect without Location must be surfaced");
+
+        assert!(
+            matches!(error, StreamError::MissingRedirectLocation),
+            "{error}"
+        );
     }
 }
