@@ -5232,6 +5232,64 @@ async fn consult_reports_excluded_rows_and_blank_queries_are_refused() {
     }
 }
 
+/// `reg_query` must distinguish an exact-limit result from a truncated one
+/// when the page starts at the limit. The former break on
+/// `admitted_records.len() == limit` reported `limit_reached=false` for a
+/// 257-record window queried with `limit=256`.
+#[tokio::test]
+async fn reg_query_exact_limit_reports_bound_truthfully() {
+    let (server, archive) = make_server_with_regulation_archive();
+    let base = chrono::Utc::now() - chrono::Duration::minutes(5);
+    for index in 0..256u32 {
+        archive
+            .persist(&regulation_record(
+                "reg.curation",
+                "exact_limit",
+                base + chrono::Duration::milliseconds(i64::from(index)),
+                "exact",
+            ))
+            .expect("seed exact-limit record");
+    }
+
+    let exact = invoke_tool!(
+        server,
+        reg_query,
+        RegQueryRequest {
+            namespace: Some("reg.curation".to_string()),
+            window_seconds: Some(3600),
+            limit: Some(256),
+        }
+    );
+    assert_eq!(exact["count"], 256, "{exact}");
+    assert_eq!(exact["limit_reached"], false, "{exact}");
+
+    archive
+        .persist(&regulation_record(
+            "reg.curation",
+            "exact_limit",
+            base + chrono::Duration::seconds(1),
+            "extra",
+        ))
+        .expect("seed over-limit record");
+
+    let over = invoke_tool!(
+        server,
+        reg_query,
+        RegQueryRequest {
+            namespace: Some("reg.curation".to_string()),
+            window_seconds: Some(3600),
+            limit: Some(256),
+        }
+    );
+    assert_eq!(over["count"], 256, "{over}");
+    assert_eq!(over["limit_reached"], true, "{over}");
+    assert_eq!(
+        over["events"].as_array().expect("events array").len(),
+        256,
+        "the extra record is not returned"
+    );
+}
+
 /// CU-12: bounded reads say when the bound was reached. Before, a
 /// `reg_query` that hit its limit, an algedonic log at 500 and a dedup that
 /// scanned only the newest `limit` rows were indistinguishable from complete

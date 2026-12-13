@@ -528,10 +528,15 @@ pub(crate) async fn write_turn(
         }
     }
 
-    if private_turn && report.attempted > 0 && report.stored == 0 {
-        return Err(MemoryError::Ingestion(
-            "failed to store turn chunks in curator-private.db".to_string(),
-        ));
+    if report.attempted > 0 && report.stored == 0 {
+        let store = if private_turn {
+            "curator-private.db"
+        } else {
+            "curator.db"
+        };
+        return Err(MemoryError::Ingestion(format!(
+            "failed to store turn chunks in {store}"
+        )));
     }
 
     let tagged = content_tags.as_ref().map_or(0, Vec::len);
@@ -1061,7 +1066,15 @@ mod tests {
             hkask_memory::MemoryStore::new(private_h_mem, private_embed),
         )));
 
-        let curator_store = CuratorStore::for_tests(None);
+        let public_driver: std::sync::Arc<dyn hkask_storage::DatabaseDriver> =
+            hkask_storage::database::sqlite::SqliteDriver::in_memory_driver();
+        let public_h_mem =
+            hkask_storage::HMemStore::from_driver(std::sync::Arc::clone(&public_driver));
+        let public_embed = hkask_storage::EmbeddingStore::from_driver(public_driver, 1024)
+            .expect("public embedding store init");
+        let curator_store = CuratorStore::for_tests(Some(std::sync::Arc::new(
+            hkask_memory::MemoryStore::new(public_h_mem, public_embed),
+        )));
         let consolidation = std::sync::Arc::new(std::sync::RwLock::new(
             build_curator_consolidation(0, &None),
         ));
