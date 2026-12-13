@@ -234,7 +234,7 @@ There is no `KaskGuardSettings` struct. Direct chat is unguarded (provider-side 
 | `forgetting_days` | `u64` | `7` | Distillation-gated forgetting age in days (0 = disabled). Default matches the curator server's `DEFAULT_FORGETTING_DAYS`. Since 2026-11-06 (D100 item 4) the same knob also drives the BRIDGE-SIDE private-store forgetting leg: an age-gated sweep over the private store's turn storage (`curator:thread:` rows only), sparing rows recalled within the window — the private store has no child-side forgetting, so this and the consolidation twin are its only forgetting surfaces |
 | `recall_exclude_curator_authored` | `bool` | `false` | When true, the Curator's own prior turns (rows whose ontology author is `curator`) are excluded from its ambient prompt-context recall — the self-observation attenuator. Thread continuity recall is unaffected. Off by default; enable per workspace to evaluate |
 
-These are the only `KaskMemorySettings` fields (`kask/crates/kask_bridge/src/settings.rs:224-275@KaskMemorySettings`).
+These are the only `KaskMemorySettings` fields (`kask/crates/kask_bridge/src/settings.rs:229-283@KaskMemorySettings`).
 
 **Settings-flow closure (2026-09-08):** the content schema and `KaskMemorySettings` conversion feed the bridge's `RealMemoryPort::new` → `CuratorStore` → `MemoryStore::with_memory_life_days`. `emit_curator_distillation_env` emits a non-default value; the curator server's config allowlist admits it; `memory_life_days_from_env` validates it (malformed/non-positive/non-finite values warn and use the canonical default). The bridge regulation sensor reads the applied store, using a default estimate if the store is unavailable. These are constructor/reopen settings, not a new live bridge-reconfiguration mechanism.
 
@@ -251,7 +251,7 @@ Step 6 of the settings-flow checklist is **already implemented**, not skipped: S
 
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
-| `research_db` | `String` | `""` | Empty resolves under the Kask data directory; feeds and research-run ledger share this server-owned database path (`kask/crates/kask_bridge/src/settings.rs:328-330@KaskResearchSettings`) |
+| `research_db` | `String` | `""` | Empty resolves under the Kask data directory; feeds and research-run ledger share this server-owned database path (`kask/crates/kask_bridge/src/settings.rs:333-338@KaskResearchSettings`) |
 
 ## Corpus (`KaskCorpusSettings`)
 
@@ -261,7 +261,7 @@ Step 6 of the settings-flow checklist is **already implemented**, not skipped: S
 | `embedding_model` | `String` | `"OpenRouter/qwen/qwen3-embedding-8b"` | Corpus-layer default (moved from `ollama/qwen3-embedding:0.6b` on 2026-09-28); `models.embedding_model` overrides it; the OpenRouter route needs `OPENROUTER_API_KEY` |
 | `template_root` | `String` | `"kask/registry"` | Jinja2 registry root; `mcp_env()` publishes the effective root to MCP servers and `KaskSettings::resolved_template_root()` resolves the same rule in-process (curator memory chunk tagging) |
 
-These are the only `KaskCorpusSettings` fields (`kask/crates/kask_bridge/src/settings.rs:344-345@KaskCorpusSettings`). OCR model selection lives under `KaskModelsSettings`; OCR pipeline thresholds are not Kask settings fields.
+These are the only `KaskCorpusSettings` fields (`kask/crates/kask_bridge/src/settings.rs:349-360@KaskCorpusSettings`). OCR model selection lives under `KaskModelsSettings`; OCR pipeline thresholds are not Kask settings fields.
 
 ### Embedding model lifecycle (2026-09-28 migration)
 
@@ -301,7 +301,7 @@ No fields — the scenarios data dir is derived from the global `data_dir` as `m
 ## Nostr (`KaskNostrSettings`)
 
 Public data only; no key is stored in settings, and no field of this section
-may hold one (`nostr_section_has_exactly_its_four_public_fields` in `crates/settings_content/src/settings_content.rs:2464`; `kask/crates/kask_bridge/src/settings.rs:379-412@KaskNostrSettings`).
+may hold one (`nostr_section_has_exactly_its_four_public_fields` in `crates/settings_content/src/settings_content.rs:2464`; `kask/crates/kask_bridge/src/settings.rs:384-427@KaskNostrSettings`).
 
 Three top-level fields configure the public account and Blossom upload targets (`npub`, `seed_relays`, `blossom_servers`), one is the `autopublish` switch, and two nested subsections configure the local loopback sidecars (`relay` and `blossom`). They have rows on Settings > Kask > Nostr and are editable in `settings.json`. No agent tool
 changes them: an agent file edit to the user `settings.json` always prompts
@@ -361,7 +361,7 @@ down there is no file, and `nostr_account` reports the local relay as
 `not_announced`. Relays named inside events (an author's relay list, the hints
 in an identifier) are reported and never contacted.
 
-Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src/settings.rs:544@KaskNostrRelaySettings`) and `blossom` (`KaskNostrBlossomSettings`, `kask/crates/kask_bridge/src/settings.rs:514@KaskNostrBlossomSettings`), configure the local relay and Blossom media sidecar policies. The operator sets them here or on Settings > Kask > Nostr; no agent tool can change them, and a change restarts the affected server.
+Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src/settings.rs:549@KaskNostrRelaySettings`) and `blossom` (`KaskNostrBlossomSettings`, `kask/crates/kask_bridge/src/settings.rs:519@KaskNostrBlossomSettings`), configure the local relay and Blossom media sidecar policies. The operator sets them here or on Settings > Kask > Nostr; no agent tool can change them, and a change restarts the affected server.
 
 | Field | Type | Default | Env var injected | Notes |
 |-------|------|---------|-------------------|-------|
@@ -475,12 +475,12 @@ installed automatically.
 `classifier_model()`, `embedding_model()`, `ocr_model()`, `rerank_model()` —
 each returning `Option<String>` (`None` = env var not injected; the settings
 layers carry the code defaults and inject these env vars for MCP server
-children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:667-707@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
+children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:672-722@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
 
 ## Private Inference (`KaskPrivateInferenceSettings`)
 
 The private-thread policy (D9, D100)
-(`kask/crates/kask_bridge/src/settings.rs:800-815@KaskPrivateInferenceSettings`). Private inference is
+(`kask/crates/kask_bridge/src/settings.rs:805-830@KaskPrivateInferenceSettings`). Private inference is
 served by the local Ollama or llama.cpp install through the editor's
 built-in providers: kask launches no model server, registers no provider and
 fetches no weights. Install and serve models with Ollama or llama.cpp, and
@@ -636,7 +636,7 @@ action) until the next startup applies it
 ## Environment Variable Reference
 
 All env vars can be set either via the settings UI (keychain) or via shell
-environment. Shell env vars take precedence over keychain values. `KaskSettings::mcp_env` delegates to the environment builder at `kask/crates/kask_bridge/src/settings.rs:973-1026@KaskSettings::mcp_env` and `kask/crates/kask_bridge/src/mcp_env.rs`; settings defaults determine which optional values are emitted.
+environment. Shell env vars take precedence over keychain values. `KaskSettings::mcp_env` delegates to the environment builder at `kask/crates/kask_bridge/src/settings.rs:978-1051@KaskSettings::mcp_env` and `kask/crates/kask_bridge/src/mcp_env.rs`; settings defaults determine which optional values are emitted.
 `HKASK_CURATOR_WEBID` → `HKASK_WEBID` when set in the parent environment.
 
 ### Storage
