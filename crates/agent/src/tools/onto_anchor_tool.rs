@@ -77,7 +77,8 @@ pub struct RelationQuery {
     /// Destination term for a shortest directed path; omit to inspect outgoing edges.
     #[serde(default)]
     to: Option<String>,
-    /// Bounded hop count (1–4); defaults to 2 for a path, 1 for neighbors.
+    /// Bounded hop count: 1–4 for a path (`to` set; default 2), must be 1 for
+    /// neighbors (`to` omitted; default 1).
     #[serde(default)]
     max_hops: Option<u8>,
 }

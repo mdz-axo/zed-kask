@@ -205,6 +205,7 @@ mod tests {
             "Tie every feature to its functional requirement",
             "`program-manager` skill",
             "`product-manager` skill",
+            "FIBO",
         ] {
             assert!(
                 !rendered.contains(retired),
@@ -280,10 +281,10 @@ mod tests {
             shell: "bash".to_string(),
         };
         let rendered = template.render(&Templates::new()).unwrap();
-        assert_eq!(rendered.len(), 15_744);
+        assert_eq!(rendered.len(), 15_702);
         assert_eq!(
             format!("{:x}", Sha256::digest(rendered.as_bytes())),
-            "279fd59e93a921e5d108998f1e81ea2314ee1f2ed6b549ee1a1e48b74d293e1c"
+            "cd46f4a7762bb02c40a1ca7cf45eefa7504bf41e0ff71e7d303fc72950c86a5f"
         );
     }
 
