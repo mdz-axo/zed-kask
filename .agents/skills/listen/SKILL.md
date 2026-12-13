@@ -1,17 +1,19 @@
 ---
-name: whatsapp-listen
-description: "Listen to an immutable offline WhatsApp IndexedDB copy with wa-read, or collaborate on a context-aware reply using readable messages or an operator-pasted excerpt. Listen maps evidence and proposes approved downstream intakes. Compose reply drafts for manual copy/paste only. No live profile, decryption, or sending."
+name: listen
+description: "Listen to an authorized offline copy of a conversation source — the skill creates the immutable copy under an approval gate, with WhatsApp Desktop as the reference source profile — and map it with evidence, or collaborate on a context-aware reply. Listen maps evidence and proposes approved downstream intakes. Compose reply drafts for manual copy/paste only. No in-place live-profile scan, decryption, or sending."
 audience: user
 dependencies: [therapy, eureka-cycle, product-manager, create-skill]
 ---
 
-# WhatsApp Listen
+# Listen
 
-**Initial condition:** the operator chooses what they want to do with an
-exchange they are authorized to use. For extraction, they supply a trusted,
-immutable offline copy and approve §1. For a pasted excerpt, no source read is
-needed. No profile discovery or copying by the skill, live access, decryption,
-attachment retrieval, or sending. Use `transcript-reel` for recordings.
+**Initial condition:** the operator chooses what they want to do with a
+conversation source they are authorized to use. For extraction, the operator
+authorizes a source profile and a copy destination; the skill creates the
+trusted, immutable offline copy under the §1 approval gate and the operator
+approves §1. For a pasted excerpt, no source read is needed. No in-place
+live-profile scan, decryption, attachment retrieval, or sending. Use
+`transcript-reel` for recordings.
 
 **Target condition:** Listen reports the scan and measured coverage and, if
 eligible, delivers a thematic map with resolved TSV evidence and a routing brief.
@@ -22,29 +24,41 @@ completed map or evidence for a reply.
 
 This is a `pko:Procedure` (PKO 2.0). Mapping adapts `thematic_analysis`
 (Braun & Clarke 2006): familiarize → code → theme → report. TSV references
-are local provenance pointers, not a claim of SEPIO conformance. Scan, reconciliation and pointer
-resolution are deterministic (D); interpretation and routing are proposals (P).
-Matching bytes do not prove that a claim follows from them.
+are local provenance pointers, not a claim of SEPIO conformance. Matching
+bytes do not prove that a claim follows from them.
+
+## Step types (D/P labelling)
+
+| Step | Type | Oracle / critique |
+|------|------|-------------------|
+| Source discovery, quiesce, copy, seal, re-verify (§1) | D | `pgrep`/`lsof +D` process and handle checks, per-file SHA-256 comparison, manifest diff; the operator approval gate precedes all of it |
+| Scan, reconcile, pointer resolution (§2) | D | the source reader's receipts, WL-1, the jq evidence validator |
+| Coverage measurement and windowing (§3) | D | WL-C, WL-0, byte-identical window concatenation |
+| Map proposal (§3) | P | WL-2 validator plus operator review; a recorded pass proves pointers, not understanding |
+| Routing (§4) | P | per-item operator approval; the decision-shape jq check |
+| Keep/delete (§5) | D | `cmp -s`, SHA-256, verified absence |
+| Themes, interpretation, reply drafts (§§3, 6) | P | operator judgment; participants' statements stay distinct from inference |
 
 ## When to Use
 
 - **Listen** (existing default): understand, map, or revisit an offline chat; run §§1–5.
-- **Compose reply**: collaborate on what to say in one WhatsApp exchange; go to
-  §6. Only the operator copies, pastes, and sends in WhatsApp.
+- **Compose reply**: collaborate on what to say in one exchange; go to
+  §6. Only the operator copies, pastes, and sends in the source app.
 - If the request does not establish the mode, ask; don't infer authority to scan.
 
 ## 1. Preflight and private scratch
 
 Resolve before asking. The Curator resolves everything technical and states
-it; the operator decides only what is theirs — that the offline copy is
-authorized and where their data goes. A repeat run starts from the
+it; the operator decides only what is theirs — that a source profile is
+authorized for copying and where their data goes. A repeat run starts from the
 persistent preflight record, never from zero.
 
 Curator-resolved (state, don't ask):
 - Known inputs: read the persistent preflight record (memory entity
-  `whatsapp-listen:known-inputs`) for previously authorized offline copies,
-  chat IDs, window conventions and disclosure grants; reuse what still
-  holds and re-ask only what changed. Write new answers back at run end.
+  `listen:known-inputs`) for previously authorized offline copies
+  (path + manifest SHA-256), source profiles, conversation IDs, window
+  conventions and disclosure grants; reuse what still holds and re-ask only
+  what changed. Write new answers back at run end.
 - Window: interpret a relative window ("last N months") against the session
   date into fixed UTC bounds `[start, end)` and state the interpretation;
   undated rows are excluded from a date window.
@@ -52,73 +66,157 @@ Curator-resolved (state, don't ask):
   from assumptions; name the thread and tool surfaces that will carry rows
   (including previews, tool outputs and retries) and disclose retention or
   logging limits as known or unknown.
-- Chat identity: naming the target chat authorizes the `chats` discovery
-  listing needed to resolve its exact ID; show only what the operator needs
-  to confirm the match.
+- Conversation identity: naming the target conversation authorizes the
+  profile's discovery command to resolve its exact ID; show only what the
+  operator needs to confirm the match.
+- Source profile: select the profile for the authorized source (WhatsApp
+  Desktop is the reference profile; its discovery paths, quiesce and copy
+  mechanics, reader binding and coverage label are in §Source profiles).
+  Discovery is read-only `ls`/`stat`, never message data: probe the selected
+  profile's standard user-data locations and report each candidate's path,
+  size and last-modified time. A candidate is a copy source only, never a
+  scan target.
 
 Operator-owned (one behavioral confirmation, plain language):
-- The offline copy: the operator supplies a trusted, immutable offline
-  copy; the skill never discovers or copies a live profile. Confirm the
-  copy won't change during the run.
+- The offline copy: approve the source profile, the copy destination, and
+  the quiesce-and-copy step — the skill will quit the source app if it is
+  running (interrupting any active call or transfer) and will not copy until
+  every holder has released the profile. The skill never scans a profile in
+  place; it reads only the immutable copy it creates. When the known-inputs
+  record names a prior copy, the reuse/recopy choice is part of this
+  confirmation: reuse only if the recorded manifest still verifies and the
+  operator wants no refresh.
 - Disclosure: state what rows/fields will be read and to which provider,
   and offer a local stats-only stop. No consent to a destination means no
   disclosure to it. Reconfirm on expansion (for example, fetching links
   shared in the chat).
 
-State what goes where: original copy stays untouched; local reader, TSV and
-receipts in private scratch. Model-visible reads are disclosure, not
-offline processing. At run start, surface any uncleaned scratch from prior
-runs and include it in this run's cleanup.
+Offline copy (D, after the approval above):
+1. Quiesce. Find processes holding the source profile with `lsof +D`
+   (recursive) on the profile's data directories — the authoritative holder
+   check. Do not use `fuser <dir>` (it reports only cwd/root holders and
+   misses processes with files open inside, measured) or a `pgrep -f`
+   pattern that can match the shell's own command line. If it is running,
+   SIGTERM every holder PID (main and renderer/GPU children) and wait up to
+   30 s; require zero remaining holders and zero open handles on the source
+   directories. Still running or handles open → stop and report; never copy
+   a live profile.
+2. Copy. With `umask 077`, create a user-owned `0700` directory named
+   `{YYYY-MM-DD}-<source>-offline` under the approved destination. The
+   directory must not already exist — an existing path is stop-and-report,
+   never a merge. Copy the profile's data set into it (WhatsApp: `cp -a`
+   both the `.leveldb` and `.blob` siblings). Verify the copy against the
+   source: identical regular-file list, per-file byte counts and SHA-256.
+   Any mismatch → stop and report.
+3. Seal. Write a SHA-256 manifest of every copied file (relative paths)
+   to a path outside the copy directory (for example `$RUN/manifest.sha256`),
+   then move it into the copy directory as `MANIFEST.sha256` and
+   `chmod -R a-w` the directory. Never generate the manifest inside the
+   copy directory: the shell creates the output file before `find` runs, so
+   the manifest would list itself and fail its own check. The manifest's
+   own SHA-256 is the copy's identity for the known-inputs record.
+4. Bind and re-verify. `SOURCE_DIR` is the sealed copy; the source profile
+   is not read again this run. After the §2 scan, re-hash the copy and diff
+   against the manifest; a mismatch is stop-and-report (the copy changed
+   under the run). Report the seal verification with the coverage
+   statement.
 
-Run local commands with `umask 077`; use `RUN=$(mktemp -d /tmp/whatsapp-listen.XXXXXXXX)`
+State what goes where: the source profile stays untouched; the sealed
+offline copy is the run's `SOURCE_DIR`; local reader, TSV and receipts live
+in private scratch. Model-visible reads are disclosure, not offline
+processing. At run start, surface any uncleaned scratch from prior runs and
+include it in this run's cleanup.
+
+Run local commands with `umask 077`; use `RUN=$(mktemp -d /tmp/listen.XXXXXXXX)`
 and verify the new directory is owned by the current user, mode `700`, not a
 symlink. Record the exact path for cleanup; each tool call has a fresh shell,
 so reuse the resolved path and set the umask again. Do not send scratch paths
-or raw data to a downstream consumer. Bind `IDB_DIR` and `CHAT_ID` as quoted
-literal arguments, never shell source. Bound build and scan tool calls with
-explicit timeouts. On interruption, report remaining local state and resume
-cleanup, not a scan verdict.
+or raw data to a downstream consumer. Bind `SOURCE_DIR`, `CONVERSATION_ID`
+and the profile's reader bindings as quoted literal arguments, never shell
+source. Bound build and scan tool calls with explicit timeouts. On
+interruption, report remaining local state and resume cleanup, not a scan
+verdict.
+
+## Source profiles
+
+A profile binds one conversation source to the pipeline: discovery locations,
+quiesce process match, copy set, reader build/binary/selftest, wire-contract
+doc, receipt tag, coverage label, evidence-ID pattern, and the discovery and
+thread commands. Adding a source means adding a profile; the pipeline and
+gates do not change.
+
+### WhatsApp Desktop (reference profile)
+
+- Discovery: probe for an
+  `IndexedDB/https_web.whatsapp.com_0.indexeddb.leveldb` directory with its
+  `.blob` sibling — snap
+  (`~/snap/whatsapp-desktop-linux/current/.config/whatsapp-desktop-linux/`),
+  native (`~/.config/whatsapp-desktop-linux/`), flatpak
+  (`~/.var/app/<app-id>/config/whatsapp-desktop-linux/`, resolving `<app-id>`
+  from `flatpak list` when present) — plus any operator-supplied path.
+- Quiesce process match: `pgrep -af` the `whatsapp-desktop-linux` binary;
+  holder check `lsof +D` on both IndexedDB directories.
+- Copy set: the `.leveldb` and `.blob` sibling directories.
+- Reader: build
+  `cargo build --locked --offline --release -p wa-read --target-dir "$RUN/build"`;
+  binary `$RUN/build/release/wa-read`; selftest requires exit 0 and exact
+  line `SHA-256 SELFTEST PASSED` (it checks hashing, not database
+  correctness); wire contract
+  [`kask/crates/wa-read/README.md`](../../../kask/crates/wa-read/README.md).
+- Bindings: `READER_TAG=wa-read/v1`,
+  `COVERAGE_LABEL=historical_best_effort`,
+  `EVIDENCE_ID_RE='^wa-msg-v1:[0-9a-f]+$'`, `EVIDENCE_ID_LEN=74`,
+  `DISCOVERY_MODE=chats`, discovery `chats "$SOURCE_DIR"`, thread
+  `thread "$SOURCE_DIR" "$CONVERSATION_ID"`.
+- Coverage semantics: consumed checksums are not a logical LevelDB snapshot
+  (no `CURRENT`/MANIFEST visibility or tombstone application); old,
+  superseded or deleted rows can surface. A no-match scan doesn't prove
+  absence. Heuristic text may differ from the original. There's no key or
+  decryption path.
 
 ## 2. Read and reconcile (D)
 
-Build with `cargo build --locked --offline --release -p wa-read --target-dir "$RUN/build"`.
-With that binary, require `selftest` exit 0 and exact line
-`SHA-256 SELFTEST PASSED`. This checks hashing, not database correctness.
-Use [`wa-read` README](../../../kask/crates/wa-read/README.md) for the wire
-contract. Capture stdout, stderr and the actual exit together; no pipelines.
-For discovery run `chats "$IDB_DIR"`; after selection run
-`thread "$IDB_DIR" "$CHAT_ID"` (exact chat ID). Run the following for each
-approved `mode` (`args` is the corresponding Bash array of one or two arguments):
+Build the selected profile's reader and require its selftest (WhatsApp:
+`cargo build --locked --offline --release -p wa-read --target-dir "$RUN/build"`,
+then `selftest` exit 0 and exact line `SHA-256 SELFTEST PASSED` — it checks
+hashing, not database correctness). Use the profile's wire-contract doc.
+Capture stdout, stderr and the actual exit together; no pipelines. For
+discovery run the profile's discovery command; after selection run its
+thread command with the exact conversation ID. Run the following for each
+approved `mode` (`args` is the corresponding Bash array of one or two
+arguments; `READER_BIN` is the profile's binary):
 
 ```bash
 umask 077
 rc=0
-"$RUN/build/release/wa-read" "$mode" "${args[@]}" > "$RUN/$mode.tsv" 2> "$RUN/$mode.stderr" || rc=$?
+"$READER_BIN" "$mode" "${args[@]}" > "$RUN/$mode.tsv" 2> "$RUN/$mode.stderr" || rc=$?
 printf '%s\n' "$rc" > "$RUN/$mode.exit"
 ```
 
-Always preserve the raw receipt locally. `chats` has five columns (chat ID,
-name, unique messages, last UTC timestamp, readable messages). `thread` has
-eight: evidence ID, UTC timestamp, direction, sender, body state, type,
-filename, text. Preserve trailing empties and literal wire escapes. Do not
-parse or restate the receipt by eye: run the following local block using
-`RUN` and `mode` as above (`LC_ALL=C`, Bash). The JSON envelope contains counts
-and booleans only, not raw TSV lines. It checks successful/empty outputs;
-partial/unreadable outputs are never admitted even if some rows look usable.
+Always preserve the raw receipt locally. The discovery mode (the profile's `DISCOVERY_MODE`, `chats` for WhatsApp)
+has five columns (conversation ID, name, unique messages, last UTC
+timestamp, readable messages). `thread` has eight: evidence ID, UTC
+timestamp, direction, sender, body state, type, filename, text. Preserve trailing empties and literal wire
+escapes. Do not parse or restate the receipt by eye: run the following local
+block using `RUN`, `mode` and the profile's bindings (`READER_TAG`,
+`COVERAGE_LABEL`, `EVIDENCE_ID_RE`, `EVIDENCE_ID_LEN`, `DISCOVERY_MODE`) as
+above (`LC_ALL=C`, Bash). The JSON envelope contains counts and booleans only, not raw TSV
+lines. It checks successful/empty outputs; partial/unreadable outputs are
+never admitted even if some rows look usable.
 
 ```bash scan-envelope
 umask 077
-LC_ALL=C awk -F '\t' -v mode="$mode" '
+LC_ALL=C awk -F '\t' -v mode="$mode" -v reader_tag="$READER_TAG" -v coverage="$COVERAGE_LABEL" -v id_re="$EVIDENCE_ID_RE" -v id_len="$EVIDENCE_ID_LEN" -v disc_mode="$DISCOVERY_MODE" '
 function uint(s) { return s ~ /^(0|[1-9][0-9]*)$/ && length(s) <= 12 }
 FILENAME == ARGV[1] { last=$0; next }
 FILENAME == ARGV[2] { if (++exits != 1 || !uint($0)) bad=1; rc=$0+0; next }
 {
   rows++
-  if (mode=="chats") {
+  if (mode==disc_mode) {
     if (NF!=5 || $1=="" || seen[$1]++ || !uint($3) || !uint($5) || $3==0 || $5>$3) badrows=1
     total+=$3; readable+=$5
   } else {
-    if (NF!=8 || $1 !~ /^wa-msg-v1:[0-9a-f]+$/ || length($1)!=74 || seen[$1]++ ||
+    if (NF!=8 || $1 !~ id_re || length($1)!=id_len || seen[$1]++ ||
         ($3!="incoming" && $3!="outgoing")) badrows=1
     if ($5=="readable" && $8!="") readable++
     else if ($5=="encrypted" && $8=="[encrypted]") encrypted++
@@ -129,8 +227,8 @@ FILENAME == ARGV[2] { if (++exits != 1 || !uint($0)) bad=1; rc=$0+0; next }
 }
 END {
   split("files_seen files_scanned records_scanned scan_issues message_records message_issues unique_messages duplicate_records readable_messages encrypted_messages metadata_only_messages emitted_rows output_issues", keys, " ")
-  if (bad || exits!=1 || (mode!="thread" && mode!="chats") || split(last,f,"\t")!=17 ||
-      f[1]!="wa-read/v1" || f[2]!="mode=" mode || f[3]!="coverage=historical_best_effort" ||
+  if (bad || exits!=1 || (mode!="thread" && mode!=disc_mode) || split(last,f,"\t")!=17 ||
+      f[1]!=reader_tag || f[2]!="mode=" mode || f[3]!="coverage=" coverage ||
       f[4] !~ /^status=(success|empty|partial|unreadable)$/) exit 1
   for(i=1;i<=13;i++) {
     p=keys[i] "="; val=substr(f[i+4],length(p)+1)
@@ -141,7 +239,7 @@ END {
   issues=n[4]+n[6]+n[13]; accepted=(n[2]>0 || n[3]>0)
   reconciled=(!badrows && n[2]>0 && n[1]==n[2] && n[3]>=n[5] && n[5]==n[7]+n[8] &&
     n[7]==n[9]+n[10]+n[11] && n[12]==rows && n[7]==total && n[9]==readable &&
-    (mode=="chats" || (n[10]==encrypted && n[11]==metadata)))
+    (mode==disc_mode || (n[10]==encrypted && n[11]==metadata)))
   printf "{\"rc\":%d,\"status\":\"%s\",\"issues\":%d,\"rows\":%d,\"accepted\":%s,\"reconciled\":%s,\"receipt_counts\":{", rc,substr(f[4],8),issues,rows,accepted?"true":"false",reconciled?"true":"false"
   for(i=1;i<=13;i++) printf "%s\"%s\":%.0f", i==1?"":",",keys[i],n[i]
   print "}}"
@@ -169,10 +267,10 @@ Only `pass` from `thread` may feed mapping or a reply. For other outcomes,
 report the stage, actual exit, status and issue counts if known, then go to
 cleanup; don't use partial rows. Compose reply can continue from a separately
 operator-supplied excerpt, not from the blocked scan. Always label the scan
-`historical_best_effort`: consumed checksums are not a logical LevelDB
-snapshot (no `CURRENT`/MANIFEST visibility or tombstone application); old,
-superseded or deleted rows can surface. A no-match scan doesn't prove absence.
-Heuristic text may differ from the original. There's no key or decryption path.
+with the profile's coverage label (WhatsApp: `historical_best_effort`): a
+reader's consumed checksums are not a logical snapshot; old, superseded or
+deleted rows can surface. A no-match scan doesn't prove absence. Heuristic
+text may differ from the original. There's no key or decryption path.
 
 ## 3. Select, measure and map
 
@@ -214,7 +312,7 @@ be read in approved scope, stop; a line bound is not a token bound.
 
 Set `window_stats` to measured window counts, `transcript_path` to the
 resolved window path, `coverage_mode` to WL-C's selection label. Render
-`whatsapp-listen/whatsapp-listen-map` per window (P). When a human may see
+`listen/listen-map` per window (P). When a human may see
 only redacted material, agree the fields in preflight; do not rewrite the
 evidence TSV for validation. Where permitted, tally participants locally by
 column 4 with awk, include blank sender as unknown, and report counts for the
@@ -294,7 +392,7 @@ permitted error summary. All paths proceed to cleanup.
 
 After `done` only, assign unique candidate IDs deterministically (category +
 1-based position in the accepted map). Render
-`whatsapp-listen/whatsapp-listen-route` with `routing_candidates` (IDs bound
+`listen/listen-route` with `routing_candidates` (IDs bound
 to validated candidates; use a redacted projection without quotes, IDs of
 messages or source paths unless sharing them was approved) and
 `routing_preferences` (null or operator constraints). Rejoin decisions to the
@@ -361,14 +459,20 @@ Delete only that directory with `rm -rf -- "$RUN"` and require both successful
 exit and `[ ! -e "$RUN" ] && [ ! -L "$RUN" ]`. Report the observed absence or
 unverified/residual state, plus actual kept files and verification outcome.
 If the map is kept without the selected TSV, state that its pointers cannot
-be re-resolved from the kept files alone. The offline input remains. Local unlink is not secure erase and says nothing
+be re-resolved from the kept files alone. The sealed offline copy is a run
+artifact, not an operator input: default no keeps — restore owner write
+permission (`chmod -R u+w`; `rm -rf` on a sealed read-only directory fails)
+and delete it with verified absence; on the operator's approval, keep it and
+record its path and manifest SHA-256 in the known-inputs record so the next
+run can reuse it. Local unlink is not secure erase and says nothing
 about backups, conversation history, provider/tool logs, retention, prior
 copies, or approved downstream records. Do not promise or infer deletion there.
 
-Record the run's resolved inputs — chat ID, source description, window
-convention, and the disclosure grant with its date — to the persistent
-preflight record (memory entity `whatsapp-listen:known-inputs`) so the next
-run starts from knowledge. This record holds no message content.
+Record the run's resolved inputs — conversation ID, source description,
+offline copy path + manifest SHA-256, window convention, and the disclosure
+grant with its date — to the persistent preflight record (memory entity
+`listen:known-inputs`) so the next run starts from knowledge. This record
+holds no message content.
 
 ## 6. Compose reply — no dispatch
 
@@ -407,7 +511,7 @@ run starts from knowledge. This record holds no message content.
    the meaning after restyling. Don't pass the transcript to style tools, or the
    draft to another tool/provider without prior destination-specific approval.
 5. **Hand off and close (D/P):** Return only the draft and any separately labeled
-   notes or blockers. No clipboard action, WhatsApp action, memory insertion,
+   notes or blockers. No clipboard action, source-app action, memory insertion,
    or new corpus entry. If extraction created scratch, run §5 at the end of the
    run, including on a blocked extraction; no Compose artifacts are kept by
    default. Chat history and provider/tool retention are not scratch cleanup.
@@ -415,14 +519,31 @@ run starts from knowledge. This record holds no message content.
 
 ## Regression corpus
 
-The ordinary reader tests in `kask/crates/wa-read/tests/cli.rs` provide the
-empty, unreadable, partial filesystem, and successful stable-ID/dedup oracles.
+The WhatsApp profile's reader tests in `kask/crates/wa-read/tests/cli.rs`
+provide the empty, unreadable, partial filesystem, and successful
+stable-ID/dedup oracles.
 Run the pinned `lisp-receipts` via `kask/scripts/check-skill-lisp-forms.sh`.
 Exercise the named fenced commands verbatim on synthetic inputs: mixed states,
 missing or contradictory receipts, row-count mismatch, matching ID and literal
 escaped quote, wrong ID/quote, non-body quote, out-of-window ID, and missing,
-duplicate or invented route IDs. Exercise both template renders. No live profile,
-chat, keys, sends, or consumer mutations are needed for these checks.
+duplicate or invented route IDs. Exercise both template renders. No live
+profile, conversation, keys, sends, or consumer mutations are needed for
+these checks.
+
+Offline-copy smoke cases (synthetic directories and processes only):
+
+- Quiesce-clear: a synthetic source directory with no holder process; the
+  copy step produces a `0700` directory, per-file hashes match the source,
+  the manifest is written, write bits are stripped, and post-scan
+  re-verification passes.
+- Seal-tamper: modify one copied byte after sealing; the post-scan
+  re-verification must fail and the run stops and reports.
+- Live-holder: start a synthetic process holding a file inside the source
+  IndexedDB directory open (for example `tail -f` a `.ldb` file — a holder
+  of the parent directory as cwd is not the case to test); the quiesce step
+  must detect it via `lsof +D` on the IndexedDB directories and either
+  terminate it or stop and report — a copy is never taken while a holder
+  remains.
 
 Compose reply behavioral smoke cases (synthetic only):
 
@@ -436,9 +557,28 @@ Compose reply behavioral smoke cases (synthetic only):
   on adjacent text or map the thread. If the operator pastes the missing
   message, recheck with that excerpt in place of the unreadable row.
 
+## Constraints
+
+- The skill never scans a profile in place. It reads only the sealed offline
+  copy it creates under the §1 approval gate; a live or unquiesced profile is
+  never a scan target.
+- No decryption, attachment retrieval, or sending. Compose reply produces a
+  copyable draft only; the operator sends.
+- Disclosure is a separate gate from the copy approval: no consent to a
+  destination means no rows go to it; reconfirm on expansion (link fetches).
+- The copy is sealed read-only and re-verified after the scan; a manifest
+  mismatch stops the run. The source profile is never modified.
+- The source reader's output carries the profile's coverage label (WhatsApp:
+  `historical_best_effort`): no absence claims, no exact-text claims, no
+  completeness claims beyond measured coverage.
+- No downstream intake (therapy, eureka, product-manager, create-skill)
+  without per-item operator approval of the exact payload.
+- Scratch and the sealed copy are deleted with verified absence unless the
+  operator approves a keep; local unlink is not secure erase.
+
 ## Registry Templates
 
 | Template | Purpose |
 |---|---|
-| `whatsapp-listen-map.j2` | Propose one window's map in the same shape as the merged map. |
-| `whatsapp-listen-route.j2` | Select or defer existing candidates without minting calls or authority. |
+| `listen-map.j2` | Propose one window's map in the same shape as the merged map. |
+| `listen-route.j2` | Select or defer existing candidates without minting calls or authority. |

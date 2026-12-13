@@ -3,7 +3,7 @@ name = "wa-read"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Offline reader for the WhatsApp Desktop (web wrapper) Chromium profile IndexedDB — read-only session instrument for the whatsapp-listen skill"
+description = "Offline reader for the WhatsApp Desktop (web wrapper) Chromium profile IndexedDB — read-only session instrument for the listen skill's WhatsApp source profile"
 
 # std-only by design: the reader parses LevelDB SSTables/WAL, snappy, and
 # Blink/V8 serialized values itself; no dependency is wanted here.

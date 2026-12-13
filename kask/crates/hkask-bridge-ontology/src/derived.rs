@@ -3320,9 +3320,9 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "thematic_analysis",
         aliases: &["familiarization", "familiarize"],
         identity: "the phased method for identifying, analyzing and reporting themes in qualitative data — familiarization, coding, theme search, theme review, theme definition and naming, report",
-        definition: "Braun & Clarke (2006): a recursive, six-phase method — familiarizing yourself with the data; generating initial codes; searching for themes; reviewing themes; defining and naming themes; producing the report — where a theme captures a patterned meaning across the dataset rather than a topic label, and the phases are revisited rather than run once. In zed-kask it is the reference model for whatsapp-listen's thematic map: the skill adapts the phases under its own evidence bounds (TSV-pointer provenance, D/P split), so a run that omits reviewing candidate themes against the dataset is a named adaptation gap, not silent conformance.",
+        definition: "Braun & Clarke (2006): a recursive, six-phase method — familiarizing yourself with the data; generating initial codes; searching for themes; reviewing themes; defining and naming themes; producing the report — where a theme captures a patterned meaning across the dataset rather than a topic label, and the phases are revisited rather than run once. In zed-kask it is the reference model for the listen skill's thematic map: the skill adapts the phases under its own evidence bounds (TSV-pointer provenance, D/P split), so a run that omits reviewing candidate themes against the dataset is a named adaptation gap, not silent conformance.",
         constituents: &["familiarization", "coding", "theme", "report"],
-        authority: "operator ruling 2026-12-10 (whatsapp-listen anchor ruling, card 340197d4); Braun & Clarke, 'Using thematic analysis in psychology', Qualitative Research in Psychology 3(2), 2006",
+        authority: "operator ruling 2026-12-10 (the listen skill's anchor ruling, card 340197d4); Braun & Clarke, 'Using thematic analysis in psychology', Qualitative Research in Psychology 3(2), 2006",
     },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase Unicode
@@ -5642,7 +5642,7 @@ mod tests {
         }
     }
 
-    /// expect: [P5] The 2026-12-10 operator ruling (whatsapp-listen anchor
+    /// expect: [P5] The 2026-12-10 operator ruling (the listen skill's anchor
     /// ruling, card 340197d4) resolves `thematic analysis` and its phase
     /// aliases to the derived entry with its published authority — never
     /// the coarse 5W1H core anchor.
