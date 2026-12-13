@@ -47,8 +47,8 @@ use editor::{Editor, scroll::Autoscroll};
 use feature_flags::FeatureFlagAppExt as _;
 use fs::Fs;
 use gpui::{
-    Action, App, Context, Entity, ImageSource, ReadGlobal as _, Resource, SharedString, SharedUri,
-    TaskExt, Window, actions,
+    Action, App, Context, Entity, ImageSource, Resource, SharedString, SharedUri, TaskExt, Window,
+    actions,
 };
 use language::{
     LanguageRegistry,
@@ -968,12 +968,11 @@ fn init_language_model_settings(cx: &mut App) {
         .detach();
     cx.subscribe(
         &LanguageModelRegistry::global(cx),
-        |registry, event: &language_model::Event, cx| match event {
+        |_registry, event: &language_model::Event, cx| match event {
             language_model::Event::ProviderStateChanged(_)
             | language_model::Event::AddedProvider(_)
             | language_model::Event::RemovedProvider(_)
             | language_model::Event::ProvidersChanged => {
-                registry.update(cx, |registry, cx| registry.refresh_fallback_model(cx));
                 update_active_language_model_from_settings(cx);
             }
             _ => {}
@@ -991,12 +990,6 @@ fn update_active_language_model_from_settings(cx: &mut App) {
             model: LanguageModelId::from(selection.model.clone()),
         }
     }
-
-    let should_use_fallback = SettingsStore::global(cx)
-        .raw_user_settings()
-        .and_then(|user| user.content.agent.as_ref())
-        .and_then(|agent| agent.default_model.as_ref())
-        .is_none();
 
     let default = settings.default_model.as_ref().map(to_selected_model);
     let inline_assistant = settings
@@ -1025,7 +1018,6 @@ fn update_active_language_model_from_settings(cx: &mut App) {
         registry.select_thread_summary_model(thread_summary.as_ref(), cx);
         registry.select_compaction_model(compaction.as_ref(), cx);
         registry.select_inline_alternative_models(inline_alternatives, cx);
-        registry.set_should_use_fallback(should_use_fallback);
     });
 }
 
@@ -1065,9 +1057,9 @@ mod tests {
             language_model::ZED_CLOUD_PROVIDER_ID,
             language_model::ZED_CLOUD_PROVIDER_NAME,
         ));
-        let claude = hosted.update_model("fake", |model| {
-            model.id = LanguageModelId("claude-opus-4-6".into());
-            model.name = "Claude Opus 4.6".to_string().into();
+        let hosted_model = hosted.update_model("fake", |model| {
+            model.id = LanguageModelId("test-opus-4-6".into());
+            model.name = "Test Opus 4.6".to_string().into();
         });
         let personal = Arc::new(FakeLanguageModelProvider::new(
             LanguageModelProviderId("personal".into()),
@@ -1093,14 +1085,20 @@ mod tests {
             cx.update_global::<SettingsStore, _>(|store, cx| {
                 store.update_user_settings(cx, |settings| {
                     let agent = settings.agent.get_or_insert_default();
-                    agent.default_model = Some(selection("zed.dev", "claude-opus-4-6"));
+                    agent.default_model = Some(selection("zed.dev", "test-opus-4-6"));
                 });
             });
             init_language_model_settings(cx);
             let registry = LanguageModelRegistry::read_global(cx);
-            assert_eq!(registry.default_model().unwrap().id(), claude.id());
-            assert_eq!(registry.default_fast_model(cx).unwrap().id(), claude.id());
-            assert_eq!(registry.commit_message_model(cx).unwrap().id(), claude.id());
+            assert_eq!(registry.default_model().unwrap().id(), hosted_model.id());
+            assert_eq!(
+                registry.default_fast_model(cx).unwrap().id(),
+                hosted_model.id()
+            );
+            assert_eq!(
+                registry.commit_message_model(cx).unwrap().id(),
+                hosted_model.id()
+            );
         });
         cx.run_until_parked();
 
@@ -1132,7 +1130,7 @@ mod tests {
                     .as_ref()
                     .unwrap()
                     .model,
-                "claude-opus-4-6",
+                "test-opus-4-6",
                 "catalog updates must not rewrite saved preferences"
             );
             assert!(registry.provider_for_model(&personal_model).is_ok());
@@ -1144,7 +1142,7 @@ mod tests {
                 store.update_user_settings(cx, |settings| {
                     let agent = settings.agent.get_or_insert_default();
                     agent.default_model = Some(selection("zed.dev", "gpt-6-luna"));
-                    agent.commit_message_model = Some(selection("zed.dev", "claude-opus-4-6"));
+                    agent.commit_message_model = Some(selection("zed.dev", "test-opus-4-6"));
                 });
             });
         });

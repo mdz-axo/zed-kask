@@ -14,6 +14,7 @@ use language_model::{
 };
 use open_ai::{
     ResponseStreamEvent,
+    completion::{OpenAiResponseEventMapper, into_open_ai, into_open_ai_response},
     list_models::list_models,
     responses::{Request as ResponseRequest, StreamEvent as ResponsesStreamEvent, stream_response},
     stream_completion,
@@ -26,7 +27,6 @@ use crate::provider::api_compatible::{
     ApiCompatibleProviderConfigurationView, ApiCompatibleProviderSettings,
     ApiCompatibleProviderState,
 };
-use crate::provider::open_ai::{OpenAiResponseEventMapper, into_open_ai, into_open_ai_response};
 pub use settings::OpenAiCompatibleAvailableModel as AvailableModel;
 pub use settings::OpenAiCompatibleModelCapabilities as ModelCapabilities;
 
@@ -631,11 +631,11 @@ fn selected_thinking_reasoning_effort(
 
 fn chat_completion_max_tokens_parameter(
     model: &AvailableModel,
-) -> crate::provider::open_ai::ChatCompletionMaxTokensParameter {
+) -> open_ai::completion::ChatCompletionMaxTokensParameter {
     if model.capabilities.max_tokens_parameter {
-        crate::provider::open_ai::ChatCompletionMaxTokensParameter::MaxTokens
+        open_ai::completion::ChatCompletionMaxTokensParameter::MaxTokens
     } else {
-        crate::provider::open_ai::ChatCompletionMaxTokensParameter::MaxCompletionTokens
+        open_ai::completion::ChatCompletionMaxTokensParameter::MaxCompletionTokens
     }
 }
 
@@ -810,7 +810,7 @@ mod tests {
 
         assert_eq!(
             chat_completion_max_tokens_parameter(&model),
-            crate::provider::open_ai::ChatCompletionMaxTokensParameter::MaxCompletionTokens
+            open_ai::completion::ChatCompletionMaxTokensParameter::MaxCompletionTokens
         );
     }
 
@@ -821,7 +821,7 @@ mod tests {
 
         assert_eq!(
             chat_completion_max_tokens_parameter(&model),
-            crate::provider::open_ai::ChatCompletionMaxTokensParameter::MaxTokens
+            open_ai::completion::ChatCompletionMaxTokensParameter::MaxTokens
         );
     }
 

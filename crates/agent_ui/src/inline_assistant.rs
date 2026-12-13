@@ -2041,7 +2041,7 @@ pub mod evals {
                 |cx| {
                     // Reconfigure to use a real model instead of the fake one
                     let model_name = std::env::var("ZED_AGENT_MODEL")
-                        .unwrap_or("anthropic/claude-sonnet-4-latest".into());
+                        .expect("ZED_AGENT_MODEL must be set for eval runs");
 
                     let selected_model = SelectedModel::from_str(&model_name)
                         .expect("Invalid model format. Use 'provider/model-id'");

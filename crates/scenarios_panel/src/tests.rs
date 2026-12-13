@@ -340,6 +340,129 @@ fn async_response_guards_reject_stale_selection_and_board() {
 }
 
 #[gpui::test]
+async fn edit_charter_preserves_unedited_framing_fields(cx: &mut gpui::TestAppContext) {
+    let fake = FakeInvoker::success();
+    let calls = Arc::clone(&fake.calls);
+    let _guard = install_invoker(fake);
+    let (panel, cx) = add_test_panel(cx);
+    panel.update(cx, |panel, _cx| {
+        let mut detail = sample_detail();
+        detail.framing_document = Some(crate::model::FramingDocumentView {
+            focal_question: "Original question".into(),
+            decision_at_stake: "Original decision".into(),
+            time_horizon: "strategic".into(),
+            action_deadline: Some("2027-01-01".into()),
+            in_scope: vec!["product demand".into()],
+            out_of_scope: vec!["acquisitions".into()],
+            stakeholders: vec![crate::model::FramingStakeholderView {
+                role: "operator".into(),
+                primary_concern: "reliable delivery".into(),
+                likely_blind_spots: vec!["supply constraints".into()],
+                include_as_persona: true,
+            }],
+            use_case: "contingency_planning".into(),
+            success_criteria: vec!["A decision can be made".into()],
+            constraints: vec!["No new spend".into()],
+            surfaced_assumptions: vec!["Demand persists".into()],
+            exploration_prompts: vec!["What changes the decision?".into()],
+        });
+        panel.detail = Some(detail);
+    });
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.open_edit_charter_form(window, cx);
+            panel.submit_edit_charter_form(window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    let calls = calls.lock().expect("calls");
+    let frame_call = calls
+        .iter()
+        .find(|(_, tool, _)| tool == FRAME_DOCUMENT_TOOL)
+        .expect("charter mutation");
+    let answers = &frame_call.2["answers"];
+    assert_eq!(answers["in_scope"], serde_json::json!(["product demand"]));
+    assert_eq!(answers["out_of_scope"], serde_json::json!(["acquisitions"]));
+    assert_eq!(answers["stakeholders"][0]["role"], "operator");
+    assert_eq!(
+        answers["stakeholders"][0]["primary_concern"],
+        "reliable delivery"
+    );
+    assert_eq!(
+        answers["stakeholders"][0]["likely_blind_spots"],
+        serde_json::json!(["supply constraints"])
+    );
+    assert_eq!(answers["stakeholders"][0]["include_as_persona"], true);
+    assert_eq!(answers["use_case"], "contingency_planning");
+    assert_eq!(
+        answers["success_criteria"],
+        serde_json::json!(["A decision can be made"])
+    );
+    assert_eq!(answers["constraints"], serde_json::json!(["No new spend"]));
+    assert_eq!(
+        answers["surfaced_assumptions"],
+        serde_json::json!(["Demand persists"])
+    );
+    assert_eq!(
+        answers["exploration_prompts"],
+        serde_json::json!(["What changes the decision?"])
+    );
+}
+
+#[gpui::test]
+async fn create_project_notice_uses_server_operation(cx: &mut gpui::TestAppContext) {
+    let fake = FakeInvoker::new(Ok(serde_json::json!({
+        "content": { "operation": "updated", "project_id": "P1" }
+    })
+    .to_string()));
+    let _guard = install_invoker(fake);
+    let (panel, cx) = add_test_panel(cx);
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.active_form = Some(ActiveScenarioForm::CreateProject {
+                subject_editor: single_line_editor("subject", Some("P1"), window, cx),
+                focal_question_editor: single_line_editor(
+                    "question",
+                    Some("Will it ship?"),
+                    window,
+                    cx,
+                ),
+                decision_editor: single_line_editor("decision", Some("Fund it"), window, cx),
+                horizon_editor: single_line_editor("horizon", Some("strategic"), window, cx),
+                action_deadline_editor: single_line_editor("deadline", None, window, cx),
+            });
+            panel.submit_create_project_form(window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(
+            panel.status_notice.as_deref(),
+            Some("Updated scenario project 'P1'.")
+        );
+    });
+}
+
+#[test]
+fn mutation_dispatch_invalidates_steer_on_success() {
+    let source = include_str!("scenarios_panel.rs");
+    let dispatch = source
+        .split("fn dispatch_mutation_with_response")
+        .nth(1)
+        .expect("response-aware mutation dispatcher");
+    let success = dispatch
+        .split("on_success(panel, cx, &raw);")
+        .next()
+        .expect("success callback");
+    assert!(
+        success.contains("panel.steer.invalidate();"),
+        "a successful mutation must drop the cached Steer context before feedback"
+    );
+}
+
+#[gpui::test]
 async fn dispatch_mutation_success_applies_closure_and_clears_submitting(
     cx: &mut gpui::TestAppContext,
 ) {

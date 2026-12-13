@@ -415,8 +415,8 @@ When documenting settings:
 {
   "agent": {
     "default_model": {
-      "provider": "anthropic",
-      "model": "claude-sonnet-4"
+      "provider": "your-provider",
+      "model": "your-model-id"
     }
   }
 }

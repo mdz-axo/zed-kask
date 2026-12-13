@@ -52,12 +52,12 @@ Here's how you can customize your settings file ([how to edit](../configuring-ze
 {
   "agent": {
     "default_model": {
-      "provider": "zed.dev",
-      "model": "claude-sonnet-4-5"
+      "provider": "your-provider",
+      "model": "your-model-id"
     },
     "inline_alternatives": [
       {
-        "provider": "zed.dev",
+        "provider": "your-provider",
         "model": "gpt-5-mini"
       }
     ]
@@ -70,22 +70,22 @@ When multiple models are configured, you'll see in the Inline Assistant UI butto
 The models you specify here are always used in _addition_ to the Inline Assistant's primary model. That's the model set in [`agent.inline_assistant_model`](./agent-settings.md), or your `agent.default_model` if no Inline Assistant model is configured.
 
 For example, the following configuration will generate three outputs for every assist.
-One with Claude Sonnet 4.5 (the default model), another with GPT-5-mini, and another one with Gemini 3 Flash.
+One with your saved default model, another with a second model, and another with a third model.
 
 ```json [settings]
 {
   "agent": {
     "default_model": {
-      "provider": "zed.dev",
-      "model": "claude-sonnet-4-5"
+      "provider": "your-provider",
+      "model": "your-model-id"
     },
     "inline_alternatives": [
       {
-        "provider": "zed.dev",
+        "provider": "your-provider",
         "model": "gpt-5-mini"
       },
       {
-        "provider": "zed.dev",
+        "provider": "your-provider",
         "model": "gemini-3-flash"
       }
     ]

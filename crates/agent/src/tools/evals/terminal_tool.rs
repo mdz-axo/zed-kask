@@ -169,8 +169,7 @@ impl TerminalToolTest {
         });
 
         let agent_model = SelectedModel::from_str(
-            &std::env::var("ZED_AGENT_MODEL")
-                .unwrap_or("anthropic/claude-sonnet-4-6-latest".into()),
+            &std::env::var("ZED_AGENT_MODEL").expect("ZED_AGENT_MODEL must be set for eval runs"),
         )
         .unwrap();
 

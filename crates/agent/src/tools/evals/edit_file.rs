@@ -238,13 +238,11 @@ impl EditToolTest {
         fs.insert_tree("/root", json!({})).await;
         let project = Project::test(fs.clone(), [path!("/root").as_ref()], cx).await;
         let agent_model = SelectedModel::from_str(
-            &std::env::var("ZED_AGENT_MODEL")
-                .unwrap_or("anthropic/claude-sonnet-4-6-latest".into()),
+            &std::env::var("ZED_AGENT_MODEL").expect("ZED_AGENT_MODEL must be set for eval runs"),
         )
         .unwrap();
         let judge_model = SelectedModel::from_str(
-            &std::env::var("ZED_JUDGE_MODEL")
-                .unwrap_or("anthropic/claude-sonnet-4-6-latest".into()),
+            &std::env::var("ZED_JUDGE_MODEL").expect("ZED_JUDGE_MODEL must be set for eval runs"),
         )
         .unwrap();
 

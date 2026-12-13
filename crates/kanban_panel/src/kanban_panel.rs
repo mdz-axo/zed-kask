@@ -517,6 +517,10 @@ struct TaskInfo {
     /// Operator-reserved marker (P4) — prefills the edit form's toggle.
     #[serde(default)]
     reserved: bool,
+    #[serde(default)]
+    priority: Option<String>,
+    #[serde(default)]
+    labels: Vec<String>,
 }
 
 /// The activity strip on a task. Mirrors the server's `TaskActivity`.
@@ -1620,8 +1624,8 @@ impl Render for KanbanPanel {
                         &task.task_id,
                         &task.title,
                         task.description.as_deref(),
-                        None,
-                        &[],
+                        task.priority.as_deref(),
+                        &task.labels,
                         task.reserved,
                         window,
                         cx,

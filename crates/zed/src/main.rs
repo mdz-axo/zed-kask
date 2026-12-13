@@ -2260,20 +2260,17 @@ fn main() {
                     // ── Inference stack wiring: model-gated, retried on
                     // registry events ──
                     //
-                    // `wire_kask_inference_stack` returns `NotWired` when the
-                    // registry has no default model yet (provider
+                    // `wire_kask_inference_stack` returns `NotWired` when no explicit
+                    // user-configured model resolves yet (provider
                     // credentials still loading at deferred-task time). The
                     // no-op fallback below holds the socket, and the
                     // model-resolved re-wire subscription (armed after this
                     // update block) wires the real stack mid-session —
                     // previously this wiring was one-shot, so a model that
                     // resolved after startup left the no-op server in place
-                    // for the whole session. The wiring also reports
-                    // `WiredToZedDefault` when it wired to the fallback
-                    // because `kask.models.default_model` had not resolved
-                    // yet; the same re-wire retries the configured model on
-                    // later registry events so the fallback does not
-                    // outlive a late-resolving provider credential.
+                    // for the whole session. The re-wire retries the explicitly configured
+                    // model on later registry events, without substituting a
+                    // provider-selected fallback.
                     let inference_wiring = wire_kask_inference_stack(
                         &kask_settings,
                         &cybernetics_loop_for_panel_deferred,
@@ -2394,22 +2391,12 @@ fn main() {
                 // this scenario) and both MCP server paths are re-synced
                 // inside the wiring function.
                 //
-                // The re-wire is armed for BOTH `NotWired` (the stack is
-                // not wired at all — the no-op server holds the socket) and
-                // `WiredToZedDefault` (the stack runs the fallback — the
-                // configured model may resolve seconds later, and the
-                // re-wire must swap to it).
-                if !matches!(inference_wiring, InferenceStackWiring::WiredToConfigured) {
+                // The re-wire stays armed until a user-configured model resolves.
+                if matches!(inference_wiring, InferenceStackWiring::NotWired) {
                     let registry =
                         cx.update(|cx| language_model::LanguageModelRegistry::global(cx));
                     let rewire_wired =
                         std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-                    let stack_on_fallback = std::sync::Arc::new(
-                        std::sync::atomic::AtomicBool::new(matches!(
-                            inference_wiring,
-                            InferenceStackWiring::WiredToZedDefault
-                        )),
-                    );
                     let cybernetics_loop_for_rewire = cybernetics_loop_for_panel_deferred.clone();
                     let embedding_port_for_rewire = embedding_port_for_ipc.clone();
                     let mcp_runtime_for_rewire = mcp_runtime_for_deferred.clone();
@@ -2427,63 +2414,18 @@ fn main() {
                             ) {
                                 return;
                             }
-                            // The latch check, the wiring, and the latch
-                            // store all run synchronously on the main
-                            // thread (this handler has no awaits), so they
-                            // are atomic against later events — no second
-                            // server can race a first success.
+                            // The latch check, the wiring, and the latch store
+                            // all run synchronously on the main thread, so a
+                            // later event cannot race a successful re-wire.
                             if rewire_wired.load(std::sync::atomic::Ordering::SeqCst) {
                                 return;
                             }
                             // Live settings, not a deferred-task snapshot: the
-                            // operator may retarget or clear
-                            // `kask.models.default_model` mid-session while the
-                            // stack is unwired or on the fallback — the
-                            // re-wire must honor the latest intent.
+                            // operator may select or clear a model mid-session.
                             let live_kask_settings =
                                 kask_bridge::KaskSettings::get_global(cx).clone();
-                            if stack_on_fallback.load(std::sync::atomic::Ordering::SeqCst) {
-                                // Wired, but on the zed-default fallback: only
-                                // re-wire when the configured model now
-                                // resolves — one registry lookup per event,
-                                // no port churn on the ones where it doesn't.
-                                let kask_default =
-                                    live_kask_settings.models.default_model.trim();
-                                if kask_default.is_empty() {
-                                    // The configured default is now empty —
-                                    // the zed default IS the intended model;
-                                    // latch.
-                                    log::info!(
-                                        "kask.models.default_model is empty — the zed \
-                                         default is the intended model; the re-wire latches"
-                                    );
-                                    rewire_wired.store(
-                                        true,
-                                        std::sync::atomic::Ordering::SeqCst,
-                                    );
-                                    return;
-                                }
-                                let resolves = {
-                                    let registry =
-                                        language_model::LanguageModelRegistry::read_global(cx);
-                                    !kask_bridge::resolve_model_names(
-                                        registry,
-                                        &[kask_default.to_string()],
-                                        cx,
-                                    )
-                                    .0
-                                    .is_empty()
-                                };
-                                if !resolves {
-                                    log::debug!(
-                                        "kask.models.default_model '{kask_default}' still \
-                                         unresolved — the inference stack stays on the \
-                                         zed default; the re-wire retries on the next \
-                                         registry event"
-                                    );
-                                    return;
-                                }
-                                match wire_kask_inference_stack(
+                            if matches!(
+                                wire_kask_inference_stack(
                                     &live_kask_settings,
                                     &cybernetics_loop_for_rewire,
                                     embedding_port_for_rewire.clone(),
@@ -2491,66 +2433,22 @@ fn main() {
                                     restart_env_for_rewire.clone(),
                                     launch_pass_for_rewire.clone(),
                                     cx,
-                                ) {
-                                    InferenceStackWiring::WiredToConfigured => {
-                                        rewire_wired.store(
-                                            true,
-                                            std::sync::atomic::Ordering::SeqCst,
-                                        );
-                                        log::info!(
-                                            "hKask inference stack re-wired from the \
-                                             zed-default fallback to \
-                                             kask.models.default_model: {kask_default}"
-                                        );
-                                    }
-                                    _ => {
-                                        // Unreachable within one handler turn —
-                                        // the resolve-check and the wiring are
-                                        // both synchronous on the main
-                                        // thread, so nothing can interleave
-                                        // between them. The reachable case
-                                        // this arm guards is the registry's
-                                        // DEFAULT model vanishing between
-                                        // events: the wiring then reports
-                                        // NotWired and we stay armed on the
-                                        // fallback for the next event.
-                                    }
-                                }
-                                return;
-                            }
-                            match wire_kask_inference_stack(
-                                &live_kask_settings,
-                                &cybernetics_loop_for_rewire,
-                                embedding_port_for_rewire.clone(),
-                                mcp_runtime_for_rewire.clone(),
-                                restart_env_for_rewire.clone(),
-                                launch_pass_for_rewire.clone(),
-                                cx,
+                                ),
+                                InferenceStackWiring::WiredToConfigured
                             ) {
-                                InferenceStackWiring::WiredToConfigured => {
-                                    rewire_wired.store(true, std::sync::atomic::Ordering::SeqCst);
-                                    log::info!(
-                                        "hKask inference stack wired by the model-resolved \
-                                         re-wire task — the no-op IPC fallback has been \
-                                         replaced"
-                                    );
-                                }
-                                InferenceStackWiring::WiredToZedDefault => {
-                                    // Wired to the fallback: stay armed and
-                                    // retry the configured model on later
-                                    // events (the wiring's fallback warn
-                                    // already named the condition).
-                                    stack_on_fallback
-                                        .store(true, std::sync::atomic::Ordering::SeqCst);
-                                }
-                                InferenceStackWiring::NotWired => {}
+                                rewire_wired.store(true, std::sync::atomic::Ordering::SeqCst);
+                                log::info!(
+                                    "hKask inference stack wired by the model-resolved \
+                                     re-wire task — the no-op IPC fallback has been \
+                                     replaced"
+                                );
                             }
                         },
                     )
                     .detach();
                     log::info!(
                         "hKask inference-stack re-wire task armed — waiting for \
-                         LanguageModelRegistry to report a default model"
+                         an explicit model selection"
                     );
                 }
 
@@ -3056,36 +2954,20 @@ fn main() {
 
 /// Which model the inference stack was wired to — the re-wire's latch input.
 enum InferenceStackWiring {
-    /// The registry has no default model yet; nothing was wired.
+    /// No explicit user-configured model resolved; nothing was wired.
     NotWired,
-    /// The stack runs the operator's configured `kask.models.default_model`
-    /// (or the zed default when no kask default is configured — there is no
-    /// separate intended model in that case).
+    /// The stack runs an explicitly configured model.
     WiredToConfigured,
-    /// The stack runs the zed default because the configured
-    /// `kask.models.default_model` could not be resolved — the designed
-    /// 2026-09-04 fallback. The re-wire stays armed and retries the
-    /// configured model on registry events.
-    WiredToZedDefault,
 }
 
 /// Wire the kask inference stack from the resolved default model: the real
 /// `LanguageModelInferencePort`, the inference IPC server (replacing any
 /// no-op fallback server started earlier), and the regulation health source.
 ///
-/// Returns `InferenceStackWiring::NotWired` when
-/// `LanguageModelRegistry::default_model()` is still `None` — nothing is
-/// wired in that case — and `InferenceStackWiring::WiredToZedDefault` when
-/// `kask.models.default_model` could not be resolved and the stack was wired
-/// to the zed default instead (the designed 2026-09-04 fallback). The
-/// deferred task arms the model-resolved re-wire subscription for both of
-/// those outcomes. The re-wire latches only on `WiredToConfigured`: while
-/// the stack runs on the fallback it re-checks the configured model on each
-/// registry event and swaps the serving ports in place when it resolves
-/// (P7h — no MCP child restarts; the resilience source is replaced, not
-/// duplicated), so the fallback never silently outlives a late-resolving
-/// provider credential (live 2026-10-26: the stack latched on the fallback
-/// at 11:07:35 while the configured model resolved at 11:09:18).
+/// Returns `InferenceStackWiring::NotWired` when no explicitly configured
+/// model resolves yet. The deferred task arms the model-resolved re-wire
+/// subscription for that outcome and retries on registry events until the
+/// configured model resolves. No provider-selected fallback is substituted.
 fn wire_kask_inference_stack(
     kask_settings: &kask_bridge::KaskSettings,
     cybernetics_loop: &std::sync::Arc<tokio::sync::RwLock<hkask_regulation::CyberneticsLoop>>,
@@ -3098,52 +2980,37 @@ fn wire_kask_inference_stack(
     cx: &mut gpui::App,
 ) -> InferenceStackWiring {
     let model_registry = language_model::LanguageModelRegistry::read_global(cx);
-    let Some(configured) = model_registry.default_model() else {
-        return InferenceStackWiring::NotWired;
-    };
     let async_cx = cx.to_async();
-    // The wiring reports which arm won: "credentials still loading" must
-    // not latch the zed-default fallback for the whole session, so the
-    // re-wire retries the configured model on later registry events while
-    // the stack runs the fallback.
-    let (inference_model, wiring): (
-        std::sync::Arc<language_model::LanguageModel>,
-        InferenceStackWiring,
-    ) = {
-        // `kask.models.default_model` — its `Default` carries the code
-        // default (operator ruling 2026-09-04: defaults in code so the
-        // code works; the settings UI overrides). When no kask default is
-        // configured, the zed default IS the intended model.
-        let kask_default = kask_settings.models.default_model.trim();
-        if kask_default.is_empty() {
-            (
-                std::sync::Arc::new(configured),
-                InferenceStackWiring::WiredToConfigured,
-            )
-        } else {
-            match kask_bridge::resolve_model_names(model_registry, &[kask_default.to_string()], cx)
-                .0
-                .into_values()
-                .next()
-            {
-                Some(model) => {
-                    log::info!(
-                        "hKask inference using kask.models.default_model: {}",
-                        kask_default
-                    );
-                    (model, InferenceStackWiring::WiredToConfigured)
-                }
-                None => {
-                    log::warn!(
-                        "kask.models.default_model '{}' could not be resolved \
-                         from LanguageModelRegistry — falling back to zed default",
-                        kask_default
-                    );
-                    (
-                        std::sync::Arc::new(configured),
-                        InferenceStackWiring::WiredToZedDefault,
-                    )
-                }
+    // `kask.models.default_model` is the explicit Kask choice. When it is
+    // empty, the user's explicit agent model is the only acceptable
+    // alternative; a provider-selected fallback is never substituted.
+    let kask_default = kask_settings.models.default_model.trim();
+    let inference_model: std::sync::Arc<language_model::LanguageModel> = if kask_default.is_empty()
+    {
+        match model_registry.default_model() {
+            Some(model) => std::sync::Arc::new(model),
+            None => return InferenceStackWiring::NotWired,
+        }
+    } else {
+        match kask_bridge::resolve_model_names(model_registry, &[kask_default.to_string()], cx)
+            .0
+            .into_values()
+            .next()
+        {
+            Some(model) => {
+                log::info!(
+                    "hKask inference using kask.models.default_model: {}",
+                    kask_default
+                );
+                model
+            }
+            None => {
+                log::warn!(
+                    "kask.models.default_model '{}' could not be resolved \
+                         from LanguageModelRegistry — inference stays unwired",
+                    kask_default
+                );
+                return InferenceStackWiring::NotWired;
             }
         }
     };
@@ -3268,7 +3135,7 @@ fn wire_kask_inference_stack(
     // (`set_global_inference_port`) that the kask inference surface — skill
     // execution and the curator session factory included — reads; there is
     // no second port. The edit-prediction route retired with D24 (2026-10-31).
-    wiring
+    InferenceStackWiring::WiredToConfigured
 }
 
 /// Arm the startup credential-recovery sweep — the actuator for the

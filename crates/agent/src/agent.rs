@@ -11465,11 +11465,10 @@ mod internal_tests {
 
         cx.run_until_parked();
 
-        // Verify settings file was updated
+        // Verify settings file was updated.
         let settings_content = fs.load(paths::settings_file()).await.unwrap();
         let settings_json: serde_json::Value = serde_json::from_str(&settings_content).unwrap();
 
-        // Check that the agent settings contain the selected model
         assert_eq!(
             settings_json["agent"]["default_model"]["model"],
             json!("fake")
@@ -11841,7 +11840,7 @@ mod internal_tests {
         let connection = Rc::new(NativeAgentConnection(agent.clone(), ZED_AGENT_ID.clone()));
 
         // Register a model where id() != name(), like real Anthropic models
-        // (e.g. id="claude-sonnet-4-5-thinking-latest", name="Claude Sonnet 4.5 Thinking").
+        // (e.g. id="test-sonnet-thinking-latest", name="Test Sonnet Thinking").
         let provider = Arc::new(FakeLanguageModelProvider::new(
             LanguageModelProviderId::from("fake-corp".to_string()),
             LanguageModelProviderName::from("Fake Corp".to_string()),
@@ -12254,7 +12253,7 @@ mod internal_tests {
                             let mut body = String::new();
                             request.body_mut().read_to_string(&mut body).await?;
                             let request: serde_json::Value = serde_json::from_str(&body)?;
-                            let anthropic = request["model"] == "claude-opus-4-6";
+                            let anthropic = request["model"] == "test-opus-4-6";
                             requests.lock().push(request);
                             if anthropic && reject_claude.load(std::sync::atomic::Ordering::SeqCst)
                             {
@@ -12266,7 +12265,7 @@ mod internal_tests {
                             }
                             if anthropic {
                                 [
-                                    json!({"type": "message_start", "message": {"id": "msg_test", "type": "message", "role": "assistant", "content": [], "model": "claude-opus-4-6", "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 10, "output_tokens": 0}}}),
+                                    json!({"type": "message_start", "message": {"id": "msg_test", "type": "message", "role": "assistant", "content": [], "model": "test-opus-4-6", "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 10, "output_tokens": 0}}}),
                                     json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
                                     json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Response."}}),
                                     json!({"type": "content_block_stop", "index": 0}),
@@ -12331,7 +12330,7 @@ mod internal_tests {
         assert!(cx.read(|cx| provider.is_authenticated(cx)));
 
         let config = |id: &str| cloud_llm_client::LanguageModel {
-            provider: if id == "claude-opus-4-6" {
+            provider: if id == "test-opus-4-6" {
                 cloud_llm_client::LanguageModelProvider::Anthropic
             } else {
                 cloud_llm_client::LanguageModelProvider::OpenAi
@@ -12360,7 +12359,7 @@ mod internal_tests {
             default_fast_model: Some(cloud_llm_client::LanguageModelId(id.into())),
             recommended_models: Vec::new(),
         };
-        let mut initial_catalog = catalog("claude-opus-4-6");
+        let mut initial_catalog = catalog("test-opus-4-6");
         initial_catalog.models.push(config("gpt-6-luna"));
         cx.update(|cx| test_support::update_models(&provider, initial_catalog, cx));
         cx.run_until_parked();
@@ -12382,7 +12381,7 @@ mod internal_tests {
         let session_id = acp_thread.read_with(cx, |thread, _| thread.session_id().clone());
         let thread = cx.update(|cx| native_thread_for_session(&agent, &session_id, cx));
         let selector = connection.model_selector(&session_id).unwrap();
-        cx.update(|cx| selector.select_model(AgentModelId::new("zed.dev/claude-opus-4-6"), cx))
+        cx.update(|cx| selector.select_model(AgentModelId::new("zed.dev/test-opus-4-6"), cx))
             .await
             .unwrap();
         let profile_id = agent_settings::AgentProfileId("saved-claude".into());
@@ -12391,7 +12390,7 @@ mod internal_tests {
             let mut profile = settings.profiles.values().next().unwrap().clone();
             profile.default_model = Some(LanguageModelSelection {
                 provider: "zed.dev".to_string().into(),
-                model: "claude-opus-4-6".into(),
+                model: "test-opus-4-6".into(),
                 enable_thinking: false,
                 effort: None,
                 speed: None,
@@ -12423,14 +12422,14 @@ mod internal_tests {
             provider
                 .provided_models(cx)
                 .iter()
-                .any(|model| model.id().0.as_ref() == "claude-opus-4-6")
+                .any(|model| model.id().0.as_ref() == "test-opus-4-6")
         }));
 
         // Exercise the observable cloud-provider path without closing the session.
         cx.update(|cx| test_support::update_models(&provider, catalog("gpt-6-luna"), cx));
         cx.run_until_parked();
         thread.read_with(cx, |thread, _| {
-            assert_eq!(thread.model().unwrap().id().0.as_ref(), "claude-opus-4-6");
+            assert_eq!(thread.model().unwrap().id().0.as_ref(), "test-opus-4-6");
         });
         acp_thread
             .update(cx, |thread, cx| {
@@ -12461,7 +12460,7 @@ mod internal_tests {
             !models
                 .values()
                 .flatten()
-                .any(|model| model.id.as_ref() == "zed.dev/claude-opus-4-6")
+                .any(|model| model.id.as_ref() == "zed.dev/test-opus-4-6")
         );
         cx.update(|cx| selector.select_model(AgentModelId::new("zed.dev/gpt-6-luna"), cx))
             .await

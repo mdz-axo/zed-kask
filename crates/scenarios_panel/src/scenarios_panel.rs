@@ -49,8 +49,9 @@ use model::{
     LINKED_EVENT_MARKER, LinkedKanbanTask, LinkedTaskListResponse, ProjectDetail,
     ProjectListResponse, ProjectSummary, SCENARIOS_SERVER, ScenarioViewKind, dependent_children_of,
     detect_linked_board_drift, event_tree_to_graph_body, format_probability_input,
-    parse_probability_input, reconcile_selected_project, remove_event_and_clean_dependents,
-    resolve_edited_depends_on, resolve_edited_probability, tree_fingerprint,
+    framing_answers_for_charter_edit, parse_probability_input, reconcile_selected_project,
+    remove_event_and_clean_dependents, resolve_edited_depends_on, resolve_edited_probability,
+    tree_fingerprint,
 };
 use project_picker::{PickerProject, ProjectPickerDelegate};
 
@@ -767,15 +768,26 @@ impl ScenariosPanel {
             "answers": answers,
         });
         let new_project_id = subject;
-        self.dispatch_mutation(
+        self.dispatch_mutation_with_response(
             cx,
             FRAME_DOCUMENT_TOOL,
             args,
             "Create project failed",
-            move |panel, cx| {
+            move |panel, cx, raw| {
+                let operation = parse_tool_response(raw).and_then(|payload| {
+                    payload
+                        .get("operation")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
+                });
+                let verb = match operation.as_deref() {
+                    Some("created") => "Created",
+                    Some("updated") => "Updated",
+                    _ => "Saved",
+                };
                 panel.active_form = None;
                 panel.status_notice =
-                    Some(format!("Created scenario project '{new_project_id}'.").into());
+                    Some(format!("{verb} scenario project '{new_project_id}'.").into());
                 panel.selected_project_id = Some(new_project_id);
                 panel.selection_generation.bump();
                 panel.last_changes = None;
@@ -794,6 +806,26 @@ impl ScenariosPanel {
         args: serde_json::Value,
         error_prefix: &'static str,
         on_success: impl FnOnce(&mut Self, &mut Context<Self>) + Send + 'static,
+    ) {
+        self.dispatch_mutation_with_response(
+            cx,
+            tool,
+            args,
+            error_prefix,
+            move |panel, cx, _raw| on_success(panel, cx),
+        );
+    }
+
+    /// Variant for a mutation whose success feedback depends on the server's
+    /// response payload. Every successful mutation invalidates Steer because
+    /// its prompt is constructed from panel state.
+    fn dispatch_mutation_with_response(
+        &mut self,
+        cx: &mut Context<Self>,
+        tool: &'static str,
+        args: serde_json::Value,
+        error_prefix: &'static str,
+        on_success: impl FnOnce(&mut Self, &mut Context<Self>, &str) + Send + 'static,
     ) {
         let Some(invoker) = shared_tool_invoker() else {
             return;
@@ -814,7 +846,8 @@ impl ScenariosPanel {
                         if let Some(err) = parse_tool_error(&raw) {
                             panel.mutation_error = Some(err.message.into());
                         } else {
-                            on_success(panel, cx);
+                            panel.steer.invalidate();
+                            on_success(panel, cx, &raw);
                         }
                     }
                     Err(err) => {
@@ -901,14 +934,19 @@ impl ScenariosPanel {
             cx.notify();
             return;
         }
-        let mut answers = serde_json::json!({
-            "focal_question": focal_question,
-            "decision_at_stake": decision,
-            "time_horizon": if horizon.is_empty() { "strategic".to_string() } else { horizon },
-        });
-        if !action_deadline.is_empty() {
-            answers["action_deadline"] = serde_json::Value::String(action_deadline);
-        }
+        let framing = self
+            .detail
+            .as_ref()
+            .and_then(|detail| detail.framing_document.as_ref())
+            .cloned()
+            .unwrap_or_default();
+        let answers = framing_answers_for_charter_edit(
+            &framing,
+            &focal_question,
+            &decision,
+            &horizon,
+            &action_deadline,
+        );
         let args = serde_json::json!({
             "project_id": project_id,
             "subject": subject,

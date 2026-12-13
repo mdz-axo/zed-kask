@@ -45,12 +45,7 @@ impl std::fmt::Debug for ConfigurationError {
 
 #[derive(Default)]
 pub struct LanguageModelRegistry {
-    /// True if the user has *NO* default model configured in settings
-    should_use_fallback: bool,
     default_model: Option<LanguageModel>,
-    /// This model is automatically configured by a user's environment after
-    /// authenticating all providers. It's only used when `default_model` is not set.
-    available_fallback_model: Option<LanguageModel>,
     inline_assistant_model: Option<LanguageModel>,
     commit_message_model: Option<LanguageModel>,
     thread_summary_model: Option<LanguageModel>,
@@ -152,10 +147,6 @@ impl LanguageModelRegistry {
         });
         cx.set_global(GlobalLanguageModelRegistry(registry));
         fake_provider
-    }
-
-    pub fn set_should_use_fallback(&mut self, value: bool) {
-        self.should_use_fallback = value;
     }
 
     pub fn register_provider<T: LanguageModelProvider + LanguageModelProviderState>(
@@ -398,36 +389,6 @@ impl LanguageModelRegistry {
         self.default_model = model;
     }
 
-    pub fn refresh_fallback_model(&mut self, cx: &mut Context<Self>) {
-        // If the fallback model was already set or we don't want to use it, do nothing
-        if !self.should_use_fallback || self.available_fallback_model.is_some() {
-            return;
-        }
-
-        let fallback_model = self
-            .providers()
-            .iter()
-            .filter(|provider| provider.is_authenticated(cx))
-            .find_map(|provider| {
-                provider
-                    .default_model(cx)
-                    .or_else(|| provider.recommended_models(cx).first().cloned())
-            });
-
-        self.set_fallback_model(fallback_model, cx);
-    }
-
-    fn set_fallback_model(&mut self, model: Option<LanguageModel>, cx: &mut Context<Self>) {
-        if self.default_model.is_none() {
-            match (self.available_fallback_model.as_ref(), model.as_ref()) {
-                (Some(old), Some(new)) if old.is_same_as(new) => {}
-                (None, None) => {}
-                _ => cx.emit(Event::DefaultModelChanged),
-            }
-        }
-        self.available_fallback_model = model;
-    }
-
     pub fn set_inline_assistant_model(
         &mut self,
         model: Option<LanguageModel>,
@@ -482,13 +443,7 @@ impl LanguageModelRegistry {
             return None;
         }
 
-        self.default_model.clone().or_else(|| {
-            if self.should_use_fallback {
-                self.available_fallback_model.clone()
-            } else {
-                None
-            }
-        })
+        self.default_model.clone()
     }
 
     pub fn authenticated_default_model(&self, cx: &App) -> Option<LanguageModel> {
@@ -605,7 +560,7 @@ impl LanguageModelRegistry {
             }
             self.authentication_tasks.insert(
                 provider_id.clone(),
-                cx.spawn(async move |registry, cx| {
+                cx.spawn(async move |_registry, cx| {
                     if let Err(error) = cx.update(|cx| provider.authenticate(cx)).await {
                         match error {
                             AuthenticateError::CredentialsNotFound => {
@@ -644,9 +599,6 @@ impl LanguageModelRegistry {
                             }
                         }
                     }
-                    registry
-                        .update(cx, |registry, cx| registry.refresh_fallback_model(cx))
-                        .ok();
                 }),
             );
         }
@@ -796,48 +748,13 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_configure_fallback_model(cx: &mut gpui::TestAppContext) {
-        let registry = cx.new(|_| LanguageModelRegistry::default());
-
-        let provider = Arc::new(FakeLanguageModelProvider::default());
-        registry.update(cx, |registry, cx| {
-            registry.register_provider(provider.clone(), cx);
-        });
-
-        cx.update(|cx| provider.authenticate(cx)).await.unwrap();
-
-        registry.update(cx, |registry, cx| {
-            let provider = registry.provider(&provider.id()).unwrap();
-            let model = provider.default_model(cx).unwrap();
-
-            registry.set_fallback_model(Some(model.clone()), cx);
-
-            assert!(registry.default_model().is_none());
-            assert!(registry.inline_assistant_model().is_none());
-
-            registry.set_should_use_fallback(true);
-
-            let default_model = registry.default_model().unwrap();
-            assert_eq!(default_model.id, model.id);
-            assert_eq!(default_model.provider_id, provider.id());
-            assert!(
-                registry
-                    .inline_assistant_model()
-                    .is_some_and(|inline_model| inline_model.is_same_as(&default_model))
-            );
-        });
-    }
-
-    #[gpui::test]
     fn test_inline_assistant_model_precedence(cx: &mut App) {
         let registry = cx.new(|_| LanguageModelRegistry::default());
         let provider = FakeLanguageModelProvider::default();
-        let [inline_model, default_model, fallback_model] =
-            ["inline", "default", "fallback"].map(|model_id| provider.model(model_id));
+        let [inline_model, default_model] =
+            ["inline", "default"].map(|model_id| provider.model(model_id));
 
         registry.update(cx, |registry, cx| {
-            registry.set_should_use_fallback(true);
-            registry.set_fallback_model(Some(fallback_model.clone()), cx);
             registry.set_default_model(Some(default_model.clone()), cx);
             registry.set_inline_assistant_model(Some(inline_model.clone()), cx);
 
@@ -855,13 +772,6 @@ mod tests {
             );
 
             registry.set_default_model(None, cx);
-            assert!(
-                registry
-                    .inline_assistant_model()
-                    .is_some_and(|model| model.is_same_as(&fallback_model))
-            );
-
-            registry.set_should_use_fallback(false);
             assert!(registry.inline_assistant_model().is_none());
         });
     }

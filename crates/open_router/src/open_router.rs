@@ -101,21 +101,6 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn default() -> Self {
-        Self::new(
-            "openrouter/auto",
-            Some("Auto Router"),
-            Some(2000000),
-            Some(true),
-            Some(false),
-            Some(ModelMode::Default),
-            None,
-            None,
-            false,
-            None,
-        )
-    }
-
     pub fn new(
         name: &str,
         display_name: Option<&str>,

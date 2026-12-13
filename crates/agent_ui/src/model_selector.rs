@@ -855,12 +855,7 @@ mod tests {
         let models = create_model_list(vec![
             (
                 "zed",
-                vec![
-                    "Claude 3.7 Sonnet",
-                    "Claude 3.7 Sonnet Thinking",
-                    "gpt-5",
-                    "gpt-5-mini",
-                ],
+                vec!["Test Model", "Test Model Thinking", "gpt-5", "gpt-5-mini"],
             ),
             ("openai", vec!["gpt-3.5-turbo", "gpt-5", "gpt-5-mini"]),
             ("ollama", vec!["mistral", "deepseek"]),
@@ -882,7 +877,7 @@ mod tests {
 
         let models = create_model_list(vec![
             ("OpenAI", vec!["GPT-5.6 Sol"]),
-            ("Anthropic", vec!["Claude Sonnet 4"]),
+            ("Test Provider", vec!["Test Model"]),
         ]);
         let results = fuzzy_search(models.clone(), "GPT 5.6".into(), cx.executor()).await;
         assert_models_eq(results, vec![("OpenAI", vec!["GPT-5.6 Sol"])]);
@@ -931,7 +926,7 @@ mod tests {
     #[gpui::test]
     fn test_favorites_section_appears_when_favorites_exist(_cx: &mut TestAppContext) {
         let models = create_model_list(vec![
-            ("zed", vec!["zed/claude", "zed/gemini"]),
+            ("zed", vec!["zed/test-model", "zed/gemini"]),
             ("openai", vec!["openai/gpt-5"]),
         ]);
         let favorites = create_favorites(vec!["zed/gemini"]);
@@ -949,7 +944,7 @@ mod tests {
 
     #[gpui::test]
     fn test_no_favorites_section_when_no_favorites(_cx: &mut TestAppContext) {
-        let models = create_model_list(vec![("zed", vec!["zed/claude", "zed/gemini"])]);
+        let models = create_model_list(vec![("zed", vec!["zed/test-model", "zed/gemini"])]);
         let favorites = create_favorites(vec![]);
 
         let entries = info_list_to_picker_entries(models, &favorites);
@@ -963,17 +958,17 @@ mod tests {
     #[gpui::test]
     fn test_models_have_correct_actions(_cx: &mut TestAppContext) {
         let models = create_model_list(vec![
-            ("zed", vec!["zed/claude", "zed/gemini"]),
+            ("zed", vec!["zed/test-model", "zed/gemini"]),
             ("openai", vec!["openai/gpt-5"]),
         ]);
-        let favorites = create_favorites(vec!["zed/claude"]);
+        let favorites = create_favorites(vec!["zed/test-model"]);
 
         let entries = info_list_to_picker_entries(models, &favorites);
 
         for entry in &entries {
             if let ModelPickerEntry::Model(info, is_favorite) = entry {
-                if info.id.as_ref() == "zed/claude" {
-                    assert!(is_favorite, "zed/claude should be a favorite");
+                if info.id.as_ref() == "zed/test-model" {
+                    assert!(is_favorite, "zed/test-model should be a favorite");
                 } else {
                     assert!(!is_favorite, "{} should not be a favorite", info.id);
                 }
@@ -984,7 +979,7 @@ mod tests {
     #[gpui::test]
     fn test_favorites_appear_in_both_sections(_cx: &mut TestAppContext) {
         let models = create_model_list(vec![
-            ("zed", vec!["zed/claude", "zed/gemini"]),
+            ("zed", vec!["zed/test-model", "zed/gemini"]),
             ("openai", vec!["openai/gpt-5", "openai/gpt-4"]),
         ]);
         let favorites = create_favorites(vec!["zed/gemini", "openai/gpt-5"]);
@@ -1002,13 +997,16 @@ mod tests {
     #[gpui::test]
     fn test_favorites_are_not_duplicated_when_repeated_in_other_sections(_cx: &mut TestAppContext) {
         let models = create_model_list(vec![
-            ("Recommended", vec!["zed/claude", "anthropic/claude"]),
-            ("Zed", vec!["zed/claude", "zed/gpt-5"]),
-            ("Antropic", vec!["anthropic/claude"]),
+            (
+                "Recommended",
+                vec!["zed/test-model", "test-provider/test-model"],
+            ),
+            ("Zed", vec!["zed/test-model", "zed/gpt-5"]),
+            ("Test Provider", vec!["test-provider/test-model"]),
             ("OpenAI", vec!["openai/gpt-5"]),
         ]);
 
-        let favorites = create_favorites(vec!["zed/claude"]);
+        let favorites = create_favorites(vec!["zed/test-model"]);
 
         let entries = info_list_to_picker_entries(models, &favorites);
         let labels = get_entry_labels(&entries);
@@ -1017,15 +1015,15 @@ mod tests {
             labels,
             vec![
                 "Favorite",
-                "zed/claude",
+                "zed/test-model",
                 "Recommended",
-                "zed/claude",
-                "anthropic/claude",
+                "zed/test-model",
+                "test-provider/test-model",
                 "Zed",
-                "zed/claude",
+                "zed/test-model",
                 "zed/gpt-5",
-                "Antropic",
-                "anthropic/claude",
+                "Test Provider",
+                "test-provider/test-model",
                 "OpenAI",
                 "openai/gpt-5"
             ]
@@ -1036,8 +1034,8 @@ mod tests {
     fn test_flat_model_list_with_favorites(_cx: &mut TestAppContext) {
         let models = AgentModelList::Flat(vec![
             acp_thread::AgentModelInfo {
-                id: AgentModelId::new("zed/claude"),
-                name: "Claude".into(),
+                id: AgentModelId::new("zed/test-model"),
+                name: "Test Model".into(),
                 description: None,
                 icon: None,
                 is_latest: false,

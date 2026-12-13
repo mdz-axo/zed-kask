@@ -576,13 +576,7 @@ impl ModelInput {
         } = OpenAiCompatibleModelCapabilities::default();
 
         Self {
-            name: new_input(
-                "e.g. gpt-5, claude-opus-4, gemini-2.5-pro",
-                None,
-                false,
-                window,
-                cx,
-            ),
+            name: new_input("e.g. provider/model-id", None, false, window, cx),
             max_completion_tokens: new_input("200000", Some("200000"), false, window, cx),
             max_output_tokens: new_input("Max Output Tokens", Some("32000"), false, window, cx),
             max_tokens: new_input("Max Tokens", Some("200000"), false, window, cx),

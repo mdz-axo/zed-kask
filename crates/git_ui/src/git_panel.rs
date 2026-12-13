@@ -5067,7 +5067,7 @@ impl GitPanel {
                 // zed-kask: D37 — commit-message generation must respect the
                 // selected model's reasoning requirements. Upstream hardcodes
                 // `thinking_allowed: false`, which makes reasoning-only models
-                // (gpt-5, o3, claude-opus-5, etc.) reject the request with a
+                // provider-hosted reasoning-only models reject the request with a
                 // 400, leaving the generate button stuck while the rest of the
                 // session reasons along. The guard enables thinking at low
                 // effort when the model advertises `supports_thinking()`; the
@@ -10998,17 +10998,21 @@ mod tests {
             ));
             SettingsStore::update_global(cx, |store, cx| {
                 store.set_user_settings(
-                    r#"{"agent":{"default_model":{"provider":"zed.dev","model":"claude-opus-4-6"}}}"#,
+                    r#"{"agent":{"default_model":{"provider":"zed.dev","model":"test-opus-4-6"}}}"#,
                     cx,
                 ).unwrap();
             });
-            assert!(matches!(
-                GenerateCommitMessageConfigurationTooltip::new(cx),
-                GenerateCommitMessageConfigurationTooltip::ConfigureProvider,
-            ), "a missing provider still needs provider setup");
+            assert!(
+                matches!(
+                    GenerateCommitMessageConfigurationTooltip::new(cx),
+                    GenerateCommitMessageConfigurationTooltip::ConfigureProvider,
+                ),
+                "a missing provider still needs provider setup"
+            );
 
             let provider = Arc::new(FakeLanguageModelProvider::new(
-                ZED_CLOUD_PROVIDER_ID, ZED_CLOUD_PROVIDER_NAME,
+                ZED_CLOUD_PROVIDER_ID,
+                ZED_CLOUD_PROVIDER_NAME,
             ));
             LanguageModelRegistry::global(cx).update(cx, |registry, cx| {
                 registry.register_provider(provider, cx);
@@ -11024,7 +11028,7 @@ mod tests {
 
             SettingsStore::update_global(cx, |store, cx| {
                 store.set_user_settings(
-                    r#"{"agent":{"commit_message_model":{"provider":"zed.dev","model":"claude-opus-4-6"}}}"#,
+                    r#"{"agent":{"commit_message_model":{"provider":"zed.dev","model":"test-opus-4-6"}}}"#,
                     cx,
                 ).unwrap();
             });
@@ -11034,13 +11038,18 @@ mod tests {
             ));
 
             LanguageModelRegistry::global(cx).update(cx, |registry, cx| {
-                let available = registry.provider(&ZED_CLOUD_PROVIDER_ID).unwrap().default_model(cx);
+                let available = registry
+                    .provider(&ZED_CLOUD_PROVIDER_ID)
+                    .unwrap()
+                    .provided_models(cx)
+                    .into_iter()
+                    .next();
                 registry.set_commit_message_model(available, cx);
             });
             assert!(matches!(
                 GenerateCommitMessageConfigurationTooltip::new(cx),
                 GenerateCommitMessageConfigurationTooltip::ConfigureProvider,
-            ), "a working background fallback must not be described as unavailable");
+            ), "an explicit background model must not be described as unavailable");
             LanguageModelRegistry::global(cx).update(cx, |registry, cx| {
                 registry.set_commit_message_model(None, cx);
             });

@@ -4292,7 +4292,7 @@ pub(crate) mod tests {
 
         for disallowed in [
             "OpenRouter/z-ai/glm-5.2",
-            "anthropic/claude-haiku-5-5",
+            "test-provider/test-cloud-model",
             "ollama/glm-5.3:cloud",
             "ollama/qwen3.5:397b-cloud",
             "bare-local-name",

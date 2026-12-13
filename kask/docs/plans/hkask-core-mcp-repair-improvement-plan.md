@@ -1,8 +1,8 @@
 ---
 title: "hKask Core and MCP Review — Repair and Improvement Plan"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-08
-version: "0.11.3"
+last_updated: 2026-12-13
+version: "0.11.4"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -38,7 +38,7 @@ Read the current rules and these references before executing:
 - `.rules`
 - `AGENTS.md`
 - `DIVERGENCE.md`, especially the applicable seams and §13.1.
-- `kask/docs/architecture/core/PRINCIPLES.md:43–79`
+- `kask/docs/architecture/core/PRINCIPLES.md`
 - `kask/docs/architecture/core/magna-carta.md:54–98`
 - `kask/docs/architecture/functional-interaction-spec.md:135–197`
 - `kask/docs/architecture/DOCUMENTATION_STANDARDS.md`

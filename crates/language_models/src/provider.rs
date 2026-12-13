@@ -2,21 +2,17 @@ use collections::HashMap;
 use http_client::CustomHeaders;
 use http_client::http::{HeaderName, HeaderValue};
 
-pub mod anthropic;
 pub mod anthropic_compatible;
 pub mod api_compatible;
 pub mod cloud;
-pub mod google;
 pub mod llama_cpp;
 pub mod lmstudio;
 pub(crate) mod local_context;
 pub mod ollama;
-pub mod open_ai;
 pub mod open_ai_compatible;
 pub mod open_router;
 
 pub mod runpod;
-pub mod vercel_ai_gateway;
 
 const COMMON_RESERVED_HEADER_NAMES: &[&str] = &["Authorization", "Content-Type", "Accept"];
 

@@ -4,27 +4,28 @@ use collections::HashMap;
 use settings::RegisterSetting;
 
 use crate::provider::{
-    anthropic, anthropic::AnthropicSettings, anthropic_compatible::AnthropicCompatibleSettings,
-    cloud::ZedDotDevSettings, google::GoogleSettings, llama_cpp::LlamaCppSettings,
-    lmstudio::LmStudioSettings, ollama::OllamaSettings, open_ai::OpenAiSettings,
-    open_ai_compatible::OpenAiCompatibleSettings, open_router, open_router::OpenRouterSettings,
-    resolve_custom_headers, runpod::RUNPOD_DEFAULT_API_URL, runpod::RunpodSettings,
-    vercel_ai_gateway::VercelAiGatewaySettings,
+    anthropic_compatible::{self, AnthropicCompatibleSettings},
+    cloud::ZedDotDevSettings,
+    llama_cpp::LlamaCppSettings,
+    lmstudio::LmStudioSettings,
+    ollama::OllamaSettings,
+    open_ai_compatible::OpenAiCompatibleSettings,
+    open_router,
+    open_router::OpenRouterSettings,
+    resolve_custom_headers,
+    runpod::RUNPOD_DEFAULT_API_URL,
+    runpod::RunpodSettings,
 };
 
 #[derive(Debug, RegisterSetting)]
 pub struct AllLanguageModelSettings {
-    pub anthropic: AnthropicSettings,
     pub anthropic_compatible: HashMap<Arc<str>, AnthropicCompatibleSettings>,
-    pub google: GoogleSettings,
     pub llama_cpp: LlamaCppSettings,
     pub lmstudio: LmStudioSettings,
     pub ollama: OllamaSettings,
     pub open_router: OpenRouterSettings,
-    pub openai: OpenAiSettings,
     pub openai_compatible: HashMap<Arc<str>, OpenAiCompatibleSettings>,
     pub runpod: RunpodSettings,
-    pub vercel_ai_gateway: VercelAiGatewaySettings,
     pub zed_dot_dev: ZedDotDevSettings,
 }
 
@@ -44,28 +45,15 @@ impl settings::Settings for AllLanguageModelSettings {
 
     fn from_settings(content: &settings::SettingsContent) -> Self {
         let language_models = content.language_models.clone().unwrap();
-        let anthropic = language_models.anthropic.unwrap();
         let anthropic_compatible = language_models.anthropic_compatible.unwrap();
-        let google = language_models.google.unwrap();
         let llama_cpp = language_models.llama_cpp.unwrap();
         let lmstudio = language_models.lmstudio.unwrap();
         let ollama = language_models.ollama.unwrap();
         let open_router = language_models.open_router.unwrap();
-        let openai = language_models.openai.unwrap();
         let openai_compatible = language_models.openai_compatible.unwrap();
         let runpod = language_models.runpod.unwrap();
-        let vercel_ai_gateway = language_models.vercel_ai_gateway.unwrap();
         let zed_dot_dev = language_models.zed_dot_dev.unwrap();
         Self {
-            anthropic: AnthropicSettings {
-                api_url: anthropic.api_url.unwrap(),
-                available_models: anthropic.available_models.unwrap_or_default(),
-                custom_headers: custom_headers_from(
-                    "Anthropic",
-                    anthropic.custom_headers,
-                    anthropic::RESERVED_HEADER_NAMES,
-                ),
-            },
             anthropic_compatible: anthropic_compatible
                 .into_iter()
                 .map(|(key, value)| {
@@ -78,17 +66,12 @@ impl settings::Settings for AllLanguageModelSettings {
                             custom_headers: custom_headers_from(
                                 &provider_label,
                                 value.custom_headers,
-                                anthropic::RESERVED_HEADER_NAMES,
+                                anthropic_compatible::RESERVED_HEADER_NAMES,
                             ),
                         },
                     )
                 })
                 .collect(),
-            google: GoogleSettings {
-                api_url: google.api_url.unwrap(),
-                available_models: google.available_models.unwrap_or_default(),
-                custom_headers: custom_headers_from("Google AI", google.custom_headers, &[]),
-            },
             llama_cpp: LlamaCppSettings {
                 api_url: llama_cpp.api_url.unwrap(),
                 auto_discover: llama_cpp.auto_discover.unwrap_or(true),
@@ -116,11 +99,6 @@ impl settings::Settings for AllLanguageModelSettings {
                     open_router::RESERVED_HEADER_NAMES,
                 ),
             },
-            openai: OpenAiSettings {
-                api_url: openai.api_url.unwrap(),
-                available_models: openai.available_models.unwrap_or_default(),
-                custom_headers: custom_headers_from("OpenAI", openai.custom_headers, &[]),
-            },
             openai_compatible: openai_compatible
                 .into_iter()
                 .map(|(key, value)| {
@@ -147,15 +125,6 @@ impl settings::Settings for AllLanguageModelSettings {
                 auto_discover: runpod.auto_discover.unwrap_or(true),
                 available_models: runpod.available_models.unwrap_or_default(),
                 custom_headers: custom_headers_from("RunPod", runpod.custom_headers, &[]),
-            },
-            vercel_ai_gateway: VercelAiGatewaySettings {
-                api_url: vercel_ai_gateway.api_url.unwrap(),
-                available_models: vercel_ai_gateway.available_models.unwrap_or_default(),
-                custom_headers: custom_headers_from(
-                    "Vercel AI Gateway",
-                    vercel_ai_gateway.custom_headers,
-                    &[],
-                ),
             },
             zed_dot_dev: ZedDotDevSettings {
                 available_models: zed_dot_dev.available_models.unwrap_or_default(),

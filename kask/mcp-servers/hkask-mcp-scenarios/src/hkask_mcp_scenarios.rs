@@ -1103,7 +1103,7 @@ impl ScenariosServer {
 
     /// Structure completed framing conversation answers into a FramingDocument.
     #[tool(
-        description = "Structure completed framing conversation answers into a typed FramingDocument. Accepts the subject and an object with answers from the 7-turn conversational protocol (from scenario_frame). Produces a validated FramingDocument with: focal_question, decision_at_stake, time_horizon, action_deadline, in_scope, out_of_scope, stakeholders (as personas for brainstorming), use_case, success_criteria, constraints, surfaced_assumptions, and exploration_prompts. answers must be a JSON object; time_horizon (tactical, strategic, long_term; default strategic) and use_case (strategic_decision, investment_thesis, monitoring_dashboard, landscape_exploration, contingency_planning; default landscape_exploration) are closed sets and any other value is refused. The output feeds directly into scenario_brainstorm as the frame. Run AFTER the framing conversation is complete and BEFORE scenario_brainstorm. Persists the document under the scenario project record — the project id defaults to the subject, and a re-run updates the same project in place."
+        description = "Structure completed framing conversation answers into a typed FramingDocument. Accepts the subject and an object with answers from the 7-turn conversational protocol (from scenario_frame). Produces a validated FramingDocument with: focal_question, decision_at_stake, time_horizon, action_deadline, in_scope, out_of_scope, stakeholders (as personas for brainstorming), use_case, success_criteria, constraints, surfaced_assumptions, and exploration_prompts. answers must be a JSON object; time_horizon (tactical, strategic, long_term; default strategic) and use_case (strategic_decision, investment_thesis, monitoring_dashboard, landscape_exploration, contingency_planning; default landscape_exploration) are closed sets and any other value is refused. The output feeds directly into scenario_brainstorm as the frame. Run AFTER the framing conversation is complete and BEFORE scenario_brainstorm. Persists the document under the scenario project record — the project id defaults to the subject, and a re-run updates the same project in place. The response includes operation (`created` or `updated`) so callers can report the actual upsert."
     )]
     pub async fn scenario_frame_document(
         &self,
@@ -1121,13 +1121,12 @@ impl ScenariosServer {
                 .clone()
                 .unwrap_or_else(|| req.subject.clone());
             let today = chrono::Utc::now().date_naive();
-            {
+            let operation = {
                 let mut store = self.project_store.lock().unwrap_or_else(|e| e.into_inner());
                 require_loaded(store.load_error())?;
-                let mut project = store
-                    .get(&project_id)
-                    .cloned()
-                    .unwrap_or_else(|| types::ScenarioProject {
+                let existing = store.get(&project_id).cloned();
+                let operation = if existing.is_some() { "updated" } else { "created" };
+                let mut project = existing.unwrap_or_else(|| types::ScenarioProject {
                         project_id: project_id.clone(),
                         subject: req.subject.clone(),
                         framing_document: None,
@@ -1157,11 +1156,13 @@ impl ScenariosServer {
                     .map_err(|error| McpToolError::internal(format!(
                         "project persistence failed: {error}"
                     )))?;
-            }
+                operation
+            };
 
             let output = serde_json::json!({
                 "subject": req.subject,
                 "project_id": project_id,
+                "operation": operation,
                 "persisted": true,
                 "framing_document": {
                     "focal_question": document.focal_question,
@@ -2488,7 +2489,18 @@ mod tests {
             "decision_at_stake": "Whether to expand production",
             "time_horizon": "tactical",
             "in_scope": ["product demand"],
-            "out_of_scope": ["acquisitions"]
+            "out_of_scope": ["acquisitions"],
+            "stakeholders": [{
+                "role": "operator",
+                "primary_concern": "reliable delivery",
+                "likely_blind_spots": ["supply constraints"],
+                "include_as_persona": true
+            }],
+            "use_case": "contingency_planning",
+            "success_criteria": ["A decision can be made"],
+            "constraints": ["No new spend"],
+            "surfaced_assumptions": ["Demand persists"],
+            "exploration_prompts": ["What changes the decision?"]
         });
         let mut expected_document = None;
         for project_id in ["direct", "after-guidance"] {
@@ -2552,8 +2564,72 @@ mod tests {
                 .as_ref()
                 .expect("persisted frame");
             assert_eq!(document.focal_question, answers["focal_question"]);
+            assert_eq!(document.in_scope, vec!["product demand"]);
+            assert_eq!(document.out_of_scope, vec!["acquisitions"]);
+            assert_eq!(document.stakeholders.len(), 1);
+            assert_eq!(document.stakeholders[0].role, "operator");
+            assert_eq!(
+                document.stakeholders[0].primary_concern,
+                "reliable delivery"
+            );
+            assert_eq!(
+                document.stakeholders[0].likely_blind_spots,
+                vec!["supply constraints"]
+            );
+            assert!(document.stakeholders[0].include_as_persona);
+            assert_eq!(document.use_case, types::UseCase::ContingencyPlanning);
+            assert_eq!(document.success_criteria, vec!["A decision can be made"]);
+            assert_eq!(document.constraints, vec!["No new spend"]);
+            assert_eq!(document.surfaced_assumptions, vec!["Demand persists"]);
+            assert_eq!(
+                document.exploration_prompts,
+                vec!["What changes the decision?"]
+            );
         }
         assert!(restarted.get("invalid").is_none());
+    }
+
+    #[tokio::test]
+    async fn frame_document_reports_create_then_update() {
+        let server = ScenariosServer::new(
+            hkask_types::WebID::new(),
+            std::sync::Arc::new(std::sync::Mutex::new(superforecast::ForecastStore::new(
+                None,
+            ))),
+            std::sync::Arc::new(std::sync::Mutex::new(superforecast::JournalStore::new(
+                None,
+            ))),
+            std::sync::Mutex::new(superforecast::ProjectStore::new(None)),
+            std::sync::Arc::new(
+                hkask_mcp_test_support::fixtures::noop_inference_port::NoopInferencePort,
+            ),
+        );
+        let answers: crate::requests::FramingAnswers = serde_json::from_value(serde_json::json!({
+            "focal_question": "Will the project ship?",
+            "decision_at_stake": "Whether to fund it"
+        }))
+        .expect("valid framing answers");
+        let request = || FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: Some("project-1".into()),
+            answers: answers.clone(),
+        };
+
+        let created = server
+            .scenario_frame_document(Parameters(request()))
+            .await
+            .expect("initial project creation");
+        let created = hkask_types::tool_response::parse_tool_response(&created)
+            .expect("created response payload");
+        assert_eq!(created["operation"], "created");
+
+        let updated = server
+            .scenario_frame_document(Parameters(request()))
+            .await
+            .expect("subsequent project update");
+        let updated = hkask_types::tool_response::parse_tool_response(&updated)
+            .expect("updated response payload");
+        assert_eq!(updated["operation"], "updated");
     }
 
     /// S-02 (mcp-tool-review): a missing-state condition the caller can

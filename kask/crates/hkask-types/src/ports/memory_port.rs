@@ -32,7 +32,7 @@ pub struct TurnRecord {
     pub user_input: String,
     /// The agent's response text for this turn.
     pub agent_response: String,
-    /// The model that produced the response (e.g., "claude-sonnet-4-20250514").
+    /// The model that produced the response (e.g., "provider/model-id").
     pub model: String,
     /// Optional thread title (if available).
     pub thread_title: Option<String>,

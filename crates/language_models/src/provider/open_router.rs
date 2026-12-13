@@ -266,16 +266,11 @@ impl OpenRouterLanguageModelProvider {
         models_from_api
     }
 
-    /// The listed model with `id`, or the built-in default model when `id`
-    /// names it, even if the fetched list doesn't include it.
+    /// The listed model with `id`, if this provider offers it.
     fn open_router_model(&self, id: &str, cx: &App) -> Option<open_router::Model> {
         self.open_router_models(cx)
             .into_iter()
             .find(|listed| listed.id() == id)
-            .or_else(|| {
-                let default = open_router::Model::default();
-                (default.id() == id).then_some(default)
-            })
     }
 
     /// The current configuration of `model`, if this provider still offers it.
@@ -351,10 +346,8 @@ impl LanguageModelProvider for OpenRouterLanguageModelProvider {
         IconOrSvg::Icon(IconName::AiOpenRouter)
     }
 
-    fn default_model(&self, cx: &App) -> Option<LanguageModel> {
-        let default = open_router::Model::default();
-        self.open_router_model(default.id(), cx)
-            .map(|model| language_model(&model))
+    fn default_model(&self, _cx: &App) -> Option<LanguageModel> {
+        None
     }
 
     fn default_fast_model(&self, _cx: &App) -> Option<LanguageModel> {
@@ -1210,8 +1203,23 @@ mod tests {
             assert_eq!(reasoning.enabled, Some(false));
             assert_eq!(reasoning.effort, Some(ReasoningEffort::None));
         }
-        let result = into_open_router(LanguageModelRequest::default(), &Model::default(), None)
-            .expect("non-reasoning request");
+        let result = into_open_router(
+            LanguageModelRequest::default(),
+            &Model::new(
+                "test/model",
+                Some("Test"),
+                Some(200_000),
+                Some(true),
+                Some(false),
+                Some(OpenRouterModelMode::Default),
+                None,
+                None,
+                false,
+                None,
+            ),
+            None,
+        )
+        .expect("non-reasoning request");
         assert_eq!(
             result.reasoning.expect("explicit disable").effort,
             Some(ReasoningEffort::None)

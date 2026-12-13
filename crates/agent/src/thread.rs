@@ -12706,7 +12706,7 @@ mod tests {
             LanguageModelProviderId::from("openrouter".to_string()),
             LanguageModelProviderName::from("OpenRouter".to_string()),
         );
-        provider.update_model("anthropic/claude-sonnet-4.5", |_| {})
+        provider.update_model("test-provider/test-sonnet", |_| {})
     }
 
     async fn render_curator_prompt_for_mode(
