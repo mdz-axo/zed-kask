@@ -16,6 +16,14 @@ use language_model::{
 };
 use settings::{Settings, SettingsStore};
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+const MODEL_DISCOVERY_RETRY_DELAYS: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+];
 use ui::IconName;
 use util::ResultExt;
 
@@ -116,19 +124,40 @@ impl State {
             .clone();
 
         cx.spawn(async move |this, cx| {
-            let models = anthropic::list_models(
-                http_client.as_ref(),
-                &api_url,
-                api_key.as_ref(),
-                &extra_headers,
-            )
-            .await
-            .map_err(LanguageModelCompletionError::from)?;
-
-            this.update(cx, |this, cx| {
-                this.fetched_models = models;
-                cx.notify();
-            })
+            let mut attempt = 0usize;
+            loop {
+                let result = anthropic::list_models(
+                    http_client.as_ref(),
+                    &api_url,
+                    api_key.as_ref(),
+                    &extra_headers,
+                )
+                .await
+                .map_err(LanguageModelCompletionError::from);
+                match result {
+                    Ok(models) => {
+                        return this.update(cx, |this, cx| {
+                            this.fetched_models = models;
+                            cx.notify();
+                        });
+                    }
+                    Err(error) => {
+                        let transient = error.is_transient();
+                        if !transient || attempt >= MODEL_DISCOVERY_RETRY_DELAYS.len() {
+                            return Err(error.into());
+                        }
+                        let delay = MODEL_DISCOVERY_RETRY_DELAYS[attempt];
+                        log::warn!(
+                            "Anthropic model discovery failed (attempt {}/{}); retrying in {}s",
+                            attempt + 1,
+                            MODEL_DISCOVERY_RETRY_DELAYS.len() + 1,
+                            delay.as_secs()
+                        );
+                        attempt += 1;
+                        cx.background_executor().timer(delay).await;
+                    }
+                }
+            }
         })
     }
 

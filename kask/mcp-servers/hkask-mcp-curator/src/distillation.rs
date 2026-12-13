@@ -49,7 +49,7 @@ use hkask_storage::{HMem, Provenance};
 use hkask_types::WebID;
 use hkask_types::regulation::RegulationSpan;
 use hkask_types::template::LLMParameters;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Default pass cadence. 0 disables the pass (read from
@@ -135,10 +135,7 @@ impl DistillationConfig {
                 "HKASK_MEMORY_DISTILLATION_CADENCE_SECS",
                 DEFAULT_DISTILLATION_CADENCE_SECS,
             ),
-            idle_secs: parse_env_u64(
-                "HKASK_MEMORY_DISTILLATION_IDLE_SECS",
-                DEFAULT_DISTILLATION_IDLE_SECS,
-            ),
+            idle_secs: parse_env_idle_secs(),
             model: hkask_inference::model_constants::classifier_model(),
             private_model: hkask_inference::model_constants::private_classifier_model()
                 .and_then(|raw| validate_private_classifier_model(&raw).map(str::to_string)),
@@ -208,6 +205,42 @@ fn parse_u64_value(name: &str, raw: &str, default: u64) -> u64 {
             );
             default
         }
+    }
+}
+
+/// An idle threshold as a chrono duration, when the value is inside both
+/// `i64` and the `DateTime` range the cutoff subtraction needs.
+fn secs_duration(secs: u64) -> Option<chrono::Duration> {
+    let secs = i64::try_from(secs).ok()?;
+    let delta = chrono::Duration::try_seconds(secs)?;
+    chrono::DateTime::<chrono::Utc>::UNIX_EPOCH.checked_sub_signed(delta)?;
+    Some(delta)
+}
+
+/// The idle threshold feeds `chrono::Duration::seconds`, whose range is
+/// narrower than u64. Parse it through the same warn-and-default path.
+fn parse_idle_secs_value(raw: &str) -> u64 {
+    let value = parse_u64_value(
+        "HKASK_MEMORY_DISTILLATION_IDLE_SECS",
+        raw,
+        DEFAULT_DISTILLATION_IDLE_SECS,
+    );
+    if secs_duration(value).is_some() {
+        return value;
+    }
+    tracing::warn!(
+        target: "hkask.mcp.curator.distillation",
+        env = "HKASK_MEMORY_DISTILLATION_IDLE_SECS",
+        value = %raw,
+        "Out-of-range idle setting — using default"
+    );
+    DEFAULT_DISTILLATION_IDLE_SECS
+}
+
+fn parse_env_idle_secs() -> u64 {
+    match std::env::var("HKASK_MEMORY_DISTILLATION_IDLE_SECS") {
+        Ok(raw) => parse_idle_secs_value(&raw),
+        Err(_) => DEFAULT_DISTILLATION_IDLE_SECS,
     }
 }
 
@@ -495,6 +528,22 @@ pub(crate) async fn distill_store(
     model: Option<&str>,
     private_model: Option<&str>,
 ) -> DistillationOutcome {
+    let Some(idle_delta) = secs_duration(idle_secs) else {
+        tracing::warn!(
+            target: "hkask.mcp.curator.distillation",
+            idle_secs,
+            "Out-of-range idle threshold — distillation pass skipped"
+        );
+        return DistillationOutcome::default();
+    };
+    let Some(idle_cutoff) = now.checked_sub_signed(idle_delta) else {
+        tracing::warn!(
+            target: "hkask.mcp.curator.distillation",
+            idle_secs,
+            "Idle cutoff outside the calendar range — distillation pass skipped"
+        );
+        return DistillationOutcome::default();
+    };
     // Refuse, never fall back (operator ruling 2026-10-09, the d58fd87b
     // class): lesson extraction needs the non-thinking classifier model; an
     // unset `HKASK_CLASSIFIER_MODEL` must not fall back to the port-default
@@ -549,7 +598,6 @@ pub(crate) async fn distill_store(
         }
     }
     outcome.threads_examined = by_thread.len();
-    let idle_cutoff = now - chrono::Duration::seconds(idle_secs as i64);
     for (thread_id, mut turns) in by_thread {
         turns.sort_by_key(|turn| turn.observed_at);
         // An active conversation is not a finished thread — distilling it
@@ -582,8 +630,8 @@ pub(crate) async fn distill_store(
         };
         let through = match watermarks.as_slice() {
             [] => None,
-            [watermark] => match parse_watermark_through(watermark) {
-                Some(through) => Some(through),
+            [watermark] => match parse_watermark_coverage(watermark) {
+                Some(coverage) => Some(coverage),
                 None => {
                     tracing::warn!(
                         target: "hkask.mcp.curator.distillation",
@@ -607,7 +655,11 @@ pub(crate) async fn distill_store(
         };
         let pending: Vec<&HMem> = turns
             .iter()
-            .filter(|turn| through.map_or(true, |watermark| turn.observed_at > watermark))
+            .filter(|turn| {
+                through
+                    .as_ref()
+                    .map_or(true, |watermark| !watermark.covers(turn))
+            })
             .collect();
         if pending.is_empty() {
             continue;
@@ -808,12 +860,30 @@ pub(crate) async fn distill_store(
                 .last()
                 .expect("chunks yields non-empty slices")
                 .observed_at;
+            // A timestamp alone cannot distinguish a distilled boundary turn
+            // from a later turn written in the same clock tick. Record the
+            // ids at the boundary so forgetting deletes exactly the turns
+            // this batch proved distilled.
+            let mut boundary_ids: HashSet<String> = batch
+                .iter()
+                .filter(|turn| turn.observed_at == through_newest)
+                .map(|turn| turn.id.to_string())
+                .collect();
+            // A later batch at the same timestamp replaces the watermark;
+            // keep the earlier batch's boundary ids so its turns stay covered.
+            if let Some(previous) = &through
+                && previous.through == through_newest
+            {
+                boundary_ids.extend(previous.boundary_ids.iter().cloned());
+            }
+            let boundary_ids: Vec<String> = boundary_ids.into_iter().collect();
             let watermark = HMem::new(
                 &watermark_entity,
                 "distilled_through",
                 serde_json::json!({
                     "through": through_newest.to_rfc3339(),
                     "turns": batch.len(),
+                    "boundary_ids": boundary_ids,
                 }),
                 webid,
             )
@@ -902,10 +972,7 @@ pub(crate) async fn distill_store(
 }
 
 /// Parse a watermark's `through` position — the `observed_at` of the newest
-/// turn the pass distilled. Shared with the forgetting pass, which uses it
-/// as the coverage boundary: a turn is covered by the watermark (its lessons
-/// proven extracted) exactly when its `observed_at` ≤ `through` — the same
-/// predicate this pass uses to select pending turns (strictly newer).
+/// turn the pass distilled.
 pub(crate) fn parse_watermark_through(h_mem: &HMem) -> Option<chrono::DateTime<chrono::Utc>> {
     h_mem
         .value
@@ -913,6 +980,46 @@ pub(crate) fn parse_watermark_through(h_mem: &HMem) -> Option<chrono::DateTime<c
         .and_then(|value| value.as_str())
         .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
         .map(|parsed| parsed.with_timezone(&chrono::Utc))
+}
+
+/// The coverage a watermark proves: every turn strictly before `through`,
+/// plus the turns at `through` whose ids the batch recorded. A timestamp
+/// alone cannot distinguish a distilled boundary turn from a later turn
+/// written in the same clock tick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CoverageWatermark {
+    pub(crate) through: chrono::DateTime<chrono::Utc>,
+    pub(crate) boundary_ids: HashSet<String>,
+}
+
+impl CoverageWatermark {
+    pub(crate) fn covers(&self, turn: &HMem) -> bool {
+        turn.observed_at < self.through
+            || (turn.observed_at == self.through
+                && self.boundary_ids.contains(&turn.id.to_string()))
+    }
+}
+
+/// Parse the full coverage proof. Watermarks written before `boundary_ids`
+/// existed carry an empty set: their boundary turns stay pending (and are
+/// re-distilled) rather than being presumed covered.
+pub(crate) fn parse_watermark_coverage(h_mem: &HMem) -> Option<CoverageWatermark> {
+    let through = parse_watermark_through(h_mem)?;
+    let boundary_ids = h_mem
+        .value
+        .get("boundary_ids")
+        .and_then(|value| value.as_array())
+        .map(|ids| {
+            ids.iter()
+                .filter_map(|id| id.as_str())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(CoverageWatermark {
+        through,
+        boundary_ids,
+    })
 }
 
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
@@ -3243,6 +3350,21 @@ pub(crate) mod tests {
         );
     }
 
+    /// A parseable u64 outside chrono's `TimeDelta` range must fall back
+    /// to the default, not wrap negative or panic `Duration::seconds`.
+    #[test]
+    fn distillation_config_parse_rejects_out_of_range_idle() {
+        assert_eq!(
+            parse_idle_secs_value("18446744073709551615"),
+            DEFAULT_DISTILLATION_IDLE_SECS
+        );
+        assert_eq!(
+            parse_idle_secs_value("9223372036854775807"),
+            DEFAULT_DISTILLATION_IDLE_SECS
+        );
+        assert_eq!(parse_idle_secs_value("300"), 300);
+    }
+
     /// The distillation prompt presents each chunk's plain-string value as
     /// its text — role prefixes inline, no envelope.
     #[test]
@@ -3349,6 +3471,46 @@ pub(crate) mod tests {
                 .len(),
             1
         );
+    }
+
+    /// A direct caller passing an out-of-range idle threshold must not
+    /// panic or distill an active thread: the pass skips fail-safe.
+    #[tokio::test]
+    async fn out_of_range_idle_skips_the_pass_without_panic() {
+        let (db, store) = curator_db_with_memory(test_store());
+        let webid = WebID::from_persona(b"curator");
+        let turn_id = turn_h_mem(
+            &store,
+            "t1",
+            "active conversation",
+            "mid-flight response",
+            chrono::Utc::now() - chrono::Duration::seconds(10),
+            webid,
+        );
+        let port = ScriptedDistillPort {
+            response: lesson_response(
+                "subject",
+                "lesson",
+                "Distilled once idle.",
+                &[&turn_id.to_string()],
+            ),
+            failures: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let mut cursor = DistillationCursor::new();
+        let outcome = run_pass(
+            &db,
+            &port,
+            webid,
+            &mut cursor,
+            chrono::Utc::now(),
+            u64::MAX,
+            Some("test-model"),
+            None,
+        )
+        .await;
+        assert_eq!(outcome.threads_examined, 0);
+        assert_eq!(outcome.threads_distilled, 0);
+        assert_eq!(outcome.lessons_inserted, 0);
     }
 
     /// A transient inference failure before the watermark advances is
@@ -3927,6 +4089,184 @@ pub(crate) mod tests {
                 .len(),
             13,
             "all 13 chunks including un-extracted private chunk 0 must survive"
+        );
+    }
+
+    /// A turn written after a pass but carrying the watermark's exact
+    /// `observed_at` is excluded by the strict `>` pending filter, yet the
+    /// forgetting pass treats `observed_at <= through` as covered and deletes
+    /// it. This is the boundary case the timestamp watermark cannot
+    /// distinguish from a distilled turn.
+    #[tokio::test]
+    async fn a_turn_at_the_watermark_timestamp_is_not_forgotten_undistilled() {
+        let store = test_store();
+        let webid = WebID::from_persona(b"curator");
+        let now = chrono::Utc::now();
+        let boundary = now - chrono::Duration::seconds(600);
+
+        let turn_a = turn_h_mem(&store, "t-boundary", "first", "reply", boundary, webid);
+        let port = ScriptedDistillPort {
+            response: lesson_response(
+                "subject",
+                "lesson",
+                "The first turn was distilled.",
+                &[&turn_a.to_string()],
+            ),
+            failures: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let first = distill_store(
+            &store,
+            &port,
+            webid,
+            now,
+            DEFAULT_DISTILLATION_IDLE_SECS,
+            now - chrono::Duration::seconds(3600),
+            &[],
+            Some("test-model"),
+            None,
+        )
+        .await;
+        assert_eq!(first.threads_distilled, 1, "{first:?}");
+
+        // Written after the pass, but with the watermark's exact timestamp.
+        let mut turn_b = HMem::new(
+            &format!("{SHARED_TURN_PREFIX}t-boundary"),
+            "chunk:1",
+            serde_json::json!("user: second\n\nassistant: reply"),
+            webid,
+        );
+        turn_b.observed_at = boundary;
+        store.store(turn_b).expect("store boundary turn");
+        let turn_b_id = store
+            .h_mems_by_entity(&format!("{SHARED_TURN_PREFIX}t-boundary"))
+            .expect("query boundary turns")
+            .into_iter()
+            .find(|turn| {
+                turn.value
+                    .as_str()
+                    .is_some_and(|text| text.contains("second"))
+            })
+            .map(|turn| turn.id)
+            .expect("boundary turn id");
+
+        let second = distill_store(
+            &store,
+            &port,
+            webid,
+            now + chrono::Duration::seconds(1),
+            DEFAULT_DISTILLATION_IDLE_SECS,
+            now - chrono::Duration::seconds(3600),
+            &[],
+            Some("test-model"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            second.threads_distilled, 1,
+            "the boundary turn must be re-distilled, not skipped: {second:?}"
+        );
+        let watermark = store
+            .h_mems_by_entity("curator:distilled:t-boundary")
+            .expect("query watermark")
+            .into_iter()
+            .find(|h_mem| h_mem.attribute == "distilled_through")
+            .expect("watermark row");
+        let coverage = parse_watermark_coverage(&watermark).expect("coverage");
+        assert!(
+            coverage.boundary_ids.contains(&turn_b_id.to_string()),
+            "the replacement watermark must keep the boundary turn covered: {coverage:?}"
+        );
+
+        let forgotten = crate::forgetting::forget_distilled_threads(
+            &store,
+            now + chrono::Duration::days(30),
+            7,
+        )
+        .expect("forgetting pass");
+        assert_eq!(
+            forgotten.turns_deleted, 2,
+            "both turns are now proven distilled and may be forgotten: {forgotten:?}"
+        );
+    }
+
+    /// A watermark written before `boundary_ids` existed proves only the
+    /// strictly-before-`through` turns. Its boundary turns must not be
+    /// forgotten before a scan re-distills them and records their ids.
+    #[tokio::test]
+    async fn legacy_watermark_boundary_turns_are_redistilled_before_forgetting() {
+        let store = test_store();
+        let webid = WebID::from_persona(b"curator");
+        let now = chrono::Utc::now();
+        let boundary = now - chrono::Duration::seconds(600);
+
+        let mut legacy = HMem::new(
+            &format!("{WATERMARK_PREFIX}t-legacy"),
+            "distilled_through",
+            serde_json::json!({"through": boundary.to_rfc3339(), "turns": 1}),
+            webid,
+        );
+        legacy.observed_at = now - chrono::Duration::days(30);
+        store.store(legacy).expect("seed legacy watermark");
+
+        let turn_a = turn_h_mem(&store, "t-legacy", "first", "reply", boundary, webid);
+        let mut turn_b = HMem::new(
+            &format!("{SHARED_TURN_PREFIX}t-legacy"),
+            "chunk:1",
+            serde_json::json!("user: second\n\nassistant: reply"),
+            webid,
+        );
+        turn_b.observed_at = boundary;
+        store.store(turn_b).expect("store boundary turn");
+        let turn_b_id = store
+            .h_mems_by_entity(&format!("{SHARED_TURN_PREFIX}t-legacy"))
+            .expect("query boundary turns")
+            .into_iter()
+            .find(|turn| {
+                turn.value
+                    .as_str()
+                    .is_some_and(|text| text.contains("second"))
+            })
+            .map(|turn| turn.id)
+            .expect("boundary turn id");
+
+        // Legacy coverage has no boundary ids: the boundary turns are not
+        // proven, so forgetting must leave them alone.
+        let before =
+            crate::forgetting::forget_distilled_threads(&store, now, 7).expect("forgetting");
+        assert_eq!(before.turns_deleted, 0, "{before:?}");
+
+        let port = ScriptedDistillPort {
+            response: lesson_response(
+                "subject",
+                "lesson",
+                "Both boundary turns were distilled.",
+                &[&turn_a.to_string(), &turn_b_id.to_string()],
+            ),
+            failures: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let outcome = distill_store(
+            &store,
+            &port,
+            webid,
+            now,
+            DEFAULT_DISTILLATION_IDLE_SECS,
+            now - chrono::Duration::seconds(3600),
+            &[],
+            Some("test-model"),
+            None,
+        )
+        .await;
+        assert_eq!(outcome.threads_distilled, 1, "{outcome:?}");
+
+        let after = crate::forgetting::forget_distilled_threads(
+            &store,
+            now + chrono::Duration::days(30),
+            7,
+        )
+        .expect("forgetting");
+        assert_eq!(
+            after.turns_deleted, 2,
+            "both boundary turns are proven by the replacement watermark: {after:?}"
         );
     }
 

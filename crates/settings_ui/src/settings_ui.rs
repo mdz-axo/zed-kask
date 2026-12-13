@@ -4210,7 +4210,7 @@ impl SettingsWindow {
                                     .detach();
                             });
                     })
-                    .ok();
+                    .log_err();
 
                 window.remove_window();
             }
@@ -4266,7 +4266,7 @@ impl SettingsWindow {
                     .update(cx, |_, window, cx| {
                         cx.spawn_in(window, async move |_, cx| {
                             if let Some(create_task) = create_task {
-                                create_task.await.ok()?;
+                                create_task.await.log_err()?;
                             };
 
                             workspace_weak
@@ -4279,7 +4279,7 @@ impl SettingsWindow {
                                         cx,
                                     )
                                 })
-                                .ok()?
+                                .log_err()?
                                 .await
                                 .log_err()?;
 
@@ -4288,13 +4288,13 @@ impl SettingsWindow {
                                     window.activate_window();
                                     cx.notify();
                                 })
-                                .ok();
+                                .log_err();
 
                             Some(())
                         })
                         .detach();
                     })
-                    .ok();
+                    .log_err();
 
                 window.remove_window();
             }
@@ -4763,7 +4763,7 @@ fn open_user_settings_in_workspace(
                 project.find_or_create_worktree(&config_dir, false, cx)
             })
             .await
-            .ok();
+            .log_err();
         workspace
             .update_in(cx, |workspace, window, cx| {
                 workspace.open_paths(
@@ -4918,10 +4918,12 @@ impl ProjectSettingsUpdateQueue {
                 .await
                 .context("Failed to open settings file")?;
 
-            let _ = settings_window.update(cx, |this, _cx| {
-                this.project_setting_file_buffers
-                    .insert(project_path, buffer.clone());
-            });
+            settings_window
+                .update(cx, |this, _cx| {
+                    this.project_setting_file_buffers
+                        .insert(project_path, buffer.clone());
+                })
+                .log_err();
 
             buffer
         };

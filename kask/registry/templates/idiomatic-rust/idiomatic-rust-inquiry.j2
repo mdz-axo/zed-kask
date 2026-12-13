@@ -64,7 +64,7 @@ The compiler and clippy did not run on this code (`{{ compiler_facts.baseline_st
 This assessment is your own reasoning only: it may miss what the borrow checker
 would catch. Leave every `diagnostic_codes` list empty — there is no diagnostic
 to cite.
-{% elif compiler_facts.diagnostics | length == 0 %}
+{% elif compiler_facts.diagnostics | default([], true) | length == 0 %}
 The compiler and clippy ran on this code and reported nothing. That is a
 measurement, not an absence of one: the code compiles and is lint-clean, so
 every finding below is yours, beyond what the lints cover. Leave every

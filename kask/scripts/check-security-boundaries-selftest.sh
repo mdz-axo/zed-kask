@@ -57,21 +57,21 @@ let message = won_settlement_approval_message(&won);' 'WoN policy witness must p
             file="$kask/crates/kask_bridge/src/wallet_approval.rs"
             good='"spend-reservations.json";
 LazyLock::new(|| Mutex::new(load_spend_ledger()));
-persist_spend_ledger(&ledger_guard)?;
-persist_spend_ledger(&ledger)?;'
+persist_spend_ledger(ledger_guard)?;
+persist_spend_ledger(won_ledger_guard)?;'
             put "$file" "$good"
             valid
             bad "$file" '"spend-reservations.json";
 LazyLock::new(|| Mutex::new(RollingSpendLedger::new()));
-persist_spend_ledger(&ledger_guard)?;
-persist_spend_ledger(&ledger)?;' 'process ledger must initialize from persisted reservations'
+persist_spend_ledger(ledger_guard)?;
+persist_spend_ledger(won_ledger_guard)?;' 'process ledger must initialize from persisted reservations'
             bad "$file" 'LazyLock::new(|| Mutex::new(load_spend_ledger()));' 'production ledger path is missing'
             bad "$file" '"spend-reservations.json";
 LazyLock::new(|| Mutex::new(load_spend_ledger()));
-persist_spend_ledger(&ledger)?;' 'ordinary spend persistence call is missing'
+persist_spend_ledger(won_ledger_guard)?;' 'ordinary spend persistence call is missing'
             bad "$file" '"spend-reservations.json";
 LazyLock::new(|| Mutex::new(load_spend_ledger()));
-persist_spend_ledger(&ledger_guard)?;' 'WoN persistence call is missing'
+persist_spend_ledger(ledger_guard)?;' 'WoN persistence call is missing'
             ;;
         archive-input)
             file="$kask/mcp-servers/hkask-mcp-corpus/src/backend/archive.rs"

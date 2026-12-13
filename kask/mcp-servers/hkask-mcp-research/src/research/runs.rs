@@ -376,8 +376,7 @@ pub(crate) fn get_research_run(
                 "at": row.get::<_, String>(3)?,
             }))
         })?
-        .filter_map(|row| row.ok())
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
 
     Ok(Some(serde_json::json!({
         "run_id": run_id,
@@ -865,6 +864,44 @@ mod ledger_atomicity_tests {
             )
             .expect("count");
         assert_eq!(history, 1);
+    }
+
+    /// expect: a status-history row that fails to decode fails the manifest
+    /// read instead of silently truncating the audit trail. Before, the
+    /// history rows were collected with `filter_map(|row| row.ok())`, so a
+    /// decode failure (schema drift or an external writer) dropped that
+    /// transition from the manifest without a trace — the sources query in
+    /// the same function already propagated.
+    #[test]
+    fn an_undecodable_history_row_fails_the_manifest_read() {
+        let manager = hkask_storage::SqliteConnectionManager::memory();
+        let pool = r2d2::Pool::builder()
+            .max_size(1)
+            .build(manager)
+            .expect("r2d2 pool build");
+        let connection = pool.get().expect("r2d2 pool get");
+        connection
+            .execute_batch(crate::research::db::RESEARCH_SCHEMA_DDL)
+            .expect("research schema init");
+        let run = begin_research_run(&connection, "decode failure").expect("begin run");
+        finish_research_run(&connection, &run.run_id, "blocked", None).expect("finish run");
+        // SQLite's dynamic typing keeps a BLOB in a TEXT-affinity column
+        // (numeric literals are coerced to TEXT; BLOBs are not), so a schema
+        // drift or an external writer can produce a row the reader cannot
+        // decode.
+        connection
+            .execute(
+                "UPDATE research_run_status_history SET to_status = CAST('blocked' AS BLOB) WHERE run_id = ?1",
+                [&run.run_id],
+            )
+            .expect("corrupt the history row");
+
+        let error = get_research_run(&connection, &run.run_id)
+            .expect_err("an undecodable row must fail the read, not truncate it");
+        assert!(
+            error.downcast_ref::<rusqlite::Error>().is_some(),
+            "the failure is the row decode: {error}"
+        );
     }
 
     #[test]

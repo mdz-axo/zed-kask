@@ -116,7 +116,7 @@ flowchart TD
     select -->|"training / ml / sweep / lora"| ml_anchor["ML-Schema + DC dataset"]
     select -->|"media / image / video / audio"| omc_anchor["OMC omc::CREATIVE_WORK"]
     select -->|"kanban / skill / curator / kata"| pko_anchor["PKO dual-axis procedure"]
-    select -->|"prediction-markets"| pm_anchor["DC+BIBO dual-axis dataset"]
+
     select -->|"file / web / registry"| dc_anchor["DC+BIBO dual-axis text"]
     select -->|"empty hint"| core["Core 5W1H interrogative ground"]
     select -->|"unknown"| sumo_anchor["SUMO sumo::ENTITY fallback"]
@@ -551,5 +551,5 @@ separate trigger: new records wait for the next review.
 
 - [Kanban diagrams](./kanban.md) — task status lifecycle, move controller
 - [UI widget diagrams](./ui-widgets.md) — per-widget class diagrams
-- [MCP dispatch diagrams](./mcp-dispatch.md) — invoke path, tool-call sequence, CMP tool flow
+- [MCP dispatch diagrams](./mcp-dispatch.md) — invoke path and tool-call sequence
 - [Ontology Bridge Reference](../reference/ontology-bridge.md) — the API reference for the crate

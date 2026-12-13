@@ -1,157 +1,15 @@
-//! Composition — build event trees from market inputs and propagate prior
-//! updates through the tree (Bayesian propagation). Defines the dependency,
-//! composition-warning, and propagation result/value structs.
+//! Composition — propagate prior updates through an event tree.
 //!
-//! Extracted from `superforecast.rs` (deep-module split).
+//! The former prediction-market composition bridge (`compose_market_tree`,
+//! `convert_market_record`, and `DependencySpec`) was removed with the
+//! abandoned market/CMP surface. What remains is the generic Bayesian
+//! propagation used by `scenario_propagate`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::build_event_tree;
-use super::convert_market_record;
 
 use crate::types::{EventTree, ScenarioError, ScenarioEvent};
-// ── Markets-set composition (T4a) ───────────────────────────────────────────
-
-/// One caller-specified dependency edge for `compose_market_tree`.
-///
-/// The conditionals are caller-authored: the platform computes marginals and
-/// joints but never invents the conditional probabilities themselves (the
-/// never-fabricate rule applied to the composition layer).
-#[derive(Debug, Clone)]
-pub(crate) struct DependencySpec {
-    /// Child event id (must match a converted event's `mkt-{market_id}`).
-    pub child_market_id: String,
-    /// Parent event ids (market ids of the conditioning markets).
-    pub parent_market_ids: Vec<String>,
-    /// P(child | parent truth assignment), bitmap-ordered, length
-    /// 2^parent_market_ids.len().
-    pub conditionals: Vec<f64>,
-}
-
-/// Maximum parents per dependency group (CPT size cap — variety amplifier iv).
-/// 2^4 = 16 conditional entries per group; deeper conditioning belongs in
-/// multiple groups (noisy-OR channels) or signals a misspecified tree.
-pub(crate) const MAX_PARENTS_PER_GROUP: usize = 4;
-
-/// Jaccard token-overlap threshold above which two market questions are
-/// flagged as potential duplicates (same underlying event, not a dependency).
-const DUPLICATE_OVERLAP_THRESHOLD: f64 = 0.65;
-
-/// A warning emitted during composition — surfaced to the caller, never
-/// silently dropped.
-#[derive(Debug, Clone, serde::Serialize)]
-pub(crate) struct CompositionWarning {
-    pub kind: &'static str,
-    pub detail: String,
-}
-
-/// Compose a set of prediction-market records into a validated `EventTree`.
-///
-/// Pipeline: per-record conversion (the existing `convert_market_record`
-/// gates apply to each market) → caller-specified dependency wiring →
-/// overlap diagnostics → `build_event_tree` (validation, cycle detection,
-/// marginalization).
-///
-/// Dependency inference is deliberately NOT automatic: question overlap can
-/// suggest *relatedness* but cannot determine the direction or strength of
-/// causation, so `depends_on` edges come from the caller's `dependency_specs`.
-/// Overlap above `DUPLICATE_OVERLAP_THRESHOLD` is flagged as a likely
-/// duplicate (wiring two records of the same event into a tree double-counts
-/// the signal).
-pub(crate) fn compose_market_tree(
-    records: &[hkask_forecast::market_contract::MarketRecord],
-    match_confidences: &[Option<String>],
-    dependency_specs: &[DependencySpec],
-) -> Result<(EventTree, Vec<CompositionWarning>), ScenarioError> {
-    if records.is_empty() {
-        return Err(ScenarioError::InvalidInput(
-            "compose_market_tree requires at least one market record".into(),
-        ));
-    }
-    if match_confidences.len() != records.len() {
-        return Err(ScenarioError::InvalidInput(format!(
-            "match_confidences length {} must equal records length {} (use None per entry for direct lookups)",
-            match_confidences.len(),
-            records.len()
-        )));
-    }
-
-    let mut warnings: Vec<CompositionWarning> = Vec::new();
-
-    // 1. Convert each record through the existing gated bridge.
-    let mut events: Vec<ScenarioEvent> = Vec::with_capacity(records.len());
-    let mut seen_ids: HashSet<String> = HashSet::new();
-    for (record, confidence) in records.iter().zip(match_confidences.iter()) {
-        let (event, record_warnings) = convert_market_record(record, confidence.as_deref())?;
-        for warning in record_warnings {
-            warnings.push(CompositionWarning {
-                kind: "bridge_gate",
-                detail: format!("{}: {warning}", record.market_id),
-            });
-        }
-        if !seen_ids.insert(event.id.clone()) {
-            return Err(ScenarioError::InvalidDependency(
-                event.id,
-                "duplicate market_id in record set — each market may appear once".into(),
-            ));
-        }
-        events.push(event);
-    }
-
-    // 2. Wire caller-specified dependencies.
-    for spec in dependency_specs {
-        if spec.parent_market_ids.len() > MAX_PARENTS_PER_GROUP {
-            return Err(ScenarioError::InvalidDependency(
-                spec.child_market_id.clone(),
-                format!(
-                    "{} parents exceeds the CPT size cap of {MAX_PARENTS_PER_GROUP} — split into multiple groups or respecify the tree",
-                    spec.parent_market_ids.len()
-                ),
-            ));
-        }
-        let child_id = format!("mkt-{}", spec.child_market_id);
-        let parent_ids: Vec<String> = spec
-            .parent_market_ids
-            .iter()
-            .map(|id| format!("mkt-{id}"))
-            .collect();
-        for parent_id in &parent_ids {
-            if !seen_ids.contains(parent_id) {
-                return Err(ScenarioError::UnknownParent(child_id, parent_id.clone()));
-            }
-        }
-        let child = events
-            .iter_mut()
-            .find(|e| e.id == child_id)
-            .ok_or_else(|| ScenarioError::EventNotFound(child_id.clone()))?;
-        child.depends_on.push(crate::types::EventDependency {
-            parent_event_ids: parent_ids,
-            conditionals: spec.conditionals.clone(),
-        });
-    }
-
-    // 3. Overlap diagnostics (deterministic, hkask_forecast::market_contract::token_overlap).
-    for (i, a) in records.iter().enumerate() {
-        for b in records.iter().skip(i + 1) {
-            let overlap = hkask_forecast::market_contract::token_overlap(&a.question, &b.question);
-            if overlap >= DUPLICATE_OVERLAP_THRESHOLD {
-                warnings.push(CompositionWarning {
-                    kind: "possible_duplicate",
-                    detail: format!(
-                        "questions of {} and {} overlap at {overlap:.2} — likely the same underlying event; wiring both double-counts the signal",
-                        a.market_id, b.market_id
-                    ),
-                });
-            }
-        }
-    }
-
-    // 4. Build the tree (validation, cycle detection, marginalization).
-    let tree = build_event_tree(&events)?;
-    Ok((tree, warnings))
-}
-
-// ── Tree-level Bayesian propagation ────────────────────────────────────
 
 /// One step in a propagation journal: a node's marginal before and after a
 /// prior update elsewhere in the tree. The journal is the tâtonnement record:
@@ -183,8 +41,8 @@ pub(crate) struct PropagationResult {
 ///
 /// This closes the gap identified at territory-map C30 (scalar Bayes only):
 /// `scenario_update` revises a probability in isolation; this function
-/// recomputes the whole tree so downstream consumers (scenario-weighted
-/// valuation, factor loadings) always read a coherent joint.
+/// recomputes the whole tree so downstream consumers always read a coherent
+/// joint.
 ///
 /// The update sets the node's *prior* (its stored `probability`); CPTs are
 /// untouched — conditioning structure is caller-authored and stable under

@@ -18,6 +18,10 @@ use std::time::Duration;
 
 use crate::ocr::pipeline::{OcrError, OcrExecutor};
 
+/// Bounded transient retries for one page's vision call. Rotation retries are
+/// separate (the endpoint answered); these cover 429/timeout/connection.
+const MAX_OCR_TRANSIENT_RETRIES: u32 = 2;
+
 /// Load the one deployed OCR prompt. Missing instructions are a deployment
 /// failure, not permission to dispatch a different inline prompt.
 pub(crate) fn build_ocr_prompt() -> Result<String, OcrError> {
@@ -426,6 +430,7 @@ impl OcrExecutor for LlmOcrExecutor {
         let slot = self.limiter.acquire().await;
         let mut current = normalized;
         let mut rotation_retried = false;
+        let mut transient_retries = 0u32;
         let result = loop {
             let img_bytes = encode_page_png(&current, &model)?;
             let attempt = vision_ocr_bytes(&*self.router, &img_bytes, &model)
@@ -441,6 +446,22 @@ impl OcrExecutor for LlmOcrExecutor {
                         "page requested rotation — re-rendering rotated and retrying once"
                     );
                     current = apply_rotation_correction(current, correction);
+                    continue;
+                }
+                Err(OcrError::Inference { source })
+                    if crate::batch::inference_error_is_transient(&source)
+                        && transient_retries < MAX_OCR_TRANSIENT_RETRIES =>
+                {
+                    transient_retries += 1;
+                    let delay = Duration::from_secs(1u64 << (transient_retries - 1));
+                    tracing::warn!(
+                        target: "reg.pipeline.ocr",
+                        page_index,
+                        attempt = transient_retries,
+                        error = %source,
+                        "transient OCR inference failure — retrying"
+                    );
+                    tokio::time::sleep(delay).await;
                     continue;
                 }
                 outcome => break outcome,
@@ -518,7 +539,14 @@ impl OcrExecutor for LlmOcrExecutor {
                 // failures (HTTP, timeout, connection) accumulate here; a
                 // dead-but-erroring endpoint (404/5xx) is the same class as
                 // a dead-but-responding one (200-empty).
-                if !matches!(source, InferenceError::CircuitOpen(_)) {
+                let permanent = matches!(
+                    source,
+                    InferenceError::Auth(_)
+                        | InferenceError::NotConfigured(_)
+                        | InferenceError::Model(_)
+                        | InferenceError::VisionUnsupported(_)
+                );
+                if !matches!(source, InferenceError::CircuitOpen(_)) && !permanent {
                     if let Some(cooldown_secs) = self.breaker.record_failure() {
                         self.limiter
                             .report_breaker_open(Duration::from_secs(cooldown_secs));

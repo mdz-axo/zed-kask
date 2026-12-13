@@ -29,7 +29,6 @@ pub const SCENARIOS_TOOL_NAMES: &[&str] = &[
     "scenario_forecast_list",
     "scenario_frame",
     "scenario_frame_document",
-    "scenario_from_markets_set",
     "scenario_project_delete",
     "scenario_project_get",
     "scenario_project_list",

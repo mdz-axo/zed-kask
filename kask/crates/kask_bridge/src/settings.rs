@@ -148,6 +148,11 @@ pub struct KaskGeneralSettings {
     pub inference_circuit_open_secs: u64,
 }
 
+/// Upper bound for `inference_circuit_open_secs`. A larger value cannot be
+/// added to an `Instant` safely and would panic the inference completion
+/// path; the setting warns and falls back to the default instead.
+const MAX_INFERENCE_CIRCUIT_OPEN_SECS: u64 = 86_400;
+
 impl Default for KaskGeneralSettings {
     fn default() -> Self {
         Self {
@@ -1137,6 +1142,22 @@ impl From<KaskMcpSettingsContent> for KaskMcpSettings {
     }
 }
 
+fn circuit_open_secs_or_default(value: Option<u64>, default: u64) -> u64 {
+    match value {
+        Some(value) if (1..=MAX_INFERENCE_CIRCUIT_OPEN_SECS).contains(&value) => value,
+        Some(value) => {
+            tracing::warn!(
+                target: "hkask.settings",
+                value,
+                max = MAX_INFERENCE_CIRCUIT_OPEN_SECS,
+                "inference_circuit_open_secs out of range — using default"
+            );
+            default
+        }
+        None => default,
+    }
+}
+
 impl From<KaskGeneralSettingsContent> for KaskGeneralSettings {
     fn from(c: KaskGeneralSettingsContent) -> Self {
         let default = Self::default();
@@ -1157,10 +1178,10 @@ impl From<KaskGeneralSettingsContent> for KaskGeneralSettings {
                 .inference_circuit_failure_threshold
                 .filter(|&value| value > 0)
                 .unwrap_or(default.inference_circuit_failure_threshold),
-            inference_circuit_open_secs: c
-                .inference_circuit_open_secs
-                .filter(|&value| value > 0)
-                .unwrap_or(default.inference_circuit_open_secs),
+            inference_circuit_open_secs: circuit_open_secs_or_default(
+                c.inference_circuit_open_secs,
+                default.inference_circuit_open_secs,
+            ),
         }
     }
 }
@@ -1544,6 +1565,34 @@ mod tests {
             defaults.auto_zap_daily_cap_sats
                 <= hkask_nostr_core::zaps::AUTO_ZAP_HARD_DAILY_CAP_SATS
         );
+    }
+
+    #[test]
+    fn circuit_open_secs_out_of_range_falls_back_to_default() {
+        let defaults = KaskGeneralSettings::default();
+        let oversized = KaskGeneralSettings::from(KaskGeneralSettingsContent {
+            inference_circuit_open_secs: Some(u64::MAX),
+            ..Default::default()
+        });
+        assert_eq!(
+            oversized.inference_circuit_open_secs,
+            defaults.inference_circuit_open_secs
+        );
+
+        let zero = KaskGeneralSettings::from(KaskGeneralSettingsContent {
+            inference_circuit_open_secs: Some(0),
+            ..Default::default()
+        });
+        assert_eq!(
+            zero.inference_circuit_open_secs,
+            defaults.inference_circuit_open_secs
+        );
+
+        let valid = KaskGeneralSettings::from(KaskGeneralSettingsContent {
+            inference_circuit_open_secs: Some(3_600),
+            ..Default::default()
+        });
+        assert_eq!(valid.inference_circuit_open_secs, 3_600);
     }
 
     #[test]

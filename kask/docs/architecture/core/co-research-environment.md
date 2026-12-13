@@ -74,9 +74,13 @@ and submitter recipient (`kask/crates/kask_bridge/src/won.rs:15-39,56-65`;
 `kask/crates/kask_bridge/src/nostr_dm.rs:606-652`). Settlement is a separate,
 also approval-gated act (`kask/mcp-servers/hkask-mcp-wallet/src/won_settlement.rs:124-147`).
 Machines therefore produce work, evidence, and checks while humans retain
-named judgment, closure, and spend authority. WoN is not the ACN protocol:
-ACN remains outside zed-kask's scope, while WoN is the implemented,
-human-gated work protocol ([`longitudinal-agent-harness-bindings.md`](../longitudinal-agent-harness-bindings.md) §4).
+named judgment, closure, and spend authority. WoN is the implementation
+vehicle for an ACN-compatible commitment profile where ACN is usable, and the
+standalone alternative where it is not. WoN v1 itself is the ratified six-kind
+micro-NIP; it does not yet implement ACN's bilateral counter-offers or
+automated verdict-to-settlement. Any ACN-compatible profile must preserve
+native human closure and spend approval
+([`longitudinal-agent-harness-bindings.md`](../longitudinal-agent-harness-bindings.md) §4).
 
 ## The Collaboration Test
 

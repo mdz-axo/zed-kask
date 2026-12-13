@@ -300,7 +300,7 @@ impl WalletServer {
                         allowed_mints: cfg.allowed_mints,
                         default_mint: cfg.default_mint,
                         nwc_label: cfg.nwc_label,
-                        pending_reconciliation_count: 0,
+                        pending_reconciliation_count: None,
                         p2pk_pubkey: None,
                         p2pk_xonly_pubkey: None,
                     }

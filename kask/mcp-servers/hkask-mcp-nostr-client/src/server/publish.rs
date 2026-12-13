@@ -9,6 +9,36 @@ const BUD11_AUTH_BACKDATE_SECS: u64 = 5;
 const BUD11_AUTH_EXPIRATION_SECS: u64 =
     hkask_ipc_wire::nostr_wire::MAX_BLOSSOM_UPLOAD_AUTH_TTL_SECS - BUD11_AUTH_BACKDATE_SECS;
 
+/// Sign the BUD-11 upload authorization for `prepared` over the given
+/// server domains/URLs, using the shared backdate/expiry window.
+async fn sign_prepared_blossom_upload(
+    ipc: &InferenceIpcClient,
+    server_domains: &[String],
+    server_urls: &[String],
+    prepared: &[PreparedMedia],
+) -> Result<String, McpToolError> {
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let summaries: Vec<_> = prepared.iter().map(PreparedMedia::summary).collect();
+    let signed_auth = ipc
+        .sign_blossom_upload(
+            now_secs.saturating_sub(BUD11_AUTH_BACKDATE_SECS),
+            now_secs.saturating_add(BUD11_AUTH_EXPIRATION_SECS),
+            server_domains,
+            server_urls,
+            &summaries,
+        )
+        .await
+        .map_err(|e| {
+            McpToolError::unavailable(format!(
+                "editor refused or could not sign Blossom auth: {e}"
+            ))
+        })?;
+    encode_blossom_auth_header(&signed_auth)
+}
+
 /// Typed refusal returned when the publish path cannot locate the editor's
 /// inference IPC socket.
 pub fn missing_editor_socket_error() -> McpToolError {
@@ -484,26 +514,13 @@ impl NostrClientServer {
                 if prepared.is_empty() {
                     continue;
                 }
-                let now_secs = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                let summaries: Vec<_> = prepared.iter().map(PreparedMedia::summary).collect();
-                let signed_auth = ipc
-                    .sign_blossom_upload(
-                        now_secs.saturating_sub(BUD11_AUTH_BACKDATE_SECS),
-                        now_secs.saturating_add(BUD11_AUTH_EXPIRATION_SECS),
-                        std::slice::from_ref(&local_target.server_domain),
-                        std::slice::from_ref(&local_target.base_url),
-                        &summaries,
-                    )
-                    .await
-                    .map_err(|e| {
-                        McpToolError::unavailable(format!(
-                            "editor refused or could not sign Blossom auth: {e}"
-                        ))
-                    })?;
-                let auth_header = encode_blossom_auth_header(&signed_auth)?;
+                let auth_header = sign_prepared_blossom_upload(
+                    &ipc,
+                    std::slice::from_ref(&local_target.server_domain),
+                    std::slice::from_ref(&local_target.base_url),
+                    &prepared,
+                )
+                .await?;
                 for file in &prepared {
                     let outcome = upload_single_blob(
                         &local_http,
@@ -682,26 +699,9 @@ impl NostrClientServer {
                 if prepared.is_empty() {
                     continue;
                 }
-                let now_secs = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                let summaries: Vec<_> = prepared.iter().map(PreparedMedia::summary).collect();
-                let signed_auth = ipc
-                    .sign_blossom_upload(
-                        now_secs.saturating_sub(BUD11_AUTH_BACKDATE_SECS),
-                        now_secs.saturating_add(BUD11_AUTH_EXPIRATION_SECS),
-                        &server_domains,
-                        &server_urls,
-                        &summaries,
-                    )
-                    .await
-                    .map_err(|e| {
-                        McpToolError::unavailable(format!(
-                            "editor refused or could not sign Blossom auth: {e}"
-                        ))
-                    })?;
-                let auth_header = encode_blossom_auth_header(&signed_auth)?;
+                let auth_header =
+                    sign_prepared_blossom_upload(&ipc, &server_domains, &server_urls, &prepared)
+                        .await?;
                 for file in &prepared {
                     let mut server_outcomes = Vec::new();
                     let mut any_ok = false;

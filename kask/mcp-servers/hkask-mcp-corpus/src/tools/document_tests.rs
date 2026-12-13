@@ -52,6 +52,24 @@ fn request(path: &Path, output: &Path) -> ConvertRequest {
     }
 }
 
+#[tokio::test]
+async fn file_output_that_is_a_directory_is_refused_by_name() -> anyhow::Result<()> {
+    let dir = fixture()?;
+    let input = dir.path().join("input.txt");
+    std::fs::write(&input, "hello world")?;
+    let output_dir = dir.path().join("extracted");
+    std::fs::create_dir(&output_dir)?;
+
+    let error = server()
+        .corpus_convert(Parameters(request(&input, &output_dir)))
+        .await
+        .expect_err("directory output must be refused");
+
+    assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
+    assert!(error.to_string().contains("is a directory"), "{error}");
+    Ok(())
+}
+
 /// A CorpusServer whose OCR vision port always returns `response` — the
 /// construction the OCR protocol tests share (VisionPort + executor +
 /// server under the fixture template-root label), varying exactly the

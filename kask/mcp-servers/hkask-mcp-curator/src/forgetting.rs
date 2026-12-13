@@ -48,7 +48,7 @@
 //! shared copies only, coverage-scoped deletion, idempotence, and the
 //! orphan sweep.
 
-use crate::distillation::{WATERMARK_PREFIX, parse_watermark_through};
+use crate::distillation::{CoverageWatermark, WATERMARK_PREFIX, parse_watermark_coverage};
 use crate::thread_turns::SHARED_TURN_PREFIX;
 use hkask_memory::{MemoryStore, MemoryStoreError};
 use hkask_storage::HMem;
@@ -87,11 +87,31 @@ impl ForgettingConfig {
     }
 }
 
-/// Pure parse: malformed values warn naming the value and fall back to
-/// the default — never a silent fallback.
+/// A forgetting age as a chrono duration, when the value is inside both
+/// `i64` and the `DateTime` range the cutoff subtraction needs. `u64::MAX`
+/// wraps negative through `as i64`, and a duration can be valid while
+/// `now - duration` still underflows the calendar.
+fn days_duration(days: u64) -> Option<chrono::Duration> {
+    let days = i64::try_from(days).ok()?;
+    let grace = chrono::Duration::try_days(days)?;
+    chrono::DateTime::<chrono::Utc>::UNIX_EPOCH.checked_sub_signed(grace)?;
+    Some(grace)
+}
+
+/// Pure parse: malformed or out-of-range values warn naming the value and
+/// fall back to the default — never a silent fallback.
 fn parse_days_value(raw: &str) -> u64 {
     match raw.trim().parse::<u64>() {
-        Ok(value) => value,
+        Ok(value) if days_duration(value).is_some() => value,
+        Ok(_) => {
+            tracing::warn!(
+                target: "hkask.mcp.curator.forgetting",
+                env = "HKASK_MEMORY_FORGETTING_DAYS",
+                value = %raw,
+                "Out-of-range forgetting setting — using default"
+            );
+            DEFAULT_FORGETTING_DAYS
+        }
         Err(_) => {
             tracing::warn!(
                 target: "hkask.mcp.curator.forgetting",
@@ -122,7 +142,22 @@ pub(crate) fn forget_distilled_threads(
     now: chrono::DateTime<chrono::Utc>,
     min_age_days: u64,
 ) -> Result<ForgettingOutcome, MemoryStoreError> {
-    let cutoff = now - chrono::Duration::days(min_age_days as i64);
+    let Some(grace) = days_duration(min_age_days) else {
+        tracing::warn!(
+            target: "hkask.mcp.curator.forgetting",
+            min_age_days,
+            "Out-of-range forgetting age — pass skipped without deleting"
+        );
+        return Ok(ForgettingOutcome::default());
+    };
+    let Some(cutoff) = now.checked_sub_signed(grace) else {
+        tracing::warn!(
+            target: "hkask.mcp.curator.forgetting",
+            min_age_days,
+            "Forgetting cutoff outside the calendar range — pass skipped without deleting"
+        );
+        return Ok(ForgettingOutcome::default());
+    };
     let mut outcome = ForgettingOutcome::default();
 
     // Latest-only is an invariant, not a read-time reconciliation policy.
@@ -159,10 +194,10 @@ pub(crate) fn forget_distilled_threads(
         if newest.observed_at >= cutoff {
             continue; // still inside the grace window
         }
-        // The coverage boundary: turns at or before `through` are proven
-        // distilled. Without a parseable `through` there is no proof — the
-        // thread is skipped rather than guessed at.
-        let Some(through) = parse_watermark_through(&newest) else {
+        // The coverage proof: turns strictly before `through`, plus the boundary
+        // turns whose ids the batch recorded. Without a parseable `through`
+        // there is no proof — the thread is skipped rather than guessed at.
+        let Some(coverage) = parse_watermark_coverage(&newest) else {
             tracing::warn!(
                 target: "hkask.mcp.curator.forgetting",
                 thread_id = %thread_id,
@@ -176,7 +211,7 @@ pub(crate) fn forget_distilled_threads(
         // returned the turns of any thread whose id began with this one's.
         let turns = memory.h_mems_by_entity(&shared_entity)?;
         let (deleted_rows, deleted_embeddings) =
-            forget_covered_turns(memory, &shared_entity, through, &turns)?;
+            forget_covered_turns(memory, &shared_entity, &coverage, &turns)?;
         // Count the thread only when work was done — a qualifying thread
         // whose covered turns are already deleted (a prior pass) is a no-op,
         // not a second forgetting. Pinned by forgetting_is_idempotent.
@@ -195,15 +230,16 @@ pub(crate) fn forget_distilled_threads(
 /// of their unambiguous passages. `turns` is the snapshot the caller read:
 /// a turn inserted after that read is absent from `covered`, so it survives
 /// with its embedding — the whole-entity fast path this replaced deleted it
-/// (F072).
+/// (F072). Coverage is the watermark's proof: strictly before `through`, or
+/// at `through` with a recorded boundary id.
 fn forget_covered_turns(
     memory: &MemoryStore,
     shared_entity: &str,
-    through: chrono::DateTime<chrono::Utc>,
+    coverage: &CoverageWatermark,
     turns: &[HMem],
 ) -> Result<(usize, usize), MemoryStoreError> {
     let (covered, uncovered): (Vec<&HMem>, Vec<&HMem>) =
-        turns.iter().partition(|turn| turn.observed_at <= through);
+        turns.iter().partition(|turn| coverage.covers(turn));
 
     // Embeddings carry no timestamp; their link to a chunk is the shared
     // passage text (ingest writes both from one string). A passage that also
@@ -832,8 +868,12 @@ mod tests {
         );
         seed_embedding(&memory, "curator:thread:race", "shared text", 0.0);
 
+        let coverage = CoverageWatermark {
+            through,
+            boundary_ids: std::collections::HashSet::new(),
+        };
         let (deleted_rows, deleted_embeddings) =
-            forget_covered_turns(&memory, "curator:thread:race", through, &snapshot)
+            forget_covered_turns(&memory, "curator:thread:race", &coverage, &snapshot)
                 .expect("delete covered");
         assert_eq!(deleted_rows, 1, "only the covered turn is deleted");
         assert_eq!(
@@ -1122,6 +1162,51 @@ mod tests {
         assert_eq!(parse_days_value(" 21 "), 21);
         assert_eq!(parse_days_value("soon"), DEFAULT_FORGETTING_DAYS);
         assert_eq!(parse_days_value(""), DEFAULT_FORGETTING_DAYS);
+    }
+
+    /// A parseable u64 outside chrono's `TimeDelta` range must fall back
+    /// to the default, not wrap negative or panic `Duration::days`.
+    #[test]
+    fn forgetting_config_parse_rejects_out_of_range_durations() {
+        assert_eq!(
+            parse_days_value("18446744073709551615"),
+            DEFAULT_FORGETTING_DAYS
+        );
+        assert_eq!(
+            parse_days_value("9223372036854775807"),
+            DEFAULT_FORGETTING_DAYS
+        );
+        assert_eq!(parse_days_value("1000000"), 1_000_000);
+    }
+
+    /// A direct caller passing an out-of-range age must not panic or
+    /// delete: the pass skips fail-safe.
+    #[test]
+    fn forgetting_with_out_of_range_age_deletes_nothing() {
+        let (memory, _driver) = store_with_driver();
+        let now = chrono::Utc::now();
+        let old = now - chrono::Duration::days(10);
+        seed_turn(
+            &memory,
+            "curator:thread:old-thread",
+            "old turn",
+            old - chrono::Duration::days(1),
+        );
+        seed_embedding(&memory, "curator:thread:old-thread", "old turn", 1.0);
+        seed_watermark(&memory, "old-thread", old);
+
+        let outcome =
+            forget_distilled_threads(&memory, now, u64::MAX).expect("out-of-range age is safe");
+        assert_eq!(outcome.threads_forgotten, 0);
+        assert_eq!(outcome.turns_deleted, 0);
+        assert_eq!(
+            memory
+                .h_mems_by_entity_prefix("curator:thread:old-thread")
+                .expect("read turns")
+                .len(),
+            1,
+            "the covered turn survives an out-of-range age"
+        );
     }
 
     #[test]

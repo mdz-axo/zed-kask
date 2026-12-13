@@ -1,13 +1,10 @@
-//! Bridge — cross-validation of estimates and conversion of prediction-market
-//! records (`hkask_forecast::market_contract::MarketRecord`) into `ScenarioEvent`s.
+//! Bridge — cross-validation of estimates.
 //!
-//! Extracted from `superforecast.rs` (deep-module split).
+//! The former prediction-market record conversion (`convert_market_record`)
+//! was removed with the abandoned market/CMP surface. What remains is the
+//! generic comparison of two estimates for one event.
 
-use crate::types::{
-    CrossValidation, ScenarioError, ScenarioEvent, ScenarioType, SubQuestion,
-    SubQuestionDivergence, TimeHorizon,
-};
-// ── Cross-Validation ──────────────────────────────────────────────────────
+use crate::types::{CrossValidation, SubQuestion, SubQuestionDivergence};
 
 /// Cross-validate two probability estimates for the same event.
 ///
@@ -120,87 +117,4 @@ pub(crate) fn cross_validate(
         recommendation,
         grill_me_questions,
     }
-}
-
-// ── Market conversion ──────────────────────────────────────────────
-/// Convert an open market without altering its observed probability.
-/// Liquidity and event-match gates withhold the base rate; the 0.5 scaffold
-/// is not eligible for forecast declaration.
-pub(crate) fn convert_market_record(
-    record: &hkask_forecast::market_contract::MarketRecord,
-    match_confidence: Option<&str>,
-) -> Result<(ScenarioEvent, Vec<String>), ScenarioError> {
-    let mut warnings = Vec::new();
-
-    if !matches!(
-        record.status,
-        hkask_forecast::market_contract::MarketStatus::Open
-    ) {
-        return Err(ScenarioError::InvalidInput(format!(
-            "market '{}' is not open (status: {:?}) — a resolved or closed market is not a forecast",
-            record.market_id, record.status
-        )));
-    }
-
-    let low_reliability = matches!(
-        record.reliability_tier,
-        hkask_forecast::market_contract::ReliabilityTier::Low
-    );
-    let weak_match = match match_confidence {
-        Some("high") | Some("medium") | None => false,
-        Some(_) => true,
-    };
-
-    let base_rate = if low_reliability || weak_match {
-        if low_reliability {
-            warnings.push(format!(
-                "low reliability tier (volume={:.0}, spread={:?}) — base_rate withheld",
-                record.volume, record.spread
-            ));
-        }
-        if weak_match {
-            warnings.push(format!(
-                "match confidence {:?} below threshold — base_rate withheld (wrong-event risk)",
-                match_confidence
-            ));
-        }
-        None
-    } else {
-        Some(record.probability)
-    };
-
-    let deadline = chrono::NaiveDate::parse_from_str(
-        &record.deadline.chars().take(10).collect::<String>(),
-        "%Y-%m-%d",
-    )
-    .map_err(|e| {
-        // A forecasting artifact with a fabricated deadline is worse than an
-        // error (same no-fabrication posture as the contract's
-        // resolved_outcome gate).
-        ScenarioError::InvalidInput(format!(
-            "market '{}' has unparsable deadline '{}' ({e}) — refusing to fabricate one",
-            record.market_id, record.deadline
-        ))
-    })?;
-
-    let event = ScenarioEvent {
-        id: format!("mkt-{}", record.market_id),
-        name: record.question.chars().take(80).collect(),
-        question: record.question.clone(),
-        deadline,
-        time_horizon: TimeHorizon::Strategic,
-        scenario_type: ScenarioType::EmergingEconomic,
-        subject: record.series.clone(),
-        probability: base_rate.unwrap_or(0.5),
-        basis: Some(format!("prediction_market:{:?}", record.source).to_lowercase()),
-        depends_on: vec![],
-        sub_questions: vec![],
-        base_rate,
-        reference_class: Some(format!(
-            "{} market-implied probability (tier: {:?}, method: {:?})",
-            record.series, record.reliability_tier, record.probability_method
-        )),
-        update_count: 0,
-    };
-    Ok((event, warnings))
 }

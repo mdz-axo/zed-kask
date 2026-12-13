@@ -1,7 +1,7 @@
 ---
 title: "Experimentation Reference Model — vary locally, select centrally, retain durably"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 version: "1.0.3"
 status: "Active"
 domain: "Cross-cutting"
@@ -143,6 +143,6 @@ flowchart TD
 ## Where the execution records live
 
 - [`plans/hkask-core-mcp-repair-improvement-plan.md`](../plans/hkask-core-mcp-repair-improvement-plan.md) §P8 — the server build (P8.4), the phased program (P8.5), the Phase-2 outcome record (P8.8), and the wiring/cycle records (P8.9).
-- [`plans/experimentation-mcp-capability-refactor-2026-12-09.md`](../plans/experimentation-mcp-capability-refactor-2026-12-09.md) — the capability recomposition (shared read model, continuation, measurement stages, review snapshot); it cross-references, and does not rewrite, the predecessor [`predictive-curator-experimentation-refactor-plan-2026-12-07.md`](../plans/predictive-curator-experimentation-refactor-plan-2026-12-07.md).
+- [`plans/experimentation-mcp-capability-refactor-2026-12-09.md`](../plans/experimentation-mcp-capability-refactor-2026-12-09.md) — the capability recomposition (shared read model, continuation, measurement stages, review snapshot). Its predecessor reliability/readback plan was retired into git history on 2026-12-11.
 - [`reference/mcp-servers/experimentation.md`](../reference/mcp-servers/experimentation.md) — the built server's tool surface (eight tools over one SQLCipher registry).
 - `DIVERGENCE.md` D86 (the server) and D87 (the experimentation health source).

@@ -94,6 +94,7 @@ fn build_self_healing_stores(
             )
         },
     )
+    .with_heal_predicate(CuratorStoreSet::needs_heal)
 }
 
 impl CuratorDb {

@@ -15,21 +15,12 @@ pub(crate) const SCENARIO_TYPES: &[&str] = &[
     "emerging_economic",
     "economic_potential",
 ];
-pub(crate) const MATCH_CONFIDENCES: &[&str] = &["high", "medium", "low"];
-
 fn time_horizon_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     optional_string_enum(TIME_HORIZONS)
 }
 
 fn scenario_type_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     optional_string_enum(SCENARIO_TYPES)
-}
-
-fn match_confidences_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    json_schema!({"anyOf": [
-        {"type": "array", "items": {"anyOf": [{"type": "string", "enum": MATCH_CONFIDENCES}, {"type": "null"}]}},
-        {"type": "null"}
-    ]})
 }
 
 fn use_case_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -193,27 +184,12 @@ pub struct FrameDocumentRequest {
     pub answers: FramingAnswers,
 }
 
-/// One dependency edge for `scenario_from_markets_set`.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DependencySpecRequest {
-    /// Child market id (the `market_id` of the conditioned market).
-    pub child_market_id: String,
-    /// Parent market ids (the conditioning markets).
-    pub parent_market_ids: Vec<String>,
-    /// P(child | parent truth assignment), bitmap-ordered; length must be
-    /// 2^parent_market_ids.len(). Caller-authored — the server computes
-    /// marginals but never invents conditional probabilities.
-    pub conditionals: Vec<f64>,
-}
-
 /// Request for `scenario_propagate`: update one event's prior and recompute
 /// the whole tree.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PropagateRequest {
-    /// The current tree's events (e.g. from a prior
-    /// scenario_from_markets_set / scenario_quantify output).
+    /// The current tree's events (e.g. from a prior scenario_quantify output).
     pub events: Vec<ScenarioEvent>,
     /// ID of the root event (one with no depends_on) whose prior is being
     /// revised.
@@ -224,25 +200,6 @@ pub struct PropagateRequest {
     /// project whose subject matches the tree's subject, else the subject.
     #[serde(default)]
     pub project_id: Option<String>,
-}
-
-/// Request for `scenario_from_markets_set`: compose N market records into a
-/// dependent event tree.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct MarketsSetBridgeRequest {
-    /// Annotated `MarketRecord`s (`hkask_forecast::market_contract`). Typed as
-    /// [`AnyJsonValue`] to preserve the JSON-text wire contract pinned by
-    /// `tests/schema_compliance.rs`.
-    pub market_records: AnyJsonValue,
-    /// Optional per-record match confidences ("high"/"medium"/"low" or null),
-    /// parallel to the records array. Omit for direct lookups. "low"
-    /// withholds that record's base rate.
-    #[serde(default)]
-    #[schemars(schema_with = "match_confidences_schema")]
-    pub match_confidences: Option<Vec<Option<String>>>,
-    /// Caller-authored dependency edges. Omit for a flat (independent) tree.
-    pub dependency_specs: Option<Vec<DependencySpecRequest>>,
 }
 
 /// Request for `scenario_recompute_posteriors`: recompute the event tree's

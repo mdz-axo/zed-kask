@@ -1655,41 +1655,7 @@ impl KanbanService {
         task_id: TaskId,
         change: impl FnOnce(&mut Task) -> Result<T, KanbanError>,
     ) -> Result<(Task, T), KanbanError> {
-        #[cfg(test)]
-        self.pause_before_task_write();
-        let (task, result) = self
-            .store
-            .update_value_atomic_with_reads::<_, TaskWriteError>(
-                &eref(TASK_ENTITY),
-                &task_id.to_string(),
-                |current, reads| {
-                    let mut task: Task = serde_json::from_value(current).map_err(|error| {
-                        TaskWriteError(KanbanError::Internal(format!(
-                            "deserialization failed: {error}"
-                        )))
-                    })?;
-                    Self::require_mutable_task_board(reads, task.board_id)?;
-                    let result = change(&mut task).map_err(TaskWriteError)?;
-                    task.updated_at = chrono::Utc::now();
-                    let value = serde_json::to_value(&task).map_err(|error| {
-                        TaskWriteError(KanbanError::Internal(format!(
-                            "serialization failed: {error}"
-                        )))
-                    })?;
-                    Ok((Some(value), (task, result)))
-                },
-            )?
-            .ok_or_else(|| {
-                KanbanError::NotFound(NotFound {
-                    entity_type: "task".to_string(),
-                    id: task_id.to_string(),
-                })
-            })?;
-        // P1: every successful task mutation moves the change counter — the
-        // panel's cheap-poll signal. Bumped after the write commits, so a
-        // failed mutation never moves the counter.
-        self.bump_changes(task.owner);
-        Ok((task, result))
+        self.mutate_task_scanning(task_id, |task, _reads| change(task))
     }
 
     /// Transform the latest task under the existing storage write lock, with

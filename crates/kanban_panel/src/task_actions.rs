@@ -663,6 +663,7 @@ impl KanbanPanel {
             "create board",
             RefreshTarget::Boards,
             None,
+            None,
             true,
             cx,
         );
@@ -726,18 +727,30 @@ impl KanbanPanel {
         self.active_action = None;
         let args = json!({ "board_id": board_id });
         // A deleted board invalidates the selection, so clear it before the
-        // refresh. `clear_board_selection` runs on success and on an unknown
-        // outcome — in the latter case the board may be gone, and re-reading the
-        // board list against a cleared selection is the safe reconciliation.
+        // refresh when it is still selected. The fixup runs on success and on
+        // an unknown outcome — in the latter case the board may be gone, and
+        // re-reading the board list against a cleared selection is the safe
+        // reconciliation. If the operator switched boards while the delete was
+        // in flight, the newer selection is left alone.
         self.dispatch_mutation_with(
             BOARD_DELETE_TOOL,
             args,
             "delete board",
             RefreshTarget::Boards,
-            Some(Self::clear_board_selection),
+            Some(Self::clear_deleted_board_selection),
+            Some(board_id),
             false,
             cx,
         );
+    }
+
+    /// Clear the selection only when the deleted board is still selected.
+    /// A delete that completes after the operator switched boards must not
+    /// clear the newer selection.
+    fn clear_deleted_board_selection(panel: &mut Self, deleted_board_id: &str) {
+        if panel.selected_board_id.as_deref() == Some(deleted_board_id) {
+            panel.clear_board_selection();
+        }
     }
 
     /// Drop the selected board and everything derived from it.
@@ -845,6 +858,7 @@ impl KanbanPanel {
             args,
             "import board",
             RefreshTarget::Boards,
+            None,
             None,
             // Reference model R7: importing a board lands you in it — capture
             // the minted board id from the response and open it once the

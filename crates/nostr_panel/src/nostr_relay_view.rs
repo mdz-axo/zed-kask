@@ -6,7 +6,9 @@
 //! `RelaySynced` so `NostrViewer` can reload the local archive after a
 //! `nostr_relay_sync` without owning relay-tab internals.
 
-use gpui::{AnyElement, Context, Entity, EventEmitter, IntoElement, Render, ScrollHandle, Window};
+use gpui::{
+    AnyElement, App, Context, Entity, EventEmitter, IntoElement, Render, ScrollHandle, Window,
+};
 use hkask_ipc_wire::nostr_wire::{NOSTR_BLOSSOM_SERVER, NOSTR_CLIENT_SERVER, NOSTR_RELAY_SERVER};
 use hkask_ipc_wire::wallet_wire::WALLET_SERVER_ID;
 use kask_bridge::{KaskSettings, nostr_dm};
@@ -56,6 +58,18 @@ pub(crate) struct NostrRelayView {
 }
 
 impl EventEmitter<RelaySynced> for NostrRelayView {}
+
+/// The operator's configured public seed relays, trimmed and filtered to
+/// `wss://` — the one selection policy for NIP-65 and NIP-61 publishing.
+fn configured_public_seed_relays(cx: &App) -> Vec<String> {
+    KaskSettings::get_global(cx)
+        .nostr
+        .seed_relays
+        .iter()
+        .map(|r| r.trim().to_string())
+        .filter(|r| r.starts_with("wss://"))
+        .collect()
+}
 
 impl NostrRelayView {
     pub(crate) fn new() -> Self {
@@ -462,13 +476,7 @@ impl NostrRelayView {
     /// Publish the operator's configured `wss://` seed relays as their NIP-65
     /// `kind: 10002` relay list (`nostr_publish_list`). Always prompts in editor.
     fn publish_nip65_relays(&mut self, cx: &mut Context<Self>) {
-        let relays: Vec<String> = KaskSettings::get_global(cx)
-            .nostr
-            .seed_relays
-            .iter()
-            .map(|r| r.trim().to_string())
-            .filter(|r| r.starts_with("wss://"))
-            .collect();
+        let relays = configured_public_seed_relays(cx);
         if relays.is_empty() {
             self.nip65_publish_status = Some((
                 false,
@@ -529,13 +537,7 @@ impl NostrRelayView {
     /// (`relay_urls`, `mint_urls`, and the wallet's seed-derived `p2pk_pubkey`).
     /// Always prompts in the editor.
     fn publish_nutzap_info(&mut self, cx: &mut Context<Self>) {
-        let relays: Vec<String> = KaskSettings::get_global(cx)
-            .nostr
-            .seed_relays
-            .iter()
-            .map(|r| r.trim().to_string())
-            .filter(|r| r.starts_with("wss://"))
-            .collect();
+        let relays = configured_public_seed_relays(cx);
         if relays.is_empty() {
             self.nutzap_info_status = Some((
                 false,

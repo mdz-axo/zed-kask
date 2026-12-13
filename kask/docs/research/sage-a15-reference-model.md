@@ -1,7 +1,7 @@
 ---
 title: "Sage-A1.5 — reference-model record"
 audience: [architects, developers, agents]
-last_updated: 2026-12-10
+last_updated: 2026-12-11
 version: "0.1.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -38,7 +38,7 @@ are the load-bearing design references for zed-kask's delegation surface.
 |---|---|
 | `crates/agent/src/templates/system_prompt.hbs` | Exploratory/constructive composition taxonomy and the report self-assessment warning |
 | `crates/agent/src/tools/subagent_report.rs` | Sentinel-delimited structured feedback protocol (answer, status, evidence, unresolved issues), adapted fail-soft |
-| `kask/docs/research/verification-anchored-compaction.md` | Verification points as compression boundaries (design proposal only) |
+| `kask/docs/architecture/compaction-pipeline-spec.md#verification-anchored-compaction-design-note-folded-2026-12-11` | Verification points as compression boundaries (design proposal only) |
 | `kask/docs/architecture/core/co-research-environment.md` | The lineage contrast: in-weights orchestration/verification vs harness-held discipline |
 | `DIVERGENCE.md` D125 | The `report_contract` divergence and its opt-in product decision |
 

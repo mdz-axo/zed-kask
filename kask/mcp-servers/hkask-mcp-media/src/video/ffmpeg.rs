@@ -5,7 +5,56 @@
 
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::time::Duration;
 use tokio::process::Command;
+
+/// Wall-clock ceiling for one ffmpeg invocation. A wedged encoder must not
+/// hold a heavy-operation slot forever; `kill_on_drop` only helps when the
+/// caller future is dropped, not when the child itself stops making progress.
+const DEFAULT_FFMPEG_TIMEOUT_SECS: u64 = 1800;
+/// Wall-clock ceiling for one ffprobe invocation (metadata/keyframe scans).
+const DEFAULT_FFPROBE_TIMEOUT_SECS: u64 = 60;
+
+fn env_timeout_secs(name: &str, default_secs: u64) -> u64 {
+    match std::env::var(name) {
+        Ok(raw) if !raw.is_empty() => match raw.parse::<u64>() {
+            Ok(0) => {
+                tracing::warn!(
+                    target: "hkask.mcp.media.ffmpeg",
+                    env_var = name,
+                    raw = %raw,
+                    "timeout env var is 0 — using default {default_secs}s"
+                );
+                default_secs
+            }
+            Ok(secs) => secs,
+            Err(_) => {
+                tracing::warn!(
+                    target: "hkask.mcp.media.ffmpeg",
+                    env_var = name,
+                    raw = %raw,
+                    "timeout env var is not a valid u64 — using default {default_secs}s"
+                );
+                default_secs
+            }
+        },
+        _ => default_secs,
+    }
+}
+
+fn ffmpeg_timeout() -> Duration {
+    Duration::from_secs(env_timeout_secs(
+        "HKASK_MEDIA_FFMPEG_TIMEOUT_SECS",
+        DEFAULT_FFMPEG_TIMEOUT_SECS,
+    ))
+}
+
+fn ffprobe_timeout() -> Duration {
+    Duration::from_secs(env_timeout_secs(
+        "HKASK_MEDIA_FFPROBE_TIMEOUT_SECS",
+        DEFAULT_FFPROBE_TIMEOUT_SECS,
+    ))
+}
 
 struct RollbackOwnedOutput {
     path: PathBuf,
@@ -634,13 +683,33 @@ impl FfmpegRunner {
     }
 
     async fn run_to_completion(
-        mut command: Command,
+        command: Command,
         what: &'static str,
     ) -> Result<(), crate::MediaError> {
+        Self::run_to_completion_with_timeout(command, what, ffmpeg_timeout()).await
+    }
+
+    async fn run_to_completion_with_timeout(
+        mut command: Command,
+        what: &'static str,
+        timeout: Duration,
+    ) -> Result<(), crate::MediaError> {
         Self::scrub_child_env(&mut command);
-        let output = command.kill_on_drop(true).output().await.map_err(|e| {
-            crate::MediaError::FfmpegFailed(format!("ffmpeg {what} spawn failed: {e}"))
-        })?;
+        let output = match tokio::time::timeout(timeout, command.kill_on_drop(true).output()).await
+        {
+            Ok(Ok(output)) => output,
+            Ok(Err(e)) => {
+                return Err(crate::MediaError::FfmpegFailed(format!(
+                    "ffmpeg {what} spawn failed: {e}"
+                )));
+            }
+            Err(_) => {
+                return Err(crate::MediaError::FfmpegFailed(format!(
+                    "ffmpeg {what} timed out after {}s",
+                    timeout.as_secs()
+                )));
+            }
+        };
         if !output.status.success() {
             return Err(crate::MediaError::FfmpegFailed(format!(
                 "ffmpeg {what} failed with status {}: {}",
@@ -649,6 +718,26 @@ impl FfmpegRunner {
             )));
         }
         Ok(())
+    }
+
+    /// Run ffprobe under the same wall-clock discipline as ffmpeg, with the
+    /// credential-scrubbed child environment.
+    async fn run_ffprobe_bounded(
+        mut command: Command,
+        what: &'static str,
+    ) -> Result<std::process::Output, crate::MediaError> {
+        Self::scrub_child_env(&mut command);
+        let timeout = ffprobe_timeout();
+        match tokio::time::timeout(timeout, command.kill_on_drop(true).output()).await {
+            Ok(Ok(output)) => Ok(output),
+            Ok(Err(e)) => Err(crate::MediaError::Io(format!(
+                "ffprobe {what} spawn failed: {e}"
+            ))),
+            Err(_) => Err(crate::MediaError::Io(format!(
+                "ffprobe {what} timed out after {}s",
+                timeout.as_secs()
+            ))),
+        }
     }
 
     /// Write the concat list and run FFmpeg's concat demuxer with stream
@@ -702,7 +791,8 @@ impl FfmpegRunner {
         }
         // ffprobe is typically at the same path as ffmpeg with "probe" suffix,
         // or in the same directory. Try "ffprobe" on PATH.
-        let output = Self::ffprobe_cmd()
+        let mut command = Self::ffprobe_cmd();
+        command
             .arg("-v")
             .arg("error")
             .arg("-print_format")
@@ -710,11 +800,8 @@ impl FfmpegRunner {
             .arg("-show_format")
             .arg("-show_streams")
             .arg("-i")
-            .arg(input)
-            .kill_on_drop(true)
-            .output()
-            .await
-            .map_err(|e| crate::MediaError::Io(format!("ffprobe failed: {e}")))?;
+            .arg(input);
+        let output = Self::run_ffprobe_bounded(command, "probe").await?;
         if !output.status.success() {
             let said = String::from_utf8_lossy(&output.stderr);
             // A local file that exists and that ffprobe cannot read is not
@@ -1725,7 +1812,8 @@ impl FfmpegRunner {
         if !self.available {
             return Err(crate::MediaError::FfmpegUnavailable);
         }
-        let output = Self::ffprobe_cmd()
+        let mut command = Self::ffprobe_cmd();
+        command
             .arg("-v")
             .arg("error")
             .arg("-select_streams")
@@ -1737,12 +1825,12 @@ impl FfmpegRunner {
             .arg("-of")
             .arg("csv=p=0")
             .arg("-i")
-            .arg(input)
-            .kill_on_drop(true)
-            .output()
+            .arg(input);
+        let output = Self::run_ffprobe_bounded(command, "keyframe scan")
             .await
-            .map_err(|e| {
-                crate::MediaError::FfmpegFailed(format!("ffprobe keyframe scan spawn failed: {e}"))
+            .map_err(|e| match e {
+                crate::MediaError::Io(message) => crate::MediaError::FfmpegFailed(message),
+                other => other,
             })?;
         if !output.status.success() {
             return Err(crate::MediaError::FfmpegFailed(format!(
@@ -2148,6 +2236,29 @@ impl FfmpegRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn ffmpeg_timeout_kills_a_stalled_child() {
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        let start = std::time::Instant::now();
+        let error = FfmpegRunner::run_to_completion_with_timeout(
+            command,
+            "timeout test",
+            Duration::from_millis(200),
+        )
+        .await
+        .expect_err("a sleeping child must hit the wall-clock bound");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the timeout must fire promptly, not after the child exits"
+        );
+        assert!(
+            matches!(error, crate::MediaError::FfmpegFailed(ref message)
+                if message.contains("timed out after")),
+            "unexpected error: {error:?}"
+        );
+    }
 
     /// The plan as comparable (mode, start, end) tuples.
     fn clip_plan_modes(plan: &[ClipPlanSegment]) -> Vec<(&'static str, f64, f64)> {

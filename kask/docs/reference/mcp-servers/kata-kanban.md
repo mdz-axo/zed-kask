@@ -1,7 +1,7 @@
 ---
 title: "Kata Kanban MCP Server Reference"
 audience: [developers, architects]
-last_updated: 2026-12-05
+last_updated: 2026-12-11
 version: "0.40.2"
 status: "Active"
 domain: "Composition"
@@ -117,7 +117,10 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   spawn special case (an `Unavailable` spawn may have landed; the pending
   claim stays). `kanban_task_claim_next` also takes a key — a replay
   would claim a SECOND task, which is effect-duplicating even though the
-  pull mints no identity.
+  pull mints no identity. The editor-side worktree-spawn reply is bounded at
+    300 s (`kask/crates/kask_bridge/src/inference_ipc_server.rs:69`), so a
+    wedged workspace cannot leave the child's request pending after its own IPC
+    deadline.
 
 ## Assessment and recall
 

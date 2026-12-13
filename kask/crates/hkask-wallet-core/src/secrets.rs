@@ -38,9 +38,9 @@ pub enum SecretValidationError {
     RngUnavailable,
 }
 
-/// Validate a 12- or 24-word BIP-39 mnemonic phrase (NFKD-normalized English).
-/// Returns the word count (12 or 24) without echoing the phrase.
-pub fn validate_bip39_mnemonic(phrase: &str) -> Result<usize, SecretValidationError> {
+/// Parse and validate a 12- or 24-word BIP-39 mnemonic phrase
+/// (NFKD-normalized English) — the one authoritative validation path.
+fn parse_bip39_mnemonic(phrase: &str) -> Result<bip39::Mnemonic, SecretValidationError> {
     let trimmed = phrase.trim();
     if trimmed.is_empty() {
         return Err(SecretValidationError::EmptyMnemonic);
@@ -51,7 +51,13 @@ pub fn validate_bip39_mnemonic(phrase: &str) -> Result<usize, SecretValidationEr
     if count != 12 && count != 24 {
         return Err(SecretValidationError::InvalidMnemonic);
     }
-    Ok(count)
+    Ok(mnemonic)
+}
+
+/// Validate a 12- or 24-word BIP-39 mnemonic phrase (NFKD-normalized English).
+/// Returns the word count (12 or 24) without echoing the phrase.
+pub fn validate_bip39_mnemonic(phrase: &str) -> Result<usize, SecretValidationError> {
+    Ok(parse_bip39_mnemonic(phrase)?.word_count())
 }
 
 /// Derive the standard 64-byte BIP-39 seed (empty passphrase, per Cashu NUT-13)
@@ -59,17 +65,7 @@ pub fn validate_bip39_mnemonic(phrase: &str) -> Result<usize, SecretValidationEr
 pub fn derive_nut13_seed_from_mnemonic(
     phrase: &str,
 ) -> Result<Zeroizing<[u8; 64]>, SecretValidationError> {
-    let trimmed = phrase.trim();
-    if trimmed.is_empty() {
-        return Err(SecretValidationError::EmptyMnemonic);
-    }
-    let mnemonic = bip39::Mnemonic::parse_in_normalized(bip39::Language::English, trimmed)
-        .map_err(|_| SecretValidationError::InvalidMnemonic)?;
-    let count = mnemonic.word_count();
-    if count != 12 && count != 24 {
-        return Err(SecretValidationError::InvalidMnemonic);
-    }
-    Ok(Zeroizing::new(mnemonic.to_seed("")))
+    Ok(Zeroizing::new(parse_bip39_mnemonic(phrase)?.to_seed("")))
 }
 
 /// Derive the standard 64-byte BIP-39 seed (empty passphrase, per Cashu NUT-13)

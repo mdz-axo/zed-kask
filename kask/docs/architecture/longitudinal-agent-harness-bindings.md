@@ -62,11 +62,24 @@ This specification maps `zed-kask`'s live, verified Rust and MCP seams onto the 
 
 ---
 
-## 4. Scope Boundary — ACN Out of Scope; WoN Implemented
+## 4. Scope Boundary — WoN as ACN Implementation Vehicle or Standalone Alternative
 
-**Operator decision (2026-11-30), unchanged:** The `leggy.fish` **ACN commitment protocol** (`Ask -> Agree -> Commit -> Do -> Check -> Pay`, bilateral counter-offers, conditional escrow, automated verdict-to-settlement, disputes, paid invariant/rubric packs, and self-healing `strfry` relay) is **out of scope for `zed-kask`** and is **not implemented**. Automated closure and unattended settlement conflict with `kask/docs/architecture/core/co-research-environment.md`, where the human PI holds non-delegable closure and spend approval.
+**Operator decision (2026-12-13), superseding 2026-11-30:** WoN is the project's implementation vehicle for ACN where ACN is usable, and the standalone alternative where it is not. The prior "ACN out of scope" boundary is retired. This does **not** make WoN v1 an ACN implementation: v1 remains the ratified six-kind micro-NIP and does not implement ACN's bilateral counter-offers or automated verdict-to-settlement. ACN compatibility is a separate profile/negotiation layer to be specified and versioned; until it exists, WoN stands on its own.
 
-**WoN is a distinct, narrower protocol — not a renamed ACN.** Work on Nostr implements the ratified six-kind micro-NIP: Condition `39101`, Offer `39102`, Commit `4601`, Submission `39103`, Rubric Result `4602`, and Escalation `4603` (`kask/crates/hkask-nostr-core/src/kinds.rs:40-53`). It does not implement ACN's bilateral counter-offers, automated verdict-to-settlement, paid invariant/rubric packs, or self-healing relay. Its protocol authority is the operator-ratified `won-micro-nip.md` (2026-12-05, `~/Documents/zk-data/skills/won-escrow-design/2026-12-05/`); the crate-local implementation specification is `kask/crates/hkask-won/schemas/README.md`.
+**The non-negotiable boundary is retained:** the human PI holds non-delegable closure and spend approval (`kask/docs/architecture/core/co-research-environment.md`). Any ACN-compatible profile must preserve native human closure and `ApprovalPort`; automated verdict-to-settlement is not admitted.
+
+**WoN is the implemented commitment protocol, not a renamed ACN.** Work on Nostr implements the ratified six-kind micro-NIP: Condition `39101`, Offer `39102`, Commit `4601`, Submission `39103`, Rubric Result `4602`, and Escalation `4603` (`kask/crates/hkask-nostr-core/src/kinds.rs:40-53`). Its protocol authority is the operator-ratified `won-micro-nip.md` (2026-12-05, `~/Documents/zk-data/skills/won-escrow-design/2026-12-05/`); the crate-local implementation specification is `kask/crates/hkask-won/schemas/README.md`.
+
+The ACN relationship is a mapping to be proved, not asserted:
+
+| ACN phase | WoN v1 carrier | Gap to an ACN-compatible profile |
+|---|---|---|
+| Ask | Condition + Offer | No bilateral counter-offer loop in v1 |
+| Agree | Submitter/evaluator countersignatures over the Condition event id | Negotiation/versioning semantics are not specified |
+| Commit | Commit with funding proof, roles, pinned/archival terms, and pre-signed rows | None at the commitment layer; custody remains external |
+| Do | Submission pinning the exact repository commit | None for the `git-nostr-v1` delivery profile |
+| Check | Rubric Result with the shared `RubricAssessment` | ACN verdict-record interoperability is not specified |
+| Pay | Exact satisfied/rejected/timeout rows verified against `ChainState`, then native approval | Automated verdict-to-settlement is deliberately not admitted |
 
 | WoN part | Current capability | Live seam |
 |---|---|---|
@@ -83,7 +96,7 @@ path; any other pair, including offeror+evaluator, is rejected
 PSBT carries the evaluator and offeror partials, so either completion path is
 backed by the ratified set (`kask/crates/hkask-won/src/settlement.rs:375-412`).
 
-The four `A7` tests (`40d4b59`: `acn_ask_publish_loopback`, `acn_commit_escrow_approval_gate`, `acn_verdict_human_closure_boundary`, `acn_disqualifier_void_refusal`) remain regression guards for `zed-kask`'s own Nostr/wallet/goal/experimentation refusal boundaries — they do **not** implement ACN or imply ACN protocol readiness. Revisit ACN only if the operator explicitly decides `zed-kask` should contract with external untrusted agents over Nostr.
+The four `A7` tests (`40d4b59`: `acn_ask_publish_loopback`, `acn_commit_escrow_approval_gate`, `acn_verdict_human_closure_boundary`, `acn_disqualifier_void_refusal`) remain regression guards for `zed-kask`'s own Nostr/wallet/goal/experimentation refusal boundaries — they do **not** implement ACN or imply ACN protocol readiness. ACN compatibility requires its own profile, conformance vectors, and interoperability evidence; the WoN v1 suite is not that evidence.
 
 ---
 

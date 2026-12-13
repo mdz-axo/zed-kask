@@ -135,17 +135,7 @@ pub fn validate_relay_address(
     let Some(host) = url.host() else {
         return Err(RelayAddressError::Unparseable);
     };
-    // `RelayUrl` exposes no user-info accessor. In a URL the user info is
-    // whatever precedes an `@` in the authority, which ends at the first
-    // `/`, `?` or `#`.
-    let text = url.as_str();
-    let authority = text
-        .split_once("://")
-        .map_or(text, |(_scheme, rest)| rest)
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default();
-    if authority.contains('@') {
+    if hkask_mcp_server::nostr_transport::relay_url_has_credentials(&url) {
         return Err(RelayAddressError::HasCredentials);
     }
     if policy == AddressPolicy::LoopbackAllowed && host_is_loopback(&host) {

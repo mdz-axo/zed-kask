@@ -581,71 +581,14 @@ impl MediaViewer {
         label: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(transcript_id) = self
-            .transcript
-            .as_ref()
-            .map(|state| state.transcript_id.clone())
-        else {
-            return;
-        };
-        let epoch = match self.begin_edit("educt_annotation_create") {
-            Ok(epoch) => epoch,
-            Err(error) => {
-                self.status = Some(error);
-                cx.notify();
-                return;
-            }
-        };
-        self.edit_progress = Some("Creating highlight…".into());
-        let Some(invoker) = hkask_tool_invoker::shared_tool_invoker() else {
-            self.apply_workspace_annotation_result(
-                epoch,
-                transcript_id,
-                "Highlight",
-                "created",
-                "creation",
-                Err("Tool invoker not wired — panel cannot create highlights.".into()),
-                cx,
-            );
-            return;
-        };
-        cx.notify();
-        let task = invoker.invoke_tool(
-            MEDIA_SERVER,
-            "educt_annotation_create",
-            highlight_create_params(&transcript_id, start_word, end_word, &label),
+        self.create_workspace_annotation(
+            |transcript_id| highlight_create_params(transcript_id, start_word, end_word, &label),
+            "Creating highlight…",
+            "Tool invoker not wired — panel cannot create highlights.",
+            "Highlight",
+            "created",
+            cx,
         );
-        cx.spawn(async move |this, cx| {
-            let result = match task.await {
-                Ok(text) => match hkask_types::tool_response::parse_tool_response(&text) {
-                    Some(value) => value
-                        .get("annotation_id")
-                        .and_then(serde_json::Value::as_str)
-                        .map(|id| id.to_string())
-                        .ok_or_else(|| {
-                            "educt_annotation_create returned no annotation_id.".to_string()
-                        }),
-                    None => Err("educt_annotation_create returned no parsable data.".to_string()),
-                },
-                Err(error) => Err(format!(
-                    "educt_annotation_create failed: {}",
-                    error.message()
-                )),
-            };
-            this.update(cx, |this, cx| {
-                this.apply_workspace_annotation_result(
-                    epoch,
-                    transcript_id,
-                    "Highlight",
-                    "created",
-                    "creation",
-                    result,
-                    cx,
-                )
-            })
-            .log_err();
-        })
-        .detach();
     }
 
     /// Apply a researcher correction over the selected working range (the
@@ -913,6 +856,28 @@ impl MediaViewer {
         end_word: usize,
         cx: &mut Context<Self>,
     ) {
+        self.create_workspace_annotation(
+            |transcript_id| strike_create_params(transcript_id, start_word, end_word),
+            "Cutting selection…",
+            "Tool invoker not wired — panel cannot strike words.",
+            "Strike",
+            "struck",
+            cx,
+        );
+    }
+
+    /// The shared `educt_annotation_create` protocol for highlights and
+    /// strikes: single-flight admission, invoke, response parsing, and result
+    /// application. `params` builds the operation-specific request.
+    fn create_workspace_annotation(
+        &mut self,
+        params: impl FnOnce(&str) -> serde_json::Value,
+        progress: &'static str,
+        invoker_missing: &'static str,
+        subject: &'static str,
+        done: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         let Some(transcript_id) = self
             .transcript
             .as_ref()
@@ -928,15 +893,15 @@ impl MediaViewer {
                 return;
             }
         };
-        self.edit_progress = Some("Cutting selection…".into());
+        self.edit_progress = Some(progress.into());
         let Some(invoker) = hkask_tool_invoker::shared_tool_invoker() else {
             self.apply_workspace_annotation_result(
                 epoch,
                 transcript_id,
-                "Strike",
-                "struck",
+                subject,
+                done,
                 "creation",
-                Err("Tool invoker not wired — panel cannot strike words.".into()),
+                Err(invoker_missing.into()),
                 cx,
             );
             return;
@@ -945,7 +910,7 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "educt_annotation_create",
-            strike_create_params(&transcript_id, start_word, end_word),
+            params(&transcript_id),
         );
         cx.spawn(async move |this, cx| {
             let result = match task.await {
@@ -968,8 +933,8 @@ impl MediaViewer {
                 this.apply_workspace_annotation_result(
                     epoch,
                     transcript_id,
-                    "Strike",
-                    "struck",
+                    subject,
+                    done,
                     "creation",
                     result,
                     cx,

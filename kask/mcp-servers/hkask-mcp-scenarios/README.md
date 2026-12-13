@@ -10,8 +10,8 @@ Scenario-planning MCP server. It turns a framed decision into candidate events, 
 
 ## Tools
 
-Twenty-nine registered tools (pinned against the live `combined_router()` by
-`tool_surface_is_exactly_29_registered_tools` in the crate's tests).
+Twenty-eight registered tools (pinned against the live `combined_router()` by
+`tool_surface_is_exactly_28_registered_tools` in the crate's tests).
 
 ### Frame and explore
 
@@ -55,11 +55,6 @@ Twenty-nine registered tools (pinned against the live `combined_router()` by
 | `scenario_project_update` | Update linked board/goal ids, the early-warning signpost watchlist, or (with `clear_tree`) the stored event tree of an existing project. |
 | `scenario_project_delete` | Delete a scenario project from the project store; append-only forecast history is preserved. |
 
-### Market bridges
-
-| Tool | Description |
-|---|---|
-| `scenario_from_markets_set` | Compose prediction-market records into a validated event tree. |
 
 ### Equity forecast loop & risk
 

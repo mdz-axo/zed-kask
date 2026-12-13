@@ -146,6 +146,40 @@ pub(crate) fn build_state(
     })
 }
 
+/// Validate the clone URLs and append the `c` (tip) and `clone` tags.
+fn push_clone_tags(
+    tags: &mut Vec<Vec<String>>,
+    clone_urls: &[String],
+    tip_commit: &str,
+    visibility: ConnectionVisibility,
+) -> Result<(), GitNostrError> {
+    if clone_urls.is_empty() {
+        return Err(GitNostrError::MissingField("clone_urls"));
+    }
+    let mut validated_clones = Vec::with_capacity(clone_urls.len());
+    for raw in clone_urls {
+        validated_clones.push(validate_clone_url(raw, visibility)?);
+    }
+    tags.push(vec!["c".to_string(), tip_commit.trim().to_string()]);
+    let mut clone_tag = Vec::with_capacity(1 + validated_clones.len());
+    clone_tag.push("clone".to_string());
+    clone_tag.extend(validated_clones);
+    tags.push(clone_tag);
+    Ok(())
+}
+
+/// Append the optional `merge-base` tag after validating it.
+fn push_merge_base_tag(
+    tags: &mut Vec<Vec<String>>,
+    merge_base: Option<&str>,
+) -> Result<(), GitNostrError> {
+    if let Some(base) = non_empty_trimmed(merge_base) {
+        validate_commit_id(&base)?;
+        tags.push(vec!["merge-base".to_string(), base]);
+    }
+    Ok(())
+}
+
 pub(crate) fn build_contribution(
     spec: ContributionInput,
     cfg: &GitNostrConfig,
@@ -204,26 +238,12 @@ pub(crate) fn build_contribution(
             let subject = non_empty_trimmed(Some(subject.as_str()))
                 .ok_or(GitNostrError::MissingField("subject"))?;
             validate_commit_id(tip_commit.trim())?;
-            if clone_urls.is_empty() {
-                return Err(GitNostrError::MissingField("clone_urls"));
-            }
-            let mut validated_clones = Vec::with_capacity(clone_urls.len());
-            for raw in &clone_urls {
-                validated_clones.push(validate_clone_url(raw, spec.visibility)?);
-            }
             tags.push(vec!["subject".to_string(), subject]);
-            tags.push(vec!["c".to_string(), tip_commit.trim().to_string()]);
-            let mut clone_tag = Vec::with_capacity(1 + validated_clones.len());
-            clone_tag.push("clone".to_string());
-            clone_tag.extend(validated_clones);
-            tags.push(clone_tag);
+            push_clone_tags(&mut tags, &clone_urls, &tip_commit, spec.visibility)?;
             if let Some(branch) = non_empty_trimmed(branch_name.as_deref()) {
                 tags.push(vec!["branch-name".to_string(), branch]);
             }
-            if let Some(base) = non_empty_trimmed(merge_base.as_deref()) {
-                validate_commit_id(&base)?;
-                tags.push(vec!["merge-base".to_string(), base]);
-            }
+            push_merge_base_tag(&mut tags, merge_base.as_deref())?;
             Ok(UnsignedNip34Event {
                 kind: KIND_PULL_REQUEST,
                 content: body_markdown,
@@ -242,24 +262,10 @@ pub(crate) fn build_contribution(
             let pr_id = validate_hex_pubkey(&pr_event_id)?;
             let pr_author = validate_hex_pubkey(&pr_author_pubkey)?;
             validate_commit_id(tip_commit.trim())?;
-            if clone_urls.is_empty() {
-                return Err(GitNostrError::MissingField("clone_urls"));
-            }
-            let mut validated_clones = Vec::with_capacity(clone_urls.len());
-            for raw in &clone_urls {
-                validated_clones.push(validate_clone_url(raw, spec.visibility)?);
-            }
             tags.push(vec!["E".to_string(), pr_id]);
             tags.push(vec!["P".to_string(), pr_author]);
-            tags.push(vec!["c".to_string(), tip_commit.trim().to_string()]);
-            let mut clone_tag = Vec::with_capacity(1 + validated_clones.len());
-            clone_tag.push("clone".to_string());
-            clone_tag.extend(validated_clones);
-            tags.push(clone_tag);
-            if let Some(base) = non_empty_trimmed(merge_base.as_deref()) {
-                validate_commit_id(&base)?;
-                tags.push(vec!["merge-base".to_string(), base]);
-            }
+            push_clone_tags(&mut tags, &clone_urls, &tip_commit, spec.visibility)?;
+            push_merge_base_tag(&mut tags, merge_base.as_deref())?;
             Ok(UnsignedNip34Event {
                 kind: KIND_PULL_REQUEST_UPDATE,
                 content: String::new(),

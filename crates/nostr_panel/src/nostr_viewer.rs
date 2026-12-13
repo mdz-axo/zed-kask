@@ -1141,6 +1141,7 @@ impl NostrViewer {
     fn render_decode_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let editor = self.ensure_decode_editor(window, cx);
         let in_flight = self.decode_in_flight;
+        let run_decode = cx.listener(|this, _, _, cx| this.run_decode(cx));
         let mut container = v_flex()
             .w_full()
             .px_2()
@@ -1168,14 +1169,21 @@ impl NostrViewer {
                             .child(editor),
                     )
                     .child(
-                        ui::Button::new("nostr-decode-run", if in_flight { "…" } else { "Decode" })
+                        div()
+                            .debug_selector(|| "nostr-decode-run".to_string())
+                            .child(
+                            ui::Button::new(
+                                "nostr-decode-run",
+                                if in_flight { "…" } else { "Decode" },
+                            )
                             .style(ui::ButtonStyle::Filled)
                             .label_size(LabelSize::XSmall)
                             .disabled(in_flight)
                             .tooltip(ui::Tooltip::text(
                                 "Decode locally via nostr_decode (contacts no relay; refuses nsec)",
                             ))
-                            .on_click(cx.listener(|this, _, _, cx| this.run_decode(cx))),
+                            .on_click(run_decode),
+                        ),
                     )
                     .child(
                         ui::IconButton::new("nostr-decode-close", ui::IconName::Close)
@@ -2301,6 +2309,16 @@ impl NostrViewer {
 impl Render for NostrViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let composer_view = self.composer_view.clone();
+        let toggle_decode = cx.listener(|this, _, window, cx| {
+            this.decode_open = !this.decode_open;
+            if this.decode_open {
+                let ed = this.ensure_decode_editor(window, cx);
+                ed.update(cx, |e, cx| {
+                    window.focus(&e.focus_handle(cx), cx);
+                });
+            }
+            cx.notify();
+        });
 
         // A detail selection change hides the previous detail's retained
         // link player; suspend it before the new detail marks its own
@@ -2435,22 +2453,20 @@ impl Render for NostrViewer {
                                     })),
                             )
                             .child(
-                                ui::IconButton::new("nostr-viewer-decode", ui::IconName::Info)
-                                    .icon_size(ui::IconSize::Small)
-                                    .toggle_state(self.decode_open)
-                                    .tooltip(ui::Tooltip::text(
-                                        "Decode a Nostr identifier (npub, nprofile, note, nevent, naddr, hex). Local; contacts no relay.",
-                                    ))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.decode_open = !this.decode_open;
-                                        if this.decode_open {
-                                            let ed = this.ensure_decode_editor(window, cx);
-                                            ed.update(cx, |e, cx| {
-                                                window.focus(&e.focus_handle(cx), cx);
-                                            });
-                                        }
-                                        cx.notify();
-                                    })),
+                                div()
+                                    .debug_selector(|| "nostr-viewer-decode".to_string())
+                                    .child(
+                                        ui::IconButton::new(
+                                            "nostr-viewer-decode",
+                                            ui::IconName::Info,
+                                        )
+                                        .icon_size(ui::IconSize::Small)
+                                        .toggle_state(self.decode_open)
+                                        .tooltip(ui::Tooltip::text(
+                                            "Decode a Nostr identifier (npub, nprofile, note, nevent, naddr, hex). Local; contacts no relay.",
+                                        ))
+                                        .on_click(toggle_decode),
+                                    ),
                             )
                             .child(
                                 ui::IconButton::new("nostr-viewer-refresh", ui::IconName::RotateCw)

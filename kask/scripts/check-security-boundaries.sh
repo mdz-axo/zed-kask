@@ -47,8 +47,8 @@ check_boundary() {
             require "$file" 'spend-reservations\.json' 'production ledger path is missing'
             require "$file" "LazyLock::new\\(${ws}\\|\\|${ws}Mutex::new\\(${ws}load_spend_ledger\\(\\)${ws}\\)${ws}\\)" \
                 'process ledger must initialize from persisted reservations'
-            require "$file" "persist_spend_ledger\\(${ws}&ledger_guard${ws}\\)" 'ordinary spend persistence call is missing'
-            require "$file" "persist_spend_ledger\\(${ws}&ledger${ws}\\)" 'WoN persistence call is missing'
+            require "$file" "persist_spend_ledger\\(${ws}ledger_guard${ws}\\)" 'ordinary spend persistence call is missing'
+            require "$file" "persist_spend_ledger\\(${ws}won_ledger_guard${ws}\\)" 'WoN persistence call is missing'
             ;;
         archive-input)
             file="$kask/mcp-servers/hkask-mcp-corpus/src/backend/archive.rs"

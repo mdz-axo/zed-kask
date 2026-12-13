@@ -13,9 +13,7 @@ mod assertions;
 
 mod ontology_io;
 
-use crate::batch::{
-    ADAPTIVE_CONCURRENCY_FLOOR, AdaptiveLimiter, BatchOutcome, MAX_RETRIES, retry_with_backoff,
-};
+use crate::batch::{AdaptiveLimiter, BatchOutcome, MAX_RETRIES, retry_with_backoff};
 use crate::helpers::resolve_corpus_passphrase;
 use crate::services::assertions::{AssertionsRequest, AssertionsService};
 use crate::{
@@ -452,7 +450,7 @@ impl CorpusServer {
         // the settings UI General page), the same ceiling the zed-side
         // inference port uses. The ramp means an embedding provider with
         // lower capacity is probed, not stampeded.
-        let limiter = AdaptiveLimiter::new(crate::max_concurrency(), ADAPTIVE_CONCURRENCY_FLOOR);
+        let limiter = AdaptiveLimiter::shared(crate::max_concurrency());
         let router = Arc::clone(&self.inference_router);
         let write = Arc::new(write);
         let model_name = Arc::new(model_name.clone());

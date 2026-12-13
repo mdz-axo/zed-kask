@@ -1,7 +1,7 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 version: "2.15.2"
 status: "Active"
 domain: "Cross-cutting"
@@ -18,10 +18,10 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 **Per-crate docs:** [`diataxis/INDEX.md`](diataxis/INDEX.md) lists 16 retained artifacts across 8 cross-cutting sets. Eight tutorials were folded on 2026-09-16; on 2026-09-28 the eight per-crate how-to documents were folded into their set references (each reference gained a Procedures section) and the hkask-tool-port explanation was folded into its reference (that set was later deleted with its crate on 2026-11-07, commit `9b6b648a20`); `diataxis/hkask-mcp-server/tutorial.md` is the one retained tutorial.
 
-**Corpus size (measured 2026-12-11):** 77 Markdown documents plus one live YAML inventory, 78 files total under `find kask/docs -type f | wc -l` — the increase from 74 is the refactor and security plan documents added under `research/` on 2026-12-10/11 — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number). Cap and target: **fewer than 80 files**, working target 70. The 2026-12-01 doc-update pass deleted the completed tree-sitter adoption proposal, relocated `prompt-enhance-regression.md` beside its skill, folded the two private-inference plans into one contract (now `architecture/zed-host-architecture-plan.md` §15), and relocated `fish-papers/` (the operator's own papers, previously gitignored in-tree) to `~/Documents/zk-data/fish-papers/`. The 2026-12-03 condensation folded the four-component refactor record into
+**Corpus size (measured 2026-12-12):** 69 Markdown documents plus one live YAML inventory, 70 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number). Cap and target: **fewer than 80 files**, working target 70. The 2026-12-01 doc-update pass deleted the completed tree-sitter adoption proposal, relocated `prompt-enhance-regression.md` beside its skill, folded the two private-inference plans into one contract (now `architecture/zed-host-architecture-plan.md` §15), and relocated `fish-papers/` (the operator's own papers, previously gitignored in-tree) to `~/Documents/zk-data/fish-papers/`. The 2026-12-03 condensation folded the four-component refactor record into
 the refactor-architecture audit and the patterns routing benchmark into
-`research/pattern-dynamics-skill-design-2026-12-01.md`; both standalone files
-were removed (the audit itself was archived in git history on 2026-12-09). The compact Curator behavioral verification plan was added
+the `patterns` skill's design record; the design record was retired into
+`.agents/skills/patterns/` on 2026-12-11. The compact Curator behavioral verification plan was added
 2026-12-03 (operator-retained; behavioral target met 2026-12-03), bringing the
 tree to 79.
 The 2026-12-04 pass removed the implemented elicit-rubric proposal/addendum
@@ -32,7 +32,7 @@ implemented `elicit-rubric` skill specification (successor:
 `.agents/skills/elicit-rubric/` and `kask/registry/templates/elicit-rubric/`),
 re-anchored the rotted `file:line@symbol` citations to zero `@sym` mismatches
 and zero anchor errors, and reconciled the skill (66), template (245 across 61
-namespaces), MCP tool (240) and kask-crate (27) counts; the tree is 78. The
+namespaces), MCP tool (242) and kask-crate (28) counts; the tree is 78. The
 2026-12-05 pass recomposed the WoN/rubric core documents and the crate-local
 WoN and rubric specifications without changing the file count. Cap and target
 were lowered by operator ruling 2026-12-01. The 2026-12-08 pass followed the upstream rebase to 7abc5cfe and the history condensation: it retired the D55/D73/D84 rows from the D-seam audit ledger, reconciled the ledger gate (85 active + 10 removal records = 95 rows; 33 retired numbers), added the DIAG-PLAN-RELIABILITY-001 alignment record and registry row (77 implementation fences = 77 records = 77 index rows), and recorded the D84 retention-5 decision in the core/MCP plan; the tree remains 79. The 2026-12-09 release-prep pass re-verified all 75 surviving records and retired DIAG-WALLET-001/002 with the archived wallet design; the implemented experimentation read-model diagram was then registered as the 76th record.
@@ -57,7 +57,7 @@ The 2026-12-09 release-prep pass removed six implemented or point-in-time resear
 | [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system** — six prompt surfaces (base + Curator overlay + four Steer-panel overlays), skill body injection, composition principles, testing, and the compact-Curator behavioral verification record. |
 | [`functional-interaction-spec.md`](architecture/functional-interaction-spec.md) | **Functional interaction design record** — the Division of Responsibilities / four-moves agreement (prompt-side implementation retired 2026-10-31); §9's user–Curator dyad levels remain live. |
 | [`compaction-pipeline-spec.md`](architecture/compaction-pipeline-spec.md) | **Compaction pipeline specification** — ratified 2026-09-29: the three entry points and the always-succeed, deterministic-stage-first pipeline contract. |
-| [`longitudinal-agent-harness-bindings.md`](architecture/longitudinal-agent-harness-bindings.md) | **Longitudinal agent harness bindings** — maps zed-kask's live runtime authority, memory legibility, and non-delegable human PI closure seams onto Adoption Bar Conditions 2, 3, and 6; separates the out-of-scope ACN protocol from the implemented WoN micro-NIP. |
+| [`longitudinal-agent-harness-bindings.md`](architecture/longitudinal-agent-harness-bindings.md) | **Longitudinal agent harness bindings** — maps zed-kask's live runtime authority, memory legibility, and non-delegable human PI closure seams onto Adoption Bar Conditions 2, 3, and 6; defines WoN as the ACN implementation vehicle or standalone alternative. |
 | [`core/PRINCIPLES.md`](architecture/core/PRINCIPLES.md) | Architecture principles P1–P12. |
 | [`core/magna-carta.md`](architecture/core/magna-carta.md) | The Magna Carta — four sovereignty principles and their `principle-constraints.yaml` enforcement ledger. |
 | [`core/magnifica-humanitas.md`](architecture/core/magnifica-humanitas.md) | Magnifica Humanitas — the values charter grounding P1–P12 in human dignity (source: Leo XIV, 2026). |
@@ -74,8 +74,8 @@ The 2026-12-09 release-prep pass removed six implemented or point-in-time resear
 | [Rubric runtime data contracts](../../.agents/skills/elicit-rubric/data-contracts.md) | `elicit-rubric` authoring contracts mapped to the `hkask-rubric` runtime subset, with non-compensatory decision, authority, standard-setting, and rationale anchors. |
 | [`reference/verification-ladder.md`](reference/verification-ladder.md) | The five verification rungs (presence, liveness, truth, grounding, binding), their zed-kask homes and clocks, the provenance lattice, and the open rung gaps. |
 | [`reference/regulation-spans.md`](reference/regulation-spans.md) | Regulation tracing, persisted records, and actual MCP outcome paths. |
-| [`reference/keyring-respawn-runbook.md`](reference/keyring-respawn-runbook.md) | Keyring respawn runbook — restoring keychain reads after a gnome-keyring crash wedges the Secret Service portal (2026-12-06 incident). |
-| [`reference/mcp-servers/README.md`](reference/mcp-servers/README.md) | MCP server registry — 11 built-in servers, 240 registered tools fleet-wide (reconciled 2026-12-05 against the `tool_surface_pin!` tests), and the fleet tool surface. |
+| [`reference/agent-trap-history.md#keyring-respawn-runbook-folded-2026-12-11`](reference/agent-trap-history.md#keyring-respawn-runbook-folded-2026-12-11) | Keyring respawn runbook (folded into the incident-trap reference) — restoring keychain reads after a gnome-keyring crash wedges the Secret Service portal (2026-12-06 incident). |
+| [`reference/mcp-servers/README.md`](reference/mcp-servers/README.md) | MCP server registry — 11 built-in servers, 242 registered tools fleet-wide (reconciled 2026-12-13 against the `tool_surface_pin!` tests), and the fleet tool surface. |
 | [`reference/mcp-servers/corpus.md`](reference/mcp-servers/corpus.md) | Corpus server — process → output pipeline (20 tools). |
 | [`reference/mcp-servers/curator.md`](reference/mcp-servers/curator.md) | Curator server — sovereign memory, regulation readback, and the algedonic log (18 tools). |
 | [`reference/mcp-servers/experimentation.md`](reference/mcp-servers/experimentation.md) | Experimentation server — experiment registry for the sharded experimentation program (8 tools). |
@@ -85,9 +85,9 @@ The 2026-12-09 release-prep pass removed six implemented or point-in-time resear
 | [`reference/mcp-servers/nostr-client.md`](reference/mcp-servers/nostr-client.md) | Nostr Client server — Nostr reads, editor-signed publish (including NIP-34 Git, NIP-100 Kanban, and WoN work records), and Blossom archive/mirror (27 tools). |
 | [`reference/mcp-servers/nostr-relay.md`](reference/mcp-servers/nostr-relay.md) | Nostr Relay server — loopback LMDB event archive for allowlisted authors, NIP-34 admitted (4 tools). |
 | [`reference/mcp-servers/research.md`](reference/mcp-servers/research.md) | Research server — web retrieval, evidence scoring, run ledger, and paper identity (11 tools). |
-| [`reference/mcp-servers/scenarios.md`](reference/mcp-servers/scenarios.md) | Scenarios server — Schwartz/Tetlock pipeline, equity forecast loop, EQM scoring, and MCDA weighting (29 tools). |
+| [`reference/mcp-servers/scenarios.md`](reference/mcp-servers/scenarios.md) | Scenarios server — Schwartz/Tetlock pipeline, equity forecast loop, EQM scoring, and MCDA weighting (28 tools). |
 | [`reference/mcp-servers/wallet.md`](reference/mcp-servers/wallet.md) | Wallet server — Cashu e-cash + Lightning NWC with mandatory native GPUI spend approval, including WoN settlement verification and approval (11 tools). |
-| [`reference/skills/README.md`](reference/skills/README.md) | Registry of 67 skills, 62 template namespaces, and 250 `.j2` resources. |
+| [`reference/skills/README.md`](reference/skills/README.md) | Registry of 68 skills, 63 template namespaces, and 254 `.j2` resources. |
 | [`loop-register.md`](loop-register.md) | Loop audit register — 25 system loops with audit verdicts, three-layer (A/B/C) classifications, INV1–INV6 alignment verdicts, and the change-log ledger. |
 | [`reference/kask-settings.md`](reference/kask-settings.md) | Kask settings and environment reference. |
 | [`reference/lisp-eval-dialect.md`](reference/lisp-eval-dialect.md) | Sandboxed `lisp_eval` dialect and `form`/`env` contract. |
@@ -112,12 +112,12 @@ The 2026-12-09 release-prep pass removed six implemented or point-in-time resear
 | Document | Description |
 | --- | --- |
 | [`research/d-seam-audit.md`](research/d-seam-audit.md) | D-seam audit ledger — resumable per-seam worklist over the live `DIVERGENCE.md` surface; identity + counts coverage checked by `kask/scripts/check-d-seam-audit-ledger.sh`. |
+
 | [`research/experimentation-reference-model.md`](research/experimentation-reference-model.md) | The experimentation program's reference model: the vary-locally/select-centrally/retain-durably pattern, generalized experiment protocol, locked operator rulings (Q0–Q7), and `DIAG-ARCH-EUREKA-001`. |
 | [`research/goal-reference-models.md`](research/goal-reference-models.md) | The goal system's canonical anchor-model record (six anchor models, schema-evolution contract, boundary pins). |
 | [`research/kanban-board-reference-models.md`](research/kanban-board-reference-models.md) | Kanban board reference models (Wekan, Planka, Kan, Kanboard — R1–R8 invariants and gap table). |
 | [`research/dunning-kruger-lens.md`](research/dunning-kruger-lens.md) | Dunning lens — metacognitive expertise asymmetry as one failure operator; LOG-1-labeled abductive synthesis, a lens for hypothesis generation, not settled fact. |
-| [`research/pattern-dynamics-skill-design-2026-12-01.md`](research/pattern-dynamics-skill-design-2026-12-01.md) | `patterns` skill design and 2026-12-01 operator rulings: eight-pattern v1 set, envelope-only PD-1..PD-4 gates, measurement tiers, derived-rung ontology promotions. |
-| [`research/pattern-dynamics-skill-design-2026-12-01.md#routing-benchmark-folded-2026-12-03`](research/pattern-dynamics-skill-design-2026-12-01.md#routing-benchmark-folded-2026-12-03) | `patterns` skill routing benchmark (folded into the design doc 2026-12-03): n=12, 12/12 blind agreement incl. the SOC/tuned-criticality tripwire; gate receipts via `check-skill-lisp-forms.sh`. |
+| [`.agents/skills/patterns/SKILL.md`](../../.agents/skills/patterns/SKILL.md) | `patterns` skill — the built surface carrying the eight-pattern v1 set, envelope-only PD-1..PD-4 gates, measurement tiers, derived-rung ontology promotions, and the routing benchmark (n=12, 12/12 blind agreement; gate receipts via `check-skill-lisp-forms.sh`). The former design record was retired into the skill on 2026-12-11. |
 | [`research/temporal-bitemporal-and-tbox-reference-models.md`](research/temporal-bitemporal-and-tbox-reference-models.md) | Temporal, bitemporal and TBox-consistency reference models backing `hkask-bridge-ontology` TBox audit and `hkask-memory` temporal-conflict detection; operator-owned own-words stand-ins for publisher-rights works in `zk-ref-open`. |
 
 ## Verification gate
@@ -127,7 +127,7 @@ The 2026-12-09 release-prep pass removed six implemented or point-in-time resear
 - [x] Internal links target retained documents — zero broken relative links across all Markdown files (re-swept 2026-12-05 after the WoN/rubric recomposition).
 - [x] Diagram metadata has unique-ID/location registry parity (75 records, registry dates re-synced to the 2026-12-09 re-verification).
 - [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (re-checked 2026-12-09 for the release-prep recomposition and the 48-hour alert/regulation surface shifts; the full-corpus sweep records `0 rotted`, `0 @sym mismatches`, `0 anchor errors`).
-- [x] Document count is 78 in the tracked tree (measured 2026-12-11: 77 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
+- [x] Document count is 70 in the tracked tree (measured 2026-12-12: 69 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
 
 ## See also
 

@@ -16,9 +16,7 @@ use thiserror::Error;
 // The shared evidence-posterior engine: the scenarios server's
 // `scenario_recompute_posteriors` tool and the graph widget's interactive
 // re-propagation both delegate here — one implementation, no drift.
-pub mod market_contract;
 pub mod posterior;
-pub mod volatility;
 pub use posterior::{
     Evidence, MAX_EXACT_MARGINALIZATION_PARENTS, PosteriorDependency, PosteriorNode,
     forward_marginals, is_polytree, recompute_posteriors,
@@ -36,6 +34,9 @@ pub enum ForecastError {
 
     #[error("brier: no data provided")]
     BrierNoData,
+
+    #[error("fermi: no confidence-weighted evidence")]
+    NoFermiEvidence,
 }
 
 // ── Sub-question type (minimal — no serde dependency needed here) ───────────
@@ -62,12 +63,13 @@ impl FermiQuestion {
 
 /// Fermi decomposition calibration. Weighted average of sub-question
 /// estimates by confidence. Returns Err if any sub-question has an estimate
-/// or confidence outside [0, 1]. Returns Ok(0.5), the neutral prior, when
-/// sub_questions is empty or every confidence weight is zero.
+/// or confidence outside [0, 1], or if there is no confidence-weighted
+/// evidence (empty input or all-zero confidence). The neutral 0.5 is never
+/// synthesized: a missing anchor is an evidence gap, not a prior.
 #[must_use = "calibration result should be used or the error handled"]
 pub fn calibrate_from_fermi(questions: &[FermiQuestion]) -> Result<f64, ForecastError> {
     if questions.is_empty() {
-        return Ok(0.5);
+        return Err(ForecastError::NoFermiEvidence);
     }
     for q in questions {
         if !q.estimate.is_finite() || !(0.0..=1.0).contains(&q.estimate) {
@@ -85,7 +87,7 @@ pub fn calibrate_from_fermi(questions: &[FermiQuestion]) -> Result<f64, Forecast
     }
     let total_weight: f64 = questions.iter().map(|q| q.confidence).sum();
     if total_weight == 0.0 {
-        return Ok(0.5);
+        return Err(ForecastError::NoFermiEvidence);
     }
     let weighted_sum: f64 = questions.iter().map(|q| q.estimate * q.confidence).sum();
     Ok(weighted_sum / total_weight)
@@ -483,8 +485,11 @@ mod tests {
     // ── Fermi decomposition ─────────────────────────────────────────
 
     #[test]
-    fn fermi_empty_set_yields_neutral_prior() {
-        assert!(close(calibrate_from_fermi(&[]).unwrap(), 0.5));
+    fn fermi_empty_set_is_refused() {
+        assert!(matches!(
+            calibrate_from_fermi(&[]),
+            Err(ForecastError::NoFermiEvidence)
+        ));
     }
 
     #[test]
@@ -500,12 +505,15 @@ mod tests {
     }
 
     #[test]
-    fn fermi_all_zero_confidence_yields_neutral_prior() {
+    fn fermi_all_zero_confidence_is_refused() {
         let questions = vec![
             FermiQuestion::new("a".into(), 0.9, 0.0),
             FermiQuestion::new("b".into(), 0.1, 0.0),
         ];
-        assert!(close(calibrate_from_fermi(&questions).unwrap(), 0.5));
+        assert!(matches!(
+            calibrate_from_fermi(&questions),
+            Err(ForecastError::NoFermiEvidence)
+        ));
     }
 
     #[test]

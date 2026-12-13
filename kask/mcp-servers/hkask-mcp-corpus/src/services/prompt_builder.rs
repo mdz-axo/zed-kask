@@ -12,6 +12,23 @@ use crate::services::qa_pipeline::{PREPARED_QA_PROTOCOL, PreparedQaPassage, Prep
 use crate::services::tagged_chunks::read_tagged_chunks;
 use crate::tools::corpus::{QaType, parse_type_distribution};
 
+/// Maximum QA pairs one chunk may request in a single model call. The
+/// per-chunk `qa_types` vector is allocated from this value, so it is
+/// bounded independently of the caller's `max_pairs`.
+pub(crate) const MAX_QA_PAIRS_PER_CHUNK: usize = 64;
+
+/// Maximum KNN neighbors one chunk may request. Like the QA-pair cap, this
+/// bounds caller-driven allocation independently of `max_pairs`. Measured on
+/// zk-ref-open (311,317 passages, max passage 1,280 bytes): 64 neighbors is
+/// at most ~80 KiB of neighbor text per prompt.
+pub(crate) const MAX_CONTEXT_K: usize = 64;
+
+/// Maximum neighbor text bytes embedded in one chunk's prepared prompt.
+/// Policy bound, not a measured model limit: on zk-ref-open the 64-neighbor
+/// cap binds first (~80 KiB worst case), so this budget only matters for
+/// corpora with larger passages.
+const MAX_CONTEXT_BYTES_PER_CHUNK: usize = 256 * 1024;
+
 pub(crate) struct BuildPromptsRequest {
     pub tagged_jsonl: String,
     pub output: String,
@@ -114,6 +131,18 @@ impl PromptBuilderService {
                 "qa_pairs_per_chunk must be positive",
             ));
         }
+        if request.qa_pairs_per_chunk > MAX_QA_PAIRS_PER_CHUNK {
+            return Err(McpToolError::invalid_argument(format!(
+                "qa_pairs_per_chunk must be at most {MAX_QA_PAIRS_PER_CHUNK}, got {}",
+                request.qa_pairs_per_chunk
+            )));
+        }
+        if request.context_k > MAX_CONTEXT_K {
+            return Err(McpToolError::invalid_argument(format!(
+                "context_k must be at most {MAX_CONTEXT_K}, got {}",
+                request.context_k
+            )));
+        }
         let requested_pairs = chunks
             .len()
             .checked_mul(request.qa_pairs_per_chunk)
@@ -139,6 +168,7 @@ impl PromptBuilderService {
         // Pools load in a pre-pass so prompt order and the max_pairs
         // truncation follow the input chunk order.
         let mut context_selections: HashMap<&str, Vec<PreparedQaPassage>> = HashMap::new();
+        let mut context_truncated = false;
         let mut stored_passages_loaded = 0usize;
         if request.context_k > 0 {
             let db_path = request.db_path.as_deref().ok_or_else(|| {
@@ -282,17 +312,25 @@ impl PromptBuilderService {
                     scored.sort_by(|left, right| {
                         right.2.total_cmp(&left.2).then_with(|| left.0.cmp(right.0))
                     });
-                    scored.truncate(request.context_k);
-                    let selected = scored
-                        .into_iter()
-                        .enumerate()
-                        .map(|(ordinal, (reference, passage, _))| PreparedQaPassage {
+                    let mut selected = Vec::new();
+                    let mut context_bytes = 0usize;
+                    for (ordinal, (reference, passage, _)) in
+                        scored.into_iter().take(request.context_k).enumerate()
+                    {
+                        if context_bytes.saturating_add(passage.text.len())
+                            > MAX_CONTEXT_BYTES_PER_CHUNK
+                        {
+                            context_truncated = true;
+                            break;
+                        }
+                        context_bytes += passage.text.len();
+                        selected.push(PreparedQaPassage {
                             local_id: format!("p{}", ordinal + 1),
                             chunk_ref: reference.to_string(),
                             source: passage.source.clone(),
                             text: passage.text.clone(),
-                        })
-                        .collect::<Vec<_>>();
+                        });
+                    }
                     context_selections.insert(chunk.entity_ref.as_str(), selected);
                 }
             }
@@ -365,6 +403,7 @@ impl PromptBuilderService {
             "context_enabled": request.context_k > 0,
             "context_links": context_links,
             "context_scope": if request.context_k > 0 { "complete_source" } else { "primary_only" },
+            "context_truncated": context_truncated,
             "stored_passages": stored_passages_loaded,
         }))
     }

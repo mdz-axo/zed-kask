@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use hkask_mcp_server::server::McpToolError;
 use hkask_types::{ChatMessage, InferencePort, InferenceResult};
 
-use crate::batch::{ADAPTIVE_CONCURRENCY_FLOOR, AdaptiveLimiter, MAX_RETRIES, retry_with_backoff};
+use crate::batch::{AdaptiveLimiter, MAX_RETRIES, retry_with_backoff};
 use crate::services::qa_adjudication::{
     QA_ADJUDICATION_PROTOCOL, ReviewedPassageDecision, ReviewedQaAdjudications,
     read_complete_adjudications,
@@ -221,7 +221,7 @@ impl QaBatchService {
             prompts,
             adjudications,
             &selected_model,
-            AdaptiveLimiter::new(concurrency, ADAPTIVE_CONCURRENCY_FLOOR),
+            AdaptiveLimiter::shared(concurrency),
             completions,
             lease,
             &output,

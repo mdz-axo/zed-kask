@@ -4,6 +4,22 @@ pub const PATH_CANDIDATE: &str = "yt-dlp";
 pub const USER_CANDIDATE_SUFFIX: &str = ".local/bin/yt-dlp";
 pub const SYSTEM_CANDIDATES: &[&str] = &["/usr/local/bin/yt-dlp", "/usr/bin/yt-dlp"];
 
+/// Candidate yt-dlp binaries in priority order: PATH first, then the user's
+/// `~/.local/bin`, then the system locations.
+#[must_use]
+pub fn candidate_paths() -> Vec<String> {
+    let mut candidates = vec![PATH_CANDIDATE.to_string()];
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(format!("{home}/{USER_CANDIDATE_SUFFIX}"));
+    }
+    candidates.extend(
+        SYSTEM_CANDIDATES
+            .iter()
+            .map(|candidate| (*candidate).to_string()),
+    );
+    candidates
+}
+
 /// Parsed dotted yt-dlp version. Malformed components are rejected rather than
 /// silently becoming version zero.
 pub fn parse_version(output: &str) -> Option<Vec<u64>> {

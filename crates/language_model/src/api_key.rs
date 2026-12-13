@@ -3,7 +3,6 @@ use credentials_provider::CredentialsProvider;
 use env_var::EnvVar;
 use futures::{FutureExt, channel::oneshot, future};
 use gpui::{App, AppContext, AsyncApp, Context, Global, SharedString, Subscription, Task};
-use gpui_util::ResultExt as _;
 use std::{
     fmt::{Display, Formatter},
     sync::Arc,
@@ -155,26 +154,29 @@ impl ApiKeyState {
         }
 
         cx.spawn(async move |ent, cx| {
-            if let Some(key) = &key {
+            let stored = if let Some(key) = &key {
                 provider
                     .write_credentials(&url, "Bearer", key.as_bytes(), cx)
                     .await
-                    .log_err();
             } else {
-                provider.delete_credentials(&url, cx).await.log_err();
-            }
+                provider.delete_credentials(&url, cx).await
+            };
             ent.update(cx, |ent, cx| {
                 let key_state = get_this(ent);
                 if key_state.url != url {
                     return;
                 }
                 key_state.load_task = None;
-                key_state.load_status = match &key {
-                    Some(key) => LoadStatus::Loaded(ApiKey {
+                key_state.load_status = match (&key, stored) {
+                    (Some(key), Ok(())) => LoadStatus::Loaded(ApiKey {
                         source: ApiKeySource::SystemKeychain,
                         key: key.as_str().into(),
                     }),
-                    None => LoadStatus::NotPresent,
+                    (None, Ok(())) => LoadStatus::NotPresent,
+                    (_, Err(error)) => {
+                        log::error!("failed to persist API key for {url}: {error:#}");
+                        LoadStatus::Error(format!("failed to persist API key: {error:#}"))
+                    }
                 };
                 cx.notify();
             })

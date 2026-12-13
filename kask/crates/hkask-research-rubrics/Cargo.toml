@@ -1,0 +1,22 @@
+[package]
+name = "hkask-research-rubrics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ResearchRubrics benchmark adapter: exact signed-weight scoring and a positive-criteria advisory projection for human-mediated review."
+
+[lib]
+path = "src/hkask_research_rubrics.rs"
+
+[[bin]]
+name = "research-rubrics"
+path = "src/main.rs"
+
+[dependencies]
+hkask-rubric.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

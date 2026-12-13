@@ -282,6 +282,7 @@ members = [
     "kask/crates/hkask-won/interop/client-b",
     "kask/crates/hkask-won/interop/regtest",
     "kask/crates/hkask-rubric",
+    "kask/crates/hkask-research-rubrics",
     "kask/crates/hkask-nostr-signer",
     "kask/crates/hkask-wallet-core",
     "kask/crates/hkask-experimentation",
@@ -328,7 +329,7 @@ default-members = ["crates/zed"]
 publish = false
 edition = "2024"
 # hKask crates and the zed-kask application inherit these; upstream libraries set their own.
-version = "0.42.1"
+version = "0.42.2"
 license = "MIT"
 
 [workspace.dependencies]

@@ -316,6 +316,29 @@ impl SpilloverStore {
         Some(self.put(tool_name, raw_text, privacy))
     }
 
+    /// Look up an entry the caller may read, enforcing the D100 private
+    /// boundary. `uri` names the not-found error; `canonical_uri` names the
+    /// private-boundary refusal.
+    fn readable_entry(
+        &self,
+        hash: &str,
+        uri: &str,
+        canonical_uri: &str,
+        caller_privacy: SpilloverPrivacy,
+    ) -> Result<&StoredSpilloverEntry, SpilloverError> {
+        let Some(entry) = self.entries.get(hash) else {
+            return Err(SpilloverError::NotFound {
+                uri: uri.trim().to_string(),
+            });
+        };
+        if caller_privacy == SpilloverPrivacy::Public && !entry.public_seen {
+            return Err(SpilloverError::PrivateBoundaryRefused {
+                uri: canonical_uri.to_string(),
+            });
+        }
+        Ok(entry)
+    }
+
     /// Look up metadata for an existing handle if accessible under `caller_privacy`.
     pub fn receipt_for_uri(
         &self,
@@ -323,16 +346,7 @@ impl SpilloverStore {
         caller_privacy: SpilloverPrivacy,
     ) -> Result<SpilloverReceipt, SpilloverError> {
         let hash = parse_spillover_hash(uri)?;
-        let Some(entry) = self.entries.get(&hash) else {
-            return Err(SpilloverError::NotFound {
-                uri: uri.trim().to_string(),
-            });
-        };
-        if caller_privacy == SpilloverPrivacy::Public && !entry.public_seen {
-            return Err(SpilloverError::PrivateBoundaryRefused {
-                uri: uri.trim().to_string(),
-            });
-        }
+        let entry = self.readable_entry(&hash, uri, uri.trim(), caller_privacy)?;
         Ok(SpilloverReceipt {
             uri: format!("{SPILLOVER_URI_PREFIX}{hash}"),
             blake3_hex: entry.blake3_hex.clone(),
@@ -370,14 +384,7 @@ impl SpilloverStore {
             has_more_bytes,
             byte_capped,
         ) = {
-            let Some(entry) = self.entries.get(&hash) else {
-                return Err(SpilloverError::NotFound {
-                    uri: uri.trim().to_string(),
-                });
-            };
-            if caller_privacy == SpilloverPrivacy::Public && !entry.public_seen {
-                return Err(SpilloverError::PrivateBoundaryRefused { uri: canonical_uri });
-            }
+            let entry = self.readable_entry(&hash, uri, &canonical_uri, caller_privacy)?;
 
             let total_lines = entry.line_offsets.len().max(1);
             let start = start_line.unwrap_or(1).max(1);
@@ -508,14 +515,7 @@ impl SpilloverStore {
             end_byte,
             has_more_bytes,
         ) = {
-            let Some(entry) = self.entries.get(&hash) else {
-                return Err(SpilloverError::NotFound {
-                    uri: uri.trim().to_string(),
-                });
-            };
-            if caller_privacy == SpilloverPrivacy::Public && !entry.public_seen {
-                return Err(SpilloverError::PrivateBoundaryRefused { uri: canonical_uri });
-            }
+            let entry = self.readable_entry(&hash, uri, &canonical_uri, caller_privacy)?;
 
             let total_lines = entry.line_offsets.len().max(1);
             let len = entry.sliceable_text.len();

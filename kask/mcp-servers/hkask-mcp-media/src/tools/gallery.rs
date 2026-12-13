@@ -1805,6 +1805,9 @@ impl MediaServer {
         }): Parameters<GalleryAddMediaRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "gallery_add_media", async {
+            // ffprobe is a heavy subprocess; it shares the same four-slot
+            // authority as the other direct heavy RPCs.
+            let _admission = self.admit_heavy_operation()?;
             let media_type = media_type.to_lowercase();
             require_one_of("media_type", &media_type, &IMPORT_MEDIA_TYPES)?;
             let (kind, fallback_ext) = if media_type == "video" {

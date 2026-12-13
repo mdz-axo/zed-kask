@@ -73,10 +73,10 @@ async fn read_response_text_bounded(
 /// endpoint in the message (e.g. "DeepInfra STT").
 fn provider_http_error(prefix: &str, status: reqwest::StatusCode, body: &str) -> InferenceError {
     let message = format!("{prefix} {status}: {}", sanitize_error_body(body));
-    if status.as_u16() == 401 || status.as_u16() == 403 {
-        InferenceError::Auth(message)
-    } else {
-        InferenceError::Connection(message)
+    match status.as_u16() {
+        401 | 403 => InferenceError::Auth(message),
+        429 => InferenceError::Overloaded(message),
+        _ => InferenceError::Connection(message),
     }
 }
 
@@ -195,10 +195,9 @@ impl DeepInfraMediaProvider {
             .map_err(|e| InferenceError::Connection(format!("DeepInfra STT failed: {e}")))?;
 
         let status = resp.status();
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| InferenceError::Connection(format!("response body read failed: {e}")))?;
+        let text =
+            read_response_text_bounded(resp, "DeepInfra STT", MAX_MEDIA_PROVIDER_RESPONSE_BYTES)
+                .await?;
         if !status.is_success() {
             return Err(provider_http_error("DeepInfra STT", status, &text));
         }
@@ -779,7 +778,8 @@ mod tests {
             ),
             InferenceError::Auth(_)
         ));
-        // Transient/server errors stay connection errors.
+        // Other 4xx stay connection errors; 429 is transient overload so the
+        // media retry policy treats it as retryable backpressure.
         assert!(matches!(
             provider_http_error("DeepInfra", reqwest::StatusCode::BAD_REQUEST, "bad model"),
             InferenceError::Connection(_)
@@ -790,7 +790,7 @@ mod tests {
                 reqwest::StatusCode::TOO_MANY_REQUESTS,
                 "rate limited"
             ),
-            InferenceError::Connection(_)
+            InferenceError::Overloaded(_)
         ));
     }
 

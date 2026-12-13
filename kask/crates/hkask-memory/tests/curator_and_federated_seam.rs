@@ -15,6 +15,40 @@ use hkask_memory::{
 use hkask_types::WebID;
 
 #[test]
+fn partial_store_outage_is_heal_eligible() -> anyhow::Result<()> {
+    let driver = hkask_storage::SqliteDriver::in_memory_driver();
+    let memory = MemoryStore::new(
+        hkask_storage::HMemStore::from_driver(Arc::clone(&driver)),
+        hkask_storage::EmbeddingStore::from_driver(
+            Arc::clone(&driver),
+            hkask_storage::embedding_dim(),
+        )?,
+    );
+    let regulation = hkask_storage::RegulationArchive::from_driver(driver)?;
+
+    let partial = CuratorStoreSet {
+        regulation_store: None,
+        memory: Some(Arc::new(memory)),
+    };
+    assert!(
+        !partial.is_down(),
+        "a partial store set still has a usable handle"
+    );
+    assert!(
+        partial.needs_heal(),
+        "a regulation-archive-only outage must be heal-eligible"
+    );
+
+    let healthy = CuratorStoreSet {
+        regulation_store: Some(Arc::new(regulation)),
+        memory: partial.memory,
+    };
+    assert!(!healthy.is_down(), "both stores open is not an outage");
+    assert!(!healthy.needs_heal(), "both stores open needs no heal");
+    Ok(())
+}
+
+#[test]
 fn self_healing_store_enforces_backoff_stays_side_effect_free_on_availability_and_heals()
 -> anyhow::Result<()> {
     let directory = tempfile::tempdir()?;

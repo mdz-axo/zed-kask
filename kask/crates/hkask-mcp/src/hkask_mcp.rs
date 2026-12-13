@@ -10,6 +10,7 @@
 //! `tool_port::ToolPort::invoke` for why the prior capability gate was removed. Authority lives in
 //! the inference IPC `tool_allowlist` and the per-server MCP env allowlists.
 
+mod binding;
 pub mod runtime;
 pub mod tool_port;
 

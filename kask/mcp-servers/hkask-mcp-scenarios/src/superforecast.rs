@@ -45,14 +45,16 @@ pub use store::{ForecastStore, JournalStore};
 mod project;
 pub use project::ProjectStore;
 
-// ── Bridge: cross-validation + companies/market conversion ────────────────
-// Extracted to `superforecast/bridge.rs` (deep-module split: adapting external
-// server outputs into scenario events, and cross-validating estimates).
+// ── Bridge: cross-validation ───────────────────────────────────────────────
+// Extracted to `superforecast/bridge.rs` (deep-module split: comparing two
+// estimates for one event). The former prediction-market record conversion
+// was removed with the abandoned market/CMP surface.
 mod bridge;
-pub(crate) use bridge::{convert_market_record, cross_validate};
+pub(crate) use bridge::cross_validate;
 
-// ── Composition: market tree composition + Bayesian propagation ───────────
-// Extracted to `superforecast/compose.rs` (deep-module split: building event
-// trees from market inputs and propagating prior updates).
+// ── Composition: Bayesian propagation ──────────────────────────────────────
+// Extracted to `superforecast/compose.rs` (deep-module split: propagating
+// prior updates through an event tree). The former market-tree composition
+// was removed with the abandoned market/CMP surface.
 mod compose;
-pub(crate) use compose::{DependencySpec, compose_market_tree, propagate_prior_update};
+pub(crate) use compose::propagate_prior_update;

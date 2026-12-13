@@ -90,15 +90,6 @@ fn arbitrary_json_inputs_render_as_json_text_strings() {
         "use_case must advertise its closed vocabulary: {frame_document}"
     );
 
-    let markets = by_name
-        .get("scenario_from_markets_set")
-        .expect("scenario_from_markets_set registered")
-        .clone();
-    assert!(
-        is_json_text(&markets["properties"]["market_records"]),
-        "market_records must be JSON text, not an open schema: {markets}"
-    );
-
     let persist = by_name
         .get("forecast_persist")
         .expect("forecast_persist registered")

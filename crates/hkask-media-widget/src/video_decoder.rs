@@ -959,6 +959,39 @@ impl Drop for WidgetVideoPlayer {
     }
 }
 
+/// Publish one open attempt's outcome to the frame mailbox and event channel.
+/// Returns false when the event channel is closed, telling the worker to stop.
+fn publish_open_result(
+    result: anyhow::Result<DecodedFrame>,
+    player: &VideoPlayer,
+    frames: &LatestFrameMailbox,
+    events: &std::sync::mpsc::Sender<VideoWorkerEvent>,
+    generation: u64,
+    sequence: &mut u64,
+) -> bool {
+    *sequence = sequence.saturating_add(1);
+    match result {
+        Ok(frame) => {
+            let snapshot = VideoSnapshot::from_player(player);
+            frames.publish(Some(frame), snapshot, generation, *sequence);
+            events
+                .send(VideoWorkerEvent::Opened {
+                    generation,
+                    sequence: *sequence,
+                    snapshot,
+                })
+                .is_ok()
+        }
+        Err(error) => events
+            .send(VideoWorkerEvent::Failed {
+                generation,
+                sequence: *sequence,
+                error: error.to_string(),
+            })
+            .is_ok(),
+    }
+}
+
 fn run_video_worker(
     commands: std::sync::mpsc::Receiver<VideoCommand>,
     events: std::sync::mpsc::Sender<VideoWorkerEvent>,
@@ -994,35 +1027,16 @@ fn run_video_worker(
                 #[cfg(feature = "video")]
                 player.set_cancel_flag(Arc::clone(&cancel));
                 cancel.store(false, Ordering::Relaxed);
-                match player.open(&path) {
-                    Ok(frame) => {
-                        sequence = sequence.saturating_add(1);
-                        let snapshot = VideoSnapshot::from_player(&player);
-                        frames.publish(Some(frame), snapshot, generation, sequence);
-                        if events
-                            .send(VideoWorkerEvent::Opened {
-                                generation,
-                                sequence,
-                                snapshot,
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Err(error) => {
-                        sequence = sequence.saturating_add(1);
-                        if events
-                            .send(VideoWorkerEvent::Failed {
-                                generation,
-                                sequence,
-                                error: error.to_string(),
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
+                let result = player.open(&path);
+                if !publish_open_result(
+                    result,
+                    &player,
+                    &frames,
+                    &events,
+                    generation,
+                    &mut sequence,
+                ) {
+                    break;
                 }
             }
             Some(VideoCommand::OpenStream {
@@ -1035,35 +1049,16 @@ fn run_video_worker(
                 #[cfg(feature = "video")]
                 player.set_cancel_flag(Arc::clone(&cancel));
                 cancel.store(false, Ordering::Relaxed);
-                match player.open_stream(&video_url, audio_url.as_deref()) {
-                    Ok(frame) => {
-                        sequence = sequence.saturating_add(1);
-                        let snapshot = VideoSnapshot::from_player(&player);
-                        frames.publish(Some(frame), snapshot, generation, sequence);
-                        if events
-                            .send(VideoWorkerEvent::Opened {
-                                generation,
-                                sequence,
-                                snapshot,
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Err(error) => {
-                        sequence = sequence.saturating_add(1);
-                        if events
-                            .send(VideoWorkerEvent::Failed {
-                                generation,
-                                sequence,
-                                error: error.to_string(),
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
+                let result = player.open_stream(&video_url, audio_url.as_deref());
+                if !publish_open_result(
+                    result,
+                    &player,
+                    &frames,
+                    &events,
+                    generation,
+                    &mut sequence,
+                ) {
+                    break;
                 }
             }
             Some(VideoCommand::Play) => {

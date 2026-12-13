@@ -133,10 +133,21 @@ impl CuratorStoreSet {
         Self::default()
     }
 
-    /// True when every store in the set failed to open (DB-level outage eligible for heal).
+    /// True when every store in the set failed to open (no usable handle).
+    /// Availability stays false only for a total outage: a partial store set
+    /// still serves the surface it has.
     #[must_use]
     pub fn is_down(&self) -> bool {
         self.regulation_store.is_none() && self.memory.is_none()
+    }
+
+    /// True when any store in the set failed to open (partial or total outage
+    /// eligible for heal). A regulation-archive-only outage must self-heal too:
+    /// the previous `&&` left it unhealed while memory stayed up, and the
+    /// mapped error told the operator to restart.
+    #[must_use]
+    pub fn needs_heal(&self) -> bool {
+        self.regulation_store.is_none() || self.memory.is_none()
     }
 }
 
@@ -342,6 +353,7 @@ pub struct SelfHealingStore<S, E> {
     heal_attempt_logged: AtomicBool,
     last_heal_attempt: Mutex<Option<Instant>>,
     is_down: fn(&S) -> bool,
+    needs_heal: fn(&S) -> bool,
     reopen: Box<dyn Fn() -> (S, Option<E>) + Send + Sync>,
 }
 
@@ -363,8 +375,18 @@ impl<S, E> SelfHealingStore<S, E> {
             heal_attempt_logged: AtomicBool::new(false),
             last_heal_attempt: Mutex::new(None),
             is_down,
+            needs_heal: is_down,
             reopen: Box::new(reopen),
         }
+    }
+
+    /// Use a separate heal-eligibility predicate from the availability
+    /// predicate. A store set can be partially available (one store open)
+    /// while still needing a heal attempt for the missing store.
+    #[must_use]
+    pub fn with_heal_predicate(mut self, needs_heal: fn(&S) -> bool) -> Self {
+        self.needs_heal = needs_heal;
+        self
     }
 
     /// Construct a handle with self-healing disabled (for pre-built test stores).
@@ -414,7 +436,7 @@ impl<S, E> SelfHealingStore<S, E> {
         S: Clone + Default,
     {
         let currently_down = match self.state.read() {
-            Ok(guard) => (self.is_down)(&guard),
+            Ok(guard) => (self.needs_heal)(&guard),
             Err(_) => true,
         };
         if self.heal_enabled && currently_down && self.heal_due() {
@@ -484,10 +506,10 @@ impl<S, E> SelfHealingStore<S, E> {
         if let Ok(mut recorded) = self.outage.write() {
             *recorded = outage;
         }
-        let fresh_ok = !(self.is_down)(&fresh);
+        let fresh_ok = !(self.needs_heal)(&fresh);
         match self.state.write() {
             Ok(mut guard) => {
-                let was_down = (self.is_down)(&guard);
+                let was_down = (self.needs_heal)(&guard);
                 if fresh_ok && was_down {
                     *guard = fresh;
                     tracing::info!(

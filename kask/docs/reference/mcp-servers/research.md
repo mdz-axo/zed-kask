@@ -1,7 +1,7 @@
 ---
 title: "Research MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-05
+last_updated: 2026-12-11
 version: "0.40.4"
 status: "Active"
 domain: "Inference"
@@ -12,7 +12,7 @@ mds_categories: [domain, composition, lifecycle]
 
 **Crate:** `kask/mcp-servers/hkask-mcp-research`
 **Tools:** 11 — 4 web tools (`web_ping`, `web_search`, `web_find_similar`, `web_extract`), 2 evidence tools (`cite_sources`, `evaluate_evidence`), and 5 research-run/paper tools (`begin_research_run`, `get_research_run`, `finish_research_run`, `annotate_research_run`, `resolve_paper`). (2026-09-03 consolidation: `web_recommend_provider` folded into `web_search` — set `intent` and the tool scores the configured providers, picks the top recommendation, and surfaces the ranking in `provider_recommendations`. 2026-11-12: the 15 `rss_` feed tools were removed by operator decision — see [Feed tools removed](#feed-tools-removed-2026-11-12); `web_browse` was removed the same day — see [web_browse removed](#web_browse-removed-2026-11-12).)
-**Auto-start:** Yes with the default built-in set. Free providers work without provider credentials; encrypted research-run persistence requires `HKASK_DB_PASSPHRASE` (`kask/crates/kask_bridge/src/settings.rs:169-177@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:192-255@BUILT_IN_MCP_SERVERS`).
+**Auto-start:** Yes with the default built-in set. Free providers work without provider credentials; encrypted research-run persistence requires `HKASK_DB_PASSPHRASE` (`kask/crates/kask_bridge/src/settings.rs:174-185@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:192-255@BUILT_IN_MCP_SERVERS`).
 
 The research server is the web-research surface: a provider pool
 (Exa/Tavily/Brave/SerpAPI/Firecrawl plus free Semantic Scholar/arXiv/OpenAlex/RawFetch)
@@ -667,6 +667,13 @@ Three changes from the zk-reference retrieval sweep's lessons:
   registrations and `health_check_all`; not executed with keys. This
   paragraph said nine until it was recounted: nine was the count before
   `web_browse` was removed.
+- `web_ping` now reports a `database` field (`ok`, `not_configured`, or
+  `unavailable`) and degrades `status` only when the configured research
+  ledger DB is unreachable (`kask/mcp-servers/hkask-mcp-research/src/hkask_mcp_research.rs:196-236`).
+  `resolve_paper` shares the per-tool rate budget
+  (`hkask_mcp_research.rs:1189-1192`), and the Tavily, Brave, Exa, and arXiv
+  providers read response bodies through the same bounded reader as the
+  other providers (`research/providers.rs:68-84`).
 
 ## Provider selection & closed-vocabulary boundary (2026-10-09)
 

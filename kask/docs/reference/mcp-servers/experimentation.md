@@ -1,7 +1,7 @@
 ---
 title: "Experimentation MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 version: "0.46.0"
 status: "Active"
 domain: "Composition"
@@ -24,7 +24,7 @@ authenticate the reports).
 
 ## Five capabilities
 
-The eight-tool surface is organized around the researcher's lifecycle, not
+The ten-tool surface is organized around the researcher's lifecycle, not
 around storage tables:
 
 1. **Frame the inquiry** — declare the hypothesis, contract, prediction, budget,
@@ -42,7 +42,9 @@ around storage tables:
    scientific outcome, with affirmative resolutions requiring a sealed,
    measured experiment and a named `algedonic_reference`.
 
-**Tools:** 8 — `experiment_propose`, `variant_register`, `experiment_seal`, `fitness_record`, `final_evaluation_record`, `selection_record`, `lineage_read`, `population_query`.
+**Tools:** 10 — `experiment_propose`, `variant_register`, `experiment_seal`, `fitness_record`, `final_evaluation_record`, `selection_record`, `lineage_read`, `population_query`, `experiment_dispatch`, `experiment_dispatch_receipt`.
+
+`experiment_dispatch` records `status: "uncertain"` on a Timeout/Connection and does **not** auto-retry: the provider outcome may be unknown, and replaying the same `step_id` returns the stored receipt without re-dispatch. Re-dispatch with a new `step_id` when a fresh attempt is intended (`kask/mcp-servers/hkask-mcp-experimentation/src/server.rs:1033-1104`).
 
 ## Settings
 
@@ -303,9 +305,9 @@ measurement that was declared.
 
 ## Testing
 
-The tool count is pinned by `tool_surface_is_exactly_8_registered_tools`
+The tool count is pinned by `tool_surface_is_exactly_10_registered_tools`
 (build-generated TOOL_NAMES against the live router); the tool-behavior
-suite drives all eight tools through their `Parameters` seams (rubric
+suite drives all ten tools through their `Parameters` seams (rubric
 validation, role enforcement, the sealed lifecycle, disjointness, budget
 boundaries, replay convergence, continuation readback, measurement stages,
 review snapshots, the credential pin), and its 2026-11-12 wire pins build
@@ -329,10 +331,9 @@ The repair plan §P8 and the experimentation reference model
 (`kask/docs/research/experimentation-reference-model.md` — design authority);
 the capability recomposition plan
 (`kask/docs/plans/experimentation-mcp-capability-refactor-2026-12-09.md` —
-read model, continuation, measurement stages, review snapshot) and its
-predecessor
-(`kask/docs/plans/predictive-curator-experimentation-refactor-plan-2026-12-07.md`
-— reliability/readback; retained as history, not rewritten);
+read model, continuation, measurement stages, review snapshot); its
+predecessor reliability/readback plan was retired into git history on
+2026-12-11;
 the agentic-scientist-v3 integration (landed 2026-10-15 — the D1–D4 operator
 rulings are recorded in the derived ontology registry,
 `kask/crates/hkask-bridge-ontology/src/derived.rs`; the proposal record

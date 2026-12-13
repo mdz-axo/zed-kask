@@ -16,7 +16,9 @@
 //!   the redundancy the local relay exists for.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use hkask_ipc_wire::nostr_wire::{WireEvent, truncate_chars};
 use nostr_sdk::prelude::*;
@@ -30,9 +32,27 @@ use crate::relays::{
 
 /// How long one relay has to finish answering one read.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long one relay has to acknowledge a published event. Without this,
+/// `send_event` can wait on the SDK's internal behavior indefinitely.
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most characters of a relay's own refusal text a tool repeats.
 pub const MAX_REASON_CHARS: usize = 300;
+
+/// Process-wide bound on concurrent outbound relay sessions. Per-call relay
+/// caps alone let concurrent tool calls multiply sockets; this is the
+/// bulkhead across calls.
+const MAX_CONCURRENT_OUTBOUND_SESSIONS: usize = 8;
+static OUTBOUND_SESSIONS: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+async fn acquire_session_permit() -> Option<OwnedSemaphorePermit> {
+    OUTBOUND_SESSIONS
+        .get_or_init(|| Arc::new(Semaphore::new(MAX_CONCURRENT_OUTBOUND_SESSIONS)))
+        .clone()
+        .acquire_owned()
+        .await
+        .ok()
+}
 
 /// The kinds this server does not read: direct messages and their wrappers.
 /// The local relay refuses to archive the same four (operator rulings
@@ -134,6 +154,7 @@ pub struct Session {
     refused: Vec<Value>,
     local: LocalRelay,
     seeds_not_read: usize,
+    _outbound_permit: Option<OwnedSemaphorePermit>,
 }
 
 /// What one read of every relay found.
@@ -195,6 +216,7 @@ impl Session {
             refused,
             local,
             seeds_not_read: config.seed_relays.len().saturating_sub(MAX_SEED_RELAYS),
+            _outbound_permit: acquire_session_permit().await,
         }
     }
 
@@ -218,6 +240,7 @@ impl Session {
             refused: Vec::new(),
             local: LocalRelay::NotAnnounced,
             seeds_not_read: 0,
+            _outbound_permit: acquire_session_permit().await,
         }
     }
 
@@ -352,26 +375,37 @@ impl Session {
             let address = slot.url.to_string();
             let role = slot.role.name();
             match &slot.link {
-                Ok(relay) => match relay.send_event(event).await {
-                    Ok(output) => {
-                        let mut report = json!({
+                Ok(relay) => {
+                    match tokio::time::timeout(SEND_TIMEOUT, relay.send_event(event)).await {
+                        Ok(Ok(output)) => {
+                            let mut report = json!({
+                                "address": address,
+                                "role": role,
+                                "state": "accepted",
+                            });
+                            if let Some(message) = output.status().message() {
+                                report["ok_message"] =
+                                    json!(truncate_chars(message, MAX_REASON_CHARS).0);
+                            }
+                            report
+                        }
+                        Ok(Err(error)) => json!({
                             "address": address,
                             "role": role,
-                            "state": "accepted",
-                        });
-                        if let Some(message) = output.status().message() {
-                            report["ok_message"] =
-                                json!(truncate_chars(message, MAX_REASON_CHARS).0);
-                        }
-                        report
+                            "state": "refused",
+                            "reason": truncate_chars(&error.to_string(), MAX_REASON_CHARS).0,
+                        }),
+                        Err(_) => json!({
+                            "address": address,
+                            "role": role,
+                            "state": "send_timed_out",
+                            "reason": format!(
+                                "relay did not acknowledge within {}s",
+                                SEND_TIMEOUT.as_secs()
+                            ),
+                        }),
                     }
-                    Err(error) => json!({
-                        "address": address,
-                        "role": role,
-                        "state": "refused",
-                        "reason": truncate_chars(&error.to_string(), MAX_REASON_CHARS).0,
-                    }),
-                },
+                }
                 Err(outcome) => {
                     let mut report = json!({
                         "address": address,

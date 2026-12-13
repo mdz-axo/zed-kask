@@ -1,7 +1,7 @@
 ---
 title: "hkask-inference — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 version: "3.6.1"
 status: "Active"
 domain: "Inference"
@@ -196,7 +196,7 @@ The client is cloneable and stores an `Arc<PathBuf>` socket path plus an `Arc<At
 | `invoke_tool(server, tool, args, allowed)` | Sends governed tool request and allowlist | `kask/crates/hkask-inference/src/inference_ipc_client.rs:657-700` |
 | `create_worktree_thread(...)` | Requests a zed-side worktree thread | `kask/crates/hkask-inference/src/inference_ipc_client.rs:703-750` |
 
-`ipc_roundtrip` serializes one request line, opens a fresh connection, writes and flushes it, reads one capped response line, deserializes it, and verifies the correlation ID (`kask/crates/hkask-inference/src/inference_ipc_client.rs:351-422`). The line cap is 16 MiB (`kask/crates/hkask-inference/src/inference_ipc_client.rs:68-74`); the read deadline is the configured inference timeout plus 30 seconds or a 600-second fallback (`kask/crates/hkask-inference/src/inference_ipc_client.rs:128-199`).[^cwe400]
+`ipc_roundtrip` serializes one request line, opens a fresh connection, writes and flushes it, reads one capped response line, deserializes it, and verifies the correlation ID (`kask/crates/hkask-inference/src/inference_ipc_client.rs:420-470`). The line cap is 16 MiB (`kask/crates/hkask-inference/src/inference_ipc_client.rs:68-74`); the read deadline is the larger of the configured inference timeout plus 30 seconds and the per-request `timeout_hint_secs` plus 30 seconds, or a 600-second fallback (`kask/crates/hkask-inference/src/inference_ipc_client.rs:182-249`).[^cwe400]
 
 ## Media API
 

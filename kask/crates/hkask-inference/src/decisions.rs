@@ -150,23 +150,40 @@ pub async fn decide(
             }),
         );
     }
-    let response = decisions_http_client()
-        .post(crate::openai_compat::OPENROUTER_DECISIONS_URL)
-        .bearer_auth(api_key.trim())
-        .json(&serde_json::json!({
-            "model": model,
-            "state": state,
-            "questions": questions_body,
-        }))
-        .send()
-        .await
-        .map_err(|error| DecisionError::Request { source: error })?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .await
-        .map_err(|error| DecisionError::Request { source: error })?;
+    const MAX_DECISION_ATTEMPTS: u32 = 3;
+    let mut attempt = 0u32;
+    let (status, body) = loop {
+        attempt += 1;
+        let response = decisions_http_client()
+            .post(crate::openai_compat::OPENROUTER_DECISIONS_URL)
+            .bearer_auth(api_key.trim())
+            .json(&serde_json::json!({
+                "model": model,
+                "state": state,
+                "questions": questions_body,
+            }))
+            .send()
+            .await;
+        match response {
+            Ok(response) => {
+                let status = response.status();
+                let body = response
+                    .text()
+                    .await
+                    .map_err(|error| DecisionError::Request { source: error })?;
+                let transient = status.as_u16() == 429 || status.is_server_error();
+                if transient && attempt < MAX_DECISION_ATTEMPTS {
+                    tokio::time::sleep(crate::openai_compat::inference_retry_delay(attempt)).await;
+                    continue;
+                }
+                break (status, body);
+            }
+            Err(_) if attempt < MAX_DECISION_ATTEMPTS => {
+                tokio::time::sleep(crate::openai_compat::inference_retry_delay(attempt)).await;
+            }
+            Err(error) => return Err(DecisionError::Request { source: error }),
+        }
+    };
     if !status.is_success() {
         return Err(DecisionError::Status {
             status,

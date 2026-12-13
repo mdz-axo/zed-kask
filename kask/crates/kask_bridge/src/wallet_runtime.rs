@@ -133,7 +133,7 @@ fn locked_status_report(settings: &KaskWalletSettings) -> hkask_mcp_wallet::engi
         allowed_mints: config.allowed_mints,
         default_mint: config.default_mint,
         nwc_label: config.nwc_label,
-        pending_reconciliation_count: 0,
+        pending_reconciliation_count: None,
         p2pk_pubkey: None,
         p2pk_xonly_pubkey: None,
     }
@@ -626,6 +626,8 @@ mod tests {
         );
         assert_eq!(report.default_mint, "https://mint.example");
         assert_eq!(report.nwc_label, "test-nwc");
+        // The count is unknown while the DB is locked, not zero.
+        assert_eq!(report.pending_reconciliation_count, None);
     }
 
     #[test]

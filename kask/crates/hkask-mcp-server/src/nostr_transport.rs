@@ -33,6 +33,21 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::{Connector, client_async_tls_with_config};
 
+/// True when the URL's authority carries userinfo (`user@host`). Relay
+/// admission rejects it: credentials in a relay URL are a leak and change
+/// the connection's identity semantics.
+#[must_use]
+pub fn relay_url_has_credentials(url: &nostr_sdk::prelude::RelayUrl) -> bool {
+    let text = url.as_str();
+    let authority = text
+        .split_once("://")
+        .map_or(text, |(_scheme, rest)| rest)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    authority.contains('@')
+}
+
 /// How a relay hostname is resolved before the guarded connection.
 pub trait HostResolver: fmt::Debug + Send + Sync {
     fn resolve<'a>(

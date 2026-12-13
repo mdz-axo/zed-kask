@@ -58,10 +58,9 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
         // (the old `ontology_anchor` classified these as pko:Procedure
         // — preserved).
         "scenario_frame" | "scenario_frame_document" | "scenario_brainstorm" => Some(PROCEDURE),
-        // Tree construction and market bridging build the procedure's
-        // steps; quantify resolves the tree (a step execution);
-        // build scaffolds the event tree (a step).
-        "scenario_build" | "scenario_from_markets_set" => Some(PROCEDURE),
+        // Tree construction builds the procedure's steps; quantify resolves
+        // the tree (a step execution); build scaffolds the event tree (a step).
+        "scenario_build" => Some(PROCEDURE),
         "scenario_quantify" | "scenario_declare" => Some(STEP_EXECUTION),
         // Calibration, cross-validation, and synthesis execute the
         // Tetlock quantification stages.
@@ -128,7 +127,6 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         | "scenario_frame_document"
         | "scenario_brainstorm"
         | "scenario_build"
-        | "scenario_from_markets_set"
         | "scenario_declare"
         | "scenario_quantify"
         | "scenario_calibrate"

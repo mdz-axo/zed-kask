@@ -37,10 +37,7 @@ impl ExaProvider {
             .await
             .map_err(|e| WebError::ProviderUnavailable(format!("Exa {op} failed: {e}")))?;
         let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| WebError::ProviderUnavailable(format!("Exa body read failed: {e}")))?;
+        let body = super::read_provider_response_text(resp, "Exa").await?;
         if !status.is_success() {
             return Err(match status.as_u16() {
                 401 | 403 => {

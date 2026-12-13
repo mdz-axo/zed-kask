@@ -325,7 +325,6 @@ Verified against `select_ontology_anchor` (`kask/crates/hkask-bridge-ontology/sr
 | `data_cube`, `data-cube`, `statistical_cube` | RDF Data Cube | DC | RDF Data Cube (`qb:DataSet`) |
 | `economic`, `fred`, `dbnomics`, `worldbank`, `indicator`, `timeseries` without an explicit cube shape | SUMO fallback | DC | SUMO (`sumo:Entity`) |
 | `forecast`, `scenario` | (PKO) | DC | PKO |
-| `prediction-markets` | (DC+BIBO) | DC | DC+BIBO |
 | `science`, `research`, `hypothesis`, `evidence` | SEPIO | DC | SEPIO |
 | `narrative`, `literature`, `persona`, `author`, `corpus` | GOLEM | DC | GOLEM |
 | `training`, `ml`, `adapter`, `sweep`, `lora` | ML-Schema | DC | ML-Schema |

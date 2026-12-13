@@ -443,8 +443,9 @@ pub struct ScenarioKanbanCard {
     pub column: ScenarioKanbanColumn,
 }
 
-/// Project a `ProjectDetail` into Scenario Kanban cards without duplicating state.
-pub fn build_kanban_cards(detail: &ProjectDetail, now: DateTime<Utc>) -> Vec<ScenarioKanbanCard> {
+/// The latest declared forecast per event — the one selection rule shared by
+/// the Kanban and timeline projections.
+fn latest_forecasts_by_event(detail: &ProjectDetail) -> HashMap<&str, &ForecastView> {
     let mut forecast_by_event: HashMap<&str, &ForecastView> = HashMap::new();
     for f in &detail.forecasts {
         forecast_by_event
@@ -456,6 +457,12 @@ pub fn build_kanban_cards(detail: &ProjectDetail, now: DateTime<Utc>) -> Vec<Sce
             })
             .or_insert(f);
     }
+    forecast_by_event
+}
+
+/// Project a `ProjectDetail` into Scenario Kanban cards without duplicating state.
+pub fn build_kanban_cards(detail: &ProjectDetail, now: DateTime<Utc>) -> Vec<ScenarioKanbanCard> {
+    let forecast_by_event = latest_forecasts_by_event(detail);
 
     let Some(tree) = &detail.last_tree else {
         return Vec::new();
@@ -532,17 +539,7 @@ pub fn build_timeline_items(detail: &ProjectDetail, today: NaiveDate) -> Vec<Tim
     let Some(tree) = &detail.last_tree else {
         return Vec::new();
     };
-    let mut forecast_by_event: HashMap<&str, &ForecastView> = HashMap::new();
-    for f in &detail.forecasts {
-        forecast_by_event
-            .entry(f.event_id.as_str())
-            .and_modify(|existing| {
-                if f.declared_at > existing.declared_at {
-                    *existing = f;
-                }
-            })
-            .or_insert(f);
-    }
+    let forecast_by_event = latest_forecasts_by_event(detail);
     let deadline_by_id: HashMap<&str, NaiveDate> = tree
         .nodes
         .iter()

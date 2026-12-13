@@ -1,7 +1,7 @@
 ---
 title: "hkask-inference — Explanation: Bridge-First Inference and Visible Failure"
 audience: [architects, developers]
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 version: "3.0.3"
 status: "Active"
 domain: "Inference"
@@ -95,11 +95,11 @@ This preserves the operator's ability to tell “no model selected,” “select
 
 `ProviderId` is a serialized identifier with three variants and one public method, `as_str()` (`kask/crates/hkask-inference/src/config.rs:38-71`). It is not the model parser. Chat/embedding fallback routing matches provider prefixes against `DIRECT_EMBEDDING_PROVIDERS` (`kask/crates/hkask-inference/src/hkask_inference.rs:484-504`), while media routing parses a `MediaOp` and resolves a provider-qualified model inside `ProviderRegistry::execute` (`kask/crates/hkask-inference/src/provider.rs:32-87`, `kask/crates/hkask-inference/src/provider.rs:218-252`). Keeping those decisions at their dispatch boundaries avoids turning a display/serialization enum into a second routing registry.
 
-Media selection is strict: selectable operations require `OpenRouter/<model>` or `DeepInfra/<model>`, provider-local identifiers are URL-safety checked, exactly one matching provider may execute, and provider errors return unchanged (`kask/crates/hkask-inference/src/provider.rs:182-204`, `kask/crates/hkask-inference/src/provider.rs:218-252`). No cross-provider retry occurs.
+Media selection is strict: selectable operations require `OpenRouter/<model>` or `DeepInfra/<model>`, provider-local identifiers are URL-safety checked, exactly one matching provider may execute, and provider errors return unchanged (`kask/crates/hkask-inference/src/provider.rs:182-204`, `kask/crates/hkask-inference/src/provider.rs:218-252`). No cross-provider retry occurs. Transient `Timeout`/`Connection`/`Overloaded` failures are retried up to 3 attempts with bounded jittered backoff, and a per-provider circuit breaker opens after 3 consecutive failures for 60 s with one half-open probe (`kask/crates/hkask-inference/src/provider.rs:19-200`); permanent `Auth`/`NotConfigured`/`Model`/`VisionUnsupported` failures are neither retried nor counted toward the breaker.
 
 ## Why response reads are bounded
 
-A response is one newline-terminated line capped at 16 MiB; a missing newline is treated as truncation or overflow (`kask/crates/hkask-inference/src/inference_ipc_client.rs:68-74`, `kask/crates/hkask-inference/src/inference_ipc_client.rs:201-237`). This bounds memory growth from an untrusted or broken peer, addressing uncontrolled resource consumption.[^cwe400] The read deadline is the published server timeout plus 30 seconds; unset, zero, or malformed timeout configuration uses a 600-second fallback, and malformed values are warned with their value (`kask/crates/hkask-inference/src/inference_ipc_client.rs:128-199`).
+A response is one newline-terminated line capped at 16 MiB; a missing newline is treated as truncation or overflow (`kask/crates/hkask-inference/src/inference_ipc_client.rs:68-74`, `kask/crates/hkask-inference/src/inference_ipc_client.rs:201-237`). This bounds memory growth from an untrusted or broken peer, addressing uncontrolled resource consumption.[^cwe400] The read deadline is the larger of the published server timeout plus 30 seconds and the per-request `timeout_hint_secs` plus 30 seconds; unset, zero, or malformed timeout configuration uses a 600-second fallback, and malformed values are warned with their value (`kask/crates/hkask-inference/src/inference_ipc_client.rs:182-249`).
 
 ## See also
 

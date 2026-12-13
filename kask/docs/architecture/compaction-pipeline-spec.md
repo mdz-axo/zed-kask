@@ -1,7 +1,7 @@
 ---
 title: "Compaction Pipeline Specification"
 audience: [developers, architects, agents]
-last_updated: 2026-12-10
+last_updated: 2026-12-11
 version: "1.2.4"
 status: "Active"
 domain: "Core"
@@ -222,7 +222,7 @@ stored original is the ground truth.
   already-segmented plan never retries. The retry is bounded to one attempt
   and commits nothing on failure.
 - **Proposed extension — verification-anchored preferred cuts
-  (2026-12-10):** [`kask/docs/research/verification-anchored-compaction.md`](../research/verification-anchored-compaction.md)
+  (2026-12-10):** [§Verification-anchored compaction](#verification-anchored-compaction-design-note-folded-2026-12-11)
   proposes marking safe cuts that follow verification-class tool results as
   preferred and letting the existing balanced segmenter prefer them within
   budget. Source: Sage-A1.5 (arXiv:2610.28578) §2.1.2, which uses
@@ -466,3 +466,116 @@ compressor — a separate consumer with its own protected-tools policy,
 - `tests/mod.rs` dead-turn marking (fall-through path, auto-compact
   disabled): `test_prompt_too_large_marks_token_usage_exceeded`,
   `test_prompt_too_large_uses_reported_token_count`.
+
+  ## Verification-anchored compaction (design note, folded 2026-12-11)
+
+  **Status:** PROPOSAL — design only, no implementation. Source: Sage-A1.5
+  (arXiv:2610.28578) §2.1.2, which proposes intermediate verification points as
+  natural boundaries for compressing exploration history. This note adapts the
+  idea to the D8 compaction pipeline; it does not adopt the paper's
+  model-initiated compression. "Verification point" is the paper's descriptive
+  term; `onto_anchor("verification point")` resolves only to the coarse
+  `core:5w1h_core` rung, so the operational definition below is a
+  harness-specific policy over tool names, not a claimed ontology.
+
+  **Problem.** D8 compaction segments an over-budget history at structural safe
+  cuts and balances bytes. It has no notion of where a claim was checked, so a
+  segment can end between a verification result and the assistant message that
+  interprets it. The paper's observation is that verification episodes are
+  natural semantic boundaries: after a check, the exploration segment is
+  complete enough to compress.
+
+  **Current condition (measured 2026-12-10).**
+  `history_layout` (`crates/agent/src/kask_compaction.rs:606-642`) computes
+  `cuts` from tool-use/result pairing and message role only; it never reads
+  `LanguageModelToolResult.tool_name`. `segment_requests`
+  (`crates/agent/src/kask_compaction.rs:682-742`) chooses cuts by byte balance
+  with no semantic preference. The result type already carries `tool_name`, so
+  the signal is present in the request. Baseline:
+  `cargo test -p agent --lib kask_compaction` → 21 passed, 1 ignored; no
+  verification-aware cut exists.
+
+  **Design decisions.**
+
+  1. **The signal is a subset of safe cuts.** `HistoryLayout` gains
+     `preferred_cuts: Vec<usize>`, computed inside the same `history_layout`
+     walk. A preferred cut is always also a safe cut, so the
+     tool-use/result pairing invariant is inherited. Seam:
+     `history_layout` (`crates/agent/src/kask_compaction.rs:606`). Invariant:
+     `preferred_cuts ⊆ cuts`. Oracle: a unit test asserting every preferred
+     cut is present in `cuts` for a mixed history.
+  2. **A verification point is a verification-class tool result.** A
+     conservative, pure allowlist classifies tool names:
+     `is_verification_tool(name: &str) -> bool`. v1 members:
+     `diagnostics`, `lean_check`, `lisp_eval`, `kanban_goal_judge`,
+     `kanban_task_verify`, `corpus_ground_generated_qa`, `corpus_ingest_qa`,
+     `experiment_seal`, `selection_record`. Evidence-gathering tools
+     (`read_file`, `grep`, `web_search`, `web_extract`, `fetch`) and
+     `spawn_agent` are excluded: gathering is not checking, and subagent
+     output is untrusted (D128). `terminal` is excluded in v1 because
+     `tool_name` alone cannot distinguish `cargo test` from `ls`;
+     classifying terminal commands is a named follow-up. Oracle: table tests
+     over the allowlist and over excluded tools.
+  3. **Keep the check with its interpretation.** A verification result is
+     followed by an assistant message that interprets it. The walk sets a
+     `verification_pending` flag on a verification-class result and marks
+     the **next** safe cut at or after the following assistant message as
+     preferred, then clears the flag. Invariant: the preferred cut is at or
+     after that assistant message, never on the tool-result message itself.
+  4. **Preference never breaks the budget.** `segment_requests` keeps its
+     byte-balanced target. Among safe cuts within budget, it prefers the
+     earliest preferred cut at or after the balance target; otherwise it
+     falls back to the current `chosen` / `last_cut_within` logic. A
+     preferred cut is never chosen if it exceeds the budget. Invariants:
+     every segment stays within budget; a history with no verification
+     results produces a byte-identical plan; a preferred cut is chosen only
+     within budget.
+  5. **Measure deterministically first, judge quality later.** Phase 1 is a
+     deterministic metric: the fraction of segment boundaries that are
+     verification points, plus the existing budget/fit invariants. Target:
+     100% when a preferred cut is available within budget, with zero budget
+     regressions. The claim that verification-anchored segments produce
+     *better summaries* is a separate hypothesis requiring an LLM-judged
+     before/after eval through the experiment MCP; it must not be claimed
+     from the deterministic metric.
+
+  **Non-goals.** Model-initiated compression or stage records; any change to
+  Stages 0–2 or stored thread history; terminal-command classification (v1
+  limitation); wiring the D94 claim gate or goal verdicts into the message
+  stream.
+
+  **Risks and open questions.** Allowlist drift (keep it in one named
+  function with table tests); over-preference unbalancing segments
+  (mitigated by the budget invariant and fallback); terminal verification is
+  the common coding case (if the deterministic metric shows few preferred
+  cuts on real coding histories, the terminal classifier becomes the next
+  obstacle); summary fidelity is unmeasured until the sealed experiment
+  runs.
+
+  **Implementation sketch (when accepted).**
+  `crates/agent/src/kask_compaction.rs`: add `preferred_cuts` to
+  `HistoryLayout`, add `is_verification_tool`, extend the `history_layout`
+  walk and `segment_requests` cut selection; tests in the same file
+  (`preferred_cuts_are_safe_cuts`,
+  `verification_tool_allowlist_is_explicit`,
+  `preferred_cut_follows_the_interpretation`,
+  `no_verification_history_plan_is_unchanged`,
+  `verification_rich_history_prefers_verification_boundaries`,
+  `over_budget_verification_exchange_still_elides`); update this
+  specification's Stage 3 and diagram-alignment block in the same change;
+  verify with `cargo test -p agent --lib kask_compaction`,
+  `./script/clippy -p agent`, and the D8 compaction pins in
+  `crates/agent/src/thread.rs`.
+
+  **Relation to existing seams.** D8: a Stage-3 planning-policy extension;
+  Stages 0–2 and the stored-history invariant are untouched. D94 (claim
+  gate): turn-level records, not request messages; v1 does not consume them.
+  D128 (IFC provenance): `spawn_agent` output is untrusted and excluded from
+  the allowlist.
+
+  **Reference.** Sage-A1.5 Team, Shanghai Artificial Intelligence
+  Laboratory. (2026). *Sage-A1.5: From Long-Horizon Execution to Scientific
+  Exploration with Capability Composition*. arXiv:2610.28578.
+  <https://arxiv.org/abs/2610.28578>. D10 license class for `zk-ref-open`
+  ingestion: `arxiv_nonexclusive` (proposed; operator approval required
+  before any corpus mutation).

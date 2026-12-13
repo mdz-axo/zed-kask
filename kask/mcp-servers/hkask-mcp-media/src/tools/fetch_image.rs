@@ -267,6 +267,9 @@ impl MediaServer {
     ) -> Result<String, McpToolError> {
         let url = url.trim().to_string();
         execute_tool(self, "media_fetch_image", async move {
+            // Network fetch + decode is heavy work; share the four-slot
+            // authority instead of bypassing it.
+            let _admission = self.admit_heavy_operation()?;
             if url.is_empty() {
                 return Err(McpToolError::invalid_argument("url must not be empty"));
             }

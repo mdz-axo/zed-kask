@@ -75,6 +75,11 @@ impl ResponseCache {
     }
 
     pub async fn insert(&self, key: CacheKey, data: serde_json::Value) {
+        // A zero-capacity cache is disabled: storing one entry would make
+        // `HKASK_WEB_CACHE_MAX_ENTRIES=0` behave as capacity 1.
+        if self.max_entries == 0 {
+            return;
+        }
         // Max-value-size guard: don't cache entries larger than MAX_CACHE_VALUE_BYTES
         // to prevent a single large response from dominating cache memory.
         if let Ok(bytes) = serde_json::to_string(&data)
@@ -132,4 +137,25 @@ pub fn cache_key(
         .as_bytes(),
     );
     CacheKey(hash.to_hex().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// expect: a zero-capacity cache stores nothing — the eviction branch
+    /// cannot find an oldest entry on an empty map, so without the guard the
+    /// first insert would survive and capacity 0 would behave as capacity 1.
+    #[tokio::test]
+    async fn zero_capacity_cache_stores_nothing() {
+        let cache = ResponseCache::new(0, Duration::from_secs(60));
+        cache
+            .insert(CacheKey("a".to_string()), serde_json::json!({"v": 1}))
+            .await;
+        cache
+            .insert(CacheKey("b".to_string()), serde_json::json!({"v": 2}))
+            .await;
+        assert!(cache.get(&CacheKey("a".to_string())).await.is_none());
+        assert!(cache.get(&CacheKey("b".to_string())).await.is_none());
+    }
 }

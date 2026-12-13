@@ -37,6 +37,8 @@ use hkask_ipc_wire::inference_ipc::{
 };
 use hkask_types::process_global::ProcessGlobal;
 use hkask_types::{InferenceError, InferencePort, InferenceResult};
+use std::time::Duration;
+
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tokio::sync::oneshot;
@@ -62,6 +64,9 @@ pub(crate) struct WorktreeSpawnRequest {
 }
 
 const WORKTREE_QUEUE_CAPACITY: usize = 32;
+/// The GPUI side creates a worktree and thread; a wedged workspace must not
+/// leave the child's request pending forever after its own IPC deadline.
+const WORKTREE_REPLY_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// S1 Phase 1: read `kask.security.ifc_enabled` from merged settings.
 /// Missing settings (tests, embedders) read as false — the flag-off path.
@@ -1461,12 +1466,19 @@ async fn dispatch_create_worktree_thread(
             format!("Worktree request not admitted: {error}"),
         );
     }
-    match rx_reply.await {
-        Ok(Ok(thread)) => InferenceOutcome::WorktreeThread { thread },
-        Ok(Err(error)) => InferenceOutcome::Error { error },
-        Err(_) => ipc_error(
+    match tokio::time::timeout(WORKTREE_REPLY_TIMEOUT, rx_reply).await {
+        Ok(Ok(Ok(thread))) => InferenceOutcome::WorktreeThread { thread },
+        Ok(Ok(Err(error))) => InferenceOutcome::Error { error },
+        Ok(Err(_)) => ipc_error(
             "Connection",
             "GPUI-side worktree_spawn task dropped reply channel",
+        ),
+        Err(_) => ipc_error(
+            "Timeout",
+            format!(
+                "GPUI-side worktree_spawn did not reply within {}s",
+                WORKTREE_REPLY_TIMEOUT.as_secs()
+            ),
         ),
     }
 }
