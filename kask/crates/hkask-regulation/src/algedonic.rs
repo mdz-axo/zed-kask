@@ -69,7 +69,7 @@ fn default_occurrence_count() -> u64 {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AlertDeliveryOutcome {
     /// The alert is confirmed on the board. Carries the new card id, or
-    /// `None` when an existing open card received a repeat comment.
+    /// `None` when an existing open card already holds the condition.
     Confirmed(Option<String>),
     /// The alert was handed to a best-effort sink that cannot report
     /// whether the durable write succeeded.

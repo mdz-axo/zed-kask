@@ -98,10 +98,11 @@ fn tool_content(result: Result<String, McpToolError>) -> Value {
     parse_tool_response(&result.expect("real kanban tool call")).expect("tool content envelope")
 }
 
-/// expect: "One real board receives new/repeated alerts and self-recovery;
-/// only verification moves its card to Done" [P9]
+/// expect: "One real board keeps a persisting alert on one card without
+/// repeat comments through self-recovery; only verification moves its card to
+/// Done" [P9]
 #[gpui::test]
-async fn alert_to_real_board_repeats_recovers_and_requires_verification(
+async fn alert_to_real_board_persists_recovers_and_requires_verification(
     cx: &mut gpui::TestAppContext,
 ) {
     use hkask_regulation::AlertEscalationSink;
@@ -150,7 +151,7 @@ async fn alert_to_real_board_repeats_recovers_and_requires_verification(
     assert_eq!(
         sink.try_persist_alert("degraded — value 30", 0.5, "{}")
             .await
-            .expect("repeat"),
+            .expect("persisting condition"),
         hkask_regulation::AlertDeliveryOutcome::Confirmed(None)
     );
     assert_eq!(
@@ -215,22 +216,11 @@ async fn alert_to_real_board_repeats_recovers_and_requires_verification(
             ))
             .await,
     );
-    let repeated = comments["comments"].as_array().expect("comments");
-    assert_eq!(
-        repeated.len(),
-        2,
-        "identical scheduled ticks add no new evidence; changed observations do"
+    let repeat_comments = comments["comments"].as_array().expect("comments");
+    assert!(
+        repeat_comments.is_empty(),
+        "a persisting condition adds no repeat comment before recovery"
     );
-    assert!(repeated.iter().any(|comment| {
-        comment["body"]
-            .as_str()
-            .is_some_and(|body| body.contains("value 30"))
-    }));
-    assert!(repeated.iter().any(|comment| {
-        comment["body"]
-            .as_str()
-            .is_some_and(|body| body.contains("value 20"))
-    }));
 
     sink.reconcile_conditions(std::slice::from_ref(&recovered))
         .await
