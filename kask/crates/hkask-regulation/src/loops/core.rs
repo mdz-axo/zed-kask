@@ -30,6 +30,27 @@ impl DeliveryTally {
     }
 }
 
+/// Outcome evidence for one cycle's interventions.
+///
+/// `verified`/`failed` count interventions whose post-action outcome was
+/// observed; `pending` counts retained interventions awaiting an outcome;
+/// `not_applicable` counts dispositions with no outcome path (Notify). Lost
+/// delivery is tracked by [`DeliveryTally::lost`], not here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct OutcomeTally {
+    pub(crate) verified: u64,
+    pub(crate) failed: u64,
+    pub(crate) pending: u64,
+    pub(crate) not_applicable: u64,
+}
+
+/// The delivery and outcome truth for one cycle.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CycleOutcome {
+    pub(crate) delivery: DeliveryTally,
+    pub(crate) outcome: OutcomeTally,
+}
+
 /// Loop identifiers for the 4-loop model.
 ///
 /// VSM correspondence:
@@ -100,10 +121,18 @@ pub struct LoopMetrics {
     /// Milliseconds between sense start and act completion (loop latency).
     pub delay_ms: u64,
     /// Fraction of deviations whose typed disposition was retained by a
-    /// durable feedback surface, bounded to 0.0–1.0. Both `Notify` and
-    /// `Escalate` are handled responses; a computed-but-lost disposition
-    /// does not count as coverage.
-    pub response_coverage: f64,
+    /// durable feedback surface, bounded to 0.0–1.0. This is delivery
+    /// coverage, not outcome coverage: a retained disposition is not
+    /// evidence that the action changed the metric.
+    pub delivery_coverage: f64,
+    /// Fraction of interventions with an observed outcome that were
+    /// verified, including pending interventions in the denominator.
+    /// `None` when no outcome has been observed — unknown, never 0.0 or 1.0.
+    pub outcome_coverage: Option<f64>,
+    /// Retained interventions awaiting an outcome observation.
+    pub outcome_pending: u64,
+    /// Dispositions with no outcome path (Notify).
+    pub outcome_not_applicable: u64,
     /// How well actions match deviations (0.0–1.0).
     /// 1.0 = every deviation had a corresponding action (or no deviations
     /// detected — trivially matched). 0.0 = deviations detected but none matched.
@@ -121,7 +150,10 @@ impl Default for LoopMetrics {
     fn default() -> Self {
         Self {
             delay_ms: 0,
-            response_coverage: 1.0,
+            delivery_coverage: 1.0,
+            outcome_coverage: None,
+            outcome_pending: 0,
+            outcome_not_applicable: 0,
             fidelity_score: 1.0,
             undispositioned: 0,
             delivery_failures: 0,
@@ -136,30 +168,44 @@ impl LoopMetrics {
     /// expect: "Loop quality is computed from the cycle's measured inputs and outputs"
     /// pre:  elapsed_ms is measured wall-clock time; deviations and actions are from
     ///       the same regulation cycle
-    /// post: returns LoopMetrics with response_coverage and fidelity_score
-    ///       computed from the cycle's deviations and actions
+    /// post: returns LoopMetrics with delivery_coverage, outcome_coverage and
+    ///       fidelity_score computed from the cycle's deviations and actions
     ///
     /// - `elapsed_ms`: wall-clock time from sense start to act end
     /// - `deviations`: deviations detected during compare
     /// - `actions`: actions produced during compute
+    /// - `cycle`: the cycle's delivery and outcome tallies
     /// - `trigger`: what triggered this tick
     pub fn from_cycle(
         elapsed_ms: u64,
         deviations: &[Deviation],
         actions: &[RegulatoryAction],
-        delivery: &DeliveryTally,
+        cycle: &CycleOutcome,
         undispositioned: u64,
         trigger: TriggerOrigin,
     ) -> Self {
-        // Response coverage. When no deviations exist, the loop is
+        // Delivery coverage. When no deviations exist, the loop is
         // trivially responsive (it responded to all zero deviations) — 1.0,
         // not 0.0. Reporting 0.0 when healthy makes "broken" and "healthy"
         // indistinguishable to the operator. Coverage counts retained
         // dispositions, so a computed-but-lost action is not coverage.
-        let response_coverage = if deviations.is_empty() {
+        let delivery_coverage = if deviations.is_empty() {
             1.0
         } else {
-            (delivery.retained as f64 / deviations.len() as f64).min(1.0)
+            (cycle.delivery.retained as f64 / deviations.len() as f64).min(1.0)
+        };
+
+        // Outcome coverage. No observed outcome is unknown, not zero: a
+        // cycle with only pending or not-applicable dispositions reports
+        // `None`. Once at least one outcome is observed, pending
+        // interventions stay in the denominator so coverage reflects the
+        // whole intervention surface.
+        let resolved = cycle.outcome.verified.saturating_add(cycle.outcome.failed);
+        let outcome_coverage = if resolved == 0 {
+            None
+        } else {
+            let denominator = resolved.saturating_add(cycle.outcome.pending);
+            Some((cycle.outcome.verified as f64 / denominator as f64).clamp(0.0, 1.0))
         };
 
         // Fidelity: count how many deviations had a matching action by typed
@@ -180,10 +226,13 @@ impl LoopMetrics {
         };
         Self {
             delay_ms: elapsed_ms,
-            response_coverage,
+            delivery_coverage,
+            outcome_coverage,
+            outcome_pending: cycle.outcome.pending,
+            outcome_not_applicable: cycle.outcome.not_applicable,
             fidelity_score,
             undispositioned,
-            delivery_failures: delivery.lost,
+            delivery_failures: cycle.delivery.lost,
             trigger,
         }
     }
@@ -234,8 +283,12 @@ pub enum SenseReading {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LoopModel {
-    /// The chain is producing — ticks fire and actions are emitted.
+    /// The chain is producing at rest — ticks fire with zero active deviations.
     Producing,
+    /// The chain is producing under active deviations — ticks fire and every
+    /// deviation received a retained typed disposition, but at least one
+    /// metric remains outside its set point (not at homeostatic rest).
+    Escalating,
     /// The chain is stalled — ticks fire but the latest cycle's demand is
     /// unmet: a deviation received no typed disposition, or a typed
     /// disposition's delivery was not retained. The loop is turning but
@@ -297,15 +350,20 @@ pub enum Reading {
     /// The loop is turning and producing verified impact. This is the
     /// "working" state — the loop is actually doing its job.
     Turning,
-    /// The loop is turning and met its latest cycle's demand: no
-    /// deviations, or every deviation received a typed disposition whose
-    /// delivery was retained (open conditions are carried by the review
-    /// board). Impact is unverified —
+    /// The loop is turning and met its latest cycle's demand with zero
+    /// active deviations. Impact is unverified —
     /// the only impact producer (the rollout-impact pathway) retired
     /// 2026-10-31 — so this is healthy homeostasis with the caveat stated
-    /// rather than read as health. Distinct from `Unobserved` (cannot
+    /// rather than read as health. Distinct from `Strained` (active
+    /// dispositioned deviations), `Unobserved` (cannot
     /// tell) and `Broken` (deviations with no disposition).
     Homeostatic,
+    /// The loop is turning and every deviation on the latest cycle received a
+    /// retained typed disposition, but at least one metric remains outside
+    /// its set point (e.g., sustained `memory_store_growth` awaiting human
+    /// therapy). Distinct from `Homeostatic` (zero active deviations) and
+    /// `Broken` (undispositioned or delivery-failed).
+    Strained,
     /// The loop is wired but not turning — ticks are not firing. This is the
     /// dominant failure mode: a loop that reports success while having never
     /// run. Distinct from `Broken` (which means the loop IS turning but not
@@ -328,6 +386,7 @@ impl std::fmt::Display for Reading {
         match self {
             Reading::Turning => write!(f, "turning"),
             Reading::Homeostatic => write!(f, "homeostatic"),
+            Reading::Strained => write!(f, "strained"),
             Reading::WiringClosed => write!(f, "wiring-closed"),
             Reading::Broken => write!(f, "broken"),
             Reading::Unobserved => write!(f, "unobserved"),
@@ -470,19 +529,20 @@ impl LoopView {
             return Reading::WiringClosed;
         }
 
-        // Priority 9: If the output is trusted and the chain is producing,
-        // the loop is turning and working.
+        // Priority 9: Active dispositioned deviations mean the loop is
+        // turning and escalating, not at homeostatic rest.
+        if loop_model == LoopModel::Escalating {
+            return Reading::Strained;
+        }
+
+        // Priority 10: If the output is trusted and the chain is producing at
+        // rest, the loop is turning and working.
         if outcome_trust == OutcomeTrust::Trusted && loop_model == LoopModel::Producing {
             return Reading::Turning;
         }
 
-        // Priority 10: The chain met its cycle's demand with impact
-        // unverified — healthy homeostasis, the ordinary quiet session.
-        // `Partial` coverage reaches this branch: demand is assessed on the
-        // measured signals, while the status surface names the quiet ones.
-        // `Unverified` is the only production outcome reading since the
-        // rollout-impact pathway retired (2026-10-31); before this branch
-        // every such session read `Unobserved` indefinitely.
+        // Priority 11: The chain met its cycle's demand with zero active
+        // deviations and impact unverified — healthy homeostasis.
         if loop_model == LoopModel::Producing {
             return Reading::Homeostatic;
         }
