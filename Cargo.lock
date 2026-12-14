@@ -7781,7 +7781,6 @@ name = "hkask-forecast"
 version = "0.42.2"
 dependencies = [
  "proptest",
- "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
@@ -8048,7 +8047,6 @@ version = "0.42.2"
 dependencies = [
  "hex",
  "hkask-git-nostr",
- "hkask-inference",
  "hkask-ipc-wire",
  "hkask-mcp-nostr-client",
  "hkask-mcp-server",

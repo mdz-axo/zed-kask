@@ -157,9 +157,9 @@ status: VERIFIED
 
 | Disposition | Implemented behavior | Evidence |
 |---|---|---|
-| `Notify` | Logs an informational observation and returns without incident routing | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:708-715@CyberneticsLoop::route_action_as_alert_inner` |
-| `Escalate` | Requires target `LoopId::Curation`; otherwise rejects the disposition | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:716-723@CyberneticsLoop::route_action_as_alert_inner` |
-| `Escalate` to Curation | Live channel emits once per condition transition; recurrences carry `occurrence_count`, retry the board at a bounded cadence while unconfirmed, and retain to the archive once per condition. A `Confirmed(None)` repeat comment suppresses live/archive replay; any board confirmation clears pending; `CRITICAL: Algedonic alert LOST` stays per-occurrence | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:725-907@CyberneticsLoop::route_action_as_alert_inner` |
+| `Notify` | Logs an informational observation and returns without incident routing | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:756-763@CyberneticsLoop::route_action_as_alert_inner` |
+| `Escalate` | Requires target `LoopId::Curation`; otherwise rejects the disposition | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:764-771@CyberneticsLoop::route_action_as_alert_inner` |
+| `Escalate` to Curation | Live channel emits once per condition transition; recurrences carry `occurrence_count`, retry the board at a bounded cadence while unconfirmed, and retain to the archive once per condition. A `Confirmed(None)` repeat comment suppresses live/archive replay; any board confirmation clears pending; `CRITICAL: Algedonic alert LOST` stays per-occurrence | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:773-959@CyberneticsLoop::route_action_as_alert_inner` |
 
 No other central disposition or generic automatic-control extension point is
 implemented.
@@ -235,7 +235,7 @@ extractor separation associated here with Fermi's measurement practice.[^fermi]
 | `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:167-283@Signal` |
 | `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:145-380@RegulationPolicy::default` |
 | `SetPoints` | `kask/crates/hkask-regulation/src/set_points.rs:135-401@SetPoints` |
-| Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:218-220@CyberneticsLoop::with_set_points` |
+| Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:222-224@CyberneticsLoop::with_set_points` |
 | Central dispositions | `kask/crates/hkask-regulation/src/loops/actions.rs:122-137@RegulatoryAction` |
 
 `Sensor::observe` returns a typed `SensorOutcome`: `Signal` is a real

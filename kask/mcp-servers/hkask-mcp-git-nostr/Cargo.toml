@@ -20,8 +20,6 @@ test-fixture = ["hkask-mcp-nostr-client/test-fixture"]
 
 [dependencies]
 hkask-git-nostr.workspace = true
-hkask-inference.workspace = true
-hkask-ipc-wire.workspace = true
 hkask-mcp-nostr-client = { path = "../hkask-mcp-nostr-client" }
 hkask-mcp-server.workspace = true
 hkask-nostr-core.workspace = true
@@ -45,6 +43,7 @@ hex.workspace = true
 regex.workspace = true
 
 [dev-dependencies]
+hkask-ipc-wire.workspace = true
 hkask-mcp-test-support.workspace = true
 hkask-mcp-nostr-client = { path = "../hkask-mcp-nostr-client", features = ["test-fixture"] }
 tempfile.workspace = true
