@@ -2,6 +2,7 @@
 //! repository reduction, private/public routing, and editor-gated signing stay
 //! in the audited client path; this module only shapes requests and receipts.
 
+use crate::StringResult;
 use std::sync::Arc;
 
 use hkask_mcp_nostr_client::config::Identity;
@@ -23,7 +24,11 @@ pub struct ResolvedRepo {
     pub coordinate: String,
     pub identifier: String,
     pub owner_pubkey: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
     pub clone_urls: Vec<String>,
+    pub web_urls: Vec<String>,
+    pub maintainers: Vec<String>,
     pub relays: Vec<String>,
     pub event_id: String,
     pub earliest_unique_commit: Option<String>,
@@ -40,7 +45,7 @@ pub struct PublishOutcome {
 }
 
 impl PublishOutcome {
-    fn from_value(value: Value) -> Result<Self, String> {
+    fn from_value(value: Value) -> StringResult<Self> {
         let event = value
             .get("published")
             .cloned()
@@ -101,7 +106,7 @@ impl Nostr {
         }
     }
 
-    pub async fn resolve(&self, repository: &str) -> Result<ResolvedRepo, String> {
+    pub async fn resolve(&self, repository: &str) -> StringResult<ResolvedRepo> {
         let response = self
             .client
             .nostr_resolve_git_repository(Parameters(ResolveGitRepositoryRequest {
@@ -125,12 +130,22 @@ impl Nostr {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
+            name: announcement
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            description: announcement
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             owner_pubkey: value
                 .get("owner_pubkey")
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
             clone_urls: string_array(announcement.get("clone_urls")),
+            web_urls: string_array(announcement.get("web_urls")),
+            maintainers: string_array(announcement.get("maintainers")),
             relays: string_array(announcement.get("relays")),
             event_id: announcement
                 .get("event_id")
@@ -148,7 +163,7 @@ impl Nostr {
         })
     }
 
-    pub async fn fetch_events(&self, request: FetchEventsRequest) -> Result<Vec<Value>, String> {
+    pub async fn fetch_events(&self, request: FetchEventsRequest) -> StringResult<Vec<Value>> {
         let response = self
             .client
             .nostr_fetch_events(Parameters(request))
@@ -165,7 +180,7 @@ impl Nostr {
     pub async fn publish_announcement(
         &self,
         request: PublishGitAnnouncementRequest,
-    ) -> Result<PublishOutcome, String> {
+    ) -> StringResult<PublishOutcome> {
         let response = self
             .client
             .nostr_publish_git_announcement(Parameters(request))
@@ -180,7 +195,7 @@ impl Nostr {
         visibility: String,
         refs: Vec<(String, String)>,
         head_branch: Option<String>,
-    ) -> Result<PublishOutcome, String> {
+    ) -> StringResult<PublishOutcome> {
         let request = PublishGitStateRequest {
             repo_id,
             visibility: Some(visibility),
@@ -199,7 +214,7 @@ impl Nostr {
     pub async fn publish_pr(
         &self,
         request: PublishGitPullRequestRequest,
-    ) -> Result<PublishOutcome, String> {
+    ) -> StringResult<PublishOutcome> {
         let response = self
             .client
             .nostr_publish_git_pull_request(Parameters(request))
@@ -211,7 +226,7 @@ impl Nostr {
     pub async fn publish_pr_update(
         &self,
         request: PublishGitPullRequestUpdateRequest,
-    ) -> Result<PublishOutcome, String> {
+    ) -> StringResult<PublishOutcome> {
         let response = self
             .client
             .nostr_publish_git_pull_request_update(Parameters(request))
@@ -223,7 +238,7 @@ impl Nostr {
     pub async fn publish_patch(
         &self,
         request: PublishGitPatchRequest,
-    ) -> Result<PublishOutcome, String> {
+    ) -> StringResult<PublishOutcome> {
         let response = self
             .client
             .nostr_publish_git_patch(Parameters(request))
@@ -233,7 +248,7 @@ impl Nostr {
     }
 }
 
-fn parse_publish(response: &str, label: &str) -> Result<PublishOutcome, String> {
+fn parse_publish(response: &str, label: &str) -> StringResult<PublishOutcome> {
     let value = parse_envelope(response, label)?;
     if let Some(error) = value.get("error").and_then(Value::as_str) {
         return Err(format!("{label}: {error}"));
@@ -243,7 +258,7 @@ fn parse_publish(response: &str, label: &str) -> Result<PublishOutcome, String> 
 
 /// `execute_tool` wraps successful payloads as `{content: ...}` and failures
 /// as `{error, kind}`. Unwrap the success envelope before reading fields.
-fn parse_envelope(response: &str, label: &str) -> Result<Value, String> {
+fn parse_envelope(response: &str, label: &str) -> StringResult<Value> {
     let value: Value = serde_json::from_str(response)
         .map_err(|error| format!("{label} response was not JSON: {error}"))?;
     Ok(value.get("content").cloned().unwrap_or(value))

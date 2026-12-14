@@ -1,6 +1,8 @@
 //! End-to-end NIP-34 workflows against a disposable loopback relay and a fake
 //! editor signer. No external network, live publication, or real key is used.
 
+#![allow(clippy::disallowed_methods)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -92,7 +94,11 @@ async fn start_signer(dir: &Path) -> SignerFixture {
     }
 }
 
-fn server_with_config(config: Config, store_dir: &Path) -> GitNostrServer {
+fn server_with_config_and_hosting(
+    config: Config,
+    store_dir: &Path,
+    hosting: HostingSettings,
+) -> GitNostrServer {
     let store =
         Arc::new(OperationStore::open(store_dir.join("operations.json")).expect("operation store"));
     let client = Arc::new(NostrClientServer::new(WebID::new(), Arc::new(config)));
@@ -102,13 +108,17 @@ fn server_with_config(config: Config, store_dir: &Path) -> GitNostrServer {
         RuntimeSettings {
             visibility: hkask_git_nostr::ConnectionVisibility::Private,
             visibility_label: "private".to_string(),
-            hosting: HostingSettings::default(),
+            hosting,
         },
     ));
     GitNostrServer {
         webid: WebID::new(),
         runner: Arc::new(OperationRunner::new(engine)),
     }
+}
+
+fn server_with_config(config: Config, store_dir: &Path) -> GitNostrServer {
+    server_with_config_and_hosting(config, store_dir, HostingSettings::default())
 }
 
 fn git(cwd: &Path, args: &[&str]) -> String {
@@ -230,6 +240,32 @@ async fn repository_pr_and_patch_workflows_round_trip_on_a_loopback_relay() {
         format!("nostr://{npub}/test-repo")
     );
     assert_eq!(git(&work, &["remote", "get-url", "origin"]), origin_url);
+
+    // clone: the managed operation resolves the announcement, clones the
+    // object store, and leaves the Nostr identity on origin.
+    let clone_dir = temp.path().join("clone");
+    let receipt = enqueue(
+        &server,
+        server.git_nostr_clone(Parameters(OperationRequest {
+            repository: Some(format!("nostr://{npub}/test-repo")),
+            directory: Some(clone_dir.to_string_lossy().to_string()),
+            ..Default::default()
+        })),
+    )
+    .await;
+    assert_eq!(receipt["state"], "succeeded", "{receipt}");
+    assert!(clone_dir.join("README.md").is_file());
+    assert_eq!(
+        git(
+            &clone_dir,
+            &["config", "--local", "--get", "remote.origin.url"]
+        ),
+        format!("nostr://{npub}/test-repo")
+    );
+    assert_eq!(
+        git(&clone_dir, &["remote", "get-url", "origin"]),
+        origin_url
+    );
 
     // push: objects, signed ref-state, and receipt.
     std::fs::write(work.join("README.md"), "base\nsecond\n").unwrap();
@@ -360,6 +396,140 @@ async fn repository_pr_and_patch_workflows_round_trip_on_a_loopback_relay() {
         std::fs::read_to_string(apply_dir.join("feature.txt")).unwrap(),
         "feature\nmore\n"
     );
+}
+
+#[tokio::test]
+async fn custom_create_announce_fork_and_set_push_url_work_end_to_end() {
+    let relay = TestRelay::start().await.expect("local relay");
+    let temp = tempfile::tempdir().expect("temp dir");
+    let listener_path = temp.path().join("listener.json");
+    std::fs::write(
+        &listener_path,
+        serde_json::json!({"address": relay.url().to_string().trim_end_matches('/')}).to_string(),
+    )
+    .unwrap();
+    let signer = start_signer(temp.path()).await;
+    let npub = hkask_nostr_core::encode_npub(&signer.keys.public_key().to_bytes());
+    let config = Config::from_values(Some(&npub), None)
+        .with_local_relay_announcement(listener_path)
+        .with_editor_signing_socket(signer.socket_path.clone());
+    let objects = temp.path().join("objects");
+    std::fs::create_dir_all(&objects).unwrap();
+    let server = server_with_config_and_hosting(
+        config,
+        temp.path(),
+        HostingSettings {
+            default_provider: "custom".to_string(),
+            custom_clone_base_url: format!("file://{}", objects.display()),
+            custom_repo_root: objects.to_string_lossy().to_string(),
+            ..HostingSettings::default()
+        },
+    );
+
+    let directory = temp.path().join("created");
+    let receipt = enqueue(
+        &server,
+        server.git_nostr_create(Parameters(OperationRequest {
+            repo_id: Some("demo".to_string()),
+            directory: Some(directory.to_string_lossy().to_string()),
+            name: Some("Demo".to_string()),
+            ..Default::default()
+        })),
+    )
+    .await;
+    assert_eq!(receipt["state"], "succeeded", "{receipt}");
+    assert!(objects.join("demo.git").is_dir());
+    assert!(directory.join(".git").is_dir());
+    std::fs::write(directory.join("README.md"), "demo\n").unwrap();
+    git(&directory, &["add", "README.md"]);
+    git(&directory, &["commit", "-m", "initial"]);
+    git(&directory, &["push", "origin", "main"]);
+    // Replaceable events must be strictly newer than the announcement they
+    // replace; the fake signer uses the server's current second.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+    let receipt = enqueue(
+        &server,
+        server.git_nostr_announce(Parameters(OperationRequest {
+            repo_path: Some(directory.to_string_lossy().to_string()),
+            description: Some("updated description".to_string()),
+            ..Default::default()
+        })),
+    )
+    .await;
+    assert_eq!(receipt["state"], "succeeded", "{receipt}");
+    assert_eq!(
+        receipt["result"]["coordinate"],
+        format!(
+            "30617:{}:{}",
+            {
+                let hex = hkask_nostr_core::decode_npub(&npub).expect("npub");
+                hex::encode(hex)
+            },
+            "demo"
+        )
+    );
+
+    let push_root = temp.path().join("push");
+    std::fs::create_dir_all(&push_root).unwrap();
+    git(
+        temp.path(),
+        &[
+            "init",
+            "--bare",
+            "-b",
+            "main",
+            push_root.join("demo.git").to_str().unwrap(),
+        ],
+    );
+    let push_url = format!("file://{}/demo.git", push_root.display());
+    let receipt = enqueue(
+        &server,
+        server.git_nostr_set_push_url(Parameters(OperationRequest {
+            repo_path: Some(directory.to_string_lossy().to_string()),
+            push_url: Some(push_url.clone()),
+            ..Default::default()
+        })),
+    )
+    .await;
+    assert_eq!(receipt["state"], "succeeded", "{receipt}");
+    assert_eq!(
+        git(&directory, &["remote", "get-url", "--push", "origin"]),
+        push_url
+    );
+
+    let fork_work = temp.path().join("fork-work");
+    let receipt = enqueue(
+        &server,
+        server.git_nostr_clone(Parameters(OperationRequest {
+            repository: Some(format!("nostr://{npub}/demo")),
+            directory: Some(fork_work.to_string_lossy().to_string()),
+            ..Default::default()
+        })),
+    )
+    .await;
+    assert_eq!(receipt["state"], "succeeded", "{receipt}");
+    let receipt = enqueue(
+        &server,
+        server.git_nostr_fork(Parameters(OperationRequest {
+            repo_path: Some(fork_work.to_string_lossy().to_string()),
+            repo_id: Some("forked".to_string()),
+            ..Default::default()
+        })),
+    )
+    .await;
+    assert_eq!(receipt["state"], "succeeded", "{receipt}");
+    assert!(objects.join("forked.git").is_dir());
+    assert_eq!(
+        git(&fork_work, &["remote", "get-url", "upstream"]),
+        format!("file://{}/demo.git", objects.display())
+    );
+    let fork_identity = git(
+        &fork_work,
+        &["config", "--local", "--get", "remote.origin.url"],
+    );
+    assert!(fork_identity.starts_with("nostr://"), "{fork_identity}");
+    assert!(fork_identity.ends_with("/forked"), "{fork_identity}");
 }
 
 #[tokio::test]

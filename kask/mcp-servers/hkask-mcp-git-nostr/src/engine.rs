@@ -2,7 +2,8 @@
 //! real Git commands, signs/publishes through the existing `nostr-client`
 //! path, and records stage-level outcomes so partial success is explicit.
 
-use std::path::{Path, PathBuf};
+use crate::StringResult;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use hkask_git_nostr::{ConnectionVisibility, RepositoryCoordinate};
@@ -80,7 +81,7 @@ impl<'a> OpCtx<'a> {
         });
     }
 
-    pub fn check_cancel(&self) -> Result<(), String> {
+    pub fn check_cancel(&self) -> StringResult<()> {
         if self.cancel.is_cancelled() {
             Err("operation cancelled".to_string())
         } else {
@@ -206,7 +207,7 @@ impl Engine {
         });
     }
 
-    pub(crate) fn git(&self, repo_path: String) -> Result<Git, String> {
+    pub(crate) fn git(&self, repo_path: String) -> StringResult<Git> {
         if repo_path.trim().is_empty() {
             return Err("repo_path is required".to_string());
         }
@@ -217,7 +218,7 @@ impl Engine {
         Ok(Git::new(path))
     }
 
-    async fn op_clone(&self, ctx: &OpCtx<'_>, request: &Value) -> Result<Value, String> {
+    async fn op_clone(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let repository = required_str(request, "repository")?;
         let directory = required_str(request, "directory")?;
         let directory_path = PathBuf::from(&directory);
@@ -245,7 +246,7 @@ impl Engine {
         }))
     }
 
-    async fn op_fetch(&self, ctx: &OpCtx<'_>, request: &Value) -> Result<Value, String> {
+    async fn op_fetch(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let remote = optional_str(request, "remote").unwrap_or_else(|| "origin".to_string());
         let refspec = optional_str(request, "refspec");
@@ -256,7 +257,7 @@ impl Engine {
         Ok(json!({"remote": remote, "stdout": output.stdout, "stderr": output.stderr}))
     }
 
-    async fn op_pull(&self, ctx: &OpCtx<'_>, request: &Value) -> Result<Value, String> {
+    async fn op_pull(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let remote = optional_str(request, "remote").unwrap_or_else(|| "origin".to_string());
         let branch = optional_str(request, "branch");
@@ -271,7 +272,7 @@ impl Engine {
         Ok(json!({"remote": remote, "stdout": output.stdout, "stderr": output.stderr}))
     }
 
-    async fn op_login(&self, ctx: &OpCtx<'_>, request: &Value) -> Result<Value, String> {
+    async fn op_login(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let provider_name = self
             .settings
             .hosting
@@ -298,7 +299,7 @@ impl Engine {
         }))
     }
 
-    async fn op_init(&self, ctx: &OpCtx<'_>, request: &Value) -> Result<Value, String> {
+    async fn op_init(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let repo_id = required_str(request, "repo_id")?;
         let owner = self
@@ -369,7 +370,7 @@ impl Engine {
         }))
     }
 
-    async fn op_create(&self, ctx: &OpCtx<'_>, request: &Value) -> Result<Value, String> {
+    async fn op_create(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let repo_id = required_str(request, "repo_id")?;
         let directory = required_str(request, "directory")?;
         let directory_path = PathBuf::from(&directory);
@@ -447,9 +448,12 @@ impl Engine {
         }))
     }
 
-    async fn op_announce(&self, ctx: &OpCtx<'_>, request: &Value) -> Result<Value, String> {
+    async fn op_announce(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
-        let origin = git.remote_url("origin", false).await?;
+        let origin = git
+            .config_get("remote.origin.url")
+            .await?
+            .ok_or_else(|| "origin has no URL".to_string())?;
         let resolved = self.nostr.resolve(&origin).await?;
         let signer = self
             .nostr
@@ -468,16 +472,34 @@ impl Engine {
                 hkask_mcp_nostr_client::server::PublishGitAnnouncementRequest {
                     repo_id: resolved.identifier.clone(),
                     visibility: Some(self.settings.visibility_label.clone()),
-                    name: optional_str(request, "name"),
-                    description: optional_str(request, "description"),
-                    clone_urls: if request.get("clone_urls").is_some() {
-                        string_array(request.get("clone_urls"))
-                    } else {
-                        resolved.clone_urls.clone()
+                    name: optional_str(request, "name").or_else(|| resolved.name.clone()),
+                    description: optional_str(request, "description")
+                        .or_else(|| resolved.description.clone()),
+                    clone_urls: {
+                        let requested = string_array(request.get("clone_urls"));
+                        if requested.is_empty() {
+                            resolved.clone_urls.clone()
+                        } else {
+                            requested
+                        }
                     },
-                    web_urls: string_array(request.get("web_urls")),
+                    web_urls: {
+                        let requested = string_array(request.get("web_urls"));
+                        if requested.is_empty() {
+                            resolved.web_urls.clone()
+                        } else {
+                            requested
+                        }
+                    },
                     earliest_unique_commit: resolved.earliest_unique_commit.clone(),
-                    maintainers: string_array(request.get("maintainers")),
+                    maintainers: {
+                        let requested = string_array(request.get("maintainers"));
+                        if requested.is_empty() {
+                            resolved.maintainers.clone()
+                        } else {
+                            requested
+                        }
+                    },
                     upstream_fork: optional_str(request, "upstream_fork")
                         .or(resolved.upstream.clone()),
                     hashtags: string_array(request.get("hashtags")),
@@ -503,7 +525,7 @@ impl Engine {
         }))
     }
 
-    async fn op_fork(&self, ctx: &OpCtx<'_>, request: &Value) -> Result<Value, String> {
+    async fn op_fork(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let remotes = git.remotes().await?;
         if !remotes.iter().any(|remote| remote == "origin") {
@@ -515,7 +537,10 @@ impl Engine {
         } else {
             "origin"
         };
-        let source_url = git.remote_url(source_remote, false).await?;
+        let source_url = git
+            .config_get(&format!("remote.{source_remote}.url"))
+            .await?
+            .ok_or_else(|| format!("remote `{source_remote}` has no URL"))?;
         let source_resolved = self.nostr.resolve(&source_url).await.ok();
         let source_id = source_resolved.as_ref().map(|repo| repo.identifier.clone());
         let name = match optional_str(request, "repo_id").or(source_id) {
@@ -564,7 +589,11 @@ impl Engine {
             let provider_plan = provider.plan(&self.settings.hosting, &name, &git).await?;
             ctx.progress(format!("provisioning fork {}/{name}", provider_plan.owner));
             ctx.check_cancel()?;
-            let snapshot = git.ls_remote(source_remote).await?;
+            let source_transport = source_resolved
+                .as_ref()
+                .and_then(|resolved| resolved.clone_urls.first().cloned())
+                .unwrap_or_else(|| source_url.clone());
+            let snapshot = git.ls_remote(&source_transport).await?;
             let head = snapshot
                 .head_branch
                 .clone()
@@ -576,7 +605,7 @@ impl Engine {
             provider
                 .provision(&self.settings.hosting, &name, &git)
                 .await?;
-            git.fetch(source_remote, Some(&branch)).await?;
+            git.fetch(&source_transport, Some(&branch)).await?;
             let tip = git.rev_parse("FETCH_HEAD").await?;
             let push = git
                 .push(
@@ -606,15 +635,17 @@ impl Engine {
                     .and_then(|repo| repo.clone_urls.first().cloned())
             })
             .ok_or_else(|| "fork has no clone URL".to_string())?;
-        if creating || request.get("name").is_some() || request.get("description").is_some() {
+        let name_override = optional_str(request, "name");
+        let description_override = optional_str(request, "description");
+        if creating || name_override.is_some() || description_override.is_some() {
             let outcome = self
                 .nostr
                 .publish_announcement(
                     hkask_mcp_nostr_client::server::PublishGitAnnouncementRequest {
                         repo_id: name.clone(),
                         visibility: Some(self.settings.visibility_label.clone()),
-                        name: optional_str(request, "name").or_else(|| Some(name.clone())),
-                        description: optional_str(request, "description"),
+                        name: name_override.or_else(|| Some(name.clone())),
+                        description: description_override,
                         clone_urls: vec![clone_url.clone()],
                         web_urls: Vec::new(),
                         earliest_unique_commit: None,
@@ -654,19 +685,26 @@ impl Engine {
         }))
     }
 
-    async fn op_set_push_url(&self, ctx: &OpCtx<'_>, request: &Value) -> Result<Value, String> {
+    async fn op_set_push_url(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let push = required_str(request, "push_url")?;
         if push.starts_with("nostr://") {
             return Err("push URL cannot invoke the Nostr remote helper".to_string());
         }
-        let origin = git.remote_url("origin", false).await?;
+        let origin = git
+            .config_get("remote.origin.url")
+            .await?
+            .ok_or_else(|| "origin has no URL".to_string())?;
         let resolved = self.nostr.resolve(&origin).await?;
         if resolved.clone_urls.is_empty() {
             return Err("repository has no clone URLs".to_string());
         }
         ctx.progress(format!("setting push URL for {}", resolved.coordinate));
-        git.set_push_insteadof(&resolved.clone_urls, &push).await?;
+        git.config_unset_all(&format!("url.{push}.pushinsteadof"))
+            .await
+            .ok();
+        git.config_set(&format!("url.{push}.pushInsteadOf"), &origin)
+            .await?;
         git.config_unset_all("remote.origin.pushurl").await?;
         Ok(json!({
             "coordinate": resolved.coordinate,
@@ -681,7 +719,7 @@ pub(crate) async fn configure_instead_of(
     identity_url: &str,
     clone_url: &str,
     push_url: Option<&str>,
-) -> Result<(), String> {
+) -> StringResult<()> {
     git.config_set("remote.origin.url", identity_url).await?;
     git.config_set(&format!("url.{clone_url}.insteadOf"), identity_url)
         .await?;
@@ -699,7 +737,7 @@ pub(crate) async fn configure_instead_of(
     Ok(())
 }
 
-pub(crate) fn required_str(request: &Value, key: &str) -> Result<String, String> {
+pub(crate) fn required_str(request: &Value, key: &str) -> StringResult<String> {
     request
         .get(key)
         .and_then(Value::as_str)
@@ -732,6 +770,3 @@ pub(crate) fn string_array(value: Option<&Value>) -> Vec<String> {
         })
         .unwrap_or_default()
 }
-
-#[allow(dead_code)]
-fn _path_is_used(_: &Path) {}

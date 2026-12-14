@@ -324,7 +324,6 @@ pub(crate) fn render_nostr_remote_menu(
                 }
 
                 if let Some(repository) = repository.clone() {
-                    let workspace = workspace.clone();
                     menu = menu
                         .separator()
                         .header("Git-Nostr Workflows")
@@ -535,7 +534,6 @@ pub(crate) fn render_nostr_remote_menu(
                         })
                         .separator()
                         .entry("Backup Repository…", None, {
-                            let repository = repository.clone();
                             let workspace = workspace.clone();
                             move |window: &mut Window, cx: &mut App| {
                                 let path = repository

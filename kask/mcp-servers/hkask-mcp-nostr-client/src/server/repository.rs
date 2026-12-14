@@ -205,6 +205,7 @@ impl NostrClientServer {
                     "name": announcement.name,
                     "description": announcement.description,
                     "clone_urls": announcement.clone_urls,
+                    "web_urls": announcement.web_urls,
                     "relays": announcement.relays,
                     "maintainers": announcement.maintainers.iter().map(hex::encode).collect::<Vec<_>>(),
                     "earliest_unique_commit": announcement.earliest_unique_commit,

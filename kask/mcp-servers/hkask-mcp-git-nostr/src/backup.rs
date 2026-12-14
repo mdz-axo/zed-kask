@@ -1,5 +1,6 @@
 //! Independent object-store backup and verified recovery.
 
+use crate::StringResult;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -11,11 +12,72 @@ use crate::hosting::copy_dir_recursive;
 use crate::store::StageState;
 
 impl Engine {
+    pub async fn backup_status(&self, request: &Value) -> StringResult<Value> {
+        let git = self.git(required_str(request, "repo_path")?)?;
+        let backup_dir = PathBuf::from(required_str(request, "backup_dir")?);
+        let remote = optional_str(request, "remote").unwrap_or_else(|| "origin".to_string());
+        let mirror = backup_dir.join("repo.git");
+        if !mirror.is_dir() {
+            return Ok(json!({
+                "fresh": false,
+                "reason": "independent object store is missing",
+                "backup_dir": backup_dir,
+            }));
+        }
+        let raw_remote = git.config_get(&format!("remote.{remote}.url")).await?;
+        let source = match &raw_remote {
+            Some(url) if url.starts_with("nostr://") => {
+                let resolved = self.nostr.resolve(url).await?;
+                resolved
+                    .clone_urls
+                    .first()
+                    .cloned()
+                    .ok_or_else(|| "repository announcement has no clone URL".to_string())?
+            }
+            Some(url) => url.clone(),
+            None => git.repo().display().to_string(),
+        };
+        let source_snapshot = git.ls_remote(&source).await?;
+        let source_refs: BTreeMap<_, _> = source_snapshot
+            .refs
+            .iter()
+            .filter(|(name, _)| name.starts_with("refs/heads/") || name.starts_with("refs/tags/"))
+            .cloned()
+            .collect();
+        let mirror_git = Git::new(&mirror);
+        let mirror_refs: BTreeMap<_, _> = mirror_git
+            .show_ref()
+            .await?
+            .into_iter()
+            .filter(|(name, _)| name.starts_with("refs/heads/") || name.starts_with("refs/tags/"))
+            .collect();
+        let missing: Vec<_> = source_refs
+            .iter()
+            .filter(|(name, sha)| mirror_refs.get(*name) != Some(*sha))
+            .map(|(name, sha)| json!({"ref": name, "expected": sha}))
+            .collect();
+        let extra: Vec<_> = mirror_refs
+            .keys()
+            .filter(|name| !source_refs.contains_key(*name))
+            .collect();
+        let mirror_head = mirror_git.head_branch().await?;
+        let head_match = source_snapshot.head_branch == mirror_head;
+        Ok(json!({
+            "fresh": missing.is_empty() && extra.is_empty() && head_match,
+            "source": source,
+            "backup_dir": backup_dir,
+            "head_match": head_match,
+            "missing_or_stale": missing,
+            "extra": extra,
+            "verified_at": hkask_types::time::now_rfc3339(),
+        }))
+    }
+
     pub(crate) async fn op_backup(
         &self,
         ctx: &OpCtx<'_>,
         request: &Value,
-    ) -> Result<Value, String> {
+    ) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let remote = optional_str(request, "remote").unwrap_or_else(|| "origin".to_string());
         let backup_dir = match optional_str(request, "backup_dir") {
@@ -238,7 +300,7 @@ impl Engine {
         &self,
         ctx: &OpCtx<'_>,
         request: &Value,
-    ) -> Result<Value, String> {
+    ) -> StringResult<Value> {
         let backup_dir = PathBuf::from(required_str(request, "backup_dir")?);
         let target = PathBuf::from(required_str(request, "target_dir")?);
         if !backup_dir.is_absolute() || !target.is_absolute() {
@@ -432,12 +494,12 @@ fn default_backup_dir(repo: &Path) -> PathBuf {
         .join(format!("{name}-{stamp}"))
 }
 
-fn write_json(path: &Path, value: &Value) -> Result<(), String> {
+fn write_json(path: &Path, value: &Value) -> StringResult<()> {
     let bytes = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
     std::fs::write(path, bytes).map_err(|error| format!("write {}: {error}", path.display()))
 }
 
-fn read_json(path: &Path) -> Result<Value, String> {
+fn read_json(path: &Path) -> StringResult<Value> {
     let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
     serde_json::from_slice(&bytes).map_err(|error| format!("parse {}: {error}", path.display()))
 }

@@ -75,7 +75,7 @@ The 2026-12-09 release-prep pass removed six implemented or point-in-time resear
 | [`reference/verification-ladder.md`](reference/verification-ladder.md) | The five verification rungs (presence, liveness, truth, grounding, binding), their zed-kask homes and clocks, the provenance lattice, and the open rung gaps. |
 | [`reference/regulation-spans.md`](reference/regulation-spans.md) | Regulation tracing, persisted records, and actual MCP outcome paths. |
 | [`reference/agent-trap-history.md#keyring-respawn-runbook-folded-2026-12-11`](reference/agent-trap-history.md#keyring-respawn-runbook-folded-2026-12-11) | Keyring respawn runbook (folded into the incident-trap reference) — restoring keychain reads after a gnome-keyring crash wedges the Secret Service portal (2026-12-06 incident). |
-| [`reference/mcp-servers/README.md`](reference/mcp-servers/README.md) | MCP server registry — 12 built-in servers, 269 registered tools fleet-wide (reconciled 2026-12-13 against the `tool_surface_pin!` tests), and the fleet tool surface. |
+| [`reference/mcp-servers/README.md`](reference/mcp-servers/README.md) | MCP server registry — 12 built-in servers, 270 registered tools fleet-wide (reconciled 2026-12-13 against the `tool_surface_pin!` tests), and the fleet tool surface. |
 | [`reference/mcp-servers/corpus.md`](reference/mcp-servers/corpus.md) | Corpus server — process → output pipeline (20 tools). |
 | [`reference/mcp-servers/curator.md`](reference/mcp-servers/curator.md) | Curator server — sovereign memory, regulation readback, and the algedonic log (18 tools). |
 | [`reference/mcp-servers/experimentation.md`](reference/mcp-servers/experimentation.md) | Experimentation server — experiment registry for the sharded experimentation program (8 tools). |

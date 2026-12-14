@@ -1,5 +1,6 @@
 //! Push, pull-request, and patch workflows.
 
+use crate::StringResult;
 use hkask_git_nostr::{KIND_PULL_REQUEST, PullRequest, Repository, pull_request_target};
 use hkask_mcp_nostr_client::server::{
     PublishGitPatchRequest, PublishGitPullRequestRequest, PublishGitPullRequestUpdateRequest,
@@ -26,7 +27,7 @@ struct PrInfo {
 }
 
 impl Engine {
-    pub(crate) async fn op_push(&self, ctx: &OpCtx<'_>, request: &Value) -> Result<Value, String> {
+    pub(crate) async fn op_push(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let remote = optional_str(request, "remote").unwrap_or_else(|| "origin".to_string());
         let branch = match optional_str(request, "branch") {
@@ -204,7 +205,7 @@ impl Engine {
         Ok(result)
     }
 
-    async fn source_clone_url(&self, git: &Git, commit: &str) -> Result<String, String> {
+    async fn source_clone_url(&self, git: &Git, commit: &str) -> StringResult<String> {
         let origin = git
             .config_get("remote.origin.url")
             .await?
@@ -228,7 +229,7 @@ impl Engine {
         commit: &str,
         source_url: &str,
         force: bool,
-    ) -> Result<Value, String> {
+    ) -> StringResult<Value> {
         let pr = self.load_pr(association).await?;
         if !pr.can_update {
             return Err(format!("signer may not update pull request {}", pr.root_id));
@@ -296,7 +297,7 @@ impl Engine {
         &self,
         ctx: &OpCtx<'_>,
         request: &Value,
-    ) -> Result<Value, String> {
+    ) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let branch = git.current_branch().await?;
         let commit = git.rev_parse("HEAD").await?;
@@ -322,6 +323,57 @@ impl Engine {
         };
         ctx.progress(format!("opening PR against {}", target.coordinate));
         ctx.check_cancel()?;
+        if let Some(author) = self.nostr.configured_pubkey() {
+            let existing = self
+                .nostr
+                .fetch_events(hkask_mcp_nostr_client::server::FetchEventsRequest {
+                    authors: Some(vec![author]),
+                    address_references: Some(vec![target.coordinate.clone()]),
+                    kinds: Some(vec![KIND_PULL_REQUEST]),
+                    limit: Some(100),
+                    ..Default::default()
+                })
+                .await
+                .unwrap_or_default();
+            let matching = existing.iter().find(|event| {
+                let tags = event.get("tags").and_then(Value::as_array);
+                let has = |name: &str, value: &str| {
+                    tags.is_some_and(|tags| {
+                        tags.iter().any(|tag| {
+                            tag.as_array().is_some_and(|tag| {
+                                tag.first().and_then(Value::as_str) == Some(name)
+                                    && tag.get(1).and_then(Value::as_str) == Some(value)
+                            })
+                        })
+                    })
+                };
+                has("c", &commit) && has("branch-name", &branch)
+            });
+            if let Some(existing) = matching {
+                let event_id = existing
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let nevent = encode_nevent(
+                    &event_id,
+                    &target.relays,
+                    &target.owner_pubkey,
+                    KIND_PULL_REQUEST,
+                )?;
+                git.config_add(&format!("branch.{branch}.nostr-pr"), &nevent)
+                    .await?;
+                ctx.stage("pr_revision", StageState::Succeeded, None);
+                return Ok(json!({
+                    "coordinate": target.coordinate,
+                    "event_id": event_id,
+                    "nevent": nevent,
+                    "branch": branch,
+                    "commit": commit,
+                    "deduplicated": true,
+                }));
+            }
+        }
         let outcome = self
             .nostr
             .publish_pr(PublishGitPullRequestRequest {
@@ -370,7 +422,7 @@ impl Engine {
         &self,
         ctx: &OpCtx<'_>,
         request: &Value,
-    ) -> Result<Value, String> {
+    ) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let branch = git.current_branch().await?;
         let force = request
@@ -428,7 +480,7 @@ impl Engine {
         &self,
         ctx: &OpCtx<'_>,
         request: &Value,
-    ) -> Result<Value, String> {
+    ) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let pointer = required_str(request, "nevent")?;
         let pr = self.load_pr(&pointer).await?;
@@ -467,7 +519,7 @@ impl Engine {
         &self,
         ctx: &OpCtx<'_>,
         request: &Value,
-    ) -> Result<Value, String> {
+    ) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let range = required_str(request, "range")?;
         let target = optional_str(request, "target").unwrap_or_else(|| "upstream".to_string());
@@ -490,10 +542,45 @@ impl Engine {
             resolved.coordinate
         ));
         ctx.check_cancel()?;
+        let existing_patches = match self.nostr.configured_pubkey() {
+            Some(author) => self
+                .nostr
+                .fetch_events(hkask_mcp_nostr_client::server::FetchEventsRequest {
+                    authors: Some(vec![author]),
+                    address_references: Some(vec![resolved.coordinate.clone()]),
+                    kinds: Some(vec![hkask_git_nostr::KIND_PATCH]),
+                    limit: Some(100),
+                    ..Default::default()
+                })
+                .await
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
         let mut published = Vec::new();
         let mut failures = Vec::new();
         let mut predecessor: Option<(String, Option<String>)> = None;
         for (index, patch) in patches.iter().enumerate() {
+            let already_published = existing_patches.iter().find(|event| {
+                event.get("content").and_then(Value::as_str) == Some(patch.as_str())
+                    && event
+                        .get("tags_truncated")
+                        .and_then(Value::as_bool)
+                        .is_none_or(|truncated| !truncated)
+            });
+            if let Some(existing) = already_published {
+                let event_id = existing
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                predecessor = Some((event_id.clone(), None));
+                published.push(json!({
+                    "index": index,
+                    "event_id": event_id,
+                    "deduplicated": true,
+                }));
+                continue;
+            }
             let commit_id = patch
                 .split_whitespace()
                 .nth(1)
@@ -543,7 +630,7 @@ impl Engine {
         }))
     }
 
-    pub(crate) async fn op_am(&self, ctx: &OpCtx<'_>, request: &Value) -> Result<Value, String> {
+    pub(crate) async fn op_am(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let pointer = required_str(request, "nevent")?;
         ctx.progress(format!("resolving patch series {pointer}"));
@@ -559,7 +646,7 @@ impl Engine {
         }))
     }
 
-    async fn resolve_patch_series(&self, pointer: &str) -> Result<Vec<String>, String> {
+    async fn resolve_patch_series(&self, pointer: &str) -> StringResult<Vec<String>> {
         let (mut id, mut hints) = parse_event_pointer(pointer)?;
         let mut patches = Vec::new();
         let mut expected_author: Option<String> = None;
@@ -635,7 +722,7 @@ impl Engine {
         Ok(patches)
     }
 
-    async fn load_pr(&self, pointer: &str) -> Result<PrInfo, String> {
+    async fn load_pr(&self, pointer: &str) -> StringResult<PrInfo> {
         let (root_id, hints) = parse_event_pointer(pointer)?;
         let root = self.fetch_event_by_id(&root_id, &hints).await?;
         let core = core_event(&root)?;
@@ -714,7 +801,7 @@ impl Engine {
         })
     }
 
-    async fn fetch_event_by_id(&self, id: &str, relay_hints: &[String]) -> Result<Value, String> {
+    async fn fetch_event_by_id(&self, id: &str, relay_hints: &[String]) -> StringResult<Value> {
         let events = self
             .nostr
             .fetch_events(hkask_mcp_nostr_client::server::FetchEventsRequest {
@@ -735,7 +822,7 @@ impl Engine {
     }
 }
 
-fn parse_event_pointer(raw: &str) -> Result<(String, Vec<String>), String> {
+fn parse_event_pointer(raw: &str) -> StringResult<(String, Vec<String>)> {
     let trimmed = raw.trim();
     if trimmed.starts_with("nevent1") {
         let Nip19::Event(event) =
@@ -766,7 +853,7 @@ fn encode_nevent(
     relays: &[String],
     author: &str,
     kind: u16,
-) -> Result<String, String> {
+) -> StringResult<String> {
     let id = EventId::from_hex(event_id).map_err(|error| error.to_string())?;
     let mut pointer = Nip19Event::new(id).kind(Kind::from_u16(kind));
     if let Ok(author) = PublicKey::from_hex(author) {
@@ -781,7 +868,7 @@ fn encode_nevent(
     pointer.to_bech32().map_err(|error| error.to_string())
 }
 
-fn core_event(value: &Value) -> Result<hkask_nostr_core::Event, String> {
+fn core_event(value: &Value) -> StringResult<hkask_nostr_core::Event> {
     // `nostr_fetch_events` adds a `served_by` provenance field to the NIP-01
     // event. The verified core parser accepts the event itself, not transport
     // metadata, so project the canonical fields before parsing.
@@ -799,7 +886,7 @@ fn core_event(value: &Value) -> Result<hkask_nostr_core::Event, String> {
     hkask_nostr_core::Event::from_json(&json).map_err(|error| error.to_string())
 }
 
-fn decode_hex_32(raw: &str) -> Result<[u8; 32], String> {
+fn decode_hex_32(raw: &str) -> StringResult<[u8; 32]> {
     let bytes = hex::decode(raw).map_err(|error| error.to_string())?;
     <[u8; 32]>::try_from(bytes).map_err(|_| "expected 32 bytes".to_string())
 }

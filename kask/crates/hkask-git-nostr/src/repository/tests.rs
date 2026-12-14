@@ -283,6 +283,7 @@ fn announcement_exposes_metadata_and_uses_owner_tie_order() {
             "https://git.example/project".to_string(),
             "ssh://git.example/project".to_string(),
         ],
+        web_urls: Vec::new(),
         relays: vec!["wss://relay.one".to_string(), "wss://relay.two".to_string()],
         earliest_unique_commit: Some(euc),
         maintainers: vec![*maintainer.public_key().as_bytes()],

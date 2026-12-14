@@ -1,6 +1,7 @@
 //! Git child-process boundary. Every child is scrubbed of Nostr signing
 //! variables after caller environment is applied, non-interactive, and bounded.
 
+use crate::StringResult;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -21,7 +22,7 @@ pub struct GitOutput {
 }
 
 impl GitOutput {
-    pub fn ensure(&self, action: &str) -> Result<(), String> {
+    pub fn ensure(&self, action: &str) -> StringResult<()> {
         if self.success {
             return Ok(());
         }
@@ -94,7 +95,7 @@ impl Git {
         args: &[&str],
         stdin: Option<&str>,
         timeout: Duration,
-    ) -> Result<GitOutput, String> {
+    ) -> StringResult<GitOutput> {
         let mut command = self.command();
         command
             .args(args)
@@ -135,20 +136,20 @@ impl Git {
         })
     }
 
-    pub async fn ok(&self, args: &[&str], timeout: Duration) -> Result<String, String> {
+    pub async fn ok(&self, args: &[&str], timeout: Duration) -> StringResult<String> {
         let output = self.run(args, None, timeout).await?;
         output.ensure(&format!("git {}", args.join(" ")))?;
         Ok(output.stdout)
     }
 
-    pub async fn init(&self) -> Result<(), String> {
+    pub async fn init(&self) -> StringResult<()> {
         std::fs::create_dir_all(&self.repo)
             .map_err(|error| format!("create {}: {error}", self.repo.display()))?;
         self.ok(&["init", "-b", "main"], DEFAULT_TIMEOUT).await?;
         Ok(())
     }
 
-    pub async fn current_branch(&self) -> Result<String, String> {
+    pub async fn current_branch(&self) -> StringResult<String> {
         let branch = self
             .ok(&["symbolic-ref", "--short", "-q", "HEAD"], DEFAULT_TIMEOUT)
             .await?;
@@ -159,7 +160,7 @@ impl Git {
         Ok(branch.to_string())
     }
 
-    pub async fn rev_parse(&self, rev: &str) -> Result<String, String> {
+    pub async fn rev_parse(&self, rev: &str) -> StringResult<String> {
         Ok(self
             .ok(&["rev-parse", rev], DEFAULT_TIMEOUT)
             .await?
@@ -167,7 +168,7 @@ impl Git {
             .to_string())
     }
 
-    pub async fn remotes(&self) -> Result<Vec<String>, String> {
+    pub async fn remotes(&self) -> StringResult<Vec<String>> {
         Ok(self
             .ok(&["remote"], DEFAULT_TIMEOUT)
             .await?
@@ -178,7 +179,7 @@ impl Git {
             .collect())
     }
 
-    pub async fn remote_urls(&self, remote: &str, push: bool) -> Result<Vec<String>, String> {
+    pub async fn remote_urls(&self, remote: &str, push: bool) -> StringResult<Vec<String>> {
         let mut args = vec!["remote", "get-url", "--all"];
         if push {
             args.push("--push");
@@ -194,7 +195,7 @@ impl Git {
             .collect())
     }
 
-    pub async fn remote_url(&self, remote: &str, push: bool) -> Result<String, String> {
+    pub async fn remote_url(&self, remote: &str, push: bool) -> StringResult<String> {
         self.remote_urls(remote, push)
             .await?
             .into_iter()
@@ -202,19 +203,19 @@ impl Git {
             .ok_or_else(|| format!("remote `{remote}` has no URL"))
     }
 
-    pub async fn add_remote(&self, name: &str, url: &str) -> Result<(), String> {
+    pub async fn add_remote(&self, name: &str, url: &str) -> StringResult<()> {
         self.ok(&["remote", "add", name, url], DEFAULT_TIMEOUT)
             .await?;
         Ok(())
     }
 
-    pub async fn rename_remote(&self, old: &str, new: &str) -> Result<(), String> {
+    pub async fn rename_remote(&self, old: &str, new: &str) -> StringResult<()> {
         self.ok(&["remote", "rename", old, new], DEFAULT_TIMEOUT)
             .await?;
         Ok(())
     }
 
-    pub async fn config_get(&self, key: &str) -> Result<Option<String>, String> {
+    pub async fn config_get(&self, key: &str) -> StringResult<Option<String>> {
         let output = self
             .run(
                 &["config", "--local", "--get", "--", key],
@@ -231,7 +232,7 @@ impl Git {
         Ok(Some(output.stdout.trim().to_string()).filter(|value| !value.is_empty()))
     }
 
-    pub async fn config_get_all(&self, key: &str) -> Result<Vec<String>, String> {
+    pub async fn config_get_all(&self, key: &str) -> StringResult<Vec<String>> {
         let output = self
             .run(
                 &["config", "--local", "--null", "--get-all", "--", key],
@@ -254,7 +255,7 @@ impl Git {
             .collect())
     }
 
-    pub async fn config_regexp(&self, pattern: &str) -> Result<Vec<(String, String)>, String> {
+    pub async fn config_regexp(&self, pattern: &str) -> StringResult<Vec<(String, String)>> {
         let output = self
             .run(
                 &["config", "--local", "--null", "--get-regexp", pattern],
@@ -280,7 +281,7 @@ impl Git {
             .collect())
     }
 
-    pub async fn config_set(&self, key: &str, value: &str) -> Result<(), String> {
+    pub async fn config_set(&self, key: &str, value: &str) -> StringResult<()> {
         self.ok(
             &["config", "--local", "--replace-all", "--", key, value],
             DEFAULT_TIMEOUT,
@@ -289,7 +290,7 @@ impl Git {
         Ok(())
     }
 
-    pub async fn config_add(&self, key: &str, value: &str) -> Result<(), String> {
+    pub async fn config_add(&self, key: &str, value: &str) -> StringResult<()> {
         self.ok(
             &["config", "--local", "--add", "--", key, value],
             DEFAULT_TIMEOUT,
@@ -298,7 +299,7 @@ impl Git {
         Ok(())
     }
 
-    pub async fn config_unset_all(&self, key: &str) -> Result<(), String> {
+    pub async fn config_unset_all(&self, key: &str) -> StringResult<()> {
         let output = self
             .run(
                 &["config", "--local", "--unset-all", "--", key],
@@ -316,7 +317,7 @@ impl Git {
         &self,
         fetch_urls: &[String],
         push: &str,
-    ) -> Result<(), String> {
+    ) -> StringResult<()> {
         let key = format!("url.{push}.pushinsteadof");
         let existing = self
             .run(
@@ -369,7 +370,7 @@ impl Git {
         Ok(())
     }
 
-    pub async fn ls_remote(&self, target: &str) -> Result<RemoteSnapshot, String> {
+    pub async fn ls_remote(&self, target: &str) -> StringResult<RemoteSnapshot> {
         let output = self
             .run(&["ls-remote", "--symref", target], None, NETWORK_TIMEOUT)
             .await?;
@@ -377,7 +378,7 @@ impl Git {
         Ok(parse_ls_remote(&output.stdout))
     }
 
-    pub async fn advertises_commit(&self, target: &str, commit: &str) -> Result<bool, String> {
+    pub async fn advertises_commit(&self, target: &str, commit: &str) -> StringResult<bool> {
         Ok(self
             .ls_remote(target)
             .await?
@@ -391,7 +392,7 @@ impl Git {
         target: &str,
         refspec: &str,
         force: bool,
-    ) -> Result<GitOutput, String> {
+    ) -> StringResult<GitOutput> {
         let mut args = vec!["push", "--porcelain"];
         if force {
             args.push("--force-with-lease");
@@ -401,7 +402,7 @@ impl Git {
         self.run(&args, None, NETWORK_TIMEOUT).await
     }
 
-    pub async fn fetch(&self, remote: &str, refspec: Option<&str>) -> Result<GitOutput, String> {
+    pub async fn fetch(&self, remote: &str, refspec: Option<&str>) -> StringResult<GitOutput> {
         let mut args = vec!["fetch", "--", remote];
         if let Some(refspec) = refspec {
             args.push(refspec);
@@ -414,7 +415,7 @@ impl Git {
         remote: &str,
         branch: Option<&str>,
         rebase: bool,
-    ) -> Result<GitOutput, String> {
+    ) -> StringResult<GitOutput> {
         let mut args = vec!["pull"];
         if rebase {
             args.push("--rebase");
@@ -430,7 +431,7 @@ impl Git {
         source: &str,
         directory: &Path,
         timeout: Duration,
-    ) -> Result<GitOutput, String> {
+    ) -> StringResult<GitOutput> {
         let mut command = Command::new("git");
         command
             .arg("clone")
@@ -464,7 +465,7 @@ impl Git {
         })
     }
 
-    pub async fn fetch_url_commit(&self, url: &str, commit: &str) -> Result<(), String> {
+    pub async fn fetch_url_commit(&self, url: &str, commit: &str) -> StringResult<()> {
         let output = self
             .run(
                 &["fetch", "--no-tags", "--", url, commit],
@@ -485,7 +486,7 @@ impl Git {
         .is_ok_and(|output| output.success)
     }
 
-    pub async fn is_ancestor(&self, ancestor: &str, commit: &str) -> Result<bool, String> {
+    pub async fn is_ancestor(&self, ancestor: &str, commit: &str) -> StringResult<bool> {
         let output = self
             .run(
                 &["merge-base", "--is-ancestor", ancestor, commit],
@@ -500,7 +501,7 @@ impl Git {
         }
     }
 
-    pub async fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>, String> {
+    pub async fn merge_base(&self, a: &str, b: &str) -> StringResult<Option<String>> {
         let output = self
             .run(&["merge-base", a, b], None, DEFAULT_TIMEOUT)
             .await?;
@@ -510,13 +511,13 @@ impl Git {
         Ok(Some(output.stdout.trim().to_string()))
     }
 
-    pub async fn checkout_new_branch(&self, branch: &str, commit: &str) -> Result<(), String> {
+    pub async fn checkout_new_branch(&self, branch: &str, commit: &str) -> StringResult<()> {
         self.ok(&["checkout", "-b", branch, commit], DEFAULT_TIMEOUT)
             .await?;
         Ok(())
     }
 
-    pub async fn log_subject(&self, rev: &str) -> Result<String, String> {
+    pub async fn log_subject(&self, rev: &str) -> StringResult<String> {
         Ok(self
             .ok(&["log", "-1", "--pretty=%s", rev], DEFAULT_TIMEOUT)
             .await?
@@ -524,7 +525,7 @@ impl Git {
             .to_string())
     }
 
-    pub async fn log_body(&self, rev: &str) -> Result<String, String> {
+    pub async fn log_body(&self, rev: &str) -> StringResult<String> {
         Ok(self
             .ok(&["log", "-1", "--pretty=%b", rev], DEFAULT_TIMEOUT)
             .await?
@@ -532,7 +533,7 @@ impl Git {
             .to_string())
     }
 
-    pub async fn format_patches(&self, range: &str) -> Result<Vec<String>, String> {
+    pub async fn format_patches(&self, range: &str) -> StringResult<Vec<String>> {
         let output = self
             .run(
                 &["format-patch", "--stdout", "--no-signature", range],
@@ -544,12 +545,12 @@ impl Git {
         Ok(split_format_patches(&output.stdout))
     }
 
-    pub async fn am(&self, patches: &str) -> Result<GitOutput, String> {
+    pub async fn am(&self, patches: &str) -> StringResult<GitOutput> {
         self.run(&["am", "--3way", "-"], Some(patches), NETWORK_TIMEOUT)
             .await
     }
 
-    pub async fn mirror_clone(source: &str, destination: &Path) -> Result<(), String> {
+    pub async fn mirror_clone(source: &str, destination: &Path) -> StringResult<()> {
         let mut command = Command::new("git");
         command
             .arg("clone")
@@ -579,7 +580,7 @@ impl Git {
         Ok(())
     }
 
-    pub async fn fsck_full(&self) -> Result<String, String> {
+    pub async fn fsck_full(&self) -> StringResult<String> {
         let output = self
             .run(&["fsck", "--full", "--no-dangling"], None, NETWORK_TIMEOUT)
             .await?;
@@ -587,7 +588,7 @@ impl Git {
         Ok(output.stdout)
     }
 
-    pub async fn show_ref(&self) -> Result<BTreeMap<String, String>, String> {
+    pub async fn show_ref(&self) -> StringResult<BTreeMap<String, String>> {
         let output = self.run(&["show-ref"], None, DEFAULT_TIMEOUT).await?;
         if !output.success && output.code != Some(1) {
             output.ensure("git show-ref")?;
@@ -601,7 +602,7 @@ impl Git {
         Ok(refs)
     }
 
-    pub async fn head_branch(&self) -> Result<Option<String>, String> {
+    pub async fn head_branch(&self) -> StringResult<Option<String>> {
         let output = self
             .run(&["symbolic-ref", "-q", "HEAD"], None, DEFAULT_TIMEOUT)
             .await?;
@@ -623,14 +624,14 @@ impl Git {
             .is_ok_and(|output| output.success && !output.stdout.trim().is_empty())
     }
 
-    pub async fn lfs_fetch_all(&self) -> Result<(), String> {
+    pub async fn lfs_fetch_all(&self) -> StringResult<()> {
         let output = self
             .run(&["lfs", "fetch", "--all"], None, NETWORK_TIMEOUT)
             .await?;
         output.ensure("git lfs fetch --all")
     }
 
-    pub async fn lfs_checkout(&self) -> Result<(), String> {
+    pub async fn lfs_checkout(&self) -> StringResult<()> {
         let output = self
             .run(&["lfs", "checkout"], None, NETWORK_TIMEOUT)
             .await?;
@@ -641,7 +642,7 @@ impl Git {
         self.repo.join(".git").join("lfs").join("objects")
     }
 
-    pub async fn submodule_entries(&self) -> Result<Vec<(String, String)>, String> {
+    pub async fn submodule_entries(&self) -> StringResult<Vec<(String, String)>> {
         if !self.repo.join(".gitmodules").exists() {
             return Ok(Vec::new());
         }

@@ -1,5 +1,6 @@
 //! Managed Git-Nostr operation MCP surface.
 
+use crate::StringResult;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -150,7 +151,7 @@ impl OperationRunner {
         kind: &str,
         request: OperationRequest,
         idempotency_key: Option<String>,
-    ) -> Result<OperationRecord, String> {
+    ) -> StringResult<OperationRecord> {
         if let Some(key) = &idempotency_key {
             if let Some(existing) = self.engine.store.find_by_idempotency_key(key) {
                 return Ok(existing);
@@ -181,7 +182,7 @@ impl OperationRunner {
         let engine = self.engine.clone();
         let cancels = self.cancels.clone();
         let request_value = request.value();
-        let task_id = id.clone();
+        let task_id = id;
         tokio::spawn(async move {
             let permit = tokio::select! {
                 _ = token.cancelled() => {
@@ -219,7 +220,7 @@ impl OperationRunner {
         Ok(record)
     }
 
-    pub fn cancel(&self, id: &str) -> Result<OperationRecord, String> {
+    pub fn cancel(&self, id: &str) -> StringResult<OperationRecord> {
         let record = self
             .engine
             .store
@@ -249,7 +250,7 @@ impl OperationRunner {
             .map_err(|error| error.to_string())
     }
 
-    pub fn retry(&self, id: &str) -> Result<OperationRecord, String> {
+    pub fn retry(&self, id: &str) -> StringResult<OperationRecord> {
         let previous = self
             .engine
             .store
@@ -260,6 +261,16 @@ impl OperationRunner {
                 "hosting login cannot be retried from a redacted receipt; run login again"
                     .to_string(),
             );
+        }
+        if !matches!(
+            previous.state,
+            OperationState::Failed | OperationState::Cancelled | OperationState::Reconciling
+        ) {
+            return Err(format!(
+                "operation {} is {}; only failed, cancelled, or reconciling operations can be retried",
+                previous.id,
+                previous.state.as_str()
+            ));
         }
         let request: OperationRequest = serde_json::from_value(previous.request.clone())
             .map_err(|error| format!("stored operation request cannot be replayed: {error}"))?;
@@ -773,6 +784,27 @@ impl GitNostrServer {
     }
 
     #[tool(
+        description = "Check an independent object-store mirror's freshness against its source: compares all branch/tag tips and HEAD, reports missing, stale, and extra refs, and records the verification time. Read-only."
+    )]
+    pub async fn git_nostr_backup_status(
+        &self,
+        Parameters(request): Parameters<OperationRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "git_nostr_backup_status", async {
+            require(&request.repo_path, "repo_path")?;
+            require(&request.backup_dir, "backup_dir")?;
+            let value = self
+                .runner
+                .engine
+                .backup_status(&request.value())
+                .await
+                .map_err(McpToolError::invalid_argument)?;
+            Ok(value)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Restore a repository from the independent object store into a fresh directory, verify refs/HEAD/object connectivity with git fsck --full, restore LFS objects when present, and reapply branch/PR associations. Never contacts GitHub."
     )]
     pub async fn git_nostr_restore(
@@ -831,7 +863,7 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
         move |ctx: hkask_mcp_server::ServerContext| {
             Ok(GitNostrServer {
                 webid: ctx.webid,
-                runner: runner.clone(),
+                runner,
             })
         },
         Vec::new(),

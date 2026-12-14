@@ -1,6 +1,7 @@
 //! Backing Git object-store providers. Hosting credentials live in Git's
 //! credential helpers and are never Nostr signing keys.
 
+use crate::StringResult;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -63,7 +64,7 @@ impl HostingSettings {
         }
     }
 
-    pub fn provider_name(&self, requested: Option<&str>) -> Result<String, String> {
+    pub fn provider_name(&self, requested: Option<&str>) -> StringResult<String> {
         let name = requested
             .map(str::trim)
             .filter(|name| !name.is_empty())
@@ -98,7 +99,7 @@ pub enum HostingProvider {
 }
 
 impl HostingProvider {
-    pub fn parse(name: &str) -> Result<Self, String> {
+    pub fn parse(name: &str) -> StringResult<Self> {
         match name {
             "github" => Ok(Self::GitHub),
             "gitlab" => Ok(Self::GitLab),
@@ -129,7 +130,7 @@ impl HostingProvider {
         token: &str,
         username_hint: Option<&str>,
         git: &Git,
-    ) -> Result<String, String> {
+    ) -> StringResult<String> {
         let token = token.trim();
         if token.is_empty() {
             return Err("a hosting access token is required".to_string());
@@ -164,7 +165,7 @@ impl HostingProvider {
         settings: &HostingSettings,
         repo_id: &str,
         git: &Git,
-    ) -> Result<RepositoryPlan, String> {
+    ) -> StringResult<RepositoryPlan> {
         validate_repo_id(repo_id)?;
         match self {
             Self::GitHub => {
@@ -240,15 +241,20 @@ impl HostingProvider {
         settings: &HostingSettings,
         repo_id: &str,
         git: &Git,
-    ) -> Result<(), String> {
+    ) -> StringResult<()> {
         validate_repo_id(repo_id)?;
         match self {
             Self::GitHub => {
                 let token = github_token(git)
                     .await?
                     .ok_or_else(|| "no GitHub login; run Git Nostr login first".to_string())?;
+                let create_url = if settings.namespace.is_empty() {
+                    "https://api.github.com/user/repos".to_string()
+                } else {
+                    format!("https://api.github.com/orgs/{}/repos", settings.namespace)
+                };
                 let response = http_client()?
-                    .post("https://api.github.com/user/repos")
+                    .post(create_url)
                     .bearer_auth(&token)
                     .header("Accept", "application/vnd.github+json")
                     .header("User-Agent", "zed-kask-git-nostr")
@@ -266,14 +272,21 @@ impl HostingProvider {
                     .await?
                     .ok_or_else(|| "no GitLab login; run Git Nostr login first".to_string())?;
                 let base = settings.gitlab_url.trim_end_matches('/');
-                let response = http_client()?
+                let client = http_client()?;
+                let mut form = vec![
+                    ("name", repo_id.to_string()),
+                    ("path", repo_id.to_string()),
+                    ("visibility", "private".to_string()),
+                ];
+                if !settings.namespace.is_empty() {
+                    let namespace_id =
+                        gitlab_namespace_id(&client, &token, base, &settings.namespace).await?;
+                    form.push(("namespace_id", namespace_id.to_string()));
+                }
+                let response = client
                     .post(format!("{base}/api/v4/projects"))
                     .header("PRIVATE-TOKEN", &token)
-                    .form(&[
-                        ("name", repo_id),
-                        ("path", repo_id),
-                        ("visibility", "private"),
-                    ])
+                    .form(&form)
                     .send()
                     .await
                     .map_err(|error| format!("create GitLab project: {error}"))?;
@@ -299,7 +312,7 @@ impl HostingProvider {
                         return Err(format!("custom repository already exists: {repo_path}"));
                     }
                     let output = Command::new("git")
-                        .args(["init", "--bare", &repo_path])
+                        .args(["init", "--bare", "-b", "main", &repo_path])
                         .env("GIT_TERMINAL_PROMPT", "0")
                         .output()
                         .await
@@ -321,6 +334,8 @@ impl HostingProvider {
                     .arg("git")
                     .arg("init")
                     .arg("--bare")
+                    .arg("-b")
+                    .arg("main")
                     .arg(&repo_path)
                     .env("GIT_TERMINAL_PROMPT", "0")
                     .kill_on_drop(true);
@@ -340,7 +355,7 @@ impl HostingProvider {
     }
 }
 
-fn http_client() -> Result<reqwest::Client, String> {
+fn http_client() -> StringResult<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .redirect_policy(reqwest::redirect::Policy::none())
@@ -358,7 +373,7 @@ struct GitLabUser {
     username: String,
 }
 
-async fn github_get<T: serde::de::DeserializeOwned>(token: &str, url: &str) -> Result<T, String> {
+async fn github_get<T: serde::de::DeserializeOwned>(token: &str, url: &str) -> StringResult<T> {
     let response = http_client()?
         .get(url)
         .bearer_auth(token)
@@ -393,7 +408,7 @@ async fn github_error(action: &str, response: reqwest::Response) -> String {
     }
 }
 
-async fn gitlab_get<T: serde::de::DeserializeOwned>(token: &str, url: &str) -> Result<T, String> {
+async fn gitlab_get<T: serde::de::DeserializeOwned>(token: &str, url: &str) -> StringResult<T> {
     let response = http_client()?
         .get(url)
         .header("PRIVATE-TOKEN", token)
@@ -407,6 +422,34 @@ async fn gitlab_get<T: serde::de::DeserializeOwned>(token: &str, url: &str) -> R
         .json()
         .await
         .map_err(|error| format!("GitLab response was not valid JSON: {error}"))
+}
+
+async fn gitlab_namespace_id(
+    client: &reqwest::Client,
+    token: &str,
+    base: &str,
+    namespace: &str,
+) -> StringResult<u64> {
+    let response = client
+        .get(format!("{base}/api/v4/namespaces"))
+        .header("PRIVATE-TOKEN", token)
+        .query(&[("search", namespace)])
+        .send()
+        .await
+        .map_err(|error| format!("GitLab namespace lookup: {error}"))?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(gitlab_error("GitLab namespace lookup", response).await);
+    }
+    let namespaces: Vec<serde_json::Value> = response
+        .json()
+        .await
+        .map_err(|error| format!("GitLab namespace response: {error}"))?;
+    namespaces
+        .iter()
+        .find(|entry| entry.get("full_path").and_then(|v| v.as_str()) == Some(namespace))
+        .or_else(|| namespaces.first())
+        .and_then(|entry| entry.get("id").and_then(|v| v.as_u64()))
+        .ok_or_else(|| format!("GitLab namespace `{namespace}` was not found"))
 }
 
 async fn gitlab_error(action: &str, response: reqwest::Response) -> String {
@@ -427,7 +470,7 @@ async fn gitlab_error(action: &str, response: reqwest::Response) -> String {
     }
 }
 
-async fn github_token(git: &Git) -> Result<Option<String>, String> {
+async fn github_token(git: &Git) -> StringResult<Option<String>> {
     if let Some((_, token)) = credential_fill(git, GITHUB_CREDENTIAL_URL).await? {
         return Ok(Some(token));
     }
@@ -441,7 +484,7 @@ async fn github_token(git: &Git) -> Result<Option<String>, String> {
     Ok(None)
 }
 
-async fn gitlab_token(git: &Git) -> Result<Option<String>, String> {
+async fn gitlab_token(git: &Git) -> StringResult<Option<String>> {
     Ok(credential_fill(git, GITLAB_CREDENTIAL_URL)
         .await?
         .map(|(_, token)| token))
@@ -450,7 +493,7 @@ async fn gitlab_token(git: &Git) -> Result<Option<String>, String> {
 async fn credential_fill(
     git: &Git,
     credential_url: &str,
-) -> Result<Option<(String, String)>, String> {
+) -> StringResult<Option<(String, String)>> {
     let input = format!("url={credential_url}\n\n");
     let output = git
         .run(
@@ -482,7 +525,7 @@ async fn credential_approve(
     credential_url: &str,
     username: &str,
     password: &str,
-) -> Result<(), String> {
+) -> StringResult<()> {
     let input = format!("url={credential_url}\nusername={username}\npassword={password}\n\n");
     let output = git
         .run(
@@ -494,7 +537,7 @@ async fn credential_approve(
     output.ensure("git credential approve")
 }
 
-fn validate_repo_id(repo_id: &str) -> Result<(), String> {
+fn validate_repo_id(repo_id: &str) -> StringResult<()> {
     if repo_id.is_empty()
         || repo_id.len() > 100
         || !repo_id
@@ -508,7 +551,7 @@ fn validate_repo_id(repo_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_remote_path(path: &str) -> Result<(), String> {
+fn validate_remote_path(path: &str) -> StringResult<()> {
     if path.is_empty()
         || !path.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'-' | b'.' | b'~')
@@ -519,7 +562,7 @@ fn validate_remote_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_ssh_target(target: &str) -> Result<(), String> {
+fn validate_ssh_target(target: &str) -> StringResult<()> {
     if target.is_empty()
         || target.starts_with('-')
         || !target
@@ -538,7 +581,7 @@ fn join_url(base: &str, repo_id: &str) -> String {
 pub fn copy_dir_recursive(
     source: &std::path::Path,
     target: &std::path::Path,
-) -> Result<usize, String> {
+) -> StringResult<usize> {
     std::fs::create_dir_all(target)
         .map_err(|error| format!("create {}: {error}", target.display()))?;
     let mut copied = 0;

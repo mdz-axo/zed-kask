@@ -2,6 +2,8 @@
 //! independent object-store backup/restore path. No network or live Nostr
 //! publication is used.
 
+#![allow(clippy::disallowed_methods)]
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -133,6 +135,13 @@ async fn backup_and_restore_round_trip_without_github() {
     let operation_id = body["operation_id"].as_str().expect("operation id");
     let receipt = wait_for_terminal(&server, operation_id).await;
     assert_eq!(receipt["state"], "succeeded", "{receipt}");
+    let retry = server
+        .git_nostr_operation_retry(Parameters(OperationIdRequest {
+            operation_id: receipt["id"].as_str().unwrap().to_string(),
+        }))
+        .await
+        .expect_err("a succeeded operation must not be replayed");
+    assert!(retry.to_string().contains("only failed"), "{retry}");
     assert_eq!(receipt["result"]["refs_match"], true, "{receipt}");
     assert_eq!(receipt["result"]["head_match"], true, "{receipt}");
     assert!(
@@ -142,6 +151,41 @@ async fn backup_and_restore_round_trip_without_github() {
     assert!(backup.join("repo.git").is_dir());
     assert!(backup.join("nostr-metadata.json").is_file());
     assert!(backup.join("local-metadata.json").is_file());
+
+    let status = server
+        .git_nostr_backup_status(Parameters(OperationRequest {
+            repo_path: Some(work.to_string_lossy().to_string()),
+            backup_dir: Some(backup.to_string_lossy().to_string()),
+            ..Default::default()
+        }))
+        .await
+        .expect("backup status");
+    let status = parse_envelope(&status);
+    assert_eq!(status["fresh"], true, "{status}");
+    let backed_up_main = git(&work, &["rev-parse", "refs/heads/main"]);
+
+    // A new source commit makes the mirror observably stale.
+    std::fs::write(work.join("README.md"), "independent backup\nstale\n").unwrap();
+    git(&work, &["add", "README.md"]);
+    git(&work, &["commit", "-m", "stale the mirror"]);
+    git(&work, &["push", "origin", "main"]);
+    let status = server
+        .git_nostr_backup_status(Parameters(OperationRequest {
+            repo_path: Some(work.to_string_lossy().to_string()),
+            backup_dir: Some(backup.to_string_lossy().to_string()),
+            ..Default::default()
+        }))
+        .await
+        .expect("backup status");
+    let status = parse_envelope(&status);
+    assert_eq!(status["fresh"], false, "{status}");
+    assert!(
+        !status["missing_or_stale"]
+            .as_array()
+            .expect("missing array")
+            .is_empty(),
+        "{status}"
+    );
 
     let response = server
         .git_nostr_restore(Parameters(OperationRequest {
@@ -160,7 +204,7 @@ async fn backup_and_restore_round_trip_without_github() {
     assert_eq!(receipt["result"]["head_match"], true, "{receipt}");
     assert_eq!(
         git(&restored, &["rev-parse", "refs/heads/main"]),
-        git(&work, &["rev-parse", "refs/heads/main"])
+        backed_up_main
     );
     assert_eq!(
         git(&restored, &["rev-parse", "refs/tags/v1.0.0"]),

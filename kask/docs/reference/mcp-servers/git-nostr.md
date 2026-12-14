@@ -1,7 +1,7 @@
 # Git Nostr MCP Server Reference
 
 **Crate:** `kask/mcp-servers/hkask-mcp-git-nostr`
-**Tools:** 23 — `git_nostr_operation_list`, `git_nostr_operation_status`, `git_nostr_operation_cancel`, `git_nostr_operation_retry`, `git_nostr_operation_receipt`, `git_nostr_repository_status`, `git_nostr_clone`, `git_nostr_fetch`, `git_nostr_pull`, `git_nostr_push`, `git_nostr_login`, `git_nostr_init`, `git_nostr_create`, `git_nostr_announce`, `git_nostr_fork`, `git_nostr_set_push_url`, `git_nostr_pr_open`, `git_nostr_pr_update`, `git_nostr_pr_checkout`, `git_nostr_send_patch`, `git_nostr_am`, `git_nostr_backup`, `git_nostr_restore` (pinned by `tool_surface_is_exactly_23_registered_tools`).
+**Tools:** 24 — `git_nostr_operation_list`, `git_nostr_operation_status`, `git_nostr_operation_cancel`, `git_nostr_operation_retry`, `git_nostr_operation_receipt`, `git_nostr_repository_status`, `git_nostr_clone`, `git_nostr_fetch`, `git_nostr_pull`, `git_nostr_push`, `git_nostr_login`, `git_nostr_init`, `git_nostr_create`, `git_nostr_announce`, `git_nostr_fork`, `git_nostr_set_push_url`, `git_nostr_pr_open`, `git_nostr_pr_update`, `git_nostr_pr_checkout`, `git_nostr_send_patch`, `git_nostr_am`, `git_nostr_backup`, `git_nostr_backup_status`, `git_nostr_restore` (pinned by `tool_surface_is_exactly_24_registered_tools`).
 
 **Auto-start:** Yes by default with the built-in fleet (`id: "git-nostr"`, `binary: "hkask-mcp-git-nostr"`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS`.
 
@@ -40,6 +40,10 @@ records. Custom provisioning creates a real bare repository over SSH
 `custom_clone_base_url` / `custom_push_base_url` as the advertised endpoints.
 
 ## Backup and restore
+
+`git_nostr_backup_status` compares the independent mirror's branch/tag tips and
+HEAD against the source and reports missing, stale, and extra refs with a
+verification timestamp, so mirror freshness is observable without a restore.
 
 `git_nostr_backup` mirrors the actual Git object database (`git clone
 --mirror`), all refs and HEAD, copies Git-LFS objects when `git-lfs` is

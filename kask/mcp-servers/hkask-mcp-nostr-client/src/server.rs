@@ -346,7 +346,8 @@ async fn fetch_nip05_names(
     claimed: &str,
     local: &str,
     domain: &str,
-) -> Result<serde_json::Map<String, Value>, String> {
+) -> Result<serde_json::Map<String, Value>, String> /* string-error-ok: NIP-05 fetch failure text is surfaced to the caller; no structured variant is needed. */
+{
     let allow_loopback = cfg!(feature = "test-fixture");
     let loopback_http =
         allow_loopback && (domain.starts_with("127.0.0.1:") || domain.starts_with("localhost:"));

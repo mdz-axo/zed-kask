@@ -527,6 +527,9 @@ async fn git_contribution_tools_round_trip_editor_signed_events() {
             patch_body: "From a Mon Sep 17 00:00:00 2001\nSubject: [PATCH] test\n".to_string(),
             commit_id: Some(commit.clone()),
             is_root: true,
+            is_root_revision: false,
+            predecessor_event_id: None,
+            predecessor_relay: None,
             earliest_unique_commit: Some(euc.clone()),
             visibility: None,
         }))
@@ -599,6 +602,9 @@ async fn git_contribution_tools_reject_invalid_inputs_before_signing() {
         patch_body: body,
         commit_id: Some(commit.clone()),
         is_root: true,
+        is_root_revision: false,
+        predecessor_event_id: None,
+        predecessor_relay: None,
         earliest_unique_commit: None,
         visibility: None,
     };
