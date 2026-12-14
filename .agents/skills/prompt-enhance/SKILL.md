@@ -182,13 +182,17 @@ Deliver the enhanced prompt directly in Markdown—never spend a `render_templat
 
 Copyable `render_template` contexts (required fields from each contract):
 
+- `prompt-enhance/enhance-classify`:
+  ```json
+  {"prompt": "<input prompt>", "effort": "medium", "output_format": "inline", "output_path": "", "context": {"target_model": "<optional>", "intended_consumer": "<optional>"}, "task": "<original user task>", "unfold_mode": "auto"}
+  ```
 - `prompt-enhance/enhance-rewrite`:
   ```json
-  {"prompt": "<original input prompt>", "prompt_type": "coding", "effort_tier": "high", "risks": [], "checkability_map": [], "task": "<original user task>", "prior_enhanced_prompt": "", "critic_feedback": []}
+  {"prompt": "<original input prompt>", "prompt_type": "coding", "effort_tier": "high", "risks": [], "checkability_map": [], "task": "<original user task>", "prior_enhanced_prompt": "", "critic_feedback": [], "unfold_mode_resolved": "rewrite_only", "finer_pico_framing": null, "reference_models": []}
   ```
 - `prompt-enhance/enhance-verify`:
   ```json
-  {"enhanced_prompt": "<rewritten prompt>", "original_prompt": "<original prompt>", "prompt_type": "coding", "effort_tier": "medium", "acceptance_criteria": [], "checkability_map": [], "attempt_id": 1, "reviewed_revision": 0, "round": 1}
+  {"enhanced_prompt": "<rewritten prompt>", "original_prompt": "<original prompt>", "prompt_type": "coding", "effort_tier": "medium", "acceptance_criteria": [], "checkability_map": [], "attempt_id": 1, "reviewed_revision": 0, "round": 1, "unfold_mode_resolved": "rewrite_only", "reference_models": [], "unfolded_plan": []}
   ```
 
 Regression scenarios and historical rulings live in `regression.md` (next to this file).

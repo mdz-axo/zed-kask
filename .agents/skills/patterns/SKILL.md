@@ -109,9 +109,22 @@ PD-1 rejects a routed claim whose `pattern` is not in the set; routing *correctn
 adjudicated by the operator when `confidence` is not `high`. If refused → stop and report
 the reason verbatim; do not re-route without new information.
 
+Copyable `render_template` context:
+
+```json
+{"problem": "<the observed behavior to route>", "context": {"domain": "<system or codebase>", "notes": "<optional routing context>"}}
+```
+
 ### Step 2 — Claim (P; answer spaces bounded, oracles named)
 
 Render `patterns/pattern-claim`. The judgments and their oracles:
+
+Copyable `render_template` context (`evidence` and `context` are optional;
+empty defaults are shown):
+
+```json
+{"pattern": "critical_transition", "observation": "<the observed behavior>", "evidence": [], "context": {"notes": "<optional claim context>"}}
+```
 
 - `pattern` — answer space: the eight IDs; oracle: PD-1 membership check.
 - `tier` — answer space: the three tiers; oracle: PD-2 (evidence-count rule).

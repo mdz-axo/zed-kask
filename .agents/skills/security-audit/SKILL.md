@@ -152,12 +152,14 @@ enforcement point in the same change.
 3. Call `render_template`:
    - template_ref: `"security-audit/map-surface"`
    - context (every contract field):
-     ```
+     ```json
      {
-       "task": "<the audit task as requested>",                          // required
-       "target_surface": "<crate path / MCP server / diff / surface>",    // required
-       "prior_findings": [<recalled finding objects>],                    // optional, default []
-       "enforced_ratchet": [<{"kind": "rules"|"check_script"|"test", "entry": "..."}>]  // optional, default []
+       "task": "<the audit task as requested>",
+       "target_surface": "<crate path / MCP server / diff / surface>",
+       "prior_findings": [],
+       "enforced_ratchet": [
+         {"kind": "rules|check_script|test", "entry": "<ratchet entry>"}
+       ]
      }
      ```
 4. Follow the rendered prompt and produce the `surface_map` object.
@@ -169,7 +171,18 @@ enforcement point in the same change.
    The harness self-validates every probe against planted fixtures (a broken instrument fails the run — never a silent pass) and emits JSONL: a `run` header (version-pinned), one `probe` row per surface class (file:line matches with the production/test-scoped split done mechanically), and a `summary` footer. Every production match must be adjudicated in step 3; a surface class claimed `checked` MUST have validated harness rows — SA-2 enforces this.
 2. Call `render_template`:
    - template_ref: `"security-audit/probe"`
-   - context: `{ "task": "<task>", "surface_map": <step 1 output> }`
+   - context:
+     ```json
+     {
+       "task": "<task>",
+       "surface_map": {
+         "target": "<target>",
+         "priority_surfaces": [
+           {"id": "S2", "name": "<surface>", "owasp": "LLM02:2025", "atlas": "AML.T0051", "enforced": false, "rationale": "<why it intersects>"}
+         ]
+       }
+     }
+     ```
    The harness output is the primary sweep ledger; agent-chosen sweeps run on top and MUST be prefixed `supplementary:` in their `sweep_command`.
 3. Execute any prescribed supplementary sweeps via `terminal`/`grep` with the known-positive rule as before; fold their results into the ledger.
 4. For supply-chain surfaces run `cargo deny --config kask/deny.toml check` and `cargo audit` when available; record skipped checks with the named reason, never silently.
@@ -179,7 +192,21 @@ enforcement point in the same change.
 
 1. Call `render_template`:
    - template_ref: `"security-audit/adjudicate"`
-   - context: `{ "task": "<task>", "surface_map": <step 1 output>, "raw_findings": <step 2 output> }`
+   - context:
+     ```json
+     {
+       "task": "<task>",
+       "surface_map": {
+         "target": "<target>",
+         "priority_surfaces": [
+           {"id": "S2", "name": "<surface>", "owasp": "LLM02:2025", "atlas": "AML.T0051", "enforced": false, "rationale": "<why it intersects>"}
+         ]
+       },
+       "raw_findings": [
+         {"id": "R-01", "surface_id": "S2", "file_line": "path:line", "evidence": "<verbatim>", "instrument_validated": true, "verified": true}
+       ]
+     }
+     ```
 2. Follow the rendered prompt: classify each verified finding against the
    OWASP LLM 2025 / ATLAS anchors, attach a falsifier (the probe that would
    disprove it), derive severity from constraint force, and produce the
@@ -347,7 +374,21 @@ from the adjudicated findings and surfaces, never from model arithmetic:
 
 1. Call `render_template`:
    - template_ref: `"security-audit/report"`
-   - context: `{ "task": "<task>", "surface_map": <step 1 output>, "adjudicated": <step 3 output> }` — the contract validates the nested `surface_map.target`, `surface_map.priority_surfaces`, `adjudicated.findings`, and `adjudicated.surfaces` fields, so a partial step-1/step-3 object fails with a named field instead of an opaque Jinja undefined error
+   - context (the contract validates the nested `surface_map.target`,
+     `surface_map.priority_surfaces`, `adjudicated.findings`, and
+     `adjudicated.surfaces` fields, so a partial step-1/step-3 object fails
+     with a named field instead of an opaque Jinja undefined error):
+     ```json
+     {
+       "task": "<task>",
+       "surface_map": {"target": "<target>", "priority_surfaces": []},
+       "adjudicated": {
+         "findings": [],
+         "surfaces": [],
+         "defense_layer_coverage": {"layers": [], "verdict": "Pass"}
+       }
+     }
+     ```
 2. Produce the report: verdict driven by blocker presence, findings grouped by
    severity, coverage honesty (`checked` / `not_checked` / `residual_risk` —
    never a bare clean bill), defense-layer coverage verdicts, and one ratchet
