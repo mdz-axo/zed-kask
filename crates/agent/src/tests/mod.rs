@@ -171,6 +171,7 @@ impl crate::TerminalHandle for FakeTerminalHandle {
 struct FakeSubagentHandle {
     session_id: acp_v2::SessionId,
     send_task: Shared<Task<String>>,
+    sent_messages: Rc<std::cell::RefCell<Vec<String>>>,
 }
 
 impl SubagentHandle for FakeSubagentHandle {
@@ -182,7 +183,8 @@ impl SubagentHandle for FakeSubagentHandle {
         0
     }
 
-    fn send(&self, _message: String, cx: &AsyncApp) -> Task<Result<String>> {
+    fn send(&self, message: String, cx: &AsyncApp) -> Task<Result<String>> {
+        self.sent_messages.borrow_mut().push(message);
         let task = self.send_task.clone();
         cx.background_spawn(async move { Ok(task.await) })
     }
@@ -196,6 +198,9 @@ pub(crate) struct FakeThreadEnvironment {
     terminal_output_limits: std::cell::RefCell<Vec<Option<u64>>>,
     subagent_models: std::cell::RefCell<Vec<Option<AgentModelId>>>,
     approved_delegations: std::cell::RefCell<Vec<hkask_kata_kanban::ApprovedDelegation>>,
+    resumed_delegations: std::cell::RefCell<Vec<hkask_kata_kanban::ApprovedDelegation>>,
+    cancelled_subagents: std::cell::RefCell<Vec<acp_v2::SessionId>>,
+    subagent_running: std::cell::Cell<bool>,
 }
 
 impl FakeThreadEnvironment {
@@ -213,6 +218,10 @@ impl FakeThreadEnvironment {
         }
     }
 
+    fn sent_messages(subagent_handle: &FakeSubagentHandle) -> Vec<String> {
+        subagent_handle.sent_messages.borrow().clone()
+    }
+
     pub(crate) fn terminal_creation_count(&self) -> usize {
         self.terminal_creations.load(Ordering::SeqCst)
     }
@@ -227,6 +236,14 @@ impl FakeThreadEnvironment {
 
     fn approved_delegations(&self) -> Vec<hkask_kata_kanban::ApprovedDelegation> {
         self.approved_delegations.borrow().clone()
+    }
+
+    fn resumed_delegations(&self) -> Vec<hkask_kata_kanban::ApprovedDelegation> {
+        self.resumed_delegations.borrow().clone()
+    }
+
+    fn cancelled_subagents(&self) -> Vec<acp_v2::SessionId> {
+        self.cancelled_subagents.borrow().clone()
     }
 }
 
@@ -280,6 +297,49 @@ impl crate::ThreadEnvironment for FakeThreadEnvironment {
             self.approved_delegations.borrow_mut().push(delegation);
         }
         self.create_subagent(label, model, prompt_variant, isolate_memory, cx)
+    }
+
+    fn resume_subagent(
+        &self,
+        _session_id: acp_v2::SessionId,
+        _cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        Ok(self
+            .subagent_handle
+            .clone()
+            .expect("Subagent handle not available on FakeThreadEnvironment")
+            as Rc<dyn SubagentHandle>)
+    }
+
+    fn is_subagent_idle(&self, _session_id: acp_v2::SessionId, _cx: &mut App) -> Result<bool> {
+        Ok(!self.subagent_running.get())
+    }
+
+    fn load_subagent_delegation(
+        &self,
+        _session_id: acp_v2::SessionId,
+        _cx: &mut App,
+    ) -> Result<Option<hkask_kata_kanban::ApprovedDelegation>> {
+        Ok(self.approved_delegations.borrow().first().cloned())
+    }
+
+    fn resume_subagent_with_delegation(
+        &self,
+        _session_id: acp_v2::SessionId,
+        delegation: hkask_kata_kanban::ApprovedDelegation,
+        _cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        self.resumed_delegations.borrow_mut().push(delegation);
+        Ok(self
+            .subagent_handle
+            .clone()
+            .expect("Subagent handle not available on FakeThreadEnvironment")
+            as Rc<dyn SubagentHandle>)
+    }
+
+    fn cancel_subagent(&self, session_id: acp_v2::SessionId, _cx: &mut App) -> Result<()> {
+        self.cancelled_subagents.borrow_mut().push(session_id);
+        Ok(())
     }
 }
 
@@ -8551,6 +8611,7 @@ async fn durable_spawn_rejection_creates_no_child(cx: &mut TestAppContext) {
         FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
             session_id: acp_v2::SessionId::new("must-not-exist"),
             send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
         }),
     );
     #[allow(clippy::arc_with_non_send_sync)]
@@ -8602,6 +8663,7 @@ async fn durable_spawn_delegate_mismatch_creates_no_child(cx: &mut TestAppContex
         FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
             session_id: acp_v2::SessionId::new("must-not-exist"),
             send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
         }),
     );
     #[allow(clippy::arc_with_non_send_sync)]
@@ -8655,6 +8717,7 @@ async fn durable_spawn_unsupported_checkpoint_creates_no_child(cx: &mut TestAppC
         FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
             session_id: acp_v2::SessionId::new("must-not-exist"),
             send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
         }),
     );
     #[allow(clippy::arc_with_non_send_sync)]
@@ -8715,6 +8778,7 @@ async fn durable_spawn_returns_and_persists_approved_delegation(cx: &mut TestApp
         FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
             session_id: acp_v2::SessionId::new("approved-subagent"),
             send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
         }),
     );
     #[allow(clippy::arc_with_non_send_sync)]
@@ -8775,6 +8839,7 @@ async fn test_spawn_agent_tool_forwards_explicit_model(cx: &mut TestAppContext) 
         FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
             session_id: acp_v2::SessionId::new("subagent-id"),
             send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
         }),
     );
     #[allow(clippy::arc_with_non_send_sync)]
@@ -15415,6 +15480,7 @@ async fn durable_spawn_retry_is_idempotent_and_records_ledger(cx: &mut TestAppCo
         FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
             session_id: acp_v2::SessionId::new("approved-subagent"),
             send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
         }),
     );
     #[allow(clippy::arc_with_non_send_sync)]
@@ -15514,6 +15580,7 @@ async fn durable_spawn_rejection_releases_execution_claim(cx: &mut TestAppContex
         FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
             session_id: acp_v2::SessionId::new("must-not-exist"),
             send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
         }),
     );
     #[allow(clippy::arc_with_non_send_sync)]
@@ -15574,6 +15641,7 @@ async fn durable_spawn_concurrent_retry_creates_one_child(cx: &mut TestAppContex
         FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
             session_id: acp_v2::SessionId::new("only-child"),
             send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
         }),
     );
     #[allow(clippy::arc_with_non_send_sync)]
@@ -15623,4 +15691,762 @@ async fn durable_spawn_concurrent_retry_creates_one_child(cx: &mut TestAppContex
         panic!("first durable spawn must succeed");
     };
     assert_eq!(environment.subagent_models().len(), 1);
+}
+
+fn execution_key_for_contract(contract: &hkask_kata_kanban::DelegationContract) -> String {
+    let digest = contract.digest().expect("contract digest");
+    let parent_session = format!(
+        "test-session:{}",
+        hkask_types::WebID::for_agent_name("operator-thread")
+    );
+    crate::delegation_ledger::delegation_execution_key(
+        &digest,
+        &parent_session,
+        &contract.task.reference_id,
+    )
+    .expect("execution key")
+}
+
+async fn reset_execution_to_executing(
+    cx: &mut TestAppContext,
+    contract: &hkask_kata_kanban::DelegationContract,
+) -> crate::delegation_ledger::DelegationExecution {
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .expect("database");
+    let key = execution_key_for_contract(contract);
+    let mut execution = database
+        .delegation_execution(key.clone())
+        .await
+        .expect("load execution")
+        .expect("execution exists");
+    execution.state = crate::delegation_ledger::DelegationExecutionState::Executing;
+    execution.terminal_receipt_json = None;
+    database
+        .update_delegation_execution(execution.clone())
+        .await
+        .expect("reset execution");
+    let connection = database.connection().lock();
+    let mut delete = connection
+        .exec_bound::<String>(
+            "DELETE FROM delegation_ledger WHERE ledger_key = ?1 AND kind = 'execution_terminated'",
+        )
+        .unwrap();
+    delete(key).unwrap();
+    execution
+}
+
+async fn clear_execution_and_ledger(
+    cx: &mut TestAppContext,
+    contract: &hkask_kata_kanban::DelegationContract,
+) {
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .expect("database");
+    let key = execution_key_for_contract(contract);
+    database
+        .delete_delegation_execution(key.clone())
+        .await
+        .expect("delete execution");
+    let connection = database.connection().lock();
+    let mut delete = connection
+        .exec_bound::<String>("DELETE FROM delegation_ledger WHERE ledger_key = ?1")
+        .unwrap();
+    delete(key).unwrap();
+}
+
+fn expired_approval(
+    contract: &hkask_kata_kanban::DelegationContract,
+    kind: hkask_kata_kanban::ApprovalKind,
+) -> (
+    hkask_kata_kanban::DelegationApproval,
+    hkask_kata_kanban::NativeApprovalBinding,
+) {
+    let interaction_id = format!("expired-{kind:?}");
+    let now = chrono::Utc::now();
+    let approval = hkask_kata_kanban::DelegationApproval::issue(
+        contract,
+        hkask_kata_kanban::NativeApprovalDecision {
+            approval_id: format!("approval:{interaction_id}"),
+            kind,
+            decision: hkask_kata_kanban::ApprovalDecision::Approved,
+            board_id: Some("board-1".into()),
+            task_id: Some(contract.task.reference_id.clone()),
+            checkpoint_id: None,
+            request_id: None,
+            approver_id: "operator".into(),
+            approved_at: now - chrono::Duration::hours(2),
+            expires_at: Some(now - chrono::Duration::hours(1)),
+            supersedes_approval_id: None,
+            receipt_id: format!("receipt:{interaction_id}"),
+            interaction_id: interaction_id.clone(),
+            session_id: "session-1".into(),
+            notes: None,
+        },
+    )
+    .expect("expired approval");
+    let binding = hkask_kata_kanban::NativeApprovalBinding {
+        approval_id: approval.approval_id.clone(),
+        interaction_id,
+        session_id: "session-1".into(),
+    };
+    (approval, binding)
+}
+
+#[gpui::test]
+async fn durable_resume_after_restart_preserves_bindings(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("approved-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
+        }),
+    );
+    let subagent_handle = environment.subagent_handle.clone().unwrap();
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let first = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(durable_spawn_input()), stream, cx)
+    });
+    for kind in ["envelope", "assignment"] {
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success {
+        session_id,
+        delegation: Some(approved),
+        ..
+    }) = first.await
+    else {
+        panic!("first durable spawn must succeed");
+    };
+    let contract = tool_delegation_contract();
+    let execution = reset_execution_to_executing(cx, &contract).await;
+
+    let mut resume_input = durable_spawn_input();
+    resume_input.session_id = Some(session_id.clone());
+    resume_input.message = "a different model-supplied message".into();
+    let (resume_stream, mut resume_receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let resume = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(resume_input), resume_stream, cx)
+    });
+    let authorization = resume_receiver.expect_authorization().await;
+    authorization
+        .response
+        .send(acp_thread::SelectedPermissionOutcome::new(
+            acp_v2::PermissionOptionId::new("approve_resume"),
+            acp_v2::PermissionOptionKind::AllowOnce,
+        ))
+        .expect("resume approval");
+    let Ok(SpawnAgentToolOutput::Success {
+        session_id: resumed_session,
+        ..
+    }) = resume.await
+    else {
+        panic!("resume must succeed");
+    };
+    assert_eq!(resumed_session, session_id);
+    assert_eq!(environment.resumed_delegations(), vec![approved]);
+    assert_eq!(environment.subagent_models().len(), 1);
+    let messages = FakeThreadEnvironment::sent_messages(&subagent_handle);
+    assert_eq!(messages.len(), 2);
+    assert!(messages[1].contains("bounded work"), "{}", messages[1]);
+    assert!(!messages[1].contains("a different model-supplied message"));
+
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .expect("database");
+    let replay = database
+        .verify_delegation_ledger(execution.execution_key)
+        .await
+        .expect("ledger replay");
+    assert_eq!(
+        replay.state,
+        crate::delegation_ledger::DelegationExecutionState::CompletedWorkerReport
+    );
+    assert!(
+        replay
+            .events
+            .iter()
+            .any(|event| event.kind == crate::delegation_ledger::DelegationEventKind::Resumed)
+    );
+}
+
+#[gpui::test]
+async fn durable_resume_imports_phase_2a_record_as_suspended(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("legacy-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
+        }),
+    );
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let first = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(durable_spawn_input()), stream, cx)
+    });
+    for kind in ["envelope", "assignment"] {
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success { session_id, .. }) = first.await else {
+        panic!("first durable spawn must succeed");
+    };
+    let contract = tool_delegation_contract();
+    clear_execution_and_ledger(cx, &contract).await;
+
+    let mut resume_input = durable_spawn_input();
+    resume_input.session_id = Some(session_id.clone());
+    let (resume_stream, mut resume_receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let resume = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(resume_input), resume_stream, cx)
+    });
+    let authorization = resume_receiver.expect_authorization().await;
+    authorization
+        .response
+        .send(acp_thread::SelectedPermissionOutcome::new(
+            acp_v2::PermissionOptionId::new("approve_resume"),
+            acp_v2::PermissionOptionKind::AllowOnce,
+        ))
+        .expect("resume approval");
+    let Ok(SpawnAgentToolOutput::Success { .. }) = resume.await else {
+        panic!("legacy resume must succeed");
+    };
+    assert_eq!(environment.resumed_delegations().len(), 1);
+
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .expect("database");
+    let key = execution_key_for_contract(&contract);
+    let execution = database
+        .delegation_execution(key.clone())
+        .await
+        .expect("load execution")
+        .expect("legacy execution exists");
+    assert_eq!(
+        execution.child_thread_id.as_deref(),
+        Some("legacy-subagent")
+    );
+    assert!(execution.approved_delegation_json.is_some());
+    let replay = database
+        .verify_delegation_ledger(key)
+        .await
+        .expect("ledger replay");
+    assert!(
+        replay.events.iter().any(
+            |event| event.kind == crate::delegation_ledger::DelegationEventKind::LegacyImported
+        )
+    );
+}
+
+#[gpui::test]
+async fn durable_resume_rejects_mismatched_legacy_binding(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("legacy-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
+        }),
+    );
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let first = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(durable_spawn_input()), stream, cx)
+    });
+    for kind in ["envelope", "assignment"] {
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success { session_id, .. }) = first.await else {
+        panic!("first durable spawn must succeed");
+    };
+    let contract = tool_delegation_contract();
+    clear_execution_and_ledger(cx, &contract).await;
+
+    let mut mismatched = contract.clone();
+    mismatched.task.requirement = "a different requirement".into();
+    let mut resume_input = durable_spawn_input();
+    resume_input.session_id = Some(session_id);
+    resume_input.delegation_contract = Some(mismatched);
+    let (resume_stream, _resume_receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let resume = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(resume_input), resume_stream, cx)
+    });
+    cx.run_until_parked();
+    let resume = resume
+        .now_or_never()
+        .expect("mismatch must fail before a prompt");
+    let Err(SpawnAgentToolOutput::Error { error, .. }) = resume else {
+        panic!("mismatched legacy binding must fail");
+    };
+    assert!(error.contains("does not match"), "{error}");
+    assert!(environment.resumed_delegations().is_empty());
+}
+
+#[gpui::test]
+async fn durable_resume_renews_expired_approvals(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("expired-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
+        }),
+    );
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let first = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(durable_spawn_input()), stream, cx)
+    });
+    for kind in ["envelope", "assignment"] {
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success { session_id, .. }) = first.await else {
+        panic!("first durable spawn must succeed");
+    };
+    let contract = tool_delegation_contract();
+    let execution = reset_execution_to_executing(cx, &contract).await;
+    let (envelope, envelope_binding) =
+        expired_approval(&contract, hkask_kata_kanban::ApprovalKind::Envelope);
+    let (assignment, assignment_binding) =
+        expired_approval(&contract, hkask_kata_kanban::ApprovalKind::Assignment);
+    let expired = hkask_kata_kanban::ApprovedDelegation {
+        contract: contract.clone(),
+        approvals: vec![envelope, assignment],
+        native_bindings: vec![envelope_binding, assignment_binding],
+    };
+    expired
+        .validate()
+        .expect("expired bundle is structurally valid");
+    let mut execution = execution;
+    execution.approved_delegation_json = Some(serde_json::to_string(&expired).unwrap());
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .expect("database");
+    database
+        .update_delegation_execution(execution.clone())
+        .await
+        .expect("store expired bundle");
+
+    let mut resume_input = durable_spawn_input();
+    resume_input.session_id = Some(session_id.clone());
+    let (resume_stream, mut resume_receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let resume = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(resume_input), resume_stream, cx)
+    });
+    for kind in ["envelope", "assignment", "resume"] {
+        let authorization = resume_receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success { .. }) = resume.await else {
+        panic!("renewal resume must succeed");
+    };
+    let replay = database
+        .verify_delegation_ledger(execution.execution_key)
+        .await
+        .expect("ledger replay");
+    assert_eq!(
+        replay
+            .events
+            .iter()
+            .filter(|event| {
+                event.kind == crate::delegation_ledger::DelegationEventKind::ApprovalRenewed
+            })
+            .count(),
+        2
+    );
+}
+
+#[gpui::test]
+async fn durable_revocation_is_native_and_blocks_resume(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("revoked-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
+        }),
+    );
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let first = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(durable_spawn_input()), stream, cx)
+    });
+    for kind in ["envelope", "assignment"] {
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success {
+        session_id,
+        delegation: Some(approved),
+        ..
+    }) = first.await
+    else {
+        panic!("first durable spawn must succeed");
+    };
+    let contract = tool_delegation_contract();
+    let execution = reset_execution_to_executing(cx, &contract).await;
+    let target_approval_id = approved.approvals[0].approval_id.clone();
+    let (revoke_stream, mut revoke_receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let environment_for_revoke = environment.clone();
+    let contract_for_revoke = contract.clone();
+    let revoke = cx.spawn(async move |mut cx| {
+        crate::tools::delegation_approval::revoke_delegation_approval(
+            contract_for_revoke,
+            execution.execution_key.clone(),
+            target_approval_id,
+            "operator requested revocation".into(),
+            environment_for_revoke,
+            revoke_stream,
+            &mut cx,
+        )
+        .await
+    });
+    let authorization = revoke_receiver.expect_authorization().await;
+    authorization
+        .response
+        .send(acp_thread::SelectedPermissionOutcome::new(
+            acp_v2::PermissionOptionId::new("revoke_approval"),
+            acp_v2::PermissionOptionKind::AllowOnce,
+        ))
+        .expect("revocation response");
+    let revocation = revoke.await.expect("revocation succeeds");
+    revocation.verify(&contract).expect("revocation verifies");
+    assert_eq!(environment.cancelled_subagents(), vec![session_id.clone()]);
+
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .expect("database");
+    let execution = database
+        .delegation_execution(execution_key_for_contract(&contract))
+        .await
+        .expect("load execution")
+        .expect("execution exists");
+    assert_eq!(
+        execution.state,
+        crate::delegation_ledger::DelegationExecutionState::Revoked
+    );
+
+    let mut resume_input = durable_spawn_input();
+    resume_input.session_id = Some(session_id);
+    let (resume_stream, _resume_receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let resume = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(resume_input), resume_stream, cx)
+    });
+    cx.run_until_parked();
+    let resume = resume
+        .now_or_never()
+        .expect("revoked resume must fail without a prompt");
+    let Err(SpawnAgentToolOutput::Error { error, .. }) = resume else {
+        panic!("revoked resume must fail");
+    };
+    assert!(error.contains("revoked"), "{error}");
+    assert!(environment.resumed_delegations().is_empty());
+}
+
+#[gpui::test]
+async fn durable_successor_supersedes_predecessor(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("superseded-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
+        }),
+    );
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let first = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(durable_spawn_input()), stream, cx)
+    });
+    for kind in ["envelope", "assignment"] {
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success { .. }) = first.await else {
+        panic!("first durable spawn must succeed");
+    };
+    let predecessor_contract = tool_delegation_contract();
+    let mut successor = predecessor_contract.clone();
+    successor.contract_id = "contract-successor-v2".into();
+    successor.revision = 2;
+    successor.predecessor_contract_id = Some(predecessor_contract.contract_id.clone());
+    let mut successor_input = durable_spawn_input();
+    successor_input.delegation_contract = Some(successor);
+    let (successor_stream, mut successor_receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let successor_run = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(successor_input), successor_stream, cx)
+    });
+    for kind in ["envelope", "assignment"] {
+        let authorization = successor_receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("successor approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success { .. }) = successor_run.await else {
+        panic!("successor spawn must succeed");
+    };
+    assert_eq!(
+        environment.cancelled_subagents(),
+        vec![acp_v2::SessionId::new("superseded-subagent")]
+    );
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .expect("database");
+    let predecessor = database
+        .delegation_execution(execution_key_for_contract(&predecessor_contract))
+        .await
+        .expect("load predecessor")
+        .expect("predecessor exists");
+    assert_eq!(
+        predecessor.state,
+        crate::delegation_ledger::DelegationExecutionState::Superseded
+    );
+    let replay = database
+        .verify_delegation_ledger(predecessor.execution_key)
+        .await
+        .expect("predecessor replay");
+    assert_eq!(
+        replay.state,
+        crate::delegation_ledger::DelegationExecutionState::Superseded
+    );
+}
+
+#[gpui::test]
+async fn durable_successor_revision_gap_is_rejected(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("gap-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
+        }),
+    );
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let first = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(durable_spawn_input()), stream, cx)
+    });
+    for kind in ["envelope", "assignment"] {
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success { .. }) = first.await else {
+        panic!("first durable spawn must succeed");
+    };
+    let mut successor = tool_delegation_contract();
+    successor.contract_id = "contract-successor-v3".into();
+    successor.revision = 3;
+    successor.predecessor_contract_id = Some(tool_delegation_contract().contract_id);
+    let mut successor_input = durable_spawn_input();
+    successor_input.delegation_contract = Some(successor);
+    let (successor_stream, _successor_receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let successor_run = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(successor_input), successor_stream, cx)
+    });
+    cx.run_until_parked();
+    let result = successor_run
+        .now_or_never()
+        .expect("revision gap must fail before a prompt");
+    let Err(SpawnAgentToolOutput::Error { error, .. }) = result else {
+        panic!("revision gap must fail");
+    };
+    assert!(error.contains("immediately follow"), "{error}");
+    assert_eq!(environment.subagent_models().len(), 1);
+}
+
+#[test]
+fn durable_resume_authority_ceiling_is_enforced() {
+    let contract = tool_delegation_contract();
+    let empty = crate::DelegationAuthority::default();
+    assert!(
+        crate::ensure_delegation_within_parent_authority(&empty, &contract).is_err(),
+        "a parent without the contract tool must block resume"
+    );
+    let parent =
+        crate::DelegationAuthority::from_identities([crate::DelegatedToolIdentity::Builtin(
+            "read_file".into(),
+        )]);
+    assert!(
+        crate::ensure_delegation_within_parent_authority(&parent, &contract).is_ok(),
+        "a parent holding the exact contract tool must allow resume"
+    );
+}
+
+#[gpui::test]
+async fn durable_resume_refuses_a_running_child(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("running-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
+        }),
+    );
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let first = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(durable_spawn_input()), stream, cx)
+    });
+    for kind in ["envelope", "assignment"] {
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success { session_id, .. }) = first.await else {
+        panic!("first durable spawn must succeed");
+    };
+    let contract = tool_delegation_contract();
+    let _ = reset_execution_to_executing(cx, &contract).await;
+    environment.subagent_running.set(true);
+
+    let mut resume_input = durable_spawn_input();
+    resume_input.session_id = Some(session_id);
+    let (resume_stream, _resume_receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let resume = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(resume_input), resume_stream, cx)
+    });
+    cx.run_until_parked();
+    let resume = resume
+        .now_or_never()
+        .expect("running-child resume must fail without a prompt");
+    let Err(SpawnAgentToolOutput::Error { error, .. }) = resume else {
+        panic!("running-child resume must fail");
+    };
+    assert!(error.contains("still running"), "{error}");
+    assert!(environment.resumed_delegations().is_empty());
 }

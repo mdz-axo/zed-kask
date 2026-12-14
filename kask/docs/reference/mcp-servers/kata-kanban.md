@@ -53,7 +53,8 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   retry returns the existing child instead of creating a duplicate. Contracts
   carrying checkpoints, write paths, or network access are still refused
   before the prompt; read paths and resource budgets remain displayed but not
-  enforced. Resume, approval renewal/expiry, checkpoints, runtime budgets,
+  enforced. Resume, same-digest renewal/expiry, native revocation, and successor
+  supersession are implemented; checkpoints, runtime budgets,
   path/network policy enforcement, the full receipt-event ledger, and
   live-team efficacy claims remain out of scope.
 

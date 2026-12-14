@@ -4751,6 +4751,20 @@ fn delegated_tool_identity(
     }
 }
 
+pub(crate) fn ensure_delegation_within_parent_authority(
+    parent: &crate::DelegationAuthority,
+    contract: &hkask_kata_kanban::DelegationContract,
+) -> Result<()> {
+    for tool in &contract.authority.tools {
+        let identity = delegated_tool_identity(tool);
+        anyhow::ensure!(
+            parent.allows(&identity),
+            "delegation contract tool is outside parent authority: {identity:?}"
+        );
+    }
+    Ok(())
+}
+
 impl NativeThreadEnvironment {
     pub(crate) fn create_subagent_thread(
         &self,
@@ -4807,13 +4821,7 @@ impl NativeThreadEnvironment {
         }
         if let Some(delegation) = &delegation {
             let parent_authority = parent_thread.delegation_for_child(cx);
-            for tool in &delegation.contract.authority.tools {
-                let identity = delegated_tool_identity(tool);
-                anyhow::ensure!(
-                    parent_authority.allows(&identity),
-                    "delegation contract tool is outside parent authority: {identity:?}"
-                );
-            }
+            ensure_delegation_within_parent_authority(&parent_authority, &delegation.contract)?;
         }
 
         let subagent_thread: Entity<Thread> = cx.new(|cx| {
@@ -4878,21 +4886,20 @@ impl NativeThreadEnvironment {
         self.prompt_subagent(session_id, subagent_thread, acp_thread)
     }
 
-    pub(crate) fn resume_subagent_thread(
+    fn subagent_session_for_resume(
         &self,
-        session_id: acp_v2::SessionId,
+        session_id: &acp_v2::SessionId,
         cx: &mut App,
-    ) -> Result<Rc<dyn SubagentHandle>> {
+    ) -> Result<(Entity<Thread>, Entity<acp_thread::AcpThread>)> {
         let parent = self
             .thread
             .upgrade()
             .context("Parent thread no longer exists")?;
         let parent_id = parent.read(cx).id().clone();
-        let authority = parent.read(cx).delegation_for_child(cx);
-        let (subagent_thread, acp_thread) = self.agent.update(cx, |agent, cx| {
+        self.agent.update(cx, |agent, cx| {
             let session = agent
                 .sessions
-                .get(&session_id)
+                .get(session_id)
                 .ok_or_else(|| anyhow!("No subagent session found with id {session_id}"))?;
             anyhow::ensure!(
                 session.thread.read(cx).parent_thread_id().as_ref() == Some(&parent_id),
@@ -4903,7 +4910,20 @@ impl NativeThreadEnvironment {
                 .upgrade()
                 .ok_or_else(|| anyhow!("Subagent session {session_id} was released"))?;
             anyhow::Ok((session.thread.clone(), acp_thread))
-        })??;
+        })?
+    }
+
+    pub(crate) fn resume_subagent_thread(
+        &self,
+        session_id: acp_v2::SessionId,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        let parent = self
+            .thread
+            .upgrade()
+            .context("Parent thread no longer exists")?;
+        let authority = parent.read(cx).delegation_for_child(cx);
+        let (subagent_thread, acp_thread) = self.subagent_session_for_resume(&session_id, cx)?;
 
         subagent_thread.update(cx, |thread, cx| thread.restrict_delegation(authority, cx));
         let depth = subagent_thread.read(cx).depth();
@@ -4919,6 +4939,62 @@ impl NativeThreadEnvironment {
         }
 
         self.prompt_subagent(session_id, subagent_thread, acp_thread)
+    }
+
+    pub(crate) fn resume_subagent_thread_with_delegation(
+        &self,
+        session_id: acp_v2::SessionId,
+        delegation: hkask_kata_kanban::ApprovedDelegation,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        let parent = self
+            .thread
+            .upgrade()
+            .context("Parent thread no longer exists")?;
+        let parent_authority = parent.read(cx).delegation_for_child(cx);
+        ensure_delegation_within_parent_authority(&parent_authority, &delegation.contract)?;
+        let authority = crate::DelegationAuthority::from_identities(
+            delegation
+                .contract
+                .authority
+                .tools
+                .iter()
+                .map(delegated_tool_identity),
+        );
+        let (subagent_thread, acp_thread) = self.subagent_session_for_resume(&session_id, cx)?;
+        anyhow::ensure!(
+            subagent_thread.read(cx).approved_delegation().is_some(),
+            "durable child has no approved delegation context"
+        );
+        subagent_thread.update(cx, |thread, cx| {
+            thread.replace_delegation_authority(authority, cx);
+            thread.set_approved_delegation(delegation);
+        });
+        let depth = subagent_thread.read(cx).depth();
+
+        if let Some(parent_thread_entity) = self.thread.upgrade() {
+            telemetry::event!(
+                "Subagent Started",
+                session = parent_thread_entity.read(cx).id().to_string(),
+                subagent_session = session_id.to_string(),
+                depth,
+                is_resumed = true,
+            );
+        }
+
+        self.prompt_subagent(session_id, subagent_thread, acp_thread)
+    }
+
+    pub(crate) fn cancel_subagent_thread(
+        &self,
+        session_id: acp_v2::SessionId,
+        cx: &mut App,
+    ) -> Result<()> {
+        let (subagent_thread, _) = self.subagent_session_for_resume(&session_id, cx)?;
+        subagent_thread
+            .update(cx, |thread, cx| thread.request_cancel(cx))
+            .detach();
+        Ok(())
     }
 
     fn prompt_subagent(
@@ -5084,6 +5160,33 @@ impl ThreadEnvironment for NativeThreadEnvironment {
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         self.resume_subagent_thread(session_id, cx)
+    }
+
+    fn is_subagent_idle(&self, session_id: acp_v2::SessionId, cx: &mut App) -> Result<bool> {
+        let (thread, _) = self.subagent_session_for_resume(&session_id, cx)?;
+        Ok(thread.read(cx).is_turn_complete())
+    }
+
+    fn load_subagent_delegation(
+        &self,
+        session_id: acp_v2::SessionId,
+        cx: &mut App,
+    ) -> Result<Option<hkask_kata_kanban::ApprovedDelegation>> {
+        let (thread, _) = self.subagent_session_for_resume(&session_id, cx)?;
+        Ok(thread.read(cx).approved_delegation().cloned())
+    }
+
+    fn resume_subagent_with_delegation(
+        &self,
+        session_id: acp_v2::SessionId,
+        delegation: hkask_kata_kanban::ApprovedDelegation,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        self.resume_subagent_thread_with_delegation(session_id, delegation, cx)
+    }
+
+    fn cancel_subagent(&self, session_id: acp_v2::SessionId, cx: &mut App) -> Result<()> {
+        self.cancel_subagent_thread(session_id, cx)
     }
 
     fn create_sibling_thread(

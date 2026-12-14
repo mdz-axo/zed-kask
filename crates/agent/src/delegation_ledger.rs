@@ -175,6 +175,8 @@ pub(crate) struct DelegationExecution {
     pub(crate) execution_key: String,
     pub(crate) contract_id: String,
     pub(crate) contract_digest: String,
+    #[serde(default)]
+    pub(crate) contract_revision: u32,
     pub(crate) parent_thread_id: String,
     pub(crate) child_thread_id: Option<String>,
     pub(crate) task_id: String,
@@ -198,6 +200,7 @@ impl DelegationExecution {
         execution_key: String,
         contract_id: String,
         contract_digest: String,
+        contract_revision: u32,
         parent_thread_id: String,
         task_id: String,
         goal_id: Option<String>,
@@ -208,6 +211,7 @@ impl DelegationExecution {
             execution_key,
             contract_id,
             contract_digest,
+            contract_revision,
             parent_thread_id,
             child_thread_id: None,
             task_id,
@@ -492,6 +496,41 @@ impl ThreadsDatabase {
         })
     }
 
+    pub(crate) fn delegation_execution_by_contract_id(
+        &self,
+        contract_id: String,
+        parent_thread_id: String,
+        task_id: String,
+    ) -> gpui::Task<Result<Option<DelegationExecution>>> {
+        let connection = self.connection().clone();
+        self.executor().spawn(async move {
+            let connection = connection.lock();
+            let mut select = connection.select_bound::<(String, String, String), (
+                String,
+                String,
+                String,
+                String,
+                Option<String>,
+                String,
+                String,
+                String,
+                String,
+                String,
+            )>(
+                "SELECT execution_key, contract_id, contract_digest, parent_thread_id,
+                            child_thread_id, task_id, state, created_at, updated_at, data_json
+                     FROM delegation_executions
+                     WHERE contract_id = ?1 AND parent_thread_id = ?2 AND task_id = ?3
+                     ORDER BY updated_at DESC LIMIT 1",
+            )?;
+            select((contract_id, parent_thread_id, task_id))?
+                .into_iter()
+                .next()
+                .map(execution_from_row)
+                .transpose()
+        })
+    }
+
     pub(crate) fn delegation_execution(
         &self,
         execution_key: String,
@@ -565,6 +604,14 @@ impl ThreadsDatabase {
             let connection = connection.lock();
             Self::update_execution_on_connection(&connection, &execution)
         })
+    }
+
+    pub(crate) fn update_delegation_execution_with_event(
+        &self,
+        execution: DelegationExecution,
+        event: DelegationLedgerEvent,
+    ) -> gpui::Task<Result<()>> {
+        self.apply_execution_event(execution, event)
     }
 
     pub(crate) fn record_delegation_spawn(
@@ -1159,6 +1206,7 @@ mod tests {
             "execution-key-1".into(),
             "contract-1".into(),
             "a".repeat(64),
+            1,
             "parent-1".into(),
             "task-1".into(),
             Some("goal-1".into()),

@@ -1,4 +1,6 @@
-use super::delegation_approval::approve_delegation_with_execution;
+use super::delegation_approval::{
+    approve_delegation_with_execution, approve_resume_with_execution, renew_approval_with_execution,
+};
 use super::goal_tools::NativeGoalHost;
 use crate::db::ThreadsDatabase;
 use crate::delegation_ledger::{
@@ -9,9 +11,10 @@ use acp_thread::{SUBAGENT_SESSION_INFO_META_KEY, SubagentSessionInfo};
 use agent_client_protocol::v2::schema as acp_v2;
 use anyhow::Result;
 use chrono::Utc;
-use gpui::{App, SharedString, Task};
+use gpui::{App, AsyncApp, SharedString, Task};
 use hkask_kata_kanban::{
-    ActorKind, ApprovedDelegation, DelegationActor, DelegationContract, DelegationPromptVariant,
+    ActorKind, ApprovalKind, ApprovedDelegation, DelegationActor, DelegationContract,
+    DelegationPromptVariant,
 };
 use language_model::LanguageModelToolResultContent;
 use schemars::JsonSchema;
@@ -21,7 +24,7 @@ use std::sync::Arc;
 
 use acp_thread::AgentModelId;
 
-use crate::{AgentTool, ThreadEnvironment, ToolCallEventStream, ToolInput};
+use crate::{AgentTool, SubagentHandle, ThreadEnvironment, ToolCallEventStream, ToolInput};
 
 /// Spawn a sub-agent for a well-scoped task.
 ///
@@ -136,6 +139,116 @@ fn delegate_input_matches(
         && report_contract == contract.delegate.report_contract
 }
 
+async fn validate_successor_contract(
+    contract: &DelegationContract,
+    parent_thread_id: &str,
+    database: &Arc<ThreadsDatabase>,
+) -> Result<(), String> {
+    let Some(predecessor_id) = &contract.predecessor_contract_id else {
+        return Ok(());
+    };
+    let predecessor = database
+        .delegation_execution_by_contract_id(
+            predecessor_id.clone(),
+            parent_thread_id.to_string(),
+            contract.task.reference_id.clone(),
+        )
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| {
+            format!(
+                "successor contract references unknown predecessor {predecessor_id}; no child was created"
+            )
+        })?;
+    if predecessor.contract_revision.saturating_add(1) != contract.revision {
+        return Err(format!(
+            "successor revision {} must immediately follow predecessor revision {}; no child was created",
+            contract.revision, predecessor.contract_revision
+        ));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn supersede_predecessor(
+    contract: &DelegationContract,
+    parent_thread_id: &str,
+    environment: &Rc<dyn ThreadEnvironment>,
+    database: &Arc<ThreadsDatabase>,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    let Some(predecessor_id) = &contract.predecessor_contract_id else {
+        return Ok(());
+    };
+    let mut predecessor = database
+        .delegation_execution_by_contract_id(
+            predecessor_id.clone(),
+            parent_thread_id.to_string(),
+            contract.task.reference_id.clone(),
+        )
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| {
+            format!(
+                "successor contract references unknown predecessor {predecessor_id}; no child was created"
+            )
+        })?;
+    if predecessor.contract_revision.saturating_add(1) != contract.revision {
+        return Err(format!(
+            "successor revision {} must immediately follow predecessor revision {}; no child was created",
+            contract.revision, predecessor.contract_revision
+        ));
+    }
+    if predecessor.state == DelegationExecutionState::Superseded
+        && predecessor
+            .terminal_receipt_json
+            .as_deref()
+            .is_some_and(|receipt| receipt.contains(&contract.contract_id))
+    {
+        return Ok(());
+    }
+    if predecessor.state == DelegationExecutionState::Superseded {
+        return Err(format!(
+            "predecessor {predecessor_id} was already superseded by another contract; no child was created"
+        ));
+    }
+    if let Some(child) = predecessor.child_thread_id.clone() {
+        cx.update(|cx| environment.cancel_subagent(acp_v2::SessionId::new(child), cx))
+            .map_err(|error| error.to_string())?;
+    }
+    let now = Utc::now();
+    predecessor.state = DelegationExecutionState::Superseded;
+    predecessor.terminal_receipt_json = Some(format!(
+        "superseded by {} (revision {})",
+        contract.contract_id, contract.revision
+    ));
+    predecessor.updated_at = now;
+    let event = DelegationLedgerEvent::new(
+        format!(
+            "ledger:{}:contract_superseded:{}",
+            predecessor.contract_digest, contract.contract_id
+        ),
+        now,
+        delegation_system_actor(),
+        DelegationEventKind::ContractSuperseded,
+        serde_json::json!({
+            "execution_key": predecessor.execution_key,
+            "contract_digest": predecessor.contract_digest,
+            "successor_contract_id": contract.contract_id,
+            "successor_contract_digest": contract.digest().map_err(|error| error.to_string())?,
+            "reason": "successor contract approved",
+        }),
+        None,
+        None,
+        None,
+    );
+    database
+        .update_delegation_execution_with_event(predecessor, event)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 fn original_spawn_input_json(
     label: &str,
     message: &str,
@@ -210,6 +323,18 @@ fn delegation_event(
     let mut payload = payload;
     payload["contract_digest"] = serde_json::Value::String(execution.contract_digest.clone());
     payload["execution_key"] = serde_json::Value::String(execution.execution_key.clone());
+    let approval_id = payload
+        .get("approval_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let checkpoint_id = payload
+        .get("checkpoint_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let request_id = payload
+        .get("request_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
     DelegationLedgerEvent::new(
         format!(
             "ledger:{}:{}:{}",
@@ -221,9 +346,9 @@ fn delegation_event(
         delegation_system_actor(),
         kind,
         payload,
-        None,
-        None,
-        None,
+        approval_id,
+        checkpoint_id,
+        request_id,
     )
 }
 
@@ -430,13 +555,22 @@ impl AgentTool for SpawnAgentTool {
                     });
                 }
             }
-            if delegation_contract.is_some() && session_id.is_some() {
-                return Err(SpawnAgentToolOutput::Error {
-                    session_id: None,
-                    error: "durable delegation resume requires a later resume-approval phase"
-                        .into(),
-                    session_info: None,
-                });
+            if let (Some(contract), Some(session_id)) =
+                (delegation_contract.clone(), session_id.clone())
+            {
+                return self
+                    .resume_durable_delegation(
+                        contract,
+                        session_id,
+                        label,
+                        model,
+                        prompt_variant,
+                        isolate_memory,
+                        report_contract,
+                        event_stream,
+                        cx,
+                    )
+                    .await;
             }
             let mut execution: Option<DelegationExecution> = None;
             let mut database: Option<Arc<ThreadsDatabase>> = None;
@@ -474,6 +608,13 @@ impl AgentTool for SpawnAgentTool {
                         error: error.to_string(),
                         session_info: None,
                     })?;
+                validate_successor_contract(contract, &parent_session_id, &db)
+                    .await
+                    .map_err(|error| SpawnAgentToolOutput::Error {
+                        session_id: None,
+                        error,
+                        session_info: None,
+                    })?;
                 if let Some(existing) = db
                     .delegation_execution(execution_key.clone())
                     .await
@@ -501,6 +642,7 @@ impl AgentTool for SpawnAgentTool {
                     execution_key.clone(),
                     contract.contract_id.clone(),
                     contract_digest,
+                    contract.revision,
                     parent_session_id,
                     contract.task.reference_id.clone(),
                     None,
@@ -575,7 +717,27 @@ impl AgentTool for SpawnAgentTool {
                 }
                 None => None,
             };
-            let (subagent, mut session_info) = cx
+            if let Some(approved) = &approved_delegation
+                && let (Some(database), Some(execution)) = (&database, &execution)
+                && let Err(message) = supersede_predecessor(
+                    &approved.contract,
+                    &execution.parent_thread_id,
+                    &self.environment,
+                    database,
+                    cx,
+                )
+                .await
+            {
+                let _ = database
+                    .delete_delegation_execution(execution.execution_key.clone())
+                    .await;
+                return Err(SpawnAgentToolOutput::Error {
+                    session_id: None,
+                    error: message,
+                    session_info: None,
+                });
+            }
+            let (subagent, session_info) = cx
                 .update(|cx| {
                     let subagent = match (session_id, model) {
                         (Some(_), Some(_)) => Err(anyhow::anyhow!(
@@ -651,112 +813,18 @@ impl AgentTool for SpawnAgentTool {
                     })?;
             }
 
-            let send_start = std::time::Instant::now();
-            let message = message_with_report_contract(message, report_contract);
-            let send_result = subagent.send(message, cx).await;
-            let elapsed_ms = send_start.elapsed().as_millis() as u64;
-
-            let status = if send_result.is_ok() {
-                "completed"
-            } else {
-                "error"
-            };
-            telemetry::event!(
-                "Subagent Completed",
-                subagent_session = session_info.session_id.to_string(),
-                status,
-            );
-
-            session_info.message_end_index =
-                cx.update(|cx| Some(subagent.num_entries(cx).saturating_sub(1)));
-
-            let usage = cx.update(|cx| {
-                subagent.cumulative_usage(cx).map(|usage| SubagentUsage {
-                    input_tokens: usage.input_tokens,
-                    output_tokens: usage.output_tokens,
-                    cache_read_input_tokens: usage.cache_read_input_tokens,
-                    cache_creation_input_tokens: usage.cache_creation_input_tokens,
-                    elapsed_ms,
-                    entries: session_info
-                        .message_end_index
-                        .map(|end| end.saturating_sub(session_info.message_start_index) + 1)
-                        .unwrap_or(0),
-                })
-            });
-
-            let meta = Some(acp_v2::Meta::from_iter([(
-                SUBAGENT_SESSION_INFO_META_KEY.into(),
-                serde_json::json!(&session_info),
-            )]));
-
-            if let (Some(database), Some(execution)) = (&database, &mut execution) {
-                let (state, terminal_state, receipt) = match &send_result {
-                    Ok(output) => (
-                        DelegationExecutionState::CompletedWorkerReport,
-                        "completed_worker_report",
-                        output.clone(),
-                    ),
-                    Err(error) => (
-                        DelegationExecutionState::Failed,
-                        "failed",
-                        error.to_string(),
-                    ),
-                };
-                execution.finish(state, receipt.clone(), Utc::now());
-                let event = delegation_event(
-                    execution,
-                    DelegationEventKind::ExecutionTerminated,
-                    serde_json::json!({
-                        "terminal_state": terminal_state,
-                        "reason": receipt,
-                    }),
-                );
-                database
-                    .finish_delegation_execution(execution.clone(), event)
-                    .await
-                    .map_err(|error| SpawnAgentToolOutput::Error {
-                        session_id: Some(session_info.session_id.clone()),
-                        error: error.to_string(),
-                        session_info: Some(session_info.clone()),
-                    })?;
-            }
-
-            let (output, result) = match send_result {
-                Ok(output) => {
-                    let report = report_contract
-                        .then(|| super::subagent_report::parse_subagent_report(&output));
-                    (
-                        output.clone(),
-                        Ok(SpawnAgentToolOutput::Success {
-                            session_id: session_info.session_id.clone(),
-                            session_info,
-                            output,
-                            usage,
-                            report,
-                            delegation: approved_delegation,
-                        }),
-                    )
-                }
-                Err(e) => {
-                    let error = e.to_string();
-                    (
-                        error.clone(),
-                        Err(SpawnAgentToolOutput::Error {
-                            session_id: Some(session_info.session_id.clone()),
-                            error,
-                            session_info: Some(session_info),
-                        }),
-                    )
-                }
-            };
-            event_stream.update_fields(|update| {
-                let update = update.content(vec![output.into()]);
-                match meta {
-                    Some(meta) => update.meta(meta),
-                    None => update,
-                }
-            });
-            result
+            self.run_subagent_turn(
+                subagent,
+                session_info,
+                message,
+                report_contract,
+                execution,
+                database,
+                approved_delegation,
+                event_stream,
+                cx,
+            )
+            .await
         })
     }
 
@@ -1104,5 +1172,497 @@ mod tests {
         let message = message_with_report_contract("task".to_string(), true);
         assert!(message.starts_with("task"));
         assert!(message.contains(super::super::subagent_report::REPORT_SENTINEL));
+    }
+}
+
+impl SpawnAgentTool {
+    #[allow(clippy::too_many_arguments, clippy::result_large_err)]
+    async fn resume_durable_delegation(
+        &self,
+        contract: DelegationContract,
+        session_id: acp_v2::SessionId,
+        label: String,
+        model: Option<String>,
+        prompt_variant: crate::harness_profile::PromptVariant,
+        isolate_memory: bool,
+        report_contract: bool,
+        event_stream: ToolCallEventStream,
+        cx: &mut AsyncApp,
+    ) -> Result<SpawnAgentToolOutput, SpawnAgentToolOutput> {
+        let fail =
+            |session_id: Option<acp_v2::SessionId>, message: String| SpawnAgentToolOutput::Error {
+                session_id,
+                error: message,
+                session_info: None,
+            };
+        if !delegate_input_matches(
+            &contract,
+            &label,
+            &model,
+            &prompt_variant,
+            isolate_memory,
+            report_contract,
+        ) {
+            return Err(fail(
+                None,
+                "resume input does not match the delegation contract delegate specification; no child was resumed"
+                    .into(),
+            ));
+        }
+        let parent_session_id = event_stream
+            .calling_session_id()
+            .ok_or_else(|| {
+                fail(
+                    None,
+                    "durable delegation resume requires a captured parent session".into(),
+                )
+            })?
+            .to_string();
+        let actor = event_stream.calling_actor().ok_or_else(|| {
+            fail(
+                None,
+                "durable delegation resume requires a host-authenticated thread".into(),
+            )
+        })?;
+        let host = match self.native_goal_host.clone() {
+            Some(host) => host,
+            None => super::goal_tools::host().map_err(|message| fail(None, message))?,
+        };
+        let contract_digest = contract
+            .digest()
+            .map_err(|error| fail(None, error.to_string()))?;
+        let execution_key = delegation_execution_key(
+            &contract_digest,
+            &parent_session_id,
+            &contract.task.reference_id,
+        )
+        .map_err(|error| fail(None, error.to_string()))?;
+        let prepared = host
+            .prepare_delegation(actor, &contract)
+            .map_err(|message| fail(None, message))?;
+        if prepared.spec_digest != contract.task.specification_digest {
+            return Err(fail(
+                None,
+                "native host returned a different specification digest".into(),
+            ));
+        }
+        let database = cx
+            .update(|cx| ThreadsDatabase::connect(cx))
+            .await
+            .map_err(|message| fail(None, message.to_string()))?;
+        let mut execution = database
+            .delegation_execution(execution_key.clone())
+            .await
+            .map_err(|message| fail(None, message.to_string()))?;
+        if execution.is_none() {
+            let persisted = cx
+                .update(|cx| {
+                    self.environment
+                        .load_subagent_delegation(session_id.clone(), cx)
+                })
+                .map_err(|message| fail(None, message.to_string()))?
+                .ok_or_else(|| {
+                    fail(
+                        Some(session_id.clone()),
+                        "no approved durable delegation exists for this session".into(),
+                    )
+                })?;
+            if persisted.contract.contract_id != contract.contract_id
+                || persisted
+                    .contract
+                    .digest()
+                    .map_err(|error| fail(None, error.to_string()))?
+                    != contract_digest
+            {
+                return Err(fail(
+                    Some(session_id.clone()),
+                    "resume contract does not match the persisted approved delegation".into(),
+                ));
+            }
+            let original_input = serde_json::json!({
+                "label": contract.delegate.label,
+                "message": contract.task.requirement,
+                "model": contract.delegate.model,
+                "isolate_memory": contract.delegate.isolate_memory,
+                "report_contract": contract.delegate.report_contract,
+            })
+            .to_string();
+            let now = Utc::now();
+            let mut legacy = DelegationExecution::new(
+                execution_key.clone(),
+                contract.contract_id.clone(),
+                contract_digest.clone(),
+                contract.revision,
+                parent_session_id,
+                contract.task.reference_id.clone(),
+                Some(prepared.goal_id.clone()),
+                original_input,
+                now,
+            );
+            legacy.child_thread_id = Some(session_id.to_string());
+            legacy.state = DelegationExecutionState::Suspended;
+            legacy.approved_delegation_json = Some(
+                serde_json::to_string(&persisted)
+                    .map_err(|message| fail(None, message.to_string()))?,
+            );
+            database
+                .insert_delegation_execution(legacy.clone())
+                .await
+                .map_err(|message| fail(None, message.to_string()))?;
+            let event = DelegationLedgerEvent::new(
+                format!("ledger:{contract_digest}:legacy_imported:{execution_key}"),
+                now,
+                delegation_system_actor(),
+                DelegationEventKind::LegacyImported,
+                serde_json::json!({
+                    "execution_key": execution_key,
+                    "contract_digest": contract_digest,
+                    "child_session_id": session_id.to_string(),
+                }),
+                None,
+                None,
+                None,
+            );
+            database
+                .append_delegation_event(event)
+                .await
+                .map_err(|message| fail(None, message.to_string()))?;
+            execution = Some(legacy);
+        }
+        let mut execution = execution.ok_or_else(|| {
+            fail(
+                Some(session_id.clone()),
+                "delegation execution is missing".into(),
+            )
+        })?;
+        if execution.child_thread_id.as_deref() != Some(session_id.to_string().as_str()) {
+            return Err(fail(
+                Some(session_id.clone()),
+                "resume session does not match the durable execution".into(),
+            ));
+        }
+        if execution.contract_digest != contract_digest
+            || execution.task_id != contract.task.reference_id
+        {
+            return Err(fail(
+                Some(session_id.clone()),
+                "resume contract does not match the durable execution".into(),
+            ));
+        }
+        match execution.state {
+            DelegationExecutionState::AwaitingApproval => {
+                return Err(fail(
+                    Some(session_id.clone()),
+                    "durable execution has no child to resume".into(),
+                ));
+            }
+            DelegationExecutionState::Revoked => {
+                return Err(fail(
+                    Some(session_id.clone()),
+                    "durable delegation approval was revoked".into(),
+                ));
+            }
+            DelegationExecutionState::Superseded => {
+                return Err(fail(
+                    Some(session_id.clone()),
+                    "durable delegation was superseded by a successor contract".into(),
+                ));
+            }
+            DelegationExecutionState::CompletedWorkerReport
+            | DelegationExecutionState::Failed
+            | DelegationExecutionState::Cancelled
+            | DelegationExecutionState::BudgetExhausted
+            | DelegationExecutionState::Abandoned => {
+                return Err(fail(
+                    Some(session_id.clone()),
+                    "durable execution is terminal; use a successor contract".into(),
+                ));
+            }
+            DelegationExecutionState::Blocked => {
+                return Err(fail(
+                    Some(session_id.clone()),
+                    "durable execution is blocked".into(),
+                ));
+            }
+            DelegationExecutionState::Executing
+            | DelegationExecutionState::Suspended
+            | DelegationExecutionState::CheckpointWait => {}
+        }
+        let mut approved: ApprovedDelegation = match execution.approved_delegation_json.as_deref() {
+            Some(json) => {
+                serde_json::from_str(json).map_err(|message| fail(None, message.to_string()))?
+            }
+            None => cx
+                .update(|cx| {
+                    self.environment
+                        .load_subagent_delegation(session_id.clone(), cx)
+                })
+                .map_err(|message| fail(None, message.to_string()))?
+                .ok_or_else(|| {
+                    fail(
+                        Some(session_id.clone()),
+                        "durable execution has no approved delegation".into(),
+                    )
+                })?,
+        };
+        if approved
+            .contract
+            .digest()
+            .map_err(|message| fail(None, message.to_string()))?
+            != contract_digest
+        {
+            return Err(fail(
+                Some(session_id.clone()),
+                "persisted approval does not match the resume contract".into(),
+            ));
+        }
+        approved
+            .validate()
+            .map_err(|message| fail(None, message.to_string()))?;
+
+        let now = Utc::now();
+        let mut renewed_any = false;
+        for index in 0..approved.approvals.len() {
+            if !approved.approvals[index].is_expired_at(now) {
+                continue;
+            }
+            if !matches!(
+                approved.approvals[index].kind,
+                ApprovalKind::Envelope | ApprovalKind::Assignment
+            ) {
+                return Err(fail(
+                    Some(session_id.clone()),
+                    "only envelope and assignment approvals can be renewed".into(),
+                ));
+            }
+            let previous = approved.approvals[index].clone();
+            let (renewed, binding) = renew_approval_with_execution(
+                contract.clone(),
+                execution.execution_key.clone(),
+                previous,
+                event_stream.clone(),
+                cx,
+            )
+            .await
+            .map_err(|message| fail(Some(session_id.clone()), message))?;
+            approved.approvals[index] = renewed;
+            approved.native_bindings[index] = binding;
+            renewed_any = true;
+        }
+        approved
+            .validate()
+            .map_err(|message| fail(Some(session_id.clone()), message.to_string()))?;
+        if renewed_any {
+            execution.approved_delegation_json = Some(
+                serde_json::to_string(&approved)
+                    .map_err(|message| fail(Some(session_id.clone()), message.to_string()))?,
+            );
+            database
+                .update_delegation_execution(execution.clone())
+                .await
+                .map_err(|message| fail(Some(session_id.clone()), message.to_string()))?;
+        }
+
+        if !cx
+            .update(|cx| self.environment.is_subagent_idle(session_id.clone(), cx))
+            .map_err(|message| fail(Some(session_id.clone()), message.to_string()))?
+        {
+            return Err(fail(
+                Some(session_id.clone()),
+                "durable child is still running; no resume was started".into(),
+            ));
+        }
+
+        let request_id = format!(
+            "resume:{}:{}",
+            execution.execution_key,
+            execution.run_index + 1
+        );
+        let (resume_approval, _) = approve_resume_with_execution(
+            contract.clone(),
+            execution.execution_key.clone(),
+            request_id.clone(),
+            event_stream.clone(),
+            cx,
+        )
+        .await
+        .map_err(|message| fail(None, message))?;
+
+        let subagent = cx
+            .update(|cx| {
+                self.environment.resume_subagent_with_delegation(
+                    session_id.clone(),
+                    approved.clone(),
+                    cx,
+                )
+            })
+            .map_err(|message| fail(Some(session_id.clone()), message.to_string()))?;
+        let session_info = cx.update(|cx| SubagentSessionInfo {
+            session_id: subagent.id(),
+            message_start_index: subagent.num_entries(cx),
+            message_end_index: None,
+        });
+
+        let from_state = execution.state;
+        execution.state = DelegationExecutionState::Executing;
+        execution.run_index += 1;
+        execution.run_started_at = Some(Utc::now());
+        execution.updated_at = Utc::now();
+        execution.approved_delegation_json = Some(
+            serde_json::to_string(&approved).map_err(|message| fail(None, message.to_string()))?,
+        );
+        let event = delegation_event(
+            &execution,
+            DelegationEventKind::Resumed,
+            serde_json::json!({
+                "approval_id": resume_approval.approval_id,
+                "request_id": request_id,
+                "from_state": from_state.as_str(),
+            }),
+        );
+        database
+            .update_delegation_execution_with_event(execution.clone(), event)
+            .await
+            .map_err(|message| fail(Some(session_id.clone()), message.to_string()))?;
+
+        let original: serde_json::Value =
+            serde_json::from_str(&execution.original_input_json).unwrap_or_default();
+        let message = original
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(&contract.task.requirement)
+            .to_string();
+        self.run_subagent_turn(
+            subagent,
+            session_info,
+            message,
+            report_contract,
+            Some(execution),
+            Some(database),
+            Some(approved),
+            event_stream,
+            cx,
+        )
+        .await
+    }
+    #[allow(clippy::too_many_arguments, clippy::result_large_err)]
+    async fn run_subagent_turn(
+        &self,
+        subagent: Rc<dyn SubagentHandle>,
+        mut session_info: SubagentSessionInfo,
+        message: String,
+        report_contract: bool,
+        mut execution: Option<DelegationExecution>,
+        database: Option<Arc<ThreadsDatabase>>,
+        delegation: Option<ApprovedDelegation>,
+        event_stream: ToolCallEventStream,
+        cx: &mut AsyncApp,
+    ) -> Result<SpawnAgentToolOutput, SpawnAgentToolOutput> {
+        let send_start = std::time::Instant::now();
+        let message = message_with_report_contract(message, report_contract);
+        let send_result = subagent.send(message, cx).await;
+        let elapsed_ms = send_start.elapsed().as_millis() as u64;
+
+        let status = if send_result.is_ok() {
+            "completed"
+        } else {
+            "error"
+        };
+        telemetry::event!(
+            "Subagent Completed",
+            subagent_session = session_info.session_id.to_string(),
+            status,
+        );
+
+        session_info.message_end_index =
+            cx.update(|cx| Some(subagent.num_entries(cx).saturating_sub(1)));
+
+        let usage = cx.update(|cx| {
+            subagent.cumulative_usage(cx).map(|usage| SubagentUsage {
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                cache_read_input_tokens: usage.cache_read_input_tokens,
+                cache_creation_input_tokens: usage.cache_creation_input_tokens,
+                elapsed_ms,
+                entries: session_info
+                    .message_end_index
+                    .map(|end| end.saturating_sub(session_info.message_start_index) + 1)
+                    .unwrap_or(0),
+            })
+        });
+
+        let meta = Some(acp_v2::Meta::from_iter([(
+            SUBAGENT_SESSION_INFO_META_KEY.into(),
+            serde_json::json!(&session_info),
+        )]));
+
+        if let (Some(database), Some(execution)) = (&database, &mut execution) {
+            let (state, terminal_state, receipt) = match &send_result {
+                Ok(output) => (
+                    DelegationExecutionState::CompletedWorkerReport,
+                    "completed_worker_report",
+                    output.clone(),
+                ),
+                Err(error) => (
+                    DelegationExecutionState::Failed,
+                    "failed",
+                    error.to_string(),
+                ),
+            };
+            execution.finish(state, receipt.clone(), Utc::now());
+            let event = delegation_event(
+                execution,
+                DelegationEventKind::ExecutionTerminated,
+                serde_json::json!({
+                    "terminal_state": terminal_state,
+                    "reason": receipt,
+                }),
+            );
+            database
+                .finish_delegation_execution(execution.clone(), event)
+                .await
+                .map_err(|error| SpawnAgentToolOutput::Error {
+                    session_id: Some(session_info.session_id.clone()),
+                    error: error.to_string(),
+                    session_info: Some(session_info.clone()),
+                })?;
+        }
+
+        let (output, result) = match send_result {
+            Ok(output) => {
+                let report =
+                    report_contract.then(|| super::subagent_report::parse_subagent_report(&output));
+                (
+                    output.clone(),
+                    Ok(SpawnAgentToolOutput::Success {
+                        session_id: session_info.session_id.clone(),
+                        session_info,
+                        output,
+                        usage,
+                        report,
+                        delegation,
+                    }),
+                )
+            }
+            Err(e) => {
+                let error = e.to_string();
+                (
+                    error.clone(),
+                    Err(SpawnAgentToolOutput::Error {
+                        session_id: Some(session_info.session_id.clone()),
+                        error,
+                        session_info: Some(session_info),
+                    }),
+                )
+            }
+        };
+        event_stream.update_fields(|update| {
+            let update = update.content(vec![output.into()]);
+            match meta {
+                Some(meta) => update.meta(meta),
+                None => update,
+            }
+        });
+        result
     }
 }

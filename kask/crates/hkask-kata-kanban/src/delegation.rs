@@ -690,9 +690,63 @@ pub struct DelegationApprovalRevocation {
     pub revoked_at: DateTime<Utc>,
     pub reason: String,
     pub native_receipt: NativeReceipt,
+    #[serde(default)]
+    pub interaction_id: String,
+    #[serde(default)]
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NativeRevocationDecision {
+    pub revocation_id: String,
+    pub target_approval_id: String,
+    pub reason: String,
+    pub approver_id: String,
+    pub revoked_at: DateTime<Utc>,
+    pub receipt_id: String,
+    pub interaction_id: String,
+    pub session_id: String,
 }
 
 impl DelegationApprovalRevocation {
+    pub fn issue(
+        contract: &DelegationContract,
+        decision: NativeRevocationDecision,
+    ) -> Result<Self, DelegationError> {
+        let contract_digest = contract.digest()?;
+        let approver = DelegationActor {
+            kind: ActorKind::Human,
+            id: decision.approver_id,
+        };
+        let native_digest = canonical_json_sha256(&RevocationReceiptPayload {
+            revocation_id: &decision.revocation_id,
+            target_approval_id: &decision.target_approval_id,
+            contract_digest: &contract_digest,
+            approver: &approver,
+            revoked_at: rfc3339(decision.revoked_at),
+            reason: &decision.reason,
+            receipt_id: &decision.receipt_id,
+            interaction_id: &decision.interaction_id,
+            session_id: &decision.session_id,
+        })?;
+        Ok(Self {
+            schema_version: DELEGATION_APPROVAL_VERSION.into(),
+            revocation_id: decision.revocation_id,
+            target_approval_id: decision.target_approval_id,
+            contract_digest,
+            approver,
+            revoked_at: decision.revoked_at,
+            reason: decision.reason,
+            native_receipt: NativeReceipt {
+                receipt_id: decision.receipt_id,
+                digest: native_digest,
+                issuer: NativeReceiptIssuer::NativeHost,
+            },
+            interaction_id: decision.interaction_id,
+            session_id: decision.session_id,
+        })
+    }
+
     pub fn validate(&self) -> Result<(), DelegationError> {
         require(
             self.schema_version == DELEGATION_APPROVAL_VERSION,
@@ -714,8 +768,46 @@ impl DelegationApprovalRevocation {
                 && is_sha256(&self.native_receipt.digest)
                 && self.native_receipt.issuer == NativeReceiptIssuer::NativeHost,
             "revocation native receipt is malformed",
+        )?;
+        nonempty(&self.interaction_id, "revocation interaction_id")?;
+        nonempty(&self.session_id, "revocation session_id")
+    }
+
+    pub fn verify(&self, contract: &DelegationContract) -> Result<(), DelegationError> {
+        self.validate()?;
+        require(
+            self.contract_digest == contract.digest()?,
+            "revocation does not match the contract",
+        )?;
+        let expected_digest = canonical_json_sha256(&RevocationReceiptPayload {
+            revocation_id: &self.revocation_id,
+            target_approval_id: &self.target_approval_id,
+            contract_digest: &self.contract_digest,
+            approver: &self.approver,
+            revoked_at: rfc3339(self.revoked_at),
+            reason: &self.reason,
+            receipt_id: &self.native_receipt.receipt_id,
+            interaction_id: &self.interaction_id,
+            session_id: &self.session_id,
+        })?;
+        require(
+            self.native_receipt.digest == expected_digest,
+            "revocation native receipt digest mismatch",
         )
     }
+}
+
+#[derive(Serialize)]
+struct RevocationReceiptPayload<'a> {
+    revocation_id: &'a str,
+    target_approval_id: &'a str,
+    contract_digest: &'a str,
+    approver: &'a DelegationActor,
+    revoked_at: String,
+    reason: &'a str,
+    receipt_id: &'a str,
+    interaction_id: &'a str,
+    session_id: &'a str,
 }
 
 /// A fresh native approval that replaces an expired approval for the same
@@ -820,6 +912,10 @@ pub struct NativeApprovalBinding {
 }
 
 impl DelegationApproval {
+    pub fn is_expired_at(&self, now: DateTime<Utc>) -> bool {
+        self.expires_at.is_some_and(|expires_at| now >= expires_at)
+    }
+
     pub fn verify(
         &self,
         contract: &DelegationContract,

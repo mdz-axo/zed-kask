@@ -1298,6 +1298,45 @@ pub trait ThreadEnvironment {
         ))
     }
 
+    /// Load the native-approved bundle persisted on a durable child thread.
+    /// Ephemeral environments return `Ok(None)`; the durable resume path
+    /// fails closed when the environment cannot supply it.
+    fn load_subagent_delegation(
+        &self,
+        _session_id: acp_v2::SessionId,
+        _cx: &mut App,
+    ) -> Result<Option<hkask_kata_kanban::ApprovedDelegation>> {
+        Ok(None)
+    }
+
+    /// Whether the child has no running turn. Resume must not start a second
+    /// concurrent turn on a still-running child.
+    fn is_subagent_idle(&self, _session_id: acp_v2::SessionId, _cx: &mut App) -> Result<bool> {
+        Ok(true)
+    }
+
+    /// Resume a durable child with its exact approved authority binding.
+    /// Environments that do not implement this must refuse rather than
+    /// silently fall back to an unbound resume.
+    fn resume_subagent_with_delegation(
+        &self,
+        _session_id: acp_v2::SessionId,
+        _delegation: hkask_kata_kanban::ApprovedDelegation,
+        _cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        Err(anyhow::anyhow!(
+            "Resuming an approved durable delegation is not supported"
+        ))
+    }
+
+    /// Cancel an active child by session id. Used by supersession and
+    /// revocation; the default refuses rather than silently leaving it running.
+    fn cancel_subagent(&self, _session_id: acp_v2::SessionId, _cx: &mut App) -> Result<()> {
+        Err(anyhow::anyhow!(
+            "Cancelling a durable subagent is not supported"
+        ))
+    }
+
     /// Creates an independent sibling thread visible in the agent sidebar.
     /// Unlike subagents, sibling threads are first-class threads that persist
     /// and run in parallel without reporting results back to the parent.
@@ -7480,6 +7519,16 @@ impl Thread {
         Ok(request)
     }
 
+    pub(crate) fn replace_delegation_authority(
+        &mut self,
+        authority: crate::DelegationAuthority,
+        cx: &mut Context<Self>,
+    ) {
+        self.delegation_authority = Some(authority);
+        self.refresh_turn_tools(cx);
+        cx.notify();
+    }
+
     /// Narrow the persisted ceiling independently of mutable profile settings.
     pub fn restrict_delegation(
         &mut self,
@@ -7758,6 +7807,10 @@ impl Thread {
             _ => context.outcomes.push(outcome),
         }
         cx.notify();
+    }
+
+    pub(crate) fn approved_delegation(&self) -> Option<&hkask_kata_kanban::ApprovedDelegation> {
+        self.subagent_context.as_ref()?.approved_delegation.as_ref()
     }
 
     pub(crate) fn set_approved_delegation(
