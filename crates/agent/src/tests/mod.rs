@@ -199,6 +199,7 @@ pub(crate) struct FakeThreadEnvironment {
     subagent_models: std::cell::RefCell<Vec<Option<AgentModelId>>>,
     approved_delegations: std::cell::RefCell<Vec<hkask_kata_kanban::ApprovedDelegation>>,
     resumed_delegations: std::cell::RefCell<Vec<hkask_kata_kanban::ApprovedDelegation>>,
+    delegation_runtimes: std::cell::RefCell<Vec<crate::delegation_boundary::DelegationRuntime>>,
     cancelled_subagents: std::cell::RefCell<Vec<acp_v2::SessionId>>,
     subagent_running: std::cell::Cell<bool>,
 }
@@ -240,6 +241,10 @@ impl FakeThreadEnvironment {
 
     fn resumed_delegations(&self) -> Vec<hkask_kata_kanban::ApprovedDelegation> {
         self.resumed_delegations.borrow().clone()
+    }
+
+    fn delegation_runtimes(&self) -> Vec<crate::delegation_boundary::DelegationRuntime> {
+        self.delegation_runtimes.borrow().clone()
     }
 
     fn cancelled_subagents(&self) -> Vec<acp_v2::SessionId> {
@@ -291,10 +296,14 @@ impl crate::ThreadEnvironment for FakeThreadEnvironment {
         prompt_variant: crate::harness_profile::PromptVariant,
         isolate_memory: bool,
         delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
+        runtime: Option<crate::delegation_boundary::DelegationRuntime>,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         if let Some(delegation) = delegation {
             self.approved_delegations.borrow_mut().push(delegation);
+        }
+        if let Some(runtime) = runtime {
+            self.delegation_runtimes.borrow_mut().push(runtime);
         }
         self.create_subagent(label, model, prompt_variant, isolate_memory, cx)
     }
@@ -327,9 +336,11 @@ impl crate::ThreadEnvironment for FakeThreadEnvironment {
         &self,
         _session_id: acp_v2::SessionId,
         delegation: hkask_kata_kanban::ApprovedDelegation,
+        runtime: crate::delegation_boundary::DelegationRuntime,
         _cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         self.resumed_delegations.borrow_mut().push(delegation);
+        self.delegation_runtimes.borrow_mut().push(runtime);
         Ok(self
             .subagent_handle
             .clone()
@@ -8711,7 +8722,7 @@ async fn durable_spawn_delegate_mismatch_creates_no_child(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-async fn durable_spawn_unsupported_checkpoint_creates_no_child(cx: &mut TestAppContext) {
+async fn durable_spawn_checkpoint_contract_reaches_native_approval(cx: &mut TestAppContext) {
     init_test(cx);
     let environment = Rc::new(
         FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
@@ -8738,6 +8749,12 @@ async fn durable_spawn_unsupported_checkpoint_creates_no_child(cx: &mut TestAppC
         "on_timeout": "suspend"
     }]))
     .expect("checkpoint fixture");
+    contract
+        .authority
+        .tools
+        .push(hkask_kata_kanban::DelegationToolIdentity::Builtin {
+            name: "ask_user".into(),
+        });
     let result = cx.update(|cx| {
         tool.run(
             ToolInput::resolved(SpawnAgentToolInput {
@@ -8755,19 +8772,28 @@ async fn durable_spawn_unsupported_checkpoint_creates_no_child(cx: &mut TestAppC
         )
     });
 
-    cx.run_until_parked();
-    assert!(
-        receiver.expect_authorization().now_or_never().is_none(),
-        "unsupported checkpoints must not reach the native prompt"
-    );
-    let Err(SpawnAgentToolOutput::Error { error, .. }) = result
-        .now_or_never()
-        .expect("unsupported checkpoint refuses immediately")
+    for kind in ["envelope", "assignment"] {
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success {
+        delegation: Some(approved),
+        ..
+    }) = result.await
     else {
-        panic!("unsupported checkpoint must fail");
+        panic!("checkpoint contracts must be approvable under S3");
     };
-    assert!(error.contains("checkpoints"), "{error}");
-    assert!(environment.subagent_models().is_empty());
+    approved.validate().expect("valid checkpoint contract");
+    assert_eq!(approved.contract.checkpoints.len(), 1);
+    let runtimes = environment.delegation_runtimes();
+    assert_eq!(runtimes.len(), 1);
+    assert_eq!(runtimes[0].approved.contract.checkpoints.len(), 1);
     drop(keepalive);
 }
 

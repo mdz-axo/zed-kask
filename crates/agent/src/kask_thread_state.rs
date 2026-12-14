@@ -143,6 +143,11 @@ pub(crate) struct KaskThreadState {
     ifc_provenance_prototype: bool,
     ifc_prototype_session: bool,
     ifc_values: ValueStore,
+
+    // S3 durable-delegation runtime. Present only on a child that was
+    // created/resumed through the native-approved durable path. Ephemeral
+    // subagents keep this empty and retain their pre-S3 behavior.
+    delegation_runtime: RefCell<Option<crate::delegation_boundary::DelegationRuntime>>,
 }
 
 /// Merge an automatic turn-memory result into a turn's provenance status.
@@ -186,7 +191,27 @@ impl KaskThreadState {
             ifc_provenance_prototype: false,
             ifc_prototype_session: false,
             ifc_values: ValueStore::default(),
+            delegation_runtime: RefCell::new(None),
         }
+    }
+
+    pub(crate) fn set_delegation_runtime(
+        &mut self,
+        runtime: crate::delegation_boundary::DelegationRuntime,
+    ) {
+        *self.delegation_runtime.borrow_mut() = Some(runtime);
+    }
+
+    pub(crate) fn delegation_runtime_mut(
+        &mut self,
+    ) -> std::cell::RefMut<'_, Option<crate::delegation_boundary::DelegationRuntime>> {
+        self.delegation_runtime.borrow_mut()
+    }
+
+    pub(crate) fn delegation_runtime_snapshot(
+        &self,
+    ) -> Option<crate::delegation_boundary::DelegationRuntime> {
+        self.delegation_runtime.borrow().clone()
     }
 
     pub(crate) fn elicitation_barrier(&self) -> ElicitationHoldBarrier {

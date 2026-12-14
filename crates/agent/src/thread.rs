@@ -1206,6 +1206,16 @@ pub trait SubagentHandle {
     fn cumulative_usage(&self, _cx: &App) -> Option<language_model::TokenUsage> {
         None
     }
+    /// Snapshot of the durable runtime state, when this child is bound to a
+    /// native-approved delegation. Used by the parent to preserve terminal
+    /// states (budget/checkpoint/revocation) rather than overwriting them
+    /// with a worker result.
+    fn delegation_runtime_snapshot(
+        &self,
+        _cx: &App,
+    ) -> Option<crate::delegation_boundary::DelegationRuntime> {
+        None
+    }
     /// Runs a turn for a given message and returns both the response and the index of that output message.
     fn send(&self, message: String, cx: &AsyncApp) -> Task<Result<String>>;
     /// Runs a turn for a given message non-blockingly. Returns a receiver
@@ -1278,9 +1288,10 @@ pub trait ThreadEnvironment {
         prompt_variant: crate::harness_profile::PromptVariant,
         memory_isolated: bool,
         delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
+        runtime: Option<crate::delegation_boundary::DelegationRuntime>,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
-        if delegation.is_some() {
+        if delegation.is_some() || runtime.is_some() {
             return Err(anyhow::anyhow!(
                 "This environment does not support approved durable delegation"
             ));
@@ -1322,6 +1333,7 @@ pub trait ThreadEnvironment {
         &self,
         _session_id: acp_v2::SessionId,
         _delegation: hkask_kata_kanban::ApprovedDelegation,
+        _runtime: crate::delegation_boundary::DelegationRuntime,
         _cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         Err(anyhow::anyhow!(
@@ -4030,6 +4042,53 @@ impl Thread {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Result<mpsc::UnboundedReceiver<Result<ThreadEvent>>> {
+        // A durable child that was reloaded from disk has its approved
+        // contract but no live runtime. It must be resumed through the native
+        // parent path; direct turns must not silently bypass the contract.
+        if self.approved_delegation().is_some() && self.kask.delegation_runtime_snapshot().is_none()
+        {
+            return Err(anyhow!(
+                "durable delegation runtime is not active; resume this child through its approved parent"
+            ));
+        }
+        if let Some(runtime) = self.kask.delegation_runtime_snapshot() {
+            if runtime.execution.state
+                != crate::delegation_ledger::DelegationExecutionState::Executing
+            {
+                return Err(anyhow!(
+                    "durable delegation is {}; no turn was started",
+                    runtime.execution.state.as_str()
+                ));
+            }
+            if runtime.wall_clock_remaining_ms(Utc::now()) == Some(0) {
+                let reason = format!(
+                    "wall-clock budget exhausted ({} ms)",
+                    runtime.limits().max_wall_clock_ms
+                );
+                let mut runtime = runtime;
+                runtime.mark_terminal(
+                    crate::delegation_ledger::DelegationExecutionState::BudgetExhausted,
+                    reason.clone(),
+                );
+                let execution_key = runtime.execution.execution_key.clone();
+                self.kask.set_delegation_runtime(runtime);
+                cx.spawn(async move |_this, cx| {
+                    if let Ok(database) = cx
+                        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+                        .await
+                    {
+                        let _ = database
+                            .mark_delegation_budget_exhausted(execution_key, reason, Utc::now())
+                            .await;
+                    }
+                })
+                .detach();
+                return Err(anyhow!(
+                    "durable delegation wall-clock budget exhausted; no turn was started"
+                ));
+            }
+        }
+        // Flush the old message before transferring pending-message ownership.
         // Flush the old message before transferring pending-message ownership.
         // Deferred cancellation cleanup is identity-guarded and must not flush
         // the successor's message.
@@ -4089,6 +4148,20 @@ impl Thread {
                 // worker's teardown receipt is never lost.
                 if let Err(error) = event_stream.join_lisp_completions().await {
                     turn_result = Err(error);
+                }
+
+                if let Ok(Some(runtime)) =
+                    this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())
+                {
+                    if let Ok(merged) =
+                        crate::delegation_runtime::persist_runtime(&runtime, cx).await
+                    {
+                        let _ = this.update(cx, |this, _| {
+                            if let Some(runtime) = this.kask.delegation_runtime_mut().as_mut() {
+                                runtime.execution = merged;
+                            }
+                        });
+                    }
                 }
 
                 // Check if we were cancelled - if so, cancel() already took running_turn
@@ -4362,6 +4435,64 @@ impl Thread {
             }
         });
         self.running_turn = Some(RunningTurn::new(event_stream, tools, cancellation_tx, task));
+        if let Some(runtime) = self.kask.delegation_runtime_snapshot()
+            && let Some(remaining_ms) = runtime.wall_clock_remaining_ms(Utc::now())
+        {
+            let weak = cx.weak_entity();
+            let run_index = runtime.execution.run_index;
+            let execution_key = runtime.execution.execution_key.clone();
+            let max_wall_clock_ms = runtime.limits().max_wall_clock_ms;
+            cx.spawn(async move |_this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(remaining_ms))
+                    .await;
+                if let Ok(database) = cx
+                    .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+                    .await
+                    && let Ok(Some(stored)) =
+                        database.delegation_execution(execution_key.clone()).await
+                    && stored.state.is_terminal()
+                {
+                    let _ = weak.update(cx, |thread, _| {
+                        if let Some(runtime) = thread.kask.delegation_runtime_mut().as_mut() {
+                            runtime.execution = stored;
+                        }
+                    });
+                    return;
+                }
+                let mut exhausted = None;
+                let mut cancel = false;
+                let _ = weak.update(cx, |thread, cx| {
+                    if let Some(runtime) = thread.kask.delegation_runtime_mut().as_mut()
+                        && runtime.execution.run_index == run_index
+                        && runtime.execution.state
+                            == crate::delegation_ledger::DelegationExecutionState::Executing
+                    {
+                        let reason =
+                            format!("wall-clock budget exhausted ({max_wall_clock_ms} ms)");
+                        runtime.mark_terminal(
+                            crate::delegation_ledger::DelegationExecutionState::BudgetExhausted,
+                            reason.clone(),
+                        );
+                        exhausted = Some((execution_key.clone(), reason));
+                        cancel = true;
+                    }
+                    if cancel {
+                        thread.cancel(cx).detach();
+                    }
+                });
+                if let Some((execution_key, reason)) = exhausted
+                    && let Ok(database) = cx
+                        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+                        .await
+                {
+                    let _ = database
+                        .mark_delegation_budget_exhausted(execution_key, reason, Utc::now())
+                        .await;
+                }
+            })
+            .detach();
+        }
         Ok(events_rx)
     }
 
@@ -4383,7 +4514,92 @@ impl Thread {
         let mut explicit_memory_handled = false;
         let mut turn_memory_status: Option<SharedString> = None;
         let mut explicit_memory_system_note: Option<String> = None;
+        if let Some(runtime) =
+            this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())?
+        {
+            if runtime.execution.state
+                != crate::delegation_ledger::DelegationExecutionState::Executing
+            {
+                return Err(anyhow!(
+                    "durable delegation is {}; no turn was started",
+                    runtime.execution.state.as_str()
+                ));
+            }
+            let database = cx
+                .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+                .await
+                .map_err(|error| anyhow!(error.to_string()))?;
+            match database
+                .begin_delegation_turn(
+                    runtime.execution.execution_key.clone(),
+                    runtime.limits().max_turn_requests,
+                    Utc::now(),
+                )
+                .await
+                .map_err(|error| anyhow!(error.to_string()))?
+            {
+                crate::delegation_ledger::DelegationTurnStart::Started { execution } => {
+                    this.update(cx, |this, _| {
+                        if let Some(runtime) = this.kask.delegation_runtime_mut().as_mut() {
+                            runtime.execution = execution;
+                        }
+                    })?;
+                }
+                crate::delegation_ledger::DelegationTurnStart::BudgetExhausted {
+                    execution,
+                    reason,
+                } => {
+                    this.update(cx, |this, _| {
+                        if let Some(runtime) = this.kask.delegation_runtime_mut().as_mut() {
+                            runtime.execution = execution;
+                        }
+                    })?;
+                    return Err(anyhow!(reason));
+                }
+                crate::delegation_ledger::DelegationTurnStart::Inactive { reason, .. } => {
+                    return Err(anyhow!(reason));
+                }
+            }
+        }
+        if let Some(runtime) =
+            this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())?
+            && runtime.wall_clock_remaining_ms(Utc::now()) == Some(0)
+        {
+            let reason = format!(
+                "wall-clock budget exhausted ({} ms)",
+                runtime.limits().max_wall_clock_ms
+            );
+            let mut runtime = runtime;
+            runtime.mark_terminal(
+                crate::delegation_ledger::DelegationExecutionState::BudgetExhausted,
+                reason.clone(),
+            );
+            let execution_key = runtime.execution.execution_key.clone();
+            this.update(cx, |this, _| {
+                this.kask.set_delegation_runtime(runtime);
+            })?;
+            let database = cx
+                .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+                .await
+                .map_err(|error| anyhow!(error.to_string()))?;
+            let _ = database
+                .mark_delegation_budget_exhausted(execution_key, reason, Utc::now())
+                .await;
+            return Err(anyhow!(
+                "durable delegation wall-clock budget exhausted; no turn was started"
+            ));
+        }
         loop {
+            if let Some(runtime) =
+                this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())?
+                && runtime.execution.state
+                    != crate::delegation_ledger::DelegationExecutionState::Executing
+            {
+                return Err(anyhow!(
+                    "durable delegation is {}; the turn was stopped",
+                    runtime.execution.state.as_str()
+                ));
+            }
             if *cancellation_rx.borrow() {
                 return Ok(());
             }
@@ -6144,6 +6360,10 @@ impl Thread {
                     telemetry.emit("succeeded", None, Some(total_input_tokens(usage)));
                 }
                 self.update_token_usage(usage, cx);
+                let cumulative_output_tokens = self.cumulative_token_usage.output_tokens;
+                if let Some(runtime) = self.kask.delegation_runtime_mut().as_mut() {
+                    runtime.record_cumulative_output_tokens(cumulative_output_tokens);
+                }
             }
             Stop(StopReason::Refusal(details)) => {
                 return Err(CompletionError::Refusal(details).into());
@@ -6763,18 +6983,74 @@ impl Thread {
         } else {
             tool_input
         };
-        let tool_result =
-            if crate::kask_thread_state::is_mutating_tool(tool_name.as_ref(), tool.kind()) {
-                let barrier = self.kask.elicitation_barrier();
-                cx.spawn(async move |_this, cx| {
+        let durable_runtime = self.kask.delegation_runtime_snapshot();
+        if let Some(runtime) = &durable_runtime {
+            tool_event_stream.set_delegation_network_policy(runtime.policy.clone());
+        }
+        let is_mutating_tool =
+            crate::kask_thread_state::is_mutating_tool(tool_name.as_ref(), tool.kind());
+        let tool_result = if let Some(runtime) = durable_runtime {
+            let thread = cx.weak_entity();
+            let roots = self.delegation_project_roots(cx);
+            let gate_stream = tool_event_stream.clone();
+            let tool_name_for_gate = tool_name.to_string();
+            let tool_use_id_for_gate = tool_use_id.to_string();
+            let input_for_gate = input_for_tracking.clone();
+            let barrier = self.kask.elicitation_barrier();
+            cx.spawn(async move |_this, cx| {
+                let permit = match crate::delegation_runtime::authorize_tool_action(
+                    thread,
+                    runtime,
+                    tool_name_for_gate.clone(),
+                    tool_use_id_for_gate.clone(),
+                    input_for_gate,
+                    roots,
+                    gate_stream,
+                    cx,
+                )
+                .await
+                {
+                    Ok(permit) => permit,
+                    Err(error) => {
+                        return Err(AgentToolOutput::from(anyhow::anyhow!(error)));
+                    }
+                };
+                if is_mutating_tool {
                     crate::kask_thread_state::yield_once().await;
                     barrier.wait_while_held().await;
-                    let task = cx.update(|cx| tool.run(tool_input, tool_event_stream, cx));
-                    task.await
-                })
-            } else {
-                tool.run(tool_input, tool_event_stream, cx)
-            };
+                }
+                let result = cx
+                    .update(|cx| tool.run(tool_input, tool_event_stream, cx))
+                    .await;
+                let (is_error, raw_output) = match &result {
+                    Ok(output) => (false, output.raw_output.clone()),
+                    Err(output) => (true, output.raw_output.clone()),
+                };
+                if let Err(error) = crate::delegation_runtime::complete_tool_action(
+                    permit,
+                    &tool_name_for_gate,
+                    &tool_use_id_for_gate,
+                    is_error,
+                    raw_output,
+                    cx,
+                )
+                .await
+                {
+                    return Err(AgentToolOutput::from(anyhow::anyhow!(error)));
+                }
+                result
+            })
+        } else if is_mutating_tool {
+            let barrier = self.kask.elicitation_barrier();
+            cx.spawn(async move |_this, cx| {
+                crate::kask_thread_state::yield_once().await;
+                barrier.wait_while_held().await;
+                let task = cx.update(|cx| tool.run(tool_input, tool_event_stream, cx));
+                task.await
+            })
+        } else {
+            tool.run(tool_input, tool_event_stream, cx)
+        };
         let retry_tracker = self.kask.retry_tracker_handle(); // zed-kask: .rules
         let tool_name_for_tracking = tool_name.clone();
         // D36-1: a streaming tool abandoned by a truncated stream must not
@@ -7489,6 +7765,27 @@ impl Thread {
         }
         log::debug!("Request will include {} messages", messages.len());
 
+        let mut max_output_tokens = None;
+        if let Some(mut runtime) = self.kask.delegation_runtime_snapshot() {
+            let used = runtime
+                .execution
+                .output_tokens
+                .max(self.cumulative_token_usage.output_tokens);
+            if used >= runtime.limits().max_output_tokens {
+                let reason = format!(
+                    "output-token budget exhausted ({used} of {}); no further completion was requested",
+                    runtime.limits().max_output_tokens
+                );
+                runtime.mark_terminal(
+                    crate::delegation_ledger::DelegationExecutionState::BudgetExhausted,
+                    reason.clone(),
+                );
+                self.kask.set_delegation_runtime(runtime);
+                return Err(anyhow!(reason));
+            }
+            max_output_tokens = Some(runtime.limits().max_output_tokens - used);
+        }
+
         let request = LanguageModelRequest {
             thread_id: Some(self.id.to_string()),
             prompt_cache_key: None,
@@ -7512,7 +7809,7 @@ impl Thread {
             thinking_effort: self.thinking_effort.clone(),
             speed: self.speed().filter(|speed| model.supports_speed(*speed)),
             compact_at_tokens: None,
-            max_output_tokens: None,
+            max_output_tokens,
         };
 
         log::debug!("Completion request built successfully");
@@ -7822,6 +8119,36 @@ impl Thread {
         };
         context.approved_delegation = Some(delegation);
         true
+    }
+
+    pub(crate) fn set_delegation_runtime(
+        &mut self,
+        runtime: crate::delegation_boundary::DelegationRuntime,
+    ) {
+        self.kask.set_delegation_runtime(runtime);
+    }
+
+    pub(crate) fn delegation_runtime_snapshot(
+        &self,
+    ) -> Option<crate::delegation_boundary::DelegationRuntime> {
+        self.kask.delegation_runtime_snapshot()
+    }
+
+    pub(crate) fn delegation_project_roots(
+        &self,
+        cx: &App,
+    ) -> Vec<crate::delegation_boundary::DelegationProjectRoot> {
+        self.project
+            .read(cx)
+            .worktrees(cx)
+            .map(|worktree| {
+                let worktree = worktree.read(cx);
+                crate::delegation_boundary::DelegationProjectRoot {
+                    name: worktree.root_name_str().to_string(),
+                    path: worktree.abs_path().to_path_buf(),
+                }
+            })
+            .collect()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -10118,6 +10445,10 @@ pub struct ToolCallEventStream {
         std::sync::Mutex<Option<crate::kask_thread_state::PendingElicitationReservation>>,
     >,
     spillover_vault: hkask_condenser::spillover::SpilloverVault,
+    /// S3 durable-delegation network ceiling, set only for a native-approved
+    /// child. Checked on every sandbox network request (including each
+    /// fetch redirect), never widened by a prompt.
+    delegation_network_policy: Option<crate::delegation_boundary::DelegationBoundaryPolicy>,
 }
 
 pub(crate) fn condense_tool_output_with_spillover(
@@ -10397,7 +10728,15 @@ impl ToolCallEventStream {
             elicitation_barrier: crate::kask_thread_state::ElicitationHoldBarrier::new(),
             pending_elicitation_reservation: std::sync::Arc::new(std::sync::Mutex::new(None)),
             spillover_vault: hkask_condenser::spillover::SpilloverVault::new(),
+            delegation_network_policy: None,
         }
+    }
+
+    pub(crate) fn set_delegation_network_policy(
+        &mut self,
+        policy: crate::delegation_boundary::DelegationBoundaryPolicy,
+    ) {
+        self.delegation_network_policy = Some(policy);
     }
 
     pub(crate) fn set_ifc_context(&mut self, context: Option<hkask_types::ifc::IfcCallContext>) {
@@ -10753,6 +11092,14 @@ impl ToolCallEventStream {
         reason: String,
         cx: &mut App,
     ) -> Task<Result<()>> {
+        // S3: the durable contract's network allowlist is a ceiling applied
+        // before the ordinary permission/sandbox-grant flow. A prompt cannot
+        // widen it; a redirect hop fails closed here exactly like the first.
+        if let Some(policy) = &self.delegation_network_policy
+            && let Err(reason) = policy.check_sandbox_network(&request.network)
+        {
+            return Task::ready(Err(anyhow::anyhow!(reason)));
+        }
         if Self::sandbox_request_covered_by_grants(&request, &self.sandbox_grants, cx) {
             return Task::ready(Ok(()));
         }

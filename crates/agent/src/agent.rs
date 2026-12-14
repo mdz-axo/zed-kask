@@ -2,6 +2,8 @@ pub mod command_policy;
 mod curator_agent_server;
 mod db;
 mod delegation_authority;
+mod delegation_boundary;
+mod delegation_runtime;
 mod global_skills;
 pub mod harness_profile;
 #[cfg(test)]
@@ -4780,6 +4782,7 @@ impl NativeThreadEnvironment {
             prompt_variant,
             memory_isolated,
             None,
+            None,
             cx,
         )
     }
@@ -4791,6 +4794,7 @@ impl NativeThreadEnvironment {
         prompt_variant: crate::harness_profile::PromptVariant,
         memory_isolated: bool,
         delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
+        runtime: Option<crate::delegation_boundary::DelegationRuntime>,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         let model = if let Some(model_id) = model {
@@ -4819,9 +4823,22 @@ impl NativeThreadEnvironment {
                 MAX_SUBAGENT_DEPTH
             ));
         }
+        if delegation.is_none() && runtime.is_some() {
+            anyhow::bail!("durable delegation runtime supplied without an approved delegation");
+        }
         if let Some(delegation) = &delegation {
             let parent_authority = parent_thread.delegation_for_child(cx);
             ensure_delegation_within_parent_authority(&parent_authority, &delegation.contract)?;
+            if let Some(runtime) = &runtime {
+                anyhow::ensure!(
+                    runtime.execution.contract_digest
+                        == delegation
+                            .contract
+                            .digest()
+                            .map_err(|e| anyhow!(e.to_string()))?,
+                    "durable runtime does not match the approved delegation"
+                );
+            }
         }
 
         let subagent_thread: Entity<Thread> = cx.new(|cx| {
@@ -4847,12 +4864,18 @@ impl NativeThreadEnvironment {
             );
             let persisted = subagent_thread.update(cx, |thread, cx| {
                 thread.restrict_delegation(authority, cx);
-                thread.set_approved_delegation(delegation)
+                let persisted = thread.set_approved_delegation(delegation);
+                if let Some(runtime) = runtime {
+                    thread.set_delegation_runtime(runtime);
+                }
+                persisted
             });
             anyhow::ensure!(
                 persisted,
                 "new subagent has no context for approved delegation"
             );
+        } else if runtime.is_some() {
+            anyhow::bail!("durable delegation runtime supplied without an approved delegation");
         }
 
         let session_id = subagent_thread.read(cx).id().clone();
@@ -4945,6 +4968,7 @@ impl NativeThreadEnvironment {
         &self,
         session_id: acp_v2::SessionId,
         delegation: hkask_kata_kanban::ApprovedDelegation,
+        runtime: crate::delegation_boundary::DelegationRuntime,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         let parent = self
@@ -4966,9 +4990,18 @@ impl NativeThreadEnvironment {
             subagent_thread.read(cx).approved_delegation().is_some(),
             "durable child has no approved delegation context"
         );
+        anyhow::ensure!(
+            runtime.execution.contract_digest
+                == delegation
+                    .contract
+                    .digest()
+                    .map_err(|e| anyhow!(e.to_string()))?,
+            "durable runtime does not match the resumed delegation"
+        );
         subagent_thread.update(cx, |thread, cx| {
             thread.replace_delegation_authority(authority, cx);
             thread.set_approved_delegation(delegation);
+            thread.set_delegation_runtime(runtime);
         });
         let depth = subagent_thread.read(cx).depth();
 
@@ -5142,6 +5175,7 @@ impl ThreadEnvironment for NativeThreadEnvironment {
         prompt_variant: crate::harness_profile::PromptVariant,
         memory_isolated: bool,
         delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
+        runtime: Option<crate::delegation_boundary::DelegationRuntime>,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         self.create_subagent_thread_with_delegation(
@@ -5150,6 +5184,7 @@ impl ThreadEnvironment for NativeThreadEnvironment {
             prompt_variant,
             memory_isolated,
             delegation,
+            runtime,
             cx,
         )
     }
@@ -5180,9 +5215,10 @@ impl ThreadEnvironment for NativeThreadEnvironment {
         &self,
         session_id: acp_v2::SessionId,
         delegation: hkask_kata_kanban::ApprovedDelegation,
+        runtime: crate::delegation_boundary::DelegationRuntime,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
-        self.resume_subagent_thread_with_delegation(session_id, delegation, cx)
+        self.resume_subagent_thread_with_delegation(session_id, delegation, runtime, cx)
     }
 
     fn cancel_subagent(&self, session_id: acp_v2::SessionId, cx: &mut App) -> Result<()> {
@@ -5273,6 +5309,13 @@ impl SubagentHandle for NativeSubagentHandle {
 
     fn cumulative_usage(&self, cx: &App) -> Option<language_model::TokenUsage> {
         Some(self.subagent_thread.read(cx).cumulative_token_usage())
+    }
+
+    fn delegation_runtime_snapshot(
+        &self,
+        cx: &App,
+    ) -> Option<crate::delegation_boundary::DelegationRuntime> {
+        self.subagent_thread.read(cx).delegation_runtime_snapshot()
     }
 
     fn send(&self, message: String, cx: &AsyncApp) -> Task<Result<String>> {

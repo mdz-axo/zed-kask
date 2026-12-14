@@ -8,7 +8,7 @@
 use anyhow::{Context as _, Result, anyhow};
 use chrono::{DateTime, SecondsFormat, Utc};
 use hkask_kata_kanban::{
-    DelegationActor, DelegationApproval, NativeApprovalBinding, canonical_json_sha256,
+    ActorKind, DelegationActor, DelegationApproval, NativeApprovalBinding, canonical_json_sha256,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -41,7 +41,10 @@ pub(crate) enum DelegationEventKind {
     ContractSuperseded,
     Spawned,
     ResumeApproved,
+    ResumeClaimed,
     Resumed,
+    RetryStarted,
+    TurnStarted,
     CheckpointRequested,
     CheckpointDecided,
     ActionDispatched,
@@ -64,7 +67,10 @@ impl DelegationEventKind {
             Self::ContractSuperseded => "contract_superseded",
             Self::Spawned => "spawned",
             Self::ResumeApproved => "resume_approved",
+            Self::ResumeClaimed => "resume_claimed",
             Self::Resumed => "resumed",
+            Self::RetryStarted => "retry_started",
+            Self::TurnStarted => "turn_started",
             Self::CheckpointRequested => "checkpoint_requested",
             Self::CheckpointDecided => "checkpoint_decided",
             Self::ActionDispatched => "action_dispatched",
@@ -87,7 +93,10 @@ impl DelegationEventKind {
             "contract_superseded" => Ok(Self::ContractSuperseded),
             "spawned" => Ok(Self::Spawned),
             "resume_approved" => Ok(Self::ResumeApproved),
+            "resume_claimed" => Ok(Self::ResumeClaimed),
             "resumed" => Ok(Self::Resumed),
+            "retry_started" => Ok(Self::RetryStarted),
+            "turn_started" => Ok(Self::TurnStarted),
             "checkpoint_requested" => Ok(Self::CheckpointRequested),
             "checkpoint_decided" => Ok(Self::CheckpointDecided),
             "action_dispatched" => Ok(Self::ActionDispatched),
@@ -188,11 +197,32 @@ pub(crate) struct DelegationExecution {
     pub(crate) actions: u64,
     pub(crate) turn_requests: u64,
     pub(crate) retries: u64,
+    /// Cumulative output tokens observed across all runs, including resumes.
+    #[serde(default)]
+    pub(crate) output_tokens: u64,
+    /// Checkpoint decisions are part of the execution record so a restart
+    /// cannot replay a checkpoint that was already decided.
+    #[serde(default)]
+    pub(crate) checkpoint_receipts: Vec<DelegationCheckpointReceipt>,
+    /// The checkpoint currently awaiting a native decision, if any.
+    #[serde(default)]
+    pub(crate) pending_checkpoint_id: Option<String>,
     pub(crate) original_input_json: String,
     pub(crate) terminal_receipt_json: Option<String>,
     pub(crate) approved_delegation_json: Option<String>,
     pub(crate) created_at: DateTime<Utc>,
     pub(crate) updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DelegationCheckpointReceipt {
+    pub(crate) checkpoint_id: String,
+    pub(crate) request_id: String,
+    pub(crate) decision: String,
+    pub(crate) approval_id: Option<String>,
+    pub(crate) native_binding: Option<NativeApprovalBinding>,
+    pub(crate) decided_at: DateTime<Utc>,
+    pub(crate) expires_at: Option<DateTime<Utc>>,
 }
 
 impl DelegationExecution {
@@ -223,6 +253,9 @@ impl DelegationExecution {
             actions: 0,
             turn_requests: 0,
             retries: 0,
+            output_tokens: 0,
+            checkpoint_receipts: Vec::new(),
+            pending_checkpoint_id: None,
             original_input_json,
             terminal_receipt_json: None,
             approved_delegation_json: None,
@@ -348,6 +381,63 @@ struct LedgerDigestPayload<'a> {
     prev_event_digest: Option<&'a str>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DelegationActionRecord {
+    pub(crate) execution_key: String,
+    pub(crate) action_id: String,
+    pub(crate) run_index: u64,
+    pub(crate) tool_name: String,
+    pub(crate) tool_use_id: String,
+    pub(crate) state: String,
+    pub(crate) result_json: Option<String>,
+    pub(crate) created_at: DateTime<Utc>,
+    pub(crate) updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum DelegationActionReservation {
+    Reserved {
+        execution: DelegationExecution,
+    },
+    Duplicate {
+        action: DelegationActionRecord,
+    },
+    Refused {
+        state: DelegationExecutionState,
+        reason: String,
+    },
+    BudgetExhausted {
+        execution: DelegationExecution,
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum DelegationTurnStart {
+    Started {
+        execution: DelegationExecution,
+    },
+    BudgetExhausted {
+        execution: DelegationExecution,
+        reason: String,
+    },
+    Inactive {
+        state: DelegationExecutionState,
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum DelegationResumeClaim {
+    Claimed {
+        execution: DelegationExecution,
+    },
+    Refused {
+        state: DelegationExecutionState,
+        reason: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DelegationLedgerReplay {
     pub(crate) state: DelegationExecutionState,
@@ -392,15 +482,28 @@ fn replay_transition(
             DelegationEventKind::ContractSuperseded | DelegationEventKind::ApprovalRevoked
         )
     {
-        return Err(anyhow!(
-            "delegation ledger event {} appears after a terminal state",
-            event.event_id
-        ));
+        // A failed execution may be retried exactly through a fresh native
+        // resume approval. Every other terminal state requires a successor.
+        let failed_retry = current == DelegationExecutionState::Failed
+            && matches!(
+                event.kind,
+                DelegationEventKind::ResumeApproved
+                    | DelegationEventKind::ResumeClaimed
+                    | DelegationEventKind::RetryStarted
+                    | DelegationEventKind::Resumed
+            );
+        if !failed_retry {
+            return Err(anyhow!(
+                "delegation ledger event {} appears after a terminal state",
+                event.event_id
+            ));
+        }
     }
     Ok(match event.kind {
         DelegationEventKind::EnvelopeApproved
         | DelegationEventKind::AssignmentApproved
         | DelegationEventKind::ApprovalRenewed
+        | DelegationEventKind::TurnStarted
         | DelegationEventKind::ActionDispatched
         | DelegationEventKind::ActionCompleted
         | DelegationEventKind::ActionInterrupted
@@ -408,6 +511,17 @@ fn replay_transition(
         DelegationEventKind::Spawned | DelegationEventKind::Resumed => {
             DelegationExecutionState::Executing
         }
+        DelegationEventKind::ResumeClaimed | DelegationEventKind::RetryStarted => match current {
+            DelegationExecutionState::Executing
+            | DelegationExecutionState::Suspended
+            | DelegationExecutionState::CheckpointWait => DelegationExecutionState::Executing,
+            _ => {
+                return Err(anyhow!(
+                    "resume claim event {} requires a prior resume approval",
+                    event.event_id
+                ));
+            }
+        },
         DelegationEventKind::ResumeApproved | DelegationEventKind::LegacyImported => {
             DelegationExecutionState::Suspended
         }
@@ -416,6 +530,7 @@ fn replay_transition(
             match event.payload.get("decision").and_then(Value::as_str) {
                 Some("approved") => DelegationExecutionState::Executing,
                 Some("rejected") => DelegationExecutionState::Cancelled,
+                Some("suspended") => DelegationExecutionState::Suspended,
                 _ => {
                     return Err(anyhow!(
                         "checkpoint decision event {} has no decision",
@@ -763,6 +878,551 @@ impl ThreadsDatabase {
         })
     }
 
+    pub(crate) fn reserve_delegation_action(
+        &self,
+        action: DelegationActionRecord,
+        dispatch_event: DelegationLedgerEvent,
+        max_actions: u64,
+        now: DateTime<Utc>,
+    ) -> gpui::Task<Result<DelegationActionReservation>> {
+        let connection = self.connection().clone();
+        self.executor().spawn(async move {
+            let connection = connection.lock();
+            let mut outcome = None;
+            Self::in_transaction(&connection, "reserve delegation action", || {
+                if let Some(existing) = read_action_on_connection(
+                    &connection,
+                    &action.execution_key,
+                    &action.action_id,
+                )? {
+                    outcome = Some(DelegationActionReservation::Duplicate { action: existing });
+                    return Ok(());
+                }
+                let mut execution =
+                    read_execution_on_connection(&connection, &action.execution_key)?
+                        .ok_or_else(|| anyhow!("delegation execution is missing"))?;
+                if execution.state != DelegationExecutionState::Executing {
+                    outcome = Some(DelegationActionReservation::Refused {
+                        state: execution.state,
+                        reason: format!(
+                            "durable delegation is {}; no tool was run",
+                            execution.state.as_str()
+                        ),
+                    });
+                    return Ok(());
+                }
+                if execution.actions >= max_actions {
+                    let reason = format!(
+                        "action budget exhausted ({} of {max_actions}); no tool was run",
+                        execution.actions
+                    );
+                    execution.state = DelegationExecutionState::BudgetExhausted;
+                    execution.terminal_receipt_json = Some(reason.clone());
+                    execution.updated_at = now;
+                    Self::update_execution_on_connection(&connection, &execution)?;
+                    let mut budget_event = dispatch_event.clone();
+                    budget_event.event_id = format!(
+                        "ledger:{}:action_budget:{}",
+                        execution.contract_digest, execution.actions
+                    );
+                    budget_event.kind = DelegationEventKind::BudgetExhausted;
+                    budget_event.payload = serde_json::json!({
+                        "execution_key": execution.execution_key,
+                        "contract_digest": execution.contract_digest,
+                        "reason": reason,
+                        "actions": execution.actions,
+                        "max_actions": max_actions,
+                    });
+                    Self::insert_delegation_event(&connection, budget_event)?;
+                    outcome =
+                        Some(DelegationActionReservation::BudgetExhausted { execution, reason });
+                    return Ok(());
+                }
+
+                execution.actions += 1;
+                execution.updated_at = now;
+                Self::update_execution_on_connection(&connection, &execution)?;
+                insert_action_on_connection(&connection, &action)?;
+                Self::insert_delegation_event(&connection, dispatch_event)?;
+                outcome = Some(DelegationActionReservation::Reserved { execution });
+                Ok(())
+            })?;
+            outcome.ok_or_else(|| anyhow!("delegation action reservation produced no outcome"))
+        })
+    }
+
+    pub(crate) fn complete_delegation_action(
+        &self,
+        action: DelegationActionRecord,
+        completion_event: DelegationLedgerEvent,
+    ) -> gpui::Task<Result<()>> {
+        let connection = self.connection().clone();
+        self.executor().spawn(async move {
+            let connection = connection.lock();
+            Self::in_transaction(&connection, "complete delegation action", || {
+                update_action_on_connection(&connection, &action)?;
+                Self::insert_delegation_event(&connection, completion_event)?;
+                Ok(())
+            })
+        })
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn delegation_actions(
+        &self,
+        execution_key: String,
+    ) -> gpui::Task<Result<Vec<DelegationActionRecord>>> {
+        let connection = self.connection().clone();
+        self.executor().spawn(async move {
+            let connection = connection.lock();
+            read_actions_on_connection(&connection, &execution_key)
+        })
+    }
+
+    pub(crate) fn begin_delegation_turn(
+        &self,
+        execution_key: String,
+        max_turn_requests: u64,
+        now: DateTime<Utc>,
+    ) -> gpui::Task<Result<DelegationTurnStart>> {
+        let connection = self.connection().clone();
+        self.executor().spawn(async move {
+            let connection = connection.lock();
+            let mut outcome = None;
+            Self::in_transaction(&connection, "begin delegation turn", || {
+                let mut execution = read_execution_on_connection(&connection, &execution_key)?
+                    .ok_or_else(|| anyhow!("delegation execution is missing"))?;
+                if execution.state != DelegationExecutionState::Executing {
+                    outcome = Some(DelegationTurnStart::Inactive {
+                        state: execution.state,
+                        reason: format!(
+                            "durable delegation is {}; no turn was started",
+                            execution.state.as_str()
+                        ),
+                    });
+                    return Ok(());
+                }
+                if execution.turn_requests >= max_turn_requests {
+                    let reason = format!(
+                        "turn budget exhausted ({} of {max_turn_requests})",
+                        execution.turn_requests
+                    );
+                    execution.state = DelegationExecutionState::BudgetExhausted;
+                    execution.terminal_receipt_json = Some(reason.clone());
+                    execution.updated_at = now;
+                    Self::update_execution_on_connection(&connection, &execution)?;
+                    let event = DelegationLedgerEvent::new(
+                        format!(
+                            "ledger:{}:turn_budget:{}",
+                            execution.contract_digest, execution.turn_requests
+                        ),
+                        now,
+                        DelegationActor {
+                            kind: ActorKind::NativeHost,
+                            id: "delegation-runtime".into(),
+                        },
+                        DelegationEventKind::BudgetExhausted,
+                        serde_json::json!({
+                            "execution_key": execution.execution_key,
+                            "contract_digest": execution.contract_digest,
+                            "reason": reason,
+                            "turn_requests": execution.turn_requests,
+                            "max_turn_requests": max_turn_requests,
+                        }),
+                        None,
+                        None,
+                        None,
+                    );
+                    Self::insert_delegation_event(&connection, event)?;
+                    outcome = Some(DelegationTurnStart::BudgetExhausted { execution, reason });
+                    return Ok(());
+                }
+                execution.turn_requests += 1;
+                execution.updated_at = now;
+                Self::update_execution_on_connection(&connection, &execution)?;
+                let event = DelegationLedgerEvent::new(
+                    format!(
+                        "ledger:{}:turn:{}:{}",
+                        execution.contract_digest, execution.run_index, execution.turn_requests
+                    ),
+                    now,
+                    DelegationActor {
+                        kind: ActorKind::NativeHost,
+                        id: "delegation-runtime".into(),
+                    },
+                    DelegationEventKind::TurnStarted,
+                    serde_json::json!({
+                        "execution_key": execution.execution_key,
+                        "contract_digest": execution.contract_digest,
+                        "run_index": execution.run_index,
+                        "turn_requests": execution.turn_requests,
+                    }),
+                    None,
+                    None,
+                    None,
+                );
+                Self::insert_delegation_event(&connection, event)?;
+                outcome = Some(DelegationTurnStart::Started { execution });
+                Ok(())
+            })?;
+            outcome.ok_or_else(|| anyhow!("delegation turn produced no outcome"))
+        })
+    }
+
+    pub(crate) fn mark_delegation_budget_exhausted(
+        &self,
+        execution_key: String,
+        reason: String,
+        now: DateTime<Utc>,
+    ) -> gpui::Task<Result<Option<DelegationExecution>>> {
+        let connection = self.connection().clone();
+        self.executor().spawn(async move {
+            let connection = connection.lock();
+            let mut result = None;
+            Self::in_transaction(&connection, "mark delegation budget exhausted", || {
+                let mut execution = read_execution_on_connection(&connection, &execution_key)?
+                    .ok_or_else(|| anyhow!("delegation execution is missing"))?;
+                if execution.state.is_terminal() {
+                    result = Some(execution);
+                    return Ok(());
+                }
+                execution.state = DelegationExecutionState::BudgetExhausted;
+                execution.terminal_receipt_json = Some(reason.clone());
+                execution.updated_at = now;
+                Self::update_execution_on_connection(&connection, &execution)?;
+                let event = DelegationLedgerEvent::new(
+                    format!(
+                        "ledger:{}:budget_exhausted:{}",
+                        execution.contract_digest, execution.run_index
+                    ),
+                    now,
+                    DelegationActor {
+                        kind: ActorKind::NativeHost,
+                        id: "delegation-runtime".into(),
+                    },
+                    DelegationEventKind::BudgetExhausted,
+                    serde_json::json!({
+                        "execution_key": execution.execution_key,
+                        "contract_digest": execution.contract_digest,
+                        "reason": reason,
+                    }),
+                    None,
+                    None,
+                    None,
+                );
+                Self::insert_delegation_event(&connection, event)?;
+                result = Some(execution);
+                Ok(())
+            })?;
+            Ok(result)
+        })
+    }
+
+    pub(crate) fn claim_delegation_resume(
+        &self,
+        execution_key: String,
+        expected_run_index: u64,
+        max_retries: u64,
+        now: DateTime<Utc>,
+    ) -> gpui::Task<Result<DelegationResumeClaim>> {
+        let connection = self.connection().clone();
+        self.executor().spawn(async move {
+            let connection = connection.lock();
+            let mut outcome = None;
+            Self::in_transaction(&connection, "claim delegation resume", || {
+                let mut execution = read_execution_on_connection(&connection, &execution_key)?
+                    .ok_or_else(|| anyhow!("delegation execution is missing"))?;
+                if execution.run_index != expected_run_index {
+                    outcome = Some(DelegationResumeClaim::Refused {
+                        state: execution.state,
+                        reason: "a concurrent resume already advanced this execution".into(),
+                    });
+                    return Ok(());
+                }
+                let from_state = execution.state;
+                let retrying = from_state == DelegationExecutionState::Failed;
+                let resumable = matches!(
+                    from_state,
+                    DelegationExecutionState::Executing
+                        | DelegationExecutionState::Suspended
+                        | DelegationExecutionState::CheckpointWait
+                ) || (retrying && execution.retries < max_retries);
+                if !resumable {
+                    if retrying {
+                        let reason = format!(
+                            "retry budget exhausted ({} of {max_retries})",
+                            execution.retries
+                        );
+                        execution.state = DelegationExecutionState::BudgetExhausted;
+                        execution.terminal_receipt_json = Some(reason.clone());
+                        execution.updated_at = now;
+                        Self::update_execution_on_connection(&connection, &execution)?;
+                        let event = DelegationLedgerEvent::new(
+                            format!(
+                                "ledger:{}:retry_budget:{}",
+                                execution.contract_digest, execution.retries
+                            ),
+                            now,
+                            DelegationActor {
+                                kind: ActorKind::NativeHost,
+                                id: "delegation-runtime".into(),
+                            },
+                            DelegationEventKind::BudgetExhausted,
+                            serde_json::json!({
+                                "execution_key": execution.execution_key,
+                                "contract_digest": execution.contract_digest,
+                                "reason": reason,
+                                "retries": execution.retries,
+                                "max_retries": max_retries,
+                            }),
+                            None,
+                            None,
+                            None,
+                        );
+                        Self::insert_delegation_event(&connection, event)?;
+                        outcome = Some(DelegationResumeClaim::Refused {
+                            state: DelegationExecutionState::BudgetExhausted,
+                            reason,
+                        });
+                    } else {
+                        outcome = Some(DelegationResumeClaim::Refused {
+                            state: from_state,
+                            reason: format!(
+                                "durable execution is {}; resume is not permitted",
+                                from_state.as_str()
+                            ),
+                        });
+                    }
+                    return Ok(());
+                }
+
+                execution.state = DelegationExecutionState::Executing;
+                execution.run_index += 1;
+                if retrying {
+                    execution.retries += 1;
+                }
+                execution.run_started_at = Some(now);
+                execution.terminal_receipt_json = None;
+                execution.pending_checkpoint_id = None;
+                execution.updated_at = now;
+                Self::update_execution_on_connection(&connection, &execution)?;
+                let kind = if retrying {
+                    DelegationEventKind::RetryStarted
+                } else {
+                    DelegationEventKind::ResumeClaimed
+                };
+                let event = DelegationLedgerEvent::new(
+                    format!(
+                        "ledger:{}:{}:{}",
+                        execution.contract_digest,
+                        kind.as_str(),
+                        execution.run_index
+                    ),
+                    now,
+                    DelegationActor {
+                        kind: ActorKind::NativeHost,
+                        id: "delegation-runtime".into(),
+                    },
+                    kind,
+                    serde_json::json!({
+                        "execution_key": execution.execution_key,
+                        "contract_digest": execution.contract_digest,
+                        "from_state": from_state.as_str(),
+                        "run_index": execution.run_index,
+                        "retrying": retrying,
+                    }),
+                    None,
+                    None,
+                    None,
+                );
+                Self::insert_delegation_event(&connection, event)?;
+                outcome = Some(DelegationResumeClaim::Claimed { execution });
+                Ok(())
+            })?;
+            outcome.ok_or_else(|| anyhow!("delegation resume claim produced no outcome"))
+        })
+    }
+
+    pub(crate) fn begin_delegation_checkpoint(
+        &self,
+        execution_key: String,
+        checkpoint_id: String,
+        request_id: String,
+        requested_event: DelegationLedgerEvent,
+        now: DateTime<Utc>,
+    ) -> gpui::Task<Result<DelegationExecution>> {
+        let connection = self.connection().clone();
+        self.executor().spawn(async move {
+            let connection = connection.lock();
+            let mut result = None;
+            Self::in_transaction(&connection, "begin delegation checkpoint", || {
+                let mut execution = read_execution_on_connection(&connection, &execution_key)?
+                    .ok_or_else(|| anyhow!("delegation execution is missing"))?;
+                if execution
+                    .checkpoint_receipts
+                    .iter()
+                    .any(|receipt| receipt.request_id == request_id)
+                {
+                    result = Some(execution);
+                    return Ok(());
+                }
+                if execution.state.is_terminal()
+                    || execution.state == DelegationExecutionState::Suspended
+                {
+                    return Err(anyhow!(
+                        "durable delegation is {}; checkpoint cannot be requested",
+                        execution.state.as_str()
+                    ));
+                }
+                if execution.state == DelegationExecutionState::CheckpointWait
+                    && execution.pending_checkpoint_id.is_some()
+                {
+                    return Err(anyhow!(
+                        "a checkpoint is already awaiting a native decision; no concurrent prompt was opened"
+                    ));
+                }
+                execution.state = DelegationExecutionState::CheckpointWait;
+                execution.pending_checkpoint_id = Some(checkpoint_id.clone());
+                execution.updated_at = now;
+                Self::update_execution_on_connection(&connection, &execution)?;
+                if !ledger_event_exists(&connection, &requested_event.event_id)? {
+                    Self::insert_delegation_event(&connection, requested_event)?;
+                }
+                result = Some(execution);
+                Ok(())
+            })?;
+            result.ok_or_else(|| anyhow!("checkpoint request produced no execution"))
+        })
+    }
+
+    pub(crate) fn decide_delegation_checkpoint(
+        &self,
+        execution_key: String,
+        receipt: DelegationCheckpointReceipt,
+        decision_event: DelegationLedgerEvent,
+        next_state: DelegationExecutionState,
+        terminal_reason: Option<String>,
+        now: DateTime<Utc>,
+    ) -> gpui::Task<Result<DelegationExecution>> {
+        let connection = self.connection().clone();
+        self.executor().spawn(async move {
+            let connection = connection.lock();
+            let mut result = None;
+            Self::in_transaction(&connection, "decide delegation checkpoint", || {
+                let mut execution = read_execution_on_connection(&connection, &execution_key)?
+                    .ok_or_else(|| anyhow!("delegation execution is missing"))?;
+                if execution
+                    .checkpoint_receipts
+                    .iter()
+                    .any(|existing| existing.request_id == receipt.request_id)
+                {
+                    result = Some(execution);
+                    return Ok(());
+                }
+                execution.checkpoint_receipts.push(receipt);
+                execution.state = next_state;
+                execution.pending_checkpoint_id = None;
+                execution.terminal_receipt_json = terminal_reason;
+                execution.updated_at = now;
+                Self::update_execution_on_connection(&connection, &execution)?;
+                if !ledger_event_exists(&connection, &decision_event.event_id)? {
+                    Self::insert_delegation_event(&connection, decision_event)?;
+                }
+                result = Some(execution);
+                Ok(())
+            })?;
+            result.ok_or_else(|| anyhow!("checkpoint decision produced no execution"))
+        })
+    }
+
+    /// Merge runtime counters into the durable row without clobbering a
+    /// concurrent terminal decision. Counters are maxima; a terminal state
+    /// already in the row wins. A runtime terminal/suspended state is applied
+    /// only when the row is still active.
+    pub(crate) fn merge_delegation_runtime(
+        &self,
+        runtime: DelegationExecution,
+    ) -> gpui::Task<Result<DelegationExecution>> {
+        let connection = self.connection().clone();
+        self.executor().spawn(async move {
+            let connection = connection.lock();
+            let mut result = None;
+            Self::in_transaction(&connection, "merge delegation runtime", || {
+                let mut execution =
+                    read_execution_on_connection(&connection, &runtime.execution_key)?
+                        .ok_or_else(|| anyhow!("delegation execution is missing"))?;
+                let runtime_state = runtime.state;
+                let runtime_reason = runtime.terminal_receipt_json.clone();
+                execution.actions = execution.actions.max(runtime.actions);
+                execution.turn_requests = execution.turn_requests.max(runtime.turn_requests);
+                execution.retries = execution.retries.max(runtime.retries);
+                execution.output_tokens = execution.output_tokens.max(runtime.output_tokens);
+                execution.run_index = execution.run_index.max(runtime.run_index);
+                if runtime.run_started_at.is_some() {
+                    execution.run_started_at = runtime.run_started_at;
+                }
+                if runtime.approved_delegation_json.is_some() {
+                    execution.approved_delegation_json = runtime.approved_delegation_json.clone();
+                }
+                for receipt in &runtime.checkpoint_receipts {
+                    if !execution
+                        .checkpoint_receipts
+                        .iter()
+                        .any(|existing| existing.request_id == receipt.request_id)
+                    {
+                        execution.checkpoint_receipts.push(receipt.clone());
+                    }
+                }
+                if !execution.state.is_terminal() {
+                    match runtime_state {
+                        DelegationExecutionState::BudgetExhausted
+                        | DelegationExecutionState::Suspended
+                        | DelegationExecutionState::Cancelled
+                        | DelegationExecutionState::Failed
+                        | DelegationExecutionState::Blocked => {
+                            execution.state = runtime_state;
+                            execution.terminal_receipt_json = runtime_reason.clone();
+                        }
+                        _ => {}
+                    }
+                }
+                execution.updated_at = execution.updated_at.max(runtime.updated_at);
+                Self::update_execution_on_connection(&connection, &execution)?;
+                if runtime_state == DelegationExecutionState::BudgetExhausted
+                    && execution.state == DelegationExecutionState::BudgetExhausted
+                {
+                    let event_id = format!(
+                        "ledger:{}:runtime_budget:{}:{}",
+                        execution.contract_digest, execution.run_index, execution.output_tokens
+                    );
+                    if !ledger_event_exists(&connection, &event_id)? {
+                        let event = DelegationLedgerEvent::new(
+                            event_id,
+                            execution.updated_at,
+                            DelegationActor {
+                                kind: ActorKind::NativeHost,
+                                id: "delegation-runtime".into(),
+                            },
+                            DelegationEventKind::BudgetExhausted,
+                            serde_json::json!({
+                                "execution_key": execution.execution_key,
+                                "contract_digest": execution.contract_digest,
+                                "reason": runtime_reason,
+                            }),
+                            None,
+                            None,
+                            None,
+                        );
+                        Self::insert_delegation_event(&connection, event)?;
+                    }
+                }
+                result = Some(execution);
+                Ok(())
+            })?;
+            result.ok_or_else(|| anyhow!("runtime merge produced no execution"))
+        })
+    }
+
     #[allow(dead_code)]
     pub(crate) fn delegation_ledger(
         &self,
@@ -988,6 +1648,198 @@ fn execution_from_row(
         ));
     }
     Ok(execution)
+}
+
+fn read_execution_on_connection(
+    connection: &Connection,
+    execution_key: &str,
+) -> Result<Option<DelegationExecution>> {
+    let mut select = connection.select_bound::<String, (
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+        String,
+        String,
+        String,
+    )>(
+        "SELECT execution_key, contract_id, contract_digest, parent_thread_id,
+                child_thread_id, task_id, state, created_at, updated_at, data_json
+         FROM delegation_executions WHERE execution_key = ?1",
+    )?;
+    select(execution_key.to_string())?
+        .into_iter()
+        .next()
+        .map(execution_from_row)
+        .transpose()
+}
+
+fn insert_action_on_connection(
+    connection: &Connection,
+    action: &DelegationActionRecord,
+) -> Result<()> {
+    let mut insert = connection.exec_bound::<(
+        String,
+        String,
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+    )>(
+        "INSERT INTO delegation_actions (
+            execution_key, action_id, run_index, tool_name, tool_use_id,
+            state, result_json, created_at, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    )?;
+    insert((
+        action.execution_key.clone(),
+        action.action_id.clone(),
+        action.run_index as i64,
+        action.tool_name.clone(),
+        action.tool_use_id.clone(),
+        action.state.clone(),
+        action.result_json.clone(),
+        ledger_timestamp(action.created_at),
+        ledger_timestamp(action.updated_at),
+    ))?;
+    Ok(())
+}
+
+fn update_action_on_connection(
+    connection: &Connection,
+    action: &DelegationActionRecord,
+) -> Result<()> {
+    let mut update = connection.exec_bound::<(
+        String,
+        String,
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+    )>(
+        "UPDATE delegation_actions
+         SET run_index = ?3, tool_name = ?4, tool_use_id = ?5, state = ?6,
+             result_json = ?7, created_at = ?8, updated_at = ?9
+         WHERE execution_key = ?1 AND action_id = ?2",
+    )?;
+    update((
+        action.execution_key.clone(),
+        action.action_id.clone(),
+        action.run_index as i64,
+        action.tool_name.clone(),
+        action.tool_use_id.clone(),
+        action.state.clone(),
+        action.result_json.clone(),
+        ledger_timestamp(action.created_at),
+        ledger_timestamp(action.updated_at),
+    ))?;
+    Ok(())
+}
+
+fn read_action_on_connection(
+    connection: &Connection,
+    execution_key: &str,
+    action_id: &str,
+) -> Result<Option<DelegationActionRecord>> {
+    let mut select = connection.select_bound::<(String, String), (
+        String,
+        String,
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+    )>(
+        "SELECT execution_key, action_id, run_index, tool_name, tool_use_id,
+                state, result_json, created_at, updated_at
+         FROM delegation_actions WHERE execution_key = ?1 AND action_id = ?2",
+    )?;
+    select((execution_key.to_string(), action_id.to_string()))?
+        .into_iter()
+        .next()
+        .map(action_from_row)
+        .transpose()
+}
+
+fn read_actions_on_connection(
+    connection: &Connection,
+    execution_key: &str,
+) -> Result<Vec<DelegationActionRecord>> {
+    let mut select = connection.select_bound::<String, (
+        String,
+        String,
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+    )>(
+        "SELECT execution_key, action_id, run_index, tool_name, tool_use_id,
+                state, result_json, created_at, updated_at
+         FROM delegation_actions WHERE execution_key = ?1
+         ORDER BY run_index ASC, created_at ASC, action_id ASC",
+    )?;
+    select(execution_key.to_string())?
+        .into_iter()
+        .map(action_from_row)
+        .collect()
+}
+
+fn action_from_row(
+    row: (
+        String,
+        String,
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+    ),
+) -> Result<DelegationActionRecord> {
+    let (
+        execution_key,
+        action_id,
+        run_index,
+        tool_name,
+        tool_use_id,
+        state,
+        result_json,
+        created_at,
+        updated_at,
+    ) = row;
+    Ok(DelegationActionRecord {
+        execution_key,
+        action_id,
+        run_index: u64::try_from(run_index).context("negative delegation action run index")?,
+        tool_name,
+        tool_use_id,
+        state,
+        result_json,
+        created_at: parse_ledger_timestamp(&created_at)?,
+        updated_at: parse_ledger_timestamp(&updated_at)?,
+    })
+}
+
+fn ledger_event_exists(connection: &Connection, event_id: &str) -> Result<bool> {
+    let mut select = connection.select_bound::<String, i64>(
+        "SELECT 1 FROM delegation_ledger WHERE event_id = ?1 LIMIT 1",
+    )?;
+    Ok(!select(event_id.to_string())?.is_empty())
 }
 
 fn read_ledger_events_by_contract(
@@ -1364,5 +2216,325 @@ mod tests {
                 .unwrap_or(0);
             assert!(count > 0, "{table} must exist");
         }
+    }
+
+    fn test_execution(
+        key: &str,
+        digest: &str,
+        state: DelegationExecutionState,
+    ) -> DelegationExecution {
+        let now = Utc.with_ymd_and_hms(2026, 12, 14, 0, 0, 0).unwrap();
+        let mut execution = DelegationExecution::new(
+            key.into(),
+            "contract-1".into(),
+            digest.into(),
+            1,
+            "parent-1".into(),
+            "task-1".into(),
+            None,
+            "{}".into(),
+            now,
+        );
+        execution.state = state;
+        execution
+    }
+
+    fn test_action(execution: &DelegationExecution, suffix: &str) -> DelegationActionRecord {
+        let now = Utc.with_ymd_and_hms(2026, 12, 14, 0, 0, 0).unwrap();
+        DelegationActionRecord {
+            execution_key: execution.execution_key.clone(),
+            action_id: format!("action-{suffix}"),
+            run_index: execution.run_index,
+            tool_name: "read_file".into(),
+            tool_use_id: format!("tool-{suffix}"),
+            state: "dispatched".into(),
+            result_json: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn test_event(
+        execution: &DelegationExecution,
+        kind: DelegationEventKind,
+        suffix: &str,
+    ) -> DelegationLedgerEvent {
+        let now = Utc.with_ymd_and_hms(2026, 12, 14, 0, 0, 0).unwrap();
+        DelegationLedgerEvent::new(
+            format!("event-{suffix}"),
+            now,
+            actor(),
+            kind,
+            serde_json::json!({
+                "execution_key": execution.execution_key,
+                "contract_digest": execution.contract_digest,
+            }),
+            None,
+            None,
+            None,
+        )
+    }
+
+    #[gpui::test]
+    async fn action_reservation_is_atomic_and_enforces_budget(cx: &mut gpui::TestAppContext) {
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 14, 0, 0, 0).unwrap();
+        let digest = "d".repeat(64);
+        let execution =
+            test_execution("exec-actions", &digest, DelegationExecutionState::Executing);
+        database
+            .insert_delegation_execution(execution.clone())
+            .await
+            .unwrap();
+
+        let first = test_action(&execution, "1");
+        let reserved = database
+            .reserve_delegation_action(
+                first.clone(),
+                test_event(
+                    &execution,
+                    DelegationEventKind::ActionDispatched,
+                    "dispatch-1",
+                ),
+                1,
+                now,
+            )
+            .await
+            .unwrap();
+        let DelegationActionReservation::Reserved {
+            execution: reserved,
+        } = reserved
+        else {
+            panic!("first action must reserve the budget");
+        };
+        assert_eq!(reserved.actions, 1);
+
+        let duplicate = database
+            .reserve_delegation_action(
+                first,
+                test_event(
+                    &execution,
+                    DelegationEventKind::ActionDispatched,
+                    "dispatch-dup",
+                ),
+                1,
+                now,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            duplicate,
+            DelegationActionReservation::Duplicate { .. }
+        ));
+
+        let second = test_action(&execution, "2");
+        let exhausted = database
+            .reserve_delegation_action(
+                second,
+                test_event(
+                    &execution,
+                    DelegationEventKind::ActionDispatched,
+                    "dispatch-2",
+                ),
+                1,
+                now,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            exhausted,
+            DelegationActionReservation::BudgetExhausted { .. }
+        ));
+        let actions = database
+            .delegation_actions("exec-actions".into())
+            .await
+            .unwrap();
+        assert_eq!(actions.len(), 1, "a refused action must not be recorded");
+        let stored = database
+            .delegation_execution("exec-actions".into())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.state, DelegationExecutionState::BudgetExhausted);
+        let replay = database
+            .verify_delegation_ledger("exec-actions".into())
+            .await
+            .unwrap();
+        assert_eq!(replay.state, DelegationExecutionState::BudgetExhausted);
+    }
+
+    #[gpui::test]
+    async fn turn_and_retry_claims_are_bounded(cx: &mut gpui::TestAppContext) {
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 14, 0, 0, 0).unwrap();
+        let digest = "e".repeat(64);
+        let execution = test_execution("exec-turns", &digest, DelegationExecutionState::Executing);
+        database
+            .insert_delegation_execution(execution.clone())
+            .await
+            .unwrap();
+        assert!(matches!(
+            database
+                .begin_delegation_turn("exec-turns".into(), 1, now)
+                .await
+                .unwrap(),
+            DelegationTurnStart::Started { .. }
+        ));
+        assert!(matches!(
+            database
+                .begin_delegation_turn("exec-turns".into(), 1, now)
+                .await
+                .unwrap(),
+            DelegationTurnStart::BudgetExhausted { .. }
+        ));
+
+        let failed = test_execution("exec-retry", &digest, DelegationExecutionState::Failed);
+        database
+            .insert_delegation_execution(failed.clone())
+            .await
+            .unwrap();
+        database
+            .append_delegation_event(test_event(
+                &failed,
+                DelegationEventKind::ResumeApproved,
+                "resume-approved",
+            ))
+            .await
+            .unwrap();
+        let claimed = database
+            .claim_delegation_resume("exec-retry".into(), failed.run_index, 1, now)
+            .await
+            .unwrap();
+        let DelegationResumeClaim::Claimed { execution } = claimed else {
+            panic!("failed execution must be retryable within budget");
+        };
+        assert_eq!(execution.retries, 1);
+        assert_eq!(execution.run_index, 1);
+        assert_eq!(execution.state, DelegationExecutionState::Executing);
+        let replay = database
+            .verify_delegation_ledger("exec-retry".into())
+            .await
+            .unwrap();
+        assert_eq!(replay.state, DelegationExecutionState::Executing);
+
+        let mut failed_again = execution;
+        failed_again.state = DelegationExecutionState::Failed;
+        database
+            .update_delegation_execution(failed_again.clone())
+            .await
+            .unwrap();
+        let refused = database
+            .claim_delegation_resume("exec-retry".into(), failed_again.run_index, 1, now)
+            .await
+            .unwrap();
+        assert!(matches!(
+            refused,
+            DelegationResumeClaim::Refused {
+                state: DelegationExecutionState::BudgetExhausted,
+                ..
+            }
+        ));
+    }
+
+    #[gpui::test]
+    async fn checkpoint_decisions_are_idempotent_and_replayable(cx: &mut gpui::TestAppContext) {
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 14, 0, 0, 0).unwrap();
+        let digest = "f".repeat(64);
+        let execution = test_execution(
+            "exec-checkpoint",
+            &digest,
+            DelegationExecutionState::Executing,
+        );
+        database
+            .insert_delegation_execution(execution.clone())
+            .await
+            .unwrap();
+        let requested = test_event(
+            &execution,
+            DelegationEventKind::CheckpointRequested,
+            "checkpoint-request",
+        );
+        let execution = database
+            .begin_delegation_checkpoint(
+                "exec-checkpoint".into(),
+                "cp1".into(),
+                "request-1".into(),
+                requested,
+                now,
+            )
+            .await
+            .unwrap();
+        assert_eq!(execution.state, DelegationExecutionState::CheckpointWait);
+
+        let concurrent = database
+            .begin_delegation_checkpoint(
+                "exec-checkpoint".into(),
+                "cp1".into(),
+                "request-2".into(),
+                test_event(
+                    &execution,
+                    DelegationEventKind::CheckpointRequested,
+                    "checkpoint-request-2",
+                ),
+                now,
+            )
+            .await;
+        assert!(
+            concurrent.is_err(),
+            "a pending checkpoint must not open a concurrent native prompt"
+        );
+
+        let receipt = DelegationCheckpointReceipt {
+            checkpoint_id: "cp1".into(),
+            request_id: "request-1".into(),
+            decision: "approved".into(),
+            approval_id: Some("approval-cp1".into()),
+            native_binding: None,
+            decided_at: now,
+            expires_at: None,
+        };
+        let mut decided = test_event(
+            &execution,
+            DelegationEventKind::CheckpointDecided,
+            "checkpoint-decided",
+        );
+        decided.payload["decision"] = Value::String("approved".into());
+        let execution = database
+            .decide_delegation_checkpoint(
+                "exec-checkpoint".into(),
+                receipt.clone(),
+                decided,
+                DelegationExecutionState::Executing,
+                None,
+                now,
+            )
+            .await
+            .unwrap();
+        assert_eq!(execution.state, DelegationExecutionState::Executing);
+        assert_eq!(execution.checkpoint_receipts.len(), 1);
+
+        let duplicate = database
+            .decide_delegation_checkpoint(
+                "exec-checkpoint".into(),
+                receipt,
+                test_event(
+                    &execution,
+                    DelegationEventKind::CheckpointDecided,
+                    "checkpoint-decided-2",
+                ),
+                DelegationExecutionState::Executing,
+                None,
+                now,
+            )
+            .await
+            .unwrap();
+        assert_eq!(duplicate.checkpoint_receipts.len(), 1);
+        let replay = database
+            .verify_delegation_ledger("exec-checkpoint".into())
+            .await
+            .unwrap();
+        assert_eq!(replay.state, DelegationExecutionState::Executing);
+        assert_eq!(replay.events.len(), 2);
     }
 }

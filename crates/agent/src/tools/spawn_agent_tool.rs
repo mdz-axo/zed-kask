@@ -11,6 +11,7 @@ use acp_thread::{SUBAGENT_SESSION_INFO_META_KEY, SubagentSessionInfo};
 use agent_client_protocol::v2::schema as acp_v2;
 use anyhow::Result;
 use chrono::Utc;
+use futures::FutureExt as _;
 use gpui::{App, AsyncApp, SharedString, Task};
 use hkask_kata_kanban::{
     ActorKind, ApprovalKind, ApprovedDelegation, DelegationActor, DelegationContract,
@@ -358,6 +359,43 @@ fn message_with_report_contract(message: String, report_contract: bool) -> Strin
     } else {
         message
     }
+}
+
+fn with_manual_checkpoint_instruction(
+    message: String,
+    delegation: Option<&ApprovedDelegation>,
+    execution: Option<&DelegationExecution>,
+) -> String {
+    let Some(delegation) = delegation else {
+        return message;
+    };
+    let now = Utc::now();
+    let manual: Vec<_> = delegation
+        .contract
+        .checkpoints
+        .iter()
+        .filter(|checkpoint| {
+            matches!(
+                checkpoint.trigger,
+                hkask_kata_kanban::CheckpointTrigger::Manual
+            ) && execution.is_none_or(|execution| {
+                !crate::delegation_runtime::checkpoint_is_satisfied(execution, checkpoint, now)
+            })
+        })
+        .map(|checkpoint| {
+            format!(
+                "- `{}`: {}",
+                checkpoint.checkpoint_id, checkpoint.description
+            )
+        })
+        .collect();
+    if manual.is_empty() {
+        return message;
+    }
+    format!(
+        "{message}\n\nManual checkpoints in this contract:\n{}\n\nWhen you reach one, call the `ask_user` tool to request its native approval before continuing.",
+        manual.join("\n")
+    )
 }
 
 fn deserialize_session_id<'de, D>(deserializer: D) -> Result<Option<acp_v2::SessionId>, D::Error>
@@ -737,6 +775,25 @@ impl AgentTool for SpawnAgentTool {
                     session_info: None,
                 });
             }
+            let durable_runtime = match (&execution, &approved_delegation) {
+                (Some(execution), Some(approved)) => {
+                    let mut runtime_execution = execution.clone();
+                    runtime_execution.state = DelegationExecutionState::Executing;
+                    runtime_execution.run_started_at = Some(Utc::now());
+                    Some(
+                        crate::delegation_boundary::DelegationRuntime::new(
+                            runtime_execution,
+                            approved.clone(),
+                        )
+                        .map_err(|error| SpawnAgentToolOutput::Error {
+                            session_id: None,
+                            error,
+                            session_info: None,
+                        })?,
+                    )
+                }
+                _ => None,
+            };
             let (subagent, session_info) = cx
                 .update(|cx| {
                     let subagent = match (session_id, model) {
@@ -752,6 +809,7 @@ impl AgentTool for SpawnAgentTool {
                             prompt_variant,
                             isolate_memory,
                             approved_delegation.clone(),
+                            durable_runtime,
                             cx,
                         ),
                     };
@@ -1175,6 +1233,229 @@ mod tests {
     }
 }
 
+async fn finalize_durable_execution(
+    database: &Arc<ThreadsDatabase>,
+    mut execution: DelegationExecution,
+    runtime_snapshot: Option<crate::delegation_boundary::DelegationRuntime>,
+    send_result: &Result<String>,
+    usage: Option<&SubagentUsage>,
+    timed_out: bool,
+    delegation: Option<&ApprovedDelegation>,
+    event_stream: &ToolCallEventStream,
+    cx: &mut AsyncApp,
+) -> Result<
+    (
+        DelegationExecution,
+        Option<(DelegationExecutionState, String)>,
+    ),
+    String,
+> {
+    let mut runtime = runtime_snapshot;
+    if runtime.is_none()
+        && let Some(delegation) = delegation
+    {
+        runtime = Some(crate::delegation_boundary::DelegationRuntime::new(
+            execution.clone(),
+            delegation.clone(),
+        )?);
+    }
+
+    if let Some(runtime) = &runtime {
+        execution.actions = execution.actions.max(runtime.execution.actions);
+        execution.turn_requests = execution.turn_requests.max(runtime.execution.turn_requests);
+        execution.retries = execution.retries.max(runtime.execution.retries);
+        execution.output_tokens = execution.output_tokens.max(runtime.execution.output_tokens);
+        execution.run_index = execution.run_index.max(runtime.execution.run_index);
+        if runtime.execution.run_started_at.is_some() {
+            execution.run_started_at = runtime.execution.run_started_at;
+        }
+        if runtime.execution.approved_delegation_json.is_some() {
+            execution.approved_delegation_json = runtime.execution.approved_delegation_json.clone();
+        }
+        for receipt in &runtime.execution.checkpoint_receipts {
+            if !execution
+                .checkpoint_receipts
+                .iter()
+                .any(|existing| existing.request_id == receipt.request_id)
+            {
+                execution.checkpoint_receipts.push(receipt.clone());
+            }
+        }
+    }
+    if let Some(usage) = usage {
+        execution.output_tokens = execution.output_tokens.max(usage.output_tokens);
+    }
+
+    if let Some(latest) = database
+        .delegation_execution(execution.execution_key.clone())
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        execution.actions = execution.actions.max(latest.actions);
+        execution.turn_requests = execution.turn_requests.max(latest.turn_requests);
+        execution.retries = execution.retries.max(latest.retries);
+        execution.output_tokens = execution.output_tokens.max(latest.output_tokens);
+        execution.run_index = execution.run_index.max(latest.run_index);
+        if latest.state.is_terminal() {
+            return Ok((
+                latest.clone(),
+                Some((
+                    latest.state,
+                    latest
+                        .terminal_receipt_json
+                        .clone()
+                        .unwrap_or_else(|| latest.state.as_str().to_string()),
+                )),
+            ));
+        }
+    }
+
+    let max_output_tokens =
+        delegation.map(|delegation| delegation.contract.resources.max_output_tokens);
+    if let Some(max_output_tokens) = max_output_tokens
+        && execution.output_tokens > max_output_tokens
+    {
+        let reason = format!(
+            "output-token budget exhausted ({} of {max_output_tokens})",
+            execution.output_tokens
+        );
+        if let Some(runtime) = &mut runtime {
+            runtime.mark_terminal(DelegationExecutionState::BudgetExhausted, reason.clone());
+        }
+        if let Some(runtime) = &runtime {
+            execution = database
+                .merge_delegation_runtime(runtime.execution.clone())
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        return Ok((
+            execution,
+            Some((DelegationExecutionState::BudgetExhausted, reason)),
+        ));
+    }
+
+    if timed_out {
+        let reason = delegation
+            .map(|delegation| {
+                format!(
+                    "wall-clock budget exhausted ({} ms)",
+                    delegation.contract.resources.max_wall_clock_ms
+                )
+            })
+            .unwrap_or_else(|| "wall-clock budget exhausted".to_string());
+        if let Some(runtime) = &mut runtime {
+            runtime.mark_terminal(DelegationExecutionState::BudgetExhausted, reason.clone());
+        }
+        if let Some(runtime) = &runtime {
+            execution = database
+                .merge_delegation_runtime(runtime.execution.clone())
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        return Ok((
+            execution,
+            Some((DelegationExecutionState::BudgetExhausted, reason)),
+        ));
+    }
+
+    if let Some(runtime) = &runtime
+        && matches!(
+            runtime.execution.state,
+            DelegationExecutionState::BudgetExhausted
+                | DelegationExecutionState::Suspended
+                | DelegationExecutionState::Cancelled
+                | DelegationExecutionState::Failed
+                | DelegationExecutionState::Blocked
+        )
+    {
+        let state = runtime.execution.state;
+        let reason = runtime
+            .execution
+            .terminal_receipt_json
+            .clone()
+            .unwrap_or_else(|| state.as_str().to_string());
+        let execution = database
+            .merge_delegation_runtime(runtime.execution.clone())
+            .await
+            .map_err(|error| error.to_string())?;
+        return Ok((execution, Some((state, reason))));
+    }
+
+    if send_result.is_ok()
+        && let Some(delegation) = delegation
+    {
+        let mut checkpoint_runtime = match runtime.clone() {
+            Some(runtime) => runtime,
+            None => crate::delegation_boundary::DelegationRuntime::new(
+                execution.clone(),
+                delegation.clone(),
+            )?,
+        };
+        while let Some(checkpoint) =
+            crate::delegation_runtime::before_completion_checkpoint(&checkpoint_runtime)
+        {
+            let (next_runtime, approved) =
+                crate::delegation_runtime::request_completion_checkpoint(
+                    checkpoint_runtime,
+                    checkpoint.clone(),
+                    event_stream.clone(),
+                    cx,
+                )
+                .await?;
+            checkpoint_runtime = next_runtime;
+            if !approved
+                || checkpoint_runtime.execution.state != DelegationExecutionState::Executing
+            {
+                let reason = checkpoint_runtime
+                    .execution
+                    .terminal_receipt_json
+                    .clone()
+                    .unwrap_or_else(|| {
+                        format!(
+                            "checkpoint `{}` did not approve completion",
+                            checkpoint.checkpoint_id
+                        )
+                    });
+                execution = checkpoint_runtime.execution.clone();
+                return Ok((
+                    execution,
+                    Some((checkpoint_runtime.execution.state, reason)),
+                ));
+            }
+        }
+        execution = checkpoint_runtime.execution.clone();
+    }
+
+    if let Some(runtime) = &runtime {
+        execution = database
+            .merge_delegation_runtime(runtime.execution.clone())
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+
+    let (final_state, reason) = match send_result {
+        Ok(output) => (
+            DelegationExecutionState::CompletedWorkerReport,
+            output.clone(),
+        ),
+        Err(error) => (DelegationExecutionState::Failed, error.to_string()),
+    };
+    execution.finish(final_state, reason.clone(), Utc::now());
+    let event = delegation_event(
+        &execution,
+        DelegationEventKind::ExecutionTerminated,
+        serde_json::json!({
+            "terminal_state": final_state.as_str(),
+            "reason": reason,
+        }),
+    );
+    database
+        .finish_delegation_execution(execution.clone(), event)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((execution, None))
+}
+
 impl SpawnAgentTool {
     #[allow(clippy::too_many_arguments, clippy::result_large_err)]
     async fn resume_durable_delegation(
@@ -1231,6 +1512,8 @@ impl SpawnAgentTool {
         let contract_digest = contract
             .digest()
             .map_err(|error| fail(None, error.to_string()))?;
+        crate::delegation_boundary::validate_runtime_contract(&contract)
+            .map_err(|error| fail(None, error))?;
         let execution_key = delegation_execution_key(
             &contract_digest,
             &parent_session_id,
@@ -1369,7 +1652,6 @@ impl SpawnAgentTool {
                 ));
             }
             DelegationExecutionState::CompletedWorkerReport
-            | DelegationExecutionState::Failed
             | DelegationExecutionState::Cancelled
             | DelegationExecutionState::BudgetExhausted
             | DelegationExecutionState::Abandoned => {
@@ -1386,7 +1668,8 @@ impl SpawnAgentTool {
             }
             DelegationExecutionState::Executing
             | DelegationExecutionState::Suspended
-            | DelegationExecutionState::CheckpointWait => {}
+            | DelegationExecutionState::CheckpointWait
+            | DelegationExecutionState::Failed => {}
         }
         let mut approved: ApprovedDelegation = match execution.approved_delegation_json.as_deref() {
             Some(json) => {
@@ -1488,11 +1771,31 @@ impl SpawnAgentTool {
         .await
         .map_err(|message| fail(None, message))?;
 
+        let from_state = execution.state;
+        let mut execution = match database
+            .claim_delegation_resume(
+                execution.execution_key.clone(),
+                execution.run_index,
+                contract.resources.max_retries,
+                Utc::now(),
+            )
+            .await
+            .map_err(|message| fail(None, message.to_string()))?
+        {
+            crate::delegation_ledger::DelegationResumeClaim::Claimed { execution } => execution,
+            crate::delegation_ledger::DelegationResumeClaim::Refused { reason, .. } => {
+                return Err(fail(None, reason));
+            }
+        };
+        let runtime =
+            crate::delegation_boundary::DelegationRuntime::new(execution.clone(), approved.clone())
+                .map_err(|error| fail(Some(session_id.clone()), error))?;
         let subagent = cx
             .update(|cx| {
                 self.environment.resume_subagent_with_delegation(
                     session_id.clone(),
                     approved.clone(),
+                    runtime,
                     cx,
                 )
             })
@@ -1503,11 +1806,6 @@ impl SpawnAgentTool {
             message_end_index: None,
         });
 
-        let from_state = execution.state;
-        execution.state = DelegationExecutionState::Executing;
-        execution.run_index += 1;
-        execution.run_started_at = Some(Utc::now());
-        execution.updated_at = Utc::now();
         execution.approved_delegation_json = Some(
             serde_json::to_string(&approved).map_err(|message| fail(None, message.to_string()))?,
         );
@@ -1559,8 +1857,36 @@ impl SpawnAgentTool {
         cx: &mut AsyncApp,
     ) -> Result<SpawnAgentToolOutput, SpawnAgentToolOutput> {
         let send_start = std::time::Instant::now();
+        let message =
+            with_manual_checkpoint_instruction(message, delegation.as_ref(), execution.as_ref());
         let message = message_with_report_contract(message, report_contract);
-        let send_result = subagent.send(message, cx).await;
+        let send_task = subagent.send(message, cx);
+        let mut timed_out = false;
+        let mut send_result = if let Some(delegation) = &delegation {
+            let timer = cx
+                .background_executor()
+                .timer(std::time::Duration::from_millis(
+                    delegation.contract.resources.max_wall_clock_ms,
+                ))
+                .fuse();
+            let send_task = send_task.fuse();
+            futures::pin_mut!(send_task, timer);
+            futures::select_biased! {
+                result = send_task => result,
+                _ = timer => {
+                    timed_out = true;
+                    let _ = cx.update(|cx| {
+                        self.environment
+                            .cancel_subagent(session_info.session_id.clone(), cx)
+                    });
+                    Err(anyhow::anyhow!(
+                        "durable delegation wall-clock budget exhausted"
+                    ))
+                }
+            }
+        } else {
+            send_task.await
+        };
         let elapsed_ms = send_start.elapsed().as_millis() as u64;
 
         let status = if send_result.is_ok() {
@@ -1596,36 +1922,42 @@ impl SpawnAgentTool {
             serde_json::json!(&session_info),
         )]));
 
+        let mut terminal_override = None;
         if let (Some(database), Some(execution)) = (&database, &mut execution) {
-            let (state, terminal_state, receipt) = match &send_result {
-                Ok(output) => (
-                    DelegationExecutionState::CompletedWorkerReport,
-                    "completed_worker_report",
-                    output.clone(),
-                ),
-                Err(error) => (
-                    DelegationExecutionState::Failed,
-                    "failed",
-                    error.to_string(),
-                ),
-            };
-            execution.finish(state, receipt.clone(), Utc::now());
-            let event = delegation_event(
-                execution,
-                DelegationEventKind::ExecutionTerminated,
-                serde_json::json!({
-                    "terminal_state": terminal_state,
-                    "reason": receipt,
-                }),
-            );
-            database
-                .finish_delegation_execution(execution.clone(), event)
-                .await
-                .map_err(|error| SpawnAgentToolOutput::Error {
-                    session_id: Some(session_info.session_id.clone()),
-                    error: error.to_string(),
-                    session_info: Some(session_info.clone()),
-                })?;
+            let runtime_snapshot = cx.update(|cx| subagent.delegation_runtime_snapshot(cx));
+            match finalize_durable_execution(
+                database,
+                execution.clone(),
+                runtime_snapshot,
+                &send_result,
+                usage.as_ref(),
+                timed_out,
+                delegation.as_ref(),
+                &event_stream,
+                cx,
+            )
+            .await
+            {
+                Ok((updated_execution, override_state)) => {
+                    *execution = updated_execution;
+                    terminal_override = override_state;
+                }
+                Err(error) => {
+                    return Err(SpawnAgentToolOutput::Error {
+                        session_id: Some(session_info.session_id.clone()),
+                        error,
+                        session_info: Some(session_info.clone()),
+                    });
+                }
+            }
+        }
+        if let Some((state, reason)) = terminal_override
+            && send_result.is_ok()
+        {
+            send_result = Err(anyhow::anyhow!(
+                "durable delegation ended as {}: {reason}",
+                state.as_str()
+            ));
         }
 
         let (output, result) = match send_result {

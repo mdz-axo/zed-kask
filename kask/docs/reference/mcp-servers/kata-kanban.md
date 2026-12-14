@@ -47,16 +47,25 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   verified task/goal binding, envelope approval plus assignment approval for
   co-managed work, exact delegate-field matching, parent-bounded tool
   ceilings, and an approved bundle persisted in `SubagentContext`. Phase 2B's
-  first slice adds optional approval/checkpoint validity fields, an additive
+  first two slices add optional approval/checkpoint validity fields, an additive
   delegation execution/approval ledger in the agent `threads.db` (not this
   server's SQLCipher database), and an execution-key claim so an idempotent
-  retry returns the existing child instead of creating a duplicate. Contracts
-  carrying checkpoints, write paths, or network access are still refused
-  before the prompt; read paths and resource budgets remain displayed but not
-  enforced. Resume, same-digest renewal/expiry, native revocation, and successor
-  supersession are implemented; checkpoints, runtime budgets,
-  path/network policy enforcement, the full receipt-event ledger, and
-  live-team efficacy claims remain out of scope.
+  retry returns the existing child instead of creating a duplicate. Resume,
+  same-digest renewal/expiry, native revocation, and successor supersession are
+  implemented. S3 then turns the displayed authority into enforced policy:
+  only the introspectable file/fetch/`ask_user` builtins are admitted; terminal, MCP,
+  glob-search, and LSP/code-action tools are refused before child creation.
+  Read/write roots are canonicalized at the tool boundary (including symlink
+  and create-target checks), `fetch` is constrained to the approved host
+  allowlist at the initial URL and every redirect, and action/turn/output/
+  retry/wall-clock budgets are enforced against the durable execution row.
+  Before-tool and before-completion checkpoints require native human
+  decisions and persist suspend/terminate timeout outcomes. A manual
+  checkpoint is requested through `ask_user`, which the contract must grant,
+  so the native checkpoint decision precedes the question itself. The additive
+  `delegation_actions` table and serde-defaulted execution fields extend the
+  queryable ledger without a SQL migration. Stage C and live-team efficacy
+  claims remain out of scope.
 
 ## Storage and credentials
 

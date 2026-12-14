@@ -2,14 +2,19 @@
 
 use super::goal_tools::NativeGoalHost;
 use crate::ToolCallEventStream;
-use crate::delegation_ledger::{DelegationEventKind, DelegationLedgerEvent};
+use crate::delegation_ledger::{
+    DelegationCheckpointReceipt, DelegationEventKind, DelegationExecution,
+    DelegationExecutionState, DelegationLedgerEvent,
+};
 use agent_client_protocol::v2::schema as acp;
 use chrono::Utc;
+use futures::FutureExt as _;
 use gpui::AsyncApp;
 use hkask_kata_kanban::{
     ActorKind, ApprovalDecision, ApprovalKind, ApprovedDelegation, DelegationActor,
-    DelegationApproval, DelegationApprovalRevocation, DelegationContract, ManagementMode,
-    NativeApprovalBinding, NativeApprovalDecision, NativeRevocationDecision, NetworkPolicy,
+    DelegationApproval, DelegationApprovalRevocation, DelegationCheckpoint, DelegationContract,
+    ManagementMode, NativeApprovalBinding, NativeApprovalDecision, NativeRevocationDecision,
+    TimeoutDisposition,
 };
 use std::sync::Arc;
 
@@ -48,20 +53,7 @@ pub async fn approve_delegation_with_execution(
     cx: &mut AsyncApp,
 ) -> Result<ApprovedDelegation, String> {
     contract.validate().map_err(|error| error.to_string())?;
-    if !contract.checkpoints.is_empty() {
-        return Err(
-            "Phase 2B first slice does not support delegation checkpoints; no child was created"
-                .into(),
-        );
-    }
-    if !contract.authority.write_paths.is_empty()
-        || contract.authority.network != NetworkPolicy::Disabled
-    {
-        return Err(
-            "Phase 2B first slice supports only read-only, network-disabled delegation; no child was created"
-                .into(),
-        );
-    }
+    crate::delegation_boundary::validate_runtime_contract(&contract)?;
     let actor = stream.calling_actor().ok_or_else(|| {
         "Native delegation approval requires a host-authenticated thread".to_string()
     })?;
@@ -412,6 +404,209 @@ async fn append_execution_ledger_event(
     Ok(())
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct CheckpointDecisionOutcome {
+    pub(crate) execution: DelegationExecution,
+    pub(crate) approved: bool,
+}
+
+/// Request one native checkpoint decision and persist both the request and
+/// the outcome. A timeout is a recorded decision (suspend or terminate), never
+/// a silent continuation.
+pub(crate) async fn request_checkpoint_decision(
+    contract: DelegationContract,
+    execution_key: String,
+    checkpoint: DelegationCheckpoint,
+    request_id: String,
+    stream: ToolCallEventStream,
+    cx: &mut AsyncApp,
+) -> Result<CheckpointDecisionOutcome, String> {
+    let actor = stream.calling_actor().ok_or_else(|| {
+        "Native checkpoint approval requires a host-authenticated thread".to_string()
+    })?;
+    let session_id = stream
+        .calling_session_id()
+        .ok_or_else(|| "Native checkpoint approval requires a captured session".to_string())?
+        .to_string();
+    let now = Utc::now();
+    let contract_digest = contract.digest().map_err(|error| error.to_string())?;
+    let requested_event = DelegationLedgerEvent::new(
+        format!("ledger:{contract_digest}:checkpoint_requested:{request_id}"),
+        now,
+        DelegationActor {
+            kind: ActorKind::NativeHost,
+            id: "delegation-runtime".into(),
+        },
+        DelegationEventKind::CheckpointRequested,
+        serde_json::json!({
+            "execution_key": execution_key,
+            "contract_digest": contract_digest,
+            "checkpoint_id": checkpoint.checkpoint_id,
+            "request_id": request_id,
+        }),
+        None,
+        Some(checkpoint.checkpoint_id.clone()),
+        Some(request_id.clone()),
+    );
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .map_err(|error| error.to_string())?;
+    let execution = database
+        .begin_delegation_checkpoint(
+            execution_key.clone(),
+            checkpoint.checkpoint_id.clone(),
+            request_id.clone(),
+            requested_event,
+            now,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    if let Some(receipt) = execution
+        .checkpoint_receipts
+        .iter()
+        .find(|receipt| receipt.request_id == request_id)
+        .cloned()
+    {
+        return Ok(CheckpointDecisionOutcome {
+            approved: receipt.decision == "approved",
+            execution,
+        });
+    }
+
+    let message = format!(
+        "Checkpoint `{}`: {}\n\nApprove to continue this durable delegation.",
+        checkpoint.checkpoint_id, checkpoint.description
+    );
+    let executor = cx.background_executor().clone();
+    let timer = checkpoint.timeout_seconds.map(|seconds| {
+        executor
+            .timer(std::time::Duration::from_secs(seconds))
+            .fuse()
+    });
+    let prompt = request_native_decision(
+        &contract,
+        ApprovalKind::Checkpoint,
+        None,
+        &message,
+        &stream,
+        &actor,
+        &session_id,
+        Some(checkpoint.checkpoint_id.clone()),
+        Some(request_id.clone()),
+        None,
+        Some(format!("checkpoint:{request_id}")),
+        cx,
+    )
+    .fuse();
+    futures::pin_mut!(prompt);
+    let decision = match timer {
+        Some(timer) => {
+            futures::pin_mut!(timer);
+            futures::select_biased! {
+                result = prompt => Some(result?),
+                _ = timer => None,
+            }
+        }
+        None => Some(prompt.await?),
+    };
+
+    let now = Utc::now();
+    let (decision_name, next_state, terminal_reason, approval_id, native_binding, expires_at) =
+        match decision {
+            Some(Some((approval, binding))) => {
+                let expires_at = approval.expires_at;
+                (
+                    "approved",
+                    DelegationExecutionState::Executing,
+                    None,
+                    Some(approval.approval_id),
+                    Some(binding),
+                    expires_at,
+                )
+            }
+            Some(None) => (
+                "rejected",
+                DelegationExecutionState::Cancelled,
+                Some(format!(
+                    "checkpoint `{}` was rejected or dismissed; no further action was taken",
+                    checkpoint.checkpoint_id
+                )),
+                None,
+                None,
+                None,
+            ),
+            None => match checkpoint.on_timeout {
+                TimeoutDisposition::Suspend => (
+                    "suspended",
+                    DelegationExecutionState::Suspended,
+                    Some(format!(
+                        "checkpoint `{}` timed out; the delegation is suspended pending a native resume",
+                        checkpoint.checkpoint_id
+                    )),
+                    None,
+                    None,
+                    None,
+                ),
+                TimeoutDisposition::Terminate => (
+                    "rejected",
+                    DelegationExecutionState::Cancelled,
+                    Some(format!(
+                        "checkpoint `{}` timed out; the delegation was terminated",
+                        checkpoint.checkpoint_id
+                    )),
+                    None,
+                    None,
+                    None,
+                ),
+            },
+        };
+
+    let receipt = DelegationCheckpointReceipt {
+        checkpoint_id: checkpoint.checkpoint_id.clone(),
+        request_id: request_id.clone(),
+        decision: decision_name.to_string(),
+        approval_id,
+        native_binding,
+        decided_at: now,
+        expires_at,
+    };
+    let decision_event = DelegationLedgerEvent::new(
+        format!("ledger:{contract_digest}:checkpoint_decided:{request_id}"),
+        now,
+        DelegationActor {
+            kind: ActorKind::Human,
+            id: "operator".into(),
+        },
+        DelegationEventKind::CheckpointDecided,
+        serde_json::json!({
+            "execution_key": execution_key,
+            "contract_digest": contract_digest,
+            "checkpoint_id": checkpoint.checkpoint_id,
+            "request_id": request_id,
+            "decision": decision_name,
+        }),
+        receipt.approval_id.clone(),
+        Some(checkpoint.checkpoint_id.clone()),
+        Some(request_id.clone()),
+    );
+    let execution = database
+        .decide_delegation_checkpoint(
+            execution_key,
+            receipt.clone(),
+            decision_event,
+            next_state,
+            terminal_reason,
+            now,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(CheckpointDecisionOutcome {
+        execution,
+        approved: decision_name == "approved",
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn request_native_approval(
     contract: &DelegationContract,
@@ -427,6 +622,42 @@ async fn request_native_approval(
     interaction_suffix: Option<String>,
     cx: &mut AsyncApp,
 ) -> Result<(DelegationApproval, NativeApprovalBinding), String> {
+    let kind_name = approval_kind_name(kind);
+    request_native_decision(
+        contract,
+        kind,
+        board_id,
+        message,
+        stream,
+        actor,
+        session_id,
+        checkpoint_id,
+        request_id,
+        supersedes_approval_id,
+        interaction_suffix,
+        cx,
+    )
+    .await?
+    .ok_or_else(|| {
+        format!("delegation {kind_name} approval was rejected or dismissed; no child was created")
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn request_native_decision(
+    contract: &DelegationContract,
+    kind: ApprovalKind,
+    board_id: Option<String>,
+    message: &str,
+    stream: &ToolCallEventStream,
+    actor: &hkask_types::WebID,
+    session_id: &str,
+    checkpoint_id: Option<String>,
+    request_id: Option<String>,
+    supersedes_approval_id: Option<String>,
+    interaction_suffix: Option<String>,
+    cx: &mut AsyncApp,
+) -> Result<Option<(DelegationApproval, NativeApprovalBinding)>, String> {
     let kind_name = approval_kind_name(kind);
     let approve_id = format!("approve_{kind_name}");
     let reject_id = format!("reject_{kind_name}");
@@ -454,9 +685,7 @@ async fn request_native_approval(
         .await
         .map_err(|error| error.to_string())?;
     if selected.0.as_ref() != approve_id {
-        return Err(format!(
-            "delegation {kind_name} approval was rejected or dismissed; no child was created"
-        ));
+        return Ok(None);
     }
 
     let interaction_id = format!(
@@ -494,14 +723,14 @@ async fn request_native_approval(
         },
     )
     .map_err(|error| error.to_string())?;
-    Ok((
+    Ok(Some((
         approval,
         NativeApprovalBinding {
             approval_id,
             interaction_id,
             session_id: session_id.to_string(),
         },
-    ))
+    )))
 }
 
 fn approval_kind_name(kind: ApprovalKind) -> &'static str {
@@ -512,5 +741,159 @@ fn approval_kind_name(kind: ApprovalKind) -> &'static str {
         ApprovalKind::Resume => "resume",
         ApprovalKind::Export => "export",
         ApprovalKind::Publication => "publication",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contract_with_checkpoint(
+        timeout_seconds: Option<u64>,
+        on_timeout: &str,
+    ) -> (DelegationContract, DelegationCheckpoint) {
+        let mut contract: DelegationContract = serde_json::from_str(include_str!(
+            "../../../../kask/registry/evals/kanban-task-management/delegation/stage-a/base/contract.co-managed.json"
+        ))
+        .unwrap();
+        let checkpoint: DelegationCheckpoint = serde_json::from_value(serde_json::json!({
+            "checkpoint_id": "cp-runtime",
+            "description": "Approve the read before it runs",
+            "consequential": true,
+            "required_approver": "human",
+            "evidence_required": [],
+            "on_timeout": on_timeout,
+            "trigger": {
+                "kind": "before_tool",
+                "tool": {"kind": "builtin", "name": "read_file"},
+                "once": true
+            },
+            "timeout_seconds": timeout_seconds,
+        }))
+        .unwrap();
+        contract.checkpoints = vec![checkpoint.clone()];
+        (contract, checkpoint)
+    }
+
+    fn execution_for(contract: &DelegationContract, key: &str) -> DelegationExecution {
+        let mut execution = DelegationExecution::new(
+            key.into(),
+            contract.contract_id.clone(),
+            contract.digest().unwrap(),
+            contract.revision,
+            "parent-checkpoint".into(),
+            contract.task.reference_id.clone(),
+            None,
+            "{}".into(),
+            Utc::now(),
+        );
+        execution.state = DelegationExecutionState::Executing;
+        execution
+    }
+
+    #[gpui::test]
+    async fn checkpoint_approval_persists_receipt_and_resumes_execution(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        crate::tests::init_test(cx);
+        let (contract, checkpoint) = contract_with_checkpoint(None, "suspend");
+        let execution = execution_for(&contract, "exec-checkpoint-approve");
+        let database = cx
+            .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+            .await
+            .unwrap();
+        database
+            .insert_delegation_execution(execution.clone())
+            .await
+            .unwrap();
+        let (stream, mut receiver) = ToolCallEventStream::test_for_actor(
+            hkask_types::WebID::for_agent_name("checkpoint-parent"),
+        );
+        let task = cx.spawn({
+            let contract = contract.clone();
+            let checkpoint = checkpoint.clone();
+            let stream = stream.clone();
+            async move |mut cx| {
+                request_checkpoint_decision(
+                    contract,
+                    "exec-checkpoint-approve".into(),
+                    checkpoint,
+                    "request-approve".into(),
+                    stream,
+                    &mut cx,
+                )
+                .await
+            }
+        });
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp::PermissionOptionId::new("approve_checkpoint"),
+                acp::PermissionOptionKind::AllowOnce,
+            ))
+            .unwrap();
+        let outcome = task.await.unwrap();
+        assert!(outcome.approved);
+        assert_eq!(outcome.execution.state, DelegationExecutionState::Executing);
+        assert_eq!(outcome.execution.checkpoint_receipts.len(), 1);
+        let replay = database
+            .verify_delegation_ledger("exec-checkpoint-approve".into())
+            .await
+            .unwrap();
+        assert_eq!(replay.state, DelegationExecutionState::Executing);
+    }
+
+    #[gpui::test]
+    async fn checkpoint_timeout_suspends_without_silent_continuation(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        crate::tests::init_test(cx);
+        let (contract, checkpoint) = contract_with_checkpoint(Some(1), "suspend");
+        let execution = execution_for(&contract, "exec-checkpoint-timeout");
+        let database = cx
+            .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+            .await
+            .unwrap();
+        database
+            .insert_delegation_execution(execution.clone())
+            .await
+            .unwrap();
+        let (stream, _receiver) = ToolCallEventStream::test_for_actor(
+            hkask_types::WebID::for_agent_name("checkpoint-parent"),
+        );
+        let task = cx.spawn({
+            let contract = contract.clone();
+            let checkpoint = checkpoint.clone();
+            let stream = stream.clone();
+            async move |mut cx| {
+                request_checkpoint_decision(
+                    contract,
+                    "exec-checkpoint-timeout".into(),
+                    checkpoint,
+                    "request-timeout".into(),
+                    stream,
+                    &mut cx,
+                )
+                .await
+            }
+        });
+        cx.run_until_parked();
+        let outcome = task.await.unwrap();
+        assert!(!outcome.approved);
+        assert_eq!(outcome.execution.state, DelegationExecutionState::Suspended);
+        let stored = database
+            .delegation_execution("exec-checkpoint-timeout".into())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.state, DelegationExecutionState::Suspended);
+        assert_eq!(stored.checkpoint_receipts.len(), 1);
+        assert_eq!(stored.checkpoint_receipts[0].decision, "suspended");
+        let replay = database
+            .verify_delegation_ledger("exec-checkpoint-timeout".into())
+            .await
+            .unwrap();
+        assert_eq!(replay.state, DelegationExecutionState::Suspended);
     }
 }
