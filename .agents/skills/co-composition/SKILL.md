@@ -21,7 +21,9 @@ Grounded in primary sources resolved under research run `94248e2666131fad`
 and `hkask-bridge-ontology` derived rulings (2026-10-13 and 2026-11-18):
 
 - **GOLEM Ontology for Narrative and Fiction v1.1** (Pianzola et al., 2024,
-  `doi:10.5281/zenodo.14911396`; *Humanities* 14(10):193, 2025,
+  versioned TTL `https://ontology.golemlab.eu/releases/v1-1/golem_v1-1.ttl`
+  (`dcterms:hasVersion "1.1.0"`; bibliographic
+  `doi:10.5281/zenodo.14911392`); *Humanities* 14(10):193, 2025,
   `doi:10.3390/h14100193`): `derived:narrative`, `gc:G1_Character`,
   `gc:G4_Social_Relationship`, `gc:G7_Narrative_Sequence` (fabula vs.
   syuzhet), `gc:G9_Narrative_Unit`, `gc:G12_Setting`,
@@ -41,8 +43,11 @@ and `hkask-bridge-ontology` derived rulings (2026-10-13 and 2026-11-18):
 - **Character & Narratology:** Phelan (1987, summarized in Jannidis, 2012)
   mimetic/thematic/synthetic triad and Phelan (1989,
   `doi:10.5860/choice.27-0782`) character progression; Genette (1980,
-  `doi:10.2307/1770890`) *Narrative Discourse* (Order, Duration, Frequency,
-  Mood/Focalization, Voice); Greimas Actantial Model.
+  *Narrative Discourse: An Essay in Method*, trans. Jane E. Lewin, Cornell
+  University Press, ISBN 9780801410994,
+  `https://cornellpress.cornell.edu/book/9780801410994/narrative-discourse/`)
+  (Order, Duration, Frequency, Mood/Focalization, Voice); Greimas Actantial
+  Model.
 - **Empirical Co-Writing Guardrails:** Mirowski et al. (CHI 2023,
   `doi:10.1145/3544548.3581225`) on top-down formulaic drift; Agarwal, Naaman,
   & Vashistha (CHI 2025, `doi:10.1145/3706598.3713564`) on Western stylistic
