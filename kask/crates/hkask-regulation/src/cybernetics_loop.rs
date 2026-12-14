@@ -36,8 +36,8 @@ use crate::runtime::RegulationLedger;
 use crate::set_points::SetPoints;
 
 use crate::algedonic::RuntimeAlert;
-pub(crate) use crate::loops::core::DeliveryTally;
-use crate::loops::{LoopMetrics, TriggerOrigin};
+pub(crate) use crate::loops::core::{CycleOutcome, DeliveryTally, OutcomeTally};
+use crate::loops::{ActionType, LoopMetrics, TriggerOrigin};
 
 use hkask_types::CuratorDirective;
 use hkask_types::WebID;
@@ -177,6 +177,10 @@ pub struct CyberneticsLoop {
     /// disposition; `act` drains the tally so `tick` can write it into
     /// regulation health.
     delivery_tally: Mutex<DeliveryTally>,
+    /// Outcome truth for the current cycle. Routing records whether each
+    /// disposition has an outcome path; `act` drains the tally alongside
+    /// delivery so `tick` can keep the two measurements distinct.
+    outcome_tally: Mutex<OutcomeTally>,
     /// Pluggable metric sensors (Fermi Extractor pattern).
     sensor_registry: Arc<SensorBus>,
     /// Latest per-metric sense coverage, shared with metacognition so LoopView
@@ -271,6 +275,7 @@ impl CyberneticsLoop {
             condition_log_state: Mutex::new(ConditionLogState::default()),
             pending_alerts: Mutex::new(alert_ledger::PendingAlertLedger::default()),
             delivery_tally: Mutex::new(DeliveryTally::default()),
+            outcome_tally: Mutex::new(OutcomeTally::default()),
             sensor_registry,
             sensor_coverage: Arc::new(parking_lot::RwLock::new(
                 crate::loops::SensorCoverage::default(),
@@ -342,6 +347,35 @@ impl CyberneticsLoop {
         std::mem::take(
             &mut *self
                 .delivery_tally
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+        )
+    }
+
+    /// Record one disposition's outcome path for the current cycle.
+    /// Notify has no outcome path; a retained Escalate is pending review.
+    fn record_outcome_path(&self, action_type: ActionType, retained: bool) {
+        let mut tally = self
+            .outcome_tally
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        match action_type {
+            ActionType::Notify => {
+                tally.not_applicable = tally.not_applicable.saturating_add(1);
+            }
+            ActionType::Escalate if retained => {
+                tally.pending = tally.pending.saturating_add(1);
+            }
+            ActionType::Escalate => {}
+        }
+    }
+
+    /// Drain the current cycle's outcome tally. Called by `act` alongside
+    /// the delivery tally.
+    fn take_outcome_tally(&self) -> OutcomeTally {
+        std::mem::take(
+            &mut *self
+                .outcome_tally
                 .lock()
                 .unwrap_or_else(|error| error.into_inner()),
         )
@@ -751,7 +785,7 @@ impl CyberneticsLoop {
         }
         let deviations = self.compare(&signals);
         let actions = self.compute(&deviations).await;
-        let delivery = self.act(&actions).await;
+        let cycle = self.act(&actions).await;
         // §9.4's clearing leg on the log surface: a warned condition that
         // left deviation announces once and re-arms its warn latch. Runs
         // after compute/act so this tick's own entries are never cleared.
@@ -772,26 +806,25 @@ impl CyberneticsLoop {
             })
             .count() as u64;
         debug_assert_eq!(
-            delivery.typed,
-            delivery.retained + delivery.lost,
+            cycle.delivery.typed,
+            cycle.delivery.retained + cycle.delivery.lost,
             "delivery tally must partition typed dispositions"
         );
-        self.ledger
-            .read()
-            .await
-            .record_cycle(deviations.len() as u64, undispositioned, delivery.lost)
-            .await;
-
         let elapsed_ms = start.elapsed().as_millis() as u64;
 
         let quality = LoopMetrics::from_cycle(
             elapsed_ms,
             &deviations,
             &actions,
-            &delivery,
+            &cycle,
             undispositioned,
             TriggerOrigin::Scheduled,
         );
+        self.ledger
+            .read()
+            .await
+            .record_cycle(deviations.len() as u64, undispositioned, &quality)
+            .await;
 
         // Coalesce only semantically identical persistent deviation/advisory
         // cycles. Changed values and clearing always emit. Exact repeats
@@ -804,7 +837,10 @@ impl CyberneticsLoop {
         if decision.emit {
             let mut observation = serde_json::json!({
                 "delay_ms": quality.delay_ms,
-                "response_coverage": quality.response_coverage,
+                "delivery_coverage": quality.delivery_coverage,
+                "outcome_coverage": quality.outcome_coverage,
+                "outcome_pending": quality.outcome_pending,
+                "outcome_not_applicable": quality.outcome_not_applicable,
                 "fidelity_score": quality.fidelity_score,
 
                 "trigger": format!("{:?}", quality.trigger),

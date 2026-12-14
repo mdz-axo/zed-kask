@@ -147,7 +147,7 @@ Additionally, you can also select text in a buffer or terminal and add it as con
 ### Images as Context
 
 It's also possible to attach images in your prompt for providers that support vision models.
-OpenAI GPT-4o and later, Anthropic Claude 3 and later, Google Gemini 1.5 and 2.0, and Bedrock vision models (Claude 3+, Amazon Nova Pro and Lite, Meta Llama 3.2 Vision, Mistral Pixtral) all support image inputs.
+Image input support depends on the model you select. Check the model's advertised capabilities in Zed Cloud, OpenRouter, or your compatible/local provider; Zed does not assume a provider's models support images.
 
 To add an image, you can either search in your project's folder by @-mentioning it, or drag it from your file system directly into the Agent Panel message editor.
 Copying an image and pasting it is also supported.
@@ -170,7 +170,7 @@ Picking a model in the Zed Agent also saves it as `agent.default_model`, so new 
 
 To change the model, profile, or thinking effort for the current thread only, pick it with {#kb menu::SecondaryConfirm} instead of `Enter`, or hold `Cmd` on macOS (`Ctrl` on Linux and Windows) while you click it. The thread is then thread-only: nothing you change in it is saved as a default, and a dot appears next to the selectors. To leave thread-only mode, click the dot and choose Reset to Defaults ({#action agent::ResetThreadToDefaults}) to go back to your defaults, or Save as Default ({#action agent::SaveThreadAsDefaults}) to make what the thread is on your new defaults.
 
-> The same model can be offered via multiple providers - for example, Claude Sonnet 4.5 is available via Zed Pro, OpenRouter, Anthropic directly, and more.
+> The same model can be offered via multiple providers. Make sure you select the provider you intend to use.
 > Make sure you've selected the correct model **_provider_** for the model you'd like to use, delineated by the logo to the left of the model in the model selector.
 
 ### Favoriting Models

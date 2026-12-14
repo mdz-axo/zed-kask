@@ -295,26 +295,12 @@ impl LanguageModelProvider for CloudLanguageModelProvider {
         IconOrSvg::Icon(IconName::AiZed)
     }
 
-    fn default_model(&self, cx: &App) -> Option<LanguageModel> {
-        let state = self.state.read(cx);
-        let provider = state.provider.read(cx);
-        Some(language_model(provider.default_model()?))
+    fn default_model(&self, _cx: &App) -> Option<LanguageModel> {
+        None
     }
 
-    fn default_fast_model(&self, cx: &App) -> Option<LanguageModel> {
-        let state = self.state.read(cx);
-        let provider = state.provider.read(cx);
-        Some(language_model(provider.default_fast_model()?))
-    }
-
-    fn recommended_models(&self, cx: &App) -> Vec<LanguageModel> {
-        let state = self.state.read(cx);
-        let provider = state.provider.read(cx);
-        provider
-            .recommended_models()
-            .iter()
-            .map(|model| language_model(model))
-            .collect()
+    fn default_fast_model(&self, _cx: &App) -> Option<LanguageModel> {
+        None
     }
 
     fn provided_models(&self, cx: &App) -> Vec<LanguageModel> {
@@ -1054,8 +1040,8 @@ mod tests {
 
         assert!(cx.read(|cx| provider.is_authenticated(cx)));
         assert_eq!(cx.read(|cx| provider.provided_models(cx).len()), 1);
-        assert!(cx.read(|cx| provider.default_model(cx).is_some()));
-        assert_eq!(cx.read(|cx| provider.recommended_models(cx).len()), 1);
+        assert!(cx.read(|cx| provider.default_model(cx).is_none()));
+        assert!(cx.read(|cx| provider.recommended_models(cx).is_empty()));
 
         cx.update(|cx| {
             cx.spawn({

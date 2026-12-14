@@ -14,7 +14,7 @@ class BaselineRecordTests(unittest.TestCase):
             provenance={
                 "request": {
                     "experiment_name": "swe-atlas-rf",
-                    "agent_model": "anthropic/claude-sonnet-4-6",
+                    "agent_model": "baseten/deepseek-ai/DeepSeek-V4-Pro",
                     "judge_preset": "kimi-k2.7-code",
                     "build_id": "bld-test",
                 },

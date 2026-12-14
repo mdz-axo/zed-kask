@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from . import config
 from .common import dedupe_preserving_order, deployed_function
 
 INTERACTIVE_BENCHMARK_CHOICES = [
@@ -18,8 +19,6 @@ INTERACTIVE_BENCHMARK_ALIASES = {
     "deep-swe": "deepswe",
 }
 INTERACTIVE_MODEL_CHOICES = [
-    "sonnet-4.6",
-    "opus-4.5",
     "baseten:kimi-k2.7-code",
     "baseten:deepseek-v4-pro",
     "custom-zed-model",
@@ -146,7 +145,7 @@ def configure_interactive_suite(args: argparse.Namespace) -> None:
         if build_choice == "existing-build":
             args.build = choose_existing_build(args)
 
-    model_choice = prompt_choice("Base model", INTERACTIVE_MODEL_CHOICES, "sonnet-4.6")
+    model_choice = prompt_choice("Base model", INTERACTIVE_MODEL_CHOICES, "")
     if model_choice == "custom-zed-model":
         args.model = prompt("Zed model id (provider/model)", args.model)
     elif model_choice == "custom-baseten-model":
@@ -157,7 +156,7 @@ def configure_interactive_suite(args: argparse.Namespace) -> None:
 
     judge_choice = prompt_choice(
         "Judge preset",
-        ["auto", "leaderboard", "deepseek-v4-pro", "kimi-k2.7-code", "gpt55"],
+        ["auto", *sorted(config.JUDGES)],
         args.judge or "auto",
     )
     args.judge = judge_choice

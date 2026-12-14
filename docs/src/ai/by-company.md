@@ -1,6 +1,6 @@
 ---
 title: AI by Company - Zed
-description: Find the right Zed setup path for OpenAI, ChatGPT, Codex, Claude, Gemini, Copilot, Cursor, OpenCode, Pi, Poolside, OpenRouter, Bedrock, local models, and other AI tools.
+description: Find the right Zed setup path for Zed-hosted models, OpenRouter, local models, compatible endpoints, and other AI tools.
 ---
 
 # AI by Company
@@ -16,38 +16,6 @@ For detailed setup, follow the links in the `Setup` column. This page answers ro
 | Zed-hosted models    | Built into Zed | Hosted models for Zed AI features | Billed through Zed      | [Zed-Hosted Models](../account/zed-hosted-models.md) |
 | Zeta edit prediction | Built into Zed | Edit predictions while you type   | Included by plan limits | [Edit Prediction](./edit-prediction.md)              |
 
-## OpenAI / ChatGPT / Codex {#openai-chatgpt-codex}
-
-| Path                 | Support level     | What you get                                          | Account / billing     | Setup                                                                     |
-| -------------------- | ----------------- | ----------------------------------------------------- | --------------------- | ------------------------------------------------------------------------- |
-| ChatGPT Subscription | Configured in Zed | Subscription-backed OpenAI models for Zed AI features | ChatGPT Plus or Pro   | [Use an Existing Subscription](./use-an-existing-subscription.md#chatgpt) |
-| OpenAI API           | Configured in Zed | OpenAI models through API access                      | OpenAI API billing    | [Use API Access](./use-api-access.md#openai)                              |
-| Codex CLI            | Run in terminal   | Native Codex CLI experience in a Terminal Thread      | Owned by Codex/OpenAI | [Terminal Threads](./terminal-threads.md)                                 |
-
-## Anthropic / Claude / Claude Code {#anthropic-claude}
-
-| Path            | Support level     | What you get                                       | Account / billing                       | Setup                                             |
-| --------------- | ----------------- | -------------------------------------------------- | --------------------------------------- | ------------------------------------------------ |
-| Anthropic API   | Configured in Zed | Claude models through API access                   | Anthropic API billing                   | [Use API Access](./use-api-access.md#anthropic)   |
-| Claude Code CLI | Run in terminal   | Native Claude Code experience in a Terminal Thread | Claude subscription or Claude Code auth | [Terminal Threads](./terminal-threads.md)         |
-
-Claude Pro and Max subscriptions are separate from Anthropic API credits. If you want Claude subscription-limit behavior, use Claude Code where supported. See [Use an Existing Subscription](./use-an-existing-subscription.md#claude).
-
-## Google / Gemini / Gemini CLI {#google-gemini}
-
-| Path          | Support level     | What you get                        | Account / billing     | Setup                                          |
-| ------------- | ----------------- | ----------------------------------- | --------------------- | --------------------------------------------- |
-| Google AI API | Configured in Zed | Gemini models through API access    | Google AI API billing | [Use API Access](./use-api-access.md#google-ai) |
-| Gemini CLI    | Run in terminal   | Native Gemini CLI/TUI experience    | Owned by Gemini CLI   | [Terminal Threads](./terminal-threads.md)      |
-
-## GitHub / Copilot {#github-copilot}
-
-| Path                    | Support level     | What you get                        | Account / billing           | Setup                                                                            |
-| ----------------------- | ----------------- | ----------------------------------- | --------------------------- | -------------------------------------------------------------------------------- |
-| GitHub Copilot Chat     | Configured in Zed | Copilot Chat models for Zed AI features | GitHub Copilot/Copilot Chat | [Use an Existing Subscription](./use-an-existing-subscription.md#github-copilot) |
-| Copilot edit prediction | Built into Zed    | Edit prediction provider option     | GitHub Copilot              | [Edit Prediction](./edit-prediction.md)                                          |
-| Copilot CLI             | Run in terminal   | Native CLI experience, where available | Owned by Copilot         | [Terminal Threads](./terminal-threads.md)                                        |
-
 ## OpenCode / Zen / Go {#opencode}
 
 | Path              | Support level     | What you get                        | Account / billing                                    | Setup                                          |
@@ -55,21 +23,13 @@ Claude Pro and Max subscriptions are separate from Anthropic API credits. If you
 | OpenCode provider | Configured in Zed | OpenCode models for Zed AI features | OpenCode API key; Zen or Go affects available models | [Use API Access](./use-api-access.md#opencode) |
 | `opencode` CLI    | Run in terminal   | Native OpenCode CLI experience      | Owned by OpenCode                                    | [Terminal Threads](./terminal-threads.md)      |
 
-## Cursor {#cursor}
-
-| Path           | Support level   | What you get                                           | Account / billing           | Setup                                     |
-| -------------- | --------------- | ------------------------------------------------------ | --------------------------- | ----------------------------------------- |
-| Cursor CLI/TUI | Run in terminal | Native Cursor command-line experience, where available | Cursor account/subscription | [Terminal Threads](./terminal-threads.md) |
-
-Cursor subscriptions do not configure Zed's LLM provider settings. Use the Cursor CLI/TUI in a Terminal Thread where available.
-
 ## Pi Coding Agent {#pi}
 
 | Path       | Support level   | What you get                                       | Account / billing | Setup                                     |
 | ---------- | --------------- | -------------------------------------------------- | ----------------- | ----------------------------------------- |
 | Pi CLI/TUI | Run in terminal | Native Pi command-line experience, where available | Owned by Pi       | [Terminal Threads](./terminal-threads.md) |
 
-Pi is an agent harness, not a Zed LLM subscription. Pi may support provider auth such as ChatGPT, Claude, or Copilot through its own setup flow.
+Pi is an agent harness, not a Zed LLM subscription. Provider authentication is owned by Pi's own setup flow.
 
 ## Poolside {#poolside}
 
@@ -89,11 +49,9 @@ Paid DeepSeek usage is API access in Zed, not subscription sign-in.
 
 ## Gateways and Cloud Platforms {#gateways}
 
-| Provider          | Support level     | What you get                         | Account / billing  | Setup                                                 |
-| ----------------- | ----------------- | ------------------------------------ | ------------------ | ----------------------------------------------------- |
-| OpenRouter        | Configured in Zed | Gateway access to multiple providers | OpenRouter billing | [Use a Gateway](./use-a-gateway.md#openrouter)        |
-| Vercel AI Gateway | Configured in Zed | Gateway access through Vercel        | Vercel billing     | [Use a Gateway](./use-a-gateway.md#vercel-ai-gateway) |
-| Amazon Bedrock    | Configured in Zed | AWS-hosted model access              | AWS billing        | [Use a Gateway](./use-a-gateway.md#amazon-bedrock)    |
+| Provider   | Support level     | What you get                         | Account / billing  | Setup                                          |
+| ---------- | ----------------- | ------------------------------------ | ------------------ | ---------------------------------------------- |
+| OpenRouter | Configured in Zed | Gateway access to multiple providers | OpenRouter billing | [Use a Gateway](./use-a-gateway.md#openrouter) |
 
 ## Local Models {#local-models}
 
@@ -107,4 +65,4 @@ Paid DeepSeek usage is API access in Zed, not subscription sign-in.
 
 ## Other API Providers {#other-api-providers}
 
-For Mistral, xAI, and OpenAI-compatible endpoints that are not listed above, see [Use API Access](./use-api-access.md).
+For Mistral and explicitly configured compatible endpoints, see [Use API Access](./use-api-access.md).

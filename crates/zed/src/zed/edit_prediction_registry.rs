@@ -110,12 +110,13 @@ fn edit_prediction_provider_config_for_settings(cx: &App) -> Option<EditPredicti
     let settings = &all_language_settings(None, cx).edit_predictions;
     let provider = settings.provider;
     match provider {
-        EditPredictionProvider::None
-        | EditPredictionProvider::Copilot
-        | EditPredictionProvider::Codestral => None,
+        EditPredictionProvider::None => None,
         EditPredictionProvider::Zed => {
             Some(EditPredictionProviderConfig::Zed(EditPredictionModel::Zeta))
         }
+        EditPredictionProvider::Mercury => Some(EditPredictionProviderConfig::Zed(
+            EditPredictionModel::Mercury,
+        )),
         EditPredictionProvider::Ollama | EditPredictionProvider::OpenAiCompatibleApi => {
             let custom_settings = if provider == EditPredictionProvider::Ollama {
                 settings.ollama.as_ref()?
@@ -145,10 +146,6 @@ fn edit_prediction_provider_config_for_settings(cx: &App) -> Option<EditPredicti
                 ))
             }
         }
-
-        EditPredictionProvider::Mercury => Some(EditPredictionProviderConfig::Zed(
-            EditPredictionModel::Mercury,
-        )),
     }
 }
 
@@ -417,15 +414,15 @@ mod tests {
             })
             .unwrap();
 
-        // zed-kask: D117 — Codestral removed; use Mercury to exercise provider transitions.
-        // Change settings to Mercury. The observe_global closure updates its
-        // own copy of provider_config and assigns Mercury to all editors.
+        // zed-kask: D117 — Codestral removed; use Ollama to exercise provider transitions.
+        // Change settings to Ollama. The observe_global closure updates its
+        // own copy of provider_config and assigns Ollama to all editors.
         cx.update(|cx| {
             cx.update_global::<SettingsStore, _>(|store: &mut SettingsStore, cx| {
                 store.update_user_settings(cx, |settings| {
                     settings.project.all_languages.edit_predictions =
                         Some(settings::EditPredictionSettingsContent {
-                            provider: Some(EditPredictionProvider::Mercury),
+                            provider: Some(EditPredictionProvider::Ollama),
                             ..Default::default()
                         });
                 });
@@ -436,13 +433,13 @@ mod tests {
             .update(cx, |editor, _window, _cx| {
                 assert!(
                     editor.edit_prediction_provider().is_some(),
-                    "editor should have a provider after changing settings to Mercury"
+                    "editor should have a provider after changing settings to Ollama"
                 );
             })
             .unwrap();
 
         // Emit PrivateUserInfoUpdated. The subscribe closure should use the
-        // CURRENT provider config (Mercury), not the stale init-time value (None).
+        // CURRENT provider config (Ollama), not the stale init-time value (None).
         cx.update(|cx| {
             app_state.user_store.update(cx, |_, cx| {
                 cx.emit(client::user::Event::PrivateUserInfoUpdated);
@@ -454,7 +451,7 @@ mod tests {
             .update(cx, |editor, _window, _cx| {
                 assert!(
                     editor.edit_prediction_provider().is_some(),
-                    "BUG: subscribe closure used stale provider_config (None) instead of current (Mercury)"
+                    "BUG: subscribe closure used stale provider_config (None) instead of current (Ollama)"
                 );
             })
             .unwrap();

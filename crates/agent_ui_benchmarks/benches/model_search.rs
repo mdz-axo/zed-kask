@@ -64,7 +64,7 @@ fn options(input: &SearchInput) -> Vec<OptionValue> {
     (0..input.options)
         .map(|index| {
             let (name, group, identifier) = match index % 4 {
-                0 => ("Claude Sonnet 4", "Anthropic", "anthropic/claude-sonnet-4"),
+                0 => ("Test Model A", "Test Provider", "test-provider/model-a"),
                 1 => ("Gemini 2.5 Pro", "Google", "google/gemini-2.5-pro"),
                 2 => ("GPT-5.6 Sol", "OpenAI", "openai/gpt-5.6-sol"),
                 _ => ("DeepSeek V3", "OpenRouter", "openrouter/deepseek-v3"),

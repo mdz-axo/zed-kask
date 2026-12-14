@@ -43,15 +43,17 @@ crates/eval_cli/script/build-linux --output ~/bin/eval-cli-linux
 ```sh
 eval-cli \
   --workdir /testbed \
-  --model anthropic/claude-sonnet-4-6 \
+  --model provider/model-id \
   --instruction "Fix the bug described in..." \
   --timeout 600 \
   --output-dir /logs/agent
 ```
 
-`eval-cli` reads provider API keys from environment variables such as
-`ANTHROPIC_API_KEY` and `OPENAI_API_KEY`. It writes `result.json`, `thread.md`,
-and `thread.json` to the output directory.
+`--model` is required and must name an explicitly selected model in
+`provider/model-id` form; there is no built-in model or provider default. Provider
+credentials come from the environment or the configured compatible-provider
+settings. It writes `result.json`, `thread.md`, and `thread.json` to the output
+directory.
 
 ### LSP-enabled evals
 

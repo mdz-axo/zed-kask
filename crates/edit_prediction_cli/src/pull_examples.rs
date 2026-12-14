@@ -1664,7 +1664,6 @@ fn build_captured_example(
         prompt: None,
         predictions: Vec::new(),
         score: Vec::new(),
-        qa: Vec::new(),
         state: None,
     }
 }
@@ -2022,7 +2021,6 @@ fn build_example_from_snowflake(
         prompt: None,
         predictions: Vec::new(),
         score: Vec::new(),
-        qa: Vec::new(),
         state: None,
     }
 }

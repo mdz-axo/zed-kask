@@ -3,7 +3,7 @@ use anyhow::{Context as _, Result, anyhow};
 use collections::HashMap;
 use fs::Fs;
 use gpui::Rgba;
-use paths::{cursor_settings_file_paths, vscode_settings_file_paths};
+use paths::vscode_settings_file_paths;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{
@@ -15,14 +15,12 @@ use std::{
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum VsCodeSettingsSource {
     VsCode,
-    Cursor,
 }
 
 impl std::fmt::Display for VsCodeSettingsSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             VsCodeSettingsSource::VsCode => write!(f, "VS Code"),
-            VsCodeSettingsSource::Cursor => write!(f, "Cursor"),
         }
     }
 }
@@ -46,7 +44,6 @@ impl VsCodeSettings {
     pub async fn load_user_settings(source: VsCodeSettingsSource, fs: Arc<dyn Fs>) -> Result<Self> {
         let candidate_paths = match source {
             VsCodeSettingsSource::VsCode => vscode_settings_file_paths(),
-            VsCodeSettingsSource::Cursor => cursor_settings_file_paths(),
         };
         let mut path = None;
         for candidate_path in candidate_paths.iter() {
@@ -190,7 +187,6 @@ impl VsCodeSettings {
                 .map(|history| CommandPaletteSettingsContent {
                     use_command_history: Some(history > 0),
                 }),
-            copilot: None,
             credentials_url: None,
             debugger: None,
             diagnostics: None,
@@ -531,7 +527,7 @@ impl VsCodeSettings {
     fn project_settings_content(&self) -> ProjectSettingsContent {
         ProjectSettingsContent {
             all_languages: AllLanguageSettingsContent {
-                edit_predictions: self.edit_predictions_settings_content(),
+                edit_predictions: None,
                 defaults: self.default_language_settings_content(),
                 languages: Default::default(),
                 file_types: self.file_types(),
@@ -680,26 +676,6 @@ impl VsCodeSettings {
                 .insert(k.clone());
         }
         skip_default(FileTypeMap(associations))
-    }
-
-    fn edit_predictions_settings_content(&self) -> Option<EditPredictionSettingsContent> {
-        let mut disabled_globs = self
-            .read_value("cursor.general.globalCursorIgnoreList")?
-            .as_array()?
-            .iter()
-            .filter_map(Value::as_str)
-            .filter(|glob| !glob.is_empty() && *glob != SplicingVec::REST)
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        if disabled_globs.is_empty() {
-            return None;
-        }
-        disabled_globs.push(SplicingVec::REST.to_owned());
-
-        Some(EditPredictionSettingsContent {
-            disabled_globs: Some(SplicingVec::from(disabled_globs)),
-            ..EditPredictionSettingsContent::default()
-        })
     }
 
     fn outline_panel_settings_content(&self) -> Option<OutlinePanelSettingsContent> {
@@ -1242,88 +1218,6 @@ mod tests {
             .unwrap()
             .settings_content()
             .reduce_motion
-    }
-
-    #[test]
-    fn test_import_disabled_globs_extends_inherited_patterns() -> Result<()> {
-        for (ignore_list, expected_imported, expected_merged) in [
-            (
-                serde_json::json!(["**/build/**", "**/cache/**"]),
-                serde_json::json!(["**/build/**", "**/cache/**", "..."]),
-                serde_json::json!(["**/build/**", "**/cache/**", "**/inherited/**"]),
-            ),
-            (
-                serde_json::json!(["**/build/**", "", false, null, 1, {}, []]),
-                serde_json::json!(["**/build/**", "..."]),
-                serde_json::json!(["**/build/**", "**/inherited/**"]),
-            ),
-            (
-                serde_json::json!(["...", "**/build/**", false]),
-                serde_json::json!(["**/build/**", "..."]),
-                serde_json::json!(["**/build/**", "**/inherited/**"]),
-            ),
-            (
-                serde_json::json!(["**/inherited/**", "**/build/**"]),
-                serde_json::json!(["**/inherited/**", "**/build/**", "..."]),
-                serde_json::json!(["**/inherited/**", "**/build/**"]),
-            ),
-        ] {
-            let content = serde_json::json!({
-                "cursor.general.globalCursorIgnoreList": ignore_list,
-            });
-            let imported =
-                VsCodeSettings::from_str(&content.to_string(), VsCodeSettingsSource::Cursor)?
-                    .settings_content();
-            let imported = imported
-                .project
-                .all_languages
-                .edit_predictions
-                .context("imported edit prediction settings")?;
-            assert_eq!(
-                serde_json::to_value(&imported.disabled_globs)?,
-                expected_imported
-            );
-
-            let mut inherited = EditPredictionSettingsContent {
-                disabled_globs: Some(SplicingVec::from(vec!["**/inherited/**".to_string()])),
-                ..Default::default()
-            };
-            inherited.merge_from(&imported);
-            assert_eq!(
-                serde_json::to_value(&inherited.disabled_globs)?,
-                expected_merged
-            );
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn test_import_disabled_globs_omits_empty_results() -> Result<()> {
-        let inherited = AllLanguageSettingsContent {
-            edit_predictions: Some(EditPredictionSettingsContent {
-                disabled_globs: Some(SplicingVec::from(vec!["**/inherited/**".to_string()])),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        for content in [
-            r#"{"cursor.general.globalCursorIgnoreList": "**/build/**"}"#,
-            r#"{"cursor.general.globalCursorIgnoreList": ["..."]}"#,
-            r#"{"cursor.general.globalCursorIgnoreList": [""]}"#,
-            r#"{"cursor.general.globalCursorIgnoreList": ["...", "", false, null]}"#,
-            r#"{"cursor.general.globalCursorIgnoreList": []}"#,
-            r#"{"cursor.general.globalCursorIgnoreList": [false, null, 1, {}, []]}"#,
-            r#"{"cursor.general.globalCursorIgnoreList": null}"#,
-            r#"{}"#,
-        ] {
-            let imported =
-                VsCodeSettings::from_str(content, VsCodeSettingsSource::Cursor)?.settings_content();
-            assert_eq!(imported.project.all_languages.edit_predictions, None);
-            let mut unchanged = inherited.clone();
-            unchanged.merge_from(&imported.project.all_languages);
-            assert_eq!(unchanged.edit_predictions, inherited.edit_predictions);
-        }
-        Ok(())
     }
 
     #[test]

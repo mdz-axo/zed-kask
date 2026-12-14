@@ -1,8 +1,8 @@
 ---
 title: "kask_bridge — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
-version: "1.5.1"
+last_updated: 2026-12-13
+version: "1.6.0"
 status: "Active"
 domain: "Integration"
 mds_categories: [trust, curation]
@@ -136,6 +136,61 @@ verified_date: 2026-12-09
 verified_against: crates/zed/src/main.rs:1684-1800 (RealMemoryPort install); crates/zed/src/main.rs:1777-1800 (context injector install); crates/zed/src/main.rs:1338-1355 (restart observer + sync_kask_mcp_runtime_servers); kask/crates/kask_bridge/src/memory.rs:86-119
 status: VERIFIED
 -->
+
+## Why Git transport stays outside the relay
+
+The Nostr client and relay carry signed NIP-34 metadata; they do not carry Git
+packfiles. When an operator explicitly clones or fetches a `nostr://` remote,
+the Rust-native transport resolves the verified announcement to its advertised
+clone URLs, then fetches commits, trees, and blobs from the selected Git object
+store. The editor still owns NIP-34 signing and approval, and every Git child
+has the signing variables removed (`crates/util/src/command.rs`;
+`crates/git/src/repository.rs`). This separation lets repository identity and
+collaboration events use Nostr without turning the relay into a Git object
+host or requiring an external transport helper.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Operator as Operator
+    participant Client as nostr-client
+    participant Editor as kask_bridge
+    participant Relay as local relay
+    participant Transport as Rust transport
+    participant Host as Git object store
+
+    Client->>Editor: SignNostrGitNip34 request
+    Operator->>Editor: approve publication
+    Editor->>Editor: validate policy and sign
+    Editor-->>Client: verified signed event
+    Client->>Relay: publish NIP-34 metadata
+    Operator->>Transport: clone or fetch nostr://...
+    Transport->>Relay: resolve verified announcement
+    Relay-->>Transport: clone URLs and signed metadata
+    Transport->>Host: fetch Git objects and packfiles
+    Host-->>Transport: commits, trees, blobs
+    Note over Relay,Host: Relay carries signed metadata; backing host carries Git objects
+    Note over Editor,Transport: Signing keys stay in the editor; Git children scrub them
+```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-BRIDGE-008
+verified_date: 2026-12-13
+verified_against: crates/util/src/command.rs (central Nostr signing-env scrub); crates/git/src/repository.rs (Git child scrub after caller env); kask/crates/kask_bridge/src/nostr_signing.rs (NIP-34 admission and editor signing); kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs (signed-event relay boundary)
+status: VERIFIED
+-->
+
+The managed `hkask-mcp-git-nostr` operation service owns durable
+queued/running/succeeded/failed/cancelled/reconciling state, per-repository
+serialization, idempotent retry, and redacted receipts. The Git panel's
+operation center drives the same tools and polls that durable state, so a
+partial publication (object push succeeded, ref-state or PR revision failed)
+is shown as `reconciling`, never collapsed into a generic success toast.
+
+### Related
+
+- [Nostr Client MCP Server Reference](../../reference/mcp-servers/nostr-client.md)
+- [Nostr Relay MCP Server Reference](../../reference/mcp-servers/nostr-relay.md)
 
 ## Further reading
 

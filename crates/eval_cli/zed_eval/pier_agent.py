@@ -31,7 +31,6 @@ from pier.models.agent.network import NetworkAllowlist
 from pier.models.trial.paths import EnvironmentPaths
 
 from .agent_common import (
-    add_anthropic_available_models_env,
     add_openai_compatible_provider_env,
     add_zed_eval_env,
     detect_workdir,
@@ -45,19 +44,16 @@ from .agent_common import (
 # Mirrors benchmarks.AGENT_API_HOSTS; duplicated here so this module has no
 # dependency on the orchestration package when loaded inside a sandbox.
 DEFAULT_PROVIDER_DOMAINS: dict[str, list[str]] = {
-    "anthropic": ["api.anthropic.com"],
-    "openai": ["api.openai.com"],
-    "google": [".googleapis.com"],
-    "gemini": [".googleapis.com"],
     "deepseek": ["api.deepseek.com"],
+    "mistral": ["api.mistral.ai"],
+    "openrouter": ["openrouter.ai"],
     "baseten": ["inference.baseten.co"],
 }
-# Base-URL env vars Pier-style allowlist resolution should also honor.
+# Base-URL env vars Pier-style allowlist resolution should also honor for
+# explicitly configured OpenAI-compatible endpoints.
 BASE_URL_ENV_VARS = (
-    "ANTHROPIC_BASE_URL",
     "OPENAI_BASE_URL",
     "OPENAI_API_BASE",
-    "GEMINI_API_BASE",
 )
 
 
@@ -132,18 +128,16 @@ class ZedPierAgent(BaseInstalledAgent):
                     domains.append(host)
 
         if not domains:
-            # Never return an empty allowlist: without the model host the agent
-            # can do nothing on an air-gapped task. Default to Anthropic.
-            domains = ["api.anthropic.com"]
+            raise ValueError(
+                "cannot determine the model API host; configure an explicit "
+                "provider/model or compatible-provider endpoint"
+            )
         return NetworkAllowlist(domains=domains)
 
     def _api_env(self) -> dict[str, str]:
         env = provider_api_env(self.model_name, self._get_env)
         add_openai_compatible_provider_env(
             env, self._get_env("ZED_OPENAI_COMPATIBLE_PROVIDERS")
-        )
-        add_anthropic_available_models_env(
-            env, self._get_env("ZED_ANTHROPIC_AVAILABLE_MODELS")
         )
         add_zed_eval_env(
             env, self._extra_env, exclude={"ZED_EVAL_INSTRUCTION_SUFFIX_FILE"}

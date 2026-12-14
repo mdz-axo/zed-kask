@@ -1,8 +1,8 @@
 ---
 title: "zed-kask Diataxis Documentation Index"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-04
-version: "1.10.1"
+last_updated: 2026-12-13
+version: "1.11.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -51,6 +51,8 @@ How-to quadrant alone.
 | `hkask-mcp-server` | [Tutorial](./hkask-mcp-server/tutorial.md) | folded | [Reference](./hkask-mcp-server/reference.md) | [Explanation](./hkask-mcp-server/explanation.md) |
 | `kask_bridge` | folded | folded | [Reference](./kask_bridge/reference.md) | [Explanation](./kask_bridge/explanation.md) |
 | `media_panel` | — | — | [Reference](./media_panel/reference.md) | — |
+
+The `kask_bridge` explanation also carries the source-backed Nostr/Git transport boundary diagram (`DIAG-BRIDGE-008`), including the explicit boundary between signed relay metadata and Git packfiles.
 
 ## Out of scope for additional per-crate sets
 

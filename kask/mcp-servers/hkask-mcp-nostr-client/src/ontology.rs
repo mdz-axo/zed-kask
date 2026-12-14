@@ -25,7 +25,8 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
         | "nostr_thread"
         | "nostr_profile"
         | "nostr_author_relays"
-        | "nostr_notifications" => Some(PROCEDURE_EXECUTION),
+        | "nostr_notifications"
+        | "nostr_resolve_git_repository" => Some(PROCEDURE_EXECUTION),
         // The ruled publish path is a step of the operator's procedure: the
         // editor signs on the operator's approval and the step sends the
         // signed event, as the relay's sync is a step of archiving.
@@ -34,6 +35,9 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
         | "nostr_publish_follows"
         | "nostr_publish_git_announcement"
         | "nostr_publish_git_issue"
+        | "nostr_publish_git_patch"
+        | "nostr_publish_git_pull_request"
+        | "nostr_publish_git_pull_request_update"
         | "nostr_publish_git_state"
         | "nostr_publish_git_status"
         | "nostr_publish_highlight"
@@ -58,7 +62,11 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
     match tool_name {
         // Compiled statements: what is configured, what an identifier
         // names, what an author says about themselves and their relays.
-        "nostr_account" | "nostr_decode" | "nostr_profile" | "nostr_author_relays" => Some(REPORT),
+        "nostr_account"
+        | "nostr_decode"
+        | "nostr_profile"
+        | "nostr_author_relays"
+        | "nostr_resolve_git_repository" => Some(REPORT),
         // Events as the relays returned them are records; so is the
         // outcome of a publish or Blossom archive/mirror step.
         "nostr_fetch_events"
@@ -69,6 +77,9 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         | "nostr_publish_follows"
         | "nostr_publish_git_announcement"
         | "nostr_publish_git_issue"
+        | "nostr_publish_git_patch"
+        | "nostr_publish_git_pull_request"
+        | "nostr_publish_git_pull_request_update"
         | "nostr_publish_git_state"
         | "nostr_publish_git_status"
         | "nostr_publish_highlight"

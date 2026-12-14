@@ -1,7 +1,7 @@
 ---
 title: "Kask Settings Reference"
 audience: [developers, operators, agents]
-last_updated: 2026-12-11
+last_updated: 2026-12-13
 version: "0.42.2"
 status: "Active"
 domain: "Composition"
@@ -61,7 +61,7 @@ queued or running work and releases capacity.
 
 Toggle which of the built-in kask MCP servers are loaded.[^mcp-spec-settings]
 The 11 servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`,
-IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:461@builtin_mcp_server_ids`):
+IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:494@builtin_mcp_server_ids`):
 `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`,
 `nostr-relay`, `research`, `scenarios`, `wallet`. The crates live under
 `kask/mcp-servers/` (11 `hkask-mcp-*` crates).
@@ -317,7 +317,9 @@ file without that prompt.
 | `autopublish` | `bool` | `false` | none | Operator ruling 2026-11-13: off, the editor shows each publication the Curator initiates (text, signing `npub`, target relays) in a window prompt and signs only when the operator chooses `Publish`; on, that step is removed. Read in the editor where the signature is made (`kask_bridge/src/nostr_signing.rs`), before any keychain read, and delivered to no MCP server (`nostr_autopublish_reaches_no_mcp_server`, `nostr_autopublish_resolves_off_unless_written_on`). The sign path and the client's publish tool are built (2026-11-14): `nostr_publish_note` sends the signed note to the local relay and the usable seed relays — the local relay only when none is set — reports each relay's answer, and reads the event back by id |
 | `relay` | `KaskNostrRelaySettings` | `{ port: 0, allowed_authors: [], sync_relays: [] }` | `HKASK_NOSTR_RELAY_*` | Local relay policy (see below). `allowed_authors` is also delivered to `nostr-blossom` as `HKASK_NOSTR_BLOSSOM_AUTHORS` |
 | `blossom` | `KaskNostrBlossomSettings` | `{ port: 0, max_bytes: 10737418240, public_base_url: "" }` | `HKASK_NOSTR_BLOSSOM_*` | Local Blossom media sidecar policy (`port`, `max_bytes` 10 GiB default / `0` unlimited, optional `https://` `public_base_url` fronting the sidecar) |
-| `git` | `KaskNostrGitSettings` | `{ default_visibility: "private", default_backing_host: "github", public_relays: [], private_relays: [], announce_state_on_push: false }` | `HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS`, `HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS` (plus editor-side policy) | D112 Git-on-Nostr (NIP-34) policy: Private-by-default connection visibility, selectable backing Git host (`github` default, `gitlab`, `custom`), public/private Git relays (`public_relays` delivered to `nostr-client` for Public `30617`/`30618` publishes, falling back to `seed_relays` when empty; `private_relays` delivered alongside the local relay for Private `30617`/`30618` publishes), and opt-in `kind: 30618` ref-state publishing on push |
+| `git` | `KaskNostrGitSettings` | `{ default_visibility: "private", default_backing_host: "github", public_relays: [], private_relays: [], announce_state_on_push: false, gitlab_url: "https://gitlab.com", hosting_namespace: "", custom_clone_base_url: "", custom_push_base_url: "", custom_ssh_target: "", custom_repo_root: "" }` | `HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS`, `HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS`, `HKASK_GIT_NOSTR_*` (plus editor-side policy) | D112 Git-on-Nostr (NIP-34) policy: Private-by-default connection visibility, selectable backing Git host (`github` default, `gitlab`, `custom`), public/private Git relays (`public_relays` delivered to `nostr-client` for Public `30617`/`30618` publishes, falling back to `seed_relays` when empty; `private_relays` delivered alongside the local relay for Private `30617`/`30618` publishes), opt-in `kind: 30618` ref-state publishing on push, and custom/self-hosted object-store provisioning (`gitlab_url`, `hosting_namespace`, `custom_clone_base_url`, `custom_push_base_url`, `custom_ssh_target`, `custom_repo_root`). Hosting tokens are Git credential-helper entries, never settings or operation records. |
+
+NIP-34 Git transport is Rust-native. There are no Git transport binaries or Go toolchain to configure; the editor resolves verified announcements through `nostr-client` and runs ordinary Git against the advertised object store with signing variables scrubbed from every child.
 
 **The key (not a setting).** The same page's Key block takes the `nsec` and
 an encryption password. The editor encrypts the key under the password
@@ -361,7 +363,7 @@ down there is no file, and `nostr_account` reports the local relay as
 `not_announced`. Relays named inside events (an author's relay list, the hints
 in an identifier) are reported and never contacted.
 
-Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src/settings.rs:549@KaskNostrRelaySettings`) and `blossom` (`KaskNostrBlossomSettings`, `kask/crates/kask_bridge/src/settings.rs:519@KaskNostrBlossomSettings`), configure the local relay and Blossom media sidecar policies. The operator sets them here or on Settings > Kask > Nostr; no agent tool can change them, and a change restarts the affected server.
+Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src/settings.rs:583@KaskNostrRelaySettings`) and `blossom` (`KaskNostrBlossomSettings`, `kask/crates/kask_bridge/src/settings.rs:553@KaskNostrBlossomSettings`), configure the local relay and Blossom media sidecar policies. The operator sets them here or on Settings > Kask > Nostr; no agent tool can change them, and a change restarts the affected server.
 
 | Field | Type | Default | Env var injected | Notes |
 |-------|------|---------|-------------------|-------|
@@ -475,12 +477,12 @@ installed automatically.
 `classifier_model()`, `embedding_model()`, `ocr_model()`, `rerank_model()` —
 each returning `Option<String>` (`None` = env var not injected; the settings
 layers carry the code defaults and inject these env vars for MCP server
-children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:672-722@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
+children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:706-756@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
 
 ## Private Inference (`KaskPrivateInferenceSettings`)
 
 The private-thread policy (D9, D100)
-(`kask/crates/kask_bridge/src/settings.rs:805-830@KaskPrivateInferenceSettings`). Private inference is
+(`kask/crates/kask_bridge/src/settings.rs:839-864@KaskPrivateInferenceSettings`). Private inference is
 served by the local Ollama or llama.cpp install through the editor's
 built-in providers: kask launches no model server, registers no provider and
 fetches no weights. Install and serve models with Ollama or llama.cpp, and
@@ -636,7 +638,7 @@ action) until the next startup applies it
 ## Environment Variable Reference
 
 All env vars can be set either via the settings UI (keychain) or via shell
-environment. Shell env vars take precedence over keychain values. `KaskSettings::mcp_env` delegates to the environment builder at `kask/crates/kask_bridge/src/settings.rs:978-1051@KaskSettings::mcp_env` and `kask/crates/kask_bridge/src/mcp_env.rs`; settings defaults determine which optional values are emitted.
+environment. Shell env vars take precedence over keychain values. `KaskSettings::mcp_env` delegates to the environment builder at `kask/crates/kask_bridge/src/settings.rs:1012-1086@KaskSettings::mcp_env` and `kask/crates/kask_bridge/src/mcp_env.rs`; settings defaults determine which optional values are emitted.
 `HKASK_CURATOR_WEBID` → `HKASK_WEBID` when set in the parent environment.
 
 ### Storage
@@ -683,6 +685,15 @@ environment. Shell env vars take precedence over keychain values. `KaskSettings:
 | `HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS` | nostr-client | `nostr.blossom_servers`, comma-joined (always emitted) |
 | `HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS` | nostr-client | `nostr.git.public_relays`, comma-joined (always emitted) |
 | `HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS` | nostr-client | `nostr.git.private_relays`, comma-joined (always emitted) |
+| `HKASK_GIT_NOSTR_VISIBILITY` | git-nostr | `nostr.git.default_visibility` (always emitted) |
+| `HKASK_GIT_NOSTR_BACKING_HOST` | git-nostr | `nostr.git.default_backing_host` (always emitted) |
+| `HKASK_GIT_NOSTR_GITHUB_API_URL` | git-nostr | operator env override (not settings-backed; forwarded from the parent environment; default `https://api.github.com`) |
+| `HKASK_GIT_NOSTR_GITLAB_URL` | git-nostr | `nostr.git.gitlab_url` (always emitted) |
+| `HKASK_GIT_NOSTR_HOSTING_NAMESPACE` | git-nostr | `nostr.git.hosting_namespace` (always emitted) |
+| `HKASK_GIT_NOSTR_CUSTOM_CLONE_BASE_URL` | git-nostr | `nostr.git.custom_clone_base_url` (always emitted) |
+| `HKASK_GIT_NOSTR_CUSTOM_PUSH_BASE_URL` | git-nostr | `nostr.git.custom_push_base_url` (always emitted) |
+| `HKASK_GIT_NOSTR_CUSTOM_SSH_TARGET` | git-nostr | `nostr.git.custom_ssh_target` (always emitted) |
+| `HKASK_GIT_NOSTR_CUSTOM_REPO_ROOT` | git-nostr | `nostr.git.custom_repo_root` (always emitted) |
 | `HKASK_NOSTR_BLOSSOM_PORT` | nostr-blossom | `nostr.blossom.port` (always emitted; 0 = a free port at each start) |
 | `HKASK_NOSTR_BLOSSOM_MAX_BYTES` | nostr-blossom | `nostr.blossom.max_bytes` (always emitted; default 10 GiB; 0 = unlimited) |
 | `HKASK_NOSTR_BLOSSOM_PUBLIC_URL` | nostr-blossom, nostr-client | `nostr.blossom.public_base_url` (always emitted) |

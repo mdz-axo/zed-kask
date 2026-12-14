@@ -1668,8 +1668,8 @@ mod tests {
                 group: Some("OpenAI".to_string()),
             },
             ConfigOptionValue {
-                value: acp::SessionConfigValueId::new("anthropic/claude-sonnet-4"),
-                name: "Claude Sonnet 4".to_string(),
+                value: acp::SessionConfigValueId::new("test-provider/test-model"),
+                name: "Test Model".to_string(),
                 description: None,
                 group: Some("Anthropic".to_string()),
             },

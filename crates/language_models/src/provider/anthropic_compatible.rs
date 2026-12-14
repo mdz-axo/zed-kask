@@ -24,6 +24,9 @@ use crate::provider::api_compatible::{
 pub use settings::AnthropicCompatibleAvailableModel as AvailableModel;
 pub use settings::AnthropicCompatibleModelCapabilities as ModelCapabilities;
 
+pub(crate) const RESERVED_HEADER_NAMES: &[&str] =
+    &["X-Api-Key", "Anthropic-Version", "Anthropic-Beta"];
+
 const API_KEY_PLACEHOLDER: &str = "sk-ant-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
 
 #[derive(Default, Clone, Debug, PartialEq)]

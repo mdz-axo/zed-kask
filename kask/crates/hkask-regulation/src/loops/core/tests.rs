@@ -3,20 +3,25 @@ use super::super::signals::{Signal, SignalMetric};
 use super::*;
 
 /// Pins F1 + F2 + F3: when no deviations or measurements exist
-/// (the healthy steady-state), response coverage and fidelity are 1.0.
+/// (the healthy steady-state), delivery coverage and fidelity are 1.0,
+/// and no outcome is claimed.
 #[test]
 fn from_cycle_healthy_reports_trivially_correct_metrics() {
     let metrics = LoopMetrics::from_cycle(
         0,
         &[], // no deviations — healthy
         &[], // no actions
-        &DeliveryTally::default(),
+        &CycleOutcome::default(),
         0,
         TriggerOrigin::Scheduled,
     );
     assert_eq!(
-        metrics.response_coverage, 1.0,
-        "response coverage is 1.0 when healthy"
+        metrics.delivery_coverage, 1.0,
+        "delivery coverage is 1.0 when healthy"
+    );
+    assert_eq!(
+        metrics.outcome_coverage, None,
+        "no outcome evidence is unknown, not 0.0 or 1.0"
     );
     assert_eq!(
         metrics.fidelity_score, 1.0,
@@ -24,9 +29,9 @@ fn from_cycle_healthy_reports_trivially_correct_metrics() {
     );
 }
 
-/// Response coverage counts handled deviations and remains bounded.
+/// Delivery coverage counts handled deviations and remains bounded.
 #[test]
-fn from_cycle_response_coverage_is_dispositions_over_deviations() {
+fn from_cycle_delivery_coverage_is_dispositions_over_deviations() {
     let signal_a = Signal::new(LoopId::Cybernetics, SignalMetric::ToolReliability, 0.1, 0.2);
     let signal_b = Signal::new(
         LoopId::Cybernetics,
@@ -49,16 +54,20 @@ fn from_cycle_response_coverage_is_dispositions_over_deviations() {
         retained: 1,
         lost: 0,
     };
+    let cycle = CycleOutcome {
+        delivery,
+        outcome: OutcomeTally::default(),
+    };
     let metrics = LoopMetrics::from_cycle(
         0,
         &deviations,
         &[action],
-        &delivery,
+        &cycle,
         0,
         TriggerOrigin::Scheduled,
     );
     assert_eq!(
-        metrics.response_coverage, 0.5,
+        metrics.delivery_coverage, 0.5,
         "1 retained disposition / 2 deviations = 0.5"
     );
     assert_eq!(
@@ -84,16 +93,80 @@ fn from_cycle_lost_delivery_is_not_coverage() {
         retained: 0,
         lost: 1,
     };
+    let cycle = CycleOutcome {
+        delivery,
+        outcome: OutcomeTally::default(),
+    };
     let metrics = LoopMetrics::from_cycle(
         0,
         &[deviation],
         &[action],
-        &delivery,
+        &cycle,
         0,
         TriggerOrigin::Scheduled,
     );
-    assert_eq!(metrics.response_coverage, 0.0);
+    assert_eq!(metrics.delivery_coverage, 0.0);
     assert_eq!(metrics.delivery_failures, 1);
+    assert_eq!(metrics.outcome_coverage, None);
+}
+
+/// Outcome coverage is unknown until an outcome is observed. Once one is,
+/// pending interventions stay in the denominator so coverage reflects the
+/// whole intervention surface.
+#[test]
+fn from_cycle_outcome_coverage_requires_observed_outcome() {
+    let cycle = CycleOutcome {
+        delivery: DeliveryTally {
+            typed: 2,
+            retained: 2,
+            lost: 0,
+        },
+        outcome: OutcomeTally {
+            verified: 1,
+            failed: 1,
+            pending: 1,
+            not_applicable: 2,
+        },
+    };
+    let metrics = LoopMetrics::from_cycle(0, &[], &[], &cycle, 0, TriggerOrigin::Scheduled);
+    assert_eq!(metrics.outcome_coverage, Some(1.0 / 3.0));
+    assert_eq!(metrics.outcome_pending, 1);
+    assert_eq!(metrics.outcome_not_applicable, 2);
+}
+
+/// Notify is a delivered observation with no outcome path: delivery is
+/// complete, outcome remains unknown.
+#[test]
+fn from_cycle_notify_only_has_delivery_but_no_outcome() {
+    let signal = Signal::new(LoopId::Cybernetics, SignalMetric::ToolReliability, 0.1, 0.2);
+    let deviation = Deviation::from_signal(&signal).unwrap();
+    let action = RegulatoryAction::new(
+        LoopId::Curation,
+        ActionType::Notify,
+        RegulatoryActionParams::reason("informational_observation"),
+    );
+    let cycle = CycleOutcome {
+        delivery: DeliveryTally {
+            typed: 1,
+            retained: 1,
+            lost: 0,
+        },
+        outcome: OutcomeTally {
+            not_applicable: 1,
+            ..OutcomeTally::default()
+        },
+    };
+    let metrics = LoopMetrics::from_cycle(
+        0,
+        &[deviation],
+        &[action],
+        &cycle,
+        0,
+        TriggerOrigin::Scheduled,
+    );
+    assert_eq!(metrics.delivery_coverage, 1.0);
+    assert_eq!(metrics.outcome_coverage, None);
+    assert_eq!(metrics.outcome_not_applicable, 1);
 }
 
 /// The action's wire shape carries the typed metric under `metric`; the
@@ -143,7 +216,7 @@ fn prompted_triggers_tracked_separately_from_manual() {
         0,
         &[],
         &[],
-        &DeliveryTally::default(),
+        &CycleOutcome::default(),
         0,
         TriggerOrigin::Prompted,
     );
@@ -153,7 +226,7 @@ fn prompted_triggers_tracked_separately_from_manual() {
         0,
         &[],
         &[],
-        &DeliveryTally::default(),
+        &CycleOutcome::default(),
         0,
         TriggerOrigin::Manual,
     );
@@ -454,9 +527,25 @@ fn loop_view_stale_does_not_mask_live_defects() {
 fn reading_display_provides_human_readable_string() {
     assert_eq!(Reading::Turning.to_string(), "turning");
     assert_eq!(Reading::Homeostatic.to_string(), "homeostatic");
+    assert_eq!(Reading::Strained.to_string(), "strained");
     assert_eq!(Reading::WiringClosed.to_string(), "wiring-closed");
     assert_eq!(Reading::Broken.to_string(), "broken");
     assert_eq!(Reading::Unobserved.to_string(), "unobserved");
+}
+
+#[test]
+fn loop_view_active_dispositioned_deviations_read_strained() {
+    let view = LoopView::new(
+        LoopModel::Escalating,
+        SenseReading::Partial,
+        OutcomeTrust::Unverified,
+        LivenessTrust::Live,
+    );
+    assert_eq!(
+        view.reading,
+        Reading::Strained,
+        "active dispositioned deviations must read Strained, not Homeostatic"
+    );
 }
 
 // ── StageActions tests (F4) ─────────────────────────────────────────────

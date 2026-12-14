@@ -58,6 +58,9 @@ mod detail;
 mod feeds;
 mod lists;
 mod timeline;
+mod tracker;
+
+pub(crate) use tracker::{ContributionTracker, TrackerProjection};
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
@@ -84,7 +87,6 @@ use hkask_ipc_wire::wallet_wire::WALLET_SERVER_ID;
 use hkask_media_widget::{MediaKind, MediaRef, MediaWidget, approve_gallery_media_path};
 use hkask_tool_invoker::InvokeError;
 use kask_bridge::KaskSettings;
-use kask_bridge::nostr_dm;
 use markdown::{Markdown, MarkdownElement, MarkdownFont, MarkdownStyle};
 use serde_json::{Value, json};
 use settings::Settings as _;
@@ -377,7 +379,24 @@ fn rows_at(content: &Value, key: &str) -> Option<Result<Vec<Row>, String>> {
     let list = content.get(key)?.as_array()?;
     Some(
         list.iter()
-            .map(|item| serde_json::from_value::<Row>(item.clone()))
+            .map(|item| {
+                // The normal tool shape is already bounded. Also accept a
+                // complete NIP-01 shape so its signature can be checked by
+                // `Row::verified_event`; unknown fields remain ignored.
+                let mut normalized = item.clone();
+                if let Some(object) = normalized.as_object_mut() {
+                    if let Some(pubkey) = object.get("pubkey").cloned() {
+                        object.entry("author".to_string()).or_insert(pubkey);
+                    }
+                    object
+                        .entry("content_truncated".to_string())
+                        .or_insert(Value::Bool(false));
+                    object
+                        .entry("tags_truncated".to_string())
+                        .or_insert(Value::Bool(false));
+                }
+                serde_json::from_value::<Row>(normalized)
+            })
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| format!("a tool returned {key} that are not events: {error}")),
     )

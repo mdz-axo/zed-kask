@@ -158,19 +158,12 @@ const LAST_CREATED_ENTRY_KIND_KEY: &str = "agent_panel__last_created_entry_kind"
 const TERMINAL_AGENT_TELEMETRY_ID: &str = "terminal";
 const TERMINAL_INIT_COMMAND_STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const KNOWN_TERMINAL_AGENT_COMMANDS: &[&str] = &[
-    "agent", // Unfortunately, both Cursor cli + grok
     "agy",
     "aider",
     "amp",
-    "claude",
-    "codex",
-    "copilot",
     "crush",
-    "devin",
     "droid",
-    "gemini",
     "goose",
-    "grok",
     "openhands",
     "opencode",
     "pi",
@@ -6982,8 +6975,8 @@ mod tests {
 
     #[test]
     fn test_is_known_terminal_agent_command() {
-        assert!(is_known_terminal_agent_command("claude"));
-        assert!(is_known_terminal_agent_command("codex"));
+        assert!(is_known_terminal_agent_command("opencode"));
+        assert!(is_known_terminal_agent_command("aider"));
         assert!(!is_known_terminal_agent_command("cargo"));
         assert!(!is_known_terminal_agent_command("internal-agent"));
     }
@@ -6993,11 +6986,11 @@ mod tests {
         let mut last_observed_program = None;
 
         assert_eq!(
-            terminal_program_to_report(&mut last_observed_program, Some("codex".to_string())),
-            Some("codex".to_string())
+            terminal_program_to_report(&mut last_observed_program, Some("aider".to_string())),
+            Some("aider".to_string())
         );
         assert_eq!(
-            terminal_program_to_report(&mut last_observed_program, Some("codex".to_string())),
+            terminal_program_to_report(&mut last_observed_program, Some("aider".to_string())),
             None
         );
         assert_eq!(
@@ -7012,16 +7005,16 @@ mod tests {
             None
         );
         assert_eq!(
-            terminal_program_to_report(&mut last_observed_program, Some("codex".to_string())),
-            Some("codex".to_string())
+            terminal_program_to_report(&mut last_observed_program, Some("aider".to_string())),
+            Some("aider".to_string())
         );
         assert_eq!(
             terminal_program_to_report(&mut last_observed_program, None),
             None
         );
         assert_eq!(
-            terminal_program_to_report(&mut last_observed_program, Some("codex".to_string())),
-            Some("codex".to_string())
+            terminal_program_to_report(&mut last_observed_program, Some("aider".to_string())),
+            Some("aider".to_string())
         );
     }
 
@@ -7835,7 +7828,7 @@ mod tests {
         let (panel, mut cx) = setup_panel(cx).await;
         cx.update(|_, cx| {
             let mut settings = AgentSettings::get_global(cx).clone();
-            settings.terminal_init_command = Some(" claude --resume ".to_string());
+            settings.terminal_init_command = Some(" opencode --resume ".to_string());
             AgentSettings::override_global(settings, cx);
         });
 
@@ -7876,7 +7869,7 @@ mod tests {
                 .clone()
         });
         let input_log = terminal.update(&mut cx, |terminal, _| terminal.take_input_log());
-        assert_eq!(input_log, vec![b" claude --resume \r".to_vec()]);
+        assert_eq!(input_log, vec![b" opencode --resume \r".to_vec()]);
         assert!(
             !terminal.read_with(&cx, |terminal, _| terminal.keyboard_input_sent()),
             "writing the init command must not mark the terminal as having received \
@@ -10875,7 +10868,7 @@ mod tests {
         let (panel, mut cx) = setup_visible_panel(cx).await;
         let terminal_id = panel
             .update_in(&mut cx, |panel, window, cx| {
-                panel.insert_test_terminal("Claude", true, window, cx)
+                panel.insert_test_terminal("OpenHands", true, window, cx)
             })
             .expect("test terminal should be inserted");
         cx.run_until_parked();
@@ -10906,7 +10899,7 @@ mod tests {
         let (panel, mut cx) = setup_visible_panel(cx).await;
         let terminal_id = panel
             .update_in(&mut cx, |panel, window, cx| {
-                panel.insert_test_terminal("Claude", true, window, cx)
+                panel.insert_test_terminal("OpenHands", true, window, cx)
             })
             .expect("test terminal should be inserted");
         cx.run_until_parked();
@@ -11093,7 +11086,7 @@ mod tests {
         let (panel, mut cx) = setup_visible_panel(cx).await;
         let terminal_id = panel
             .update_in(&mut cx, |panel, window, cx| {
-                panel.insert_test_terminal("Claude", true, window, cx)
+                panel.insert_test_terminal("OpenHands", true, window, cx)
             })
             .expect("test terminal should be inserted");
         cx.run_until_parked();
@@ -11133,7 +11126,7 @@ mod tests {
         let (panel, mut cx) = setup_visible_panel(cx).await;
         let terminal_id = panel
             .update_in(&mut cx, |panel, window, cx| {
-                panel.insert_test_terminal("Claude", true, window, cx)
+                panel.insert_test_terminal("OpenHands", true, window, cx)
             })
             .expect("test terminal should be inserted");
         cx.run_until_parked();
@@ -11189,7 +11182,7 @@ mod tests {
         });
         let terminal_id = panel
             .update_in(&mut cx, |panel, window, cx| {
-                panel.insert_test_terminal("Claude", true, window, cx)
+                panel.insert_test_terminal("OpenHands", true, window, cx)
             })
             .expect("test terminal should be inserted");
         cx.run_until_parked();
@@ -11252,7 +11245,7 @@ mod tests {
         });
         let terminal_id = panel
             .update_in(&mut cx, |panel, window, cx| {
-                panel.insert_test_terminal("Claude", true, window, cx)
+                panel.insert_test_terminal("OpenHands", true, window, cx)
             })
             .expect("test terminal should be inserted");
         let weak_panel = panel.downgrade();

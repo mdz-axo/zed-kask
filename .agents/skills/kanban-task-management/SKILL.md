@@ -85,14 +85,14 @@ Step 0 (deterministic triage and preflight, **`KTM-1`** via `lisp_eval`) reads t
 | Input present | Phase | Steps |
 |---|---|---|
 | `project_description` | decompose | `decompose-tasks` → `review-tasks` → `kanban_board_create` + `kanban_task_create` |
-| `task_to_delegate` | delegate | `configure-spawn` → `kanban_task_spawn` → `kanban_task_comments_since` |
-| `board_id` | operate | `kanban_board_list` + `kanban_task_list` → `coordinate-agents` → `track-deliverables` → `kanban_task_move` → `verify-completion` → `escalate` |
+| `task_to_delegate` | delegate | `classify-delegation` → `configure-delegation` → `configure-spawn` → `kanban_task_spawn` → `kanban_task_comments_since` |
+| `board_id` | operate | `kanban_board_list` + `kanban_task_list` → `coordinate-agents` → `track-deliverables` → `review-delegation-receipt` → `kanban_task_move` → `verify-completion` → `escalate` |
 
 Templates for non-active phases are not rendered. Before Decompose, confirm the operator's functional goal, 2–4 observable criteria and any existing goal identity; an inferred goal is only a question. When confirmed and no goal exists, call `kanban_goal_create` once with the operator's `goal_text`, criteria, actual `source` and a stable idempotency key; omit routine `forecast` and retain the returned full goal's `id` and verbatim criterion text for `kanban_task_create.advances` (verified by `KTM-1`). Render `kanban-task-management/decompose-tasks` with `project_description`, `target_task_hours`, `goals`, `constraints`, and `resources`; it emits `project_name`, `tasks`, and `recomposition`. Then render `kanban-task-management/review-tasks` with `tasks` and `project_name`, and create the board (`kanban_board_create`) and accepted tasks (`kanban_task_create`) directly via MCP tools. If the user has not confirmed the target, stop before board creation. For Delegate, render `kanban-task-management/configure-spawn` with `task` and `available_skills`.
 
 ### Reference models and labels
 
-Anderson, *Kanban: Successful Evolutionary Change* (2010) — visualize work, limit WIP, manage flow (`onto_anchor` → derived `kanban`, `work_in_progress_limit`); Wake, "INVEST in Good Stories" (2003) for task shape (`onto_anchor` → derived `invest_criteria`). Board state, phase triage/WIP check (`KTM-1`), oracle-tier reduction (`KTM-2`), and every transition are D (the kanban tools are the oracle; `kanban_task_list` re-reads confirm a move took). Decomposition, delegation briefs and the judgment that Review evidence is sufficient are P, critiqued by `kanban_task_verify` evidence and by the operator, who owns acceptance.
+Anderson, *Kanban: Successful Evolutionary Change* (2010) — visualize work, limit WIP, manage flow (`onto_anchor` → derived `kanban`, `work_in_progress_limit`); Wake, "INVEST in Good Stories" (2003) for task shape (`onto_anchor` → derived `invest_criteria`). PROV `prov:Delegation` — authority and responsibility may be assigned for a specific activity while the delegating human/system retains responsibility; `sumo:Cooperation` supplies the common-goal sense without assuming human-like agent collaboration. Board state, phase triage/WIP check (`KTM-1`), oracle-tier reduction (`KTM-2`), and every transition are D (the kanban tools are the oracle; `kanban_task_list` re-reads confirm a move took). Decomposition, delegation briefs and the judgment that Review evidence is sufficient are P, critiqued by `kanban_task_verify` evidence and by the operator, who owns acceptance.
 
 ### Delegate result handoff
 
@@ -118,6 +118,80 @@ independent steps with disjoint write sets, independent
 information-gathering, large-log validation runs where only the summary
 matters, fresh-perspective reviews — not anything one or two tool calls
 accomplish directly.
+
+### Bounded delegation for durable teams and ephemeral subtasks
+
+Durable team work requires a confirmed goal, a board, and task cards before a team is formed. A short-lived, low-consequence subtask with no shared state may use a delegation contract and receipt without a board. The approved hybrid model gives the operator the envelope and consequential checkpoints while the Curator handles routine decisions inside that envelope. An agent-written comment is not an approval: envelope, assignment, checkpoint, resume, export, and publication decisions require a native human approval receipt (`delegation-approval-v1`).
+
+Before `configure-spawn`, render `kanban-task-management/classify-delegation` with the complete context:
+
+```json
+{
+  "work_request": "<the operator's request>",
+  "goal": {},
+  "board": {},
+  "task_cards": [],
+  "contract": {},
+  "management_mode": "curator_managed|co_managed",
+  "approvals": {}
+}
+```
+
+Use its output only as classified input to `lisp_eval` `BD-1`:
+
+- form: `(if (not (and (stringp work_shape) (member work_shape (list "ephemeral" "durable_team")) (or (eq goal_confirmed true) (eq goal_confirmed false)) (or (eq board_present true) (eq board_present false)) (listp task_cards) (or (eq contract_present true) (eq contract_present false)) (or (eq contract_task_linked true) (eq contract_task_linked false)) (or (eq low_consequence true) (eq low_consequence false)) (or (eq envelope_approved true) (eq envelope_approved false)) (or (eq assignment_approved true) (eq assignment_approved false)) (or (eq board_wip_admitted true) (eq board_wip_admitted false)) (stringp management_mode) (member management_mode (list "curator_managed" "co_managed")))) "invalid_inputs" (cond ((and (string= work_shape "ephemeral") (not low_consequence)) "reclassify_as_durable") ((and (string= work_shape "durable_team") (not goal_confirmed)) "goal_required") ((and (string= work_shape "durable_team") (not board_present)) "board_required") ((and (string= work_shape "durable_team") (is_null task_cards)) "task_cards_required") ((not contract_present) "contract_required") ((and (string= work_shape "durable_team") (not contract_task_linked)) "task_link_required") ((and (string= work_shape "durable_team") (not envelope_approved)) "envelope_approval_required") ((and (string= work_shape "durable_team") (string= management_mode "co_managed") (not assignment_approved)) "assignment_approval_required") ((and (string= work_shape "durable_team") (not board_wip_admitted)) "wip_blocked") (t "delegation_admitted")))`
+- env: `{ "work_shape": "ephemeral|durable_team", "goal_confirmed": true, "board_present": true, "task_cards": [], "contract_present": true, "contract_task_linked": true, "low_consequence": true, "envelope_approved": true, "assignment_approved": true, "board_wip_admitted": true, "management_mode": "curator_managed" }`
+
+The answer space is `invalid_inputs`, `reclassify_as_durable`, `goal_required`, `board_required`, `task_cards_required`, `contract_required`, `task_link_required`, `envelope_approval_required`, `assignment_approval_required`, `wip_blocked`, or `delegation_admitted`. Anything other than `delegation_admitted` stops before spawn and names the next required condition.
+
+For an admitted request, render `kanban-task-management/configure-delegation` with the complete context:
+
+```json
+{
+  "task": {},
+  "board": {},
+  "contract": {},
+  "management_mode": "curator_managed|co_managed",
+  "approvals": {},
+  "resource_policy": {}
+}
+```
+
+Require the contract to bind the task card and goal specification digest for durable work, exact tool identities and read/write scopes, no recursive delegation, resource limits, checkpoints, evidence obligations, stop conditions, and recovery policy. Worker and Curator closure are forbidden; native human closure is required for actual goals. Validate with `jsonschema` against `kask/registry/evals/kanban-task-management/delegation/delegation-contract.schema.json`, then run `bash kask/registry/evals/kanban-task-management/delegation/stage-a/run-stage-a.sh`. A schema or fixture failure returns to contract construction.
+
+Record approval receipt IDs/digests on the task with `kanban_task_comment` and attach the contract with `kanban_task_add_deliverable` when appropriate. The native approval record is the authority; the card is its coordination reference. For ephemeral low-consequence work, the existing tool-permission gates apply and no board approval is invented.
+
+During Operate, keep board status (`backlog`, `ready`, `in_progress`, `review`, `done`) separate from delegation state (proposed, approved, executing, checkpoint_wait, suspended, budget_exhausted, cancelled, completed_worker_report, evidence_joined, assessed). A card may be `in_progress` while its delegation is `checkpoint_wait` or `suspended`; do not add columns to hide missing approval or evidence.
+
+Before `verify-completion`, render `kanban-task-management/review-delegation-receipt` with the complete context:
+
+```json
+{
+  "task": {},
+  "contract": {},
+  "receipt": {},
+  "evidence": [],
+  "assessment": {}
+}
+```
+
+Require independent assessment against the frozen criteria. Worker `ok`, Curator preference, and AI-judge advice are not substitutes for required deterministic or named-human authority. Board Done is not goal closure, and WoN assessment is not settlement.
+
+Check the delegation oracles and act within two repair iterations:
+
+```bash
+bash kask/registry/evals/kanban-task-management/delegation/stage-a/run-stage-a.sh
+bash kask/registry/evals/kanban-task-management/delegation/stage-b/run-stage-b.sh
+```
+
+Combine external open findings and hard disqualifiers in `lisp_eval` `BD-CONVERGE`:
+
+- form: `(if (not (and (numberp open_findings) (>= open_findings 0) (numberp hard_disqualifiers) (>= hard_disqualifiers 0) (numberp iteration) (>= iteration 1))) "invalid_inputs" (cond ((> hard_disqualifiers 0) "stop-and-report") ((= open_findings 0) "done") ((>= iteration 2) "stop-and-report") (t "reenter-named-step")))`
+- env: `{ "open_findings": 0, "hard_disqualifiers": 0, "iteration": 1 }`
+
+`done` proceeds to the report. `reenter-named-step` returns to the step owning the observed gap: contract construction (schema/Stage A), control design (Stage B), or board/evidence repair (`KTM-3`). `stop-and-report` delivers the open findings without claiming success. At most two repair iterations; a hard disqualifier stops immediately.
+
+Nostr/WoN is a separate adapter decision after local conformance and operator approval. Link WoN Condition/Offer, Commit, Submission, and Rubric Result to the local task card, keep settlement separate and approval-gated, use local canonical boards and optional NIP-100 read-only mirrors, and apply the NIP-100 privacy/path-leak gate before export. Stage C live synthetic agents and real workloads require separate approval.
 
 ### Operate-phase sweep loop
 
@@ -207,7 +281,10 @@ When `pass` is true, the recorded evidence string carries the tier prefix (`[ora
 |----------|---------|
 | `decompose-tasks.j2` | Decompose a project into INVEST-compliant tasks with vertical slicing, dependencies, recomposition strategy, and acceptance criteria; emits `project_name`, `tasks`, and `recomposition`. Phase: decompose. |
 | `review-tasks.j2` | Review decomposed tasks for INVEST compliance, completeness, and recomposition viability. Phase: decompose. Tasks in `modified` carry specific change recommendations — apply the changes and include the revised tasks in the accepted pool before creating tasks via `kanban_task_create` (a structural change re-enters review). |
+| `classify-delegation.j2` | Classify a delegation request as ephemeral or durable and return the admission fields for the deterministic gate. Phase: delegate. |
+| `configure-delegation.j2` | Produce a task-linked delegation contract, spawn brief, and receipt requirements from an admitted request. Phase: delegate. |
 | `configure-spawn.j2` | Choose the skills to delegate for one task. Includes post-step instructions for the agent to call kanban_task_spawn. Phase: delegate. |
+| `review-delegation-receipt.j2` | Assess a delegation receipt against frozen criteria and return evidence-linked findings and the next board action. Phase: operate. |
 | `coordinate-agents.j2` | Read active-task comment threads and prepare actionable replies. Includes post-step instructions for the agent to call kanban_task_comment. Phase: operate. |
 | `track-deliverables.j2` | Assess deliverables for completeness. Includes post-step instructions for the agent to call kanban_task_move and kanban_task_add_deliverable. Phase: operate. |
 | `verify-completion.j2` | Assess evidence criterion by criterion; comment and return failed work without a pass signal, and call `kanban_task_verify` only after `KTM-2` passes and operator-confirmed Review success. |
@@ -241,6 +318,42 @@ Copyable `render_template` context blocks (field names and types from each templ
 {
   "task": {},
   "available_skills": []
+}
+```
+
+`kanban-task-management/classify-delegation`:
+```json
+{
+  "work_request": "<the operator's request>",
+  "goal": {},
+  "board": {},
+  "task_cards": [],
+  "contract": {},
+  "management_mode": "curator_managed|co_managed",
+  "approvals": {}
+}
+```
+
+`kanban-task-management/configure-delegation`:
+```json
+{
+  "task": {},
+  "board": {},
+  "contract": {},
+  "management_mode": "curator_managed|co_managed",
+  "approvals": {},
+  "resource_policy": {}
+}
+```
+
+`kanban-task-management/review-delegation-receipt`:
+```json
+{
+  "task": {},
+  "contract": {},
+  "receipt": {},
+  "evidence": [],
+  "assessment": {}
 }
 ```
 
@@ -292,4 +405,8 @@ Copyable `render_template` context blocks (field names and types from each templ
 - The sweep gate `KTM-3` checks sweep obstacles only — it never proves the functional goal. Goal achievement is the operator's judgment.
 - Board deletion happens only after every task is Done, deliverables are recorded outside the board, and the operator confirms closure; a board with any open task is kept and named. Never delete a board to make a sweep look clean.
 - Before Decompose, an inferred goal is only a question; board creation stops until the operator confirms the target. `kanban_goal_create` runs once, with a stable idempotency key.
+- No durable team without a confirmed goal, board, and task cards. Only short-lived, low-consequence subtasks with no shared state may delegate with contract+receipt alone.
+- No team spawn without a task-linked immutable contract and digest, exact authority, resource limits, evidence obligations, and the required native approval receipt.
+- Board status is not delegation state or goal closure. Worker `ok`, missing evidence, `unknown`, and AI-judge advice are not passes; WoN assessment is not settlement.
+- Nostr/WoN requires a separate adapter approval after local conformance. Stage C live synthetic agents and real workloads require separate approval.
 

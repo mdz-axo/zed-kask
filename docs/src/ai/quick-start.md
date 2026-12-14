@@ -27,7 +27,7 @@ Start in the [Agent Panel](./agent-panel.md) to prompt the agent, add context, r
 
 ## Use Another Coding Agent in Zed {#agent-cli}
 
-Use this path for Claude, Codex, OpenCode, Copilot, Cursor, Pi Coding Agent, Gemini CLI, or another coding agent.
+Use this path for Pi Coding Agent, OpenCode, or another coding agent.
 
 Run these CLIs in [Terminal Threads](./terminal-threads.md). The CLI or TUI usually owns its own auth, model configuration, subscriptions, tools, instructions, and MCP configuration.
 
@@ -40,7 +40,7 @@ The Zed Agent, Curator, and other model-backed Zed AI features use models config
 | Use models billed through Zed                                                 | [Zed-Hosted Models](../account/zed-hosted-models.md)              |
 | Bring your own provider API key, credits, top-ups, or usage billing           | [Use API Access](./use-api-access.md)                             |
 | Use a subscription you already pay for                                        | [Use an Existing Subscription](./use-an-existing-subscription.md) |
-| Use OpenRouter, Vercel AI Gateway, Amazon Bedrock, or another gateway         | [Use a Gateway](./use-a-gateway.md)                               |
+| Use OpenRouter or another explicitly configured compatible gateway            | [Use a Gateway](./use-a-gateway.md)                               |
 | Use Ollama, LM Studio, local OpenAI-compatible servers, or self-hosted models | [Use a Local Model](./use-a-local-model.md)                       |
 
 Provider keys saved through Zed are stored in the system keychain, not in `settings.json`.

@@ -1234,7 +1234,7 @@ impl KanbanServer {
     }
 
     #[tool(
-        description = "Record the operator's confirmation on a task in Review and move it to Done (task owner only). Any non-empty evidence passes; the task's criteria are echoed for the reader and do not gate the result."
+        description = "Record task-owner verification evidence on a task in Review and move it to Done (task owner only). Evidence is caller-supplied, not a native human acceptance; any non-empty evidence passes. The task's criteria are echoed for the reader and do not gate the result."
     )]
     pub async fn kanban_task_verify(
         &self,
@@ -2432,7 +2432,10 @@ fn tool_descriptions_carry_no_retired_claims() {
     assert!(!description("kanban_task_move").contains("queued"));
     assert!(!description("kanban_goal_get").contains("progress"));
     assert!(description("kanban_goal_judge").contains("not stored"));
-    assert!(description("kanban_task_verify").contains("do not gate"));
+    let verify = description("kanban_task_verify");
+    assert!(verify.contains("do not gate"));
+    assert!(!verify.contains("operator's confirmation"));
+    assert!(verify.contains("not a native human acceptance"));
     // The spawn parameters that did nothing are gone, not explained (KK-18).
     let spawn = description("kanban_task_spawn");
     assert!(!spawn.contains("delegation_level") && !spawn.contains("memory_scope"));

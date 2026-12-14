@@ -1298,10 +1298,10 @@ async fn ingest_turn_stores_shared_copy_for_zed_agent_turn() {
 }
 
 #[tokio::test]
-async fn ingest_turn_skips_curator_copy_when_store_absent() {
+async fn ingest_turn_fails_closed_when_public_store_absent() {
     // Simulate the curator DB being unavailable — the curator store is
-    // `None`. Ingestion of a curator turn should still succeed (Ok),
-    // but no records are written since there's no store to write to.
+    // `None`. A public turn must not report success when no chunk could
+    // be stored.
     let port = in_memory_port();
     port.curator_store.set_for_tests(None);
     let record = turn_record(
@@ -1311,10 +1311,13 @@ async fn ingest_turn_skips_curator_copy_when_store_absent() {
         "Curator",
     );
 
-    let result = port.ingest_turn(record).await;
+    let err = port
+        .ingest_turn(record)
+        .await
+        .expect_err("public turn ingest must fail closed without curator.db");
     assert!(
-        result.is_ok(),
-        "ingest should succeed without curator store"
+        err.to_string().contains("curator.db"),
+        "error should name curator.db, got: {err}"
     );
 
     // Nothing was written — the store is still absent.
@@ -3358,19 +3361,24 @@ async fn curator_store_heals_after_outage() {
     port.curator_store.set_for_tests(None);
     assert!(port.curator_store.get().is_none(), "store down");
 
-    // Ingestion during the outage still succeeds (curator writes skip
-    // — there's no store to write to).
-    port.ingest_turn(TurnRecord {
-        thread_id: "outage-test".to_string(),
-        user_input: "during outage".to_string(),
-        agent_response: "response".to_string(),
-        model: "test-model".to_string(),
-        thread_title: None,
-        agent_id: Some("Curator".to_string()),
-        inference_provenance: hkask_types::InferenceProvenance::PublicProvider,
-    })
-    .await
-    .expect("ingestion during outage succeeds");
+    // Ingestion during the outage fails closed — a public turn must not
+    // report success when no chunk could be stored.
+    let err = port
+        .ingest_turn(TurnRecord {
+            thread_id: "outage-test".to_string(),
+            user_input: "during outage".to_string(),
+            agent_response: "response".to_string(),
+            model: "test-model".to_string(),
+            thread_title: None,
+            agent_id: Some("Curator".to_string()),
+            inference_provenance: hkask_types::InferenceProvenance::PublicProvider,
+        })
+        .await
+        .expect_err("ingestion during outage must fail closed");
+    assert!(
+        err.to_string().contains("curator.db"),
+        "error should name curator.db, got: {err}"
+    );
 
     // Heal: restore a fresh in-memory store and verify reads see it.
     let curator_driver: Arc<dyn hkask_storage::DatabaseDriver> = SqliteDriver::in_memory_driver();

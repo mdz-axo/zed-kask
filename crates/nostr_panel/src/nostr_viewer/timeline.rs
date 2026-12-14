@@ -14,6 +14,7 @@ impl NostrViewer {
         names: &BTreeMap<String, AuthorProfile>,
         offset: UtcOffset,
         now: OffsetDateTime,
+        tracker: &ContributionTracker,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let id = row.event.id.clone();
@@ -23,8 +24,16 @@ impl NostrViewer {
             .and_then(|profile| profile.name.clone())
             .unwrap_or_else(|| short_hex(&row.event.author));
         let nip05 = profile.and_then(|profile| profile.nip05.clone());
-        let kind_text = what_it_is(&row.event);
-        let supporting = supporting_line(&row.event);
+        let projection = tracker.projection(&row.event);
+        let kind_text = projection
+            .as_ref()
+            .map(TrackerProjection::headline)
+            .unwrap_or_else(|| what_it_is(&row.event));
+        let supporting = projection
+            .as_ref()
+            .map(TrackerProjection::supporting_line)
+            .unwrap_or_else(|| supporting_line(&row.event));
+        let is_tracker = projection.is_some();
         let reply = reply_reference(&row.event, names);
         let quote = quote_reference(&row.event, names);
         let nutzap_payload = extract_nutzap_payload(&row.event);
@@ -183,11 +192,18 @@ impl NostrViewer {
                     ),
             )
             .when(!supporting.is_empty(), |el| {
-                el.child(
-                    Label::new(display_text(&supporting))
-                        .size(LabelSize::Small)
-                        .truncate(),
-                )
+                let label = Label::new(display_text(&supporting))
+                    .size(LabelSize::Small)
+                    .truncate();
+                if is_tracker {
+                    el.child(
+                        div()
+                            .debug_selector(move || format!("nostr-tracker-projection-{ix}"))
+                            .child(label),
+                    )
+                } else {
+                    el.child(label)
+                }
             })
             .when_some(self.media_attachments.get(&id).cloned(), |el, meta| {
                 let preview = self.media_previews.get(&id).cloned();
@@ -616,6 +632,7 @@ impl NostrViewer {
         rows: &[Row],
         indent: bool,
         scroll_handle: &ScrollHandle,
+        tracker: &ContributionTracker,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -646,7 +663,7 @@ impl NostrViewer {
             .children(
                 rows.iter()
                     .enumerate()
-                    .map(|(ix, row)| self.row(ix, row, indent, &names, offset, now, cx)),
+                    .map(|(ix, row)| self.row(ix, row, indent, &names, offset, now, tracker, cx)),
             );
         div()
             .id(frame_id)
@@ -819,6 +836,7 @@ impl NostrViewer {
             feed.rows.len().saturating_sub(visible_rows.len())
         };
         let names = self.names_of(&feed.rows);
+        let tracker = ContributionTracker::from_rows(&feed.rows);
         let offset = local_offset();
         let lines = timeline_lines(
             visible_rows,
@@ -1115,7 +1133,7 @@ impl NostrViewer {
                             Self::divider(ix, *at, now, offset).into_any_element()
                         }
                         TimelineLine::Entry { row } => self
-                            .row(ix, row, false, &names, offset, now, cx)
+                            .row(ix, row, false, &names, offset, now, &tracker, cx)
                             .into_any_element(),
                         TimelineLine::Collapsed {
                             author,
@@ -1174,7 +1192,7 @@ impl NostrViewer {
             })
             .children(
                 self.selected_row()
-                    .map(|row| self.detail(row, &names, window, cx)),
+                    .map(|row| self.detail(row, &names, &tracker, window, cx)),
             )
             .into_any_element()
     }
@@ -1208,6 +1226,7 @@ impl NostrViewer {
             .collect();
         let unread = self.unread_alert_count();
         let names = self.names_of(&feed.rows);
+        let tracker = ContributionTracker::from_rows(&feed.rows);
         let selected_row = self
             .selected
             .as_ref()
@@ -1286,6 +1305,7 @@ impl NostrViewer {
                             &filtered,
                             false,
                             &self.notifications_scroll_handle,
+                            &tracker,
                             window,
                             cx,
                         )
@@ -1293,7 +1313,7 @@ impl NostrViewer {
                     }),
             )
             .when_some(selected_row, |el, row| {
-                el.child(self.detail(row, &names, window, cx))
+                el.child(self.detail(row, &names, &tracker, window, cx))
             })
             .into_any_element()
     }
@@ -1319,6 +1339,7 @@ impl NostrViewer {
         };
         let missing = conversation.missing.len();
         let names = self.names_of(&conversation.rows);
+        let tracker = ContributionTracker::from_rows(&conversation.rows);
         v_flex()
             .size_full()
             .min_h_0()
@@ -1374,12 +1395,13 @@ impl NostrViewer {
                 &conversation.rows,
                 true,
                 &self.conversation_scroll_handle,
+                &tracker,
                 window,
                 cx,
             ))
             .children(
                 self.selected_row()
-                    .map(|row| self.detail(row, &names, window, cx)),
+                    .map(|row| self.detail(row, &names, &tracker, window, cx)),
             )
             .into_any_element()
     }

@@ -2785,7 +2785,7 @@ mod tests {
                     project.downgrade(),
                     thread_store.clone(),
                     session_capabilities.clone(),
-                    "Claude Agent".into(),
+                    "Test Agent".into(),
                     "Test",
                     EditorMode::AutoHeight {
                         min_lines: 1,
@@ -2810,10 +2810,10 @@ mod tests {
         // Should fail because available_commands is empty (no commands supported)
         assert!(contents_result.is_err());
         let error_message = contents_result.unwrap_err().to_string();
-        assert!(error_message.contains("is not a recognized command in Claude Agent"));
-        assert!(error_message.contains("Available commands for Claude Agent: none"));
+        assert!(error_message.contains("is not a recognized command in Test Agent"));
+        assert!(error_message.contains("Available commands for Test Agent: none"));
 
-        // Now simulate Claude providing its list of available commands (which doesn't include file)
+        // Now simulate Test Agent providing its list of available commands (which doesn't include file)
         session_capabilities.write().set_available_commands(vec![
             acp_v2::AvailableCommand::Command(acp_v2::Command::new("help", "Get help")),
         ]);
@@ -2829,9 +2829,9 @@ mod tests {
 
         assert!(contents_result.is_err());
         let error_message = contents_result.unwrap_err().to_string();
-        assert!(error_message.contains("is not a recognized command in Claude Agent"));
+        assert!(error_message.contains("is not a recognized command in Test Agent"));
         assert!(error_message.contains("/file"));
-        assert!(error_message.contains("Available commands for Claude Agent: /help"));
+        assert!(error_message.contains("Available commands for Test Agent: /help"));
 
         // Test that supported commands work fine
         editor.update_in(cx, |editor, window, cx| {
@@ -2847,7 +2847,7 @@ mod tests {
 
         // Test that regular text works fine
         editor.update_in(cx, |editor, window, cx| {
-            editor.set_text("Hello Claude!", window, cx);
+            editor.set_text("Hello Agent!", window, cx);
         });
 
         let (content, _) = message_editor
@@ -2857,7 +2857,7 @@ mod tests {
 
         assert_eq!(content.len(), 1);
         if let acp_v2::ContentBlock::Text(text) = &content[0] {
-            assert_eq!(text.text, "Hello Claude!");
+            assert_eq!(text.text, "Hello Agent!");
         } else {
             panic!("Expected ContentBlock::Text");
         }

@@ -24,9 +24,14 @@ use language_model::{
     LanguageModelId, LanguageModelName, LanguageModelProviderId, LanguageModelProviderName,
     LanguageModelRequest, LanguageModelToolChoiceSupport, ModelRateLimiters, OPEN_AI_PROVIDER_ID,
     OPEN_AI_PROVIDER_NAME, PromptCompactionStrategy, ProviderErrorCategory, RateLimiter,
-    X_AI_PROVIDER_ID, X_AI_PROVIDER_NAME, ZED_CLOUD_PROVIDER_ID, ZED_CLOUD_PROVIDER_NAME,
-    unavailable_error,
+    ZED_CLOUD_PROVIDER_ID, ZED_CLOUD_PROVIDER_NAME, unavailable_error,
 };
+
+// xAI is one of the cloud catalog's upstream model providers. These identifiers
+// are protocol metadata for the multi-model cloud route, not a direct xAI
+// gateway.
+const X_AI_PROVIDER_ID: LanguageModelProviderId = LanguageModelProviderId::new("x_ai");
+const X_AI_PROVIDER_NAME: LanguageModelProviderName = LanguageModelProviderName::new("xAI");
 
 use schemars::JsonSchema;
 use semver::Version;
@@ -505,11 +510,7 @@ pub fn language_model(model: &cloud_llm_client::LanguageModel) -> LanguageModel 
             None
         },
         requires_data_retention: requires_data_retention(model),
-        refusal_fallback_model_id: if model.id.0.starts_with(anthropic::FABLE_MODEL_ID_PREFIX) {
-            Some(anthropic::FABLE_FALLBACK_MODEL_ID)
-        } else {
-            None
-        },
+        refusal_fallback_model_id: None,
         supports_tools: model.supports_tools,
         supports_images: model.supports_images,
         supports_thinking: model.supports_thinking,
@@ -2452,6 +2453,12 @@ mod tests {
         let mut config = cloud_anthropic_test_config();
         config.id = cloud_llm_client::LanguageModelId("claude-fable-5-1".into());
         assert!(language_model(&config).requires_data_retention());
+        assert!(
+            language_model(&config)
+                .refusal_fallback_model_id()
+                .is_none(),
+            "a provider catalog must not nominate a fallback model"
+        );
         let (provider, model) = bind_test_model(
             FakeHttpClient::create({
                 let calls = calls.clone();

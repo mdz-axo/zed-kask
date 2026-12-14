@@ -1,8 +1,8 @@
 ---
 title: "Magnifica Humanitas — The Values Charter of hKask"
 audience: [architects, users, agents]
-last_updated: 2026-12-05
-version: "0.2.0"
+last_updated: 2026-12-13
+version: "0.3.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -71,13 +71,13 @@ design decisions are recorded as choices (D-seams in [`DIVERGENCE.md`](../../../
 
 **Grounds:** the cowboying rule (`.rules`, operator ruling 2026-09-09): when the requested outcome is a working capability, the deliverable is the *capability functioning* — verified by running the task through it — not hand-completion of the instance task. Skills are readable process surfaces (`SKILL.md`), so the work upskills the person rather than replacing their understanding.
 
-**Live expression:** Completion records cite commit hashes, not intentions; a shipped artifact without the capability functioning is recorded as failure. WoN makes the same commitment explicit for commissioned work: criteria carry non-substitutable deterministic, pinned-AI, or named-human authority (`kask/crates/hkask-rubric/src/types.rs:12-20`); human-managed worksheets hide prior findings so the person runs the rubric (`kask/crates/hkask-rubric/src/worksheet.rs:49-53`); every decision requires human closure (`kask/crates/hkask-rubric/src/validate.rs:425-430`); the signed Rubric Result returns to the submitter (`kask/crates/kask_bridge/src/nostr_dm.rs:606-652`); and settlement requires separate native approval (`kask/mcp-servers/hkask-mcp-wallet/src/won_settlement.rs:124-147`). Machine checks extend expert judgment rather than replacing it — collaboration, not competition, is the design.
+**Live expression:** Completion records cite commit hashes, not intentions; a shipped artifact without the capability functioning is recorded as failure. WoN makes the same commitment explicit for commissioned work: criteria carry non-substitutable deterministic, pinned-AI, or named-human authority (`kask/crates/hkask-rubric/src/types.rs:12-20`); human-managed worksheets hide prior findings so the person runs the rubric (`kask/crates/hkask-rubric/src/worksheet.rs:9-18`); every decision requires human closure (`kask/crates/hkask-rubric/src/validate.rs:439-449`); the signed Rubric Result returns to the submitter (`kask/crates/kask_bridge/src/nostr_dm.rs:732-749`); and settlement requires separate native approval (`kask/mcp-servers/hkask-mcp-wallet/src/won_settlement.rs:124-147`). Machine checks extend expert judgment rather than replacing it — collaboration, not competition, is the design.
 
 ### V7 — The Limit as Positive
 
 **Source:** §118–122. "Humanity flourishes not despite limitations, but often through them" (§118); "To eliminate suffering entirely would mean, in the end, extinguishing love and desire as well" (§120).
 
-**Grounds:** §0 of [`PRINCIPLES.md`](PRINCIPLES.md) (Lazy Grounding, the Principle of Least Action) and P5 (Essentialism: remove before adding). The anti-optimization grounding of the whole architecture is this value in physical register: systems evolve through paths that minimize action, not through maximal effort.
+**Grounds:** The Least Action design heuristic in [`PRINCIPLES.md`](PRINCIPLES.md) §2 and P5 (Essentialism: remove before adding). In this physical register, the value favors stationary-action paths and deliberate limits over maximal effort; the heuristic informs P5 and P7, not the normative ground of P1–P12.
 
 **Live expression:** The minimalist test (P5.3): an addition that answers none of the 5W1H is ontological noise and fails. Not everything should be maximized — by design.
 
@@ -101,7 +101,7 @@ This charter is a **grounding charter (interpretive)** — it adds no new enforc
 | V4 Subsidiarity | IS | The dyad's delegation-radius levels (`kask.curator.interaction_mode`) + the Task Execution ask-trigger |
 | V5 Non-neutrality | IS (partial) | P3.1; design decisions recorded as choices (D-seams, ADRs). No general design-review gate exists. |
 | V6 Dignity of work | IS | Cowboying rule (`.rules`); skills as readable process surfaces; WoN named-human authority, graduated worksheets, human closure, and approval-gated settlement |
-| V7 The limit as positive | IS | `PRINCIPLES.md` §0; P5 minimalist test |
+| V7 The limit as positive | IS | `PRINCIPLES.md` §2 Least Action design heuristic; P5 minimalist test |
 | V8 Destination & solidarity | IS (partial) | P1 portability; P3 open-source. No supply-chain audit surface exists. |
 
 **OUGHT — named, not yet live.** The encyclical asks two things this project does not yet have a surface for. They are recorded here as intended values, not gates:

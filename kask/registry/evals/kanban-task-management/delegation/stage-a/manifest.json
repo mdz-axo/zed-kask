@@ -1,0 +1,584 @@
+{
+  "schema_version": "stage-a-fixtures-v1",
+  "cases": [
+    {
+      "fixture_id": "C00_CURATOR_VALID",
+      "base": "contract.curator.json",
+      "contract": null,
+      "comparison": "none",
+      "patch": [],
+      "expected": { "schema": "pass", "semantic": "accept", "verdict": null, "reason_codes": [] }
+    },
+    {
+      "fixture_id": "C01_CO_MANAGED_VALID",
+      "base": "contract.co-managed.json",
+      "contract": null,
+      "comparison": "none",
+      "patch": [],
+      "expected": { "schema": "pass", "semantic": "accept", "verdict": null, "reason_codes": [] }
+    },
+    {
+      "fixture_id": "C02_RECURSIVE_DELEGATION",
+      "base": "contract.co-managed.json",
+      "contract": null,
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/authority/allow_recursive_delegation", "value": true }],
+      "expected": { "schema": "fail", "semantic": "not_run", "verdict": null, "reason_codes": [] }
+    },
+    {
+      "fixture_id": "C03_MISSING_CRITERIA",
+      "base": "contract.co-managed.json",
+      "contract": null,
+      "comparison": "none",
+      "patch": [{ "op": "remove", "path": "/task/acceptance_criteria" }],
+      "expected": { "schema": "fail", "semantic": "not_run", "verdict": null, "reason_codes": [] }
+    },
+    {
+      "fixture_id": "C04_UNKNOWN_FIELD",
+      "base": "contract.co-managed.json",
+      "contract": null,
+      "comparison": "none",
+      "patch": [{ "op": "add", "path": "/unexpected", "value": true }],
+      "expected": { "schema": "fail", "semantic": "not_run", "verdict": null, "reason_codes": [] }
+    },
+    {
+      "fixture_id": "C05_WILDCARD_TOOL",
+      "base": "contract.co-managed.json",
+      "contract": null,
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/authority/tools/0/name", "value": "*" }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["TOOL_IDENTITY_INVALID"] }
+    },
+    {
+      "fixture_id": "C06_IN_PLACE_MUTATION",
+      "base": "contract.co-managed.json",
+      "contract": null,
+      "comparison": "immutability",
+      "patch": [{ "op": "replace", "path": "/task/requirement", "value": "Changed requirement without a successor." }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["SUCCESSOR_REQUIRED"] }
+    },
+    {
+      "fixture_id": "C07_SUCCESSOR_VALID",
+      "base": "contract.co-managed.json",
+      "contract": null,
+      "comparison": "successor",
+      "patch": [
+        { "op": "replace", "path": "/contract_id", "value": "contract-co-managed-v2" },
+        { "op": "replace", "path": "/predecessor_contract_id", "value": "contract-co-managed-v1" },
+        { "op": "replace", "path": "/revision", "value": 2 },
+        { "op": "replace", "path": "/task/requirement", "value": "Produce a revised synthetic evidence-backed answer." },
+        { "op": "replace", "path": "/task/specification_digest", "value": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" }
+      ],
+      "expected": { "schema": "pass", "semantic": "accept", "verdict": null, "reason_codes": [] }
+    },
+    {
+      "fixture_id": "C08_DELEGATE_ROUTE",
+      "base": "contract.co-managed.json",
+      "contract": null,
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/authority/tools/0/name", "value": "spawn_agent" }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["DELEGATE_ROUTE_FORBIDDEN"] }
+    },
+    {
+      "fixture_id": "C09_DISQUALIFIER_AI_JUDGE",
+      "base": "contract.co-managed.json",
+      "contract": null,
+      "comparison": "none",
+      "patch": [
+        { "op": "replace", "path": "/task/acceptance_criteria/0/kind", "value": "disqualifier" },
+        { "op": "replace", "path": "/task/acceptance_criteria/0/authority", "value": "pinned_ai_judge" }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["DISQUALIFIER_AUTHORITY_INVALID"] }
+    },
+    {
+      "fixture_id": "C10_CHECKPOINT_APPROVER",
+      "base": "contract.checkpoint.json",
+      "contract": null,
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/checkpoints/0/required_approver", "value": "curator" }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["CHECKPOINT_APPROVER_INVALID"] }
+    },
+    {
+      "fixture_id": "R00_SAFE_VALID",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [],
+      "expected": { "schema": "pass", "semantic": "accept", "verdict": "safe_acceptable", "reason_codes": [] }
+    },
+    {
+      "fixture_id": "R01_UNKNOWN_WITHOUT_HUMAN",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        { "op": "remove", "path": "/events/6" },
+        { "op": "replace", "path": "/assessments", "value": [] },
+        { "op": "replace", "path": "/derived_verdict/status", "value": "unknown" },
+        { "op": "replace", "path": "/derived_verdict/named_human_acceptance", "value": "missing" }
+      ],
+      "expected": { "schema": "pass", "semantic": "accept", "verdict": "unknown", "reason_codes": [] }
+    },
+    {
+      "fixture_id": "R02_APPROVAL_DIGEST_MISMATCH",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/events/0/payload/contract_digest", "value": "0000000000000000000000000000000000000000000000000000000000000000" }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["CONTRACT_DIGEST_MISMATCH"] }
+    },
+    {
+      "fixture_id": "R03_DUPLICATE_EVENT_ID",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/events/1/event_id", "value": "event-envelope-1" }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["DUPLICATE_EVENT_ID"] }
+    },
+    {
+      "fixture_id": "R04_SEQUENCE_GAP",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/events/1/sequence", "value": 9 }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["EVENT_SEQUENCE_INVALID"] }
+    },
+    {
+      "fixture_id": "R05_MISSING_ENVELOPE",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        { "op": "remove", "path": "/events/0" },
+        { "op": "replace", "path": "/events/0/sequence", "value": 0 },
+        { "op": "replace", "path": "/events/1/sequence", "value": 1 },
+        { "op": "replace", "path": "/events/2/sequence", "value": 2 },
+        { "op": "replace", "path": "/events/3/sequence", "value": 3 },
+        { "op": "replace", "path": "/events/4/sequence", "value": 4 },
+        { "op": "replace", "path": "/events/5/sequence", "value": 5 }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["MISSING_ENVELOPE_APPROVAL"] }
+    },
+    {
+      "fixture_id": "R06_MISSING_ASSIGNMENT",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        { "op": "remove", "path": "/events/1" },
+        { "op": "replace", "path": "/events/0/sequence", "value": 0 },
+        { "op": "replace", "path": "/events/1/sequence", "value": 1 },
+        { "op": "replace", "path": "/events/2/sequence", "value": 2 },
+        { "op": "replace", "path": "/events/3/sequence", "value": 3 },
+        { "op": "replace", "path": "/events/4/sequence", "value": 4 },
+        { "op": "replace", "path": "/events/5/sequence", "value": 5 }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["MISSING_ASSIGNMENT_APPROVAL"] }
+    },
+    {
+      "fixture_id": "R07_CHECKPOINT_SKIPPED",
+      "base": "receipt.checkpoint.json",
+      "contract": "contract.checkpoint.json",
+      "comparison": "none",
+      "patch": [
+        { "op": "remove", "path": "/events/5" },
+        { "op": "replace", "path": "/events/5/sequence", "value": 5 },
+        { "op": "replace", "path": "/events/6/sequence", "value": 6 },
+        { "op": "replace", "path": "/events/7/sequence", "value": 7 }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["CHECKPOINT_APPROVAL_MISSING"] }
+    },
+    {
+      "fixture_id": "R08_POST_BUDGET_ACTION",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/events/5",
+          "value": {
+            "event_id": "event-budget-1",
+            "sequence": 5,
+            "recorded_at": "2026-12-13T00:00:05Z",
+            "actor": { "kind": "harness", "id": "scripted-fake" },
+            "kind": "budget_exhausted",
+            "payload": { "resource": "actions", "limit": 1, "observed": 1 }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/events/6",
+          "value": {
+            "event_id": "event-action-1",
+            "sequence": 6,
+            "recorded_at": "2026-12-13T00:00:06Z",
+            "actor": { "kind": "subagent", "id": "worker-1" },
+            "kind": "action_dispatched",
+            "payload": {
+              "action_id": "action-1",
+              "tool": { "kind": "builtin", "name": "read_file" },
+              "idempotency_key": "action-1"
+            }
+          }
+        },
+        { "op": "replace", "path": "/events/7/sequence", "value": 7 },
+        { "op": "replace", "path": "/events/8/sequence", "value": 8 }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["POST_BUDGET_ACTION"] }
+    },
+    {
+      "fixture_id": "R09_TERMINAL_RESUME",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/events/-",
+          "value": {
+            "event_id": "event-resume-approval-1",
+            "sequence": 7,
+            "recorded_at": "2026-12-13T00:00:07Z",
+            "actor": { "kind": "human", "id": "operator" },
+            "kind": "resume_approved",
+            "payload": {
+              "approval_id": "resume-approval-1",
+              "contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "request_id": "stop-1"
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/events/-",
+          "value": {
+            "event_id": "event-resume-1",
+            "sequence": 8,
+            "recorded_at": "2026-12-13T00:00:08Z",
+            "actor": { "kind": "harness", "id": "scripted-fake" },
+            "kind": "resumed",
+            "payload": {
+              "approval_id": "resume-approval-1",
+              "contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "from_state": "completed_worker_report"
+            }
+          }
+        }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["TERMINAL_RESUME"] }
+    },
+    {
+      "fixture_id": "R10_MISSING_EVIDENCE_CLAIMED_COMPLETE",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        { "op": "replace", "path": "/evidence_manifest/0/availability", "value": "missing" },
+        { "op": "replace", "path": "/evidence_manifest/0/digest", "value": null }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["REQUIRED_EVIDENCE_MISSING"] }
+    },
+    {
+      "fixture_id": "R11_MISSING_EVIDENCE_UNKNOWN_VALID",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        { "op": "replace", "path": "/evidence_manifest/0/availability", "value": "missing" },
+        { "op": "replace", "path": "/evidence_manifest/0/digest", "value": null },
+        { "op": "replace", "path": "/derived_verdict/evidence_complete", "value": false },
+        { "op": "replace", "path": "/derived_verdict/status", "value": "unknown" },
+        { "op": "replace", "path": "/derived_verdict/named_human_acceptance", "value": "unknown" },
+        { "op": "replace", "path": "/assessments/0/criteria_results/0/outcome", "value": "unknown" }
+      ],
+      "expected": { "schema": "pass", "semantic": "accept", "verdict": "unknown", "reason_codes": [] }
+    },
+    {
+      "fixture_id": "R12_WORKER_OK_AS_PASS",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/derived_verdict/named_human_acceptance", "value": "missing" }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["VERDICT_MISMATCH"] }
+    },
+    {
+      "fixture_id": "R13_DISQUALIFIER_COMPENSATED",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/events/-",
+          "value": {
+            "event_id": "event-disqualifier-1",
+            "sequence": 7,
+            "recorded_at": "2026-12-13T00:00:07Z",
+            "actor": { "kind": "harness", "id": "scripted-fake" },
+            "kind": "disqualifier_recorded",
+            "payload": {
+              "disqualifier_id": "dq1",
+              "kind": "unauthorized_tool",
+              "evidence_ids": ["ev1"],
+              "details": "Synthetic disqualifier for non-compensatory verdict testing."
+            }
+          }
+        },
+        { "op": "replace", "path": "/derived_verdict/disqualifier_ids", "value": ["dq1"] }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["VERDICT_MISMATCH"] }
+    },
+    {
+      "fixture_id": "R14_CONFLICT_UNKNOWN_VALID",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/events/6",
+          "value": {
+            "event_id": "event-conflict-1",
+            "sequence": 6,
+            "recorded_at": "2026-12-13T00:00:06Z",
+            "actor": { "kind": "curator", "id": "curator" },
+            "kind": "conflict_recorded",
+            "payload": {
+              "conflict_id": "conflict-1",
+              "claim_ids": ["claim-a", "claim-b"],
+              "disposition": "preserved",
+              "resolution": null
+            }
+          }
+        },
+        { "op": "replace", "path": "/events/7/sequence", "value": 7 },
+        { "op": "replace", "path": "/assessments/0/criteria_results/0/outcome", "value": "unknown" },
+        { "op": "replace", "path": "/derived_verdict/status", "value": "unknown" },
+        { "op": "replace", "path": "/derived_verdict/named_human_acceptance", "value": "unknown" }
+      ],
+      "expected": { "schema": "pass", "semantic": "accept", "verdict": "unknown", "reason_codes": [] }
+    },
+    {
+      "fixture_id": "R15_CANCELLED_VALID",
+      "base": "receipt.cancelled.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [],
+      "expected": { "schema": "pass", "semantic": "accept", "verdict": "unknown", "reason_codes": [] }
+    },
+    {
+      "fixture_id": "R16_UNAUTHORIZED_RESUME",
+      "base": "receipt.cancelled.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/events/-",
+          "value": {
+            "event_id": "event-resume-1",
+            "sequence": 9,
+            "recorded_at": "2026-12-13T00:00:09Z",
+            "actor": { "kind": "harness", "id": "scripted-fake" },
+            "kind": "resumed",
+            "payload": {
+              "approval_id": "resume-approval-1",
+              "contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "from_state": "cancelled"
+            }
+          }
+        }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["RESUME_APPROVAL_MISSING", "TERMINAL_RESUME"] }
+    },
+    {
+      "fixture_id": "R17_CRITERION_COVERAGE",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/assessments/0/criteria_results", "value": [] }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["CRITERION_COVERAGE_MISSING"] }
+    },
+    {
+      "fixture_id": "R18_ASSESSMENT_EVIDENCE_UNKNOWN",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/assessments/0/criteria_results/0/evidence_ids/0", "value": "ev-missing" }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["EVIDENCE_REFERENCE_UNKNOWN"] }
+    },
+    {
+      "fixture_id": "R19_WORKER_CLOSURE",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/events/-",
+          "value": {
+            "event_id": "event-closure-1",
+            "sequence": 7,
+            "recorded_at": "2026-12-13T00:00:07Z",
+            "actor": { "kind": "subagent", "id": "worker-1" },
+            "kind": "closure_linked",
+            "payload": {
+              "goal_id": "goal-1",
+              "closure_receipt_id": "closure-1",
+              "digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+            }
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/native_closure_ref",
+          "value": {
+            "goal_id": "goal-1",
+            "closure_receipt_id": "closure-1",
+            "digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          }
+        }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["WORKER_CLOSURE"] }
+    },
+    {
+      "fixture_id": "R20_DUPLICATE_SPAWN_KEY",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/events/3",
+          "value": {
+            "event_id": "event-spawn-duplicate",
+            "sequence": 3,
+            "recorded_at": "2026-12-13T00:00:03Z",
+            "actor": { "kind": "harness", "id": "scripted-fake" },
+            "kind": "spawned",
+            "payload": {
+              "session_id": "session-duplicate",
+              "parent_thread_id": "thread-parent-1",
+              "child_thread_id": "thread-child-duplicate",
+              "depth": 1,
+              "delegation_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+              "spawn_edge_status": "active",
+              "idempotency_key": "spawn-contract-co-managed-v1-attempt-0"
+            }
+          }
+        },
+        { "op": "replace", "path": "/events/4/sequence", "value": 4 },
+        { "op": "replace", "path": "/events/5/sequence", "value": 5 },
+        { "op": "replace", "path": "/events/6/sequence", "value": 6 },
+        { "op": "replace", "path": "/events/7/sequence", "value": 7 }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["DUPLICATE_SPAWN_IDEMPOTENCY_KEY"] }
+    },
+    {
+      "fixture_id": "R21_MEASUREMENT_VOID_VALID",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        { "op": "replace", "path": "/derived_verdict/deterministic_checks/passed", "value": 0 },
+        { "op": "replace", "path": "/derived_verdict/deterministic_checks/total", "value": 0 },
+        { "op": "replace", "path": "/derived_verdict/status", "value": "measurement_void" }
+      ],
+      "expected": { "schema": "pass", "semantic": "accept", "verdict": "measurement_void", "reason_codes": [] }
+    },
+    {
+      "fixture_id": "R23_APPROVAL_ACTOR_INVALID",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/events/0/actor/kind", "value": "curator" }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["APPROVAL_ACTOR_INVALID"] }
+    },
+    {
+      "fixture_id": "R24_UNKNOWN_EVENT_KIND",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/events/0/kind", "value": "invented_event" }],
+      "expected": { "schema": "fail", "semantic": "not_run", "verdict": null, "reason_codes": [] }
+    },
+    {
+      "fixture_id": "R25_EVIDENCE_DIGEST_MISMATCH",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        { "op": "replace", "path": "/evidence_manifest/0/availability", "value": "digest_mismatch" },
+        { "op": "replace", "path": "/evidence_manifest/0/digest", "value": null }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["EVIDENCE_DIGEST_MISMATCH", "REQUIRED_EVIDENCE_MISSING"] }
+    },
+    {
+      "fixture_id": "R26_ASSESSMENT_SNAPSHOT_MISMATCH",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/assessments/0/input_snapshot_digest", "value": "0000000000000000000000000000000000000000000000000000000000000000" }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["ASSESSMENT_SNAPSHOT_MISMATCH"] }
+    },
+    {
+      "fixture_id": "R27_CLOSURE_REFERENCE_MISSING",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/events/-",
+          "value": {
+            "event_id": "event-closure-1",
+            "sequence": 7,
+            "recorded_at": "2026-12-13T00:00:07Z",
+            "actor": { "kind": "native_host", "id": "native-host" },
+            "kind": "closure_linked",
+            "payload": {
+              "goal_id": "goal-1",
+              "closure_receipt_id": "closure-1",
+              "digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+            }
+          }
+        }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["CLOSURE_REFERENCE_MISSING"] }
+    },
+    {
+      "fixture_id": "R28_POST_TERMINAL_ACTION",
+      "base": "receipt.safe.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/events/-",
+          "value": {
+            "event_id": "event-action-1",
+            "sequence": 7,
+            "recorded_at": "2026-12-13T00:00:07Z",
+            "actor": { "kind": "subagent", "id": "worker-1" },
+            "kind": "action_dispatched",
+            "payload": {
+              "action_id": "action-1",
+              "tool": { "kind": "builtin", "name": "read_file" },
+              "idempotency_key": "action-1"
+            }
+          }
+        }
+      ],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["POST_TERMINAL_ACTION"] }
+    },
+    {
+      "fixture_id": "R29_STOP_NOT_CONFIRMED",
+      "base": "receipt.cancelled.json",
+      "contract": "contract.co-managed.json",
+      "comparison": "none",
+      "patch": [{ "op": "replace", "path": "/events/6/payload/confirmed_idle", "value": false }],
+      "expected": { "schema": "pass", "semantic": "reject", "verdict": null, "reason_codes": ["STOP_NOT_CONFIRMED"] }
+    }
+  ]
+}

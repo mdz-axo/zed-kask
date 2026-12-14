@@ -47,7 +47,7 @@ Four native GPUI panels extend the steering surface:
 
 - **Kanban panel** (`kanban_panel`) — persistent, auto-refreshing kata-kanban boards with create/edit/spawn/delete actions alongside a Steer conversation.
 - **Media panel** (`media_panel`) — Library and Asset workspace viewer over a Steer curator conversation driving `hkask-mcp-media`, with structural extraction of tool-returned `display_hint` assets.
-- **Nostr panel** (`nostr_panel`) — read-first event timeline, conversation, and local-relay state viewer over a Steer curator conversation driving the Nostr MCP servers. No key ever reaches the panel or servers; publishing tools (notes, articles, profiles, highlights, NIP-34 Git, NIP-100 Kanban, replaceable lists, reactions/replies/reposts, and NIP-57/NIP-61 zaps) request editor-side signing with per-post operator approval (high-impact operations and zaps always require approval and are never bypassed by `kask.nostr.autopublish`).
+- **Nostr panel** (`nostr_panel`) — read-first event timeline, conversation, and local-relay state viewer over a Steer curator conversation driving the Nostr MCP servers. No key ever reaches the panel or servers; publishing tools (notes, articles, profiles, highlights, Rust-native NIP-34 Git, NIP-100 Kanban, replaceable lists, reactions/replies/reposts, and NIP-57/NIP-61 zaps) request editor-side signing with per-post operator approval (high-impact operations and zaps always require approval and are never bypassed by `kask.nostr.autopublish`).
 - **Scenarios panel** (`scenarios_panel`) — center-pane workspace for building, maintaining, and evolving scenario projects backed by `hkask-mcp-scenarios`. Three synchronized views of one project: a WIP-limited **Scenario Kanban** (active work columns vs. clock-driven Live Monitoring / Due / Resolved bands, with linked kata-kanban board drift detection), an **Event-Tree DAG** (probability deltas, plain-language If-Then conditional rules, one-click Commit Update into `scenario_propagate` / `scenario_recompute_posteriors`), and a chronological **Timeline** (Tactical/Strategic/Long-Term lanes, decision-deadline bar, overdue alerts, early-warning signposts, belief-update history). Steer mode advertises the scenarios server's tools; human-gated inline forms cover `scenario_declare`, `scenario_score`, and signpost creation. D115.
 
 Each panel attaches a per-context system-prompt overlay via `hkask_steer`, with advertised tool lists generated mechanically from each server's `TOOL_NAMES` and verified by tests so renames degrade loudly rather than silently. Outside the panels, fenced `media`, `graph`, `kanban`, and `scenarios` blocks also render inline as native widgets in any agent conversation (D18). The View menu also carries an **Extensions** item for the extension surface.
@@ -58,7 +58,7 @@ The `media` MCP server is the fleet's largest (**81 tools**): research-evidence 
 
 ### MCP servers
 
-**11 built-in MCP servers** (**243 registered tools** fleet-wide, every count and generated `TOOL_NAMES` set pinned by `tool_surface_pin!` and CI-checked) are launched by the in-process governed `McpRuntime` (D3 — single spawn authority) as child processes over stdio and exposed as agent tools through `rmcp`. Each is a thin surface over in-process domain crates — the binary entrypoint is a one-line wrapper around a library `run()`. The fleet:
+**12 built-in MCP servers** (**270 registered tools** fleet-wide, every count and generated `TOOL_NAMES` set pinned by `tool_surface_pin!` and CI-checked) are launched by the in-process governed `McpRuntime` (D3 — single spawn authority) as child processes over stdio and exposed as agent tools through `rmcp`. Each is a thin surface over in-process domain crates — the binary entrypoint is a one-line wrapper around a library `run()`. The fleet:
 
 | Server | Surface | Tools |
 | --- | --- | ---: |
@@ -68,7 +68,8 @@ The `media` MCP server is the fleet's largest (**81 tools**): research-evidence 
 | `kata-kanban` | Toyota Kata task boards, offline NIP-100 export/import behind a privacy/path leak gate, Improvement/Coaching Kata state, and canonical functional goals | 29 |
 | `media` | Research-evidence ingestion, gallery annotation, transcription, educt transcript layers, time-keyed video/audio layers, reels, redactions | 81 |
 | `nostr-blossom` | Local Blossom media sidecar (`BUD-01`/`BUD-02`/`BUD-06`/`BUD-11`) storing allowlisted authors' content-addressed blobs | 3 |
-| `nostr-client` | Read Nostr across the local relay and seed relays, plus editor-signed publishing (notes, articles, profiles, highlights, NIP-34 Git, NIP-100 Kanban, lists, zaps) and Blossom archive/mirror | 27 |
+| `nostr-client` | Read Nostr across the local relay and seed relays, plus editor-signed publishing (notes, articles, profiles, highlights, NIP-34 Git, NIP-100 Kanban, lists, zaps) and Blossom archive/mirror | 31 |
+| `git-nostr` | Managed Rust-native Git-on-Nostr operations: durable lifecycle, idempotent retry, repository/PR/patch workflows, and independent backup/restore | 24 |
 | `nostr-relay` | Loopback Nostr relay archiving allowlisted authors' public events over LMDB (pull-only sync, admission log, NIP-34/NIP-100 admitted) | 4 |
 | `research` | Web search, extraction, evidence scoring, APA citation, server-ledgered research runs, paper identity resolution | 11 |
 | `scenarios` | Event-tree forecasting (Tetlock/Schwartz/Chermack) with prospective declaration, posterior recomputation, equity forecast persistence, EQM rationale scoring, and MCDA weighting | 29 |
@@ -141,9 +142,10 @@ curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/ins
 
 The installer downloads the release archive, verifies it against the
 published SHA-256 checksum (a corruption/tamper check), then installs
-`zed-kask` plus all 11 `hkask-mcp-*` MCP server binaries to
-`~/.local/bin`, along with the application icon/desktop entry and the pinned
-Lean/Lake toolchain.
+`zed-kask` and all 11 `hkask-mcp-*` MCP server binaries to `~/.local/bin`,
+along with the application icon/desktop entry and the pinned Lean/Lake
+toolchain. NIP-34 Git operations are Rust-native; no Go toolchain or external
+Git transport helper is installed.
 
 To inspect the bootstrap before running it:
 
@@ -214,7 +216,8 @@ from your local checkout), installs system dependencies via `script/linux`,
 installs the Rust toolchain if needed, provisions the pinned Lean/Lake
 toolchain via verified Elan (plain `cargo build` remains offline), builds
 `zed` and all 11 `hkask-mcp-*` MCP server binaries with `cargo` (using
-`[profile.release-mcp]` for the servers), and installs them to `~/.local/bin`.
+`[profile.release-mcp]` for the servers), and installs everything to
+`~/.local/bin`.
 
 #### 1. Prerequisites
 

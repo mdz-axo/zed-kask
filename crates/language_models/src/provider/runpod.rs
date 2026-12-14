@@ -32,7 +32,7 @@ use settings::Settings;
 use std::sync::{Arc, LazyLock};
 use ui::IconName;
 
-use crate::provider::open_ai::{ChatCompletionMaxTokensParameter, into_open_ai};
+use open_ai::completion::{ChatCompletionMaxTokensParameter, into_open_ai};
 pub use settings::RunpodAvailableModel as AvailableModel;
 
 const PROVIDER_ID: LanguageModelProviderId = LanguageModelProviderId::new("runpod");

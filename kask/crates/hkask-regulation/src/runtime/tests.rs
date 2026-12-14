@@ -288,13 +288,21 @@ fn noop_event_sink_reports_unconfigured_instead_of_false_persistence() {
 async fn record_cycle_keeps_delivery_failures_distinct_from_undispositioned() {
     let ledger = RegulationLedger::default();
 
-    ledger.record_cycle(2, 1, 1).await;
+    let metrics = crate::loops::LoopMetrics {
+        delivery_failures: 1,
+        ..Default::default()
+    };
+    ledger.record_cycle(2, 1, &metrics).await;
 
     let health = ledger.regulation_health().await;
     assert_eq!(health.total_cycles, 1);
     assert_eq!(health.last_cycle_deviations, 2);
     assert_eq!(health.last_cycle_undispositioned, 1);
     assert_eq!(health.last_cycle_delivery_failures, 1);
+    assert_eq!(health.last_cycle_delivery_coverage, Some(1.0));
+    assert_eq!(health.last_cycle_outcome_coverage, None);
+    assert_eq!(health.last_cycle_outcome_pending, 0);
+    assert_eq!(health.last_cycle_outcome_not_applicable, 0);
     assert!(
         health.last_cycle_completed_at.is_some(),
         "a completed cycle carries its liveness timestamp"

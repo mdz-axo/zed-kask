@@ -518,6 +518,36 @@ async fn media_publish_validates_files_and_blossom_servers_before_signing() {
     assert_eq!(blossom[2]["state"], "refused");
 }
 
+/// The composed-content guard runs before relay setup, so an invalid media
+/// note cannot turn into a relay connection or an upload side effect first.
+#[tokio::test]
+async fn media_content_preflight_runs_before_relay_setup() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bytes = b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom";
+    let mp4_path = dir.path().join("clip.mp4");
+    std::fs::write(&mp4_path, bytes).expect("writes mp4");
+    let sha256 = hex::encode(Sha256::digest(bytes));
+    let config = Config::from_values(None, None).with_blossom_servers(Some("https://cdn.example"));
+    let server = NostrClientServer::new(WebID::new(), Arc::new(config));
+
+    let error = server
+        .nostr_publish_note(Parameters(PublishNoteRequest {
+            content: format!("{}{}", "x".repeat(3_900), sha256),
+            created_at: 100,
+            media_paths: Some(vec![mp4_path.display().to_string()]),
+            ..Default::default()
+        }))
+        .await
+        .expect_err("the composed media note is over the content limit");
+    assert_eq!(error.kind, McpErrorKind::InvalidArgument, "{error}");
+    assert!(
+        error.to_string().contains("nothing was uploaded"),
+        "{error}"
+    );
+}
+
 #[tokio::test]
 async fn zap_and_nutzap_tools_validate_inputs_before_network_or_signing() {
     let srv = server(None, None);

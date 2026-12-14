@@ -1061,7 +1061,6 @@ impl EditPredictionStore {
             rateable_predictions: Default::default(),
             #[cfg(test)]
             settled_event_callback: None,
-
             credentials_provider,
         };
 
@@ -2262,6 +2261,7 @@ impl EditPredictionStore {
                         .log_err();
                 }
             }
+
             EditPredictionModel::Mercury => {
                 mercury::edit_prediction_rejected(
                     prediction_id,
@@ -2486,9 +2486,7 @@ fn is_ep_store_provider(provider: EditPredictionProvider) -> bool {
         | EditPredictionProvider::Mercury
         | EditPredictionProvider::Ollama
         | EditPredictionProvider::OpenAiCompatibleApi => true,
-        EditPredictionProvider::None
-        | EditPredictionProvider::Copilot
-        | EditPredictionProvider::Codestral => false,
+        EditPredictionProvider::None => false,
     }
 }
 
@@ -2510,9 +2508,7 @@ impl EditPredictionStore {
                 EditPredictionProvider::Zed | EditPredictionProvider::Mercury => (true, 2),
                 EditPredictionProvider::Ollama => (false, 1),
                 EditPredictionProvider::OpenAiCompatibleApi => (false, 2),
-                EditPredictionProvider::None
-                | EditPredictionProvider::Copilot
-                | EditPredictionProvider::Codestral => {
+                EditPredictionProvider::None => {
                     log::error!("queue_prediction_refresh called with non-store provider");
                     return;
                 }

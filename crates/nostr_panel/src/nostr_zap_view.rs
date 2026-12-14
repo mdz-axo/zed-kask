@@ -1,8 +1,8 @@
 //! Self-contained NIP-57 Lightning Zap & NIP-61 Cashu Nutzap strip view.
 //!
-//! Extracted from `nostr_viewer.rs` (Experiment 3c): owns the 5 zap fields
-//! (`zap`, `zap_amount_editor`, `zap_comment_editor`, `_zap_wallet_task`,
-//! `_zap_task`) and emits `ZapSettled` so `NostrViewer` can optimistically
+//! Extracted from `nostr_viewer.rs` (Experiment 3c): owns the zap draft,
+//! pending payment/proof state, editors, and wallet/publish tasks, and emits
+//! `ZapSettled` so `NostrViewer` can optimistically
 //! bump zap totals and refresh reactions without owning zap internals.
 
 use gpui::{AnyElement, Context, Entity, EventEmitter, IntoElement, Render, Task, Window};
@@ -135,6 +135,55 @@ struct PendingNutzapPublish {
     comment: String,
 }
 
+/// The wallet attempt's identity survives an unknown wallet outcome, so a
+/// retry cannot create a second Cashu send before proofs are recovered.
+#[derive(Debug, Clone)]
+struct PendingNutzapPayment {
+    target_event_id: String,
+    target_pubkey: String,
+    amount_sats: u64,
+    comment: String,
+    idempotency_key: String,
+}
+
+impl PendingNutzapPayment {
+    fn new(
+        target_event_id: String,
+        target_pubkey: String,
+        amount_sats: u64,
+        comment: String,
+    ) -> Self {
+        let idempotency_key = format!(
+            "nostr-nutzap-{}-{}",
+            target_event_id,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        );
+        Self {
+            target_event_id,
+            target_pubkey,
+            amount_sats,
+            comment,
+            idempotency_key,
+        }
+    }
+
+    fn matches(
+        &self,
+        target_event_id: &str,
+        target_pubkey: &str,
+        amount_sats: u64,
+        comment: &str,
+    ) -> bool {
+        self.target_event_id == target_event_id
+            && self.target_pubkey == target_pubkey
+            && self.amount_sats == amount_sats
+            && self.comment == comment
+    }
+}
+
 fn nutzap_relays_accepted(raw_json: &str) -> Result<usize, String> {
     let value: Value = serde_json::from_str(raw_json)
         .map_err(|e| format!("nostr_publish_nutzap returned invalid JSON: {e}"))?;
@@ -160,6 +209,7 @@ fn nutzap_relays_accepted(raw_json: &str) -> Result<usize, String> {
 pub(crate) struct NostrZapView {
     zap: Option<ZapDraftState>,
     pending_nutzap: Option<PendingNutzapPublish>,
+    pending_nutzap_payment: Option<PendingNutzapPayment>,
     zap_amount_editor: Option<Entity<editor::Editor>>,
     zap_comment_editor: Option<Entity<editor::Editor>>,
     _zap_wallet_task: Option<Task<()>>,
@@ -173,6 +223,7 @@ impl NostrZapView {
         Self {
             zap: None,
             pending_nutzap: None,
+            pending_nutzap_payment: None,
             zap_amount_editor: None,
             zap_comment_editor: None,
             _zap_wallet_task: None,
@@ -222,6 +273,7 @@ impl NostrZapView {
         }
         if settled {
             self.pending_nutzap = None;
+            self.pending_nutzap_payment = None;
             cx.emit(ZapSettled {
                 target_event_id: target_event_id.to_string(),
                 amount_sats,
@@ -443,6 +495,22 @@ impl NostrZapView {
                 }));
                 return;
             }
+            let idempotency_key = match self.pending_nutzap_payment.as_ref().filter(|pending| {
+                pending.matches(&target_event_id, &target_pubkey, amount_sats, &comment_text)
+            }) {
+                Some(pending) => pending.idempotency_key.clone(),
+                None => {
+                    let pending = PendingNutzapPayment::new(
+                        target_event_id.clone(),
+                        target_pubkey.clone(),
+                        amount_sats,
+                        comment_text.clone(),
+                    );
+                    let key = pending.idempotency_key.clone();
+                    self.pending_nutzap_payment = Some(pending);
+                    key
+                }
+            };
             let summary = match cached_wallet {
                 WalletBadge::Ready(summary) => summary,
                 WalletBadge::Unavailable(err) => {
@@ -524,14 +592,6 @@ impl NostrZapView {
                 })
                 .log_err();
 
-                let idempotency_key = format!(
-                    "nostr-nutzap-{}-{}",
-                    target_event_id,
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis())
-                        .unwrap_or(0)
-                );
                 let mut ecash_args = json!({
                     "amount_sats": amount_sats,
                     "mint_url": mint_url,
@@ -1027,6 +1087,88 @@ impl Render for NostrZapView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct RecordingNutzapInvoker {
+        calls: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
+    }
+
+    impl hkask_tool_invoker::ToolInvoker for RecordingNutzapInvoker {
+        fn invoke_tool(
+            &self,
+            _server: &str,
+            tool: &str,
+            args: Value,
+        ) -> Task<Result<String, hkask_tool_invoker::InvokeError>> {
+            self.calls
+                .lock()
+                .expect("calls")
+                .push((tool.to_string(), args));
+            let response = match tool {
+                FETCH_TOOL => Ok(json!({
+                    "events": [{
+                        "kind": 10019,
+                        "created_at": 20,
+                        "author": "a".repeat(64),
+                        "tags": [
+                            ["pubkey", "b".repeat(64)],
+                            ["mint", "https://mint.example.com/"]
+                        ]
+                    }]
+                })
+                .to_string()),
+                WALLET_SEND_ECASH_TOOL => Err(hkask_tool_invoker::InvokeError::Interrupted(
+                    "response lost".to_string(),
+                )),
+                other => panic!("unexpected tool {other}"),
+            };
+            Task::ready(response)
+        }
+    }
+
+    #[gpui::test]
+    fn nutzap_retry_reuses_wallet_idempotency_key(cx: &mut gpui::TestAppContext) {
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(Some(std::sync::Arc::new(
+            RecordingNutzapInvoker {
+                calls: calls.clone(),
+            },
+        )));
+        let view = cx.new(|_| NostrZapView::new());
+        view.update(cx, |view, cx| {
+            let mut draft =
+                ZapDraftState::new("event-1".to_string(), "a".repeat(64), "@alice".to_string());
+            draft.rail = ZapRail::Nutzap;
+            draft.wallet = WalletBadge::Ready(crate::nostr_composer::WalletStatusSummary {
+                network: "regtest".to_string(),
+                active_rail: "cashu".to_string(),
+                per_tx_cap_sats: None,
+                default_mint: Some("https://mint.example.com".to_string()),
+                allowed_mints: vec!["https://mint.example.com".to_string()],
+                p2pk_xonly_pubkey: None,
+            });
+            view.zap = Some(draft);
+            view.execute_zap(cx);
+        });
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        view.update(cx, |view, cx| view.execute_zap(cx));
+        cx.run_until_parked();
+
+        let keys: Vec<String> = calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .filter(|(tool, _)| tool == WALLET_SEND_ECASH_TOOL)
+            .map(|(_, args)| {
+                args["idempotency_key"]
+                    .as_str()
+                    .expect("wallet call carries an idempotency key")
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(keys.len(), 2, "both attempts reach the wallet boundary");
+        assert_eq!(keys[0], keys[1], "a retry must reuse the original key");
+    }
 
     #[test]
     fn is_open_for_matches_only_active_target() {

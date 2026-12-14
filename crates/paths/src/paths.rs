@@ -433,12 +433,6 @@ pub fn debug_adapters_dir() -> &'static PathBuf {
     DEBUG_ADAPTERS_DIR.get_or_init(|| data_dir().join("debug_adapters"))
 }
 
-/// Returns the path to the Copilot directory.
-pub fn copilot_dir() -> &'static PathBuf {
-    static COPILOT_DIR: OnceLock<PathBuf> = OnceLock::new();
-    COPILOT_DIR.get_or_init(|| data_dir().join("copilot"))
-}
-
 /// Returns the path to the default Prettier directory.
 pub fn default_prettier_dir() -> &'static PathBuf {
     static DEFAULT_PRETTIER_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -526,15 +520,6 @@ pub fn vscode_settings_file_paths() -> Vec<PathBuf> {
     paths
 }
 
-/// Returns candidate paths for the cursor user settings file
-pub fn cursor_settings_file_paths() -> Vec<PathBuf> {
-    let mut paths = cursor_user_data_paths();
-    for path in paths.iter_mut() {
-        path.push("User/settings.json");
-    }
-    paths
-}
-
 fn vscode_user_data_paths() -> Vec<PathBuf> {
     // https://github.com/microsoft/vscode/blob/23e7148cdb6d8a27f0109ff77e5b1e019f8da051/src/vs/platform/environment/node/userDataPath.ts#L45
     const VSCODE_PRODUCT_NAMES: &[&str] = &[
@@ -559,12 +544,6 @@ fn vscode_user_data_paths() -> Vec<PathBuf> {
     for product_name in VSCODE_PRODUCT_NAMES {
         add_vscode_user_data_paths(&mut paths, product_name);
     }
-    paths
-}
-
-fn cursor_user_data_paths() -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    add_vscode_user_data_paths(&mut paths, "Cursor");
     paths
 }
 

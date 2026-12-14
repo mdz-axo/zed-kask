@@ -1377,11 +1377,12 @@ impl Fs for RealFs {
         abs_work_directory_path: &Path,
         fallback_branch_name: String,
     ) -> Result<()> {
-        let result = new_command("git")
+        let mut default_branch_probe = new_command("git");
+        default_branch_probe
             .current_dir(abs_work_directory_path)
-            .args(&["config", "--global", "--get", "init.defaultBranch"])
-            .output()
-            .await;
+            .args(&["config", "--global", "--get", "init.defaultBranch"]);
+        util::command::scrub_nostr_signing_env(&mut default_branch_probe);
+        let result = default_branch_probe.output().await;
 
         // In case the `git config` command fails, which would be the case if
         // the user doesn't have an `init.defaultBranch` value set, we'll just
@@ -1391,12 +1392,12 @@ impl Fs for RealFs {
             _ => fallback_branch_name,
         };
 
-        new_command("git")
-            .current_dir(abs_work_directory_path)
+        let mut init = new_command("git");
+        init.current_dir(abs_work_directory_path)
             .args(&["init", "-b"])
-            .arg(branch_name.trim())
-            .output()
-            .await?;
+            .arg(branch_name.trim());
+        util::command::scrub_nostr_signing_env(&mut init);
+        init.output().await?;
 
         Ok(())
     }
@@ -1410,13 +1411,18 @@ impl Fs for RealFs {
         };
 
         let job_tracker = JobTracker::new(job_info, self.job_event_subscribers.clone());
-        let mut child = new_command("git")
+        let mut command = new_command("git");
+        command
             .current_dir(abs_work_directory)
             .args(["clone", "--progress", repo_url])
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        // Nostr signing stays in the editor. No Git child — including
+        // credential helpers, hooks, and transport subprocesses — may inherit
+        // a signing secret.
+        util::command::scrub_nostr_signing_env(&mut command);
+        let mut child = command.spawn()?;
         let stderr = child
             .stderr
             .take()
@@ -1441,11 +1447,12 @@ impl Fs for RealFs {
     /// Will return `Ok` if the commands exit status is `0`, with the stdout
     /// contents. Otherwise returns `Err` with the stderr contents.
     async fn git_config(&self, abs_work_directory: &Path, args: Vec<String>) -> Result<String> {
-        let output = new_command("git")
+        let mut command = new_command("git");
+        command
             .current_dir(abs_work_directory)
-            .args([String::from("config")].into_iter().chain(args))
-            .output()
-            .await?;
+            .args([String::from("config")].into_iter().chain(args));
+        util::command::scrub_nostr_signing_env(&mut command);
+        let output = command.output().await?;
 
         if !output.status.success() {
             let err = String::from_utf8(output.stderr)?;
@@ -4028,9 +4035,92 @@ mod tests {
     use gpui::BackgroundExecutor;
     use std::os::unix::fs::OpenOptionsExt as _;
 
+    static GIT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct GitEnvGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl GitEnvGuard {
+        fn new(names: &[&'static str]) -> Self {
+            let lock = GIT_ENV_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let previous = names
+                .iter()
+                .map(|name| (*name, std::env::var_os(name)))
+                .collect();
+            Self {
+                _lock: lock,
+                previous,
+            }
+        }
+    }
+
+    impl Drop for GitEnvGuard {
+        fn drop(&mut self) {
+            for (name, value) in self.previous.drain(..) {
+                unsafe {
+                    match value {
+                        Some(value) => std::env::set_var(name, value),
+                        None => std::env::remove_var(name),
+                    }
+                }
+            }
+        }
+    }
+
+    fn write_executable(path: &Path, body: &str) {
+        std::fs::write(path, body).expect("write fake executable");
+        let mut permissions = std::fs::metadata(path)
+            .expect("fake executable metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(path, permissions).expect("make fake executable runnable");
+    }
+
+    #[gpui::test]
+    async fn git_clone_scrubs_signing_secrets(executor: BackgroundExecutor) {
+        executor.allow_parking();
+        let temp = tempfile::tempdir().expect("temporary fake tools");
+        let bin = temp.path().join("bin");
+        std::fs::create_dir(&bin).expect("create fake tool directory");
+        let log = temp.path().join("log");
+        std::fs::create_dir(&log).expect("create fake log directory");
+        write_executable(
+            &bin.join("git"),
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$FAKE_LOG/args\"\nprintf '%s' \"${NOSTR_SECRET_KEY:-}\" > \"$FAKE_LOG/secret\"\nprintf '%s' \"${NOSTR_CLIENT_KEY:-}\" > \"$FAKE_LOG/client\"\nexit 0\n",
+        );
+        let _env = GitEnvGuard::new(&["PATH", "FAKE_LOG", "NOSTR_SECRET_KEY", "NOSTR_CLIENT_KEY"]);
+        unsafe {
+            std::env::set_var("PATH", &bin);
+            std::env::set_var("FAKE_LOG", &log);
+            std::env::set_var("NOSTR_SECRET_KEY", "do-not-forward-secret");
+            std::env::set_var("NOSTR_CLIENT_KEY", "do-not-forward-client");
+        }
+        let fs = RealFs::new(None, executor.clone());
+        fs.git_clone(temp.path(), "https://example.com/repo.git")
+            .await
+            .expect("clone succeeds");
+        assert_eq!(
+            std::fs::read_to_string(log.join("args")).expect("clone args"),
+            "clone\n--progress\nhttps://example.com/repo.git\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(log.join("secret")).expect("secret log"),
+            ""
+        );
+        assert_eq!(
+            std::fs::read_to_string(log.join("client")).expect("client log"),
+            ""
+        );
+    }
+
     #[gpui::test]
     async fn test_git_command_times_out_and_kills_git(executor: BackgroundExecutor) {
         executor.allow_parking();
+        let _env = GitEnvGuard::new(&[]);
         let fs = RealFs::new(None, executor.clone());
         let temp_dir = tempfile::TempDir::new().unwrap();
         let repository = temp_dir.path().join("repository");

@@ -7,7 +7,11 @@ contract:
     story: object
     process: object
   output:
-    graph_json: string
+    version: integer
+    generated_at: string
+    sources: array
+    story: object
+    process: object
 ---
 
 {{ {"version": 1, "generated_at": generated_at, "sources": sources, "story": story, "process": process} | tojson(indent=2) }}

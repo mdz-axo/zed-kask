@@ -1,8 +1,8 @@
 ---
 title: "hKask Architecture Diagrams — Ontology Bridge, Skill/MCP/Lisp Seam, Credentials, Tool Port, Event Store, Viz-Core, Skill Learning Loop"
 audience: [architects, developers, agents]
-last_updated: 2026-12-09
-version: "1.3.1"
+last_updated: 2026-12-13
+version: "1.4.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -26,7 +26,7 @@ anchoring depends on this crate.
 ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (319 `DerivedConcept` entries),
 `ontology_graph.rs`, `published.rs` (89 pinned sources in `sources/SOURCES.lock`), `rdf.rs`, `schema_org.rs`,
 and `term_resolution.rs` (`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` —
-17 `pub mod` entries). The dependent set now spans **18 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 2 Zed-side crates (`crates/agent`, `crates/hkask-media-widget`), and all 11 built-in MCP servers.
+17 `pub mod` entries). The dependent set now spans **19 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 2 Zed-side crates (`crates/agent`, `crates/hkask-media-widget`), and all 12 built-in MCP servers.
 
 ```mermaid
 flowchart TD
@@ -176,7 +176,7 @@ architecture-beta
 
     service mcp_runtime(mcp)[McpRuntime]
     service call_cap(mcp)[CallCapManager]
-    service servers(mcp)[11 MCP servers]
+    service servers(mcp)[12 MCP servers]
 
     service unwrap(agent)[unwrap_tool_envelope]
 
@@ -218,6 +218,40 @@ The 11 on-disk MCP servers are enumerated by `BUILT_IN_MCP_SERVERS` in
 `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`: `corpus`,
 `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`,
 `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
+
+## Nostr and Git-Nostr Transport
+
+NIP-34 Git transport is Rust-native. `hkask-git-nostr` parses `nostr://`
+repository references and builds/validates NIP-34 events;
+`hkask-mcp-nostr-client` resolves verified announcements to clone URLs and
+publishes editor-signed events; the editor runs ordinary Git against the
+selected object store with Nostr signing variables scrubbed from every child.
+No Go toolchain, external helper, or `GIT_NOSTR_REVISION` is part of the
+product.
+
+```mermaid
+flowchart TD
+    remote["nostr:// repository reference"] --> parse["hkask-git-nostr parse"]
+    parse --> resolve["nostr-client verified resolution"]
+    resolve --> urls["Advertised clone URLs"]
+    urls --> git["Editor Git child, secrets scrubbed"]
+    git --> store["Git object store"]
+    resolve --> relays["NIP-34 relays"]
+    editor["Editor signer"] --> relays
+```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-NOSTR-GIT-001
+verified_date: 2026-12-13
+verified_against: kask/crates/hkask-git-nostr/src/hkask_git_nostr.rs (parse and event builders); kask/mcp-servers/hkask-mcp-nostr-client/src/server/repository.rs (verified resolution); crates/util/src/command.rs (child scrub)
+status: VERIFIED
+-->
+
+### Related
+
+- [Installation and update procedure](../../README.md)
+- [Nostr Client MCP Server Reference](../reference/mcp-servers/nostr-client.md)
+- [Nostr Relay MCP Server Reference](../reference/mcp-servers/nostr-relay.md)
 
 ## Credential Resolution Chain
 

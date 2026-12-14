@@ -222,7 +222,8 @@ pub enum InferenceMethod {
     /// Sign a NIP-84 `kind: 9802` highlight event (<https://nostr-nips.com/nip-84>).
     SignNostrHighlight,
 
-    /// Sign a NIP-34 Git-on-Nostr event (`30617`, `30618`, `1617`-`1619`, `10317`).
+    /// Sign a NIP-34 Git-on-Nostr event (`30617`, `30618`, `1617`-`1619`, or the
+    /// optional `10317` Git service list).
     SignNostrGitNip34,
 
     /// Sign a NIP-100 Kanban-on-Nostr event (`kind: 30301` Board or `kind: 30302` Card).

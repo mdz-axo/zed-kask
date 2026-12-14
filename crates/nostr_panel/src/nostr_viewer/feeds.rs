@@ -158,9 +158,7 @@ impl NostrViewer {
     }
 
     pub(super) fn my_pubkey_hex(&self, cx: &Context<Self>) -> Option<String> {
-        nostr_dm::parse_recipient_pubkey(&KaskSettings::get_global(cx).nostr.npub)
-            .ok()
-            .map(|pk| pk.to_hex())
+        crate::configured_pubkey_hex(cx)
     }
 
     /// Read the reactions (`kind: 7`) and zap receipts (`kind: 9735`) for a

@@ -1320,9 +1320,10 @@ impl KanbanService {
                 });
             }
 
-            // Task completion is user-feedback-driven.
-            // Evidence (the user's confirmation text) IS the completion signal.
-            // Criteria are informational — they guide work but don't gate completion.
+            // Task completion is evidence-driven. The caller is the task owner;
+            // the evidence is caller-supplied and is not independently
+            // verified as native human acceptance. Criteria are
+            // informational — they guide work but don't gate completion.
             let passed = !evidence.trim().is_empty();
             if passed {
                 let done_column = board.column_for_status(TaskStatus::Done).ok_or(
@@ -1355,7 +1356,7 @@ impl KanbanService {
                     format!("\nCriteria:\n{}", criteria_list.join("\n"))
                 };
                 format!(
-                    "User feedback received.{} Evidence length: {} chars.",
+                    "Task-owner verification evidence recorded (caller-supplied; not a native human acceptance).{} Evidence length: {} chars.",
                     criteria_block,
                     evidence.len()
                 )

@@ -2257,11 +2257,19 @@ fn task_verify_pass() {
         .unwrap();
     svc.task_move(task.id, TaskStatus::Review, owner).unwrap();
 
-    let (verified, _verif) = svc
+    let (verified, verification) = svc
         .task_verify(task.id, "The code compiles successfully", owner)
         .unwrap();
     assert_eq!(verified.status, TaskStatus::Done);
     assert!(verified.verification.as_ref().unwrap().passed);
+    assert!(
+        verification
+            .reasoning
+            .contains("not a native human acceptance"),
+        "verification must not claim native human authority: {}",
+        verification.reasoning
+    );
+    assert!(!verification.reasoning.contains("User feedback received"));
 }
 
 #[test]

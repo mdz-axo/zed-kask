@@ -104,7 +104,7 @@ pub struct ProjectDetail {
     pub changes: u64,
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct FramingDocumentView {
     #[serde(default)]
     pub focal_question: String,
@@ -119,7 +119,62 @@ pub struct FramingDocumentView {
     #[serde(default)]
     pub out_of_scope: Vec<String>,
     #[serde(default)]
+    pub stakeholders: Vec<FramingStakeholderView>,
+    #[serde(default)]
+    pub use_case: String,
+    #[serde(default)]
     pub success_criteria: Vec<String>,
+    #[serde(default)]
+    pub constraints: Vec<String>,
+    #[serde(default)]
+    pub surfaced_assumptions: Vec<String>,
+    #[serde(default)]
+    pub exploration_prompts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct FramingStakeholderView {
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub primary_concern: String,
+    #[serde(default)]
+    pub likely_blind_spots: Vec<String>,
+    #[serde(default = "default_include_as_persona")]
+    pub include_as_persona: bool,
+}
+
+fn default_include_as_persona() -> bool {
+    true
+}
+
+/// Build the complete answers document required by `scenario_frame_document`.
+/// The server replaces the stored framing document, so an edit must carry
+/// every field that the charter form does not edit.
+pub fn framing_answers_for_charter_edit(
+    framing: &FramingDocumentView,
+    focal_question: &str,
+    decision_at_stake: &str,
+    time_horizon: &str,
+    action_deadline: &str,
+) -> serde_json::Value {
+    let mut answers = serde_json::json!({
+        "focal_question": focal_question,
+        "decision_at_stake": decision_at_stake,
+        "time_horizon": if time_horizon.is_empty() { "strategic" } else { time_horizon },
+        "in_scope": framing.in_scope,
+        "out_of_scope": framing.out_of_scope,
+        "stakeholders": framing.stakeholders,
+        "use_case": if framing.use_case.is_empty() { "landscape_exploration" } else { framing.use_case.as_str() },
+        "success_criteria": framing.success_criteria,
+        "constraints": framing.constraints,
+        "surfaced_assumptions": framing.surfaced_assumptions,
+        "exploration_prompts": framing.exploration_prompts,
+    });
+    if !action_deadline.is_empty() {
+        answers["action_deadline"] = serde_json::Value::String(action_deadline.to_string());
+    }
+    answers
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -233,7 +288,7 @@ impl EventNodeView {
             "question": self.question,
             "deadline": self.deadline,
             "time_horizon": if self.time_horizon.is_empty() { "strategic" } else { &self.time_horizon },
-            "scenario_type": if self.scenario_type.is_empty() { "company_analysis" } else { &self.scenario_type },
+            "scenario_type": if self.scenario_type.is_empty() { "strategic_decision" } else { &self.scenario_type },
             "subject": self.subject,
             "probability": self.probability,
             "basis": self.basis,
@@ -914,7 +969,7 @@ mod tests {
             last_tree: Some(EventTreeView {
                 subject: "ACME".into(),
                 time_horizon: "tactical".into(),
-                scenario_type: "company_analysis".into(),
+                scenario_type: "strategic_decision".into(),
                 event_count: 2,
                 joint_probability: 0.48,
                 root_ids: vec!["e1".into()],
@@ -927,7 +982,7 @@ mod tests {
                         question: "Is supplier ready by Nov?".into(),
                         deadline: "2026-11-20".into(),
                         time_horizon: "tactical".into(),
-                        scenario_type: "company_analysis".into(),
+                        scenario_type: "strategic_decision".into(),
                         subject: "ACME".into(),
                         probability: 0.6,
                         marginal_probability: 0.6,
@@ -946,7 +1001,7 @@ mod tests {
                         question: "Does v2 ship by Dec?".into(),
                         deadline: "2026-12-05".into(),
                         time_horizon: "tactical".into(),
-                        scenario_type: "company_analysis".into(),
+                        scenario_type: "strategic_decision".into(),
                         subject: "ACME".into(),
                         probability: 0.5,
                         marginal_probability: 0.56,

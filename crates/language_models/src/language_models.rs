@@ -13,18 +13,17 @@ mod settings;
 
 pub use crate::extension::init_proxy as init_extension_proxy;
 
-use crate::provider::anthropic::AnthropicLanguageModelProvider;
 use crate::provider::anthropic_compatible::AnthropicCompatibleLanguageModelProvider;
 use crate::provider::cloud::CloudLanguageModelProvider;
-use crate::provider::google::GoogleLanguageModelProvider;
+use crate::provider::deepseek::DeepSeekLanguageModelProvider;
 use crate::provider::llama_cpp::LlamaCppLanguageModelProvider;
 use crate::provider::lmstudio::LmStudioLanguageModelProvider;
+use crate::provider::mistral::MistralLanguageModelProvider;
 use crate::provider::ollama::OllamaLanguageModelProvider;
-use crate::provider::open_ai::OpenAiLanguageModelProvider;
 use crate::provider::open_ai_compatible::OpenAiCompatibleLanguageModelProvider;
 use crate::provider::open_router::OpenRouterLanguageModelProvider;
+use crate::provider::opencode::OpenCodeLanguageModelProvider;
 use crate::provider::runpod::RunpodLanguageModelProvider;
-use crate::provider::vercel_ai_gateway::VercelAiGatewayLanguageModelProvider;
 pub use crate::settings::*;
 
 pub fn init(user_store: Entity<UserStore>, client: Arc<Client>, cx: &mut App) {
@@ -256,22 +255,6 @@ fn register_language_model_providers(
         cx,
     );
     registry.register_provider(
-        Arc::new(AnthropicLanguageModelProvider::new(
-            client.http_client(),
-            credentials_provider.clone(),
-            cx,
-        )),
-        cx,
-    );
-    registry.register_provider(
-        Arc::new(OpenAiLanguageModelProvider::new(
-            client.http_client(),
-            credentials_provider.clone(),
-            cx,
-        )),
-        cx,
-    );
-    registry.register_provider(
         Arc::new(OllamaLanguageModelProvider::new(
             client.http_client(),
             credentials_provider.clone(),
@@ -304,7 +287,23 @@ fn register_language_model_providers(
         cx,
     );
     registry.register_provider(
-        Arc::new(GoogleLanguageModelProvider::new(
+        Arc::new(DeepSeekLanguageModelProvider::new(
+            client.http_client(),
+            credentials_provider.clone(),
+            cx,
+        )),
+        cx,
+    );
+    registry.register_provider(
+        MistralLanguageModelProvider::global(
+            client.http_client(),
+            credentials_provider.clone(),
+            cx,
+        ),
+        cx,
+    );
+    registry.register_provider(
+        Arc::new(OpenCodeLanguageModelProvider::new(
             client.http_client(),
             credentials_provider.clone(),
             cx,
@@ -314,21 +313,15 @@ fn register_language_model_providers(
     registry.register_provider(
         Arc::new(OpenRouterLanguageModelProvider::new(
             client.http_client(),
-            credentials_provider.clone(),
-            cx,
-        )),
-        cx,
-    );
-    registry.register_provider(
-        Arc::new(VercelAiGatewayLanguageModelProvider::new(
-            client.http_client(),
             credentials_provider,
             cx,
         )),
         cx,
     );
-    // zed-kask: D117/D118/D119 — unused proprietary/subscription providers removed
-    // (copilot_chat, bedrock, mistral, deepseek, opencode, x_ai, x_ai_subscribed, openai_subscribed).
+    // zed-kask: D117/D118/D119/D131 — direct proprietary/subscription and
+    // closed-model gateways are not registered. Open-model frameworks
+    // (DeepSeek, Mistral, OpenCode) and explicit user-configured compatible
+    // endpoints are registered separately.
 }
 
 #[cfg(test)]
@@ -377,10 +370,6 @@ mod tests {
             "name": "probe", "description": "JSON text tool", "input_schema": parameters
         }));
         assert_eq!(anthropic["input_schema"], parameters);
-        let google = round_trip::<google_ai::FunctionDeclaration>(&serde_json::json!({
-            "name": "probe", "description": "JSON text tool", "parametersJsonSchema": parameters
-        }));
-        assert_eq!(google["parametersJsonSchema"], parameters);
     }
 
     // zed-kask: D93 — the local `FakeCredentialsProvider` struct was removed at
@@ -603,7 +592,6 @@ mod tests {
     fn runpod_is_a_dedicated_provider_not_openai_compatible(cx: &mut App) {
         let (client, credentials_provider) = init_test(cx);
         let user_store = cx.new(|cx| UserStore::new(client.clone(), cx));
-        // The Cloud provider reads the LLM token listener global.
         client::RefreshLlmTokenListener::register(client.clone(), user_store.clone(), cx);
         let registry = cx.new(|_| LanguageModelRegistry::default());
         registry.update(cx, |registry, cx| {
@@ -636,5 +624,66 @@ mod tests {
                 .is_some(),
             "OpenRouter (a dedicated-provider control) must also be registered"
         );
+    }
+
+    #[gpui::test]
+    fn direct_closed_company_gateways_are_not_registered(cx: &mut App) {
+        let (client, credentials_provider) = init_test(cx);
+        let user_store = cx.new(|cx| UserStore::new(client.clone(), cx));
+        client::RefreshLlmTokenListener::register(client.clone(), user_store.clone(), cx);
+        let registry = cx.new(|_| LanguageModelRegistry::default());
+        registry.update(cx, |registry, cx| {
+            register_language_model_providers(
+                registry,
+                user_store,
+                client,
+                credentials_provider,
+                cx,
+            );
+        });
+        registry.read_with(cx, |registry, _| {
+            for id in ["anthropic", "openai", "google", "vercel_ai_gateway", "x_ai"] {
+                assert!(
+                    registry
+                        .provider(&LanguageModelProviderId::from(id.to_string()))
+                        .is_none(),
+                    "{id} is a direct closed-company gateway and must not be registered"
+                );
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn providers_do_not_nominate_implicit_defaults(cx: &mut App) {
+        let (client, credentials_provider) = init_test(cx);
+        let user_store = cx.new(|cx| UserStore::new(client.clone(), cx));
+        client::RefreshLlmTokenListener::register(client.clone(), user_store.clone(), cx);
+        let registry = cx.new(|_| LanguageModelRegistry::default());
+        registry.update(cx, |registry, cx| {
+            register_language_model_providers(
+                registry,
+                user_store,
+                client,
+                credentials_provider,
+                cx,
+            );
+        });
+        registry.read_with(cx, |registry, _| {
+            for provider in registry.providers() {
+                let id = provider.id().0;
+                assert!(
+                    provider.default_model(cx).is_none(),
+                    "{id} nominated a default model"
+                );
+                assert!(
+                    provider.default_fast_model(cx).is_none(),
+                    "{id} nominated a default fast model"
+                );
+                assert!(
+                    provider.recommended_models(cx).is_empty(),
+                    "{id} nominated recommended models"
+                );
+            }
+        });
     }
 }

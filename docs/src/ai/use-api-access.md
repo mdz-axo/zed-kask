@@ -13,18 +13,10 @@ Paid API credits, usage billing, and top-ups are API access, even when you pay t
 
 Zed supports these first-class API providers for model-backed Zed AI features:
 
-- [Anthropic](#anthropic)
-  - [Custom Anthropic Models](#anthropic-custom-models)
-- [OpenAI API](#openai)
-  - [Custom OpenAI Models](#openai-custom-models)
-- [Google AI](#google-ai)
-  - [Custom Google AI Models](#google-ai-custom-models)
 - [Mistral](#mistral)
   - [Custom Mistral Models](#mistral-custom-models)
 - [DeepSeek](#deepseek)
   - [Custom DeepSeek Models](#deepseek-custom-models)
-- [xAI](#xai)
-  - [Custom xAI Models](#xai-custom-models)
 - [OpenCode API](#opencode)
   - [Custom OpenCode Models](#opencode-custom-models)
 - [Anthropic-compatible endpoints](#anthropic-compatible)
@@ -45,19 +37,14 @@ Most API-access providers can be configured on the **Settings → AI → LLM Pro
 
 Zed also reads provider-specific environment variables. Non-empty [environment variables](../environment.md) take precedence over keychain values. If a key comes from an environment variable, unset the variable and restart Zed to stop using it.
 
-| Provider          | Environment variable                                  |
-| ----------------- | ----------------------------------------------------- |
-| Anthropic         | `ANTHROPIC_API_KEY`                                   |
-| OpenAI            | `OPENAI_API_KEY`                                      |
-| Google AI         | `GEMINI_API_KEY`, falling back to `GOOGLE_AI_API_KEY` |
-| Mistral           | `MISTRAL_API_KEY`                                     |
-| DeepSeek          | `DEEPSEEK_API_KEY`                                    |
-| xAI               | `XAI_API_KEY`                                         |
-| OpenCode          | `OPENCODE_API_KEY`                                    |
-| OpenRouter        | `OPENROUTER_API_KEY`                                  |
-| Vercel AI Gateway | `VERCEL_AI_GATEWAY_API_KEY`                           |
-| Ollama            | `OLLAMA_API_KEY`                                      |
-| LM Studio         | `LMSTUDIO_API_KEY`                                    |
+| Provider   | Environment variable |
+| ---------- | -------------------- |
+| Mistral    | `MISTRAL_API_KEY`    |
+| DeepSeek   | `DEEPSEEK_API_KEY`   |
+| OpenCode   | `OPENCODE_API_KEY`   |
+| OpenRouter | `OPENROUTER_API_KEY` |
+| Ollama     | `OLLAMA_API_KEY`     |
+| LM Studio  | `LMSTUDIO_API_KEY`   |
 
 OpenAI-compatible provider environment variables are generated from the configured provider ID as upper snake case plus `_API_KEY`. For example, provider ID `my-gateway` uses `MY_GATEWAY_API_KEY`.
 
@@ -70,7 +57,7 @@ Configure them with `language_models.<provider>.custom_headers`:
 ```json [settings]
 {
   "language_models": {
-    "openai": {
+    "open_router": {
       "custom_headers": {
         "Fancy-Auth": "Bearer <your-fancy-key>",
         "X-My-Tag": "zed"
@@ -80,7 +67,7 @@ Configure them with `language_models.<provider>.custom_headers`:
 }
 ```
 
-`custom_headers` is supported by Amazon Bedrock, Anthropic, DeepSeek, Google AI, LM Studio, Mistral, Ollama, OpenAI, OpenAI-compatible providers, OpenCode, OpenRouter, [Vercel AI Gateway](./use-a-gateway.md), and xAI.
+`custom_headers` is supported by Anthropic-compatible providers, DeepSeek, LM Studio, Mistral, Ollama, OpenAI-compatible providers, OpenCode, and OpenRouter.
 
 Headers managed by Zed for each provider, such as `Authorization`, `Content-Type`, `Accept`, and provider-specific authentication headers, are ignored with a warning if you try to override them.
 
@@ -91,142 +78,6 @@ Zed LLM providers for Zed AI features are initialized in the local Zed app. In S
 Terminal Threads may run their own processes and use their own remote or local environment. See [Terminal Threads](./terminal-threads.md).
 
 ## Provider Notes {#provider-notes}
-
-### Anthropic {#anthropic}
-
-Use Anthropic API access when you have an Anthropic API key or API credits. Claude Pro and Max subscriptions are separate; see [Use an Existing Subscription](./use-an-existing-subscription.md#claude).
-
-1. Sign up for Anthropic and [create an API key](https://console.anthropic.com/settings/keys).
-2. Make sure your Anthropic account has API credits.
-3. Open Agent Settings with {#action agent::OpenSettings} and go to the Anthropic section.
-4. Enter your Anthropic API key.
-
-Zed also reads `ANTHROPIC_API_KEY` from the local Zed process environment.
-
-#### Custom Anthropic Models {#anthropic-custom-models}
-
-Add custom Anthropic models in settings when you need an alternate model ID,
-display name, context window, output limit, tool override, or thinking mode.
-
-```json [settings]
-{
-  "language_models": {
-    "anthropic": {
-      "available_models": [
-        {
-          "name": "claude-3-5-sonnet-20240620",
-          "display_name": "Sonnet 2024-June",
-          "max_tokens": 128000,
-          "max_output_tokens": 2560,
-          "tool_override": "some-model-that-supports-toolcalling"
-        }
-      ]
-    }
-  }
-}
-```
-
-For Anthropic models that support extended thinking, add a `mode` configuration:
-
-```json [settings]
-{
-  "language_models": {
-    "anthropic": {
-      "available_models": [
-        {
-          "name": "claude-sonnet-4-latest",
-          "display_name": "claude-sonnet-4-thinking",
-          "max_tokens": 200000,
-          "mode": {
-            "type": "thinking",
-            "budget_tokens": 4096
-          }
-        }
-      ]
-    }
-  }
-}
-```
-
-### OpenAI API {#openai}
-
-Use OpenAI API access when you have an OpenAI API key or API billing. ChatGPT Plus and Pro subscriptions use a different setup path; see [Use an Existing Subscription](./use-an-existing-subscription.md#chatgpt).
-
-1. Visit the OpenAI platform and [create an API key](https://platform.openai.com/account/api-keys).
-2. Make sure your OpenAI account has credits or billing enabled.
-3. Open Agent Settings with {#action agent::OpenSettings} and go to the OpenAI section.
-4. Enter your OpenAI API key.
-
-Zed also reads `OPENAI_API_KEY` from the local Zed process environment.
-
-#### Custom OpenAI Models {#openai-custom-models}
-
-Add custom OpenAI models in your settings file when you need alternate model IDs, preview releases, or custom request parameters.
-
-```json [settings]
-{
-  "language_models": {
-    "openai": {
-      "available_models": [
-        {
-          "name": "gpt-5.2",
-          "display_name": "gpt-5.2 high",
-          "reasoning_effort": "high",
-          "max_tokens": 272000,
-          "max_completion_tokens": 20000
-        }
-      ]
-    }
-  }
-}
-```
-
-You must provide the model's context window in `max_tokens`. For reasoning-focused models, set `max_completion_tokens` to avoid high reasoning-token costs.
-
-### Google AI {#google-ai}
-
-Use Google AI API access when you have a Gemini API key.
-
-1. Go to Google AI Studio and [create an API key](https://aistudio.google.com/app/apikey).
-2. Open [Agent Settings](./agent-settings.md) with {#action agent::OpenSettings} and go to the Google AI section.
-3. Enter your Google AI API key.
-
-Zed reads `GEMINI_API_KEY`, falling back to `GOOGLE_AI_API_KEY`, from the local Zed process environment.
-
-#### Custom Google AI Models {#google-ai-custom-models}
-
-Add custom Google AI models when you need a specific Gemini model version,
-including experimental models, or a thinking-mode configuration.
-
-```json [settings]
-{
-  "language_models": {
-    "google": {
-      "available_models": [
-        {
-          "name": "gemini-3.1-pro-preview",
-          "display_name": "Gemini 3.1 Pro",
-          "max_tokens": 1000000,
-          "mode": {
-            "type": "thinking",
-            "budget_tokens": 24000
-          }
-        },
-        {
-          "name": "gemini-3-flash-preview",
-          "display_name": "Gemini 3 Flash (Thinking)",
-          "max_tokens": 1000000,
-          "mode": {
-            "type": "thinking",
-            "budget_tokens": 24000
-          }
-        }
-      ]
-    }
-  }
-}
-```
-
 ### Mistral {#mistral}
 
 Use Mistral API access when you have a Mistral API key.
@@ -295,46 +146,6 @@ limits, or a custom endpoint.
           "display_name": "DeepSeek V4 Pro",
           "max_tokens": 1000000,
           "max_output_tokens": 384000
-        }
-      ]
-    }
-  }
-}
-```
-
-### xAI {#xai}
-
-Use xAI API access when you have an xAI API key.
-
-1. [Create an API key in the xAI Console](https://console.x.ai/team/default/api-keys).
-2. Open Agent Settings with {#action agent::OpenSettings} and go to the xAI section.
-3. Enter your xAI API key.
-
-Zed also reads `XAI_API_KEY` from the local Zed process environment.
-
-#### Custom xAI Models {#xai-custom-models}
-
-Add custom xAI models when you need alternate Grok model IDs, custom limits,
-image support, or a custom endpoint.
-
-```json [settings]
-{
-  "language_models": {
-    "x_ai": {
-      "api_url": "https://api.x.ai/v1",
-      "available_models": [
-        {
-          "name": "grok-1.5",
-          "display_name": "Grok 1.5",
-          "max_tokens": 131072,
-          "max_output_tokens": 8192
-        },
-        {
-          "name": "grok-1.5v",
-          "display_name": "Grok 1.5V (Vision)",
-          "max_tokens": 131072,
-          "max_output_tokens": 8192,
-          "supports_images": true
         }
       ]
     }
@@ -416,6 +227,7 @@ The available configuration options for custom OpenCode models are:
 
 Custom OpenCode models are listed in the model dropdown in the Agent Panel.
 
+
 ### Anthropic-Compatible Endpoints {#anthropic-compatible}
 
 Use an Anthropic-compatible endpoint when a service implements Anthropic's [Messages API](https://docs.anthropic.com/en/api/messages) (`/v1/messages`) and gives you a custom base URL, model ID, and API key.
@@ -462,7 +274,7 @@ Enable `prompt_caching` to send explicit `cache_control` breakpoints for [prompt
 
 The optional `custom_headers` map adds extra headers to every request, which some providers require. Headers managed by Zed (such as `X-Api-Key` and `Anthropic-Version`) cannot be overridden.
 
-Models also support the optional `default_temperature`, `extra_beta_headers` (sent as `anthropic-beta` headers), `mode`, and `tool_override` fields, which behave the same as in [Custom Anthropic Models](#anthropic-custom-models).
+Models also support the optional `default_temperature`, `extra_beta_headers` (sent as `anthropic-beta` headers), `mode`, and `tool_override` fields. These fields configure the compatible endpoint only; they do not create a direct Anthropic gateway.
 
 Enter the API key in the provider settings UI or set the generated environment variable (`<PROVIDER_NAME>_API_KEY`; in the example above, `SOME_PROVIDER_API_KEY`). Do not put API keys in `settings.json`.
 

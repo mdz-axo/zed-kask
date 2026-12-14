@@ -26,12 +26,7 @@ pub fn clone_and_open(
             let mut paths = destination_prompt.await.ok()?.ok()??;
             let mut destination_dir = paths.pop()?;
 
-            let repo_name = repo_url
-                .split('/')
-                .next_back()
-                .map(|name| name.trim_suffix(".git"))
-                .unwrap_or("repository")
-                .to_owned();
+            let repo_name = repository_directory_name(repo_url.as_ref());
 
             let clone_task = workspace
                 .update(cx, |workspace, cx| {
@@ -156,4 +151,18 @@ pub fn clone_and_open(
             Some(())
         })
         .detach();
+}
+
+fn repository_directory_name(url: &str) -> String {
+    let trimmed = url.trim_end_matches('/');
+    let last = trimmed
+        .rsplit(['/', ':'])
+        .next()
+        .unwrap_or("repository")
+        .trim_end_matches(".git");
+    if last.is_empty() {
+        "repository".to_string()
+    } else {
+        last.to_string()
+    }
 }

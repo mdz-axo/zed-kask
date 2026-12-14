@@ -32,7 +32,6 @@ struct OpenCard {
 struct ConditionCard {
     task_id: String,
     status: TaskStatus,
-    latest_comment: Option<(String, chrono::DateTime<chrono::Utc>)>,
 }
 
 pub struct BoardAlertEscalationSink {
@@ -195,8 +194,8 @@ impl BoardAlertEscalationSink {
     /// Find the open card carrying `condition` for the delivery path.
     ///
     /// Unlike `open_cards`, this never parses `algedonic-context`: delivery
-    /// needs only identity, status, and the latest comment, so a malformed
-    /// recovery signal cannot warn on the alert-delivery path.
+    /// needs only identity and status, so a malformed recovery signal cannot
+    /// warn on the alert-delivery path.
     async fn find_condition_card(&self, condition: &str) -> Result<Option<ConditionCard>, String> {
         let tasks = self.list_board_tasks().await?;
         for task in &tasks {
@@ -209,11 +208,9 @@ impl BoardAlertEscalationSink {
             if marker_value(description, CONDITION_MARKER) != Some(condition) {
                 continue;
             }
-            let latest_comment = card_latest_comment(task, task_id);
             return Ok(Some(ConditionCard {
                 task_id: task_id.to_string(),
                 status,
-                latest_comment,
             }));
         }
         Ok(None)
@@ -320,46 +317,6 @@ fn card_task_id(task: &Value) -> Result<&str, String> {
         .ok_or_else(|| "kanban_task_list: missing task_id".to_string())
 }
 
-fn card_latest_comment(
-    task: &Value,
-    task_id: &str,
-) -> Option<(String, chrono::DateTime<chrono::Utc>)> {
-    task.get("activity")
-        .filter(|activity| !activity.is_null() && activity["kind"] == "comment")
-        .and_then(|activity| {
-            let parsed = activity["text"].as_str().zip(activity["at"].as_str())
-                .and_then(|(text, at)| chrono::DateTime::parse_from_rfc3339(at).ok()
-                    .map(|time| (text.to_string(), time.with_timezone(&chrono::Utc))));
-            if parsed.is_none() {
-                tracing::warn!(target: "reg.alert", task_id, "Board activity timestamp unreadable; retaining repeat comment");
-            }
-            parsed
-        })
-}
-
-fn repeat_note(output: &str, was_in_review: bool) -> String {
-    if was_in_review {
-        format!("Re-degraded before verification: {output}")
-    } else {
-        format!("Repeated: {output}")
-    }
-}
-
-/// D63 already emits an hourly steady-state heartbeat. Mirror that cadence
-/// on a card only when its latest comment is an identical alert; changed
-/// observations and re-degradation remain immediate.
-fn should_record_repeat(
-    was_in_review: bool,
-    latest_comment: Option<&(String, chrono::DateTime<chrono::Utc>)>,
-    note: &str,
-    now: chrono::DateTime<chrono::Utc>,
-) -> bool {
-    was_in_review
-        || latest_comment.is_none_or(|(body, at)| {
-            body != note || now.signed_duration_since(at.to_owned()) >= chrono::Duration::hours(1)
-        })
-}
-
 /// Parse the `recovery_signal` member of an algedonic-context object.
 ///
 /// The writer (`deliver_alert_to_board`) serializes a missing recovery
@@ -409,20 +366,19 @@ impl AlertEscalationSink for BoardAlertEscalationSink {
             .await
             .map_err(AlertPersistError::BoardRead)?
         {
-            let was_in_review = card.status == TaskStatus::Review;
-            let note = repeat_note(output, was_in_review);
-            if should_record_repeat(
-                was_in_review,
-                card.latest_comment.as_ref(),
-                &note,
-                chrono::Utc::now(),
-            ) {
-                self.comment(&card.task_id, note)
-                    .await
-                    .map_err(AlertPersistError::BoardWrite)?;
-            }
-            if was_in_review {
-                // A fresh bad observation invalidates the unverified recovery.
+            // The open card already holds this condition and stays its one
+            // record until the operator decides: a persisting condition adds
+            // no repeat comment, even as the observed value changes
+            // (operator ruling 2026-12-13).
+            if card.status == TaskStatus::Review {
+                // Re-degradation is a different event: a fresh bad observation
+                // invalidates the unverified recovery, so it is recorded at once.
+                self.comment(
+                    &card.task_id,
+                    format!("Re-degraded before verification: {output}"),
+                )
+                .await
+                .map_err(AlertPersistError::BoardWrite)?;
                 // Review → In Progress is one standard backward transition.
                 self.call(
                     KANBAN_TASK_MOVE_TOOL,
@@ -590,35 +546,166 @@ mod tests {
         );
     }
 
-    /// expect: "An unchanged open alert still leaves an hourly board heartbeat" [P9]
+    /// An alert message whose tail carries the observed value. The condition
+    /// is the text before " — ", so every such message is one condition.
+    fn drift_message(observed: &str) -> String {
+        format!("skill_feedback_drift:demo-skill — outcome success rate {observed}")
+    }
+
+    fn comment_count(names: &[String]) -> usize {
+        names
+            .iter()
+            .filter(|name| *name == "kanban_task_comment")
+            .count()
+    }
+
+    /// expect: "A persisting condition keeps one card and adds no repeat
+    /// comment, even when the observed value changes" [P9]
     #[tokio::test]
-    async fn stale_repeat_activity_records_a_new_comment() {
-        for at in ["2000-01-01T00:00:00Z", "not-a-timestamp"] {
-            let recorder = Recorder::with_replies(vec![
-                board(),
-                json!({ "tasks": [{
-                    "task_id": "t", "status": "backlog",
-                    "description": "algedonic-condition: degraded",
-                    "activity": { "kind": "comment", "text": "Repeated: degraded — value 30", "at": at },
-                }] }),
-                json!({ "comment_id": "c" }),
-            ]);
+    async fn persisting_condition_keeps_one_card_without_repeat_comments() {
+        let condition = "skill_feedback_drift:demo-skill";
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [] }),
+            json!({ "task_id": "t" }),
+            json!({ "tasks": [condition_task("backlog", condition)] }),
+            json!({ "tasks": [condition_task("in_progress", condition)] }),
+            json!({ "tasks": [condition_task("backlog", condition)] }),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder.clone());
+
+        assert_eq!(
+            sink.try_persist_alert(&drift_message("0%"), 0.5, "{}")
+                .await
+                .expect("first report"),
+            AlertDeliveryOutcome::Confirmed(Some("t".into()))
+        );
+        for observed in ["0%", "0%", "40%"] {
             assert_eq!(
-                BoardAlertEscalationSink::new(recorder.clone())
-                    .try_persist_alert("degraded — value 30", 0.5, "{}")
+                sink.try_persist_alert(&drift_message(observed), 0.5, "{}")
                     .await
-                    .expect("repeat"),
+                    .expect("persisting condition"),
                 AlertDeliveryOutcome::Confirmed(None)
             );
             assert_eq!(
-                recorder.names(),
-                [
-                    "kanban_board_list",
-                    "kanban_task_list",
-                    "kanban_task_comment"
-                ]
+                comment_count(&recorder.names()),
+                0,
+                "a persisting condition adds no comment as the value changes"
             );
         }
+        assert_eq!(
+            recorder.names(),
+            [
+                "kanban_board_list",
+                "kanban_task_list",
+                "kanban_task_create",
+                "kanban_task_list",
+                "kanban_task_list",
+                "kanban_task_list",
+            ],
+            "one card; a persisting condition opens no second card"
+        );
+    }
+
+    /// expect: "An alert card stays open with its first text until the
+    /// operator records a decision" [P9]
+    #[tokio::test]
+    async fn alert_card_stays_open_with_its_first_text_until_dispositioned() {
+        let condition = "skill_feedback_drift:demo-skill";
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [] }),
+            json!({ "task_id": "t" }),
+            json!({ "tasks": [condition_task("backlog", condition)] }),
+            json!({ "tasks": [condition_task("backlog", condition)] }),
+            json!({ "tasks": [condition_task("backlog", condition)] }),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder.clone());
+
+        sink.try_persist_alert(&drift_message("0%"), 0.5, "{}")
+            .await
+            .expect("first report");
+        sink.try_persist_alert(&drift_message("40%"), 0.5, "{}")
+            .await
+            .expect("persisting condition");
+        assert_eq!(
+            recorder.names(),
+            [
+                "kanban_board_list",
+                "kanban_task_list",
+                "kanban_task_create",
+                "kanban_task_list",
+            ],
+            "nothing moves, comments on or rewrites the card before a decision"
+        );
+        assert_eq!(
+            recorder.calls.lock().expect("calls")[2].1["title"],
+            drift_message("0%"),
+            "the card keeps the text of its first report"
+        );
+        let card = sink
+            .find_condition_card(condition)
+            .await
+            .expect("read")
+            .expect("the card stays open");
+        assert_eq!(card.status, TaskStatus::Backlog);
+        assert_eq!(sink.awaiting_review_count().await.expect("status count"), 1);
+    }
+
+    /// expect: "A condition that cleared and was decided, then deviates
+    /// again, is reported once" [P9]
+    #[tokio::test]
+    async fn condition_that_clears_then_deviates_again_is_reported_once() {
+        let condition = "skill_feedback_drift:demo-skill";
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [] }),
+            json!({ "task_id": "first" }),
+            json!({ "tasks": [condition_task("backlog", condition)] }),
+            // The operator decided the first card; the condition cleared.
+            json!({ "tasks": [condition_task("done", condition)] }),
+            json!({ "task_id": "second" }),
+            json!({ "tasks": [condition_task("backlog", condition)] }),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder.clone());
+
+        assert_eq!(
+            sink.try_persist_alert(&drift_message("0%"), 0.5, "{}")
+                .await
+                .expect("first report"),
+            AlertDeliveryOutcome::Confirmed(Some("first".into()))
+        );
+        assert_eq!(
+            sink.try_persist_alert(&drift_message("0%"), 0.5, "{}")
+                .await
+                .expect("persisting condition"),
+            AlertDeliveryOutcome::Confirmed(None)
+        );
+        assert_eq!(
+            sink.try_persist_alert(&drift_message("20%"), 0.5, "{}")
+                .await
+                .expect("renewed deviation"),
+            AlertDeliveryOutcome::Confirmed(Some("second".into()))
+        );
+        assert_eq!(
+            sink.try_persist_alert(&drift_message("30%"), 0.5, "{}")
+                .await
+                .expect("persisting again"),
+            AlertDeliveryOutcome::Confirmed(None)
+        );
+        assert_eq!(
+            recorder.names(),
+            [
+                "kanban_board_list",
+                "kanban_task_list",
+                "kanban_task_create",
+                "kanban_task_list",
+                "kanban_task_list",
+                "kanban_task_create",
+                "kanban_task_list",
+            ],
+            "the renewed deviation is reported once"
+        );
     }
 
     #[tokio::test]
@@ -745,82 +832,6 @@ mod tests {
         assert_eq!(signal.metric.as_str(), "tool_reliability");
     }
 
-    #[test]
-    fn repeat_note_distinguishes_re_degradation() {
-        assert_eq!(repeat_note("out", false), "Repeated: out");
-        assert_eq!(
-            repeat_note("out", true),
-            "Re-degraded before verification: out"
-        );
-    }
-
-    #[test]
-    fn repeat_policy_records_without_a_latest_comment() {
-        assert!(should_record_repeat(
-            false,
-            None,
-            "Repeated: out",
-            chrono::Utc::now()
-        ));
-    }
-
-    #[test]
-    fn repeat_policy_records_a_changed_note_immediately() {
-        let now = chrono::Utc::now();
-        let latest = (
-            "Repeated: old".to_string(),
-            now - chrono::Duration::minutes(5),
-        );
-        assert!(should_record_repeat(
-            false,
-            Some(&latest),
-            "Repeated: new",
-            now
-        ));
-    }
-
-    #[test]
-    fn repeat_policy_suppresses_an_identical_note_within_the_hour() {
-        let now = chrono::Utc::now();
-        let latest = (
-            "Repeated: same".to_string(),
-            now - chrono::Duration::minutes(59),
-        );
-        assert!(!should_record_repeat(
-            false,
-            Some(&latest),
-            "Repeated: same",
-            now
-        ));
-    }
-
-    #[test]
-    fn repeat_policy_records_an_identical_note_after_the_hour() {
-        let now = chrono::Utc::now();
-        let latest = (
-            "Repeated: same".to_string(),
-            now - chrono::Duration::hours(1),
-        );
-        assert!(should_record_repeat(
-            false,
-            Some(&latest),
-            "Repeated: same",
-            now
-        ));
-    }
-
-    #[test]
-    fn re_degradation_is_always_recorded() {
-        let now = chrono::Utc::now();
-        let latest = ("Re-degraded before verification: same".to_string(), now);
-        assert!(should_record_repeat(
-            true,
-            Some(&latest),
-            "Re-degraded before verification: same",
-            now
-        ));
-    }
-
     #[tokio::test]
     async fn find_condition_card_returns_only_the_matching_open_card() {
         let condition = "skill_feedback_drift:demo-skill";
@@ -840,7 +851,6 @@ mod tests {
             .expect("card");
         assert_eq!(card.task_id, "t");
         assert_eq!(card.status, TaskStatus::Backlog);
-        assert!(card.latest_comment.is_none());
     }
 
     #[tokio::test]
@@ -878,9 +888,10 @@ mod tests {
         );
     }
 
-    /// expect: "Repeated skill feedback reuses one condition card and re-degradation returns it to work"
+    /// expect: "A repeated skill condition reuses one card; re-degradation
+    /// from Review is recorded once, immediately"
     #[tokio::test]
-    async fn repeated_skill_condition_reuses_card_and_redegrades_to_in_progress() {
+    async fn repeated_skill_condition_reuses_card_and_redegrades_once() {
         let condition = "skill_feedback_drift:demo-skill";
         let output = "skill_feedback_drift:demo-skill — Skill 'demo-skill' outcome success rate declined from 100% to 0% (prior window → current window); review the skill's feedback trend and rubric";
         let context = json!({ "kind": "skill_feedback_drift", "skill_id": "demo-skill" });
@@ -889,10 +900,10 @@ mod tests {
             json!({ "tasks": [] }),
             json!({ "task_id": "t" }),
             json!({ "tasks": [condition_task("backlog", condition)] }),
-            json!({}),
             json!({ "tasks": [condition_task("review", condition)] }),
             json!({}),
             json!({}),
+            json!({ "tasks": [condition_task("in_progress", condition)] }),
         ]);
         let sink = BoardAlertEscalationSink::new(recorder.clone());
 
@@ -908,9 +919,9 @@ mod tests {
             .try_persist_alert(output, 0.5, &context.to_string())
             .await;
         assert_eq!(
-            repeated.expect("repeat"),
+            repeated.expect("persisting condition"),
             AlertDeliveryOutcome::Confirmed(None),
-            "the existing condition card receives the repeat, not a new card"
+            "the existing card retains the condition; no new card"
         );
         assert_eq!(
             recorder.names(),
@@ -919,9 +930,8 @@ mod tests {
                 "kanban_task_list",
                 "kanban_task_create",
                 "kanban_task_list",
-                "kanban_task_comment",
             ],
-            "a repeated condition must not create a second card"
+            "a persisting condition adds no repeat comment and no second card"
         );
 
         let redegraded = sink
@@ -931,16 +941,34 @@ mod tests {
             redegraded.expect("re-degrade"),
             AlertDeliveryOutcome::Confirmed(None)
         );
-        let calls = recorder.calls.lock().expect("calls");
-        let names: Vec<_> = calls.iter().map(|(name, _)| name.as_str()).collect();
+        {
+            let calls = recorder.calls.lock().expect("calls");
+            let names: Vec<_> = calls.iter().map(|(name, _)| name.as_str()).collect();
+            assert_eq!(
+                &names[names.len() - 2..],
+                ["kanban_task_comment", "kanban_task_move"],
+                "re-degradation comments once and moves the unverified card"
+            );
+            assert_eq!(
+                calls[calls.len() - 2].1["body"],
+                json!(format!("Re-degraded before verification: {output}"))
+            );
+            assert_eq!(
+                calls.last().expect("move").1["target_status"],
+                json!("in_progress")
+            );
+        }
+
         assert_eq!(
-            &names[names.len() - 2..],
-            ["kanban_task_comment", "kanban_task_move"],
-            "re-degradation comments and moves the unverified card"
+            sink.try_persist_alert(output, 0.5, &context.to_string())
+                .await
+                .expect("persisting after re-degradation"),
+            AlertDeliveryOutcome::Confirmed(None)
         );
         assert_eq!(
-            calls.last().expect("move").1["target_status"],
-            json!("in_progress")
+            comment_count(&recorder.names()),
+            1,
+            "re-degradation is recorded once, then the condition persists quietly"
         );
     }
 

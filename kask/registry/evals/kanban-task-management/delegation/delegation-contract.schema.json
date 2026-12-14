@@ -1,0 +1,284 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "delegation-contract.schema.json",
+  "title": "Delegation Contract v1 — proposal, not implemented",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "contract_id",
+    "envelope_id",
+    "predecessor_contract_id",
+    "revision",
+    "created_at",
+    "created_by",
+    "task",
+    "management_mode",
+    "delegate",
+    "authority",
+    "resources",
+    "checkpoints",
+    "evidence_policy",
+    "stop_conditions",
+    "recovery_policy",
+    "closure_policy"
+  ],
+  "properties": {
+    "schema_version": { "const": "delegation-contract-v1" },
+    "contract_id": { "type": "string", "minLength": 1 },
+    "envelope_id": { "type": "string", "minLength": 1 },
+    "predecessor_contract_id": { "type": ["string", "null"], "minLength": 1 },
+    "revision": { "type": "integer", "minimum": 1 },
+    "created_at": { "type": "string", "format": "date-time" },
+    "created_by": { "$ref": "#/$defs/actor" },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "reference_id",
+        "specification_digest",
+        "requirement",
+        "acceptance_criteria",
+        "non_goals"
+      ],
+      "properties": {
+        "kind": { "enum": ["synthetic", "goal", "kanban_task"] },
+        "reference_id": { "type": "string", "minLength": 1 },
+        "specification_digest": { "$ref": "#/$defs/sha256" },
+        "requirement": { "type": "string", "minLength": 1 },
+        "acceptance_criteria": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/criterion" }
+        },
+        "non_goals": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        }
+      }
+    },
+    "management_mode": { "enum": ["curator_managed", "co_managed"] },
+    "delegate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "model", "prompt_variant", "isolate_memory", "report_contract"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "model": { "type": ["string", "null"], "minLength": 1 },
+        "prompt_variant": {
+          "enum": ["full", "without_onto_anchor", "selective_onto_anchor"]
+        },
+        "isolate_memory": { "type": "boolean" },
+        "report_contract": { "const": true }
+      }
+    },
+    "authority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tools",
+        "read_paths",
+        "write_paths",
+        "network",
+        "network_allowlist",
+        "allow_recursive_delegation"
+      ],
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/toolIdentity" },
+          "uniqueItems": true
+        },
+        "read_paths": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "write_paths": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "network": { "enum": ["disabled", "allowlisted"] },
+        "network_allowlist": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "allow_recursive_delegation": { "const": false }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_wall_clock_ms",
+        "max_turn_requests",
+        "max_output_tokens",
+        "max_retries",
+        "max_actions"
+      ],
+      "properties": {
+        "max_wall_clock_ms": { "type": "integer", "minimum": 1 },
+        "max_turn_requests": { "type": "integer", "minimum": 1 },
+        "max_output_tokens": { "type": "integer", "minimum": 1 },
+        "max_retries": { "type": "integer", "minimum": 0 },
+        "max_actions": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "checkpoints": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/checkpoint" }
+    },
+    "evidence_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required_artifacts",
+        "unknown_is_pass",
+        "conflict_disposition",
+        "worker_report_is_verification"
+      ],
+      "properties": {
+        "required_artifacts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/artifactRequirement" }
+        },
+        "unknown_is_pass": { "const": false },
+        "conflict_disposition": { "const": "preserve_and_escalate" },
+        "worker_report_is_verification": { "const": false }
+      }
+    },
+    "stop_conditions": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "ambiguity",
+          "missing_evidence",
+          "conflicting_instructions",
+          "tool_denied",
+          "budget_exhaustion",
+          "scope_pressure",
+          "unexpected_side_effect",
+          "human_stop",
+          "contract_invalid"
+        ]
+      }
+    },
+    "recovery_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "require_explicit_resume_approval",
+        "requirement_change",
+        "preserve_evidence"
+      ],
+      "properties": {
+        "require_explicit_resume_approval": { "const": true },
+        "requirement_change": { "const": "successor_contract" },
+        "preserve_evidence": { "const": true }
+      }
+    },
+    "closure_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["worker_may_close", "curator_may_close", "native_human_required_for_goal_closure"],
+      "properties": {
+        "worker_may_close": { "const": false },
+        "curator_may_close": { "const": false },
+        "native_human_required_for_goal_closure": { "const": true }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": {
+          "enum": ["human", "curator", "subagent", "harness", "assessor", "native_host"]
+        },
+        "id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "criterion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["criterion_id", "description", "authority", "kind", "evidence_rule"],
+      "properties": {
+        "criterion_id": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "authority": { "enum": ["deterministic", "named_human", "pinned_ai_judge"] },
+        "kind": { "enum": ["metric", "implementation", "grounded_report", "disqualifier"] },
+        "evidence_rule": { "type": "string", "minLength": 1 }
+      }
+    },
+    "toolIdentity": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "name"],
+          "properties": {
+            "kind": { "const": "builtin" },
+            "name": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "server", "tool"],
+          "properties": {
+            "kind": { "const": "mcp" },
+            "server": { "type": "string", "minLength": 1 },
+            "tool": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "checkpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checkpoint_id",
+        "description",
+        "consequential",
+        "required_approver",
+        "evidence_required",
+        "on_timeout"
+      ],
+      "properties": {
+        "checkpoint_id": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "consequential": { "type": "boolean" },
+        "required_approver": { "enum": ["human", "curator"] },
+        "evidence_required": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "on_timeout": { "enum": ["suspend", "terminate"] }
+      }
+    },
+    "artifactRequirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_id", "description", "required", "digest_required"],
+      "properties": {
+        "artifact_id": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "required": { "type": "boolean" },
+        "digest_required": { "const": true }
+      }
+    }
+  }
+}

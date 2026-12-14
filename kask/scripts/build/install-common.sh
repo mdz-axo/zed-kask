@@ -522,8 +522,9 @@ publish_cleanup() {
 
 # add_to_path — make BIN_DIR reachable from the user's shell.
 #
-# Strategy 1: symlink $SYSTEM_BIN/zed-kask → $BIN_DIR/zed-kask (already in PATH
-# on all Linux/macOS). Tries without sudo first, then with sudo.
+# Strategy 1: symlink $SYSTEM_BIN/zed-kask to its BIN_DIR counterpart
+# (already in PATH on all Linux/macOS). Tries without sudo first, then with
+# sudo.
 #
 # Strategy 2: append `export PATH="$BIN_DIR:$PATH"` to the user's shell config
 # files (.profile + shell-specific rc). Idempotent — skips if the marker is
@@ -701,7 +702,6 @@ uninstall_hkask() {
             log_error "Failed to remove $SYSTEM_BIN/zed-kask (may need sudo)"
         fi
     fi
-
     # Remove CLI binary and MCP server binaries
     assert_not_zed_owned_path "$BIN_DIR" "binary removal" || return 1
     assert_kask_binary_destination "$BIN_DIR/zed-kask" || return 1
@@ -712,6 +712,31 @@ uninstall_hkask() {
     for server in "${MCP_SERVERS[@]}"; do
         if [ -f "$BIN_DIR/$server" ]; then
             rm -f "$BIN_DIR/$server"
+        fi
+    done
+    # Legacy Go Git-Nostr helpers (pre-Rust-native installs). The rejected
+    # Go toolchain installed `git-nostr`/`git-remote-nostr` into the Go bin
+    # dir and symlinked them into $BIN_DIR; the Rust-native implementation
+    # replaced them, so uninstall must clear both or the old binaries stay
+    # on PATH. Only these two names are touched — other Go tools in the
+    # same directory (goimports, gopls, ...) are the user's.
+    local go_bin="${GOBIN:-${GOPATH:-$HOME/go}/bin}"
+    go_bin="${go_bin%%:*}"
+    local legacy
+    for legacy in git-nostr git-remote-nostr; do
+        if [ -L "$BIN_DIR/$legacy" ] || [ -f "$BIN_DIR/$legacy" ]; then
+            if rm -f "$BIN_DIR/$legacy" 2>/dev/null; then
+                log "Removed legacy Go helper: $BIN_DIR/$legacy"
+            else
+                log_warning "Could not remove $BIN_DIR/$legacy (continuing)"
+            fi
+        fi
+        if [ -f "$go_bin/$legacy" ]; then
+            if rm -f "$go_bin/$legacy" 2>/dev/null; then
+                log "Removed legacy Go helper: $go_bin/$legacy"
+            else
+                log_warning "Could not remove $go_bin/$legacy (continuing)"
+            fi
         fi
     done
     # D46-2: the build-info stamp is installed alongside the binaries; it

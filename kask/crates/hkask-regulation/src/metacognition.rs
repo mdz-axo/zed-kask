@@ -124,6 +124,16 @@ pub struct HealthSnapshot {
     /// retained (or there were none); positive makes the LoopView `Stalled`
     /// so computed-but-undelivered feedback cannot read as healthy.
     pub metacognition_delivery_failures: u64,
+    /// Latest cycle's retained-disposition fraction. `None` before the first
+    /// cycle. Delivery only — not outcome.
+    pub delivery_coverage: Option<f64>,
+    /// Latest cycle's verified-outcome fraction. `None` when no outcome has
+    /// been observed; never a fabricated 0.0 or 1.0.
+    pub outcome_coverage: Option<f64>,
+    /// Retained interventions awaiting an outcome observation.
+    pub outcome_pending: u64,
+    /// Dispositions with no outcome path (Notify).
+    pub outcome_not_applicable: u64,
     /// Trust/absence assembly verdict (Fermi `LoopView`). Composes liveness,
     /// loop_model, panel_absence, and outcome_trust into a single `Reading`
     /// that distinguishes wiring-closed from turning from working.
@@ -435,6 +445,8 @@ impl MetacognitionLoop {
             || delivery_failures > 0
         {
             LoopModel::Stalled
+        } else if regulation_health.last_cycle_deviations > 0 {
+            LoopModel::Escalating
         } else {
             LoopModel::Producing
         };
@@ -466,6 +478,10 @@ impl MetacognitionLoop {
 
         let sensor_coverage = self.sensor_coverage.read().clone();
         let sensor_reading = sensor_coverage.reading();
+        let delivery_coverage = regulation_health.last_cycle_delivery_coverage;
+        let outcome_coverage = regulation_health.last_cycle_outcome_coverage;
+        let outcome_pending = regulation_health.last_cycle_outcome_pending;
+        let outcome_not_applicable = regulation_health.last_cycle_outcome_not_applicable;
         let mut snapshot = HealthSnapshot {
             timestamp: chrono::Utc::now(),
             inference_forecast: self.inference_forecast.read().clone(),
@@ -475,6 +491,10 @@ impl MetacognitionLoop {
             ledger_health,
             regulation_health,
             sensor_coverage,
+            delivery_coverage,
+            outcome_coverage,
+            outcome_pending,
+            outcome_not_applicable,
             // Filled in after `compare` produces the alerts below.
             escalation_count: 0,
             metacognition_delivery_failures: 0,

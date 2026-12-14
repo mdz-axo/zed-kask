@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use gpui::{RenderImage, SharedString};
 use hkask_ipc_wire::nostr_wire::WireEvent;
+use hkask_nostr_core::Event as VerifiedEvent;
 use hkask_panel_ui::RequestGeneration;
 use image::Frame;
 use serde::Deserialize;
@@ -1407,6 +1408,26 @@ pub(crate) struct Row {
     pub(crate) is_focus: bool,
 }
 
+impl Row {
+    /// Reconstruct the reducer's verification-by-construction input only when
+    /// the complete signed event is present. Bounded or unsigned rows return
+    /// `None`; no signature is ever fabricated from display data.
+    pub(crate) fn verified_event(&self) -> Option<VerifiedEvent> {
+        if self.event.content_truncated || self.event.tags_truncated {
+            return None;
+        }
+        let signature = self.event.sig.as_deref()?;
+        let mut raw = serde_json::to_value(&self.event).ok()?;
+        let object = raw.as_object_mut()?;
+        object.insert(
+            "pubkey".to_string(),
+            Value::String(self.event.author.clone()),
+        );
+        object.insert("sig".to_string(), Value::String(signature.to_string()));
+        VerifiedEvent::from_json(&raw.to_string()).ok()
+    }
+}
+
 /// Where a feed's events came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeedOrigin {
@@ -1784,6 +1805,7 @@ mod tests {
                 vec!["proof".into(), r#"{"amount":21,"secret":"s"}"#.into()],
             ],
             tags_truncated: false,
+            sig: None,
             served_by: vec![],
         };
         let payload = extract_nutzap_payload(&ev).expect("parses kind:9321");
@@ -1804,6 +1826,7 @@ mod tests {
             content_truncated: false,
             tags: vec![vec!["q".into(), q_id.clone(), "".into(), q_pk.clone()]],
             tags_truncated: false,
+            sig: None,
             served_by: vec![],
         };
         let mut names = BTreeMap::new();
@@ -1867,6 +1890,7 @@ mod tests {
                 ],
             ],
             tags_truncated: false,
+            sig: None,
             served_by: Vec::new(),
         };
         let all = media_all_of(&ev);
@@ -1889,6 +1913,7 @@ mod tests {
             content_truncated: false,
             tags: Vec::new(),
             tags_truncated: false,
+            sig: None,
             served_by: Vec::new(),
         };
         let prompt = format_steer_research_prompt(&ev, "Al\u{202E}ice");

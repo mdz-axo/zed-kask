@@ -23,7 +23,6 @@ pub mod completion;
 pub const ANTHROPIC_API_URL: &str = "https://api.anthropic.com";
 pub const FAST_MODE_BETA_HEADER: &str = "fast-mode-2026-02-01";
 pub const FABLE_MODEL_ID_PREFIX: &str = "claude-fable-5";
-pub const FABLE_FALLBACK_MODEL_ID: &str = "claude-opus-4-8";
 pub const THINKING_BINDING_CONTROLS_BETA_HEADER: &str = "thinking-binding-controls-2026-08-01";
 
 /// <https://platform.claude.com/docs/en/build-with-claude/compaction>

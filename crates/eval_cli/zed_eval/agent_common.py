@@ -8,10 +8,6 @@ from pathlib import Path
 from typing import Any
 
 PROVIDER_ENV_MAP = {
-    "anthropic": "ANTHROPIC_API_KEY",
-    "openai": "OPENAI_API_KEY",
-    "google": "GEMINI_API_KEY",
-    "gemini": "GEMINI_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
     "mistral": "MISTRAL_API_KEY",
 }
@@ -41,12 +37,6 @@ def add_openai_compatible_provider_env(
     if providers_json:
         env["ZED_OPENAI_COMPATIBLE_PROVIDERS"] = providers_json
 
-
-def add_anthropic_available_models_env(
-    env: dict[str, str], models_json: str | None
-) -> None:
-    if models_json:
-        env["ZED_ANTHROPIC_AVAILABLE_MODELS"] = models_json
 
 
 def add_zed_eval_env(

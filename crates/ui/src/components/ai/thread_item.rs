@@ -651,7 +651,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-1", "Linking to the Agent Panel Depending on Settings")
-                            .icon(IconName::AiOpenAi)
+                            .icon(IconName::AiZed)
                             .timestamp("15m"),
                     )
                     .into_any_element(),
@@ -681,7 +681,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-3", "Add line numbers option to FileEditBlock")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .timestamp("23h")
                             .status(AgentThreadStatus::Running),
                     )
@@ -692,7 +692,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-4", "Add line numbers option to FileEditBlock")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .timestamp("2w")
                             .worktrees(vec![ThreadItemWorktreeInfo {
                                 worktree_name: Some("link-agent-panel".into()),
@@ -709,7 +709,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-5", "Managing user and project settings interactions")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .timestamp("1mo")
                             .added(10)
                             .removed(3),
@@ -721,7 +721,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-5b", "Full metadata example")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .worktrees(vec![ThreadItemWorktreeInfo {
                                 worktree_name: Some("my-project".into()),
                                 full_path: "my-project".into(),
@@ -740,7 +740,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-5c", "Full metadata with branch")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .worktrees(vec![ThreadItemWorktreeInfo {
                                 worktree_name: Some("my-project".into()),
                                 full_path: "/worktrees/my-project/zed".into(),
@@ -759,7 +759,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-5d", "Metadata overflow with long branch name")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .worktrees(vec![ThreadItemWorktreeInfo {
                                 worktree_name: Some("my-project".into()),
                                 full_path: "/worktrees/my-project/zed".into(),
@@ -797,7 +797,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-5f", "Thread with a very long worktree name")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .worktrees(vec![ThreadItemWorktreeInfo {
                                 worktree_name: Some(
                                     "very-long-worktree-name-that-should-truncate".into(),
@@ -816,7 +816,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-5g", "Filtered thread with highlighted worktree")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .worktrees(vec![ThreadItemWorktreeInfo {
                                 worktree_name: Some("jade-glen".into()),
                                 full_path: "/worktrees/jade-glen/zed".into(),
@@ -833,7 +833,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-5h", "Thread spanning multiple worktrees")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .worktrees(vec![
                                 ThreadItemWorktreeInfo {
                                     worktree_name: Some("jade-glen".into()),
@@ -885,7 +885,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-5j", "Thread with project context")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .project_name("my-remote-server")
                             .worktrees(vec![ThreadItemWorktreeInfo {
                                 worktree_name: Some("jade-glen".into()),
@@ -903,7 +903,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-5k", "Archived thread with folder paths")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .project_paths(Arc::from(vec![
                                 PathBuf::from("/projects/zed"),
                                 PathBuf::from("/projects/zed-slides"),
@@ -944,7 +944,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-7", "Implement keyboard navigation")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .timestamp("12h")
                             .focused(true),
                     )
@@ -955,7 +955,7 @@ impl Component for ThreadItem {
                 container()
                     .child(
                         ThreadItem::new("ti-9", "Hover to see action button")
-                            .icon(IconName::AiClaude)
+                            .icon(IconName::AiZed)
                             .timestamp("6h")
                             .hovered(true)
                             .action_slot(

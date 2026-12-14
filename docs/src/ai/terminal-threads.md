@@ -43,7 +43,7 @@ If you always run the same CLI in Terminal Threads, set the `agent.terminal_init
 ```json [settings]
 {
   "agent": {
-    "terminal_init_command": "claude"
+    "terminal_init_command": "aider"
   }
 }
 ```
@@ -71,26 +71,6 @@ Unlike agent threads, Terminal Threads are closed rather than archived. They do 
 ## CLI/TUI Setup Notes {#cli-setup}
 
 Some agent CLIs and TUIs can send terminal signals, such as bell notifications or title updates, that Zed uses to show useful context in the sidebar.
-
-### Claude Code Notifications {#claude-code-notifications}
-
-Claude Code can notify you when it finishes a task or pauses for permission. To enable this, set `preferredNotifChannel` to `"terminal_bell"` in your Claude Code user settings:
-
-```json
-{
-  "preferredNotifChannel": "terminal_bell"
-}
-```
-
-You can also set this from within Claude Code by running `/config`, selecting `Local Notifications`, and choosing `Terminal Bell`.
-
-> If you run Claude Code inside tmux, bell notifications may not reach the outer terminal unless passthrough is enabled. Add this to `~/.tmux.conf`:
->
-> ```
-> set -g allow-passthrough on
-> ```
-
-For more, see the [Claude Code documentation](https://code.claude.com/docs/en/terminal-config).
 
 ### Amp Notifications {#amp-notifications}
 
@@ -145,17 +125,6 @@ export default function (pi: ExtensionAPI) {
 ```
 
 Restart Pi after adding the extension, or run `/reload` if the extension is in one of Pi's auto-discovered extension locations.
-
-### Codex Terminal Titles {#codex-terminal-titles}
-
-Codex can update the terminal title as it works, which Zed uses to show useful context for Codex Terminal Threads in the sidebar, such as the project, current status, branch, model, or task progress.
-
-To configure this from within Codex, run `/title` and use the picker to choose which fields appear and in what order. Codex saves the selection to `tui.terminal_title` in `~/.codex/config.toml`. You can also edit it directly:
-
-```toml
-[tui]
-terminal_title = ["spinner", "project-name", "run-state", "thread-title"]
-```
 
 ## Credentials and Remote Projects {#credentials-and-remote-projects}
 

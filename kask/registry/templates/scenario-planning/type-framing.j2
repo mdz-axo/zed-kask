@@ -1,4 +1,4 @@
-{# goal: Emit the MAIA per-type framing defaults for a scenario project — the type's default time horizon, subject semantics, and event question patterns, so the 7-turn framing conversation starts from the right posture. #}
+{# goal: Emit the per-type framing defaults for a scenario project — the type's default time horizon, subject semantics, and event question patterns, so the 7-turn framing conversation starts from the right posture. #}
 [inference]
 contract:
   input:
@@ -25,21 +25,24 @@ what the event questions should look like.
 
 {{ subject }}
 
-## The four MAIA types
+## The four generalized scenario types (Börjeson et al. 2006; van Notten et al. 2003; van der Heijden)
 
-- **company_update** — quarterly or other periodic updates. The subject is a
-  company; the horizon is tactical (12-18 months). The purpose is to
-  articulate the key near-term challenges and opportunities as questions to
-  watch — having a framework for tracking progress matters more than getting
-  the probabilities right on the first pass.
-- **company_analysis** — investment thesis construction. The subject is a
-  company; the horizon is strategic (3-5 years). Events should stress the
-  thesis's load-bearing assumptions.
-- **emerging_economic** — short-term disruption or sector-level economic
-  shifts. The subject may be a country, an industry, or the path of a
-  specific technology; the horizon is tactical to strategic.
-- **economic_potential** — long-term economic driver analysis. The subject
-  semantics match emerging_economic; the horizon is long-term (7-10 years).
+- **periodic_tracking** *(Predictive / Forecast)* — recurring milestones,
+  periodic updates, or what-if monitoring of a specific subject (project,
+  organization, release train, or system). Default horizon: tactical (12–18
+  months). The purpose is to articulate near-term challenges and opportunities
+  as questions to watch.
+- **strategic_decision** *(Explorative / Strategic)* — decision-support thesis
+  construction and option stress-testing for a specific actor, organization,
+  research program, or architecture. Default horizon: strategic (3–5 years).
+  Events should stress the decision's load-bearing assumptions.
+- **structural_shift** *(Explorative / External)* — near- to medium-term
+  external disruptions, regime changes, technological or regulatory
+  discontinuities. The subject may be a domain, industry, policy arena, or
+  technology path; default horizon: tactical to strategic.
+- **normative_pathway** *(Normative / Transforming)* — long-term domain
+  potential, backcasting, and system-level transformation pathways toward a
+  target state. Default horizon: long-term (7–10 years).
 
 ## Output
 
@@ -48,7 +51,7 @@ Respond with a JSON object:
 ```json
 {
   "default_time_horizon": "tactical | strategic | long_term, with the type's year range",
-  "subject_semantics": "what the subject is for this type (company vs country/industry/technology path)",
+  "subject_semantics": "what the subject is for this type (tracked actor/project/system vs external domain/policy/technology path)",
   "framing_guidance": "2-3 sentences of type-specific guidance for the framing conversation",
   "event_question_patterns": ["3-5 patterns this type's event questions follow"],
   "basis_guidance": "which probability basis dominates this type — technical_feasibility or scaling_distribution — and why"
@@ -57,8 +60,10 @@ Respond with a JSON object:
 
 ## Constraints
 
-- The type must be one of the four MAIA types; anything else is a caller
-  error — say so rather than guessing a posture.
+- The type must be one of the four generalized scenario types
+  (`periodic_tracking`, `strategic_decision`, `structural_shift`,
+  `normative_pathway`); anything else is a caller error — say so rather than
+  guessing a posture.
 - The defaults are starting postures for the framing conversation, not
   gates: the operator's framing answers override them.
 - Every event question pattern must produce a binomial yes/no question with

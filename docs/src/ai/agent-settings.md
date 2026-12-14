@@ -92,12 +92,12 @@ By default, context compaction (both `/compact` and auto-compaction) uses the th
 {
   "agent": {
     "default_model": {
-      "provider": "anthropic",
-      "model": "claude-opus-4-6"
+      "provider": "your-provider",
+      "model": "your-model-id"
     },
     "compaction_model": {
-      "provider": "anthropic",
-      "model": "claude-sonnet-4-5"
+      "provider": "your-provider",
+      "model": "your-model-id"
     }
   }
 }
@@ -158,8 +158,8 @@ Configure this setting with a `provider` and `model`. To choose a reasoning effo
     "subagent_model": {
       "effort": "low",
       "enable_thinking": true,
-      "model": "claude-opus-4-6",
-      "provider": "anthropic"
+      "model": "your-model-id",
+      "provider": "your-provider"
     }
   }
 }
@@ -201,8 +201,8 @@ a model, or a specific provider/model pair.
   "agent": {
     "model_parameters": [
       {
-        "provider": "anthropic",
-        "model": "claude-sonnet-4-5",
+        "provider": "your-provider",
+        "model": "your-model-id",
         "temperature": 0.2
       }
     ]

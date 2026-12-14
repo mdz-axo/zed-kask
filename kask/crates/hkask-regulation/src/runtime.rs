@@ -20,6 +20,7 @@
 use crate::algedonic::{
     AlgedonicManager, DEFAULT_EXPECTED_VARIETY, RuntimeAlert, reg_health_check,
 };
+use crate::loops::LoopMetrics;
 use crate::set_points::DEFAULT_VARIETY_MAX_DEFICIT;
 
 use hkask_types::event::{RegulationRecord, RegulationSink};
@@ -696,20 +697,24 @@ impl RegulationLedger {
     /// expect: "The system provides homeostatic self-regulation through variety tracking, algedonic alerting, and regulation record observation"
     /// pre:  called once per completed cycle with that cycle's deviation
     ///       count, the subset that received no typed disposition, and the
-    ///       typed dispositions whose delivery was not retained
+    ///       cycle's computed LoopMetrics
     /// post: regulation health cycle counter and the latest cycle's
-    ///       deviation/undispositioned/delivery-failure state updated
+    ///       deviation/disposition/delivery/outcome state updated
     pub(crate) async fn record_cycle(
         &self,
         deviations: u64,
         undispositioned: u64,
-        delivery_failures: u64,
+        metrics: &LoopMetrics,
     ) {
         let mut state = self.state.write().await;
         state.regulation_health.total_cycles += 1;
         state.regulation_health.last_cycle_deviations = deviations;
         state.regulation_health.last_cycle_undispositioned = undispositioned;
-        state.regulation_health.last_cycle_delivery_failures = delivery_failures;
+        state.regulation_health.last_cycle_delivery_failures = metrics.delivery_failures;
+        state.regulation_health.last_cycle_delivery_coverage = Some(metrics.delivery_coverage);
+        state.regulation_health.last_cycle_outcome_coverage = metrics.outcome_coverage;
+        state.regulation_health.last_cycle_outcome_pending = metrics.outcome_pending;
+        state.regulation_health.last_cycle_outcome_not_applicable = metrics.outcome_not_applicable;
         state.regulation_health.last_cycle_completed_at = Some(chrono::Utc::now());
     }
 
@@ -772,19 +777,19 @@ impl RegulationLedger {
     /// Clear reviewed alerts from the in-memory algedonic log.
     ///
     /// Separate log-maintenance operation; the review workflow neither calls
-    /// it nor uses it to verify a board card. Retains unresolved Critical
-    /// alerts so the live signal is not lost.
+    /// it nor uses it to verify a board card. Retains every Critical alert
+    /// so the live signal is not lost.
     ///
     /// expect: "The system provides homeostatic self-regulation through variety tracking, algedonic alerting, and regulation record observation"
     /// \[P9\] Motivating: Homeostatic Self-Regulation — clearing reviewed alerts closes the review loop
-    /// post: reviewed alerts cleared from the in-memory log; unresolved Critical alerts retained
+    /// post: reviewed alerts cleared from the in-memory log; every Critical alert retained
     pub async fn clear_reviewed_alerts(&self) {
         let state = self.state.write().await;
         let mut mgr = state.algedonic.write();
         mgr.clear_reviewed(true);
     }
 
-    /// Clear ALL alerts from the in-memory log, including unresolved Critical.
+    /// Clear ALL alerts from the in-memory log, including Critical alerts.
     /// Use with caution — this loses live signals. The operator should only
     /// call this only for a separately authorized log reset.
     ///
@@ -1090,16 +1095,16 @@ impl RegulationLedger {
     /// \[P7\] Motivating: Evolutionary Architecture — threshold parameter emerged from real usage
     /// \[P4\] Constraining: Clear Boundaries — threshold gating enforces boundary
     /// pre:  domain is non-empty, new_threshold > 0
-    /// post: threshold updated for domain
-    pub async fn calibrate_threshold(&self, domain: &str, new_threshold: u64) {
+    /// post: threshold updated for domain; returns false when the effective
+    /// threshold was already `new_threshold`
+    pub async fn calibrate_threshold(&self, domain: &str, new_threshold: u64) -> bool {
         let state = self.state.write().await;
-        {
-            state
-                .algedonic
-                .write()
-                .set_expected_variety(domain, new_threshold);
-        }
+        let changed = state
+            .algedonic
+            .write()
+            .set_expected_variety(domain, new_threshold);
         drop(state);
+        changed
     }
 }
 

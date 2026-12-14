@@ -76,7 +76,9 @@ async fn seed_label_validity(ledger: &Arc<TokioRwLock<RegulationLedger>>) {
             )
             .await;
     }
-    ledger.record_cycle(0, 0, 0).await;
+    ledger
+        .record_cycle(0, 0, &crate::loops::LoopMetrics::default())
+        .await;
 }
 
 #[async_trait::async_trait]
@@ -115,6 +117,30 @@ fn loop_cycles_stay_outcome_unverified() {
     }
 }
 
+/// The health snapshot carries the delivery/outcome split from the latest
+/// recorded cycle, with unknown outcome coverage preserved as `None`.
+#[tokio::test]
+async fn snapshot_carries_delivery_and_outcome_metrics() {
+    let ledger = Arc::new(TokioRwLock::new(RegulationLedger::default()));
+    let metrics = crate::loops::LoopMetrics {
+        delivery_coverage: 0.75,
+        outcome_coverage: Some(0.5),
+        outcome_pending: 1,
+        outcome_not_applicable: 2,
+        ..Default::default()
+    };
+    ledger.read().await.record_cycle(2, 0, &metrics).await;
+
+    let loop_ = MetacognitionLoop::new(ledger);
+    loop_.tick().await;
+    let snapshot = loop_.last_snapshot_blocking().expect("ticked snapshot");
+
+    assert_eq!(snapshot.delivery_coverage, Some(0.75));
+    assert_eq!(snapshot.outcome_coverage, Some(0.5));
+    assert_eq!(snapshot.outcome_pending, 1);
+    assert_eq!(snapshot.outcome_not_applicable, 2);
+}
+
 /// expect: "MetacognitionLoop::with_set_points adopts SetPoints::variety_max_deficit (REF-03)" [P0]
 #[test]
 fn with_set_points_syncs_variety_deficit_threshold() {
@@ -144,6 +170,17 @@ fn loop_view_reads_the_live_cycle_demand() {
     let view = MetacognitionLoop::compute_loop_view(&met, crate::loops::SenseReading::Empty, 0);
     assert_eq!(view.loop_model, crate::loops::LoopModel::Producing);
     assert_eq!(view.reading, crate::loops::Reading::Homeostatic);
+
+    let strained = RegulationHealth {
+        total_cycles: 10,
+        last_cycle_deviations: 1,
+        last_cycle_completed_at: Some(chrono::Utc::now()),
+        ..Default::default()
+    };
+    let view =
+        MetacognitionLoop::compute_loop_view(&strained, crate::loops::SenseReading::Partial, 0);
+    assert_eq!(view.loop_model, crate::loops::LoopModel::Escalating);
+    assert_eq!(view.reading, crate::loops::Reading::Strained);
 
     let defect = RegulationHealth {
         total_cycles: 10,
@@ -180,6 +217,7 @@ fn loop_view_treats_delivery_failure_as_broken() {
         last_cycle_undispositioned: 1,
         last_cycle_delivery_failures: 1,
         last_cycle_completed_at: Some(chrono::Utc::now()),
+        ..Default::default()
     };
     let view = MetacognitionLoop::compute_loop_view(&mixed, crate::loops::SenseReading::Empty, 0);
     assert_eq!(view.loop_model, crate::loops::LoopModel::Stalled);

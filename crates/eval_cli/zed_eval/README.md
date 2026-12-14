@@ -84,9 +84,10 @@ The controller secret should contain:
 
 The LLM-provider secret should contain the keys your selected models need, such as:
 
-- `ANTHROPIC_API_KEY`
-- `OPENAI_API_KEY`
 - `BASETEN_API_KEY`
+- `DEEPSEEK_API_KEY`
+- `MISTRAL_API_KEY`
+- `OPENROUTER_API_KEY`
 
 Defaults can be overridden globally:
 
@@ -168,15 +169,10 @@ zed-eval run rf --from local --require-clean --n-tasks 2
 
 ## Choose models and judges
 
-Default agent model:
-
-- `sonnet-4.6` → `anthropic/claude-sonnet-4-6`
-
-Common agent model examples:
+There is no default agent model. Pass `--model` on every run. Common agent
+model examples:
 
 ```sh
-zed-eval run rf --model sonnet-4.6 --n-tasks 2
-zed-eval run rf --model opus-4.5 --n-tasks 2
 zed-eval run rf --model baseten:kimi-k2.7-code --n-tasks 2
 zed-eval run rf --model baseten:deepseek-v4-pro --n-tasks 2
 ```
@@ -189,7 +185,7 @@ For SWE-Atlas judge defaults, `--judge auto` uses:
 Override the judge when needed:
 
 ```sh
-zed-eval run rf --judge leaderboard --n-tasks 2
+zed-eval run rf --judge deepseek-v4-pro --n-tasks 2
 zed-eval run rf --judge deepseek-v4-pro --judge-model deepseek-ai/DeepSeek-V4-Pro
 ```
 
@@ -258,7 +254,7 @@ clean-commit runs:
 ```sh
 zed-eval baseline record <run-id> --experiment-name swe-atlas-rf
 zed-eval baseline list
-zed-eval baseline show swe-atlas-rf --model anthropic/claude-sonnet-4-6
+zed-eval baseline show swe-atlas-rf --model baseten/deepseek-ai/DeepSeek-V4-Pro
 ```
 
 ## Storage model
@@ -308,7 +304,7 @@ Run directly:
 ```sh
 eval-cli \
   --workdir /testbed \
-  --model anthropic/claude-sonnet-4-6 \
+  --model baseten/deepseek-ai/DeepSeek-V4-Pro \
   --instruction "Fix the bug described in..." \
   --timeout 600 \
   --output-dir /logs/agent
@@ -344,5 +340,5 @@ harbor run -d "swebench_verified@latest" \
   --agent-import-path zed_eval.agent:ZedAgent \
   --ae binary_path=target/eval-cli \
   --ae EVAL_CLI_TIMEOUT=600 \
-  -m anthropic/claude-sonnet-4-6
+  -m baseten/deepseek-ai/DeepSeek-V4-Pro
 ```

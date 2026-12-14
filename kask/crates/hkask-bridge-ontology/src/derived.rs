@@ -2667,8 +2667,8 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
     DerivedConcept {
         term: "repository_object_store",
         aliases: &["git object store", "backing git host"],
-        identity: "the Git packfile and object hosting endpoint (GitHub, GitLab, external Grasp server, or SSH/HTTPS bare Git host) referenced by a repository_identity",
-        definition: "The physical or network Git server that stores commits, trees, and blobs for a repository. Under NIP-34 (git-nostr.dev), repository_object_store is replaceable and user-selectable (GitHub, GitLab, remote Grasp, or custom Git host) without altering repository_identity. The nameable violation: conflating a Nostr event relay or Blossom media sidecar with Git packfile hosting.",
+        identity: "the Git packfile and object hosting endpoint (GitHub, GitLab, or SSH/HTTPS bare Git host) referenced by a repository_identity",
+        definition: "The physical or network Git server that stores commits, trees, and blobs for a repository. Under NIP-34 (git-nostr.dev), repository_object_store is replaceable and user-selectable (GitHub, GitLab, or custom Git host) without altering repository_identity. The nameable violation: conflating a Nostr event relay or Blossom media sidecar with Git packfile hosting.",
         constituents: &["software", "distributed system"],
         authority: "operator ruling 2026-11-28 (git-nostr integration); NIP-34 (git stuff)",
     },
@@ -3323,6 +3323,26 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         definition: "Braun & Clarke (2006): a recursive, six-phase method — familiarizing yourself with the data; generating initial codes; searching for themes; reviewing themes; defining and naming themes; producing the report — where a theme captures a patterned meaning across the dataset rather than a topic label, and the phases are revisited rather than run once. In zed-kask it is the reference model for the listen skill's thematic map: the skill adapts the phases under its own evidence bounds (TSV-pointer provenance, D/P split), so a run that omits reviewing candidate themes against the dataset is a named adaptation gap, not silent conformance.",
         constituents: &["familiarization", "coding", "theme", "report"],
         authority: "operator ruling 2026-12-10 (the listen skill's anchor ruling, card 340197d4); Braun & Clarke, 'Using thematic analysis in psychology', Qualitative Research in Psychology 3(2), 2006",
+    },
+    DerivedConcept {
+        term: "cybernetic_system",
+        aliases: &["cybernetic systems"],
+        identity: "a composed system whose operations are governed by closed-loop feedback against explicit set points, requisite-variety matching, and a viable policy/algedonic channel",
+        definition: "Norbert Wiener, Cybernetics (1948), W. Ross Ashby, An Introduction to Cybernetics (1956), and Stafford Beer, Brain of the Firm (1972): an organized whole that senses its own state, compares observations against reference set points, enacts corrective responses whose variety matches its disturbance classes, and escalates policy breaches through an algedonic channel. Distinct from open-loop automation or unverified telemetry. In zed-kask it names the composed editor, Curator, MCP server, skill, and Regulation architecture.",
+        constituents: &[
+            "cybernetic_feedback_loop",
+            "requisite_variety",
+            "viable_system_model",
+        ],
+        authority: "operator ruling 2026-12-13; Wiener, Cybernetics (1948); Ashby, An Introduction to Cybernetics (1956); Beer, Brain of the Firm (1972)",
+    },
+    DerivedConcept {
+        term: "human_agency",
+        aliases: &["operator agency", "agency"],
+        identity: "the accountable human capacity to originate intent, exercise judgment, accept or refuse outcomes, and retain veto over automated instruments",
+        definition: "Albert Bandura, 'Toward a Psychology of Human Agency', Perspectives on Psychological Science 1(2):164-180 (2006), and Leo XIV, Magnifica Humanitas (2026, V1 ontological dignity, V3 accountability, V6 dignity of work): the human person's capacity for intentionality, forethought, self-reactiveness, and moral accountability that cannot be delegated to or simulated by software. In zed-kask it grounds native human ActionChoice goal closure, spend/signing approval gates, and the co-researcher charter ('the human holds the question, the judgment, and the veto').",
+        constituents: &["decision", "human", "action"],
+        authority: "operator ruling 2026-12-13; Bandura, Perspectives on Psychological Science 1(2):164-180 (2006); Leo XIV, Magnifica Humanitas (2026)",
     },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase Unicode

@@ -188,6 +188,58 @@ async fn directive_acknowledgments_report_actual_outcomes() {
     assert_eq!(directive_acks(&sink_b).len(), 3);
 }
 
+/// A directive whose requested state already holds is acknowledged as
+/// `no_effect`, never as `applied`.
+#[tokio::test]
+async fn no_op_directives_report_no_effect() {
+    let sink = Arc::new(CapturingSink(Mutex::new(Vec::new())));
+    let (regulation_loop, tx) =
+        loop_with_sink(Arc::clone(&sink) as Arc<dyn hkask_types::RegulationSink>);
+
+    let unknown_agent = WebID::from_persona(b"unknown-agent");
+    let full_agent = WebID::from_persona(b"full-agent");
+    regulation_loop
+        .call_cap_manager
+        .read()
+        .await
+        .register_call_cap(full_agent, 10)
+        .await;
+
+    for directive in [
+        CuratorDirective::CalibrateThreshold {
+            domain: "inference".to_string(),
+            new_threshold: crate::algedonic::DEFAULT_EXPECTED_VARIETY,
+        },
+        CuratorDirective::ClearOverride {
+            agent: unknown_agent,
+        },
+        CuratorDirective::ReplenishBudget {
+            agent: unknown_agent,
+            amount: 5,
+            priority: None,
+        },
+        CuratorDirective::ReplenishBudget {
+            agent: full_agent,
+            amount: 5,
+            priority: None,
+        },
+    ] {
+        tx.send(directive).expect("send no-op directive");
+    }
+    regulation_loop.process_inbox().await;
+
+    let acks = directive_acks(&sink);
+    assert_eq!(
+        acks.len(),
+        4,
+        "every non-dampened directive is acknowledged: {acks:#?}"
+    );
+    assert!(
+        acks.iter().all(|ack| outcome_of(ack) == "no_effect"),
+        "every no-op directive must acknowledge no_effect: {acks:#?}"
+    );
+}
+
 /// Control: a dampened (repeated) directive produces no
 /// acknowledgment — dampening is not application.
 #[tokio::test]

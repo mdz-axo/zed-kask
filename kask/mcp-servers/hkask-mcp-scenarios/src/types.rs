@@ -171,20 +171,34 @@ impl TimeHorizon {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ScenarioType {
-    /// Quarterly or periodic company updates
-    CompanyUpdate,
-    /// Investment thesis construction
-    CompanyAnalysis,
-    /// Near-term disruption or shift
-    EmergingEconomic,
-    /// Long-term economic driver analysis
-    EconomicPotential,
+    /// Predictive / forecast: near-term recurring milestones or periodic updates (Börjeson et al. 2006)
+    #[serde(alias = "company_update")]
+    PeriodicTracking,
+    /// Explorative / strategic: decision-support thesis construction and option stress-testing (Börjeson et al. 2006; van der Heijden)
+    #[serde(alias = "company_analysis")]
+    StrategicDecision,
+    /// Explorative / external: near- to medium-term disruptions, regime changes, or discontinuities (Börjeson et al. 2006; van Notten et al. 2003)
+    #[serde(alias = "emerging_economic")]
+    StructuralShift,
+    /// Normative / transforming: long-term domain potential and backcasting pathways (Börjeson et al. 2006; Chermack 2011)
+    #[serde(alias = "economic_potential")]
+    NormativePathway,
 }
 
 impl ScenarioType {
-    /// The wire spelling, or `None`.
+    /// The canonical wire spelling, or `None`.
+    ///
+    /// Legacy financial spellings remain deserializable via `#[serde(alias)]`
+    /// so persisted project/forecast stores keep loading, while new wire
+    /// inputs require the generalized vocabulary.
     pub(crate) fn parse(value: &str) -> Option<Self> {
-        serde_json::from_value(serde_json::Value::String(value.to_owned())).ok()
+        match value {
+            "periodic_tracking" => Some(Self::PeriodicTracking),
+            "strategic_decision" => Some(Self::StrategicDecision),
+            "structural_shift" => Some(Self::StructuralShift),
+            "normative_pathway" => Some(Self::NormativePathway),
+            _ => None,
+        }
     }
 }
 

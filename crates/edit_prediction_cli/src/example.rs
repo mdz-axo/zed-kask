@@ -1,6 +1,5 @@
 use crate::PredictionProvider;
 use crate::paths::WORKTREES_DIR;
-use crate::qa::QaResult;
 use anyhow::{Context as _, Result};
 use collections::HashMap;
 use edit_prediction::example_spec::ExampleSpec;
@@ -40,10 +39,6 @@ pub struct Example {
     /// predictions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub score: Vec<ExampleScore>,
-
-    /// QA evaluation results for each prediction (indexed parallel to `predictions`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub qa: Vec<Option<QaResult>>,
 
     /// The Zed version used to generate this example.
     pub zed_version: Option<String>,
@@ -320,7 +315,6 @@ fn parse_markdown_example(input: &str) -> Result<Example> {
         prompt: None,
         predictions: Vec::new(),
         score: Vec::new(),
-        qa: Vec::new(),
         state: None,
         zed_version: None,
     })

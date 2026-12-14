@@ -131,7 +131,8 @@ if [[ "$skip_build" = false ]]; then
     done
     log "Building ${#mcp_servers[@]} MCP servers on the release-mcp profile..."
     (cd "$repo_root" && cargo build --locked --jobs "$jobs" --profile release-mcp "${server_args[@]}")
-fi
+
+    fi
 
 root_name="zed-kask-${version}-${target}"
 archive_name="${root_name}.tar.gz"

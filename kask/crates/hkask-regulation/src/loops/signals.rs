@@ -237,7 +237,7 @@ impl Deviation {
         // a native-first rate below its threshold produced a permanent
         // BelowSetPoint deviation that no policy rule could disposition
         // (the weeks-long `deviations: 1, advisories_computed: 0,
-        // response_coverage 0.0` signature, observed live through
+        // delivery_coverage 0.0` signature, observed live through
         // 2026-11-02), and a count under a configured tolerance did the
         // same for the count family.
         let healthy = match signal.metric {

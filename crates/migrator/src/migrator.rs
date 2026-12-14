@@ -257,6 +257,7 @@ pub fn migrate_settings(text: &str) -> Result<Option<String>> {
         MigrationType::Json(migrations::m_2026_09_16::nest_agent_threads_sidebar_settings),
         MigrationType::Json(migrations::m_2026_09_29::move_copilot_enterprise_uri),
         MigrationType::Json(migrations::m_2026_12_08::remove_external_agent_servers),
+        MigrationType::Json(migrations::m_2026_12_14::remove_closed_provider_settings),
     ];
     run_migrations(text, migrations)
 }
@@ -446,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn test_copilot_enterprise_uri_migration_does_not_restore_deleted_destination() {
+    fn test_closed_provider_migration_removes_legacy_destinations() {
         let input = r#"{
             // Keep this comment.
             "edit_predictions": { "copilot": { "enterprise_uri": "https://enterprise.example" } }
@@ -458,10 +459,7 @@ mod tests {
         let value: serde_json_lenient::Value =
             parse_json_with_comments(&migrated).expect("migrated settings should parse");
         let value = serde_json::to_value(value).expect("settings should convert to JSON");
-        assert_eq!(
-            value["copilot"]["enterprise_uri"],
-            "https://enterprise.example"
-        );
+        assert!(value.get("copilot").is_none());
         assert!(value.get("edit_predictions").is_none());
 
         let mut value = value;

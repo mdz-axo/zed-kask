@@ -66,7 +66,7 @@ impl From<Role> for String {
 }
 
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, EnumIter)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, EnumIter)]
 pub enum Model {
     #[serde(rename = "gpt-4")]
     Four,
@@ -99,7 +99,6 @@ pub enum Model {
     #[serde(rename = "gpt-5.5-pro")]
     FivePointFivePro,
     #[serde(rename = "gpt-5.6-sol")]
-    #[default]
     FivePointSixSol,
     #[serde(rename = "gpt-5.6-terra")]
     FivePointSixTerra,
@@ -140,10 +139,6 @@ const fn default_supports_images() -> bool {
 }
 
 impl Model {
-    pub fn default_fast() -> Self {
-        Self::FivePointSixLuna
-    }
-
     pub fn from_id(id: &str) -> Result<Self> {
         match id {
             "gpt-4" => Ok(Self::Four),

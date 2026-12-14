@@ -8763,7 +8763,7 @@ pub(crate) mod tests {
             let title = view.title(cx);
             assert_eq!(
                 title.as_ref(),
-                "Error Loading Codex CLI",
+                "Error Loading Test CLI",
                 "Tab title should show the agent name with an error prefix"
             );
             match &view.server_state {
@@ -11218,11 +11218,11 @@ pub(crate) mod tests {
 
     impl AgentServer for FailingAgentServer {
         fn logo(&self) -> ui::IconName {
-            ui::IconName::AiOpenAi
+            ui::IconName::AiZed
         }
 
         fn agent_id(&self) -> AgentId {
-            AgentId::new("Codex CLI")
+            AgentId::new("Test CLI")
         }
 
         fn connect(
@@ -11232,8 +11232,8 @@ pub(crate) mod tests {
         ) -> Task<gpui::Result<Rc<dyn AgentConnection>>> {
             Task::ready(Err(anyhow!(
                 "extracting downloaded asset for \
-                 https://github.com/zed-industries/codex-acp/releases/download/v0.9.4/\
-                 codex-acp-0.9.4-aarch64-pc-windows-msvc.zip: \
+                 https://example.com/test-agent/\
+                 test-agent.zip: \
                  failed to iterate over archive: Invalid gzip header"
             )))
         }

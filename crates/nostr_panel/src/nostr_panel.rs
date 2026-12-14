@@ -39,6 +39,16 @@ use workspace::{Workspace, item::ItemEvent, register_serializable_item};
 
 pub use nostr_viewer::NostrViewer;
 
+/// Resolve the configured `kask.nostr.npub` setting to its 64-char hex pubkey.
+pub(crate) fn configured_pubkey_hex(cx: &App) -> Option<String> {
+    use settings::Settings as _;
+    kask_bridge::nostr_dm::parse_recipient_pubkey(
+        &kask_bridge::KaskSettings::get_global(cx).nostr.npub,
+    )
+    .ok()
+    .map(|pk| pk.to_hex())
+}
+
 actions!(
     nostr_panel,
     [
@@ -355,8 +365,8 @@ mod tests {
         let tools = all_tool_names();
         assert_eq!(
             tools.len(),
-            34,
-            "27 client tools, 4 relay tools, and 3 Blossom tools"
+            38,
+            "31 client tools, 4 relay tools, and 3 Blossom tools"
         );
         for tool in tools {
             assert!(prompt.contains(tool), "the prompt never names `{tool}`");
@@ -412,6 +422,9 @@ mod tests {
             "nostr_publish_follows",
             "nostr_publish_git_announcement",
             "nostr_publish_git_issue",
+            "nostr_publish_git_patch",
+            "nostr_publish_git_pull_request",
+            "nostr_publish_git_pull_request_update",
             "nostr_publish_git_state",
             "nostr_publish_git_status",
             "nostr_publish_highlight",

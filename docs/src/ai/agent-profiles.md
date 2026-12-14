@@ -57,8 +57,8 @@ Profiles are stored under `agent.profiles` in your settings.
         "enable_all_context_servers": false,
         "context_servers": {},
         "default_model": {
-          "provider": "zed.dev",
-          "model": "claude-sonnet-4-5"
+          "provider": "your-provider",
+          "model": "your-model-id"
         }
       }
     }

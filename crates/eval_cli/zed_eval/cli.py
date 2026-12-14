@@ -62,7 +62,7 @@ def command_doctor(args: argparse.Namespace) -> int:
     print(f"  modal token secret: {args.modal_token_secret}")
     print(f"  repo root:          {source.repo_root()}")
     print(f"  base sha:           {source.current_base_sha()}")
-    print(f"  default model:      {config.DEFAULT_MODEL}")
+    print("  agent model:        required via --model")
     print("  default judges:     qna=deepseek-v4-pro, rf/tw=kimi-k2.7-code")
 
     missing = []
@@ -238,8 +238,8 @@ def add_model_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "-m",
         "--model",
-        default=os.environ.get("AGENT_EVALS_MODEL", config.DEFAULT_MODEL),
-        help="Base model as provider/model, sonnet-4.6, baseten:kimi-k2.7-code, or baseten:<model-id>",
+        default=os.environ.get("AGENT_EVALS_MODEL"),
+        help="Base model as provider/model or baseten:<model-id> (required)",
     )
     parser.add_argument(
         "--extra-api-secret",
@@ -280,10 +280,7 @@ def add_model_options(parser: argparse.ArgumentParser) -> None:
         "--openai-compatible-provider-json",
         help="JSON object merged into language_models.openai_compatible before eval-cli resolves --model",
     )
-    advanced.add_argument(
-        "--anthropic-available-models-json",
-        help="JSON array merged into language_models.anthropic.available_models before eval-cli resolves --model",
-    )
+
 
 
 def add_launch_options(parser: argparse.ArgumentParser) -> None:
@@ -426,8 +423,8 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Common workflows:\n"
-            "  zed-eval run swe-atlas -m sonnet-4.6       # launch the SWE-Atlas suite\n"
-            "  zed-eval run rf -m sonnet-4.6              # launch one benchmark\n"
+            "  zed-eval run swe-atlas -m baseten:kimi-k2.7-code  # launch the SWE-Atlas suite\n"
+            "  zed-eval run rf -m baseten:deepseek-v4-pro       # launch one benchmark\n"
             "  zed-eval runs                              # what did I launch recently?\n"
             "  zed-eval status                            # check my most recent run\n"
             "  zed-eval status <run-id>                   # check a specific run\n"
@@ -655,7 +652,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--judge",
         required=True,
         help="Judge preset to re-grade with (see config.JUDGES, e.g. "
-        "deepseek-v4-pro, kimi-k2.7-code, leaderboard)",
+        "deepseek-v4-pro, kimi-k2.7-code)",
     )
     rejudge.add_argument(
         "--judge-model",

@@ -2,10 +2,10 @@
 # zed-kask Installation Script for Linux
 #
 # Installs zed-kask and the kask MCP servers to $HOME/.local/bin (or a custom
-# dir). Default mode builds from source; --binary installs a published
-# release archive. Every mode provisions the pinned Lean/Lake toolchain via
-# verified Elan. Source builds take system dependencies from ./script/linux
-# and the Rust pin from rust-toolchain.toml; raw cargo build stays offline.
+# dir). Default mode builds from source; --binary installs a published release
+# archive. Every mode provisions the pinned Lean/Lake toolchain via verified
+# Elan. Source builds take system dependencies from ./script/linux and the
+# Rust pin from rust-toolchain.toml; raw cargo build stays offline.
 #
 # Usage:
 #   # Binary install (downloads the published release archive):
@@ -255,9 +255,8 @@ install_binary_release() {
     log_success "Binary release extracted to $HKASK_SOURCE_DIR"
 }
 
-# check_runtime_tools — the MCP servers shell out to these tools. They are
-# runtime dependencies, not build dependencies, and are intentionally not
-# installed by the release installer (package names vary by distro).
+# check_runtime_tools — media/PDF tools remain distro-managed runtime
+# dependencies.
 check_runtime_tools() {
     local missing=() tool
     for tool in ffmpeg ffprobe pdftotext pdftoppm pdfimages; do
@@ -940,8 +939,9 @@ show_help() {
     cat << EOF
 hKask Installation Script
 
-Installs zed-kask and the kask MCP servers. By default it builds from a
-git tag; --binary downloads a published binary release instead.
+Installs zed-kask and the kask MCP servers. By
+default it builds from a git tag; --binary downloads a published binary
+release instead.
 
 Usage: $0 [OPTIONS]
 

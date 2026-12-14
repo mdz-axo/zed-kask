@@ -781,7 +781,7 @@ impl Settings for AgentSettings {
                 None
             },
             flexible: agent.flexible.unwrap(),
-            default_model: Some(agent.default_model.unwrap()),
+            default_model: agent.default_model,
             subagent_model: agent.subagent_model,
             inline_assistant_model: agent.inline_assistant_model,
             inline_assistant_use_streaming_tools: agent
@@ -1379,11 +1379,11 @@ mod tests {
             let new_text = store
                 .new_text_for_update("{}".to_string(), |settings| {
                     settings.agent.get_or_insert_default().terminal_init_command =
-                        Some(" claude --resume ".to_string());
+                        Some(" opencode --resume ".to_string());
                 })
                 .unwrap();
             assert!(
-                new_text.contains(r#""terminal_init_command": " claude --resume ""#),
+                new_text.contains(r#""terminal_init_command": " opencode --resume ""#),
                 "updated settings JSON should include terminal_init_command, got {new_text}"
             );
             store.set_user_settings(&new_text, cx).unwrap();
@@ -1392,7 +1392,7 @@ mod tests {
             AgentSettings::get_global(cx)
                 .terminal_init_command
                 .as_deref(),
-            Some(" claude --resume ")
+            Some(" opencode --resume ")
         );
 
         SettingsStore::update_global(cx, |store, cx| {

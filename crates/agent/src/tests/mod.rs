@@ -7644,7 +7644,7 @@ enum TestModel {
 impl TestModel {
     fn id(&self) -> LanguageModelId {
         match self {
-            TestModel::Sonnet4 => LanguageModelId("claude-sonnet-4-latest".into()),
+            TestModel::Sonnet4 => LanguageModelId("test-sonnet-latest".into()),
             TestModel::Fake => unreachable!(),
         }
     }

@@ -1,14 +1,12 @@
 use crate::{
-    FormatPromptArgs, PredictArgs, PredictionProvider, TeacherBackend,
-    anthropic_client::AnthropicClient,
+    FormatPromptArgs, PredictArgs, PredictionProvider,
     example::{Example, ExamplePrediction, ExamplePrompt},
-    format_prompt::{TeacherJumpsPrompt, TeacherPrompt, run_format_prompt},
+    format_prompt::run_format_prompt,
     headless::EpAppState,
     load_project::run_load_project,
-    openai_client::OpenAiClient,
     parse_output::parse_prediction_output,
     paths::{LATEST_EXAMPLE_RUN_DIR, RUN_DIR},
-    progress::{ExampleProgress, InfoStyle, Progress, Step, StepProgress},
+    progress::{ExampleProgress, InfoStyle, Step, StepProgress},
     retrieve_context::{ContextRetrievalType, run_context_retrieval},
 };
 use anyhow::Context as _;
@@ -26,9 +24,6 @@ use std::{
     },
 };
 use zeta_prompt::ZetaFormat;
-
-static ANTHROPIC_CLIENT: OnceLock<AnthropicClient> = OnceLock::new();
-static OPENAI_CLIENT: OnceLock<OpenAiClient> = OnceLock::new();
 
 pub async fn run_prediction(
     example: &mut Example,
@@ -57,54 +52,11 @@ pub async fn run_prediction(
         );
     };
 
-    if let PredictionProvider::Teacher(backend, _)
-    | PredictionProvider::TeacherNonBatching(backend, _)
-    | PredictionProvider::TeacherJumps(backend)
-    | PredictionProvider::TeacherJumpsNonBatching(backend) = provider
-    {
-        run_context_retrieval(
-            example,
-            app_state.clone(),
-            example_progress,
-            vec![ContextRetrievalType::Lsp],
-            false,
-            cx.clone(),
-        )
-        .await?;
-        run_format_prompt(
-            example,
-            &FormatPromptArgs {
-                provider,
-                related_files_budget: TeacherJumpsPrompt::DEFAULT_RELATED_FILES_BUDGET,
-            },
-            app_state.clone(),
-            example_progress,
-            cx,
-        )
-        .await?;
-
-        let step_progress = example_progress.start(Step::Predict);
-        let batched = matches!(
-            provider,
-            PredictionProvider::Teacher(..) | PredictionProvider::TeacherJumps(..)
-        );
-        return predict_teacher(
-            example,
-            backend,
-            batched,
-            repetition_count,
-            args.cache_only,
-            &step_progress,
-        )
-        .await;
-    }
-
     if let PredictionProvider::Baseten(format) = provider {
         run_format_prompt(
             example,
             &FormatPromptArgs {
                 provider: PredictionProvider::Zeta2(format),
-                related_files_budget: TeacherJumpsPrompt::DEFAULT_RELATED_FILES_BUDGET,
             },
             app_state.clone(),
             example_progress,
@@ -158,12 +110,7 @@ pub async fn run_prediction(
             PredictionProvider::Zeta1 => edit_prediction::EditPredictionModel::Zeta,
             PredictionProvider::Zeta2(_) => edit_prediction::EditPredictionModel::Zeta,
             PredictionProvider::Mercury => edit_prediction::EditPredictionModel::Mercury,
-            PredictionProvider::Teacher(..)
-            | PredictionProvider::TeacherJumps(..)
-            | PredictionProvider::TeacherNonBatching(..)
-            | PredictionProvider::TeacherJumpsNonBatching(..)
-            | PredictionProvider::Repair
-            | PredictionProvider::Baseten(_) => {
+            PredictionProvider::Baseten(_) => {
                 unreachable!()
             }
         };
@@ -338,288 +285,6 @@ pub async fn run_prediction(
     Ok(())
 }
 
-async fn predict_teacher(
-    example: &mut Example,
-    backend: TeacherBackend,
-    batched: bool,
-    repetition_count: usize,
-    cache_only: bool,
-    step_progress: &crate::progress::StepProgress,
-) -> anyhow::Result<()> {
-    match backend {
-        TeacherBackend::Sonnet45 | TeacherBackend::Sonnet46 => {
-            predict_anthropic(
-                example,
-                backend,
-                batched,
-                repetition_count,
-                cache_only,
-                step_progress,
-            )
-            .await
-        }
-        TeacherBackend::Gpt52 | TeacherBackend::Gpt54 | TeacherBackend::Gpt55 => {
-            predict_openai(
-                example,
-                backend,
-                batched,
-                repetition_count,
-                cache_only,
-                step_progress,
-            )
-            .await
-        }
-    }
-}
-
-async fn predict_anthropic(
-    example: &mut Example,
-    backend: TeacherBackend,
-    batched: bool,
-    repetition_count: usize,
-    cache_only: bool,
-    step_progress: &crate::progress::StepProgress,
-) -> anyhow::Result<()> {
-    let llm_model_name = backend.model_name();
-    let max_tokens = 16384;
-    let llm_client = ANTHROPIC_CLIENT.get_or_init(|| {
-        let client = if batched {
-            AnthropicClient::batch(&crate::paths::LLM_CACHE_DB)
-        } else {
-            AnthropicClient::plain()
-        };
-        client.expect("Failed to create Anthropic client")
-    });
-
-    let prompt = example.prompt.as_ref().context("Prompt is required")?;
-
-    for ix in 0..repetition_count {
-        if repetition_count > 1 {
-            step_progress.set_substatus(format!(
-                "running prediction {}/{}",
-                ix + 1,
-                repetition_count
-            ));
-        } else {
-            step_progress.set_substatus("running prediction");
-        }
-
-        let messages = vec![anthropic::Message {
-            role: anthropic::Role::User,
-            output_config: None,
-            content: vec![anthropic::RequestContent::Text {
-                text: prompt.input.clone(),
-                cache_control: None,
-            }],
-        }];
-
-        let seed = if repetition_count > 1 { Some(ix) } else { None };
-        let Some(response) = llm_client
-            .generate(llm_model_name, max_tokens, messages, seed, cache_only)
-            .await?
-        else {
-            // Request stashed for batched processing
-            continue;
-        };
-
-        let actual_output = response
-            .content
-            .into_iter()
-            .filter_map(|content| match content {
-                anthropic::ResponseContent::Text { text } => Some(text),
-                _ => None,
-            })
-            .collect::<Vec<String>>()
-            .join("\n");
-
-        let parser_provider = if batched {
-            example
-                .prompt
-                .as_ref()
-                .map(|prompt| prompt.provider)
-                .unwrap_or(PredictionProvider::Teacher(backend, ZetaFormat::default()))
-        } else {
-            match example.prompt.as_ref().map(|prompt| prompt.provider) {
-                Some(PredictionProvider::TeacherJumps(_))
-                | Some(PredictionProvider::TeacherJumpsNonBatching(_)) => {
-                    PredictionProvider::TeacherJumpsNonBatching(backend)
-                }
-                _ => PredictionProvider::TeacherNonBatching(backend, ZetaFormat::default()),
-            }
-        };
-
-        let parse_result = match parser_provider {
-            PredictionProvider::TeacherJumps(_)
-            | PredictionProvider::TeacherJumpsNonBatching(_) => {
-                TeacherJumpsPrompt::parse(example, &actual_output)
-            }
-            _ => TeacherPrompt::parse(example, &actual_output),
-        };
-        // A teacher response can parse as text yet describe an invalid edit
-        // (e.g. an edit span crossing non-contiguous snippets, or a truncated
-        // span). Record the rejection on the prediction instead of propagating
-        // it: the raw output is preserved for `parse-output`/inspection, and a
-        // single bad example no longer aborts an entire (already paid for) batch.
-        let (actual_patch, actual_cursor, error) = match parse_result {
-            Ok((patch, cursor)) => (Some(patch), cursor, None),
-            Err(err) => (None, None, Some(format!("{err:#}"))),
-        };
-
-        let prediction = ExamplePrediction {
-            actual_patch,
-            actual_output,
-            actual_cursor,
-            error,
-            provider: if batched {
-                match example.prompt.as_ref().map(|prompt| prompt.provider) {
-                    Some(PredictionProvider::TeacherJumps(_)) => {
-                        PredictionProvider::TeacherJumps(backend)
-                    }
-                    _ => PredictionProvider::Teacher(backend, ZetaFormat::default()),
-                }
-            } else {
-                match example.prompt.as_ref().map(|prompt| prompt.provider) {
-                    Some(PredictionProvider::TeacherJumps(_))
-                    | Some(PredictionProvider::TeacherJumpsNonBatching(_)) => {
-                        PredictionProvider::TeacherJumpsNonBatching(backend)
-                    }
-                    _ => PredictionProvider::TeacherNonBatching(backend, ZetaFormat::default()),
-                }
-            },
-            cumulative_logprob: None,
-            avg_logprob: None,
-        };
-
-        example.predictions.push(prediction);
-    }
-    Ok(())
-}
-
-async fn predict_openai(
-    example: &mut Example,
-    backend: TeacherBackend,
-    batched: bool,
-    repetition_count: usize,
-    cache_only: bool,
-    step_progress: &crate::progress::StepProgress,
-) -> anyhow::Result<()> {
-    let llm_model_name = backend.model_name();
-    let max_tokens = 16384;
-    let llm_client = OPENAI_CLIENT.get_or_init(|| {
-        let client = if batched {
-            OpenAiClient::batch(&crate::paths::LLM_CACHE_DB)
-        } else {
-            OpenAiClient::plain()
-        };
-        client.expect("Failed to create OpenAI client")
-    });
-
-    let prompt = example.prompt.as_ref().context("Prompt is required")?;
-
-    for ix in 0..repetition_count {
-        if repetition_count > 1 {
-            step_progress.set_substatus(format!(
-                "running prediction {}/{}",
-                ix + 1,
-                repetition_count
-            ));
-        } else {
-            step_progress.set_substatus("running prediction");
-        }
-
-        let messages = vec![open_ai::RequestMessage::User {
-            content: open_ai::MessageContent::Plain(prompt.input.clone()),
-        }];
-
-        let seed = if repetition_count > 1 { Some(ix) } else { None };
-        let Some(response) = llm_client
-            .generate(llm_model_name, max_tokens, messages, seed, cache_only)
-            .await?
-        else {
-            // Request stashed for batched processing
-            continue;
-        };
-
-        let actual_output = response
-            .choices
-            .into_iter()
-            .filter_map(|choice| match choice.message {
-                open_ai::RequestMessage::Assistant { content, .. } => content.map(|c| match c {
-                    open_ai::MessageContent::Plain(text) => text,
-                    open_ai::MessageContent::Multipart(parts) => parts
-                        .into_iter()
-                        .filter_map(|p| match p {
-                            open_ai::MessagePart::Text { text } => Some(text),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .concat(),
-                }),
-                _ => None,
-            })
-            .collect::<Vec<String>>()
-            .join("\n");
-
-        let parser_provider = if batched {
-            example
-                .prompt
-                .as_ref()
-                .map(|prompt| prompt.provider)
-                .unwrap_or(PredictionProvider::Teacher(backend, ZetaFormat::default()))
-        } else {
-            match example.prompt.as_ref().map(|prompt| prompt.provider) {
-                Some(PredictionProvider::TeacherJumps(_))
-                | Some(PredictionProvider::TeacherJumpsNonBatching(_)) => {
-                    PredictionProvider::TeacherJumpsNonBatching(backend)
-                }
-                _ => PredictionProvider::TeacherNonBatching(backend, ZetaFormat::default()),
-            }
-        };
-
-        let parse_result = match parser_provider {
-            PredictionProvider::TeacherJumps(_)
-            | PredictionProvider::TeacherJumpsNonBatching(_) => {
-                TeacherJumpsPrompt::parse(example, &actual_output)
-            }
-            _ => TeacherPrompt::parse(example, &actual_output),
-        };
-        // See `predict_anthropic`: an unparseable/invalid teacher edit is
-        // recorded as a per-prediction error rather than aborting the batch.
-        let (actual_patch, actual_cursor, error) = match parse_result {
-            Ok((patch, cursor)) => (Some(patch), cursor, None),
-            Err(err) => (None, None, Some(format!("{err:#}"))),
-        };
-
-        let prediction = ExamplePrediction {
-            actual_patch,
-            actual_output,
-            actual_cursor,
-            error,
-            provider: if batched {
-                match example.prompt.as_ref().map(|prompt| prompt.provider) {
-                    Some(PredictionProvider::TeacherJumps(_)) => {
-                        PredictionProvider::TeacherJumps(backend)
-                    }
-                    _ => PredictionProvider::Teacher(backend, ZetaFormat::default()),
-                }
-            } else {
-                match example.prompt.as_ref().map(|prompt| prompt.provider) {
-                    Some(PredictionProvider::TeacherJumps(_))
-                    | Some(PredictionProvider::TeacherJumpsNonBatching(_)) => {
-                        PredictionProvider::TeacherJumpsNonBatching(backend)
-                    }
-                    _ => PredictionProvider::TeacherNonBatching(backend, ZetaFormat::default()),
-                }
-            },
-            cumulative_logprob: None,
-            avg_logprob: None,
-        };
-
-        example.predictions.push(prediction);
-    }
-    Ok(())
-}
-
 pub async fn predict_baseten(
     example: &mut Example,
     format: ZetaFormat,
@@ -703,120 +368,4 @@ pub async fn predict_baseten(
 
     example.predictions.push(prediction);
     Ok(())
-}
-
-pub async fn sync_batches(provider: Option<&PredictionProvider>) -> anyhow::Result<()> {
-    match provider {
-        Some(PredictionProvider::Teacher(backend, _))
-        | Some(PredictionProvider::TeacherJumps(backend)) => match backend {
-            TeacherBackend::Sonnet45 | TeacherBackend::Sonnet46 => {
-                let llm_client = ANTHROPIC_CLIENT.get_or_init(|| {
-                    AnthropicClient::batch(&crate::paths::LLM_CACHE_DB)
-                        .expect("Failed to create Anthropic client")
-                });
-                llm_client
-                    .sync_batches()
-                    .await
-                    .context("Failed to sync Anthropic batches")?;
-            }
-            TeacherBackend::Gpt52 | TeacherBackend::Gpt54 | TeacherBackend::Gpt55 => {
-                let llm_client = OPENAI_CLIENT.get_or_init(|| {
-                    OpenAiClient::batch(&crate::paths::LLM_CACHE_DB)
-                        .expect("Failed to create OpenAI client")
-                });
-                llm_client
-                    .sync_batches()
-                    .await
-                    .context("Failed to sync OpenAI batches")?;
-            }
-        },
-        _ => (),
-    };
-    Ok(())
-}
-
-pub async fn reprocess_after_batch_wait(
-    examples: &mut [Example],
-    args: &PredictArgs,
-) -> anyhow::Result<()> {
-    let (Some(PredictionProvider::Teacher(backend, _))
-    | Some(PredictionProvider::TeacherJumps(backend))) = args.provider
-    else {
-        return Ok(());
-    };
-
-    let mut reprocessed = 0;
-    for example in examples.iter_mut() {
-        let has_prediction = example
-            .predictions
-            .iter()
-            .any(|p| p.actual_patch.is_some() || !p.actual_output.is_empty());
-        if has_prediction || example.prompt.is_none() {
-            continue;
-        }
-
-        let example_progress = Progress::global().start_group(&example.spec.name);
-        let step_progress = example_progress.start(Step::Predict);
-        predict_teacher(
-            example,
-            backend,
-            true,
-            args.repetitions,
-            false,
-            &step_progress,
-        )
-        .await?;
-        reprocessed += 1;
-    }
-
-    if reprocessed > 0 {
-        eprintln!("Reprocessed {} example(s) with batch results", reprocessed);
-    }
-
-    Ok(())
-}
-
-pub async fn wait_for_batches(provider: Option<&PredictionProvider>) -> anyhow::Result<()> {
-    let poll_interval = std::time::Duration::from_secs(30);
-
-    loop {
-        let pending = pending_batch_count(provider)?;
-        if pending == 0 {
-            break;
-        }
-
-        eprintln!(
-            "Waiting for {} pending batch request(s) to complete... (polling every {}s)",
-            pending,
-            poll_interval.as_secs()
-        );
-        std::thread::sleep(poll_interval);
-
-        sync_batches(provider).await?;
-    }
-
-    Ok(())
-}
-
-fn pending_batch_count(provider: Option<&PredictionProvider>) -> anyhow::Result<usize> {
-    match provider {
-        Some(PredictionProvider::Teacher(backend, _))
-        | Some(PredictionProvider::TeacherJumps(backend)) => match backend {
-            TeacherBackend::Sonnet45 | TeacherBackend::Sonnet46 => {
-                let llm_client = ANTHROPIC_CLIENT.get_or_init(|| {
-                    AnthropicClient::batch(&crate::paths::LLM_CACHE_DB)
-                        .expect("Failed to create Anthropic client")
-                });
-                llm_client.pending_batch_count()
-            }
-            TeacherBackend::Gpt52 | TeacherBackend::Gpt54 | TeacherBackend::Gpt55 => {
-                let llm_client = OPENAI_CLIENT.get_or_init(|| {
-                    OpenAiClient::batch(&crate::paths::LLM_CACHE_DB)
-                        .expect("Failed to create OpenAI client")
-                });
-                llm_client.pending_batch_count()
-            }
-        },
-        _ => Ok(0),
-    }
 }

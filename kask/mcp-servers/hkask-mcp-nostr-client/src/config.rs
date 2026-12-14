@@ -62,6 +62,10 @@ pub struct Config {
     pub local_relay_announcement: Option<PathBuf>,
     /// The file the local Blossom sidecar announces its listener in.
     pub local_blossom_announcement: Option<PathBuf>,
+    /// Loopback IPC fixture for editor-gated signing tests. Never present in
+    /// an installed build; production still resolves only the editor's socket.
+    #[cfg(feature = "test-fixture")]
+    pub editor_signing_socket: Option<PathBuf>,
 }
 
 /// Why the configured value is not an `npub`, in words that repeat none of
@@ -120,6 +124,8 @@ impl Config {
             wallet_allowed_mints: None,
             local_relay_announcement: None,
             local_blossom_announcement: None,
+            #[cfg(feature = "test-fixture")]
+            editor_signing_socket: None,
         }
     }
 
@@ -174,6 +180,14 @@ impl Config {
     #[must_use]
     pub fn with_local_blossom_announcement(mut self, path: PathBuf) -> Self {
         self.local_blossom_announcement = Some(path);
+        self
+    }
+
+    /// Point test-fixture publication at a loopback IPC signing fixture.
+    #[cfg(feature = "test-fixture")]
+    #[must_use]
+    pub fn with_editor_signing_socket(mut self, path: PathBuf) -> Self {
+        self.editor_signing_socket = Some(path);
         self
     }
 

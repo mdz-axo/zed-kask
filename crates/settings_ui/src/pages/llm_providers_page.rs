@@ -61,13 +61,6 @@ impl CompatibleProviderKind {
             Self::Anthropic => "Anthropic",
         }
     }
-
-    fn default_api_url(self) -> &'static str {
-        match self {
-            Self::OpenAi => "https://api.openai.com/v1",
-            Self::Anthropic => "https://api.anthropic.com",
-        }
-    }
 }
 
 pub(crate) fn render_add_llm_provider_popover(
@@ -533,7 +526,7 @@ impl LlmProviderForm {
         Self {
             kind,
             provider_name: new_input(kind.label(), None, false, window, cx),
-            api_url: new_input(kind.default_api_url(), None, false, window, cx),
+            api_url: new_input("", None, false, window, cx),
             api_key: new_input(
                 "000000000000000000000000000000000000000000000000",
                 None,
@@ -576,13 +569,7 @@ impl ModelInput {
         } = OpenAiCompatibleModelCapabilities::default();
 
         Self {
-            name: new_input(
-                "e.g. gpt-5, claude-opus-4, gemini-2.5-pro",
-                None,
-                false,
-                window,
-                cx,
-            ),
+            name: new_input("e.g. provider/model-id", None, false, window, cx),
             max_completion_tokens: new_input("200000", Some("200000"), false, window, cx),
             max_output_tokens: new_input("Max Output Tokens", Some("32000"), false, window, cx),
             max_tokens: new_input("Max Tokens", Some("200000"), false, window, cx),

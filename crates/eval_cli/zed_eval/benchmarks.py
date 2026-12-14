@@ -68,8 +68,9 @@ DEEPSWE_REPO_REF = "main"
 # Model/judge API hosts the agent needs even under `allow_internet = false`.
 # Pier grants these to the agent via its per-agent allowlist.
 AGENT_API_HOSTS: tuple[str, ...] = (
-    "api.anthropic.com",
-    "api.openai.com",
+    "api.deepseek.com",
+    "api.mistral.ai",
+    "openrouter.ai",
     "inference.baseten.co",
 )
 

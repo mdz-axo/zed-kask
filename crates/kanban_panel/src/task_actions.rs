@@ -96,6 +96,8 @@ pub(crate) struct EditTaskForm {
     /// The task id being edited.
     pub task_id: String,
     initial_description: Option<String>,
+    initial_priority: Option<String>,
+    initial_labels: Vec<String>,
     /// The operator-reserved marker's current toggle state (P4).
     pub(crate) reserved: bool,
     /// The reserved state when the form opened — the patch sends
@@ -151,6 +153,8 @@ impl EditTaskForm {
             labels,
             task_id: task_id.to_string(),
             initial_description: current_description.map(str::to_string),
+            initial_priority: current_priority.map(str::to_string),
+            initial_labels: current_labels.to_vec(),
             reserved: current_reserved,
             initial_reserved: current_reserved,
         }
@@ -169,7 +173,9 @@ impl EditTaskForm {
             &description,
             self.initial_description.as_deref(),
             &priority,
+            self.initial_priority.as_deref(),
             &labels_text,
+            &self.initial_labels,
             self.reserved,
             self.initial_reserved,
         )
@@ -177,15 +183,17 @@ impl EditTaskForm {
 }
 
 /// Build the edit patch: omitted fields keep their current server value.
-/// An explicitly emptied prefilled description clears it; a moved reserved
-/// toggle sends its new value, an untouched one sends nothing (P4).
+/// Explicitly emptied prefilled description, priority, and labels clear them;
+/// a moved reserved toggle sends its new value, an untouched one sends nothing (P4).
 fn task_edit_args(
     task_id: &str,
     title: &str,
     description: &str,
     initial_description: Option<&str>,
     priority: &str,
+    initial_priority: Option<&str>,
     labels_text: &str,
+    initial_labels: &[String],
     reserved: bool,
     initial_reserved: bool,
 ) -> serde_json::Value {
@@ -196,16 +204,17 @@ fn task_edit_args(
     if description != initial_description.unwrap_or_default() {
         args["description"] = json!(description);
     }
-    if !priority.trim().is_empty() {
+    let priority = priority.trim();
+    if priority != initial_priority.unwrap_or_default().trim() {
         args["priority"] = json!(priority);
     }
-    if !labels_text.trim().is_empty() {
-        let labels: Vec<String> = labels_text
-            .split(',')
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-            .map(str::to_string)
-            .collect();
+    let labels: Vec<String> = labels_text
+        .split(',')
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .map(str::to_string)
+        .collect();
+    if labels != initial_labels {
         args["labels"] = json!(labels);
     }
     if reserved != initial_reserved {
@@ -1330,7 +1339,9 @@ mod edit_form_contract_tests {
             "keep",
             Some("keep"),
             "",
+            None,
             "",
+            &[],
             false,
             false,
         );
@@ -1342,7 +1353,9 @@ mod edit_form_contract_tests {
             "",
             Some("keep"),
             "",
+            None,
             "",
+            &[],
             false,
             false,
         );
@@ -1355,13 +1368,112 @@ mod edit_form_contract_tests {
     /// post: reserved is in the patch iff it differs from the initial value
     #[test]
     fn reserved_toggle_is_sent_only_when_moved() {
-        let untouched = task_edit_args("task-1", "T", "d", Some("d"), "", "", false, false);
+        let untouched = task_edit_args(
+            "task-1",
+            "T",
+            "d",
+            Some("d"),
+            "",
+            None,
+            "",
+            &[],
+            false,
+            false,
+        );
         assert!(untouched.get("reserved").is_none());
-        let turned_on = task_edit_args("task-1", "T", "d", Some("d"), "", "", true, false);
+        let turned_on = task_edit_args(
+            "task-1",
+            "T",
+            "d",
+            Some("d"),
+            "",
+            None,
+            "",
+            &[],
+            true,
+            false,
+        );
         assert_eq!(turned_on["reserved"], true);
-        let turned_off = task_edit_args("task-1", "T", "d", Some("d"), "", "", false, true);
+        let turned_off = task_edit_args(
+            "task-1",
+            "T",
+            "d",
+            Some("d"),
+            "",
+            None,
+            "",
+            &[],
+            false,
+            true,
+        );
         assert_eq!(turned_off["reserved"], false);
-        let stayed_on = task_edit_args("task-1", "T", "d", Some("d"), "", "", true, true);
+        let stayed_on =
+            task_edit_args("task-1", "T", "d", Some("d"), "", None, "", &[], true, true);
         assert!(stayed_on.get("reserved").is_none());
+    }
+
+    /// Empty text is a patch only when it replaces a value that was present
+    /// when the form opened. Unchanged fields stay omitted from the patch.
+    #[test]
+    fn empty_priority_and_labels_are_explicit_clears_not_unchanged_omissions() {
+        let initial_labels = vec!["ops".to_string(), "research".to_string()];
+        let cleared = task_edit_args(
+            "task-1",
+            "T",
+            "d",
+            Some("d"),
+            "",
+            Some("high"),
+            "",
+            &initial_labels,
+            false,
+            false,
+        );
+        assert_eq!(cleared["priority"], "");
+        assert_eq!(cleared["labels"], serde_json::json!([]));
+
+        let whitespace_cleared = task_edit_args(
+            "task-1",
+            "T",
+            "d",
+            Some("d"),
+            "  ",
+            Some("high"),
+            "",
+            &initial_labels,
+            false,
+            false,
+        );
+        assert_eq!(whitespace_cleared["priority"], "");
+
+        let unchanged = task_edit_args(
+            "task-1",
+            "T",
+            "d",
+            Some("d"),
+            "high",
+            Some("high"),
+            "ops, research",
+            &initial_labels,
+            false,
+            false,
+        );
+        assert!(unchanged.get("priority").is_none());
+        assert!(unchanged.get("labels").is_none());
+
+        let initially_empty = task_edit_args(
+            "task-1",
+            "T",
+            "d",
+            Some("d"),
+            "",
+            None,
+            "",
+            &[],
+            false,
+            false,
+        );
+        assert!(initially_empty.get("priority").is_none());
+        assert!(initially_empty.get("labels").is_none());
     }
 }

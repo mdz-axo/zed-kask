@@ -6,7 +6,6 @@ import io
 import unittest
 from unittest.mock import patch
 
-from zed_eval import config
 from zed_eval.cli import build_parser
 from zed_eval.launch import prepare_benchmark_suite, prepare_shared_build, prepare_suite
 
@@ -27,6 +26,8 @@ class LaunchPlanTests(unittest.TestCase):
                 "--allow-untracked",
                 "--n-tasks",
                 "1",
+                "--model",
+                "baseten:kimi-k2.7-code",
                 "--yes",
             ]
         )
@@ -40,7 +41,9 @@ class LaunchPlanTests(unittest.TestCase):
         self.assertIsNone(prepared[1][2])
         self.assertEqual(prepared[0][1]["judge_preset"], "deepseek-v4-pro")
         self.assertEqual(prepared[1][1]["judge_preset"], "kimi-k2.7-code")
-        self.assertEqual(prepared[0][1]["agent_model"], config.DEFAULT_MODEL)
+        self.assertEqual(
+            prepared[0][1]["agent_model"], "baseten/moonshotai/Kimi-K2.7-Code"
+        )
 
     def test_baseten_model_preset_generates_provider_json(self) -> None:
         args = self.parse(
@@ -82,6 +85,8 @@ class LaunchPlanTests(unittest.TestCase):
                 "bld-test",
                 "--plan",
                 "--allow-untracked",
+                "--model",
+                "baseten:kimi-k2.7-code",
                 "--yes",
             ]
         )

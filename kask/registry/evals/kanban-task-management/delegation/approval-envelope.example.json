@@ -1,0 +1,24 @@
+{
+  "schema_version": "delegation-approval-v1",
+  "approval_id": "approval-envelope-1",
+  "kind": "envelope",
+  "decision": "approved",
+  "contract_id": "contract-co-managed-v1",
+  "contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "envelope_id": "envelope-1",
+  "board_id": "board-1",
+  "task_id": "task-1",
+  "checkpoint_id": null,
+  "request_id": null,
+  "management_mode": "co_managed",
+  "approver": { "kind": "human", "id": "operator" },
+  "approved_at": "2026-12-13T00:00:00Z",
+  "expires_at": null,
+  "supersedes_approval_id": null,
+  "native_receipt": {
+    "receipt_id": "native-approval-1",
+    "digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "issuer": "native_host"
+  },
+  "notes": "Approved the project envelope and its routine delegation limits."
+}

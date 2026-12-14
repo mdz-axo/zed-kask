@@ -179,3 +179,41 @@ fn push_alert_evicts_oldest_at_cap_and_recurrence_reemits() {
         "recurrence after eviction starts a fresh count"
     );
 }
+
+/// Reviewed-clear retains every Critical alert. `RuntimeAlert::new` sets
+/// `escalated = true` on Critical, so the former `is_critical() &&
+/// !escalated` predicate deleted exactly the alerts it claimed to protect.
+#[test]
+fn clear_reviewed_retains_critical_alerts() {
+    let mut mgr = manager();
+    mgr.push_alert(RuntimeAlert::new("critical", 5, 4).expect("critical"));
+    mgr.push_alert(RuntimeAlert::new("warning", 3, 4).expect("warning"));
+    mgr.push_alert(RuntimeAlert::new("info", 1, 4).expect("info"));
+    assert_eq!(mgr.alert_count(), 3);
+
+    mgr.clear_reviewed(true);
+
+    assert_eq!(
+        mgr.alert_count(),
+        1,
+        "only Critical survives reviewed-clear"
+    );
+    let surviving = mgr.alerts().first().expect("critical alert retained");
+    assert!(surviving.is_critical());
+    assert!(
+        surviving.escalated,
+        "the regression fixture is escalation-worthy"
+    );
+}
+
+/// The explicit hard reset remains the only path that clears Critical alerts.
+#[test]
+fn clear_all_removes_critical_alerts() {
+    let mut mgr = manager();
+    mgr.push_alert(RuntimeAlert::new("critical", 5, 4).expect("critical"));
+    mgr.push_alert(RuntimeAlert::new("warning", 3, 4).expect("warning"));
+
+    mgr.clear_reviewed(false);
+
+    assert_eq!(mgr.alert_count(), 0);
+}

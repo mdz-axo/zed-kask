@@ -1,8 +1,8 @@
 ---
 title: "Longitudinal Agent Harness Bindings (Adoption Bar Conditions 2, 3, 6)"
 audience: [architects, developers, agents]
-last_updated: 2026-12-05
-version: "0.2.0"
+last_updated: 2026-12-13
+version: "0.2.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, trust, lifecycle, curation]
@@ -24,13 +24,13 @@ This specification maps `zed-kask`'s live, verified Rust and MCP seams onto the 
 
 | Runtime Perimeter | Mechanism | Live Seam (`file:line`) |
 | --- | --- | --- |
-| **Per-user storage isolation (P4.1)** | Dedicated SQLCipher DB per user data directory; no cross-user handle exists | `kask/docs/architecture/core/PRINCIPLES.md:67` |
+| **Per-user storage isolation (P4.1)** | Dedicated SQLCipher DB per user data directory; no cross-user handle exists | `kask/docs/architecture/core/PRINCIPLES.md:45` |
 | **Delegated tool grant intersection (P4.2)** | Parent-minted `delegation_grants` intersected with caller narrowing; missing token or poisoned lock fails closed | `kask/crates/kask_bridge/src/delegation_grants.rs:19,57,85`; `kask/crates/kask_bridge/src/inference_ipc_server.rs:954-960` |
 | **Per-server credential & env allowlist (P4.2)** | Fail-closed server env allowlist; unknown server id rejected | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443`; `kask/crates/kask_bridge/src/mcp_servers/env.rs:284` |
 | **Mandatory spend & publish approval (D110 / P2)** | `hkask-mcp-wallet` routes every spend through `ApprovalPort::request_spend_approval` (native GPUI approval + `per_tx_cap_sats`, `daily_cap_sats`, `allowed_mints`); `hkask-mcp-nostr-client` holds no secret key and cannot sign locally | `kask/mcp-servers/hkask-mcp-wallet/src/approval.rs:36-48,99-158`; `kask/mcp-servers/hkask-mcp-wallet/src/config.rs:32-42`; `kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs:11-12,177-182` |
 | **WoN canonical signing & role binding** | Editor admission requires the `host/sign_nostr_note` grant, an allowed WoN kind, and the canonical encoding of the validated record; a Rubric Result signer must be its assessor and the assessment DM recipient must be its submitter | `kask/crates/kask_bridge/src/nostr_signing.rs:698-709,756-769,883-889`; `kask/crates/kask_bridge/src/nostr_dm.rs:606-626` |
 
-**Honest limit:** Information flow control (taint tracking, Defense Layer 5) is absent by decision (`PRINCIPLES.md:75`); treat tool paths as taint-unaware.
+**Honest limit:** Information flow control (taint tracking, Defense Layer 5) is absent by decision (`PRINCIPLES.md:47`); treat tool paths as taint-unaware.
 
 ---
 
@@ -40,7 +40,7 @@ This specification maps `zed-kask`'s live, verified Rust and MCP seams onto the 
 
 | Memory / State Surface | Inspection & Correction Mechanism | Live Seam (`file:line`) |
 | --- | --- | --- |
-| **Curator durable memory (`curator.db`)** | `curator_memory_recall` (exact entity or ontology axis), `curator_semantic_search`, `memory_update` (Bayesian confidence + value replacement), `memory_resolve_contradiction` (`forget` deletes row), `curator_memory_prune`, `curator_memory_dedup` | `kask/docs/architecture/core/PRINCIPLES.md:132,263`; `.agents/skills/therapy/SKILL.md` |
+| **Curator durable memory (`curator.db`)** | `curator_memory_recall` (exact entity or ontology axis), `curator_semantic_search`, `memory_update` (Bayesian confidence + value replacement), `memory_resolve_contradiction` (`forget` deletes row), `curator_memory_prune`, `curator_memory_dedup` | `kask/docs/architecture/memory-system-specification.md:1139-1228`; `.agents/skills/therapy/SKILL.md` |
 | **Canonical goals (`kanban:goal`)** | `kanban_goal_get` (full spec; assessor artifact bytes elided unless `include_evidence: true`) / `kanban_goal_list` (compact default; `view: "full"` for the full records) expose the immutable spec, `spec_digest`, assessment attempts, and append-only human corrections (`kanban_goal_correct_outcome`); no silent edits | `kask/mcp-servers/hkask-mcp-kata-kanban/GOAL_INTERFACE.md:61-107` |
 | **Experimentation lineage** | `lineage_read` and `population_query` return sealed eval contracts, rubrics (including `disqualifier` and pinned `authority`), fitness records (including `declared_assumptions`), held-out final evaluations, and selection fossils | `kask/mcp-servers/hkask-mcp-experimentation/src/server.rs:166-316` |
 | **WoN work chain & assessment** | `verify_work_chain` binds Condition, Offer, Commit, Submission, and Rubric Result; the embedded `RubricAssessment` exposes frozen criteria, execution assignments, findings, decision, and rationale; the worksheet projects the current stage | `kask/crates/hkask-won/src/commitment.rs:224-367`; `kask/crates/hkask-rubric/src/types.rs:223-255` |
@@ -55,7 +55,7 @@ This specification maps `zed-kask`'s live, verified Rust and MCP seams onto the 
 | Recovery Mechanism | Guarantee | Live Seam (`file:line`) |
 | --- | --- | --- |
 | **Code & artifact rollback** | Git working-tree discipline (`.rules`: pathspec commits, no working-tree-wide destructive commands); `zk-ref-open-sync` mandates `.pre-<revision>-<YYYY-MM-DD>` snapshots before mutating calibration runs | `.rules`; `.agents/skills/zk-ref-open-sync/SKILL.md` Step 3 |
-| **Data portability & exit (P1 / P11.1)** | Per-user SQLCipher file (`{data_dir}/agents/{sanitized_name}/{sanitized_name}.db`) + visible artifacts under `~/Documents/zk-data/`; backup/export is file copy with no vendor lock-in | `kask/docs/architecture/core/PRINCIPLES.md:263` |
+| **Data portability & exit (P1 / P11.1)** | Per-user SQLCipher file (`{data_dir}/agents/{sanitized_name}/{sanitized_name}.db`) + visible artifacts under `~/Documents/zk-data/`; backup/export is file copy with no vendor lock-in | `kask/docs/architecture/core/PRINCIPLES.md:108` |
 | **Staged financial & public writes** | `hkask-mcp-wallet` requires native editor `ApprovalPort` confirmation + `idempotency_key` before every Cashu/NWC spend; `hkask-mcp-nostr-client` stages media locally before editor-signed publication | `kask/mcp-servers/hkask-mcp-wallet/src/approval.rs:36-48`; `kask/mcp-servers/hkask-mcp-nostr-client/src/blossom.rs:947-948` |
 | **Non-delegable human closure** | `NativeGoalHost` requires an authenticated human `ActionChoice` for goal closure — no automated verdict or escrow release can close a human goal | `kask/mcp-servers/hkask-mcp-kata-kanban/GOAL_INTERFACE.md:109-120` |
 | **WoN settlement & escalation** | Exact satisfied/rejected/timeout rows are verified against the pinned terms and a caller-supplied chain snapshot; every row requires `ApprovalPort`; Escalation is evidence-only and cannot create a second verdict, payout row, or timelock pause | `kask/crates/hkask-won/src/settlement.rs:362-412`; `kask/mcp-servers/hkask-mcp-wallet/src/won_settlement.rs:124-147`; `kask/crates/hkask-won/src/types.rs:322-336` |

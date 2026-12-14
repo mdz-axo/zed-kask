@@ -8,7 +8,7 @@
 //! ## Usage
 //!
 //! ```text
-//! eval-cli --workdir /testbed --model anthropic/claude-sonnet-4-6-latest \
+//! eval-cli --workdir /testbed --model provider/model-id \
 //!          --instruction "Fix the bug described in..." --timeout 600
 //! ```
 //!
@@ -48,10 +48,7 @@ use feature_flags::FeatureFlagAppExt as _;
 
 use futures::{FutureExt, select_biased};
 use gpui::{AppContext as _, AsyncApp, Entity, UpdateGlobal};
-use language_model::{
-    ANTHROPIC_PROVIDER_ID, LanguageModel, LanguageModelId, LanguageModelProviderId,
-    LanguageModelRegistry, SelectedModel,
-};
+use language_model::{LanguageModel, LanguageModelRegistry, SelectedModel};
 use project::Project;
 use settings::SettingsStore;
 use util::path_list::PathList;
@@ -82,7 +79,7 @@ struct Args {
     instruction_suffix_file: Option<PathBuf>,
 
     /// Language model to use, in `provider/model` format.
-    #[arg(long, default_value = "anthropic/claude-sonnet-4-6-latest")]
+    #[arg(long)]
     model: String,
 
     /// Maximum wall-clock time in seconds for the agent run.
@@ -222,7 +219,6 @@ fn main() {
         }
 
         let openai_compatible_providers_json = openai_compatible_providers_override();
-        let anthropic_available_models_json = anthropic_available_models_override();
 
         let model_name = args.model.clone();
         let timeout = args.timeout;
@@ -233,7 +229,7 @@ fn main() {
             // Each settings change below is applied in its own `cx.update` call (rather than
             // inline in the synchronous body of `app.run`) so that GPUI flushes the resulting
             // `NotifyGlobalObservers` effect before we move on. Without this, the
-            // openai_compatible/anthropic provider registration (driven by an
+            // openai_compatible provider registration (driven by an
             // `observe_global::<SettingsStore>` callback in language_models::init) wouldn't
             // have run yet by the time we collect `auth_tasks`, so a newly-added provider's
             // `authenticate()` would never get called and it would be permanently stuck
@@ -242,14 +238,6 @@ fn main() {
                 let result = cx.update(|cx| apply_openai_compatible_providers(providers_json, cx));
                 if let Err(e) = result {
                     eprintln!("Error applying {OPENAI_COMPATIBLE_PROVIDERS_ENV}: {e:#}");
-                    process::exit(EXIT_ERROR);
-                }
-            }
-
-            if let Some(models_json) = &anthropic_available_models_json {
-                let result = cx.update(|cx| apply_anthropic_available_models(models_json, cx));
-                if let Err(e) = result {
-                    eprintln!("Error applying {ANTHROPIC_AVAILABLE_MODELS_ENV}: {e:#}");
                     process::exit(EXIT_ERROR);
                 }
             }
@@ -277,7 +265,6 @@ fn main() {
                 reasoning_effort.as_deref(),
                 Some(&output_dir),
                 openai_compatible_providers_json.as_deref(),
-                anthropic_available_models_json.as_deref(),
                 cx,
             )
             .await;
@@ -366,33 +353,6 @@ fn apply_openai_compatible_providers(providers_json: &str, cx: &mut gpui::App) -
     Ok(())
 }
 
-/// Name of the env var carrying a JSON array to merge into
-/// `language_models.anthropic.available_models` user settings before model
-/// discovery, in the same shape as Zed's `anthropic.available_models` settings
-/// key (a list of `{ "name": ..., "max_tokens": ..., ... }` entries). Lets
-/// zed-eval run models that exist on the Anthropic API for the configured
-/// key (e.g. early-access-program models) but aren't returned by the live
-/// `/v1/models` listing, without hardcoding them into eval-cli.
-const ANTHROPIC_AVAILABLE_MODELS_ENV: &str = "ZED_ANTHROPIC_AVAILABLE_MODELS";
-
-fn anthropic_available_models_override() -> Option<String> {
-    let raw = std::env::var(ANTHROPIC_AVAILABLE_MODELS_ENV).ok()?;
-    if raw.trim().is_empty() {
-        return None;
-    }
-    Some(raw)
-}
-
-fn apply_anthropic_available_models(models_json: &str, cx: &mut gpui::App) -> Result<()> {
-    let settings =
-        format!(r#"{{"language_models": {{"anthropic": {{"available_models": {models_json}}}}}}}"#);
-    SettingsStore::update_global(cx, |store, cx| {
-        store.set_user_settings(&settings, cx).result()
-    })
-    .context("applying anthropic available_models settings")?;
-    Ok(())
-}
-
 fn read_instruction(args: &Args) -> Result<String> {
     let mut text = if let Some(text) = &args.instruction {
         text.clone()
@@ -439,8 +399,7 @@ async fn wait_for_model(selected: &SelectedModel, cx: &mut AsyncApp) -> Result<(
                 .available_models(cx)
                 .any(|model| model.provider_id() == selected.provider)
         });
-        let should_wait_for_discovery =
-            selected.provider == ANTHROPIC_PROVIDER_ID || !selected_provider_has_models;
+        let should_wait_for_discovery = !selected_provider_has_models;
 
         if !should_wait_for_discovery || started_at.elapsed() >= MODEL_DISCOVERY_TIMEOUT {
             return Err(cx.update(|cx| model_not_found_error(&selected_model_name(selected), cx)));
@@ -469,64 +428,10 @@ fn ensure_provider_authenticated(selected: &SelectedModel, cx: &gpui::App) -> Re
 }
 
 fn find_available_model(selected: &SelectedModel, cx: &gpui::App) -> Option<LanguageModel> {
-    let registry = LanguageModelRegistry::global(cx);
-    let models = registry.read(cx).available_models(cx).collect::<Vec<_>>();
-
-    if let Some(model) = models
-        .iter()
+    LanguageModelRegistry::global(cx)
+        .read(cx)
+        .available_models(cx)
         .find(|model| model.provider_id() == selected.provider && model.id() == selected.model)
-    {
-        return Some(model.clone());
-    }
-
-    models
-        .into_iter()
-        .filter(|model| {
-            model.provider_id() == selected.provider
-                && model_id_matches_selected(&model.provider_id(), &model.id(), &selected.model)
-        })
-        .max_by_key(|model| model.id())
-}
-
-fn model_id_matches_selected(
-    provider_id: &LanguageModelProviderId,
-    available: &LanguageModelId,
-    selected: &LanguageModelId,
-) -> bool {
-    if available == selected {
-        return true;
-    }
-
-    if provider_id != &ANTHROPIC_PROVIDER_ID {
-        return false;
-    }
-
-    anthropic_model_ids_match(available.0.as_ref(), selected.0.as_ref())
-}
-
-fn anthropic_model_ids_match(available: &str, selected: &str) -> bool {
-    let available = anthropic_model_alias_base(available);
-    let selected = anthropic_model_alias_base(selected);
-
-    available == selected || anthropic_dated_model_id_matches_base(available, selected)
-}
-
-fn anthropic_model_alias_base(model_id: &str) -> &str {
-    model_id
-        .trim_suffix("-latest")
-        .trim_suffix("-thinking")
-        .trim_suffix("-1m-context")
-}
-
-fn anthropic_dated_model_id_matches_base(available: &str, selected: &str) -> bool {
-    let Some(suffix) = available.strip_prefix(selected) else {
-        return false;
-    };
-    let Some(date) = suffix.strip_prefix('-') else {
-        return false;
-    };
-
-    date.len() == 8 && date.chars().all(|character| character.is_ascii_digit())
 }
 
 fn selected_model_name(selected: &SelectedModel) -> String {
@@ -551,42 +456,6 @@ fn model_not_found_error(model_name: &str, cx: &gpui::App) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn anthropic_latest_alias_matches_listed_base_model() {
-        assert!(model_id_matches_selected(
-            &ANTHROPIC_PROVIDER_ID,
-            &LanguageModelId("claude-sonnet-4-6".into()),
-            &LanguageModelId("claude-sonnet-4-6-latest".into()),
-        ));
-    }
-
-    #[test]
-    fn anthropic_thinking_alias_matches_listed_base_model() {
-        assert!(model_id_matches_selected(
-            &ANTHROPIC_PROVIDER_ID,
-            &LanguageModelId("claude-sonnet-4-6".into()),
-            &LanguageModelId("claude-sonnet-4-6-1m-context-thinking-latest".into()),
-        ));
-    }
-
-    #[test]
-    fn anthropic_latest_alias_matches_listed_dated_model() {
-        assert!(model_id_matches_selected(
-            &ANTHROPIC_PROVIDER_ID,
-            &LanguageModelId("claude-sonnet-4-6-20260518".into()),
-            &LanguageModelId("claude-sonnet-4-6-latest".into()),
-        ));
-    }
-
-    #[test]
-    fn non_anthropic_models_require_exact_ids() {
-        assert!(!model_id_matches_selected(
-            &LanguageModelProviderId("other".into()),
-            &LanguageModelId("claude-sonnet-4-6".into()),
-            &LanguageModelId("claude-sonnet-4-6-latest".into()),
-        ));
-    }
 
     #[test]
     fn eval_user_settings_json_without_lsp_is_valid_json() {
@@ -657,7 +526,6 @@ async fn run_agent(
     reasoning_effort: Option<&str>,
     output_dir: Option<&std::path::Path>,
     openai_compatible_providers_json: Option<&str>,
-    anthropic_available_models_json: Option<&str>,
     cx: &mut AsyncApp,
 ) -> (Result<AgentOutcome>, RunStats) {
     let selected = match SelectedModel::from_str(model_name).map_err(|e| anyhow::anyhow!("{e}")) {
@@ -691,17 +559,11 @@ async fn run_agent(
         };
         let provider_id = selected.provider.0.to_string();
         // set_user_settings replaces the whole user settings buffer, so the
-        // openai_compatible/anthropic blocks applied earlier (before model
-        // discovery) have to be folded back in here, or they would be dropped
-        // by this call.
+        // openai_compatible block applied earlier (before model discovery) has
+        // to be folded back in here, or it would be dropped by this call.
         let mut language_models_fields = Vec::new();
         if let Some(providers_json) = openai_compatible_providers_json {
             language_models_fields.push(format!(r#""openai_compatible": {providers_json}"#));
-        }
-        if let Some(models_json) = anthropic_available_models_json {
-            language_models_fields.push(format!(
-                r#""anthropic": {{"available_models": {models_json}}}"#
-            ));
         }
         let language_models_settings = format!("{{{}}}", language_models_fields.join(","));
         // `project` is compiled with `test-support` in this graph, which

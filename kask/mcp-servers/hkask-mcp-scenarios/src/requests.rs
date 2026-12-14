@@ -10,10 +10,10 @@ use crate::types::{EarlyWarningIndicator, Perspective, ScenarioEvent, SubQuestio
 
 pub(crate) const TIME_HORIZONS: &[&str] = &["tactical", "strategic", "long_term"];
 pub(crate) const SCENARIO_TYPES: &[&str] = &[
-    "company_update",
-    "company_analysis",
-    "emerging_economic",
-    "economic_potential",
+    "periodic_tracking",
+    "strategic_decision",
+    "structural_shift",
+    "normative_pathway",
 ];
 fn time_horizon_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     optional_string_enum(TIME_HORIZONS)
@@ -129,7 +129,7 @@ pub struct BuildEventsRequest {
     #[serde(default)]
     #[schemars(schema_with = "time_horizon_schema")]
     pub time_horizon: Option<String>,
-    /// Scenario type. Default: company_analysis.
+    /// Scenario type. Default: strategic_decision.
     #[serde(default)]
     #[schemars(schema_with = "scenario_type_schema")]
     pub scenario_type: Option<String>,

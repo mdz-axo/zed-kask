@@ -1626,12 +1626,18 @@ impl CuratorServer {
                         limit_reached = true;
                     }
                 }
-                if (admitted_records.len() as u64) == limit
-                    || (public_len < page && private_len < page)
-                {
+                let source_exhausted = public_len < page && private_len < page;
+                if limit_reached || source_exhausted {
                     break (admitted_records, excluded_private, limit_reached);
                 }
-                page = page.saturating_mul(2).min(i64::MAX as u64);
+                let next_page = page.saturating_mul(2).min(i64::MAX as u64);
+                if next_page == page {
+                    // The page cannot grow. If the admitted limit is full,
+                    // the window may hold more records than we can page.
+                    limit_reached = (admitted_records.len() as u64) == limit;
+                    break (admitted_records, excluded_private, limit_reached);
+                }
+                page = next_page;
             };
             let events: Vec<serde_json::Value> = admitted_records
                 .into_iter()

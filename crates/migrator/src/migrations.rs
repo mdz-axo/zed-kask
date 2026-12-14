@@ -394,3 +394,9 @@ pub(crate) mod m_2026_12_08 {
 
     pub(crate) use settings::remove_external_agent_servers;
 }
+
+pub(crate) mod m_2026_12_14 {
+    mod settings;
+
+    pub(crate) use settings::remove_closed_provider_settings;
+}

@@ -255,7 +255,7 @@ The **concept model and server implementation already satisfy** R1 (partially
 - The panel's create-board form is name-first (placeholder "Board name",
   `crates/kanban_panel/src/kanban_panel.rs:1622`; submit trims and refuses an
   all-whitespace or over-cap name client-side,
-  `crates/kanban_panel/src/task_actions.rs:641-669@KanbanPanel::submit_create_board`).
+  `crates/kanban_panel/src/task_actions.rs:650-679@KanbanPanel::submit_create_board`).
 - Board identity and workflow topology round-trip through export/import: the
   current Mermaid format writes `%% kanban board: <name>` plus one explicit
   `%% kanban column status: <wire-status>` before every section. The parser
@@ -347,7 +347,7 @@ created date), the way the thread picker shows timestamps.
   rename), ownership check mirroring `kanban_board_delete`
   (`hkask_mcp_kata_kanban.rs:366-377`), update the board h_mem **value**
   preserving the PKO procedure ontology (the update path task moves already
-  use, `service_impl/service.rs:1653-1693@mutate_task`), and emit a `board_renamed` REG span
+  use, `service_impl/service.rs:1654-1660@mutate_task`), and emit a `board_renamed` REG span
   mirroring `board_created` (`service_impl/service.rs:350-357@board_create`).
 - Tool: thin `kanban_board_update` wrapper.
 - **Replay safety (refined in v1.1.0):** rename is convergent by
@@ -489,7 +489,7 @@ refresh/steer/stale-selection coverage but no board-identity coverage):
   board's id.
 - **T10 (R2)**: the steer system prompt carries the active board's name and
   id (extend `steer_prompt_is_scoped_to_the_selected_board`,
-  `kanban_panel.rs:1943-1966`).
+  `crates/kanban_panel/src/tests.rs:599-622`).
 - **T11 (G8, red-first)**: after the selected board's row changes in a
   board-list read (rename, external edit), the panel's identity surfaces show
   the new name within one refresh tick. Falsifier: today the identity never

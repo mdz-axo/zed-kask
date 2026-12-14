@@ -102,7 +102,7 @@ fn resolve_model(
 
         if let Some(provider) = provider {
             // The model ID after the prefix may itself contain a `/` (e.g.
-            // "anthropic/claude-sonnet-4.5" under provider "OR"). Search the
+            // "provider/model-id" under provider "OR"). Search the
             // provider's models for a match on id or telemetry_id.
             //
             // The telemetry_id comparison is case-insensitive on the full

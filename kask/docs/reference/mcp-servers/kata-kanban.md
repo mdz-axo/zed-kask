@@ -35,8 +35,14 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   (`kask/mcp-servers/hkask-mcp-kata-kanban/src/ontology.rs`) and
   `kask/docs/diagrams/kanban.md`. `kanban_task_spawn` (in-tree
   delegation contract: D33, `crates/agent/src/delegation_authority.rs`)
-  carries no published-model anchor by design — recorded here so no
-  fabricated coverage is inferred.
+  is complemented by the approved bounded-delegation method: durable teams
+  require a confirmed goal, board, and task cards; ephemeral low-consequence
+  subtasks may use contract+receipt alone; and native approval receipts bind
+  the exact contract and decision. Its published anchor is PROV
+  `prov:Delegation`, with `sumo:Cooperation` for the common-goal sense.
+  The skill/eval surface and Stage A/B oracles live at
+  `kask/registry/evals/kanban-task-management/delegation/`; this is not a
+  new runtime delegation type or live-team efficacy claim.
 
 ## Storage and credentials
 

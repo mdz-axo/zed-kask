@@ -813,24 +813,32 @@ impl McpRuntime {
         }
     }
 
-    /// Server IDs that have a live (non-closed) connection.
+    /// Per-server liveness for every managed server in this runtime (`server_id -> is_healthy`).
     ///
     /// Used by the fleet health poller (`crates/zed/src/reliability.rs`) to
-    /// count McpRuntime-managed servers alongside ContextServerStore-managed
-    /// servers. A server is "running" if it has a connection whose transport
-    /// is not closed.
+    /// report McpRuntime-managed servers alongside ContextServerStore-managed
+    /// servers. Every server with a recorded `LaunchSpec` (started and not
+    /// deliberately stopped via `stop_server` / `shutdown_all`) or a live
+    /// connection is included. A server is healthy iff it currently holds a
+    /// non-closed connection; a failed start or dropped connection whose
+    /// `LaunchSpec` remains recorded reports `false` so degraded servers are
+    /// never erased from the fleet denominator.
     #[must_use = "result must be used"]
-    pub async fn running_server_ids(&self) -> Vec<String> {
+    pub async fn server_health_statuses(&self) -> HashMap<String, bool> {
         let entries = self.entries.read().await;
         entries
             .iter()
-            .filter(|(_, entry)| {
-                entry
+            .filter_map(|(id, entry)| {
+                let is_healthy = entry
                     .connection
                     .as_ref()
-                    .is_some_and(|conn| !conn.peer.is_transport_closed())
+                    .is_some_and(|conn| !conn.peer.is_transport_closed());
+                if is_healthy || entry.spec.is_some() {
+                    Some((id.clone(), is_healthy))
+                } else {
+                    None
+                }
             })
-            .map(|(id, _)| id.clone())
             .collect()
     }
 
@@ -3022,6 +3030,42 @@ mod reconnect_path_tests {
             spec.env.get("FIXTURE_MARKER"),
             Some("first"),
             "the recorded env must be the one a reconnect would reuse"
+        );
+    }
+
+    /// A server with a recorded `LaunchSpec` and no live connection (failed
+    /// start or dropped transport) must report `false` in
+    /// `server_health_statuses` so fleet health sees the degradation instead
+    /// of erasing it from both numerator and denominator; after `stop_server`,
+    /// the deliberately-stopped server is excluded rather than flagged unhealthy.
+    #[tokio::test]
+    async fn server_health_statuses_reports_degraded_spec_and_excludes_stopped() {
+        let runtime = McpRuntime::new();
+        runtime.entries.write().await.insert(
+            "fixture".to_string(),
+            ServerEntry {
+                spec: Some(LaunchSpec::new(
+                    "mcp-test-fixture".to_string(),
+                    hkask_types::ServerEnv::default(),
+                )),
+                ..Default::default()
+            },
+        );
+
+        let statuses = runtime.server_health_statuses().await;
+        assert_eq!(
+            statuses.get("fixture"),
+            Some(&false),
+            "a managed server with a LaunchSpec and no live connection must report unhealthy"
+        );
+        assert_eq!(statuses.len(), 1);
+
+        runtime.stop_server("fixture").await;
+
+        let after_stop = runtime.server_health_statuses().await;
+        assert!(
+            after_stop.is_empty(),
+            "a deliberately stopped server must be excluded from fleet health"
         );
     }
 }

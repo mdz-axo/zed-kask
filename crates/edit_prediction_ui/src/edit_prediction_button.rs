@@ -77,8 +77,6 @@ impl Render for EditPredictionButton {
         }
 
         match language_settings.edit_predictions.provider {
-            // zed-kask: D117 — Copilot and Codestral crates removed.
-            EditPredictionProvider::Copilot | EditPredictionProvider::Codestral => div().hidden(),
             EditPredictionProvider::OpenAiCompatibleApi => {
                 let enabled = self.editor_enabled.unwrap_or(true);
                 let this = cx.weak_entity();
