@@ -6,6 +6,7 @@
 # against a file:// fixture). Provides:
 #   - log/log_success/log_warning/log_error
 #   - MCP_SERVERS array (loaded from mcp-servers.txt — single source of truth)
+#   - pinned Git Nostr Tools (source build, verification, atomic publication)
 #   - publish_binaries (staged, per-file-atomic binary publication)
 #   - add_to_path (symlink-then-shell-config strategy)
 #   - print_banner
@@ -38,6 +39,8 @@ log_error()   { echo -e "${RED}[ERROR]${NC} $1" >&2; }
 # Load MCP server binary names from the canonical list file.
 # Resolves the list path relative to this script (kask/scripts/build/).
 _HKASK_COMMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+# shellcheck source=git-nostr-tools.sh
+source "$_HKASK_COMMON_DIR/git-nostr-tools.sh"
 MCP_SERVERS_LIST_FILE="${MCP_SERVERS_LIST_FILE:-$_HKASK_COMMON_DIR/mcp-servers.txt}"
 
 if [ ! -f "$MCP_SERVERS_LIST_FILE" ]; then
@@ -176,7 +179,7 @@ assert_kask_binary_destination() {
     assert_not_zed_owned_path "$destination" "binary write" || return 1
 
     case "$(basename "$destination")" in
-        zed-kask|hkask-mcp-*)
+        zed-kask|hkask-mcp-*|git-nostr|git-remote-nostr)
             ;;
         *)
             log_error "binary write refused: destination name is not zed-kask-owned: $destination"
@@ -522,14 +525,31 @@ publish_cleanup() {
 
 # add_to_path — make BIN_DIR reachable from the user's shell.
 #
-# Strategy 1: symlink $SYSTEM_BIN/zed-kask → $BIN_DIR/zed-kask (already in PATH
-# on all Linux/macOS). Tries without sudo first, then with sudo.
+# Strategy 1: symlink $SYSTEM_BIN/zed-kask and the Git Nostr Tools to their
+# BIN_DIR counterparts (already in PATH on all Linux/macOS). Tries without
+# sudo first, then with sudo.
 #
 # Strategy 2: append `export PATH="$BIN_DIR:$PATH"` to the user's shell config
 # files (.profile + shell-specific rc). Idempotent — skips if the marker is
 # already present.
 #
 # Args: expects BIN_DIR to be set by the caller.
+link_git_nostr_tools_into_system_bin() {
+    local with_sudo="$1" tool
+    for tool in "${GIT_NOSTR_TOOLS[@]}"; do
+        assert_kask_binary_destination "$SYSTEM_BIN/$tool" || return 1
+        if [ "$with_sudo" = true ]; then
+            if ! sudo ln -sf "$BIN_DIR/$tool" "$SYSTEM_BIN/$tool" 2>/dev/null; then
+                log_warning "Could not link $tool into $SYSTEM_BIN via sudo"
+                return 1
+            fi
+        elif ! ln -sf "$BIN_DIR/$tool" "$SYSTEM_BIN/$tool" 2>/dev/null; then
+            log_warning "Could not link $tool into $SYSTEM_BIN"
+            return 1
+        fi
+    done
+}
+
 add_to_path() {
     if [ -z "${BIN_DIR:-}" ]; then
         log_error "add_to_path: BIN_DIR is not set"
@@ -550,20 +570,26 @@ add_to_path() {
     if [ "$system_install" = "true" ] && [ -w "$SYSTEM_BIN" ]; then
         if ln -sf "$BIN_DIR/zed-kask" "$SYSTEM_BIN/zed-kask" 2>/dev/null; then
             log_success "zed-kask linked into $SYSTEM_BIN (system PATH)"
-            made_symlink=true
+            if link_git_nostr_tools_into_system_bin false; then
+                made_symlink=true
+            fi
         fi
     elif [ "$system_install" = "false" ] && [ -w "$SYSTEM_BIN" ] \
         && [ "$BIN_DIR" = "${HOME}/.local/bin" ]; then
         if ln -sf "$BIN_DIR/zed-kask" "$SYSTEM_BIN/zed-kask" 2>/dev/null; then
             log_success "zed-kask linked into $SYSTEM_BIN (system PATH)"
-            made_symlink=true
+            if link_git_nostr_tools_into_system_bin false; then
+                made_symlink=true
+            fi
         fi
     fi
     if [ "$system_install" = "true" ] && [ "$made_symlink" = false ] \
         && command -v sudo >/dev/null 2>&1; then
         if sudo ln -sf "$BIN_DIR/zed-kask" "$SYSTEM_BIN/zed-kask" 2>/dev/null; then
             log_success "zed-kask linked into $SYSTEM_BIN (system PATH, via sudo)"
-            made_symlink=true
+            if link_git_nostr_tools_into_system_bin true; then
+                made_symlink=true
+            fi
         fi
     fi
     if [ "$made_symlink" = false ]; then
@@ -701,6 +727,15 @@ uninstall_hkask() {
             log_error "Failed to remove $SYSTEM_BIN/zed-kask (may need sudo)"
         fi
     fi
+    for tool in "${GIT_NOSTR_TOOLS[@]}"; do
+        if [ -L "$SYSTEM_BIN/$tool" ] && [ "$(readlink "$SYSTEM_BIN/$tool")" = "$BIN_DIR/$tool" ]; then
+            if sudo rm -f "$SYSTEM_BIN/$tool" 2>/dev/null || rm -f "$SYSTEM_BIN/$tool" 2>/dev/null; then
+                log "Removed symlink: $SYSTEM_BIN/$tool"
+            else
+                log_error "Failed to remove $SYSTEM_BIN/$tool (may need sudo)"
+            fi
+        fi
+    done
 
     # Remove CLI binary and MCP server binaries
     assert_not_zed_owned_path "$BIN_DIR" "binary removal" || return 1
@@ -714,6 +749,11 @@ uninstall_hkask() {
             rm -f "$BIN_DIR/$server"
         fi
     done
+    for tool in "${GIT_NOSTR_TOOLS[@]}"; do
+        if [ -f "$BIN_DIR/$tool" ]; then
+            rm -f "$BIN_DIR/$tool"
+        fi
+    done
     # D46-2: the build-info stamp is installed alongside the binaries; it
     # must not survive uninstall.
     if [ -f "$BIN_DIR/.zed-kask-build-info" ]; then
@@ -723,7 +763,7 @@ uninstall_hkask() {
             log_warning "Could not remove $BIN_DIR/.zed-kask-build-info (continuing)"
         fi
     fi
-    log "Removed MCP server binaries"
+    log "Removed MCP server and Git Nostr Tools binaries"
 
     # Remove the NoDisplay .desktop entry installed by install_desktop_entry
     # (all release channels — dev/stable, nightly, preview) plus the icon.

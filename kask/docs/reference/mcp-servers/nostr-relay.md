@@ -1,7 +1,7 @@
 ---
 title: "Nostr Relay MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-11
+last_updated: 2026-12-13
 version: "0.1.3"
 status: "Active"
 domain: "Composition"
@@ -15,6 +15,8 @@ mds_categories: [domain, composition, trust, lifecycle]
 **Auto-start:** Yes by default with the built-in fleet (`id: "nostr-relay"`, `binary: "hkask-mcp-nostr-relay"`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:355-375@BUILT_IN_MCP_SERVERS`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (`crates/settings_content/src/settings_content.rs:2230-2236`).
 
 The Nostr relay server (D105) runs an in-process loopback WebSocket relay (`127.0.0.1:<port>`) backed by an unencrypted LMDB event archive under `{data_dir}/mcp/nostr-relay/events`, admitting only verified public events authored by public keys on the operator's allowlist.[^nip-01][^nip-11] It holds no Nostr key, receives no credentials (`credentials: &[]`), and never signs or pushes events out to public relays.
+
+The relay does not install or spawn Git transport helpers. `git-nostr` and `git-remote-nostr` are pinned product dependencies of the editor's NIP-34 integration: source builds compile them through `kask/scripts/build/git-nostr-tools.sh`, and release archives ship the same revision for binary installs. This keeps Git object transport outside the relay's signed-event archive boundary.
 
 ## Architecture & admission perimeter
 

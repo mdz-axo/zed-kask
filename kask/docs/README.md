@@ -1,8 +1,8 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-11
-version: "2.15.2"
+last_updated: 2026-12-13
+version: "2.16.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -18,7 +18,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 **Per-crate docs:** [`diataxis/INDEX.md`](diataxis/INDEX.md) lists 16 retained artifacts across 8 cross-cutting sets. Eight tutorials were folded on 2026-09-16; on 2026-09-28 the eight per-crate how-to documents were folded into their set references (each reference gained a Procedures section) and the hkask-tool-port explanation was folded into its reference (that set was later deleted with its crate on 2026-11-07, commit `9b6b648a20`); `diataxis/hkask-mcp-server/tutorial.md` is the one retained tutorial.
 
-**Corpus size (measured 2026-12-12):** 69 Markdown documents plus one live YAML inventory, 70 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number). Cap and target: **fewer than 80 files**, working target 70. The 2026-12-01 doc-update pass deleted the completed tree-sitter adoption proposal, relocated `prompt-enhance-regression.md` beside its skill, folded the two private-inference plans into one contract (now `architecture/zed-host-architecture-plan.md` §15), and relocated `fish-papers/` (the operator's own papers, previously gitignored in-tree) to `~/Documents/zk-data/fish-papers/`. The 2026-12-03 condensation folded the four-component refactor record into
+**Corpus size (measured 2026-12-13):** 70 Markdown documents plus one live YAML inventory, 71 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number). Cap and target: **fewer than 80 files**, working target 70. The 2026-12-01 doc-update pass deleted the completed tree-sitter adoption proposal, relocated `prompt-enhance-regression.md` beside its skill, folded the two private-inference plans into one contract (now `architecture/zed-host-architecture-plan.md` §15), and relocated `fish-papers/` (the operator's own papers, previously gitignored in-tree) to `~/Documents/zk-data/fish-papers/`. The 2026-12-03 condensation folded the four-component refactor record into
 the refactor-architecture audit and the patterns routing benchmark into
 the `patterns` skill's design record; the design record was retired into
 `.agents/skills/patterns/` on 2026-12-11. The compact Curator behavioral verification plan was added
@@ -82,7 +82,7 @@ The 2026-12-09 release-prep pass removed six implemented or point-in-time resear
 | [`reference/mcp-servers/kata-kanban.md`](reference/mcp-servers/kata-kanban.md) | Kata-kanban server — Toyota Kata task boards, NIP-100 export/import, and persistent-until-resolved functional goals (29 tools). |
 | [`reference/mcp-servers/media.md`](reference/mcp-servers/media.md) | Media server — research-evidence ingestion, gallery, transcription, educt, media layers, voice, and reading-image fetch (81 tools). |
 | [`reference/mcp-servers/nostr-blossom.md`](reference/mcp-servers/nostr-blossom.md) | Nostr Blossom server — local content-addressed Blossom media sidecar with reference-counted deletes (3 tools). |
-| [`reference/mcp-servers/nostr-client.md`](reference/mcp-servers/nostr-client.md) | Nostr Client server — Nostr reads, editor-signed publish (including NIP-34 Git, NIP-100 Kanban, and WoN work records), and Blossom archive/mirror (31 tools). |
+| [`reference/mcp-servers/nostr-client.md`](reference/mcp-servers/nostr-client.md) | Nostr Client server — Nostr reads, editor-signed publish (including NIP-34 Git with installer-pinned transport helpers, NIP-100 Kanban, and WoN work records), and Blossom archive/mirror (31 tools). |
 | [`reference/mcp-servers/nostr-relay.md`](reference/mcp-servers/nostr-relay.md) | Nostr Relay server — loopback LMDB event archive for allowlisted authors, NIP-34 admitted (4 tools). |
 | [`reference/mcp-servers/research.md`](reference/mcp-servers/research.md) | Research server — web retrieval, evidence scoring, run ledger, and paper identity (11 tools). |
 | [`reference/mcp-servers/scenarios.md`](reference/mcp-servers/scenarios.md) | Scenarios server — Schwartz/Tetlock pipeline, equity forecast loop, EQM scoring, and MCDA weighting (28 tools). |
@@ -101,7 +101,7 @@ The 2026-12-09 release-prep pass removed six implemented or point-in-time resear
 
 | Document | Description |
 | --- | --- |
-| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 76 current `DIAGRAM_ALIGNMENT` records representing 76 unique IDs; 15 records are in the four consolidated diagram files and 61 are inline. |
+| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 77 current `DIAGRAM_ALIGNMENT` records representing 77 unique IDs; 16 records are in the four consolidated diagram files and 61 are inline. |
 | [`diagrams/architecture.md`](diagrams/architecture.md) | Cross-cutting architecture diagrams. |
 | [`diagrams/kanban.md`](diagrams/kanban.md) | Kata-kanban state machines: task status, move controller, and the goal lifecycle (create → progress → human closure → assessment → current recall). |
 | [`diagrams/ui-widgets.md`](diagrams/ui-widgets.md) | Native UI-widget structures. |
@@ -122,12 +122,12 @@ The 2026-12-09 release-prep pass removed six implemented or point-in-time resear
 
 ## Verification gate
 
-- [x] Seven-field YAML frontmatter (`title`, `audience`, `last_updated`, `version`, `status`, `domain`, `mds_categories`) with normalized canonical `status` (`Active`, `Draft`, or `Proposed`) is present on every Markdown document (`check-docs-frontmatter.sh` green across all 77 Markdown files, 2026-12-05).
-- [x] Current-state Mermaid alignment satisfies `DOCUMENTATION_STANDARDS.md` §4 (`76 fences = 76 records = 76 index rows`, zero `TOMBSTONED` table rows, zero inline HTML); 48 records re-verified or re-dated 2026-12-04 (ontology counts, tool/skill/crate inventories, and re-anchored citations corrected), the remaining 28 retain their prior verification dates.
+- [x] Seven-field YAML frontmatter (`title`, `audience`, `last_updated`, `version`, `status`, `domain`, `mds_categories`) with normalized canonical `status` (`Active`, `Draft`, or `Proposed`) is present on every Markdown document (`check-docs-frontmatter.sh` green across all 70 Markdown files, 2026-12-13).
+- [x] Current-state Mermaid alignment satisfies `DOCUMENTATION_STANDARDS.md` §4 (`77 fences = 77 records = 77 index rows`, zero `TOMBSTONED` table rows, zero inline HTML); the two Git-Nostr records were verified 2026-12-13, and every other record retains its own verification date.
 - [x] Internal links target retained documents — zero broken relative links across all Markdown files (re-swept 2026-12-05 after the WoN/rubric recomposition).
-- [x] Diagram metadata has unique-ID/location registry parity (75 records, registry dates re-synced to the 2026-12-09 re-verification).
+- [x] Diagram metadata has unique-ID/location registry parity (77 records; `DIAG-BRIDGE-008` and `DIAG-NOSTR-GIT-001` verified 2026-12-13).
 - [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (re-checked 2026-12-09 for the release-prep recomposition and the 48-hour alert/regulation surface shifts; the full-corpus sweep records `0 rotted`, `0 @sym mismatches`, `0 anchor errors`).
-- [x] Document count is 70 in the tracked tree (measured 2026-12-12: 69 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
+- [x] Document count is 71 in the tracked tree (measured 2026-12-13: 70 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
 
 ## See also
 

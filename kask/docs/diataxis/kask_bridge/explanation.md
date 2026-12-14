@@ -1,8 +1,8 @@
 ---
 title: "kask_bridge — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
-version: "1.5.1"
+last_updated: 2026-12-13
+version: "1.6.0"
 status: "Active"
 domain: "Integration"
 mds_categories: [trust, curation]
@@ -136,6 +136,59 @@ verified_date: 2026-12-09
 verified_against: crates/zed/src/main.rs:1684-1800 (RealMemoryPort install); crates/zed/src/main.rs:1777-1800 (context injector install); crates/zed/src/main.rs:1338-1355 (restart observer + sync_kask_mcp_runtime_servers); kask/crates/kask_bridge/src/memory.rs:86-119
 status: VERIFIED
 -->
+
+## Why Git transport stays outside the relay
+
+The Nostr client and relay carry signed NIP-34 metadata; they do not carry Git
+packfiles. When an operator explicitly clones or fetches a `nostr://` remote,
+the pinned `git-nostr` and `git-remote-nostr` helpers resolve the announcement
+and ref state, then fetch commits, trees, and blobs from the selected Git
+object store. The editor still owns NIP-34 signing and approval, while the
+helper environment has the signing variables removed
+(`crates/fs/src/fs.rs:1404-1442`; `kask/scripts/git-nostr-readonly.sh:22-32`).
+This separation lets repository identity and collaboration events use Nostr
+without turning the relay into a Git object host.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Operator as Operator
+    participant Client as nostr-client
+    participant Editor as kask_bridge
+    participant Relay as local relay
+    participant Helpers as Git helpers
+    participant Host as Git object store
+
+    Client->>Editor: SignNostrGitNip34 request
+    Operator->>Editor: approve publication
+    Editor->>Editor: validate policy and sign
+    Editor-->>Client: verified signed event
+    Client->>Relay: publish NIP-34 metadata
+    Operator->>Helpers: clone or fetch nostr://...
+    Helpers->>Relay: resolve announcement and ref state
+    Relay-->>Helpers: signed metadata
+    Helpers->>Host: fetch Git objects and packfiles
+    Host-->>Helpers: commits, trees, blobs
+    Note over Relay,Host: Relay carries signed metadata; backing host carries Git objects
+    Note over Editor,Helpers: Signing keys stay in the editor; helper environments scrub them
+```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-BRIDGE-008
+verified_date: 2026-12-13
+verified_against: crates/fs/src/fs.rs:1404-1442 (helper preflight and secret scrubbing); kask/crates/kask_bridge/src/nostr_signing.rs:688-691,1030-1052,1572-1574 (NIP-34 admission and editor signing); kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs:52-62 (signed-event relay boundary); kask/scripts/git-nostr-readonly.sh:22-32 (read-only helper environment)
+status: VERIFIED
+-->
+
+The managed transport server, operation receipts, and panel-visible queued/
+running/succeeded/failed transport states are **not implemented**. The current
+capability is the editor-gated NIP-34 control plane plus the pinned external
+Git helpers and their read-only wrapper.
+
+### Related
+
+- [Nostr Client MCP Server Reference](../../reference/mcp-servers/nostr-client.md)
+- [Nostr Relay MCP Server Reference](../../reference/mcp-servers/nostr-relay.md)
 
 ## Further reading
 

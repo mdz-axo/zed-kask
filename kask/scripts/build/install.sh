@@ -1,11 +1,12 @@
 #!/bin/bash
 # zed-kask Installation Script for Linux
 #
-# Installs zed-kask and the kask MCP servers to $HOME/.local/bin (or a custom
-# dir). Default mode builds from source; --binary installs a published
-# release archive. Every mode provisions the pinned Lean/Lake toolchain via
-# verified Elan. Source builds take system dependencies from ./script/linux
-# and the Rust pin from rust-toolchain.toml; raw cargo build stays offline.
+# Installs zed-kask, the kask MCP servers, and pinned Git Nostr Tools to
+# $HOME/.local/bin (or a custom dir). Default mode builds from source; --binary
+# installs a published release archive. Every mode provisions the pinned
+# Lean/Lake toolchain via verified Elan. Source builds take system dependencies
+# from ./script/linux, the Rust pin from rust-toolchain.toml, and the Git
+# Nostr Tools pin from git-nostr-tools.sh; raw cargo build stays offline.
 #
 # Usage:
 #   # Binary install (downloads the published release archive):
@@ -66,6 +67,7 @@ HKASK_SOURCE_DIR="${HKASK_SOURCE_DIR:-}"
 HKASK_STRIP_FAST="${HKASK_STRIP_FAST:-false}"
 HKASK_BINARY_MODE="${HKASK_BINARY_MODE:-false}"
 HKASK_BINARY_DIR="${HKASK_BINARY_DIR:-}"
+HKASK_GIT_NOSTR_DIR="${HKASK_GIT_NOSTR_DIR:-}"
 HKASK_RELEASE_URL_BASE="${HKASK_RELEASE_URL_BASE:-}"
 
 clone_repo() {
@@ -248,6 +250,12 @@ install_binary_release() {
             return 1
         fi
     done
+    HKASK_GIT_NOSTR_DIR="$HKASK_BINARY_DIR"
+    if ! verify_git_nostr_tools "$HKASK_BINARY_DIR" >/dev/null 2>&1; then
+        log_warning "This release archive has no usable pinned Git Nostr Tools; building $GIT_NOSTR_REVISION with Go"
+        HKASK_GIT_NOSTR_DIR="$HKASK_SOURCE_DIR/git-nostr-tools"
+        build_git_nostr_tools "$HKASK_GIT_NOSTR_DIR" || return 1
+    fi
     if ! "$HKASK_BINARY_DIR/zed-kask" --help >/dev/null 2>&1; then
         log_error "Downloaded zed-kask binary failed its --help smoke probe"
         return 1
@@ -255,9 +263,9 @@ install_binary_release() {
     log_success "Binary release extracted to $HKASK_SOURCE_DIR"
 }
 
-# check_runtime_tools — the MCP servers shell out to these tools. They are
-# runtime dependencies, not build dependencies, and are intentionally not
-# installed by the release installer (package names vary by distro).
+# check_runtime_tools — media/PDF tools remain distro-managed runtime
+# dependencies. Git Nostr Tools are different: the installer builds or
+# publishes the pinned pair through git-nostr-tools.sh.
 check_runtime_tools() {
     local missing=() tool
     for tool in ffmpeg ffprobe pdftotext pdftoppm pdfimages; do
@@ -413,6 +421,11 @@ build_hkask() {
     log "Building zed-kask in $workspace_root..."
     cd "$workspace_root"
 
+    if ! command -v go >/dev/null 2>&1; then
+        log_error "Go ${GIT_NOSTR_GO_VERSION}+ is required for the source build's pinned Git Nostr Tools; use --binary or install Go first"
+        return 1
+    fi
+
     run_preflight_checks "$workspace_root"
 
     # Cap concurrent rustc invocations. The release profile links the zed
@@ -483,6 +496,13 @@ build_hkask() {
         log "Building with at most $jobs concurrent compile jobs..."
         if cargo build --locked --jobs "$jobs" --profile release-fast --package zed; then
             build_mcp_servers "$jobs" && build_ok=1
+        fi
+    fi
+
+    if [ "$build_ok" -eq 1 ]; then
+        if ! build_git_nostr_tools "$workspace_root/target/git-nostr-tools"; then
+            log_error "Git Nostr Tools build failed — the source install is incomplete"
+            build_ok=0
         fi
     fi
 
@@ -562,6 +582,12 @@ install_binaries() {
         else
             publish_binaries "$zed_profile_dir" "$mcp_profile_dir" "$strip_binaries"
         fi
+
+    if [ "$HKASK_BINARY_MODE" = "true" ]; then
+        publish_git_nostr_tools "$HKASK_GIT_NOSTR_DIR" || return 1
+    else
+        publish_git_nostr_tools "$workspace_root/target/git-nostr-tools" || return 1
+    fi
 
     # Stamp build provenance beside the installed binaries so live debugging
     # can tell which commit, upstream base, and profile produced $BIN_DIR.
@@ -876,6 +902,9 @@ verify_installation() {
         return 1
     fi
 
+    verify_git_nostr_tools "$BIN_DIR" || return 1
+    log "[runtime-tested] Git Nostr Tools: git-nostr -h and git-remote-nostr usage probes passed ($GIT_NOSTR_REVISION)"
+
     local elan_home="${ELAN_HOME:-$HOME/.elan}"
     if [ ! -x "$elan_home/bin/lake" ]; then
         log_error "Pinned Lean/Lake toolchain launcher missing: $elan_home/bin/lake"
@@ -940,8 +969,9 @@ show_help() {
     cat << EOF
 hKask Installation Script
 
-Installs zed-kask and the kask MCP servers. By default it builds from a
-git tag; --binary downloads a published binary release instead.
+Installs zed-kask, the kask MCP servers, and pinned Git Nostr Tools. By
+default it builds from a git tag; --binary downloads a published binary
+release instead.
 
 Usage: $0 [OPTIONS]
 
@@ -982,6 +1012,11 @@ Environment Variables:
                           reads the release_tag pinned by its bundle.json —
                           corpus-<id>-<run_id>; legacy manifests fall back to
                           the frozen rolling corpus-<id> tag)
+
+Git Nostr Tools (installed from the pinned source revision or shipped archive):
+    git-nostr git-remote-nostr
+    Source builds require Go 1.27.4 or newer; archives carrying the helpers need no Go.
+    Older archives use a visible, pinned build fallback and require Go.
 
 Runtime tools for full media/PDF functionality (not installed automatically):
     ffmpeg ffprobe pdftotext pdftoppm pdfimages

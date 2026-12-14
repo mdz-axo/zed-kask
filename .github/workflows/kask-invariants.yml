@@ -73,6 +73,7 @@ jobs:
           run_gate "Installer uninstall + jq locality" bash kask/scripts/build/check-uninstall-paths.sh
           run_gate "Build monitor — tree-attributed interval sampling" bash kask/scripts/build/check-build-monitor.sh
           run_gate "Build profile seam — MCP servers build cheap" bash kask/scripts/build/check-build-profile.sh
+          run_gate "Git-Nostr tools — pinned dependency, packaging and atomic install" bash kask/scripts/build/check-git-nostr-tools.sh
           run_gate "Lean dependency — pinned toolchain install" bash kask/scripts/build/check-lean-toolchain.sh
           run_gate "Formatting — cargo fmt --all -- --check" cargo fmt --all -- --check
           run_gate "Citation gate — docs citations" bash kask/scripts/check-docs-citations.sh
@@ -193,6 +194,9 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.27.4'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: kask-tests-portable
@@ -217,6 +221,8 @@ jobs:
           sudo ln -sf /usr/local/bin/gcc /usr/local/bin/cc
       - name: Headless audio — ALSA null default output
         run: printf 'pcm.!default { type null }\n' | sudo tee /etc/asound.conf
+      - name: Git-Nostr tools — pinned build and offline contract
+        run: bash kask/scripts/build/check-git-nostr-tools.sh --build
       - name: Kask clippy — workspace deny-lint profile over every kask crate
         run: bash kask/scripts/check-clippy.sh
       - name: Kask subtree — canonical runner (nextest --profile kask; fails if zero tests ran)

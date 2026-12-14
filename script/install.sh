@@ -62,7 +62,7 @@ if [ "$binary_mode" = true ]; then
     # Download the installer scripts from the same pinned tag. The binary
     # installer then downloads and verifies the release archive itself.
     mkdir -p "$temp/kask/scripts/build"
-    for script in install.sh install-common.sh mcp-servers.txt build-monitor.sh; do
+    for script in install.sh install-common.sh git-nostr-tools.sh mcp-servers.txt build-monitor.sh; do
         url="$HKASK_RAW_URL_BASE/v${HKASK_VERSION}/kask/scripts/build/$script"
         if command -v curl >/dev/null 2>&1; then
             curl -fsSL --retry 2 -o "$temp/kask/scripts/build/$script" "$url"

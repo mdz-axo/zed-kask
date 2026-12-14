@@ -1,7 +1,7 @@
 ---
 title: "Kask Settings Reference"
 audience: [developers, operators, agents]
-last_updated: 2026-12-11
+last_updated: 2026-12-13
 version: "0.42.2"
 status: "Active"
 domain: "Composition"
@@ -318,6 +318,8 @@ file without that prompt.
 | `relay` | `KaskNostrRelaySettings` | `{ port: 0, allowed_authors: [], sync_relays: [] }` | `HKASK_NOSTR_RELAY_*` | Local relay policy (see below). `allowed_authors` is also delivered to `nostr-blossom` as `HKASK_NOSTR_BLOSSOM_AUTHORS` |
 | `blossom` | `KaskNostrBlossomSettings` | `{ port: 0, max_bytes: 10737418240, public_base_url: "" }` | `HKASK_NOSTR_BLOSSOM_*` | Local Blossom media sidecar policy (`port`, `max_bytes` 10 GiB default / `0` unlimited, optional `https://` `public_base_url` fronting the sidecar) |
 | `git` | `KaskNostrGitSettings` | `{ default_visibility: "private", default_backing_host: "github", public_relays: [], private_relays: [], announce_state_on_push: false }` | `HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS`, `HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS` (plus editor-side policy) | D112 Git-on-Nostr (NIP-34) policy: Private-by-default connection visibility, selectable backing Git host (`github` default, `gitlab`, `custom`), public/private Git relays (`public_relays` delivered to `nostr-client` for Public `30617`/`30618` publishes, falling back to `seed_relays` when empty; `private_relays` delivered alongside the local relay for Private `30617`/`30618` publishes), and opt-in `kind: 30618` ref-state publishing on push |
+
+The Git transport binaries are product dependencies rather than settings: `git-nostr` and `git-remote-nostr` are pinned and installed by `kask/scripts/build/git-nostr-tools.sh`, with source, release, CI, and uninstall paths covered by `check-git-nostr-tools.sh`. The relay does not spawn them.
 
 **The key (not a setting).** The same page's Key block takes the `nsec` and
 an encryption password. The editor encrypts the key under the password

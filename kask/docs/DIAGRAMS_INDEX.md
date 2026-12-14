@@ -1,8 +1,8 @@
 ---
 title: "hKask Diagram Index — Mermaid Verification Registry"
 audience: [architects, developers, agents]
-last_updated: 2026-12-11
-version: "2.15.0"
+last_updated: 2026-12-13
+version: "2.16.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [curation, composition]
@@ -10,7 +10,7 @@ mds_categories: [curation, composition]
 
 # hKask Diagram Index — Mermaid Verification Registry
 
-This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-12-11 the corpus contains **75 implementation Mermaid fences, 75 active alignment records, and 75 registry table rows** (`check-diagram-registry-parity.sh` 1:1:1 implementation parity): 15 records in the four consolidated diagram files and 60 inline records. The 2026-12-09 release-prep pass re-verified the 75 pre-existing records against current structure (regulation/alert/sensor surfaces, the D129 native-only agent surface, skill/template/MCP counts, and the derived-ontology registry), and registered the experimentation read-model diagram now that its plan is implemented.
+This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-12-13 the corpus contains **77 implementation Mermaid fences, 77 active alignment records, and 77 registry table rows** (`check-diagram-registry-parity.sh` 1:1:1 implementation parity): 16 records in the four consolidated diagram files and 61 inline records. The 2026-12-09 release-prep pass re-verified the 75 pre-existing records against current structure (regulation/alert/sensor surfaces, the D129 native-only agent surface, skill/template/MCP counts, and the derived-ontology registry), and registered the experimentation read-model diagram now that its plan is implemented. The 2026-12-13 Git-Nostr pass added the relay/editor/Git transport boundary and the pinned dependency lifecycle.
 
 Retired diagram records are retained in git history rather than as table rows (including `DIAG-WALLET-001` and `DIAG-WALLET-002` retired 2026-12-09 with the archived Cashu/Lightning wallet design proposal — the live wallet surface is `reference/mcp-servers/wallet.md` + D110 — `DIAG-RF-PM` and `DIAG-RF-PM-PIPELINE-001` retired with `hkask-mcp-prediction-markets` on 2026-11-28, the 8 former tombstoned IDs purged from the active table on 2026-11-18 — `DIAG-ARCH-SPEAKER-IDENT-001`, `DIAG-CAP-004` through `006`, `DIAG-RES-CHUNK-001` through `002`, and `DIAG-RES-CNS-001` through `002` — plus earlier retired diagrams removed with `hkask-event-store`, companies, portfolio, spreadsheet, and swarm surfaces). `architecture/DOCUMENTATION_STANDARDS.md` §3's own lifecycle diagram retains its record `DIAG-STD-001`.
 
@@ -22,7 +22,7 @@ Retired diagram records are retained in git history rather than as table rows (i
 | [`diagrams/kanban.md`](./diagrams/kanban.md) | 3 |
 | [`diagrams/mcp-dispatch.md`](./diagrams/mcp-dispatch.md) | 2 |
 | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 3 |
-| **Total** | **15** |
+| **Total** | **16** |
 
 ## Current metadata registry
 
@@ -40,6 +40,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-BRIDGE-004` | [`diataxis/kask_bridge/reference.md`](./diataxis/kask_bridge/reference.md) | 2026-12-01 | VERIFIED |
 | `DIAG-BRIDGE-006` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-07 | VERIFIED |
 | `DIAG-BRIDGE-007` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-07 | VERIFIED |
+| `DIAG-BRIDGE-008` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-13 | VERIFIED |
 | `DIAG-CAP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-04 | VERIFIED |
 | `DIAG-CAP-002` | [`diagrams/mcp-dispatch.md`](./diagrams/mcp-dispatch.md) | 2026-12-04 | VERIFIED |
 | `DIAG-COND-002` | [`diataxis/hkask-condenser/reference.md`](./diataxis/hkask-condenser/reference.md) | 2026-12-01 | VERIFIED |
@@ -63,6 +64,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-MEM-ARCH` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-07 | VERIFIED |
 | `DIAG-MEM-THERAPY-TOOLS` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-04 | VERIFIED |
 | `DIAG-MEM-WHO` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-04 | VERIFIED |
+| `DIAG-NOSTR-GIT-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-13 | VERIFIED |
 | `DIAG-ONT-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-04 | VERIFIED |
 | `DIAG-ONT-002` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-04 | VERIFIED |
 | `DIAG-PLAN-EXPERIMENTATION-READMODEL-001` | [`plans/experimentation-mcp-capability-refactor-2026-12-09.md`](./plans/experimentation-mcp-capability-refactor-2026-12-09.md) | 2026-12-09 | VERIFIED |
@@ -108,7 +110,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-VIZ-SCENARIOS` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
 
 
-Metadata-date distribution: 75 records verified 2026-12-09 plus `DIAG-PLAN-EXPERIMENTATION-READMODEL-001` verified 2026-12-09 after its implementation landed (total: 76). All 76 active records carry `status: VERIFIED`.
+Metadata-date distribution: 77 active records, each carrying its own `verified_date`; the two Git-Nostr records (`DIAG-BRIDGE-008` and `DIAG-NOSTR-GIT-001`) are verified 2026-12-13. All 77 active records carry `status: VERIFIED`.
 
 ## Preserved memory diagrams
 
@@ -180,6 +182,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-BRIDGE-004 | BuiltinMcpServer allowlists | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21` | MCP_SPEC | constrained-by |
 | DIAG-BRIDGE-006 | deferred composition and fallback identity | `crates/zed/src/main.rs:1436-1451` | code-only — no published reference model cited | — |
 | DIAG-BRIDGE-007 | shared store/hook installation | `crates/zed/src/main.rs:1684-1800` | SQLCIPHER, DATA_SYSTEMS | constrained-by |
+| DIAG-BRIDGE-008 | NIP-34 signing/relay metadata ↔ Git object transport | `crates/fs/src/fs.rs:1404-1442`; `kask/crates/kask_bridge/src/nostr_signing.rs:688-691,1030-1052,1572-1574`; `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs:52-62`; `kask/scripts/git-nostr-readonly.sh:22-32` | code-only — no published reference model cited | — |
 | DIAG-CAP-001 | tool-port types and runaway cap | `kask/crates/hkask-mcp/src/tool_port.rs:26-84` | GOOD_REG | constrained-by |
 | DIAG-CAP-002 | metering/dispatch flow | `kask/crates/hkask-mcp/src/runtime.rs:1864-1975` | GOOD_REG, MCP_SPEC | constrained-by |
 | DIAG-COND-002 | condenser types/profile routing | `kask/crates/hkask-condenser/src/types.rs:27-82` | DEEP_MODULES | constrained-by |
@@ -203,6 +206,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-MEM-ARCH | editor/bridge/memory/storage lanes | `kask/crates/kask_bridge/src/memory.rs:86-119` | SQLCIPHER, SQLITE_VEC, DATA_SYSTEMS, WOZNIAK_MEMORY | constrained-by |
 | DIAG-MEM-THERAPY-TOOLS | therapy tools → curator.db | `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:924` | PKO | constrained-by |
 | DIAG-MEM-WHO | public/private memory access boundaries | `kask/crates/kask_bridge/src/memory/ingest.rs:211-555` | SQLCIPHER | constrained-by |
+| DIAG-NOSTR-GIT-001 | reviewed pin → source/release/CI → atomic install → offline verification | `kask/scripts/build/git-nostr-tools.sh:11-139`; `kask/scripts/build/install.sh:243-270,405-508,525-590`; `kask/scripts/build/package-release.sh:120-260` | code-only — no published reference model cited | — |
 | DIAG-ONT-001 | bridge crate and dependent set | `kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` | DATACUBE, PKO | constrained-by |
 | DIAG-ONT-002 | dual-axis/domain-supplement dispatch | `kask/crates/hkask-bridge-ontology/src/axis.rs:203-381` | DATACUBE, PKO | constrained-by |
 | DIAG-PLAN-EXPERIMENTATION-READMODEL-001 | store/read model/review and selection invariants | `kask/crates/hkask-experimentation/src/read_model.rs:79` | DEEP_MODULES, DATA_SYSTEMS | constrained-by |
