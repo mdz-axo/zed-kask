@@ -855,7 +855,7 @@ mod tests {
         let models = create_model_list(vec![
             (
                 "zed",
-                vec!["Test Model", "Test Model Thinking", "gpt-5", "gpt-5-mini"],
+                vec!["Test Model", "Test Model Extended", "gpt-5", "gpt-5-mini"],
             ),
             ("openai", vec!["gpt-3.5-turbo", "gpt-5", "gpt-5-mini"]),
             ("ollama", vec!["mistral", "deepseek"]),

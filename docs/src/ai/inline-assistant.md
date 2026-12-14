@@ -82,11 +82,11 @@ One with your saved default model, another with a second model, and another with
     "inline_alternatives": [
       {
         "provider": "your-provider",
-        "model": "gpt-5-mini"
+        "model": "your-model-id"
       },
       {
         "provider": "your-provider",
-        "model": "gemini-3-flash"
+        "model": "another-model-id"
       }
     ]
   }

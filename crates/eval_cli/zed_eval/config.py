@@ -5,15 +5,14 @@ from dataclasses import dataclass
 
 DEFAULT_APP_NAME = "agent-evals"
 DEFAULT_VOLUME_NAME = "agent-evals"
-# Modal secret holding the LLM provider keys (ANTHROPIC_API_KEY, BASETEN_API_KEY,
-# ...) mounted into trial sandboxes.
+# Modal secret holding the LLM provider keys (BASETEN_API_KEY, ...)
+# mounted into trial sandboxes.
 DEFAULT_LLM_PROVIDERS_SECRET_NAME = "agent-evals-llm-providers"
 # Modal secret holding the controller's Modal token (MODAL_TOKEN_ID/SECRET).
 DEFAULT_MODAL_TOKEN_SECRET_NAME = "agent-evals-modal-token"
 HARBOR_VERSION = "0.15.0"
 MODAL_VERSION = "1.5.0"
 CONTROLLER_IMAGE_RECIPE_VERSION = "agent-evals-controller-image-v1"
-DEFAULT_MODEL = "anthropic/claude-sonnet-4-6"
 DEFAULT_JUDGE_PRESET = "auto"
 BASETEN_API_URL = "https://inference.baseten.co/v1"
 BASETEN_PROVIDER_ID = "baseten"
@@ -48,9 +47,7 @@ class JudgeConfig:
     auth_env: str
     # Floor for the judge's max_completion_tokens, applied by the in-sandbox
     # judge shim (ZED_JUDGE_MAX_TOKENS). Set for Baseten judges so the runtime
-    # judge matches the offline calibration (8192); left None for the
-    # opus/leaderboard path so it stays leaderboard-faithful at the verifier's
-    # hardcoded 2048.
+    # judge matches the offline calibration (8192).
     max_tokens: int | None = None
 
 
@@ -82,16 +79,6 @@ def redacted_command(command: list[str]) -> str:
 
 
 JUDGES: dict[str, JudgeConfig] = {
-    "leaderboard": JudgeConfig(
-        model="claude-opus-4-5-20251101",
-        upstream="https://api.anthropic.com/v1",
-        auth_env="ANTHROPIC_API_KEY",
-    ),
-    "opus-leaderboard": JudgeConfig(
-        model="claude-opus-4-5-20251101",
-        upstream="https://api.anthropic.com/v1",
-        auth_env="ANTHROPIC_API_KEY",
-    ),
     "deepseek-v4-pro": JudgeConfig(
         model="deepseek-ai/DeepSeek-V4-Pro",
         upstream=BASETEN_API_URL,
@@ -116,19 +103,10 @@ JUDGES: dict[str, JudgeConfig] = {
         auth_env="BASETEN_API_KEY",
         max_tokens=8192,
     ),
-    "gpt55": JudgeConfig(
-        model="gpt-5.5-2026-04-23",
-        upstream="https://api.openai.com/v1",
-        auth_env="OPENAI_API_KEY",
-    ),
 }
 
 
 MODEL_PRESETS: dict[str, str] = {
-    "sonnet-4.6": DEFAULT_MODEL,
-    "claude-sonnet-4.6": DEFAULT_MODEL,
-    "sonnet-4.6-latest": "anthropic/claude-sonnet-4-6-latest",
-    "opus-4.5": "anthropic/claude-opus-4-5",
     "baseten:kimi-k2.7-code": "baseten/moonshotai/Kimi-K2.7-Code",
     "baseten:kimi": "baseten/moonshotai/Kimi-K2.7-Code",
     "baseten:deepseek-v4-pro": "baseten/deepseek-ai/DeepSeek-V4-Pro",
@@ -162,3 +140,9 @@ def canonical_part(part: str) -> str:
 
 def resolve_model_preset(model: str) -> str:
     return MODEL_PRESETS.get(model, model)
+
+
+def require_model(model: str | None) -> str:
+    if not model:
+        raise ValueError("an agent model is required; pass --model provider/model")
+    return model

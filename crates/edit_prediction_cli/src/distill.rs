@@ -1,17 +1,9 @@
 use anyhow::Result;
 
-use crate::{PredictionProvider, example::Example};
+use crate::example::Example;
 
 pub async fn run_distill(example: &mut Example) -> Result<()> {
-    let has_repair = example
-        .predictions
-        .iter()
-        .find(|p| p.provider == PredictionProvider::Repair);
-    let predictions = if let Some(has_repair) = has_repair {
-        vec![has_repair]
-    } else {
-        example.predictions.iter().collect()
-    };
+    let predictions: Vec<_> = example.predictions.iter().collect();
 
     let expected_patches = predictions
         .into_iter()
@@ -31,6 +23,5 @@ pub async fn run_distill(example: &mut Example) -> Result<()> {
     example.prompt = None;
     example.predictions = Vec::new();
     example.score = Vec::new();
-    example.qa = Vec::new();
     Ok(())
 }

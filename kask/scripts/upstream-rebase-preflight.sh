@@ -131,7 +131,7 @@ else
 fi
 
 echo "=== Upstream changes touching banned crates (re-delete on merge — D124) ==="
-banned_pattern='^crates/(collab|call|collab_ui|livekit_api|livekit_client|channel|repl|journal|ai_onboarding|feedback|copilot|copilot_chat|copilot_ui|codestral|bedrock|aws_http_client|mistral|deepseek|opencode|x_ai|x_ai_subscribed|openai_subscribed|crashes|web_search_providers|onboarding|language_onboarding)/'
+banned_pattern='^crates/(collab|call|collab_ui|livekit_api|livekit_client|channel|repl|journal|ai_onboarding|feedback|copilot|copilot_chat|copilot_ui|codestral|bedrock|aws_http_client|x_ai|x_ai_subscribed|openai_subscribed|crashes|web_search_providers|onboarding|language_onboarding)/'
 banned_hits=$(grep -E "$banned_pattern" "$tmp/upstream_changed.txt" || true)
 if [[ -n "$banned_hits" ]]; then
     printf '%s\n' "$banned_hits" | awk -F'/' '{print $1 "/" $2}' | LC_ALL=C sort -u

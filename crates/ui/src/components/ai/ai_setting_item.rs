@@ -371,12 +371,12 @@ impl Component for AiSettingItem {
                     .child(
                         AiSettingItem::new(
                             "ext-agent",
-                            "Claude Agent",
+                            "Test Agent",
                             AiSettingItemStatus::Running,
                             AiSettingItemSource::Extension,
                         )
                         .icon(
-                            Icon::new(IconName::AiClaude)
+                            Icon::new(IconName::AiZed)
                                 .size(IconSize::Small)
                                 .color(Color::Muted),
                         )
@@ -399,7 +399,7 @@ impl Component for AiSettingItem {
                     .child(
                         AiSettingItem::new(
                             "reg-agent",
-                            "Devin Agent",
+                            "OpenHands Agent",
                             AiSettingItemStatus::Starting,
                             AiSettingItemSource::Registry,
                         )

@@ -61,13 +61,6 @@ impl CompatibleProviderKind {
             Self::Anthropic => "Anthropic",
         }
     }
-
-    fn default_api_url(self) -> &'static str {
-        match self {
-            Self::OpenAi => "https://api.openai.com/v1",
-            Self::Anthropic => "https://api.anthropic.com",
-        }
-    }
 }
 
 pub(crate) fn render_add_llm_provider_popover(
@@ -533,7 +526,7 @@ impl LlmProviderForm {
         Self {
             kind,
             provider_name: new_input(kind.label(), None, false, window, cx),
-            api_url: new_input(kind.default_api_url(), None, false, window, cx),
+            api_url: new_input("", None, false, window, cx),
             api_key: new_input(
                 "000000000000000000000000000000000000000000000000",
                 None,

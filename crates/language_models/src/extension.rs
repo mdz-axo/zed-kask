@@ -11,11 +11,7 @@ use std::sync::{Arc, LazyLock};
 static BUILTIN_TO_EXTENSION_MAP: LazyLock<HashMap<&'static str, &'static str>> =
     LazyLock::new(|| {
         let mut map = HashMap::default();
-        map.insert("anthropic", "anthropic");
-        map.insert("openai", "openai");
-        map.insert("google", "google-ai");
         map.insert("openrouter", "openrouter");
-        map.insert("copilot_chat", "copilot-chat");
         map
     });
 

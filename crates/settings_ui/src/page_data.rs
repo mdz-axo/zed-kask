@@ -9023,8 +9023,7 @@ fn ai_page(cx: &App) -> SettingsPage {
                     "azure",
                     "bedrock",
                     "chat",
-                    "copilot",
-                    "github",
+                    "deepseek",
                     "llama",
                     "llm",
                     "lm studio",
@@ -9293,7 +9292,7 @@ fn ai_page(cx: &App) -> SettingsPage {
                     },
                 }),
                 metadata: Some(Box::new(SettingsFieldMetadata {
-                    placeholder: Some("e.g. claude"),
+                    placeholder: Some("e.g. aider"),
                     display_confirm_button: true,
                     display_clear_button: true,
                     confirm_on_focus_out: true,

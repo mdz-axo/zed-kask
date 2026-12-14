@@ -3771,7 +3771,10 @@ mod tests {
 
     #[test]
     fn test_normalize_path_command_name() {
-        assert_eq!(normalize_path_command_name("claude"), Some("claude".into()));
+        assert_eq!(
+            normalize_path_command_name("opencode"),
+            Some("opencode".into())
+        );
         assert_eq!(normalize_path_command_name("Cargo"), Some("cargo".into()));
         assert_eq!(normalize_path_command_name("node.exe"), Some("node".into()));
         assert_eq!(
@@ -3797,16 +3800,16 @@ mod tests {
         assert_eq!(
             foreground_process_command_from_argv(&[
                 "node".to_string(),
-                "/opt/homebrew/lib/node_modules/@google/gemini-cli/dist/index.js".to_string(),
+                "/opt/homebrew/lib/node_modules/test-agent/dist/index.js".to_string(),
             ]),
-            Some("gemini".to_string())
+            Some("test-agent".to_string())
         );
         assert_eq!(
             foreground_process_command_from_argv(&[
                 "python3".to_string(),
-                "/Users/me/.local/bin/codex.py".to_string(),
+                "/Users/me/.local/bin/test-agent.py".to_string(),
             ]),
-            Some("codex".to_string())
+            Some("test-agent".to_string())
         );
         assert_eq!(
             foreground_process_command_from_argv(&[

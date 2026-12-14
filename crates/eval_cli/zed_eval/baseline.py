@@ -41,7 +41,7 @@ def _record_from_provenance(
     source_info = build_info.get("source") or {}
 
     experiment = request.get("experiment_name") or fallback_experiment
-    model = request.get("agent_model") or config.DEFAULT_MODEL
+    model = config.require_model(request.get("agent_model"))
     base_sha = build_info.get("base_sha")
 
     record = {

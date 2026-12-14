@@ -17,17 +17,7 @@ use std::{
 use text::LineEnding;
 use util::{ResultExt, rel_path::RelPath};
 
-pub const RULES_FILE_NAMES: &[&str] = &[
-    ".rules",
-    ".cursorrules",
-    ".windsurfrules",
-    ".clinerules",
-    ".github/copilot-instructions.md",
-    "AGENT.md",
-    "AGENTS.md",
-    "CLAUDE.md",
-    "GEMINI.md",
-];
+pub const RULES_FILE_NAMES: &[&str] = &[".rules", ".clinerules", "AGENT.md", "AGENTS.md"];
 
 #[derive(Default, Debug, Clone, Eq, PartialEq, Serialize)]
 pub struct ProjectContext {

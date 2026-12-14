@@ -108,7 +108,11 @@ class JudgeEnvironmentTests(unittest.TestCase):
         self.assertEqual(env["ZED_JUDGE_MAX_TOKENS"], str(judge.max_tokens))
 
     def test_proxy_environment_omits_unset_max_tokens(self) -> None:
-        judge = config.get_judge("leaderboard")
+        judge = config.JudgeConfig(
+            model="test/judge",
+            upstream=config.BASETEN_API_URL,
+            auth_env="BASETEN_API_KEY",
+        )
         env = rejudge.proxy_environment(judge)
         self.assertNotIn("ZED_JUDGE_MAX_TOKENS", env)
 

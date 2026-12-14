@@ -386,7 +386,7 @@ While some users might miss indexing, Zed's approach is actually better because 
 
 - `CHANGELOG.md`, `CONTRIBUTING.md`, `README.md` at repo root
 - Inline code comments and rustdoc
-- `CLAUDE.md`, `GEMINI.md`, or other AI instruction files
+- Other AI instruction files
 - Build configuration (`book.toml`, theme files, `docs_preprocessor`)
 - Any file outside `docs/src/`
 
@@ -467,14 +467,9 @@ Follow these key conventions:
 When documenting rules/instructions for AI, note that Zed recognizes these files (in priority order):
 
 - `.rules`
-- `.cursorrules`
-- `.windsurfrules`
 - `.clinerules`
-- `.github/copilot-instructions.md`
 - `AGENT.md`
 - `AGENTS.md`
-- `CLAUDE.md`
-- `GEMINI.md`
 
 ### Settings File Locations
 

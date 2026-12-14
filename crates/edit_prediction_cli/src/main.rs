@@ -1,4 +1,3 @@
-mod anthropic_client;
 mod distill;
 mod example;
 mod filter_languages;
@@ -8,25 +7,18 @@ mod headless;
 
 mod load_project;
 mod metrics;
-mod openai_client;
 mod parse_output;
 mod paths;
 mod predict;
 mod progress;
-mod prompt_assets;
 mod pull_examples;
-mod qa;
 mod reorder_patch;
-mod repair;
 mod retrieve_context;
 mod score;
 mod split_commit;
 mod split_dataset;
-
-mod synthesize;
 mod truncate_expected_patch;
 mod word_diff;
-use anyhow::Context as _;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use collections::{HashMap, HashSet};
 use edit_prediction::EditPredictionStore;
@@ -41,12 +33,10 @@ use zeta_prompt::{ContextSource, ZetaFormat};
 use reqwest_client::ReqwestClient;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::VecDeque;
-use std::env;
 use std::fmt::Display;
 use std::fs::{File, OpenOptions};
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, BufWriter, Write};
-use std::str::FromStr;
 use std::sync::Mutex;
 use std::{path::PathBuf, sync::Arc};
 
@@ -65,7 +55,7 @@ use crate::retrieve_context::{
 use crate::score::run_scoring;
 use crate::split_commit::SplitCommitArgs;
 use crate::split_dataset::SplitArgs;
-use crate::synthesize::{SynthesizeConfig, run_synthesize};
+
 use crate::truncate_expected_patch::TruncatePatchArgs;
 
 #[derive(Parser, Debug)]
@@ -235,8 +225,6 @@ enum Command {
     Distill,
     /// Print aggregated scores
     Eval(EvalArgs),
-    /// Generate eval examples by analyzing git commits from a repository
-    Synthesize(SynthesizeArgs),
     /// Remove git repositories and worktrees
     Clean,
     /// Generate an evaluation example by splitting a chronologically-ordered commit
@@ -247,12 +235,6 @@ enum Command {
     Split(SplitArgs),
     /// Filter a JSONL dataset by programming language (based on cursor_path extension)
     FilterLanguages(FilterLanguagesArgs),
-    /// Import Anthropic batch results by batch IDs (useful for recovering after database loss)
-    ImportBatch(ImportBatchArgs),
-    /// Assess the quality of predictions using LLM-as-a-judge
-    Qa(qa::QaArgs),
-    /// Repair predictions that received poor QA scores by generating improved predictions
-    Repair(repair::RepairArgs),
     /// Print all valid zeta formats (lowercase, one per line)
     PrintZetaFormats,
 }
@@ -310,23 +292,11 @@ impl Display for Command {
                 }
                 Ok(())
             }
-            Command::Synthesize(args) => {
-                write!(f, "synthesize --repos {}", args.repos.join(" "))
-            }
             Command::Clean => write!(f, "clean"),
             Command::SplitCommit(_) => write!(f, "split-commit"),
             Command::TruncatePatch(_) => write!(f, "truncate-patch"),
             Command::Split(_) => write!(f, "split"),
             Command::FilterLanguages(_) => write!(f, "filter-languages"),
-            Command::ImportBatch(args) => {
-                write!(f, "import-batch --batch-ids {}", args.batch_ids.join(" "))
-            }
-            Command::Qa(_) => {
-                write!(f, "qa")
-            }
-            Command::Repair(_) => {
-                write!(f, "repair")
-            }
             Command::PrintZetaFormats => {
                 write!(f, "print-zeta-formats")
             }
@@ -342,9 +312,6 @@ struct ReadArgs {}
 struct FormatPromptArgs {
     #[clap(long, short('p'), default_value_t = PredictionProvider::default())]
     provider: PredictionProvider,
-    /// Token budget for related-file context in teacher-jumps prompts.
-    #[clap(long, default_value_t = format_prompt::TeacherJumpsPrompt::DEFAULT_RELATED_FILES_BUDGET)]
-    related_files_budget: usize,
 }
 
 #[derive(Debug, Args, Clone)]
@@ -393,69 +360,12 @@ impl EvalArgs {
     }
 }
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash)]
-pub enum TeacherBackend {
-    Sonnet46,
-    #[default]
-    Sonnet45,
-    Gpt52,
-    Gpt54,
-    Gpt55,
-}
-
-impl std::fmt::Display for TeacherBackend {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            TeacherBackend::Sonnet46 => write!(f, "sonnet46"),
-            TeacherBackend::Sonnet45 => write!(f, "sonnet45"),
-            TeacherBackend::Gpt52 => write!(f, "gpt52"),
-            TeacherBackend::Gpt54 => write!(f, "gpt54"),
-            TeacherBackend::Gpt55 => write!(f, "gpt55"),
-        }
-    }
-}
-
-impl std::str::FromStr for TeacherBackend {
-    type Err = anyhow::Error;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "sonnet45" | "sonnet" | "claude" => Ok(TeacherBackend::Sonnet45),
-            "sonnet46" => Ok(TeacherBackend::Sonnet46),
-            "gpt52" => Ok(TeacherBackend::Gpt52),
-            "gpt54" | "gpt" | "openai" => Ok(TeacherBackend::Gpt54),
-            "gpt55" => Ok(TeacherBackend::Gpt55),
-            "v0114180editableregion" => Ok(TeacherBackend::Sonnet45),
-            _ => anyhow::bail!(
-                "unknown teacher backend `{s}`. Valid options: sonnet45, sonnet46, gpt52, gpt54, gpt55"
-            ),
-        }
-    }
-}
-
-impl TeacherBackend {
-    pub fn model_name(&self) -> &'static str {
-        match self {
-            TeacherBackend::Sonnet45 => "claude-sonnet-4-5",
-            TeacherBackend::Sonnet46 => "claude-sonnet-4-6",
-            TeacherBackend::Gpt52 => "gpt-5.2",
-            TeacherBackend::Gpt54 => "gpt-5.4",
-            TeacherBackend::Gpt55 => "gpt-5.5",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum PredictionProvider {
     Mercury,
     Zeta1,
     Zeta2(ZetaFormat),
     Baseten(ZetaFormat),
-    Teacher(TeacherBackend, ZetaFormat),
-    TeacherJumps(TeacherBackend),
-    TeacherNonBatching(TeacherBackend, ZetaFormat),
-    TeacherJumpsNonBatching(TeacherBackend),
-    Repair,
 }
 
 impl Default for PredictionProvider {
@@ -471,19 +381,6 @@ impl std::fmt::Display for PredictionProvider {
             PredictionProvider::Zeta1 => write!(f, "zeta1"),
             PredictionProvider::Zeta2(format) => write!(f, "zeta2:{format}"),
             PredictionProvider::Baseten(format) => write!(f, "baseten:{format}"),
-            PredictionProvider::Teacher(backend, format) => {
-                write!(f, "teacher:{backend}:{format:?}")
-            }
-            PredictionProvider::TeacherJumps(backend) => {
-                write!(f, "teacher-jumps:{backend}")
-            }
-            PredictionProvider::TeacherNonBatching(backend, format) => {
-                write!(f, "teacher-non-batching:{backend}:{format:?}")
-            }
-            PredictionProvider::TeacherJumpsNonBatching(backend) => {
-                write!(f, "teacher-jumps-non-batching:{backend}")
-            }
-            PredictionProvider::Repair => write!(f, "repair"),
         }
     }
 }
@@ -502,29 +399,6 @@ impl std::str::FromStr for PredictionProvider {
                 let format = arg.map(ZetaFormat::parse).transpose()?.unwrap_or_default();
                 Ok(PredictionProvider::Zeta2(format))
             }
-            "teacher" => {
-                let (backend, format) = parse_teacher_args(arg)?;
-                Ok(PredictionProvider::Teacher(backend, format))
-            }
-            "teacher-non-batching" | "teacher_non_batching" => {
-                let (backend, format) = parse_teacher_args(arg)?;
-                Ok(PredictionProvider::TeacherNonBatching(backend, format))
-            }
-            "teacher-jumps" | "teacher_jumps" => {
-                let backend = arg
-                    .map(|a| a.parse())
-                    .transpose()?
-                    .unwrap_or(TeacherBackend::default());
-                Ok(PredictionProvider::TeacherJumps(backend))
-            }
-            "teacher-jumps-non-batching" | "teacher_jumps_non_batching" => {
-                let backend = arg
-                    .map(|a| a.parse())
-                    .transpose()?
-                    .unwrap_or(TeacherBackend::default());
-                Ok(PredictionProvider::TeacherJumpsNonBatching(backend))
-            }
-            "repair" => Ok(PredictionProvider::Repair),
             "baseten" => {
                 let format = arg
                     .map(ZetaFormat::parse)
@@ -534,36 +408,14 @@ impl std::str::FromStr for PredictionProvider {
             }
             _ => {
                 anyhow::bail!(
-                    "unknown provider `{provider}`. Valid options: mercury, zeta1, zeta2, zeta2:<version>, teacher, teacher:<backend>, teacher-jumps, teacher-jumps:<backend>, teacher-non-batching, teacher-jumps-non-batching, repair\n\
+                    "unknown provider `{provider}`. Valid options: mercury, zeta1, zeta2, zeta2:<version>, baseten\n\
                  For zeta2, you can optionally specify a version like `zeta2:ordered` or `zeta2:V0113_Ordered`.\n\
-                 For teacher providers, you can specify a backend like `teacher:sonnet46`, `teacher-jumps:sonnet46`, `teacher-jumps-non-batching:sonnet46`, or `teacher:gpt52`.\n\
                  Available zeta versions:\n{}",
                     ZetaFormat::options_as_string()
                 )
             }
         }
     }
-}
-
-fn parse_teacher_args(arg: Option<&str>) -> Result<(TeacherBackend, ZetaFormat), anyhow::Error> {
-    let mut backend = TeacherBackend::default();
-    let mut format = ZetaFormat::default();
-
-    for arg in arg.unwrap_or_default().split(':') {
-        if arg.is_empty() {
-            continue;
-        }
-
-        if let Ok(parsed_backend) = TeacherBackend::from_str(arg) {
-            backend = parsed_backend;
-        } else if let Ok(parsed_format) = ZetaFormat::parse(arg) {
-            format = parsed_format;
-        } else {
-            anyhow::bail!("unknown teacher backend or zeta format `{arg}`");
-        }
-    }
-
-    Ok((backend, format))
 }
 
 impl Serialize for PredictionProvider {
@@ -585,63 +437,18 @@ impl<'de> Deserialize<'de> for PredictionProvider {
     }
 }
 
-#[derive(Debug, Args, Clone)]
-struct SynthesizeArgs {
-    /// Repository URLs (git@github.com:owner/repo or https://...)
-    #[clap(long, required = true, num_args = 1..)]
-    repos: Vec<String>,
-
-    /// Number of examples to generate per repository
-    #[clap(long, default_value_t = 5)]
-    count: usize,
-
-    /// Maximum commits to scan per repository before giving up
-    #[clap(long, default_value_t = 100)]
-    max_commits: usize,
-
-    /// Ignore state file and reprocess all commits
-    #[clap(long)]
-    fresh: bool,
-}
-
-#[derive(Debug, Args, Clone)]
-struct ImportBatchArgs {
-    /// Batch IDs to import (e.g., msgbatch_xxx for Anthropic, batch_xxx for OpenAI)
-    #[clap(long, required = true, num_args = 1..)]
-    batch_ids: Vec<String>,
-    /// Which provider's batches to import (anthropic or openai)
-    #[clap(long, default_value = "anthropic")]
-    provider: BatchProvider,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-enum BatchProvider {
-    Anthropic,
-    Openai,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn prediction_provider_jumps_non_batched_round_trips_to_primary_spelling() {
-        let provider: PredictionProvider = "teacher-jumps-non-batching:sonnet46".parse().unwrap();
+    fn prediction_provider_round_trips_baseten() {
+        let provider: PredictionProvider = "baseten:V0113Ordered".parse().unwrap();
         assert_eq!(
             provider,
-            PredictionProvider::TeacherJumpsNonBatching(TeacherBackend::Sonnet46)
+            PredictionProvider::Baseten(ZetaFormat::V0113Ordered)
         );
-        assert_eq!(provider.to_string(), "teacher-jumps-non-batching:sonnet46");
-    }
-
-    #[test]
-    fn prediction_provider_jumps_non_batched_alias_round_trips_to_primary_spelling() {
-        let provider: PredictionProvider = "teacher_jumps_non_batching:gpt52".parse().unwrap();
-        assert_eq!(
-            provider,
-            PredictionProvider::TeacherJumpsNonBatching(TeacherBackend::Gpt52)
-        );
-        assert_eq!(provider.to_string(), "teacher-jumps-non-batching:gpt52");
+        assert_eq!(provider.to_string(), "baseten:V0113Ordered");
     }
 }
 
@@ -971,10 +778,8 @@ async fn load_examples(
     // Skip resume logic for --in-place since input and output are the same file,
     // which would incorrectly treat all input examples as already processed.
     if !args.in_place {
-        if let Some(path) = output_path
-            && let Some(command) = &args.command
-        {
-            resume_from_output(path, &mut examples, command);
+        if let Some(path) = output_path {
+            resume_from_output(path, &mut examples);
         }
     }
 
@@ -1011,7 +816,7 @@ fn chunk_examples(examples: Vec<Example>, max_parallelism: usize) -> VecDeque<Ve
         .collect()
 }
 
-fn resume_from_output(path: &PathBuf, examples: &mut Vec<Example>, command: &Command) {
+fn resume_from_output(path: &PathBuf, examples: &mut Vec<Example>) {
     let file = match File::open(path) {
         Ok(f) => f,
         Err(_) => return,
@@ -1032,22 +837,8 @@ fn resume_from_output(path: &PathBuf, examples: &mut Vec<Example>, command: &Com
         if let Ok(output_example) = serde_json::from_str::<Example>(&line) {
             let hash = spec_hash(&output_example.spec);
             if input_hashes.contains(&hash) && !kept_hashes.contains(&hash) {
-                let is_complete = match command {
-                    Command::Qa(_) => output_example
-                        .qa
-                        .first()
-                        .and_then(|q| q.as_ref())
-                        .and_then(|q| q.confidence)
-                        .is_some(),
-                    Command::Repair(_) => output_example.predictions.iter().any(|p| {
-                        p.provider == PredictionProvider::Repair && p.actual_patch.is_some()
-                    }),
-                    _ => true,
-                };
-                if is_complete {
-                    kept_hashes.insert(hash);
-                    kept_lines.push(line);
-                }
+                kept_hashes.insert(hash);
+                kept_lines.push(line);
             }
         }
     }
@@ -1098,33 +889,6 @@ fn main() {
     };
 
     match &command {
-        Command::ImportBatch(import_args) => {
-            gpui::block_on(async {
-                match import_args.provider {
-                    BatchProvider::Anthropic => {
-                        let client = anthropic_client::AnthropicClient::batch(&paths::LLM_CACHE_DB)
-                            .expect("Failed to create Anthropic client");
-                        if let Err(e) = client.import_batches(&import_args.batch_ids).await {
-                            eprintln!("Error importing Anthropic batches: {:?}", e);
-                            std::process::exit(1);
-                        }
-                    }
-                    BatchProvider::Openai => {
-                        let client = openai_client::OpenAiClient::batch(&paths::LLM_CACHE_DB)
-                            .expect("Failed to create OpenAI client");
-                        if let Err(e) = client.import_batches(&import_args.batch_ids).await {
-                            eprintln!("Error importing OpenAI batches: {:?}", e);
-                            std::process::exit(1);
-                        }
-                    }
-                }
-                println!(
-                    "Successfully imported {} batch(es)",
-                    import_args.batch_ids.len()
-                );
-            });
-            return;
-        }
         Command::Clean => {
             std::fs::remove_dir_all(&*paths::DATA_DIR).unwrap();
             return;
@@ -1137,35 +901,6 @@ fn main() {
             return;
         }
 
-        Command::Synthesize(synth_args) => {
-            let output_dir = if let Some(output_dir) = args.output {
-                output_dir
-            } else {
-                let default_output_dir = env::current_dir()
-                    .unwrap()
-                    .join("crates/edit_prediction_cli/evals-generated");
-                if default_output_dir.parent().unwrap().exists() {
-                    std::fs::create_dir(&default_output_dir).ok();
-                    default_output_dir
-                } else {
-                    panic!("output dir is required");
-                }
-            };
-            let config = SynthesizeConfig {
-                repo_urls: synth_args.repos.clone(),
-                count: synth_args.count,
-                max_commits: synth_args.max_commits,
-                output_dir,
-                fresh: synth_args.fresh,
-            };
-            gpui::block_on(async {
-                if let Err(e) = run_synthesize(config).await {
-                    eprintln!("Error: {:?}", e);
-                    std::process::exit(1);
-                }
-            });
-            return;
-        }
         Command::SplitCommit(split_commit_args) => {
             if let Err(error) = split_commit::run_split_commit(
                 split_commit_args,
@@ -1225,20 +960,7 @@ fn main() {
                 .await?;
 
                 match &command {
-                    Command::Predict(args) | Command::Score(args) => {
-                        predict::sync_batches(args.provider.as_ref()).await?;
-                    }
-                    Command::Eval(args) => {
-                        if !args.context_only {
-                            predict::sync_batches(args.predict.provider.as_ref()).await?;
-                        }
-                    }
-                    Command::Qa(args) => {
-                        qa::sync_batches(args).await?;
-                    }
-                    Command::Repair(args) => {
-                        repair::sync_batches(args).await?;
-                    }
+                    Command::Predict(_) | Command::Score(_) | Command::Eval(_) => {}
                     _ => (),
                 }
 
@@ -1392,20 +1114,11 @@ fn main() {
                                                 .await?;
                                             }
                                         }
-                                        Command::Qa(args) => {
-                                            qa::run_qa(example, args, &example_progress).await?;
-                                        }
-                                        Command::Repair(args) => {
-                                            repair::run_repair(example, args, &example_progress)
-                                                .await?;
-                                        }
                                         Command::Clean
-                                        | Command::Synthesize(_)
                                         | Command::SplitCommit(_)
                                         | Command::Split(_)
                                         | Command::TruncatePatch(_)
                                         | Command::FilterLanguages(_)
-                                        | Command::ImportBatch(_)
                                         | Command::PrintZetaFormats => {
                                             unreachable!()
                                         }
@@ -1494,51 +1207,6 @@ fn main() {
 
                 Progress::global().finalize();
 
-                let is_markdown = args.markdown;
-                let write_path = in_place_temp_path.as_ref().or(output.as_ref());
-                match &command {
-                    Command::Predict(args) | Command::Score(args) => {
-                        predict::sync_batches(args.provider.as_ref()).await?;
-                        if args.wait {
-                            predict::wait_for_batches(args.provider.as_ref()).await?;
-                            let mut examples =
-                                std::mem::take(&mut *finished_examples.lock().unwrap());
-                            predict::reprocess_after_batch_wait(&mut examples, args).await?;
-                            rewrite_output(&examples, write_path, is_markdown)?;
-                            *finished_examples.lock().unwrap() = examples;
-                        }
-                    }
-                    Command::Eval(args) => {
-                        if !args.context_only {
-                            predict::sync_batches(args.predict.provider.as_ref()).await?;
-                            if args.predict.wait {
-                                predict::wait_for_batches(args.predict.provider.as_ref()).await?;
-                                let mut examples =
-                                    std::mem::take(&mut *finished_examples.lock().unwrap());
-                                predict::reprocess_after_batch_wait(&mut examples, &args.predict)
-                                    .await?;
-                                rewrite_output(&examples, write_path, is_markdown)?;
-                                *finished_examples.lock().unwrap() = examples;
-                            }
-                        }
-                    }
-                    Command::Qa(args) => {
-                        qa::sync_batches(args).await?;
-                    }
-                    Command::Repair(args) => {
-                        repair::sync_batches(args).await?;
-                        if args.wait {
-                            repair::wait_for_batches(args).await?;
-                            let mut examples =
-                                std::mem::take(&mut *finished_examples.lock().unwrap());
-                            repair::reprocess_after_batch_wait(&mut examples, args).await?;
-                            rewrite_output(&examples, write_path, is_markdown)?;
-                            *finished_examples.lock().unwrap() = examples;
-                        }
-                    }
-                    _ => (),
-                }
-
                 match &command {
                     Command::Eval(args) => {
                         let examples = finished_examples.lock().unwrap();
@@ -1558,10 +1226,6 @@ fn main() {
                                 context_source_filter.as_deref(),
                             )?;
                         }
-                    }
-                    Command::Repair(args) => {
-                        let examples = finished_examples.lock().unwrap();
-                        repair::print_report(&examples, args.confidence_threshold);
                     }
                     _ => (),
                 };
@@ -1585,41 +1249,6 @@ fn main() {
         })
         .detach();
     });
-}
-
-fn rewrite_output(
-    examples: &[Example],
-    output_path: Option<&PathBuf>,
-    markdown: bool,
-) -> anyhow::Result<()> {
-    if markdown {
-        let dir = output_path.context("--markdown requires -o")?;
-        for example in examples {
-            let filename = format!("{}.md", example.spec.filename());
-            let path = dir.join(&filename);
-            let markdown = example.spec.to_markdown();
-            std::fs::write(&path, &markdown).context("Failed to write markdown file")?;
-        }
-    } else if let Some(path) = output_path {
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(path)
-            .context("Failed to open output file for rewriting")?;
-        let mut writer = BufWriter::new(file);
-        for example in examples {
-            let line = serde_json::to_string(example)?;
-            writeln!(writer, "{}", line)?;
-        }
-        writer.flush()?;
-    } else {
-        for example in examples {
-            let line = serde_json::to_string(example)?;
-            println!("{}", line);
-        }
-    }
-    Ok(())
 }
 
 async fn handle_error(

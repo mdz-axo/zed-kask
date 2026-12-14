@@ -297,7 +297,7 @@ pub struct AgentSettingsContent {
     pub inline_assistant_use_streaming_tools: Option<bool>,
     /// Model to use for generating git commit messages. Defaults to default_model when not specified.
     pub commit_message_model: Option<LanguageModelSelection>,
-    /// Whether to include project rules files (AGENTS.md, CLAUDE.md, .rules, etc.)
+    /// Whether to include project rules files (AGENTS.md, .rules, etc.)
     /// in the prompt when generating git commit messages.
     ///
     /// Default: true

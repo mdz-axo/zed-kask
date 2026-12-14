@@ -29,8 +29,7 @@
   // 5. "SublimeText"
   // 6. "TextMate"
   // 7. "Emacs"
-  // 8. "Cursor"
-  // 9. "None"
+  // 8. "None"
   "base_keymap": "Zed",
   // The name of a font to use for rendering text in the editor
   // ".ZedMono" currently aliases to Lilex
@@ -1162,7 +1161,7 @@
   "agent": {
     // Whether the inline assistant should use streaming tools, when available
     "inline_assistant_use_streaming_tools": true,
-    // Whether to include project rules files (AGENTS.md, CLAUDE.md, .rules, etc.)
+    // Whether to include project rules files (AGENTS.md, .rules, etc.)
     // in the prompt when generating git commit messages.
     "commit_message_include_project_rules": true,
     // Whether the agent is enabled.
@@ -2014,27 +2013,6 @@
     // 2. Display predictions inline only when holding a modifier key (alt by default).
     //     "mode": "subtle"
     "mode": "eager",
-    // Copilot-specific settings
-    // "copilot": {
-    //   "proxy": "",
-    //   "proxy_no_verify": false,
-    //   "enable_next_edit_suggestions": true,
-    //   // The debounce delay in milliseconds before automatically requesting a prediction.
-    //   // Set to 0 to request predictions immediately.
-    //   "prediction_debounce": 75
-    // },
-    "copilot": {
-      "proxy": null,
-      "proxy_no_verify": null,
-      "enable_next_edit_suggestions": true,
-      "prediction_debounce": 75,
-    },
-    "codestral": {
-      "api_url": "https://codestral.mistral.ai",
-      "model": "codestral-latest",
-      "max_tokens": 150,
-      "prediction_debounce": 150,
-    },
     "ollama": {
       "api_url": "http://localhost:11434",
       "model": "qwen2.5-coder:7b-base",
@@ -2055,6 +2033,7 @@
     "mercury": {
       "prediction_debounce": 0,
     },
+
     // Controls whether Zed may collect training data when using Zed's Edit Predictions.
     // Data is only captured when the project is detected as open source.
     // Possible values:
@@ -2377,11 +2356,11 @@
       "**/{zed,Zed,zed-kask,Zed-Kask}/{settings,keymap,tasks,debug}.json",
       "tsconfig*.json",
     ],
-    "Markdown": [".rules", ".cursorrules", ".windsurfrules", ".clinerules"],
+    "Markdown": [".rules", ".clinerules"],
     "Env": [".env.*"],
   },
   // Settings for which version of Node.js and NPM to use when installing
-  // language servers and Copilot.
+  // language servers.
   //
   // Note: changing this setting currently requires restarting Zed.
   "node": {
@@ -2713,10 +2692,6 @@
       "format_on_save": "on",
       "language_servers": ["zls", "..."],
     },
-  },
-  // Settings shared by Copilot Chat and edit predictions.
-  "copilot": {
-    "enterprise_uri": null,
   },
   // Different settings for specific language models.
   "language_models": {

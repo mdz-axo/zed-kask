@@ -77,7 +77,7 @@ def resolve_model_preset(model: str) -> str:
 def resolve_model_options(
     args: argparse.Namespace,
 ) -> tuple[str, str | None, list[str]]:
-    raw_model = getattr(args, "model", None) or config.DEFAULT_MODEL
+    raw_model = config.require_model(getattr(args, "model", None))
     model = resolve_model_preset(raw_model)
     openai_compatible_provider_json = getattr(
         args, "openai_compatible_provider_json", None
@@ -265,9 +265,6 @@ def common_run_request_fields(
         "build_wait_timeout_secs": getattr(args, "build_wait_timeout_secs", 7200),
         "extra_harbor_args": list(getattr(args, "extra_harbor_arg", None) or []),
         "openai_compatible_provider_json": openai_compatible_provider_json,
-        "anthropic_available_models_json": getattr(
-            args, "anthropic_available_models_json", None
-        ),
         "extra_api_secrets": dedupe_preserving_order(extra_api_secrets),
         "suite_id": suite_id,
     }
@@ -413,7 +410,11 @@ def resolve_benchmark_judge(
         return None
     judge = getattr(args, "judge", None) or config.DEFAULT_JUDGE_PRESET
     if judge == "auto":
-        return benchmark.default_judge or "leaderboard"
+        if not benchmark.default_judge:
+            raise ValueError(
+                f"benchmark '{benchmark.id}' does not declare a judge; pass --judge"
+            )
+        judge = benchmark.default_judge
     config.get_judge(judge)
     return judge
 

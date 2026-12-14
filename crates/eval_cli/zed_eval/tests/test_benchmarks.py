@@ -15,8 +15,8 @@ def make_run_request(benchmark_id: str, **overrides: object) -> dict[str, object
         "volume_name": "agent-evals",
         "api_secret_name": "agent-evals-llm-providers",
         "build_id": "bld-test",
-        "agent_model": "anthropic/claude-sonnet-4-6",
-        "judge_preset": benchmark.default_judge or "leaderboard",
+        "agent_model": "baseten/deepseek-ai/DeepSeek-V4-Pro",
+        "judge_preset": benchmark.default_judge,
     }
     request.update(overrides)
     return request

@@ -18,14 +18,9 @@ Project `.rules` files remain supported as compatibility project instruction fil
 Other instruction filenames are also supported for compatibility with other agents. The first matching file is used:
 
 - `.rules`
-- `.cursorrules`
-- `.windsurfrules`
 - `.clinerules`
-- `.github/copilot-instructions.md`
 - `AGENT.md`
 - `AGENTS.md`
-- `CLAUDE.md`
-- `GEMINI.md`
 
 ## Migrating to Skills {#migrating-to-skills}
 

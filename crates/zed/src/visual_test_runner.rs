@@ -2857,7 +2857,7 @@ impl gpui::Render for ErrorWrappingTestView {
     ) -> impl gpui::IntoElement {
         use ui::{Button, Callout, IconName, LabelSize, Severity, prelude::*, v_flex};
 
-        let long_error_message = "Rate limit reached for gpt-5.2-codex in organization \
+        let long_error_message = "Rate limit reached for test-model in organization \
             org-QmYpir6k6dkULKU1XUSN6pal on tokens per min (TPM): Limit 500000, Used 442480, \
             Requested 59724. Please try again in 264ms. Visit \
             https://platform.openai.com/account/rate-limits to learn more.";
@@ -2939,7 +2939,7 @@ impl gpui::Render for ThreadItemBranchNameTestView {
             .child(
                 container().child(
                     ThreadItem::new("ti-linked-branch", "Fix scrolling behavior")
-                        .icon(IconName::AiClaude)
+                        .icon(IconName::AiZed)
                         .timestamp("5m")
                         .worktrees(vec![ThreadItemWorktreeInfo {
                             worktree_name: Some("jade-glen".into()),
@@ -2956,7 +2956,7 @@ impl gpui::Render for ThreadItemBranchNameTestView {
             .child(
                 container().child(
                     ThreadItem::new("ti-linked-no-branch", "Review worktree cleanup")
-                        .icon(IconName::AiClaude)
+                        .icon(IconName::AiZed)
                         .timestamp("1h")
                         .worktrees(vec![ThreadItemWorktreeInfo {
                             worktree_name: Some("focal-arrow".into()),
@@ -3003,7 +3003,7 @@ impl gpui::Render for ThreadItemBranchNameTestView {
             .child(
                 container().child(
                     ThreadItem::new("ti-same-name", "Implement feature")
-                        .icon(IconName::AiClaude)
+                        .icon(IconName::AiZed)
                         .timestamp("6d")
                         .worktrees(vec![ThreadItemWorktreeInfo {
                             worktree_name: Some("stoic-reed".into()),
@@ -3037,7 +3037,7 @@ impl gpui::Render for ThreadItemBranchNameTestView {
             .child(
                 container().child(
                     ThreadItem::new("ti-linked-full", "Full metadata with diff stats")
-                        .icon(IconName::AiClaude)
+                        .icon(IconName::AiZed)
                         .timestamp("3w")
                         .added(42)
                         .removed(17)
@@ -3054,7 +3054,7 @@ impl gpui::Render for ThreadItemBranchNameTestView {
             .child(
                 container().child(
                     ThreadItem::new("ti-long-branch", "Overflow test with very long branch")
-                        .icon(IconName::AiClaude)
+                        .icon(IconName::AiZed)
                         .timestamp("2d")
                         .added(108)
                         .removed(53)
@@ -3214,7 +3214,7 @@ impl gpui::Render for ThreadItemIconDecorationsTestView {
             .child(
                 container().child(
                     ThreadItem::new("ti-running", "Generating response...")
-                        .icon(IconName::AiClaude)
+                        .icon(IconName::AiZed)
                         .timestamp("1:20 AM")
                         .status(ui::AgentThreadStatus::Running),
                 ),
@@ -3225,7 +3225,7 @@ impl gpui::Render for ThreadItemIconDecorationsTestView {
             .child(
                 container().child(
                     ThreadItem::new("ti-running-waiting", "Running but needs confirmation")
-                        .icon(IconName::AiClaude)
+                        .icon(IconName::AiZed)
                         .timestamp("1:25 AM")
                         .status(ui::AgentThreadStatus::WaitingForConfirmation),
                 ),

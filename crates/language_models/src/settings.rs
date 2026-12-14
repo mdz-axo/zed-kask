@@ -6,12 +6,15 @@ use settings::RegisterSetting;
 use crate::provider::{
     anthropic_compatible::{self, AnthropicCompatibleSettings},
     cloud::ZedDotDevSettings,
+    deepseek::DeepSeekSettings,
     llama_cpp::LlamaCppSettings,
     lmstudio::LmStudioSettings,
+    mistral::{self, MistralSettings},
     ollama::OllamaSettings,
     open_ai_compatible::OpenAiCompatibleSettings,
     open_router,
     open_router::OpenRouterSettings,
+    opencode::{self, OpenCodeSettings},
     resolve_custom_headers,
     runpod::RUNPOD_DEFAULT_API_URL,
     runpod::RunpodSettings,
@@ -20,9 +23,12 @@ use crate::provider::{
 #[derive(Debug, RegisterSetting)]
 pub struct AllLanguageModelSettings {
     pub anthropic_compatible: HashMap<Arc<str>, AnthropicCompatibleSettings>,
+    pub deepseek: DeepSeekSettings,
     pub llama_cpp: LlamaCppSettings,
     pub lmstudio: LmStudioSettings,
+    pub mistral: MistralSettings,
     pub ollama: OllamaSettings,
+    pub opencode: OpenCodeSettings,
     pub open_router: OpenRouterSettings,
     pub openai_compatible: HashMap<Arc<str>, OpenAiCompatibleSettings>,
     pub runpod: RunpodSettings,
@@ -46,9 +52,12 @@ impl settings::Settings for AllLanguageModelSettings {
     fn from_settings(content: &settings::SettingsContent) -> Self {
         let language_models = content.language_models.clone().unwrap();
         let anthropic_compatible = language_models.anthropic_compatible.unwrap();
+        let deepseek = language_models.deepseek.unwrap();
         let llama_cpp = language_models.llama_cpp.unwrap();
         let lmstudio = language_models.lmstudio.unwrap();
+        let mistral = language_models.mistral.unwrap();
         let ollama = language_models.ollama.unwrap();
+        let opencode = language_models.opencode.unwrap();
         let open_router = language_models.open_router.unwrap();
         let openai_compatible = language_models.openai_compatible.unwrap();
         let runpod = language_models.runpod.unwrap();
@@ -72,6 +81,11 @@ impl settings::Settings for AllLanguageModelSettings {
                     )
                 })
                 .collect(),
+            deepseek: DeepSeekSettings {
+                api_url: deepseek.api_url.unwrap(),
+                available_models: deepseek.available_models.unwrap_or_default(),
+                custom_headers: custom_headers_from("DeepSeek", deepseek.custom_headers, &[]),
+            },
             llama_cpp: LlamaCppSettings {
                 api_url: llama_cpp.api_url.unwrap(),
                 auto_discover: llama_cpp.auto_discover.unwrap_or(true),
@@ -84,11 +98,31 @@ impl settings::Settings for AllLanguageModelSettings {
                 available_models: lmstudio.available_models.unwrap_or_default(),
                 custom_headers: custom_headers_from("LM Studio", lmstudio.custom_headers, &[]),
             },
+            mistral: MistralSettings {
+                api_url: mistral.api_url.unwrap(),
+                available_models: mistral.available_models.unwrap_or_default(),
+                custom_headers: custom_headers_from(
+                    "Mistral",
+                    mistral.custom_headers,
+                    mistral::RESERVED_HEADER_NAMES,
+                ),
+            },
             ollama: OllamaSettings {
                 api_url: ollama.api_url.unwrap(),
                 auto_discover: ollama.auto_discover.unwrap_or(true),
                 available_models: ollama.available_models.unwrap_or_default(),
                 custom_headers: custom_headers_from("Ollama", ollama.custom_headers, &[]),
+            },
+            opencode: OpenCodeSettings {
+                api_url: opencode.api_url.unwrap(),
+                available_models: opencode.available_models.unwrap_or_default(),
+                custom_headers: custom_headers_from(
+                    "OpenCode",
+                    opencode.custom_headers,
+                    opencode::RESERVED_HEADER_NAMES,
+                ),
+                show_zen_models: opencode.show_zen_models.unwrap_or(true),
+                show_go_models: opencode.show_go_models.unwrap_or(true),
             },
             open_router: OpenRouterSettings {
                 api_url: open_router.api_url.unwrap(),

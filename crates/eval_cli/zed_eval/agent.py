@@ -11,7 +11,6 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
 from .agent_common import (
-    add_anthropic_available_models_env,
     add_openai_compatible_provider_env,
     add_zed_eval_env,
     detect_workdir,
@@ -315,9 +314,6 @@ class ZedAgent(BaseInstalledAgent):
         env = provider_api_env(self.model_name)
         add_openai_compatible_provider_env(
             env, self._extra_env.get("ZED_OPENAI_COMPATIBLE_PROVIDERS")
-        )
-        add_anthropic_available_models_env(
-            env, self._extra_env.get("ZED_ANTHROPIC_AVAILABLE_MODELS")
         )
         return env
 

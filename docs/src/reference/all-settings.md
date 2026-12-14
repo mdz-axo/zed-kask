@@ -606,15 +606,8 @@ Note that a save will be triggered when an unsaved tab is closed, even if this i
 }
 ```
 
-8. Cursor
 
-```json [settings]
-{
-  "base_keymap": "Cursor"
-}
-```
-
-9. None
+8. None
 
 ```json [settings]
 {
@@ -830,23 +823,6 @@ See [Editor completion settings](../visual-customization.md#editor-lsp).
 
 `boolean` values
 
-## Copilot {#copilot}
-
-- Description: Shared Copilot Chat and edit-prediction settings.
-- Setting: `copilot`
-- Default:
-
-```json [settings]
-{
-  "copilot": {
-    "enterprise_uri": null
-  }
-}
-```
-
-Set `enterprise_uri` to your enterprise instance URL.
-Prediction-specific settings belong under `edit_predictions.copilot`.
-See [Copilot Enterprise](../ai/use-an-existing-subscription.md#copilot-enterprise).
 
 ## Diagnostics Max Severity
 
@@ -1040,17 +1016,7 @@ For the case of "open", regular selection behavior can be achieved by holding `a
 }
 ```
 
-2. Use Copilot as the edit prediction provider:
-
-```json [settings]
-{
-  "edit_predictions": {
-    "provider": "copilot"
-  }
-}
-```
-
-3. Turn off edit predictions across all providers
+2. Turn off edit predictions across all providers
 
 ```json [settings]
 {
@@ -1060,7 +1026,7 @@ For the case of "open", regular selection behavior can be achieved by holding `a
 }
 ```
 
-Other provider values are `"codestral"`, `"ollama"`, `"open_ai_compatible_api"`, and `"mercury"`.
+Other provider values are `"mercury"`, `"ollama"`, and `"open_ai_compatible_api"`.
 See [Other Providers](../ai/edit-prediction.md#other-providers) for setup.
 
 ### Display and Data Collection {#edit-prediction-display-and-data-collection}
@@ -1077,54 +1043,6 @@ These settings belong inside the `edit_predictions` object.
 Only open-source projects are eligible.
 Other providers' data policies are not affected.
 See [Switching Modes](../ai/edit-prediction.md#switching-modes) and [Edit Prediction Training Data](../ai/ai-improvement.md#edit-predictions).
-
-### Copilot Predictions {#edit-predictions-copilot}
-
-- Description: GitHub Copilot settings for edit predictions.
-- Setting: `copilot`
-- Default:
-
-```json [settings]
-{
-  "edit_predictions": {
-    "copilot": {
-      "proxy": null,
-      "proxy_no_verify": null,
-      "enable_next_edit_suggestions": true
-    }
-  }
-}
-```
-
-**Options**
-
-- `proxy`: HTTP or HTTPS proxy URL for the Copilot language server.
-- `proxy_no_verify`: Skip certificate verification for the proxy when `true`; not recommended.
-- `enable_next_edit_suggestions`: Enable Copilot Next Edit Suggestions.
-
-### Codestral Predictions {#edit-predictions-codestral}
-
-- Description: Codestral settings for edit predictions.
-- Setting: `codestral`
-- Default:
-
-```json [settings]
-{
-  "edit_predictions": {
-    "codestral": {
-      "api_url": "https://codestral.mistral.ai",
-      "model": "codestral-latest",
-      "max_tokens": 150
-    }
-  }
-}
-```
-
-**Options**
-
-- `api_url`: Codestral API URL.
-- `model`: Model used for completions.
-- `max_tokens`: Maximum generated tokens per completion.
 
 ### Ollama Predictions {#edit-predictions-ollama}
 
@@ -1210,7 +1128,7 @@ Relative patterns are matched against paths relative to the worktree root. Absol
 
 - Description: How long Zed waits after you stop typing before automatically requesting an edit prediction.
 - Setting: `edit_predictions.<provider>.prediction_debounce`
-- Default: `75` for GitHub Copilot, `150` for Codestral, and `0` for Zed, Mercury, Ollama, and OpenAI-compatible APIs.
+- Default: `0` for Zed, Mercury, Ollama, and OpenAI-compatible APIs.
 
 **Options**
 
@@ -3009,7 +2927,7 @@ When set to `expanded`, symbolic links are only scanned after you explicitly exp
       "**/{zed,Zed}/{settings,keymap,tasks,debug}.json",
       "tsconfig*.json"
     ],
-    "Markdown": [".rules", ".cursorrules", ".windsurfrules", ".clinerules"],
+    "Markdown": [".rules", ".clinerules"],
     "Env": [".env.*"]
   }
 }
@@ -4089,22 +4007,12 @@ See [Choosing Language Servers](../configuring-languages.md#choosing-language-se
 ```json [settings]
 {
   "language_models": {
-    "anthropic": {
-      "api_url": "https://api.anthropic.com"
-    },
     "anthropic_compatible": {},
-    "bedrock": {},
-    "google": {
-      "api_url": "https://generativelanguage.googleapis.com"
-    },
     "ollama": {
       "api_url": "http://localhost:11434"
     },
     "llama.cpp": {
       "api_url": "http://localhost:8080"
-    },
-    "openai": {
-      "api_url": "https://api.openai.com/v1"
     },
     "openai_compatible": {},
     "opencode": {
@@ -4121,12 +4029,6 @@ See [Choosing Language Servers](../configuring-languages.md#choosing-language-se
     },
     "mistral": {
       "api_url": "https://api.mistral.ai/v1"
-    },
-    "vercel_ai_gateway": {
-      "api_url": "https://ai-gateway.vercel.sh/v1"
-    },
-    "x_ai": {
-      "api_url": "https://api.x.ai/v1"
     },
     "zed.dev": {}
   }

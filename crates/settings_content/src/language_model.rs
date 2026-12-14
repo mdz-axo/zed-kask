@@ -37,7 +37,7 @@ pub struct AnthropicCompatibleSettingsContent {
 #[with_fallible_options]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, MergeFrom)]
 pub struct AnthropicCompatibleAvailableModel {
-    /// The model's name in the provider's API. e.g. claude-3-5-sonnet-latest
+    /// The model's name in the provider's API. e.g. model-id
     pub name: String,
     /// The model's name in Zed's UI, such as in the model selector dropdown menu in the assistant panel.
     pub display_name: Option<String>,
@@ -510,7 +510,7 @@ pub struct ZedDotDevSettingsContent {
 pub struct ZedDotDevAvailableModel {
     /// The provider of the language model.
     pub provider: ZedDotDevAvailableProvider,
-    /// The model's name in the provider's API. e.g. claude-3-5-sonnet-20240620
+    /// The model's name in the provider's API. e.g. model-id
     pub name: String,
     /// The name displayed in the UI, such as in the agent panel model dropdown menu.
     pub display_name: Option<String>,

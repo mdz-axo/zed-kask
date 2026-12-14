@@ -4305,6 +4305,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "deepseek"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures 0.3.34",
+ "http_client",
+ "schemars 1.0.4",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "deflate64"
 version = "0.1.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4915,7 +4927,6 @@ dependencies = [
 name = "edit_prediction_cli"
 version = "0.1.0"
 dependencies = [
- "anthropic",
  "anyhow",
  "chrono",
  "clap",
@@ -4946,7 +4957,6 @@ dependencies = [
  "libc",
  "log",
  "managed_resources",
- "open_ai",
  "paths",
  "pretty_assertions",
  "project",
@@ -4959,8 +4969,6 @@ dependencies = [
  "settings",
  "similar",
  "smol",
- "sqlez",
- "sqlez_macros",
  "strum",
  "telemetry_events",
  "tempfile",
@@ -10221,6 +10229,7 @@ version = "0.1.0"
 dependencies = [
  "anthropic",
  "anyhow",
+ "async-compression",
  "client",
  "clock",
  "cloud_api_client",
@@ -10231,6 +10240,7 @@ dependencies = [
  "convert_case 0.11.0",
  "credentials_provider",
  "db",
+ "deepseek",
  "extension",
  "extension_host",
  "feature_flags",
@@ -10246,10 +10256,13 @@ dependencies = [
  "lmstudio",
  "log",
  "menu",
+ "mistral",
  "ollama",
  "open_ai",
  "open_router",
+ "opencode",
  "parking_lot",
+ "paths",
  "rand 0.9.4",
  "release_channel",
  "schemars 1.0.4",
@@ -11908,6 +11921,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mistral"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures 0.3.34",
+ "http_client",
+ "schemars 1.0.4",
+ "serde",
+ "serde_json",
+ "strum",
+]
+
+[[package]]
 name = "moka"
 version = "0.12.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13215,6 +13241,23 @@ dependencies = [
  "serde_json",
  "settings",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "opencode"
+version = "0.1.0"
+dependencies = [
+ "anthropic",
+ "anyhow",
+ "futures 0.3.34",
+ "google_ai",
+ "http_client",
+ "language_model_core",
+ "log",
+ "open_ai",
+ "schemars 1.0.4",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

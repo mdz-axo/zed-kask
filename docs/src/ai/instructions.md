@@ -28,25 +28,18 @@ On Windows, the equivalent file is under `%APPDATA%\Zed\AGENTS.md`.
 Project instruction files apply to the current project. Zed uses the first matching file in this list:
 
 - `.rules`
-- `.cursorrules`
-- `.windsurfrules`
 - `.clinerules`
-- `.github/copilot-instructions.md`
 - `AGENT.md`
 - [`AGENTS.md`](https://agents.md/)
-- `CLAUDE.md`
-- `GEMINI.md`
 
 Project instructions override personal `AGENTS.md` when they conflict.
 
 ## Instruction File Support {#support}
 
-| File                              | [Zed Agent](./zed-agent.md)                            | Terminal Threads                 |
-| --------------------------------- | ------------------------------------------------------ | -------------------------------- |
-| `~/.config/zed/AGENTS.md`         | Loaded as personal instructions                        | Not used unless the CLI reads it |
-| Project `AGENTS.md`               | Loaded as project instructions                         | Depends on the CLI               |
-| `CLAUDE.md`                       | Loaded as compatible project instructions by Zed Agent | Claude Code CLI reads natively   |
-| `.github/copilot-instructions.md` | Loaded as compatible project instructions by Zed Agent | Depends on the CLI               |
+| File                      | [Zed Agent](./zed-agent.md)     | Terminal Threads                 |
+| ------------------------- | ------------------------------- | -------------------------------- |
+| `~/.config/zed/AGENTS.md` | Loaded as personal instructions | Not used unless the CLI reads it |
+| Project `AGENTS.md`       | Loaded as project instructions  | Depends on the CLI               |
 
 [Terminal Threads](./terminal-threads.md) may read their own native instruction files directly. Do not assume Zed's instruction loader controls those CLIs.
 

@@ -19,7 +19,6 @@ We currently support:
 - JetBrains
 - Sublime Text
 - TextMate
-- Cursor
 - None (disables _all_ key bindings)
 
 This setting can also be changed via the command palette through the {#action zed::ToggleBaseKeymapSelector} action.

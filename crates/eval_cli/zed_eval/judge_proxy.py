@@ -6,30 +6,29 @@ Stdlib-only and free of any `harbor`/`modal` imports on purpose: `verifier.py`
 imports these constants for the live in-sandbox install, and `rejudge.py` runs
 the very same proxy in a plain container to re-grade stored runs. Keeping the
 shim here means there is exactly one implementation of the upstream fixups
-(Anthropic `response_format` stripping, `max_tokens` -> `max_completion_tokens`,
-the `ZED_JUDGE_MAX_TOKENS` floor) rather than a copy per call site.
+(`max_tokens` -> `max_completion_tokens`, the `ZED_JUDGE_MAX_TOKENS` floor)
+rather than a copy per call site.
 """
 
 from __future__ import annotations
 
-# Stdlib-only OpenAI-protocol shim. The SWE-Atlas RF judge hardcodes
-# `response_format={"type": "json_object"}`, which Anthropic's OpenAI-compatible
-# endpoint rejects (400: "response_format.type: Input should be 'json_schema'").
-# The shim listens on 127.0.0.1:PORT and forwards to ZED_JUDGE_UPSTREAM, applying
-# upstream-specific fixups:
-#   - `response_format` is stripped ONLY for Anthropic (Baseten/OpenAI accept
-#     json_object, and the Kimi/DeepSeek judges rely on it);
-#   - `max_tokens` is renamed to `max_completion_tokens` (accepted by both
-#     Anthropic-compat and OpenAI, including GPT-5.x reasoning models that reject
-#     `max_tokens`) and raised to the ZED_JUDGE_MAX_TOKENS floor so the runtime
-#     judge matches the offline-calibrated token budget.
+# Stdlib-only OpenAI-protocol shim. The shim listens on 127.0.0.1:PORT and
+# forwards to ZED_JUDGE_UPSTREAM, applying upstream-specific fixups:
+#   - `max_tokens` is renamed to `max_completion_tokens` (accepted by
+#     OpenAI-compatible endpoints, including Baseten) and raised to the
+#     ZED_JUDGE_MAX_TOKENS floor so the runtime judge matches the
+#     offline-calibrated token budget.
 # When ZED_JUDGE_AUTH_ENV is set, it replaces verifier auth with the named
 # sandbox env var; otherwise it passes auth headers through unchanged.
+# ZED_JUDGE_UPSTREAM is required: there is no implicit judge endpoint.
 JUDGE_PROXY_SCRIPT = """\
 import json, os, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-UPSTREAM = os.environ.get("ZED_JUDGE_UPSTREAM", "https://api.anthropic.com/v1").rstrip("/")
+UPSTREAM = os.environ.get("ZED_JUDGE_UPSTREAM")
+if not UPSTREAM:
+    raise RuntimeError("ZED_JUDGE_UPSTREAM is required; no implicit judge endpoint")
+UPSTREAM = UPSTREAM.rstrip("/")
 PORT = int(os.environ.get("ZED_JUDGE_PROXY_PORT", "8089"))
 AUTH_ENV = os.environ.get("ZED_JUDGE_AUTH_ENV")
 MAX_TOKENS_FLOOR = int(os.environ.get("ZED_JUDGE_MAX_TOKENS", "0"))
@@ -40,8 +39,6 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         try:
             payload = json.loads(body)
-            if "anthropic" in UPSTREAM:
-                payload.pop("response_format", None)
             sent = payload.pop("max_tokens", None)
             current = sent if sent is not None else payload.get("max_completion_tokens")
             if current is not None or MAX_TOKENS_FLOOR:
@@ -62,10 +59,6 @@ class Handler(BaseHTTPRequestHandler):
                 value = self.headers.get(header)
                 if value:
                     request.add_header(header, value)
-        for header in ("anthropic-version",):
-            value = self.headers.get(header)
-            if value:
-                request.add_header(header, value)
         try:
             with urllib.request.urlopen(request, timeout=900) as response:
                 data = response.read()

@@ -22,7 +22,7 @@ Zed works without AI features or a subscription. No [authentication](../authenti
 
 ### Zed Free {#free}
 
-Zed is free to use. You can configure AI agents with your own API keys via [Use API Access](../ai/use-api-access.md). Zed's hosted models and [Edit Predictions](../ai/edit-prediction.md) require a Pro, Student, or Business plan. You can still use edit predictions from [other providers](../ai/edit-prediction.md#other-providers), like GitHub Copilot or a local model.
+Zed is free to use. You can configure AI agents with explicitly selected models via [Use API Access](../ai/use-api-access.md). Zed's hosted models and [Edit Predictions](../ai/edit-prediction.md) require a Pro, Student, or Business plan. You can still use edit predictions from a [local or compatible provider](../ai/edit-prediction.md#other-providers).
 
 ### Zed Pro {#pro}
 

@@ -1,7 +1,6 @@
 use crate::{
-    PredictArgs, PredictionProvider,
+    PredictArgs,
     example::Example,
-    format_prompt::TeacherPrompt,
     headless::EpAppState,
     parse_output::parse_prediction_output,
     predict::run_prediction,
@@ -50,22 +49,6 @@ pub async fn run_scoring(
                 .spec
                 .expected_patches_with_cursor_positions();
 
-            let old_editable_region = if let Some(p) = example_for_scoring.prompt.as_ref() {
-                if matches!(
-                    p.provider,
-                    PredictionProvider::Teacher(_, _) | PredictionProvider::TeacherNonBatching(_, _)
-                ) {
-                    Some(
-                        TeacherPrompt::extract_editable_region(&p.input)?
-                            .replace(TeacherPrompt::USER_CURSOR_MARKER, ""),
-                    )
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
             let cursor_path = example_for_scoring.spec.cursor_path.as_ref();
             let context = context_excerpts(
                 &example_for_scoring,
@@ -77,7 +60,7 @@ pub async fn run_scoring(
             let prepared_expected_patches = match edit_prediction_metrics::prepare_expected_patches(
                 &expected_patches_with_cursors,
                 original_text,
-                old_editable_region.as_deref(),
+                None,
             ) {
                 Ok(prepared_expected_patches) => prepared_expected_patches,
                 Err(_) if !context.is_empty() => expected_patches_with_cursors
@@ -323,8 +306,8 @@ pub fn print_report(
 
     println!("{}", separator);
     println!(
-        "{:<40} {:>8} {:>5} {:>7} {:>7} {:>7} {:>7} {:>6} {:>5}",
-        "Example", "DeltaChrF", "Brace", "F1", "Revert", "QaRev", "QaConf", "Cursor", "WrgER"
+        "{:<40} {:>8} {:>5} {:>7} {:>7} {:>6} {:>5}",
+        "Example", "DeltaChrF", "Brace", "F1", "Revert", "Cursor", "WrgER"
     );
     println!("{}", separator);
 
@@ -338,17 +321,6 @@ pub fn print_report(
     for example in examples {
         for (score_idx, score) in example.score.iter().enumerate() {
             let exact_lines = score.exact_lines_counts();
-
-            // Get QA results for this prediction if available
-            let qa_result = example.qa.get(score_idx).and_then(|q| q.as_ref());
-            let qa_reverts_str = qa_result
-                .and_then(|q| q.reverts_edits)
-                .map(|v| if v { "yes" } else { "no" })
-                .unwrap_or("-");
-            let qa_conf_str = qa_result
-                .and_then(|q| q.confidence)
-                .map(|v| format!("{}", v))
-                .unwrap_or("-".to_string());
 
             // Format wrong editable region metric
             let wrong_er_str = match score.wrong_editable_region {
@@ -367,14 +339,12 @@ pub fn print_report(
 
             if verbose || printed_lines < MAX_EXAMPLES_DEFAULT {
                 println!(
-                    "{:<40} {:>8.2} {:>5} {:>6.1}% {:>6.1}% {:>7} {:>7} {:>6} {:>5}",
+                    "{:<40} {:>8.2} {:>5} {:>6.1}% {:>6.1}% {:>6} {:>5}",
                     truncate_name(&example.spec.name, 40),
                     score.delta_chr_f,
                     score.braces_disbalance,
                     exact_lines.f1() * 100.0,
                     score.reversal_ratio * 100.0,
-                    qa_reverts_str,
-                    qa_conf_str,
                     cursor_str,
                     wrong_er_str
                 );
@@ -799,21 +769,13 @@ pub fn compute_summary(
             .iter()
             .enumerate()
             .map(move |(score_idx, score)| {
-                let qa = example
-                    .qa
-                    .get(score_idx)
-                    .and_then(|qa| qa.as_ref())
-                    .map(|qa| edit_prediction_metrics::QaSummaryData {
-                        reverts_edits: qa.reverts_edits,
-                        confidence: qa.confidence,
-                    });
                 let retrieved_context_bytes = (score_idx == 0)
                     .then_some(retrieved_context_bytes)
                     .flatten();
 
                 edit_prediction_metrics::PredictionSummaryInput {
                     score,
-                    qa,
+                    qa: None,
                     retrieved_context_bytes,
                 }
             })
@@ -925,7 +887,6 @@ mod tests {
             prompt: None,
             predictions: Vec::new(),
             score: vec![PredictionScore::zero(); score_count],
-            qa: Vec::new(),
             zed_version: None,
             state: None,
         }

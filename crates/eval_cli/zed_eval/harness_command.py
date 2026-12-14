@@ -70,7 +70,7 @@ def build_harness_command(run_request: dict[str, Any], jobs_dir: str) -> list[st
     volume_name = run_request["volume_name"]
     api_secret_name = run_request["api_secret_name"]
     run_id = run_request["run_id"]
-    agent_model = run_request.get("agent_model") or config.DEFAULT_MODEL
+    agent_model = config.require_model(run_request.get("agent_model"))
     n_concurrent = int(run_request.get("n_concurrent") or config.DEFAULT_N_CONCURRENT)
     sandbox_timeout_secs = int(
         run_request.get("sandbox_timeout_secs") or config.DEFAULT_SANDBOX_TIMEOUT_SECS
@@ -140,14 +140,7 @@ def build_harness_command(run_request: dict[str, Any], jobs_dir: str) -> list[st
                 f"ZED_OPENAI_COMPATIBLE_PROVIDERS={openai_compatible_provider_json}",
             ]
         )
-    anthropic_available_models_json = run_request.get("anthropic_available_models_json")
-    if anthropic_available_models_json:
-        command.extend(
-            [
-                "--ae",
-                f"ZED_ANTHROPIC_AVAILABLE_MODELS={anthropic_available_models_json}",
-            ]
-        )
+
 
     # NOTE: Pier's network allowlist for air-gapped DeepSWE tasks is declared by
     # the agent (`network_allowlist()` on a Pier-native agent class), not via a
@@ -184,7 +177,7 @@ def run_metadata(run_request: dict[str, Any]) -> dict[str, Any]:
         "harness": benchmark.get("harness"),
         "scoring": benchmark.get("scoring"),
         "build_id": run_request.get("build_id"),
-        "agent_model": run_request.get("agent_model") or config.DEFAULT_MODEL,
+        "agent_model": config.require_model(run_request.get("agent_model")),
         "orchestration": run_request.get("orchestration")
         or config.orchestration_info(),
         "build_toolchain": run_request.get("build_toolchain"),
@@ -193,9 +186,6 @@ def run_metadata(run_request: dict[str, Any]) -> dict[str, Any]:
         "extra_api_secrets": run_request.get("extra_api_secrets") or [],
         "openai_compatible_provider_json": run_request.get(
             "openai_compatible_provider_json"
-        ),
-        "anthropic_available_models_json": run_request.get(
-            "anthropic_available_models_json"
         ),
         "n_concurrent": run_request.get("n_concurrent") or config.DEFAULT_N_CONCURRENT,
         "override_cpus": run_request.get("override_cpus")

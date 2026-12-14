@@ -40,10 +40,8 @@ BANNED_CRATES=(
     # D118: AWS Bedrock stack
     bedrock
     aws_http_client
-    # D119: unused proprietary/subscription LLM providers
-    mistral
-    deepseek
-    opencode
+    # D119/D133: unused proprietary/subscription LLM providers. Open-model
+    # frameworks (mistral, deepseek, opencode) are restored and must remain.
     x_ai
     x_ai_subscribed
     openai_subscribed

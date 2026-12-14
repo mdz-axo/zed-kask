@@ -430,7 +430,6 @@ actions!(
         /// Amends the editor text with hint's edit (if sent).
         AcceptInlayHint,
         /// Accepts a partial edit prediction.
-        #[action(deprecated_aliases = ["editor::AcceptPartialCopilotSuggestion"])]
         AcceptNextWordEditPrediction,
         AcceptNextLineEditPrediction,
         /// Applies all diff hunks in the editor.

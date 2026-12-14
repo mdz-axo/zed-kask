@@ -683,7 +683,7 @@ mod tests {
         assert_eq!(terminal_title_prefix("✳ Thinking"), Some("✳ "));
         assert_eq!(terminal_title_prefix(">>>   Thinking"), Some(">>>   "));
         assert_eq!(terminal_title_prefix("⠋ Running"), Some("⠋ "));
-        assert_eq!(terminal_title_prefix("* Claude"), Some("* "));
+        assert_eq!(terminal_title_prefix("* OpenHands"), Some("* "));
         assert_eq!(terminal_title_prefix("✳Thinking"), None);
         assert_eq!(terminal_title_prefix("Thinking"), None);
         assert_eq!(terminal_title_prefix(" Thinking"), None);

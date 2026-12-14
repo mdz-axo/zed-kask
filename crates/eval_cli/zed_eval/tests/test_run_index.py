@@ -24,7 +24,7 @@ class RunIndexTests(unittest.TestCase):
                         "namespace": "alice",
                         "experiment_name": "rf",
                         "volume_name": "custom-volume",
-                        "agent_model": "sonnet-4.6",
+                        "agent_model": "baseten:deepseek-v4-pro",
                         "created_at": "2026-01-01T00:00:00+00:00",
                     }
                 )

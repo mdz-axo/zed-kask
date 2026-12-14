@@ -5,12 +5,16 @@ use http_client::http::{HeaderName, HeaderValue};
 pub mod anthropic_compatible;
 pub mod api_compatible;
 pub mod cloud;
+pub mod deepseek;
 pub mod llama_cpp;
 pub mod lmstudio;
 pub(crate) mod local_context;
+pub mod mistral;
+pub mod model_catalog_cache;
 pub mod ollama;
 pub mod open_ai_compatible;
 pub mod open_router;
+pub mod opencode;
 
 pub mod runpod;
 

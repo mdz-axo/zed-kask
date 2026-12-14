@@ -12,10 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from zed_eval import common
-from zed_eval.agent_common import (
-    add_anthropic_available_models_env,
-    eval_cli_with_log_command,
-)
+from zed_eval.agent_common import eval_cli_with_log_command, provider_api_env
 
 
 class EvalCliWithLogCommandTests(unittest.TestCase):
@@ -57,11 +54,13 @@ class EvalCliWithLogCommandTests(unittest.TestCase):
 
 
 class EnvForwardingTests(unittest.TestCase):
-    def test_anthropic_available_models_env_is_added(self) -> None:
-        env: dict[str, str] = {}
-        add_anthropic_available_models_env(env, '[{"name":"model"}]')
+    def test_baseten_api_key_env_is_forwarded(self) -> None:
+        env = provider_api_env(
+            "baseten/deepseek-ai/DeepSeek-V4-Pro",
+            lambda name: "secret" if name == "BASETEN_API_KEY" else None,
+        )
 
-        self.assertEqual(env["ZED_ANTHROPIC_AVAILABLE_MODELS"], '[{"name":"model"}]')
+        self.assertEqual(env["BASETEN_API_KEY"], "secret")
 
     def test_configure_modal_environment_sets_documented_secret_env(self) -> None:
         args = argparse.Namespace(

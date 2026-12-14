@@ -1,8 +1,6 @@
 use crate::{
     PredictionProvider,
     example::{ActualCursor, Example},
-    format_prompt::{TeacherJumpsPrompt, TeacherPrompt},
-    repair,
 };
 use anyhow::{Context as _, Result};
 use zeta_prompt::{
@@ -39,16 +37,9 @@ pub fn parse_prediction_output(
     provider: PredictionProvider,
 ) -> Result<(String, Option<ActualCursor>)> {
     match provider {
-        PredictionProvider::Teacher(_, _) | PredictionProvider::TeacherNonBatching(_, _) => {
-            TeacherPrompt::parse(example, actual_output)
-        }
-        PredictionProvider::TeacherJumps(_) | PredictionProvider::TeacherJumpsNonBatching(_) => {
-            TeacherJumpsPrompt::parse(example, actual_output)
-        }
         PredictionProvider::Zeta2(version) => parse_zeta2_output(example, actual_output, version),
-        PredictionProvider::Repair => repair::parse(example, actual_output),
         _ => anyhow::bail!(
-            "parse-output only supports Teacher and Zeta2 providers, got {:?}",
+            "parse-output only supports Zeta2 providers, got {:?}",
             provider
         ),
     }
