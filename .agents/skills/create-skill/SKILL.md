@@ -323,10 +323,46 @@ retrieval → the MCP tool, composition → `skill`, prompts →
 `render_template`, files → `read_file`/`write_file`/`edit_file`). Mark any
 source concept with no kask equivalent `[unresolved: no kask equivalent for
 <source_ref>]` instead of inventing one. Reconcile the returned
-`translation_summary` with `lisp_eval`: form
-`(= source_steps (+ steps_mapped (length unresolved_concepts)))`; a false
-result means a source step was silently dropped — re-render before Phase 4,
-at most twice; a third false result stops the translation and reports the
+`translation_summary` with `lisp_eval`:
+- env: `{ "source_step_ids": ["S1", ...], "step_ledger": [{"source_step_id": "S1", "status": "mapped|unresolved", "target": "<instruction anchor or unresolved marker>"}], "unresolved_concepts": [...] }`. `source_step_ids` is the caller's stable ID list for every source process step; the ledger must contain exactly one row per ID with one terminal status. `unresolved_concepts` is a separate concept-level annotation and never counts toward step coverage.
+- form:
+  ```lisp
+  (begin
+    (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x))))))
+    (define nonblank (lambda (v) (and (stringp v) (not (string= v "")))))
+    (define all-ids (lambda (xs) (if (is_null xs) t (and (nonblank (car xs)) (all-ids (cdr xs))))))
+    (define unique (lambda (xs) (if (is_null xs) t (and (not (member (car xs) (cdr xs))) (unique (cdr xs))))))
+    (define subset (lambda (a b) (if (is_null a) t (and (member (car a) b) (subset (cdr a) b)))))
+    (define same-set (lambda (a b) (and (unique a) (unique b) (= (length a) (length b)) (subset a b))))
+    (define row-valid (lambda (r) (and (listp r) (not (is_null r)) (nonblank (assoc "source_step_id" r)) (member (assoc "status" r) (list "mapped" "unresolved")) (nonblank (assoc "target" r)))))
+    (define rows-valid (lambda (rs) (if (is_null rs) t (and (row-valid (car rs)) (rows-valid (cdr rs))))))
+    (define row-ids (lambda (rs) (if (is_null rs) (list) (cons (assoc "source_step_id" (car rs)) (row-ids (cdr rs))))))
+    (define mapped-count (lambda (rs) (if (is_null rs) 0 (+ (if (string= (assoc "status" (car rs)) "mapped") 1 0) (mapped-count (cdr rs))))))
+    (if (and (is-array source_step_ids) (all-ids source_step_ids) (unique source_step_ids)
+             (is-array step_ledger) (rows-valid step_ledger)
+             (same-set source_step_ids (row-ids step_ledger))
+             (is-array unresolved_concepts))
+        (list (list "ok" t)
+              (list "source_steps" (length source_step_ids))
+              (list "steps_mapped" (mapped-count step_ledger))
+              (list "unresolved_steps" (- (length source_step_ids) (mapped-count step_ledger)))
+              (list "unresolved_concepts" (length unresolved_concepts)))
+        "invalid_translation_ledger"))
+  ```
+- receipts:
+  ```lisp-receipts
+  {"gate":"CS-translate","case":"complete-ledger","env":{"source_step_ids":["S1","S2"],"step_ledger":[{"source_step_id":"S1","status":"mapped","target":"Phase 1"},{"source_step_id":"S2","status":"mapped","target":"Phase 2"}],"unresolved_concepts":[]},"expected":{"ok":true,"source_steps":2,"steps_mapped":2,"unresolved_steps":0,"unresolved_concepts":0}}
+  {"gate":"CS-translate","case":"unresolved-step-is-terminal","env":{"source_step_ids":["S1","S2"],"step_ledger":[{"source_step_id":"S1","status":"mapped","target":"Phase 1"},{"source_step_id":"S2","status":"unresolved","target":"[unresolved: no kask equivalent for source_ref]"}],"unresolved_concepts":["[unresolved: no kask equivalent for source_ref]"]},"expected":{"ok":true,"source_steps":2,"steps_mapped":1,"unresolved_steps":1,"unresolved_concepts":1}}
+  {"gate":"CS-translate","case":"dropped-step-fails","env":{"source_step_ids":["S1","S2"],"step_ledger":[{"source_step_id":"S1","status":"mapped","target":"Phase 1"}],"unresolved_concepts":[]},"expected":"invalid_translation_ledger"}
+  {"gate":"CS-translate","case":"extra-concepts-cannot-mask-dropped-step","env":{"source_step_ids":["S1","S2"],"step_ledger":[{"source_step_id":"S1","status":"mapped","target":"Phase 1"}],"unresolved_concepts":["[unresolved: A]","[unresolved: B]"]},"expected":"invalid_translation_ledger"}
+  {"gate":"CS-translate","case":"duplicate-ledger-id-fails","env":{"source_step_ids":["S1","S2"],"step_ledger":[{"source_step_id":"S1","status":"mapped","target":"Phase 1"},{"source_step_id":"S1","status":"unresolved","target":"[unresolved: B]"}],"unresolved_concepts":[]},"expected":"invalid_translation_ledger"}
+  {"gate":"CS-translate","case":"unknown-status-fails","env":{"source_step_ids":["S1"],"step_ledger":[{"source_step_id":"S1","status":"skipped","target":"Phase 1"}],"unresolved_concepts":[]},"expected":"invalid_translation_ledger"}
+  {"gate":"CS-translate","case":"missing-target-fails","env":{"source_step_ids":["S1"],"step_ledger":[{"source_step_id":"S1","status":"mapped"}],"unresolved_concepts":[]},"expected":"invalid_translation_ledger"}
+  {"gate":"CS-translate","case":"non-list-ledger-fails","env":{"source_step_ids":["S1"],"step_ledger":"oops","unresolved_concepts":[]},"expected":"invalid_translation_ledger"}
+  ```
+An `invalid_translation_ledger` result means a source step was dropped,
+duplicated, or left without a terminal status — re-render before Phase 4,
+at most twice; a third invalid result stops the translation and reports the
 counts and the unmapped source steps.
 The artifact contract and pre-check above apply unchanged; then continue at
 Phase 4.

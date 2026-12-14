@@ -67,10 +67,15 @@ Respond with a JSON object:
     { "path": "<basename>.j2", "content": "<complete .j2 content>" }
   ],
   "translation_summary": {
-    "steps_mapped": 0,
+    "step_ledger": [
+      {
+        "source_step_id": "S1",
+        "status": "mapped | unresolved",
+        "target": "<SKILL.md instruction anchor, or the unresolved marker>"
+      }
+    ],
     "tools_mapped": 0,
-    "source_steps": 0,
-    "unresolved_concepts": ["[unresolved: ...] markers, if any"]
+    "unresolved_concepts": ["[unresolved: ...] concept-level markers, if any"]
   }
 }
 ```
@@ -82,7 +87,10 @@ Respond with a JSON object:
 - Do not generate manifest.yaml, process manifests, `input_mapping`,
   `ordinal`, `compute_ref`, or `step_N_result` references.
 - Every `[unresolved: ...]` marker must name the source concept it carries.
-- Report counts, not verdicts: `source_steps` is the number of process steps
-  in the source skill, `steps_mapped` the number carried into the body. The
-  caller reconciles `source_steps = steps_mapped + len(unresolved_concepts)`
-  with `lisp_eval`; do not assert that nothing was dropped.
+- Assign stable source-step IDs (`S1`, `S2`, … in source order) and emit one
+  `step_ledger` row per source process step, with exactly one terminal status
+  (`mapped` or `unresolved`) and a nonblank `target`. Never use the number of
+  unresolved concepts as a proxy for step coverage: an unresolved concept is
+  a concept-level annotation and does not prove that a source step was
+  carried. The caller reconciles the ledger against the source step IDs with
+  `lisp_eval`; do not assert that nothing was dropped.
