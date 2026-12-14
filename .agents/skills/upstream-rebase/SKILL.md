@@ -308,7 +308,11 @@ parent.
 
 ## Ontological Anchors
 
-- **PKO** (Procedural Knowledge Ontology): the re-application is a Procedure (specification → execution → verification). Each functional unit is a Step; the DAG is the StepExecution order; the pinning test is the StepVerification.
+- **PKO / P-Plan**: the re-application is a `pko:Procedure`
+  (specification → execution → verification). Each planned functional unit is
+  a `pplan:Step`; the DAG is the `pko:StepExecution` order; the pinning test is
+  the `pko:StepVerification`. `pko:Step` resolves only to coarse
+  `core:5w1h_core`, so it is not used as the step anchor.
 - **Pragmatic-semantics**: constraint-force classification (Prohibition/Guardrail/Guideline) determines which units are load-bearing.
 - **Cybernetics**: the verification gate is a feedback loop (compile → test → invariant check → marker count).
 
