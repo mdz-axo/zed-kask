@@ -7,8 +7,8 @@ use std::sync::Arc;
 pub use hkask_ipc_wire::kanban_wire::ALGEDONIC_BOARD_NAME;
 use hkask_ipc_wire::kanban_wire::{KANBAN_SERVER_NAME, KANBAN_TASK_MOVE_TOOL};
 use hkask_regulation::{
-    AlertDeliveryOutcome, AlertEscalationSink, AlertPersistError, ObservedOutcome, OutcomeEvidence,
-    OutcomeObservation, OutcomeProbe, Reconciliation, Signal,
+    AlertDeliveryOutcome, AlertEscalationSink, AlertPersistError, ObservedOutcome,
+    OpenConditionCard, OutcomeEvidence, OutcomeObservation, OutcomeProbe, Reconciliation, Signal,
 };
 use hkask_tool_invoker::ToolInvoker;
 use hkask_types::TaskStatus;
@@ -282,7 +282,7 @@ impl BoardAlertEscalationSink {
         observations: &[Signal],
         pending: &[OutcomeProbe],
         now: chrono::DateTime<chrono::Utc>,
-    ) -> Result<Vec<OutcomeObservation>, AlertPersistError> {
+    ) -> Result<Reconciliation, AlertPersistError> {
         let tasks = self
             .list_board_tasks()
             .await
@@ -418,7 +418,19 @@ impl BoardAlertEscalationSink {
             };
             outcomes.push(observation);
         }
-        Ok(outcomes)
+        let open_cards = cards
+            .iter()
+            .filter(|card| card.status != TaskStatus::Done)
+            .map(|card| OpenConditionCard {
+                condition: card.condition.clone(),
+                task_id: card.task_id.clone(),
+                status: card.status.as_str().to_string(),
+            })
+            .collect();
+        Ok(Reconciliation {
+            outcomes,
+            open_cards,
+        })
     }
 }
 
@@ -473,11 +485,11 @@ impl AlertEscalationSink for BoardAlertEscalationSink {
         }
         // Record success only: a failed read or recovery write must retry on
         // the next tick rather than wait out the interval.
-        let outcomes = self
+        let reconciliation = self
             .reconcile_at(observations, pending, chrono::Utc::now())
             .await?;
         *self.last_reconcile_at.lock().await = Some(now);
-        Ok(Reconciliation { outcomes })
+        Ok(reconciliation)
     }
 
     async fn try_persist_alert(
@@ -632,6 +644,29 @@ mod tests {
                 json!({ "recovery_signal": null })
             ),
         })
+    }
+
+    fn outcome_probe(
+        intervention_id: u64,
+        condition: &str,
+        card_task_id: Option<&str>,
+        created_at: chrono::DateTime<chrono::Utc>,
+    ) -> OutcomeProbe {
+        OutcomeProbe {
+            intervention_id,
+            condition: condition.to_string(),
+            card_task_id: card_task_id.map(str::to_string),
+            created_at,
+        }
+    }
+
+    async fn reconcile_probe(
+        sink: &BoardAlertEscalationSink,
+        probe: &OutcomeProbe,
+    ) -> Reconciliation {
+        sink.reconcile(&[], std::slice::from_ref(probe))
+            .await
+            .expect("read")
     }
 
     #[tokio::test]
@@ -1136,26 +1171,20 @@ mod tests {
             json!({ "tasks": [outcome_condition_task("card-1", "done", condition)] }),
         ]);
         let sink = BoardAlertEscalationSink::new(recorder);
-        let probe = OutcomeProbe {
-            intervention_id: 1,
-            condition: condition.to_string(),
-            card_task_id: None,
-            created_at: chrono::Utc::now() - chrono::Duration::seconds(1),
-        };
+        let probe = outcome_probe(
+            1,
+            condition,
+            None,
+            chrono::Utc::now() - chrono::Duration::seconds(1),
+        );
 
-        let bound = sink
-            .reconcile(&[], std::slice::from_ref(&probe))
-            .await
-            .expect("bind");
+        let bound = reconcile_probe(&sink, &probe).await;
         assert_eq!(bound.outcomes.len(), 1);
         assert_eq!(bound.outcomes[0].outcome, None);
         assert_eq!(bound.outcomes[0].card_task_id.as_deref(), Some("card-1"));
 
         sink.force_reconcile().await;
-        let verified = sink
-            .reconcile(&[], std::slice::from_ref(&probe))
-            .await
-            .expect("verify");
+        let verified = reconcile_probe(&sink, &probe).await;
         assert_eq!(
             verified.outcomes[0].outcome,
             Some(ObservedOutcome::Verified)
@@ -1167,19 +1196,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reconcile_returns_open_condition_cards_and_excludes_done() {
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [
+                outcome_condition_task("open-card", "ready", "memory_store_growth"),
+                outcome_condition_task("done-card", "done", "tool_reliability_degraded"),
+            ]}),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder);
+        let result = sink.reconcile(&[], &[]).await.expect("read");
+        assert_eq!(result.open_cards.len(), 1);
+        assert_eq!(result.open_cards[0].condition, "memory_store_growth");
+        assert_eq!(result.open_cards[0].task_id, "open-card");
+        assert_eq!(result.open_cards[0].status, "ready");
+        assert!(
+            result.outcomes.is_empty(),
+            "Done history must not produce outcome observations"
+        );
+    }
+
+    #[tokio::test]
+    async fn reconcile_bound_card_ignores_stale_open_tracking() {
+        let condition = "tool_reliability_degraded";
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [outcome_condition_task("card-1", "done", condition)] }),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder);
+        sink.condition_cards.lock().await.insert(
+            condition.to_string(),
+            TrackedCard {
+                task_id: "card-1".to_string(),
+                last_open_at: chrono::Utc::now() - chrono::Duration::seconds(60),
+            },
+        );
+        let probe = outcome_probe(1, condition, Some("card-1"), chrono::Utc::now());
+
+        let result = reconcile_probe(&sink, &probe).await;
+
+        assert_eq!(
+            result.outcomes[0].outcome,
+            Some(ObservedOutcome::Verified),
+            "direct card binding must not be blocked by the stale-open guard"
+        );
+    }
+
+    #[tokio::test]
     async fn reconcile_marks_bound_card_absent_as_unknown() {
         let recorder = Recorder::with_replies(vec![board(), json!({ "tasks": [] })]);
         let sink = BoardAlertEscalationSink::new(recorder);
-        let probe = OutcomeProbe {
-            intervention_id: 1,
-            condition: "tool_reliability_degraded".to_string(),
-            card_task_id: Some("card-1".to_string()),
-            created_at: chrono::Utc::now(),
-        };
-        let result = sink
-            .reconcile(&[], std::slice::from_ref(&probe))
-            .await
-            .expect("read");
+        let probe = outcome_probe(
+            1,
+            "tool_reliability_degraded",
+            Some("card-1"),
+            chrono::Utc::now(),
+        );
+        let result = reconcile_probe(&sink, &probe).await;
         assert_eq!(result.outcomes[0].outcome, Some(ObservedOutcome::Unknown));
     }
 
@@ -1198,16 +1271,8 @@ mod tests {
                 last_open_at: chrono::Utc::now() - chrono::Duration::seconds(60),
             },
         );
-        let probe = OutcomeProbe {
-            intervention_id: 1,
-            condition: condition.to_string(),
-            card_task_id: None,
-            created_at: chrono::Utc::now(),
-        };
-        let result = sink
-            .reconcile(&[], std::slice::from_ref(&probe))
-            .await
-            .expect("read");
+        let probe = outcome_probe(1, condition, None, chrono::Utc::now());
+        let result = reconcile_probe(&sink, &probe).await;
         assert!(
             result.outcomes.is_empty(),
             "a prior episode's Done card must not resolve a new intervention"

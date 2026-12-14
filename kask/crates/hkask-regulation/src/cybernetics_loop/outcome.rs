@@ -9,7 +9,9 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::algedonic::{ObservedOutcome, OutcomeEvidence, OutcomeObservation, OutcomeProbe};
+use crate::algedonic::{
+    ObservedOutcome, OpenConditionCard, OutcomeEvidence, OutcomeObservation, OutcomeProbe,
+};
 
 #[derive(Debug, Clone)]
 struct OpenIntervention {
@@ -67,6 +69,28 @@ impl OutcomeLedger {
             created_at: now,
         });
         Some(id)
+    }
+
+    /// Adopt open condition cards as pending interventions. The first
+    /// successful board reconcile after startup rehydrates the ledger from
+    /// the review board's current open work. Idempotent per condition;
+    /// Done cards are never supplied here, so cumulative counters stay
+    /// process-lifetime.
+    pub(crate) fn adopt_open_cards(
+        &mut self,
+        cards: &[OpenConditionCard],
+        now: DateTime<Utc>,
+    ) -> usize {
+        let mut adopted = 0;
+        for card in cards {
+            if self
+                .ensure_pending(card.condition.clone(), Some(card.task_id.clone()), now)
+                .is_some()
+            {
+                adopted += 1;
+            }
+        }
+        adopted
     }
 
     pub(crate) fn probes(&self) -> Vec<OutcomeProbe> {
@@ -222,5 +246,50 @@ mod tests {
         assert_eq!(ledger.unknown(), 1);
         assert_eq!(ledger.verified(), 0);
         assert_eq!(ledger.failed(), 0);
+    }
+
+    #[test]
+    fn adopt_open_cards_binds_once_and_leaves_terminal_counters_alone() {
+        let mut ledger = OutcomeLedger::default();
+        let now = Utc::now();
+        let cards = vec![
+            OpenConditionCard {
+                condition: "memory_store_growth".into(),
+                task_id: "card-1".into(),
+                status: "ready".into(),
+            },
+            OpenConditionCard {
+                condition: "memory_store_growth".into(),
+                task_id: "card-1".into(),
+                status: "in_progress".into(),
+            },
+            OpenConditionCard {
+                condition: "tool_reliability_degraded".into(),
+                task_id: "card-2".into(),
+                status: "review".into(),
+            },
+        ];
+
+        assert_eq!(ledger.adopt_open_cards(&cards, now), 2);
+        assert_eq!(ledger.adopt_open_cards(&cards, now), 0);
+        assert_eq!(ledger.pending(), 2);
+        assert_eq!(ledger.verified(), 0);
+        assert_eq!(ledger.failed(), 0);
+        assert_eq!(ledger.unknown(), 0);
+        let probes = ledger.probes();
+        assert!(probes.iter().all(|probe| probe.card_task_id.is_some()));
+
+        // Adoption fills a missing card binding without duplicating the
+        // open condition, and never creates a second obligation.
+        let mut ledger = OutcomeLedger::default();
+        ledger.ensure_pending("cond".into(), None, now);
+        let cards = vec![OpenConditionCard {
+            condition: "cond".into(),
+            task_id: "card-3".into(),
+            status: "backlog".into(),
+        }];
+        assert_eq!(ledger.adopt_open_cards(&cards, now), 0);
+        assert_eq!(ledger.pending(), 1);
+        assert_eq!(ledger.probes()[0].card_task_id.as_deref(), Some("card-3"));
     }
 }

@@ -152,6 +152,30 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         authority: "operator approval 2026-09-15 of the Inference Regulation Loop Completion plan",
     },
     DerivedConcept {
+        term: "regulation_intervention",
+        aliases: &[],
+        identity: "one retained algedonic Escalate condition opened as a pending review obligation, keyed by condition and bound to at most one Algedonic review card",
+        definition: "The loop-owned record of one retained algedonic Escalate condition awaiting an observed terminal outcome. It is opened idempotently per condition, bound to the review card that carries it, and resolved exactly once; it is not a proposal, not merely a delivery receipt, and not a claim that the condition recovered. In zed-kask it is the OutcomeLedger open entry and the pending stock of outcome coverage.",
+        constituents: &[
+            "algedonic_signal",
+            "intervention_receipt",
+            "cybernetic_feedback_loop",
+        ],
+        authority: "operator ruling 2026-12-14 (F-04 outcome-producer follow-up); hkask-regulation OutcomeLedger (82dd81fa5c), F-04 (3411c37f0c, ac2fe77601); Beer, Brain of the Firm (1972) via algedonic_signal; Wiener/Ashby via cybernetic_feedback_loop",
+    },
+    DerivedConcept {
+        term: "regulation_outcome",
+        aliases: &[],
+        identity: "the terminal observed state of one regulation intervention — verified, failed, or unknown — recorded exactly once with cited evidence",
+        definition: "The loop-observed terminal outcome of a regulation intervention: verified when the correlated Algedonic review card reached the verification-gated Done column (a kanban_task_verify receipt exists by construction; its evidence is caller-supplied, not native human acceptance), failed reserved for an explicit negative verdict, or unknown when the bound card was absent from a successfully-read board. Unknown is terminal and excluded from the coverage denominator; no time-based expiry exists; a failed board read is no observation. It is not metric re-sensing, native human acceptance, or causal efficacy.",
+        constituents: &[
+            "regulation_intervention",
+            "observed_recovery",
+            "intervention_receipt",
+        ],
+        authority: "operator ruling 2026-12-14 (F-04 outcome-producer follow-up); hkask-regulation OutcomeLedger (82dd81fa5c), F-04 (3411c37f0c, ac2fe77601)",
+    },
+    DerivedConcept {
         term: "observed_recovery",
         aliases: &["inference observed recovery"],
         identity: "later fresh observation reports return from degraded control state to healthy control state",
@@ -3408,6 +3432,28 @@ mod tests {
             assert_eq!(concept.term, expected_term);
             assert!(concept.authority.contains("2026-11-20"));
             assert!(!concept.constituents.is_empty());
+        }
+    }
+
+    #[test]
+    fn regulation_outcome_ruling_resolves_with_authority() {
+        for (query, expected_term) in [
+            ("regulation intervention", "regulation_intervention"),
+            ("regulation_intervention", "regulation_intervention"),
+            ("regulation outcome", "regulation_outcome"),
+            ("regulation_outcome", "regulation_outcome"),
+        ] {
+            let concept = resolve_derived(query)
+                .unwrap_or_else(|| panic!("{query} must resolve in derived registry"));
+            assert_eq!(concept.term, expected_term);
+            assert!(concept.authority.contains("2026-12-14"));
+            for constituent in concept.constituents {
+                let resolved = crate::term_resolution::resolve_term(constituent);
+                assert_ne!(
+                    resolved.tier, "core",
+                    "constituent {constituent:?} fell to coarse core: {resolved:?}"
+                );
+            }
         }
     }
 

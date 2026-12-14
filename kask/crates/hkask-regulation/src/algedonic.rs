@@ -131,10 +131,24 @@ pub struct OutcomeObservation {
     pub evidence: OutcomeEvidence,
 }
 
+/// One open condition card observed on a successfully-read review board.
+///
+/// Adoption uses this to rehydrate pending interventions after a restart.
+/// Done cards are terminal history and are never returned here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenConditionCard {
+    pub condition: String,
+    pub task_id: String,
+    pub status: String,
+}
+
 /// The result of one reconciliation pass.
 #[derive(Debug, Clone, Default)]
 pub struct Reconciliation {
     pub outcomes: Vec<OutcomeObservation>,
+    /// Open condition cards from a successful board read. Empty on the
+    /// throttled path and whenever no board read succeeded.
+    pub open_cards: Vec<OpenConditionCard>,
 }
 
 #[async_trait::async_trait]

@@ -804,12 +804,14 @@ impl CyberneticsLoop {
         if let Some(sink) = &self.alert_escalation_sink {
             match sink.reconcile(&signals, &probes).await {
                 Ok(reconciliation) => {
+                    let now = chrono::Utc::now();
                     let resolutions = {
                         let mut ledger = self
                             .outcome_ledger
                             .lock()
                             .unwrap_or_else(|error| error.into_inner());
-                        ledger.apply(reconciliation.outcomes, chrono::Utc::now());
+                        ledger.adopt_open_cards(&reconciliation.open_cards, now);
+                        ledger.apply(reconciliation.outcomes, now);
                         ledger.drain_resolutions()
                     };
                     for resolution in resolutions {
