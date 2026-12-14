@@ -585,21 +585,22 @@ fn consolidation_floor() -> f64 {
 /// store?", never "what should I recall?". Only deliberate tool actions
 /// are recorded; the mechanical nightly forgetting pass stays a log line.
 /// Best-effort with a warn, the same contract as the store's own sink
-/// emission.
+/// emission. The return value lets destructive tools disclose the audit
+/// outcome independently of the memory mutation.
 fn persist_curation_record(
     stores: &crate::db::CuratorStores,
     webid: &hkask_types::WebID,
     operation: &str,
     mut observation: serde_json::Value,
     provenance: hkask_types::InferenceProvenance,
-) {
+) -> bool {
     let Some(archive) = &stores.regulation_store else {
         tracing::warn!(
             target: "hkask.mcp.curator",
             operation,
             "the curation record was not persisted: the Regulation archive is not open"
         );
-        return;
+        return false;
     };
     let Some(namespace) = SpanNamespace::new("reg.curation") else {
         tracing::warn!(
@@ -607,7 +608,7 @@ fn persist_curation_record(
             operation,
             "reg.curation namespace is not registered — the curation record was not persisted"
         );
-        return;
+        return false;
     };
     if provenance == hkask_types::InferenceProvenance::PrivateInference {
         if let Some(obj) = observation.as_object_mut() {
@@ -627,13 +628,17 @@ fn persist_curation_record(
     if provenance == hkask_types::InferenceProvenance::PrivateInference {
         event.visibility = provenance.as_str().to_string();
     }
-    if let Err(error) = archive.persist(&event) {
-        tracing::warn!(
-            target: "hkask.mcp.curator",
-            %error,
-            operation,
-            "Failed to persist the curation record to the Regulation archive"
-        );
+    match archive.persist(&event) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(
+                target: "hkask.mcp.curator",
+                %error,
+                operation,
+                "Failed to persist the curation record to the Regulation archive"
+            );
+            false
+        }
     }
 }
 

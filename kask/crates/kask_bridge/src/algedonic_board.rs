@@ -45,7 +45,8 @@ pub struct BoardAlertEscalationSink {
     /// (and re-creates) on the next call instead of erroring until restart.
     board_id: tokio::sync::Mutex<Option<String>>,
     /// Last successful recovery reconciliation. `None` forces the next
-    /// call to run: startup, a failed read, a new alert, or re-degradation.
+    /// call to run: startup, a failed read or recovery write, a new alert,
+    /// or re-degradation.
     last_reconcile_at: tokio::sync::Mutex<Option<tokio::time::Instant>>,
 }
 
@@ -263,6 +264,7 @@ impl BoardAlertEscalationSink {
             .open_cards()
             .await
             .map_err(AlertPersistError::BoardRead)?;
+        let mut first_write_error = None;
         for card in cards {
             let Some(trigger) = card.recovery_signal.as_ref() else {
                 continue;
@@ -292,7 +294,13 @@ impl BoardAlertEscalationSink {
             if let Err(error) = recorded {
                 tracing::warn!(target: "reg.alert", %error, task_id = %card.task_id,
                     "Recovery not delivered to board Review; retrying next tick");
+                if first_write_error.is_none() {
+                    first_write_error = Some(error);
+                }
             }
+        }
+        if let Some(error) = first_write_error {
+            return Err(AlertPersistError::BoardWrite(error));
         }
         Ok(())
     }
@@ -343,8 +351,8 @@ impl AlertEscalationSink for BoardAlertEscalationSink {
                 return Ok(());
             }
         }
-        // Record success only: a failed read must retry on the next tick
-        // rather than wait out the interval.
+        // Record success only: a failed read or recovery write must retry on
+        // the next tick rather than wait out the interval.
         self.reconcile_at(observations, chrono::Utc::now()).await?;
         *self.last_reconcile_at.lock().await = Some(now);
         Ok(())
@@ -1027,6 +1035,69 @@ mod tests {
         assert_eq!(
             task_lists, 3,
             "the new alert's own read plus the forced next-tick read"
+        );
+    }
+
+    fn recovery_task(status: &str) -> Value {
+        let recovery_signal = json!({
+            "source": "cybernetics",
+            "metric": "tool_reliability",
+            "value": 0.5,
+            "set_point": 0.8,
+            "timestamp": chrono::Utc::now().to_rfc3339(),
+        });
+        let context = json!({ "recovery_signal": recovery_signal });
+        let description = format!(
+            "Tool reliability degraded\n{CONDITION_MARKER}tool_reliability\n{CONTEXT_MARKER}{context}"
+        );
+        json!({ "task_id": "recovery", "status": status, "description": description })
+    }
+
+    fn recovered_observation() -> Signal {
+        serde_json::from_value(json!({
+            "source": "cybernetics",
+            "metric": "tool_reliability",
+            "value": 0.9,
+            "set_point": 0.8,
+            "timestamp": chrono::Utc::now().to_rfc3339(),
+        }))
+        .expect("valid recovered observation")
+    }
+
+    /// expect: "A failed recovery write is returned and retried on the next tick"
+    #[tokio::test]
+    async fn failed_recovery_write_retries_on_the_next_tick() {
+        let recorder = Recorder::with_results(vec![
+            Ok(board()),
+            Ok(json!({ "tasks": [recovery_task("backlog")] })),
+            Err(InvokeError::NotWired),
+            Ok(json!({ "tasks": [recovery_task("backlog")] })),
+            Ok(json!({})),
+            Ok(json!({})),
+            Ok(json!({})),
+            Ok(json!({})),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder.clone());
+
+        sink.reconcile_conditions(&[recovered_observation()])
+            .await
+            .expect_err("the failed comment is not a successful reconciliation");
+        sink.reconcile_conditions(&[recovered_observation()])
+            .await
+            .expect("the next tick retries without waiting for the interval");
+
+        assert_eq!(
+            recorder.names(),
+            [
+                "kanban_board_list",
+                "kanban_task_list",
+                "kanban_task_comment",
+                "kanban_task_list",
+                "kanban_task_comment",
+                "kanban_task_move",
+                "kanban_task_move",
+                "kanban_task_move",
+            ]
         );
     }
 }

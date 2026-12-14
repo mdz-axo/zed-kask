@@ -325,7 +325,7 @@ fn operator_acceptance_reads_the_writer_contract() {
 
     let observations = operator_acceptance_observations(&spans);
     assert_eq!(observations, vec![true, false]);
-    assert_eq!(acceptance_rate(&observations), 0.5);
+    assert_eq!(observed_rate(&observations), 0.5);
     assert!(operator_acceptance_observations(&spans[2..]).is_empty());
 }
 
@@ -364,6 +364,59 @@ async fn malformed_feedback_does_not_create_a_false_drift_window() {
             .escalation_count,
         0,
         "two valid observations cannot become a ten-sample drift window"
+    );
+}
+
+/// Malformed outcome payloads are unavailable observations: they neither
+/// satisfy the sample gate nor become failed work in a valid success window.
+#[tokio::test]
+async fn malformed_outcomes_are_unavailable_to_drift_sensing() {
+    let ledger = Arc::new(TokioRwLock::new(RegulationLedger::default()));
+    {
+        let ledger = ledger.read().await;
+        for index in 0..10 {
+            let payload = match index {
+                0 => serde_json::json!({"success": true}),
+                5 => serde_json::json!({"success": false}),
+                _ => serde_json::json!({"note": "missing success field"}),
+            };
+            ledger
+                .record_skill_span("sparse-skill", crate::runtime::SkillPhase::Outcome, payload)
+                .await;
+        }
+        for index in 0..14 {
+            let payload = if index < 11 {
+                serde_json::json!({"success": true})
+            } else {
+                serde_json::json!({"note": "missing success field"})
+            };
+            ledger
+                .record_skill_span(
+                    "denominator-skill",
+                    crate::runtime::SkillPhase::Outcome,
+                    payload,
+                )
+                .await;
+        }
+    }
+    let loop_ = MetacognitionLoop::with_config(
+        ledger,
+        MetacognitionConfig {
+            feedback_drift_min_samples: 10,
+            feedback_drift_window: 5,
+            ..Default::default()
+        },
+    );
+
+    loop_.tick().await;
+
+    assert_eq!(
+        loop_
+            .last_snapshot_blocking()
+            .expect("tick stores a snapshot")
+            .escalation_count,
+        0,
+        "malformed outcomes create neither a false window nor a false decline"
     );
 }
 

@@ -359,6 +359,24 @@ fn make_server() -> CuratorServer {
     make_server_with_regulation_archive().0
 }
 
+fn make_server_without_regulation_archive() -> (CuratorServer, Arc<hkask_memory::MemoryStore>) {
+    ensure_embedding_model_env();
+    let driver = SqliteDriver::in_memory_driver();
+    let memory = Arc::new(
+        hkask_memory::MemoryStore::try_new_without_embeddings(HMemStore::from_driver(driver))
+            .expect("memory store init"),
+    );
+    let stores = CuratorStores {
+        regulation_store: None,
+        memory: Some(memory.clone()),
+    };
+    let database = Arc::new(CuratorDb::from_stores(stores));
+    (
+        CuratorServer::new(WebID::new(), database, failing_inference_port()),
+        memory,
+    )
+}
+
 fn make_server_with_regulation_archive() -> (CuratorServer, Arc<RegulationArchive>) {
     ensure_embedding_model_env();
     let driver = SqliteDriver::in_memory_driver();
@@ -1107,6 +1125,46 @@ async fn memory_insert_stores_the_citation_and_reassertion_sees_it() {
     );
 }
 
+/// A missing archive does not roll back the existing best-effort deletion,
+/// but the caller must be able to observe that its accountability record is absent.
+#[tokio::test]
+async fn forget_reports_when_curation_audit_is_unavailable() {
+    let (server, memory) = make_server_without_regulation_archive();
+    let target_id = seed_h_mem(
+        &memory,
+        "zz-probe:audit-unavailable",
+        "fact",
+        "dissonant".to_string(),
+    );
+    let evidence_id = seed_h_mem(
+        &memory,
+        "curator:thread:zz-audit-unavailable",
+        "chunk:0",
+        "source".to_string(),
+    );
+
+    let resolved = invoke_tool!(
+        server,
+        memory_resolve_contradiction,
+        wire(serde_json::json!({
+            "h_mem_ids": [evidence_id], "strategy": "forget",
+            "target_h_mem_id": target_id, "reason": "the report contradicts it"
+        }))
+    );
+
+    assert_eq!(resolved["resolved"], true, "{resolved}");
+    assert_eq!(
+        resolved["audit_persisted"], false,
+        "the missing archive is explicit in the response: {resolved}"
+    );
+    let recall = invoke_tool!(
+        server,
+        curator_memory_recall,
+        wire(serde_json::json!({"entity": "zz-probe:audit-unavailable"}))
+    );
+    assert_eq!(recall["count"], 0, "the deletion still completes: {recall}");
+}
+
 /// CU-25 + CU-23: the server's deliberate curation actions are durable in
 /// the Regulation archive — the audit surface `reg_query` reads — and the
 /// forget record carries the reason and the ids (the only durable account
@@ -1156,6 +1214,10 @@ async fn curation_actions_are_audited_not_remembered() {
         }))
     );
     assert_eq!(resolved["resolved"], true, "{resolved}");
+    assert_eq!(
+        resolved["audit_persisted"], true,
+        "the live archive confirms the audit write: {resolved}"
+    );
     let curation = invoke_tool!(
         server,
         reg_query,
