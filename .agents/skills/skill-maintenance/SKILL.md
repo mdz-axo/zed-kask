@@ -262,10 +262,16 @@ Fagan, "Design and code inspections to reduce errors in program development," IB
 
 ### Proposal card handoff (all proposal-producing phases)
 
-Use the single **Algedonic review** board, not a file or a second board. `kanban_board_list` must succeed before treating the board as absent; if it returns exactly one matching board, use its ID. If none exists, call `kanban_board_create` with name `Algedonic review`, default columns, and the shared `idempotency_key: "algedonic-review-board"` so concurrent first-use calls cannot create a second board; if more than one matches, stop and request resolution instead of guessing. For `kanban_task_create`, supply the board ID, a descriptive title, a description with target, full diff, evidence, missing evidence and verification criteria, `criteria` listing the observable checks, `advances: []` unless citing a known goal criterion, and an `idempotency_key` reused on retries. Keep the returned card ID; attach existing output files or URLs using `kanban_task_add_deliverable` when applicable. Failed creation is a blocked filing, never a file fallback. An explicit
-   operator direction may re-target the filing (e.g. a program's gate
-   reports replacing the card for its duration); agent-invented fallbacks
-   remain forbidden.
+File through `algedonic-review` **Proposal intake**, which owns board
+lookup/creation, the shared board idempotency key, required card fields,
+attachments, the returned card ID, and blocked-filing behavior. Keep that card
+ID as the proposal reference and as `algedonic_reference` when a later
+`selection_record` carries the operator's verdict. This skill's card content is
+the target, full diff, predeclared tasks, measured before/after (or
+`unverified`), verification criteria and open falsifiers. An explicit operator
+direction may re-target the filing (for example, a program's gate reports
+replacing the card for its duration); agent-invented fallbacks remain
+forbidden.
 
 ### skill-maintenance-optimize — Plan → Do → Check → Act (proposal only)
 
