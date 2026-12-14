@@ -38,8 +38,10 @@ templates.
 
 Generate the SKILL.md body:
 
-- Frontmatter: `name` and `description` ONLY. No `visibility` field, no
-  `steps` structure, no manifest keys — those are removed vocabulary.
+- Frontmatter: `name`, `description`, `audience` (`user` | `platform` |
+  `curator`), and `dependencies: [...]` when composing peer skills; `core` is
+  reserved for `CORE_SKILL_NAMES`. No `visibility` field, no `steps`
+  structure, no manifest keys — those are removed vocabulary.
 - "When to Use" / "When NOT to Use" sections.
 - "Instructions" section with numbered, tool-oriented steps referencing
   concrete tools (`lisp_eval`, MCP tools, `read_file`, `render_template`,

@@ -296,14 +296,51 @@ Generate the skill artifacts:
      Phase 4.
    - The expected JSON output shape.
 3. **Pre-check before handing over:** verify naming rules and Registry Templates row parity in `lisp_eval` gate **`CS-1`**:
-   - form: `(and (stringp sk_name) (>= (length sk_name) 2) (<= (length sk_name) 40) (not (starts-with "hkask-" sk_name)) (not (starts-with "regulation-" sk_name)) (not (starts-with "mcp-" sk_name)) (numberp templates_count) (>= templates_count 0) (numberp registry_rows_count) (= templates_count registry_rows_count))`
-   - env: `{ "sk_name": <proposed skill name>, "templates_count": <written .j2 count>, "registry_rows_count": <Registry Templates table row count> }`
+   - form:
+     ```lisp
+     (begin
+       (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x))))))
+       (define all-strings (lambda (xs) (if (is_null xs) t (and (stringp (car xs)) (all-strings (cdr xs))))))
+       (define unique (lambda (xs) (if (is_null xs) t (and (not (member (car xs) (cdr xs))) (unique (cdr xs))))))
+       (define subset (lambda (a b) (if (is_null a) t (and (member (car a) b) (subset (cdr a) b)))))
+       (define forbidden (list "A" "B" "C" "D" "E" "F" "G" "H" "I" "J" "K" "L" "M" "N" "O" "P" "Q" "R" "S" "T" "U" "V" "W" "X" "Y" "Z" " " "_" "/" "." ":"))
+       (define clean-chars (lambda (cs) (if (is_null cs) t (and (not (string-contains (car cs) sk_name)) (clean-chars (cdr cs))))))
+       (and (stringp sk_name)
+            (>= (length sk_name) 2)
+            (<= (length sk_name) 40)
+            (not (starts-with "-" sk_name))
+            (not (ends-with "-" sk_name))
+            (not (string-contains "--" sk_name))
+            (clean-chars forbidden)
+            (not (starts-with "hkask-" sk_name))
+            (not (starts-with "regulation-" sk_name))
+            (not (starts-with "mcp-" sk_name))
+            (is-array installed_names)
+            (all-strings installed_names)
+            (not (member sk_name installed_names))
+            (is-array template_files)
+            (is-array registry_rows)
+            (all-strings template_files)
+            (all-strings registry_rows)
+            (unique template_files)
+            (unique registry_rows)
+            (= (length template_files) (length registry_rows))
+            (subset template_files registry_rows)))
+     ```
+   - env: `{ "sk_name": <proposed skill name>, "template_files": [<basenames from the written .j2 files>], "registry_rows": [<basenames from the Registry Templates table>], "installed_names": [<installed skill directory names>] }`. `template_files` and `registry_rows` come from the filesystem and the table, not model-typed counts; equal lengths with different names fail.
    - receipts:
      ```lisp-receipts
-     {"gate":"CS-1","case":"valid-name-and-parity","env":{"sk_name":"my-skill","templates_count":2,"registry_rows_count":2},"expected":true}
-     {"gate":"CS-1","case":"reserved-prefix-refused","env":{"sk_name":"hkask-foo","templates_count":2,"registry_rows_count":2},"expected":false}
-     {"gate":"CS-1","case":"short-name-refused","env":{"sk_name":"a","templates_count":2,"registry_rows_count":2},"expected":false}
-     {"gate":"CS-1","case":"row-mismatch-refused","env":{"sk_name":"my-skill","templates_count":2,"registry_rows_count":1},"expected":false}
+     {"gate":"CS-1","case":"valid-name-and-parity","env":{"sk_name":"my-skill","template_files":["foo.j2","bar.j2"],"registry_rows":["foo.j2","bar.j2"],"installed_names":["other-skill"]},"expected":true}
+     {"gate":"CS-1","case":"reserved-prefix-refused","env":{"sk_name":"hkask-foo","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"short-name-refused","env":{"sk_name":"a","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"row-mismatch-refused","env":{"sk_name":"my-skill","template_files":["foo.j2"],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"false-parity-same-count-different-names","env":{"sk_name":"my-skill","template_files":["foo.j2","bar.j2"],"registry_rows":["foo.j2","baz.j2"],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"uppercase-name-refused","env":{"sk_name":"My-skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"underscore-name-refused","env":{"sk_name":"my_skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"leading-hyphen-refused","env":{"sk_name":"-my-skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"double-hyphen-refused","env":{"sk_name":"my--skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"name-collision-refused","env":{"sk_name":"my-skill","template_files":[],"registry_rows":[],"installed_names":["my-skill"]},"expected":false}
+     {"gate":"CS-1","case":"non-list-installed-names-fails","env":{"sk_name":"my-skill","template_files":[],"registry_rows":[],"installed_names":"oops"},"expected":false}
      ```
    Write the templates, then run
    `bash kask/scripts/audit/skill-corpus-prescreen.sh` and
@@ -487,10 +524,11 @@ is checkably wrong.
    validate phase. The `skill` tool returns instructions only: you perform
    the checks. Add each failed S/T check to `scaffold_findings`. A check you
    could not perform is reported `unverified`, never passed.
-3. **Functional trial (D).** Run the trial task fixed in Phase 1 step 6
-   through the new skill (follow its SKILL.md in-session), and check the
-   result against the expected result with the named evaluator.
-   Set
+3. **Functional trial (D when tool/test-checked, P when operator-judged).**
+   Run the trial task fixed in Phase 1 step 6 through the new skill (follow its
+   SKILL.md in-session), and check the result against the expected result with
+   the named evaluator. A tool/test-checked trial is D; an operator-judged
+   trial is P and names the operator as critic. Set
    `functional` to 1 if it met the expectation, else 0. If the trial cannot
    run (a required tool, key or spend is unavailable), set `functional` to 0
    and record the blocker; the skill is not done.

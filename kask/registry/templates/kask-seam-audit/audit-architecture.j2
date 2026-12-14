@@ -9,6 +9,7 @@ contract:
   output:
     findings: array
     dead_surface_summary: object
+    examined_boundary: string
 ---
 You are running the `refactor-architecture` + `essentialist` dead-surface track
 over `{{ seam_scope }}crates/` and `{{ seam_scope }}mcp-servers/`. Task: {{ task }}.
@@ -54,7 +55,7 @@ loop could read as a measurement.
       "file_line": "path:line",
       "evidence": "snippet + grep result proving zero production callers (or the count)",
       "deletion_test": "complexity_reappears|complexity_vanishes|unclear",
-      "constraint_force": "blocking|directing|enabling",
+      "constraint_force": "Prohibition|Guardrail|Guideline|Evidence|Hypothesis",
       "remediation": "delete|inline|keep-with-allow-dead-code|fold-into-consumer",
       "deferred": false,
       "deferred_reason": ""
@@ -63,7 +64,8 @@ loop could read as a measurement.
   "dead_surface_summary": {
     "top_deletion_candidates": [ { "id": "RA-NN", "symbol": "...", "lines": N } ],
     "crate_with_mostly_orphaned_pub_use": "crate name or none"
-  }
+  },
+  "examined_boundary": "<the crates, files, grep commands, and caller-count evidence actually examined>"
 }
 ```
 
@@ -84,5 +86,5 @@ corrected. Never fabricate a `file_line`; if you cannot cite a real line, mark
 the finding `deferred: true` with a `deferred_reason`.
 {% endif %}
 If the surface genuinely has no findings, emit `findings: []` and state the
-examined boundary in the summary field; Gate B accepts the empty list. Never
+examined boundary in `examined_boundary`; Gate B accepts the empty list. Never
 fabricate a line-zero citation to make a track non-empty.

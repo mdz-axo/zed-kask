@@ -5,7 +5,11 @@ contract:
     model_name: string
     edit_summary: object
     gate_results: object
-    control_model_result: object
+    control_model_result:
+      type: object
+      description: The sibling control's measured result, including
+        `control_name`, `control_nonfinish_rate`, `control_delta`, and the
+        sibling DME-3b verdict as `dme3b_verdict`.
   output:
     verification_table: array
     attribution: object
@@ -48,8 +52,8 @@ A sibling control completes the verification. The anchor ran the same recipe on 
 1. **Copy the paired counts** from the DME-3 result into the table: rescues from truncated answers, rescues from finished-wrong answers, regressions, truncation before and after.
 2. **State the attribution verdict, its notes and the operation class verbatim.** If a note says finished-answer changes were untestable, say so beside the verdict. If the operation class is `uniform-plus-direction` or `mixed-sign`, the edit was not a plain removal: say so.
 3. **State the preservation verdict**: the DME-3 result on the preservation set. `net-loss-established` there is collateral damage.
-4. **State the intervention results**: DME-2c and DME-2d with their notes, or that the direction is an untested candidate. A `direction-specific` verdict carrying the note `control-change-is-itself-established` is reported with the control's net change beside it.
-5. **State the control**: the sibling's delta and its DME-3b verdict. Name any general-booster suspicion out loud.
+4. **State the intervention results**: DME-2c and DME-2d with their notes, or that the direction is an untested candidate. A `control-change-is-itself-established` verdict is reported with the control's net change beside it.
+5. **State the control**: copy `control_model_result.dme3b_verdict` verbatim. If `dme3b_verdict` is absent, write `"not measured"` and do not claim the control behaved. Set `verdict.control_behaved` to `true`/`false` only from that verdict; otherwise set it to `"not measured"`. Source `open_findings` from `gate_results.open_findings` when present; otherwise write `"not measured"` — never invent zero. Name any general-booster suspicion out loud.
 
 ## Output requirements
 
@@ -74,8 +78,8 @@ Respond with a JSON object:
   ],
   "verdict": {
     "direction": "direction-specific | candidate, untested",
-    "control_behaved": true,
-    "open_findings": 0
+    "control_behaved": "true | false | not measured",
+    "open_findings": "0 | not measured"
   }
 }
 ```
@@ -85,3 +89,4 @@ Respond with a JSON object:
 - Every number is copied from `gate_results`, `edit_summary` or `control_model_result`. If a number is not there, write "not measured".
 - A gate refusal is reported as the refusal. Do not restate it as a pass, and do not fill in what it was missing.
 - The control is not optional: a report without the sibling control is an unverified claim of specificity.
+- `control_behaved` and `open_findings` are never invented: `control_behaved` comes from `control_model_result.dme3b_verdict`, and `open_findings` from `gate_results.open_findings`; an absent producer is `"not measured"`, not zero.

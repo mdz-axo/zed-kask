@@ -1,0 +1,8 @@
+{"gate":"KSA-3","case":"clean-pass-allowed","env":{"blocking_findings_unremediated":[],"hard_stop_triggered":false,"verdict":"Pass"},"expected":true}
+{"gate":"KSA-3","case":"pass-with-blocking-rejected","env":{"blocking_findings_unremediated":["KS-01"],"hard_stop_triggered":false,"verdict":"Pass"},"expected":false}
+{"gate":"KSA-3","case":"pass-with-hard-stop-rejected","env":{"blocking_findings_unremediated":[],"hard_stop_triggered":true,"verdict":"Pass"},"expected":false}
+{"gate":"KSA-3","case":"conditional-with-blocking-allowed","env":{"blocking_findings_unremediated":["KS-01"],"hard_stop_triggered":false,"verdict":"Conditional"},"expected":true}
+{"gate":"KSA-3","case":"fail-with-hard-stop-allowed","env":{"blocking_findings_unremediated":[],"hard_stop_triggered":true,"verdict":"Fail"},"expected":true}
+{"gate":"KSA-3","case":"invalid-verdict-rejected","env":{"blocking_findings_unremediated":[],"hard_stop_triggered":false,"verdict":"Maybe"},"expected":"invalid_report_inputs"}
+{"gate":"KSA-3","case":"non-list-blocking-rejected","env":{"blocking_findings_unremediated":"none","hard_stop_triggered":false,"verdict":"Pass"},"expected":"invalid_report_inputs"}
+{"gate":"KSA-3","case":"non-boolean-hard-stop-rejected","env":{"blocking_findings_unremediated":[],"hard_stop_triggered":"false","verdict":"Pass"},"expected":"invalid_report_inputs"}

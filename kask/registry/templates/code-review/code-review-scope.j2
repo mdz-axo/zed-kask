@@ -6,9 +6,11 @@ contract:
     diff_base: string|null
     focus: array
     prior_review: object
+    run_checks: string
   output:
     change_model: object
     scope_summary: string
+    size_class: string
     critical_paths: array
     focus_axes: array
     machine_checks: object
@@ -160,6 +162,7 @@ Respond with a JSON object:
   },
   "machine_checks": {"ran": ["..."], "skipped": null, "findings": [{"file": "...", "line": "...", "tool": "...", "message": "..."}]},
   "scope_summary": "one-line: N files, M lines, critical paths",
+  "size_class": "trivial | good | acceptable | too_large | empty",
   "critical_paths": [
     {"file": "...", "region": "...", "reason": "auth | payments | data_writes | concurrency | unsafe | ffi | secrets | external_data | load_bearing"}
   ],

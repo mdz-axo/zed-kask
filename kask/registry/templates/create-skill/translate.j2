@@ -53,8 +53,10 @@ deprecated in agent-facing code (operator ruling 2026-09-09).
    substitute.
 
 5. **Frontmatter discipline.** The generated SKILL.md frontmatter carries
-   `name` and `description` only — no `visibility` field, no manifest keys,
-   no steps dispatch structure.
+   `name`, `description`, `audience` (`user` | `platform` | `curator`), and
+   `dependencies: [...]` when composing peer skills; `core` is reserved for
+   `CORE_SKILL_NAMES`. No `visibility` field, no manifest keys, no steps
+   dispatch structure.
 
 ## Output Requirements
 
