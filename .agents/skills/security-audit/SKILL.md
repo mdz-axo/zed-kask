@@ -34,9 +34,11 @@ hardening; fixes flow through separately authorized work.
   on the derived rung (`derived:security_review` per the OWASP Code Review
   Guide v2; `derived:defense_in_depth` per the NIST CSRC glossary — operator
   ruling 2026-10-24, card 8f69c30d); the models above are skill-declared
-  reference models, not ladder-anchored terms. **Never cite a CWE
-  identifier** — the local corpus does not ship the
-  MITRE CWE enumeration, so any CWE citation is fabricated.
+  reference models, not ladder-anchored terms. **Never cite a CWE identifier
+  without an authoritative external check.** The local corpus does not ship
+  the MITRE CWE enumeration, so a CWE identifier is *unverified in this local
+  evidence context*; an externally verified CWE is not false, but an
+  unverified one must not be emitted.
 
 ## Priority-surface catalog
 
@@ -64,7 +66,11 @@ No later-release mapping is substituted.
 ## Defense-layer catalog (evidence-evolved)
 
 A layer is **live only with a live enforcement point** — a layer whose
-machinery is inert is de-advertised, never reported as present.
+machinery is inert is de-advertised, never reported as present. Every live
+claim also names its `return_path` (sensing → decision → action → observed
+effect). A Regulation sensor-loop or budget claim without that return-path
+receipt is `unverified`, not live, while the narrower enforcement-point
+verdict remains reportable.
 
 Live:
 
@@ -244,7 +250,8 @@ Call `lisp_eval` (SA-1):
       (and (listp l)
            (member (assoc "verdict" l) (list "live" "recorded_absence" "no_enforcement_point"))
            (if (string= (assoc "verdict" l) "live")
-               (nonblank (assoc "enforcement_point" l))
+               (and (nonblank (assoc "enforcement_point" l))
+                    (nonblank (assoc "return_path" l)))
                (nonblank (assoc "reason" l))))))
     (define bad-count (lambda (xs pred) (if (is_null xs) 0 (+ (if (pred (car xs)) 0 1) (bad-count (cdr xs) pred)))))
     (define proposal-for (lambda (fid ps)
@@ -286,23 +293,24 @@ Call `lisp_eval` (SA-1):
 - env: `{ "findings": <adjudicated.findings>, "surfaces": <adjudicated.surfaces>, "layers": <adjudicated.defense_layer_coverage.layers>, "ratchet_proposals": <report.ratchet_proposals or []>, "require_ratchets": <true only when validating the final report>, "iteration": <1-based> }`
 - receipts:
   ```lisp-receipts
-  {"gate":"SA-1","case":"clean-done","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,0,0,0,"done"]}
-  {"gate":"SA-1","case":"uncited-iterates","env":{"findings":[{"id":"R-01","file_line":"","verified":true,"evidence":"e","falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[1,0,0,0,0,0,0,0,"iterate"]}
-  {"gate":"SA-1","case":"string-verified-counted-unverified","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":"false","evidence":"e","falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,1,0,0,0,0,0,0,"iterate"]}
-  {"gate":"SA-1","case":"missing-evidence-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,1,0,0,0,"iterate"]}
-  {"gate":"SA-1","case":"missing-falsifier-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,1,0,0,0,"iterate"]}
-  {"gate":"SA-1","case":"unknown-severity-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"critical","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,1,0,0,0,"iterate"]}
-  {"gate":"SA-1","case":"blocker-without-remedy-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"blocker","constraint_force":"Prohibition","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,1,0,0,0,"iterate"]}
+  {"gate":"SA-1","case":"clean-done","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1","return_path":"sensor -> decision -> action -> effect"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,0,0,0,"done"]}
+  {"gate":"SA-1","case":"uncited-iterates","env":{"findings":[{"id":"R-01","file_line":"","verified":true,"evidence":"e","falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1","return_path":"sensor -> decision -> action -> effect"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[1,0,0,0,0,0,0,0,"iterate"]}
+  {"gate":"SA-1","case":"string-verified-counted-unverified","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":"false","evidence":"e","falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1","return_path":"sensor -> decision -> action -> effect"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,1,0,0,0,0,0,0,"iterate"]}
+  {"gate":"SA-1","case":"missing-evidence-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1","return_path":"sensor -> decision -> action -> effect"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,1,0,0,0,"iterate"]}
+  {"gate":"SA-1","case":"missing-falsifier-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1","return_path":"sensor -> decision -> action -> effect"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,1,0,0,0,"iterate"]}
+  {"gate":"SA-1","case":"unknown-severity-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"critical","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1","return_path":"sensor -> decision -> action -> effect"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,1,0,0,0,"iterate"]}
+  {"gate":"SA-1","case":"blocker-without-remedy-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"blocker","constraint_force":"Prohibition","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1","return_path":"sensor -> decision -> action -> effect"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,1,0,0,0,"iterate"]}
   {"gate":"SA-1","case":"surface-unknown-status-fails","env":{"findings":[],"surfaces":[{"id":"S1","status":"maybe","reason":"","receipts":[]}],"layers":[],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,1,0,0,"iterate"]}
   {"gate":"SA-1","case":"checked-surface-without-receipts-fails","env":{"findings":[],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":[]}],"layers":[],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,1,0,0,"iterate"]}
   {"gate":"SA-1","case":"not-checked-surface-without-reason-fails","env":{"findings":[],"surfaces":[{"id":"S1","status":"not_checked","reason":"","receipts":[]}],"layers":[],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,1,0,0,"iterate"]}
   {"gate":"SA-1","case":"layer-unknown-verdict-fails","env":{"findings":[],"surfaces":[],"layers":[{"id":1,"verdict":"maybe","enforcement_point":""}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,0,1,0,"iterate"]}
-  {"gate":"SA-1","case":"live-layer-without-enforcement-fails","env":{"findings":[],"surfaces":[],"layers":[{"id":1,"verdict":"live","enforcement_point":""}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,0,1,0,"iterate"]}
+  {"gate":"SA-1","case":"live-layer-without-enforcement-fails","env":{"findings":[],"surfaces":[],"layers":[{"id":1,"verdict":"live","enforcement_point":"","return_path":"sensor -> decision -> action -> effect"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,0,1,0,"iterate"]}
+  {"gate":"SA-1","case":"live-layer-without-return-path-fails","env":{"findings":[],"surfaces":[],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1","return_path":""}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,0,1,0,"iterate"]}
   {"gate":"SA-1","case":"absence-without-reason-fails","env":{"findings":[],"surfaces":[],"layers":[{"id":1,"verdict":"recorded_absence","reason":""}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,0,1,0,"iterate"]}
-  {"gate":"SA-1","case":"missing-ratchet-fails-final-report","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"should_fix","constraint_force":"Guardrail","remedy":"fix"}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":true,"iteration":1},"expected":[0,0,0,0,0,0,0,1,"iterate"]}
-  {"gate":"SA-1","case":"complete-ratchet-passes-final-report","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"should_fix","constraint_force":"Guardrail","remedy":"fix"}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[{"finding_id":"R-01","check_script":"kask/scripts/check-x.sh","test_pin":"tests/x.rs","legitimate_work_check":"benign input still passes","legitimate_work_limit":"","rules_trap":null}],"require_ratchets":true,"iteration":1},"expected":[0,0,0,0,0,0,0,0,"done"]}
-  {"gate":"SA-1","case":"ratchet-without-legitimate-limit-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"should_fix","constraint_force":"Guardrail","remedy":"fix"}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[{"finding_id":"R-01","check_script":"kask/scripts/check-x.sh","test_pin":"tests/x.rs","legitimate_work_check":"","legitimate_work_limit":"","rules_trap":null}],"require_ratchets":true,"iteration":1},"expected":[0,0,0,0,0,0,0,1,"iterate"]}
-  {"gate":"SA-1","case":"iteration-3-open-stops","env":{"findings":[{"id":"R-01","file_line":"","verified":true,"evidence":"e","falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":3},"expected":[1,0,0,0,0,0,0,0,"stop-and-report"]}
+  {"gate":"SA-1","case":"missing-ratchet-fails-final-report","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"should_fix","constraint_force":"Guardrail","remedy":"fix"}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1","return_path":"sensor -> decision -> action -> effect"}],"ratchet_proposals":[],"require_ratchets":true,"iteration":1},"expected":[0,0,0,0,0,0,0,1,"iterate"]}
+  {"gate":"SA-1","case":"complete-ratchet-passes-final-report","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"should_fix","constraint_force":"Guardrail","remedy":"fix"}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1","return_path":"sensor -> decision -> action -> effect"}],"ratchet_proposals":[{"finding_id":"R-01","check_script":"kask/scripts/check-x.sh","test_pin":"tests/x.rs","legitimate_work_check":"benign input still passes","legitimate_work_limit":"","rules_trap":null}],"require_ratchets":true,"iteration":1},"expected":[0,0,0,0,0,0,0,0,"done"]}
+  {"gate":"SA-1","case":"ratchet-without-legitimate-limit-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"should_fix","constraint_force":"Guardrail","remedy":"fix"}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1","return_path":"sensor -> decision -> action -> effect"}],"ratchet_proposals":[{"finding_id":"R-01","check_script":"kask/scripts/check-x.sh","test_pin":"tests/x.rs","legitimate_work_check":"","legitimate_work_limit":"","rules_trap":null}],"require_ratchets":true,"iteration":1},"expected":[0,0,0,0,0,0,0,1,"iterate"]}
+  {"gate":"SA-1","case":"iteration-3-open-stops","env":{"findings":[{"id":"R-01","file_line":"","verified":true,"evidence":"e","falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1","return_path":"sensor -> decision -> action -> effect"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":3},"expected":[1,0,0,0,0,0,0,0,"stop-and-report"]}
   {"gate":"SA-1","case":"zero-iteration-refused","env":{"findings":[],"surfaces":[],"layers":[],"ratchet_proposals":[],"require_ratchets":false,"iteration":0},"expected":[0,0,0,0,0,0,0,0,"invalid-sa1-inputs"]}
   ```
 
@@ -465,8 +473,10 @@ probes detect their planted fixtures).
 - Never claim a comprehensive security audit, certification, or absence of
   vulnerabilities — a clean pass is valid but `residual_risk` always states
   what was not covered.
-- Never cite a CWE identifier (no MITRE enumeration in the local corpus — any
-  CWE citation is fabricated). Classify by OWASP LLM 2025 and ATLAS only.
+- Never cite a CWE identifier without an authoritative external check (the
+  local corpus does not ship the MITRE CWE enumeration; local absence makes a
+  CWE unverified here, not fabricated). Classify by OWASP LLM 2025 and ATLAS
+  only when no external CWE check has been performed.
 - A finding whose existence or exploitability the author contests may be routed to `logic` for argument checking (abductive mode); the inline falsifier plus re-verification stays the default, and the disputed claim is what goes, not the whole finding.
 - Every finding cites file:line with a verbatim evidence snippet and survives
   spot re-verification; uncited or uncorroborated observations are dropped,

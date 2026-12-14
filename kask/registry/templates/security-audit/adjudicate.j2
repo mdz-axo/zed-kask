@@ -46,10 +46,13 @@ report phase compute them.
    `not_checked` (with the named reason — missing toolchain, out-of-scope,
    unavailable instrument). Never mark a surface checked without a receipt.
 6. Verdict every defense layer: `live` with its `enforcement_point`
-   (path:line), `recorded_absence` (with the de-advertisement), or
-   `no_enforcement_point`. Never report a de-advertised layer as missing
-   machinery — it is a recorded absence. `live` requires a nonblank
-   `enforcement_point`; the other two states require a nonblank `reason`.
+   (path:line) and a `return_path` receipt naming the sensing → decision →
+   action → observed effect path, `recorded_absence` (with the
+   de-advertisement), or `no_enforcement_point`. Never report a
+   de-advertised layer as missing machinery — it is a recorded absence.
+   `live` requires a nonblank `enforcement_point` and `return_path`; the
+   other two states require a nonblank `reason`. A Regulation sensor/budget
+   claim without a return-path receipt is `unverified`, not live.
 7. Propose a remedy per finding at should_fix or above: the named structural
    fix, not a restatement of the finding.
 
@@ -79,8 +82,8 @@ Produce `adjudicated` as JSON:
     ],
     "defense_layer_coverage": {
       "layers": [
-        { "id": 1, "name": "capability separation", "verdict": "live", "enforcement_point": "path:line", "reason": "" },
-        { "id": 2, "name": "recorded absence example", "verdict": "recorded_absence", "enforcement_point": "", "reason": "why it was de-advertised" }
+        { "id": 1, "name": "capability separation", "verdict": "live", "enforcement_point": "path:line", "return_path": "sensor -> decision -> action -> observed effect", "reason": "" },
+        { "id": 2, "name": "recorded absence example", "verdict": "recorded_absence", "enforcement_point": "", "return_path": "", "reason": "why it was de-advertised" }
       ],
       "verdict": "Pass"
     }
