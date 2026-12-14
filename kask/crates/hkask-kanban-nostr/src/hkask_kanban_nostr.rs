@@ -11,6 +11,8 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
+pub use hkask_git_nostr::RepositoryCoordinate;
+use hkask_git_nostr::{KIND_ISSUE, KIND_PATCH, KIND_PULL_REQUEST};
 use hkask_ipc_wire::nostr_wire::WireEvent;
 use hkask_kata_kanban::kanban::{Board, Task, TaskKataState, TaskStatus};
 use hkask_nostr_core::{Event, event_id};
@@ -110,6 +112,139 @@ pub struct UnsignedNip100Event {
     pub content: String,
 }
 
+/// The NIP-34 contribution kinds a NIP-100 tracker card can reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Nip34ContributionKind {
+    Patch,
+    PullRequest,
+    Issue,
+}
+
+impl Nip34ContributionKind {
+    pub const fn as_u16(self) -> u16 {
+        match self {
+            Self::Patch => KIND_PATCH,
+            Self::PullRequest => KIND_PULL_REQUEST,
+            Self::Issue => KIND_ISSUE,
+        }
+    }
+
+    pub const fn from_u16(kind: u16) -> Option<Self> {
+        match kind {
+            KIND_PATCH => Some(Self::Patch),
+            KIND_PULL_REQUEST => Some(Self::PullRequest),
+            KIND_ISSUE => Some(Self::Issue),
+            _ => None,
+        }
+    }
+}
+
+/// A read-only link from a NIP-100 card to a NIP-34 contribution.
+///
+/// The link carries no update, status, or permission authority. At least one
+/// of `event_id` and `repository` is required; a PR's event id is needed when
+/// a caller wants reduced PR state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Nip34ContributionLink {
+    pub kind: Nip34ContributionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<RepositoryCoordinate>,
+}
+
+impl Nip34ContributionLink {
+    pub fn new(
+        kind: Nip34ContributionKind,
+        event_id: Option<String>,
+        repository: Option<RepositoryCoordinate>,
+    ) -> Result<Self, KanbanNostrError> {
+        let link = Self {
+            kind,
+            event_id,
+            repository,
+        };
+        link.validate()?;
+        Ok(link)
+    }
+
+    fn validate(&self) -> Result<(), KanbanNostrError> {
+        if let Some(ref id) = self.event_id {
+            validate_event_id(id)?;
+        }
+        if self.event_id.is_none() && self.repository.is_none() {
+            return Err(KanbanNostrError::MissingTag("e or a"));
+        }
+        Ok(())
+    }
+
+    /// Parse the tracker tags, returning `None` for an ordinary NIP-100 card.
+    pub fn from_tags(tags: &[Vec<String>]) -> Result<Option<Self>, KanbanNostrError> {
+        let Some(raw_kind) = first_tag_value(tags, "k") else {
+            return Ok(None);
+        };
+        let Ok(number) = raw_kind.parse::<u16>() else {
+            return Ok(None);
+        };
+        let Some(kind) = Nip34ContributionKind::from_u16(number) else {
+            return Ok(None);
+        };
+        if tags.iter().any(|tag| {
+            matches!(
+                tag.first().map(String::as_str),
+                Some(
+                    "permission"
+                        | "permissions"
+                        | "kask:permission"
+                        | "kask:grant"
+                        | "kask:update-pr"
+                        | "kask:set-status"
+                )
+            )
+        }) {
+            return Err(KanbanNostrError::InvalidContributionLink(
+                "tracker cards carry no permission or update/status authority".to_string(),
+            ));
+        }
+        let event_id = tags
+            .iter()
+            .find(|tag| tag.first().map(String::as_str) == Some("e") && tag.len() >= 2)
+            .map(|tag| tag[1].clone());
+        let mut repository = None;
+        for tag in tags {
+            if tag.first().map(String::as_str) != Some("a") || tag.len() < 2 {
+                continue;
+            }
+            if !tag[1].starts_with("30617:") {
+                continue;
+            }
+            if repository.is_some() {
+                return Err(KanbanNostrError::InvalidContributionLink(
+                    "tracker card has more than one NIP-34 repository coordinate".to_string(),
+                ));
+            }
+            repository =
+                Some(RepositoryCoordinate::parse(&tag[1]).map_err(|error| {
+                    KanbanNostrError::InvalidContributionLink(error.to_string())
+                })?);
+        }
+        Self::new(kind, event_id, repository).map(Some)
+    }
+
+    /// Emit only the NIP-34 link tags; no authority-bearing tags are added.
+    pub fn tags(&self) -> Vec<Vec<String>> {
+        let mut tags = vec![vec!["k".to_string(), self.kind.as_u16().to_string()]];
+        if let Some(ref id) = self.event_id {
+            tags.push(vec!["e".to_string(), id.clone()]);
+        }
+        if let Some(ref repository) = self.repository {
+            tags.push(vec!["a".to_string(), repository.as_str().to_string()]);
+        }
+        tags
+    }
+}
+
 /// One decoded column from a NIP-100 `kind: 30301` board event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecodedColumn {
@@ -153,6 +288,13 @@ pub struct DecodedNip100Card {
     pub warnings: Vec<String>,
 }
 
+/// A NIP-100 card plus its validated read-only NIP-34 contribution link.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecodedNip100TrackerCard {
+    pub card: DecodedNip100Card,
+    pub contribution: Nip34ContributionLink,
+}
+
 /// Unified error enum for `hkask-kanban-nostr`.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum KanbanNostrError {
@@ -178,6 +320,8 @@ pub enum KanbanNostrError {
     WrongKind { expected: u16, actual: u16 },
     #[error("missing required NIP-100 tag: {0}")]
     MissingTag(&'static str),
+    #[error("invalid NIP-34 tracker-card link: {0}")]
+    InvalidContributionLink(String),
     #[error("card belongs to board `{actual}`, expected `{expected}`")]
     BoardCoordinateMismatch { expected: String, actual: String },
     #[error(
@@ -329,6 +473,24 @@ pub fn encode_card_event(
     })
 }
 
+/// Encode a NIP-100 card with a read-only NIP-34 contribution link.
+///
+/// This deliberately reuses the ordinary card encoder, so local and protected
+/// boards (including Algedonic review) follow exactly the same refusal path.
+pub fn encode_tracker_card_event(
+    task: &Task,
+    board: &Board,
+    coord: &BoardCoordinate,
+    rank: i64,
+    policy: &NostrBoardPublishPolicy,
+    contribution: &Nip34ContributionLink,
+) -> Result<UnsignedNip100Event, KanbanNostrError> {
+    contribution.validate()?;
+    let mut event = encode_card_event(task, board, coord, rank, policy)?;
+    event.tags.extend(contribution.tags());
+    Ok(event)
+}
+
 /// Decode a cryptographically verified NIP-100 `kind: 30301` board event.
 pub fn decode_board_event(
     event: &Event,
@@ -367,6 +529,25 @@ pub fn decode_card_wire_event(
 ) -> Result<DecodedNip100Card, KanbanNostrError> {
     verify_wire_event_id(event)?;
     decode_card_parts(event.kind, &event.tags, board, expected_coord)
+}
+
+/// Decode a verified NIP-100 tracker card and its NIP-34 link.
+pub fn decode_tracker_card_event(
+    event: &Event,
+    board: &DecodedNip100Board,
+    expected_coord: &BoardCoordinate,
+) -> Result<DecodedNip100TrackerCard, KanbanNostrError> {
+    decode_tracker_card_parts(event.kind(), event.tags(), board, expected_coord)
+}
+
+/// Decode a server-verified wire tracker card, checking its NIP-01 id first.
+pub fn decode_tracker_card_wire_event(
+    event: &WireEvent,
+    board: &DecodedNip100Board,
+    expected_coord: &BoardCoordinate,
+) -> Result<DecodedNip100TrackerCard, KanbanNostrError> {
+    verify_wire_event_id(event)?;
+    decode_tracker_card_parts(event.kind, &event.tags, board, expected_coord)
 }
 
 fn verify_wire_event_id(event: &WireEvent) -> Result<(), KanbanNostrError> {
@@ -557,13 +738,16 @@ pub(crate) fn decode_card_parts(
         .ok_or(KanbanNostrError::MissingTag("title"))?
         .to_string();
 
-    let board_a_tag = first_tag_value(tags, "a")
-        .map(str::trim)
+    let expected_a = expected_coord.to_a_tag();
+    let board_a_tag = tags
+        .iter()
+        .filter(|tag| tag.first().map(String::as_str) == Some("a") && tag.len() >= 2)
+        .map(|tag| tag[1].trim())
+        .find(|value| *value == expected_a.as_str())
+        .or_else(|| first_tag_value(tags, "a").map(str::trim))
         .filter(|s| !s.is_empty())
         .ok_or(KanbanNostrError::MissingTag("a"))?
         .to_string();
-
-    let expected_a = expected_coord.to_a_tag();
     if board_a_tag != expected_a {
         return Err(KanbanNostrError::BoardCoordinateMismatch {
             expected: expected_a,
@@ -658,6 +842,19 @@ pub(crate) fn decode_card_parts(
     })
 }
 
+/// Decode the ordinary card fields and require a valid NIP-34 tracker link.
+pub fn decode_tracker_card_parts(
+    kind: u16,
+    tags: &[Vec<String>],
+    board: &DecodedNip100Board,
+    expected_coord: &BoardCoordinate,
+) -> Result<DecodedNip100TrackerCard, KanbanNostrError> {
+    let card = decode_card_parts(kind, tags, board, expected_coord)?;
+    let contribution =
+        Nip34ContributionLink::from_tags(tags)?.ok_or(KanbanNostrError::MissingTag("k"))?;
+    Ok(DecodedNip100TrackerCard { card, contribution })
+}
+
 fn enforce_board_publish_gate(
     board: &Board,
     policy: &NostrBoardPublishPolicy,
@@ -701,6 +898,15 @@ fn validate_hex_pubkey(hex: &str) -> Result<(), KanbanNostrError> {
     let valid = hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     if !valid {
         return Err(KanbanNostrError::InvalidPubkey(hex.to_string()));
+    }
+    Ok(())
+}
+
+fn validate_event_id(id: &str) -> Result<(), KanbanNostrError> {
+    if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(KanbanNostrError::InvalidContributionLink(
+            "event id must be 64 lowercase hexadecimal characters".to_string(),
+        ));
     }
     Ok(())
 }
@@ -1085,5 +1291,193 @@ mod tests {
                 tags_truncated: true
             })
         ));
+    }
+
+    #[test]
+    fn tracker_cards_link_nip34_contributions_without_authority() {
+        let board = sample_board("Contribution tracker");
+        let policy = sample_policy();
+        let board_coord = BoardCoordinate::new(
+            SAMPLE_PUBKEY,
+            board.id.to_string(),
+            Some("wss://nos.lol".to_string()),
+        )
+        .expect("board coordinate");
+        let repository =
+            RepositoryCoordinate::new(SAMPLE_PUBKEY, "zed-kask").expect("repository coordinate");
+        let owner = WebID::new();
+        let task = Task::new(
+            board.id,
+            TaskSpec::new("Review a NIP-34 contribution".into()),
+            owner,
+        );
+        let board_event = encode_board_event(&board, &policy).expect("board event");
+        let decoded_board = decode_board_parts(
+            board_event.kind,
+            &board_event.tags,
+            ForeignColumnPolicy::Strict,
+        )
+        .expect("decoded board");
+
+        for (kind, number) in [
+            (Nip34ContributionKind::Issue, 1621),
+            (Nip34ContributionKind::Patch, 1617),
+            (Nip34ContributionKind::PullRequest, 1618),
+        ] {
+            let link =
+                Nip34ContributionLink::new(kind, Some("ab".repeat(32)), Some(repository.clone()))
+                    .expect("valid contribution link");
+            let encoded = encode_tracker_card_event(&task, &board, &board_coord, 7, &policy, &link)
+                .expect("tracker card encodes");
+            assert!(encoded.tags.iter().any(|tag| {
+                tag.first().map(String::as_str) == Some("k")
+                    && tag.get(1).map(String::as_str) == Some(number.to_string().as_str())
+            }));
+            assert!(encoded.tags.iter().any(|tag| {
+                tag.first().map(String::as_str) == Some("e")
+                    && tag.get(1).map(String::as_str) == Some("ab".repeat(32).as_str())
+            }));
+            assert!(encoded.tags.iter().any(|tag| {
+                tag.first().map(String::as_str) == Some("a")
+                    && tag.get(1).map(String::as_str) == Some(repository.as_str())
+            }));
+            assert!(!encoded.tags.iter().any(|tag| {
+                matches!(
+                    tag.first().map(String::as_str),
+                    Some("permission" | "permissions" | "kask:permission" | "kask:grant")
+                )
+            }));
+            let decoded = decode_tracker_card_parts(
+                encoded.kind,
+                &encoded.tags,
+                &decoded_board,
+                &board_coord,
+            )
+            .expect("tracker card decodes");
+            assert_eq!(decoded.contribution, link);
+
+            let board_index = encoded
+                .tags
+                .iter()
+                .position(|tag| {
+                    tag.first().map(String::as_str) == Some("a")
+                        && tag.get(1).map(String::as_str) == Some(board_coord.to_a_tag().as_str())
+                })
+                .expect("board a tag");
+            let repository_index = encoded
+                .tags
+                .iter()
+                .position(|tag| {
+                    tag.first().map(String::as_str) == Some("a")
+                        && tag.get(1).map(String::as_str) == Some(repository.as_str())
+                })
+                .expect("repository a tag");
+            let mut reversed = encoded.tags.clone();
+            reversed.swap(board_index, repository_index);
+            assert!(
+                decode_tracker_card_parts(encoded.kind, &reversed, &decoded_board, &board_coord,)
+                    .is_ok(),
+                "repository and board a tags may arrive in either order"
+            );
+        }
+
+        let coordinate_only =
+            Nip34ContributionLink::new(Nip34ContributionKind::Patch, None, Some(repository))
+                .expect("a repository-only link is valid");
+        assert!(
+            !coordinate_only
+                .tags()
+                .iter()
+                .any(|tag| tag.first().map(String::as_str) == Some("e"))
+        );
+
+        let algedonic = sample_board("Algedonic review");
+        let link =
+            Nip34ContributionLink::new(Nip34ContributionKind::Issue, Some("cd".repeat(32)), None)
+                .expect("event-only link");
+        let mut permissioned =
+            encode_tracker_card_event(&task, &board, &board_coord, 7, &policy, &link)
+                .expect("ordinary tracker card before foreign authority tag");
+        permissioned
+            .tags
+            .push(vec!["permission".to_string(), "update-pr".to_string()]);
+        assert!(matches!(
+            decode_tracker_card_parts(
+                permissioned.kind,
+                &permissioned.tags,
+                &decoded_board,
+                &board_coord,
+            ),
+            Err(KanbanNostrError::InvalidContributionLink(_))
+        ));
+        assert!(matches!(
+            encode_tracker_card_event(&task, &algedonic, &board_coord, 7, &policy, &link),
+            Err(KanbanNostrError::ProtectedBoardRefused { .. })
+        ));
+    }
+
+    #[test]
+    fn tracker_card_encoder_rejects_invalid_public_field_links() {
+        let board = sample_board("Contribution tracker");
+        let policy = sample_policy();
+        let board_coord = BoardCoordinate::new(
+            SAMPLE_PUBKEY,
+            board.id.to_string(),
+            Some("wss://nos.lol".to_string()),
+        )
+        .expect("board coordinate");
+        let task = Task::new(
+            board.id,
+            TaskSpec::new("Review a NIP-34 contribution".into()),
+            WebID::new(),
+        );
+        let empty = Nip34ContributionLink {
+            kind: Nip34ContributionKind::Issue,
+            event_id: None,
+            repository: None,
+        };
+        assert!(matches!(
+            encode_tracker_card_event(&task, &board, &board_coord, 7, &policy, &empty),
+            Err(KanbanNostrError::MissingTag("e or a"))
+        ));
+
+        let invalid_id = Nip34ContributionLink {
+            kind: Nip34ContributionKind::PullRequest,
+            event_id: Some("not-an-event-id".to_string()),
+            repository: None,
+        };
+        assert!(matches!(
+            encode_tracker_card_event(&task, &board, &board_coord, 7, &policy, &invalid_id),
+            Err(KanbanNostrError::InvalidContributionLink(_))
+        ));
+    }
+
+    #[test]
+    fn tracker_link_tag_round_trips_validate_event_ids() {
+        let empty = vec![vec!["k".to_string(), "1621".to_string()]];
+        assert!(matches!(
+            Nip34ContributionLink::from_tags(&empty),
+            Err(KanbanNostrError::MissingTag("e or a"))
+        ));
+
+        let invalid = vec![
+            vec!["k".to_string(), "1618".to_string()],
+            vec!["e".to_string(), "not-an-event-id".to_string()],
+        ];
+        assert!(matches!(
+            Nip34ContributionLink::from_tags(&invalid),
+            Err(KanbanNostrError::InvalidContributionLink(_))
+        ));
+
+        let link = Nip34ContributionLink::new(
+            Nip34ContributionKind::PullRequest,
+            Some("ab".repeat(32)),
+            None,
+        )
+        .expect("valid link");
+        let decoded = Nip34ContributionLink::from_tags(&link.tags())
+            .expect("valid tags decode")
+            .expect("tracker link is present");
+        assert_eq!(decoded, link);
     }
 }

@@ -6719,6 +6719,7 @@ dependencies = [
  "sysinfo 0.39.6",
  "task",
  "telemetry",
+ "tempfile",
  "terminal",
  "theme",
  "theme_settings",
@@ -7779,9 +7780,12 @@ dependencies = [
 name = "hkask-git-nostr"
 version = "0.42.2"
 dependencies = [
+ "hex",
  "hkask-nostr-core",
  "hkask-types",
+ "nostr",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "url",
 ]
@@ -7840,6 +7844,7 @@ dependencies = [
 name = "hkask-kanban-nostr"
 version = "0.42.2"
 dependencies = [
+ "hkask-git-nostr",
  "hkask-ipc-wire",
  "hkask-kata-kanban",
  "hkask-nostr-core",
@@ -12326,7 +12331,9 @@ dependencies = [
  "editor",
  "fs",
  "gpui",
+ "hkask-git-nostr",
  "hkask-ipc-wire",
+ "hkask-kanban-nostr",
  "hkask-media-widget",
  "hkask-nostr-core",
  "hkask-nostr-signer",
@@ -12338,6 +12345,7 @@ dependencies = [
  "kask_bridge",
  "log",
  "markdown",
+ "nostr",
  "project",
  "remote_connection",
  "serde",

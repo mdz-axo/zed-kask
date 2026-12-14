@@ -584,7 +584,8 @@ pub fn wire_event(event: &Event, served_by: &[String]) -> WireEvent {
         event.kind.as_u16(),
         &event.content,
         event.tags.iter().map(|tag| tag.as_slice()),
-    );
+    )
+    .with_sig(event.sig.to_string());
     wire.served_by = served_by.to_vec();
     wire
 }

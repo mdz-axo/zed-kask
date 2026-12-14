@@ -7,6 +7,7 @@ impl NostrViewer {
         &self,
         row: &Row,
         names: &BTreeMap<String, AuthorProfile>,
+        tracker: &ContributionTracker,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -574,6 +575,18 @@ impl NostrViewer {
                     })
                 },
             )
+            // Reduced NIP-34 state is derived only from verified events; the
+            // card's own tags remain a read-only link, never authority.
+            .when_some(tracker.projection(event), |el, projection| {
+                el.child(
+                    div()
+                        .debug_selector(|| "nostr-tracker-detail".into())
+                        .child(Self::line(
+                            display_text(&projection.supporting_line()),
+                            Color::Accent,
+                        )),
+                )
+            })
             // Collapsible raw protocol metadata (id, author hex, kind, source).
             .when(self.detail_meta_expanded, |el| {
                 el.child(Self::line(format!("id  {}", event.id), Color::Muted))

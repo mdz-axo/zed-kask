@@ -6,7 +6,10 @@ use url::Url;
 use crate::{
     ConnectionVisibility, ContributionInput, ContributionKind, GitNostrConfig, GitNostrError,
     KIND_PATCH, KIND_PULL_REQUEST, KIND_PULL_REQUEST_UPDATE, KIND_REPO_ANNOUNCEMENT,
-    KIND_REPO_STATE, MAX_PATCH_BYTES, RepoAnnouncementInput, RepoStateInput, UnsignedNip34Event,
+    KIND_REPO_STATE, MAX_PATCH_BYTES, MAX_PULL_REQUEST_AGGREGATE_BYTES,
+    MAX_PULL_REQUEST_BODY_BYTES, MAX_PULL_REQUEST_BRANCH_BYTES, MAX_PULL_REQUEST_CLONE_URL_BYTES,
+    MAX_PULL_REQUEST_CLONE_URLS, MAX_PULL_REQUEST_SUBJECT_BYTES, RepoAnnouncementInput,
+    RepoStateInput, UnsignedNip34Event,
 };
 
 pub(crate) fn build_announcement(
@@ -180,10 +183,86 @@ fn push_merge_base_tag(
     Ok(())
 }
 
+pub(crate) fn validate_contribution_bounds(kind: &ContributionKind) -> Result<(), GitNostrError> {
+    match kind {
+        ContributionKind::Patch { .. } => Ok(()),
+        ContributionKind::PullRequest {
+            subject,
+            body_markdown,
+            clone_urls,
+            branch_name,
+            ..
+        } => {
+            validate_pr_field(
+                "body_markdown",
+                body_markdown.len(),
+                MAX_PULL_REQUEST_BODY_BYTES,
+            )?;
+            validate_pr_field(
+                "subject",
+                subject.trim().len(),
+                MAX_PULL_REQUEST_SUBJECT_BYTES,
+            )?;
+            if let Some(branch) = branch_name {
+                validate_pr_field(
+                    "branch_name",
+                    branch.trim().len(),
+                    MAX_PULL_REQUEST_BRANCH_BYTES,
+                )?;
+            }
+            let clone_bytes = validate_clone_bounds(clone_urls)?;
+            let aggregate = body_markdown
+                .len()
+                .saturating_add(subject.trim().len())
+                .saturating_add(
+                    branch_name
+                        .as_deref()
+                        .map(str::trim)
+                        .unwrap_or_default()
+                        .len(),
+                )
+                .saturating_add(clone_bytes);
+            validate_pr_field("aggregate", aggregate, MAX_PULL_REQUEST_AGGREGATE_BYTES)
+        }
+        ContributionKind::PullRequestUpdate { clone_urls, .. } => {
+            let aggregate = validate_clone_bounds(clone_urls)?;
+            validate_pr_field("aggregate", aggregate, MAX_PULL_REQUEST_AGGREGATE_BYTES)
+        }
+    }
+}
+
+fn validate_clone_bounds(clone_urls: &[String]) -> Result<usize, GitNostrError> {
+    if clone_urls.len() > MAX_PULL_REQUEST_CLONE_URLS {
+        return Err(GitNostrError::TooManyPullRequestCloneUrls {
+            count: clone_urls.len(),
+            limit: MAX_PULL_REQUEST_CLONE_URLS,
+        });
+    }
+    let mut aggregate = 0usize;
+    for url in clone_urls {
+        let bytes = url.trim().len();
+        validate_pr_field("clone URL", bytes, MAX_PULL_REQUEST_CLONE_URL_BYTES)?;
+        aggregate = aggregate.saturating_add(bytes);
+    }
+    Ok(aggregate)
+}
+
+fn validate_pr_field(field: &'static str, bytes: usize, limit: usize) -> Result<(), GitNostrError> {
+    if bytes > limit {
+        return Err(GitNostrError::PullRequestFieldTooLarge {
+            field,
+            bytes,
+            limit,
+        });
+    }
+    Ok(())
+}
+
 pub(crate) fn build_contribution(
     spec: ContributionInput,
     cfg: &GitNostrConfig,
 ) -> Result<UnsignedNip34Event, GitNostrError> {
+    spec.kind.validate_bounds()?;
     let repo_address = validate_repo_address(&spec.repo_address)?;
     let owner_pubkey = validate_hex_pubkey(&spec.repo_owner_pubkey)?;
     let target_relays = resolve_target_relays(spec.visibility, &spec.relays_override, cfg)?;
@@ -556,20 +635,15 @@ fn validate_web_url(raw: &str, visibility: ConnectionVisibility) -> Result<Strin
     Ok(trimmed.to_string())
 }
 
-fn validate_repo_id(raw: &str) -> Result<String, GitNostrError> {
+pub(crate) fn validate_repo_id(raw: &str) -> Result<String, GitNostrError> {
     let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > 128
-        || trimmed.contains('/')
-        || trimmed.contains(':')
-        || trimmed.chars().any(char::is_whitespace)
-    {
+    if trimmed.is_empty() || trimmed.len() > 128 || trimmed.chars().any(char::is_control) {
         return Err(GitNostrError::InvalidRepoId(trimmed.to_string()));
     }
     Ok(trimmed.to_string())
 }
 
-fn validate_repo_address(raw: &str) -> Result<String, GitNostrError> {
+pub(crate) fn validate_repo_address(raw: &str) -> Result<String, GitNostrError> {
     let trimmed = raw.trim();
     let parts: Vec<&str> = trimmed.splitn(3, ':').collect();
     if parts.len() != 3 || parts[0] != "30617" {
@@ -594,7 +668,7 @@ fn validate_commit_id(hex_id: &str) -> Result<(), GitNostrError> {
     Ok(())
 }
 
-fn validate_hex_pubkey(hex_pk: &str) -> Result<String, GitNostrError> {
+pub(crate) fn validate_hex_pubkey(hex_pk: &str) -> Result<String, GitNostrError> {
     let trimmed = hex_pk.trim();
     if trimmed.len() != 64
         || !trimmed

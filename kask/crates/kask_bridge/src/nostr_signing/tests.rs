@@ -54,6 +54,28 @@ fn admission_refuses_without_the_sign_grant_or_a_note() {
     crate::delegation_grants::revoke_delegation_grant(&server);
 }
 
+#[test]
+fn push_receipt_carries_coordinate_remote_and_relay_outcomes() {
+    let receipt = NostrGitPushReceipt {
+        repo_address: hkask_git_nostr::RepositoryCoordinate::new(&"a".repeat(64), "zed-kask")
+            .expect("valid coordinate"),
+        remote_name: "origin".to_string(),
+        event_id: "b".repeat(64),
+        accepted_relays: vec!["wss://relay.one".to_string()],
+        failed_relays: vec!["wss://relay.two: rejected".to_string()],
+    };
+    assert_eq!(
+        serde_json::to_value(receipt).expect("receipt serializes"),
+        serde_json::json!({
+            "repo_address": format!("30617:{}:zed-kask", "a".repeat(64)),
+            "remote_name": "origin",
+            "event_id": "b".repeat(64),
+            "accepted_relays": ["wss://relay.one"],
+            "failed_relays": ["wss://relay.two: rejected"],
+        })
+    );
+}
+
 /// expect: only the first button approves; a closed prompt does not.
 #[test]
 fn only_the_publish_button_approves() {

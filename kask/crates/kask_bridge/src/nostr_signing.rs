@@ -2305,14 +2305,25 @@ fn read_local_relay_url() -> Option<String> {
         .map(str::to_string)
 }
 
+/// Structured evidence for one post-push NIP-34 publication attempt.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct NostrGitPushReceipt {
+    pub repo_address: hkask_git_nostr::RepositoryCoordinate,
+    pub remote_name: String,
+    pub event_id: String,
+    pub accepted_relays: Vec<String>,
+    pub failed_relays: Vec<String>,
+}
+
 /// Sign and publish a NIP-34 `kind: 30618` repository ref-state event after a
 /// successful Git push when `kask.nostr.git.announce_state_on_push` is enabled.
 ///
 /// Reuses `nostr_signing::handle` so every leak gate, visibility rule, and
 /// mandatory native confirmation prompt applies identically to MCP tool calls.
 pub fn announce_git_state_on_push(
-    repo_id: String,
-    head_branch: String,
+    repo_address: hkask_git_nostr::RepositoryCoordinate,
+    remote_name: String,
+    head_branch: Option<String>,
     refs: Vec<(String, String)>,
     cx: &mut gpui::App,
 ) {
@@ -2342,12 +2353,13 @@ pub fn announce_git_state_on_push(
         public_relays,
         private_relays: nostr.git.private_relays,
     };
+    let repo_id = repo_address.repo_id().to_string();
     let unsigned = match hkask_git_nostr::build_repo_state(
         hkask_git_nostr::RepoStateInput {
             repo_id: repo_id.clone(),
             visibility,
             refs,
-            head_branch: Some(head_branch),
+            head_branch,
             relays_override: Vec::new(),
         },
         &cfg,
@@ -2430,17 +2442,45 @@ pub fn announce_git_state_on_push(
                 }
                 client.connect().await;
                 match client.send_event(&event).await {
-                    Ok(out) => {
-                        tracing::info!(
-                            repo_id,
-                            event_id = %event.id,
-                            succeeded = out.success.len(),
+                    Ok(out) if out.success.is_empty() => {
+                        tracing::warn!(
+                            repo_address = %repo_address,
+                            remote_name,
                             failed = out.failed.len(),
-                            "published NIP-34 kind:30618 ref-state on push"
+                            "no relay accepted NIP-34 kind:30618 on push"
                         );
                     }
+                    Ok(out) => {
+                        let mut accepted_relays: Vec<String> = out
+                            .success
+                            .keys()
+                            .map(ToString::to_string)
+                            .collect();
+                        accepted_relays.sort();
+                        let mut failed_relays: Vec<String> = out
+                            .failed
+                            .iter()
+                            .map(|(relay, error)| format!("{relay}: {error}"))
+                            .collect();
+                        failed_relays.sort();
+                        let receipt = NostrGitPushReceipt {
+                            repo_address: repo_address.clone(),
+                            remote_name: remote_name.clone(),
+                            event_id: event.id.to_string(),
+                            accepted_relays,
+                            failed_relays,
+                        };
+                        match serde_json::to_string(&receipt) {
+                            Ok(receipt) => {
+                                tracing::info!(%receipt, "published NIP-34 kind:30618 ref-state on push");
+                            }
+                            Err(err) => {
+                                tracing::warn!(%err, repo_address = %repo_address, "failed to serialize NIP-34 push receipt");
+                            }
+                        }
+                    }
                     Err(err) => {
-                        tracing::warn!(%err, repo_id, "failed to publish NIP-34 kind:30618 on push");
+                        tracing::warn!(%err, repo_address = %repo_address, remote_name, "failed to publish NIP-34 kind:30618 on push");
                     }
                 }
                 client.disconnect().await;

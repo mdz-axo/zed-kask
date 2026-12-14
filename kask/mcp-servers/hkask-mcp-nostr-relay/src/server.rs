@@ -117,6 +117,7 @@ fn wire_event(event: &Event) -> hkask_ipc_wire::nostr_wire::WireEvent {
         &event.content,
         event.tags.iter().map(|tag| tag.as_slice()),
     )
+    .with_sig(event.sig.to_string())
 }
 
 /// Where the relay announces its listener:

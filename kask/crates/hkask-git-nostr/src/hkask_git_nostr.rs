@@ -13,9 +13,14 @@
 //! `zk-ref-open` as `nostr-nip-34.md`.
 
 mod nip34;
+mod repository;
 mod url_parse;
 
 pub use nip34::{UpstreamForkCoordinate, classify_upstream_fork_coordinate};
+pub use repository::{
+    PullRequest, PullRequestRoot, PullRequestTarget, Ref, Repository, RepositoryAnnouncement,
+    Revision, Status, pull_request_target, pull_request_update_root,
+};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -27,6 +32,20 @@ pub use hkask_nostr_core::{
     KIND_REPO_ANNOUNCEMENT, KIND_REPO_STATE, KIND_STATUS_APPLIED, KIND_STATUS_CLOSED,
     KIND_STATUS_DRAFT, KIND_STATUS_OPEN, MAX_PATCH_BYTES,
 };
+
+// Local PR publication resource bounds; NIP-34 does not mandate these values.
+/// Maximum Markdown body size.
+pub const MAX_PULL_REQUEST_BODY_BYTES: usize = 32 * 1024;
+/// Maximum subject size after trimming.
+pub const MAX_PULL_REQUEST_SUBJECT_BYTES: usize = 256;
+/// Maximum optional branch-name size after trimming.
+pub const MAX_PULL_REQUEST_BRANCH_BYTES: usize = 256;
+/// Maximum size of one clone URL after trimming.
+pub const MAX_PULL_REQUEST_CLONE_URL_BYTES: usize = 2_048;
+/// Maximum number of clone URLs.
+pub const MAX_PULL_REQUEST_CLONE_URLS: usize = 8;
+/// Maximum combined size of variable PR fields.
+pub const MAX_PULL_REQUEST_AGGREGATE_BYTES: usize = 40 * 1024;
 
 /// Visibility mode for a Git-on-Nostr connection.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,12 +81,22 @@ pub enum GitNostrError {
         "patch size ({bytes} bytes) exceeds NIP-34 60 KiB limit ({limit} bytes); use a pull request (kind: 1618) instead"
     )]
     PatchTooLarge { bytes: usize, limit: usize },
+    #[error("pull request {field} is {bytes} bytes, over the maximum of {limit} bytes")]
+    PullRequestFieldTooLarge {
+        field: &'static str,
+        bytes: usize,
+        limit: usize,
+    },
+    #[error("pull request clone_urls has {count} entries, over the maximum of {limit}")]
+    TooManyPullRequestCloneUrls { count: usize, limit: usize },
     #[error("visibility leak blocked: {reason}")]
     VisibilityLeakBlocked { reason: String },
     #[error("no target relays configured for {0:?} connection")]
     NoTargetRelays(ConnectionVisibility),
     #[error("unsupported NIP-34 event kind: {0}")]
     UnsupportedKind(u16),
+    #[error("malformed NIP-34 repository link: {0}")]
+    MalformedRepositoryLink(String),
 }
 
 /// Validated routing configuration for `hkask-git-nostr`.
@@ -99,6 +128,70 @@ pub enum NostrRemoteRef {
         relay_hint: Option<String>,
         identifier: String,
     },
+}
+
+/// Validated NIP-34 repository coordinate (`30617:<owner-pubkey>:<repo-id>`).
+#[must_use]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[serde(transparent)]
+pub struct RepositoryCoordinate(String);
+
+impl<'de> Deserialize<'de> for RepositoryCoordinate {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw).map_err(serde::de::Error::custom)
+    }
+}
+
+impl RepositoryCoordinate {
+    /// Construct a coordinate from a lowercase hex owner pubkey and repository id.
+    pub fn new(owner_pubkey_hex: &str, repo_id: &str) -> Result<Self, GitNostrError> {
+        let owner = nip34::validate_hex_pubkey(owner_pubkey_hex)?;
+        let repo_id = nip34::validate_repo_id(repo_id)?;
+        Ok(Self(format!("30617:{owner}:{repo_id}")))
+    }
+
+    /// Construct a coordinate from an npub owner and repository id.
+    pub fn from_npub(npub: &str, repo_id: &str) -> Result<Self, GitNostrError> {
+        let pubkey = hkask_nostr_core::decode_npub(npub)
+            .map_err(|_| GitNostrError::InvalidPubkey(npub.to_string()))?;
+        Self::new(&hex::encode(pubkey), repo_id)
+    }
+
+    /// Parse and validate a full repository coordinate.
+    pub fn parse(raw: &str) -> Result<Self, GitNostrError> {
+        nip34::validate_repo_address(raw).map(Self)
+    }
+
+    /// The repository owner's lowercase hex public key.
+    pub fn owner_pubkey_hex(&self) -> &str {
+        self.0
+            .strip_prefix("30617:")
+            .and_then(|rest| rest.split_once(':').map(|(owner, _)| owner))
+            .unwrap_or_default()
+    }
+
+    /// The repository identifier (`d` tag).
+    pub fn repo_id(&self) -> &str {
+        self.0
+            .strip_prefix("30617:")
+            .and_then(|rest| rest.split_once(':').map(|(_, repo_id)| repo_id))
+            .unwrap_or_default()
+    }
+
+    /// The full coordinate string.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for RepositoryCoordinate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
 }
 
 /// Input for building a NIP-34 `kind: 30617` repository announcement.
@@ -150,6 +243,13 @@ pub enum ContributionKind {
         clone_urls: Vec<String>,
         merge_base: Option<String>,
     },
+}
+
+impl ContributionKind {
+    /// Enforce local publication resource bounds before relay or signing work.
+    pub fn validate_bounds(&self) -> Result<(), GitNostrError> {
+        nip34::validate_contribution_bounds(self)
+    }
 }
 
 /// Input for building a NIP-34 patch (`1617`), PR (`1618`), or PR update (`1619`).
@@ -537,6 +637,56 @@ mod tests {
     }
 
     #[test]
+    fn repository_coordinate_validates_owner_and_repo() {
+        let npub = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
+        let owner = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+        let coordinate = RepositoryCoordinate::from_npub(npub, "zed-kask")
+            .expect("published npub forms a repository coordinate");
+        assert_eq!(coordinate.owner_pubkey_hex(), owner);
+        assert_eq!(coordinate.repo_id(), "zed-kask");
+        assert_eq!(coordinate.as_str(), format!("30617:{owner}:zed-kask"));
+        assert_eq!(
+            RepositoryCoordinate::parse(coordinate.as_str()).expect("coordinate parses"),
+            coordinate
+        );
+        assert!(RepositoryCoordinate::new("not-a-key", "zed-kask").is_err());
+        assert!(RepositoryCoordinate::new(SAMPLE_PUBKEY, "").is_err());
+        assert!(RepositoryCoordinate::from_npub("not-an-npub", "zed-kask").is_err());
+    }
+
+    #[test]
+    fn repository_coordinate_deserialization_validates() {
+        let coordinate = RepositoryCoordinate::new(SAMPLE_PUBKEY, "zed-kask")
+            .expect("valid repository coordinate");
+        let serialized = serde_json::to_string(&coordinate).expect("coordinate serializes");
+        assert_eq!(
+            serde_json::from_str::<RepositoryCoordinate>(&serialized)
+                .expect("valid coordinate deserializes"),
+            coordinate
+        );
+
+        for malformed in [
+            "not-a-coordinate".to_string(),
+            "30617:not-a-public-key:zed-kask".to_string(),
+            format!("30617:{SAMPLE_PUBKEY}:"),
+            format!("30617:{SAMPLE_PUBKEY}:bad\nidentifier"),
+        ] {
+            let serialized = serde_json::to_string(&malformed).expect("string serializes");
+            assert!(
+                serde_json::from_str::<RepositoryCoordinate>(&serialized).is_err(),
+                "malformed coordinate must not deserialize: {malformed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn repository_coordinate_accepts_nip34_identifier_with_space() {
+        let coordinate = RepositoryCoordinate::new(SAMPLE_PUBKEY, "my repo")
+            .expect("NIP-34 identifiers may contain spaces");
+        assert_eq!(coordinate.repo_id(), "my repo");
+    }
+
+    #[test]
     fn repo_state_and_contribution_build_expected_events() {
         let cfg = sample_cfg();
         let state = build_repo_state(
@@ -584,5 +734,123 @@ mod tests {
             oversized_patch,
             Err(GitNostrError::PatchTooLarge { .. })
         ));
+    }
+
+    #[test]
+    fn pull_request_bounds_are_enforced_before_relay_resolution() {
+        let pr = |subject, body_markdown, clone_urls, branch_name| ContributionKind::PullRequest {
+            subject,
+            body_markdown,
+            tip_commit: SAMPLE_COMMIT.to_string(),
+            clone_urls,
+            branch_name,
+            merge_base: None,
+        };
+        let input = |kind| ContributionInput {
+            repo_address: format!("30617:{SAMPLE_PUBKEY}:zed-kask"),
+            repo_owner_pubkey: SAMPLE_PUBKEY.to_string(),
+            earliest_unique_commit: None,
+            visibility: ConnectionVisibility::Public,
+            relays_override: vec![],
+            kind,
+        };
+        let assert_field = |expected, kind| {
+            let error = build_contribution(input(kind), &GitNostrConfig::default())
+                .expect_err("over-limit field fails before relay resolution");
+            match error {
+                GitNostrError::PullRequestFieldTooLarge { field, .. } => {
+                    assert_eq!(field, expected)
+                }
+                other => panic!("expected {expected} limit error, got {other:?}"),
+            }
+        };
+
+        assert_field(
+            "body_markdown",
+            pr(
+                "Test PR".to_string(),
+                "x".repeat(MAX_PULL_REQUEST_BODY_BYTES + 1),
+                vec!["https://git.example.com/zed-kask.git".to_string()],
+                None,
+            ),
+        );
+        assert_field(
+            "subject",
+            pr(
+                "x".repeat(MAX_PULL_REQUEST_SUBJECT_BYTES + 1),
+                String::new(),
+                vec!["https://git.example.com/zed-kask.git".to_string()],
+                None,
+            ),
+        );
+        assert_field(
+            "branch_name",
+            pr(
+                "Test PR".to_string(),
+                String::new(),
+                vec!["https://git.example.com/zed-kask.git".to_string()],
+                Some("x".repeat(MAX_PULL_REQUEST_BRANCH_BYTES + 1)),
+            ),
+        );
+        assert_field(
+            "clone URL",
+            pr(
+                "Test PR".to_string(),
+                String::new(),
+                vec!["x".repeat(MAX_PULL_REQUEST_CLONE_URL_BYTES + 1)],
+                None,
+            ),
+        );
+        assert_field(
+            "aggregate",
+            pr(
+                "x".repeat(MAX_PULL_REQUEST_SUBJECT_BYTES),
+                "x".repeat(MAX_PULL_REQUEST_BODY_BYTES),
+                vec!["x".repeat(MAX_PULL_REQUEST_CLONE_URL_BYTES); MAX_PULL_REQUEST_CLONE_URLS],
+                Some("x".repeat(MAX_PULL_REQUEST_BRANCH_BYTES)),
+            ),
+        );
+
+        let too_many = |kind| {
+            let error = build_contribution(input(kind), &GitNostrConfig::default())
+                .expect_err("too many clone URLs fail before relay resolution");
+            assert!(matches!(
+                error,
+                GitNostrError::TooManyPullRequestCloneUrls {
+                    count: 9,
+                    limit: MAX_PULL_REQUEST_CLONE_URLS
+                }
+            ));
+        };
+        too_many(pr(
+            "Test PR".to_string(),
+            String::new(),
+            vec![
+                "https://git.example.com/zed-kask.git".to_string();
+                MAX_PULL_REQUEST_CLONE_URLS + 1
+            ],
+            None,
+        ));
+        too_many(ContributionKind::PullRequestUpdate {
+            pr_event_id: "d".repeat(64),
+            pr_author_pubkey: SAMPLE_PUBKEY.to_string(),
+            tip_commit: SAMPLE_COMMIT.to_string(),
+            clone_urls: vec![
+                "https://git.example.com/zed-kask.git".to_string();
+                MAX_PULL_REQUEST_CLONE_URLS + 1
+            ],
+            merge_base: None,
+        });
+
+        build_contribution(
+            input(pr(
+                "Test PR".to_string(),
+                String::new(),
+                vec!["https://git.example.com/zed-kask.git".to_string()],
+                None,
+            )),
+            &sample_cfg(),
+        )
+        .expect("a PR within the local bounds builds");
     }
 }

@@ -1402,6 +1402,24 @@ impl Fs for RealFs {
     }
 
     async fn git_clone(&self, abs_work_directory: &Path, repo_url: &str) -> Result<()> {
+        let is_nostr_remote = repo_url.trim_start().starts_with("nostr://");
+        if is_nostr_remote {
+            let output = new_command("git-remote-nostr")
+                .arg("--help")
+                .env_remove("NOSTR_SECRET_KEY")
+                .env_remove("NOSTR_CLIENT_KEY")
+                .output()
+                .await
+                .context(
+                    "nostr:// remotes require git-remote-nostr on PATH (install Git Nostr Tools)",
+                )?;
+            if !output.status.success() {
+                anyhow::bail!(
+                    "nostr:// remotes require a working git-remote-nostr on PATH: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        }
         let job_id = self.next_job_id.fetch_add(1, Ordering::SeqCst);
         let job_info = JobInfo {
             id: job_id,
@@ -1410,13 +1428,19 @@ impl Fs for RealFs {
         };
 
         let job_tracker = JobTracker::new(job_info, self.job_event_subscribers.clone());
-        let mut child = new_command("git")
+        let mut command = new_command("git");
+        command
             .current_dir(abs_work_directory)
             .args(["clone", "--progress", repo_url])
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        if is_nostr_remote {
+            command
+                .env_remove("NOSTR_SECRET_KEY")
+                .env_remove("NOSTR_CLIENT_KEY");
+        }
+        let mut child = command.spawn()?;
         let stderr = child
             .stderr
             .take()
@@ -4028,9 +4052,126 @@ mod tests {
     use gpui::BackgroundExecutor;
     use std::os::unix::fs::OpenOptionsExt as _;
 
+    static GIT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct GitEnvGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl GitEnvGuard {
+        fn new(names: &[&'static str]) -> Self {
+            let lock = GIT_ENV_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let previous = names
+                .iter()
+                .map(|name| (*name, std::env::var_os(name)))
+                .collect();
+            Self {
+                _lock: lock,
+                previous,
+            }
+        }
+    }
+
+    impl Drop for GitEnvGuard {
+        fn drop(&mut self) {
+            for (name, value) in self.previous.drain(..) {
+                unsafe {
+                    match value {
+                        Some(value) => std::env::set_var(name, value),
+                        None => std::env::remove_var(name),
+                    }
+                }
+            }
+        }
+    }
+
+    fn write_executable(path: &Path, body: &str) {
+        std::fs::write(path, body).expect("write fake executable");
+        let mut permissions = std::fs::metadata(path)
+            .expect("fake executable metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(path, permissions).expect("make fake executable runnable");
+    }
+
+    #[gpui::test]
+    async fn nostr_clone_scrubs_signing_secrets(executor: BackgroundExecutor) {
+        executor.allow_parking();
+        let temp = tempfile::tempdir().expect("temporary fake tools");
+        let bin = temp.path().join("bin");
+        std::fs::create_dir(&bin).expect("create fake tool directory");
+        let log = temp.path().join("log");
+        std::fs::create_dir(&log).expect("create fake log directory");
+        write_executable(
+            &bin.join("git-remote-nostr"),
+            "#!/bin/sh\nprintf '%s' \"${NOSTR_SECRET_KEY:-}\" > \"$FAKE_LOG/helper-secret\"\nprintf '%s' \"${NOSTR_CLIENT_KEY:-}\" > \"$FAKE_LOG/helper-client\"\nexit 0\n",
+        );
+        write_executable(
+            &bin.join("git"),
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$FAKE_LOG/args\"\nprintf '%s' \"${NOSTR_SECRET_KEY:-}\" > \"$FAKE_LOG/secret\"\nprintf '%s' \"${NOSTR_CLIENT_KEY:-}\" > \"$FAKE_LOG/client\"\nexit 0\n",
+        );
+        let _env = GitEnvGuard::new(&["PATH", "FAKE_LOG", "NOSTR_SECRET_KEY", "NOSTR_CLIENT_KEY"]);
+        unsafe {
+            std::env::set_var("PATH", &bin);
+            std::env::set_var("FAKE_LOG", &log);
+            std::env::set_var("NOSTR_SECRET_KEY", "do-not-forward-secret");
+            std::env::set_var("NOSTR_CLIENT_KEY", "do-not-forward-client");
+        }
+        let fs = RealFs::new(None, executor.clone());
+        fs.git_clone(temp.path(), "nostr://purplekarrot.net/git-nostr")
+            .await
+            .expect("nostr clone succeeds with helper");
+        assert_eq!(
+            std::fs::read_to_string(log.join("args")).expect("clone args"),
+            "clone\n--progress\nnostr://purplekarrot.net/git-nostr\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(log.join("secret")).expect("secret log"),
+            ""
+        );
+        assert_eq!(
+            std::fs::read_to_string(log.join("client")).expect("client log"),
+            ""
+        );
+        assert_eq!(
+            std::fs::read_to_string(log.join("helper-secret")).expect("helper secret log"),
+            ""
+        );
+        assert_eq!(
+            std::fs::read_to_string(log.join("helper-client")).expect("helper client log"),
+            ""
+        );
+    }
+
+    #[gpui::test]
+    async fn nostr_clone_requires_remote_helper(executor: BackgroundExecutor) {
+        executor.allow_parking();
+        let temp = tempfile::tempdir().expect("temporary fake tools");
+        let bin = temp.path().join("bin");
+        std::fs::create_dir(&bin).expect("create fake tool directory");
+        let log = temp.path().join("clone-ran");
+        write_executable(&bin.join("git"), "#!/bin/sh\n: > \"$FAKE_LOG\"\nexit 0\n");
+        let _env = GitEnvGuard::new(&["PATH", "FAKE_LOG"]);
+        unsafe {
+            std::env::set_var("PATH", &bin);
+            std::env::set_var("FAKE_LOG", &log);
+        }
+        let fs = RealFs::new(None, executor.clone());
+        let error = fs
+            .git_clone(temp.path(), "nostr://purplekarrot.net/git-nostr")
+            .await
+            .expect_err("missing helper must be refused");
+        assert!(error.to_string().contains("git-remote-nostr"), "{error}");
+        assert!(!log.exists(), "git clone ran without the helper");
+    }
+
     #[gpui::test]
     async fn test_git_command_times_out_and_kills_git(executor: BackgroundExecutor) {
         executor.allow_parking();
+        let _env = GitEnvGuard::new(&[]);
         let fs = RealFs::new(None, executor.clone());
         let temp_dir = tempfile::TempDir::new().unwrap();
         let repository = temp_dir.path().join("repository");

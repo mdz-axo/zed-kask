@@ -16,7 +16,8 @@ use std::sync::Arc;
 
 use gpui::{Action, Anchor, AnyElement, App, ClipboardItem, Entity, Point, ReadGlobal, Window, px};
 use hkask_git_nostr::{
-    NostrRemoteOwner, NostrRemoteRef, normalize_github_clone_url, parse_nostr_remote,
+    NostrRemoteOwner, NostrRemoteRef, RepositoryCoordinate, normalize_github_clone_url,
+    parse_nostr_remote,
 };
 use project::git_store::Repository;
 use settings::{NostrGitBackingHostContent, NostrGitVisibilityContent, SettingsStore};
@@ -151,9 +152,25 @@ pub(crate) fn render_nostr_remote_menu(
 /// `kask.nostr.git.announce_state_on_push` is enabled.
 #[derive(Debug, Clone)]
 pub struct NostrGitPushEvent {
-    pub repo_id: String,
-    pub head_branch: String,
+    pub repo_address: RepositoryCoordinate,
+    pub remote_name: String,
+    pub head_branch: Option<String>,
     pub refs: Vec<(String, String)>,
+}
+
+impl NostrGitPushEvent {
+    fn from_snapshot(
+        snapshot: RemoteStateSnapshot,
+        repo_address: RepositoryCoordinate,
+        remote_name: String,
+    ) -> Self {
+        Self {
+            repo_address,
+            remote_name,
+            head_branch: snapshot.head_branch,
+            refs: snapshot.refs,
+        }
+    }
 }
 
 pub type NostrGitPushCallback = Arc<dyn Fn(NostrGitPushEvent, &mut App) + Send + Sync>;
@@ -166,6 +183,22 @@ impl gpui::Global for NostrGitPushHook {}
 /// repository ref-state updates after a successful Git push.
 pub fn set_nostr_git_push_hook(callback: NostrGitPushCallback, cx: &mut App) {
     cx.set_global(NostrGitPushHook(callback));
+}
+
+fn derive_repository_coordinate(
+    remote_url: &str,
+    work_dir: &Path,
+    configured_npub: &str,
+) -> Option<RepositoryCoordinate> {
+    let repo_id = derive_repo_id(Some(remote_url), work_dir)?;
+    match parse_nostr_remote(remote_url) {
+        Ok(NostrRemoteRef::Named {
+            owner: NostrRemoteOwner::Npub { pubkey_hex, .. },
+            ..
+        }) => RepositoryCoordinate::new(&pubkey_hex, &repo_id).ok(),
+        Ok(_) => None,
+        Err(_) => RepositoryCoordinate::from_npub(configured_npub, &repo_id).ok(),
+    }
 }
 
 pub(crate) fn derive_repo_id(remote_url: Option<&str>, work_dir: &Path) -> Option<String> {
@@ -195,24 +228,116 @@ pub(crate) fn derive_repo_id(remote_url: Option<&str>, work_dir: &Path) -> Optio
         .map(str::to_string)
 }
 
-fn parse_show_ref_output(stdout: &str) -> Vec<(String, String)> {
-    stdout
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            let sha = parts.next()?.trim();
-            let ref_name = parts.next()?.trim();
-            if ref_name.ends_with("^{}") || sha.is_empty() || ref_name.is_empty() {
-                return None;
+#[derive(Debug)]
+struct RemoteStateSnapshot {
+    refs: Vec<(String, String)>,
+    head_branch: Option<String>,
+}
+
+fn parse_ls_remote_output(stdout: &str) -> RemoteStateSnapshot {
+    let mut refs = Vec::new();
+    let mut head_branch = None;
+    for line in stdout.lines() {
+        if let Some(symref) = line.strip_prefix("ref: ") {
+            let mut parts = symref.split_whitespace();
+            if let (Some(ref_name), Some("HEAD")) = (parts.next(), parts.next()) {
+                head_branch = Some(ref_name.to_string());
             }
-            Some((ref_name.to_string(), sha.to_string()))
-        })
-        .collect()
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let Some(sha) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(ref_name) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if ref_name == "HEAD"
+            || ref_name.ends_with("^{}")
+            || !(ref_name.starts_with("refs/heads/") || ref_name.starts_with("refs/tags/"))
+        {
+            continue;
+        }
+        refs.push((ref_name.to_string(), sha.to_string()));
+    }
+    RemoteStateSnapshot { refs, head_branch }
+}
+
+async fn collect_remote_state(
+    work_dir: &Path,
+    remote_name: &str,
+) -> anyhow::Result<RemoteStateSnapshot> {
+    let output = util::command::new_command("git")
+        .args([
+            "ls-remote",
+            "--symref",
+            remote_name,
+            "HEAD",
+            "refs/heads/*",
+            "refs/tags/*",
+        ])
+        .current_dir(work_dir)
+        .output()
+        .await
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "remote snapshot for `{remote_name}` could not run git ls-remote: {error}"
+            )
+        })?;
+    if !output.status.success() {
+        anyhow::bail!(
+            "remote snapshot for `{remote_name}` failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let stdout = String::from_utf8(output.stdout).map_err(|error| {
+        anyhow::anyhow!("remote snapshot for `{remote_name}` was not UTF-8: {error}")
+    })?;
+    Ok(parse_ls_remote_output(&stdout))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatePublisher {
+    ExternalHelper,
+    Editor,
+}
+
+fn state_publisher_for_remote(remote_url: &str) -> StatePublisher {
+    if parse_nostr_remote(remote_url).is_ok() {
+        StatePublisher::ExternalHelper
+    } else {
+        StatePublisher::Editor
+    }
+}
+
+async fn fetch_remote_url(work_dir: &Path, remote_name: &str) -> anyhow::Result<String> {
+    let output = util::command::new_command("git")
+        .args(["remote", "get-url", remote_name])
+        .current_dir(work_dir)
+        .output()
+        .await
+        .map_err(|error| {
+            anyhow::anyhow!("failed to read URL for remote `{remote_name}`: {error}")
+        })?;
+    if !output.status.success() {
+        anyhow::bail!(
+            "git remote get-url for `{remote_name}` failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let url = String::from_utf8(output.stdout).map_err(|error| {
+        anyhow::anyhow!("remote URL for `{remote_name}` was not UTF-8: {error}")
+    })?;
+    let url = url.trim().to_string();
+    if url.is_empty() {
+        anyhow::bail!("remote `{remote_name}` has an empty fetch URL");
+    }
+    Ok(url)
 }
 
 pub(crate) fn maybe_announce_state_after_push(
     repository: &Entity<Repository>,
-    head_branch: String,
+    remote_name: String,
     cx: &mut App,
 ) {
     let announce_enabled = SettingsStore::global(cx)
@@ -228,44 +353,55 @@ pub(crate) fn maybe_announce_state_after_push(
     let Some(hook) = cx.try_global::<NostrGitPushHook>().map(|h| h.0.clone()) else {
         return;
     };
-    let repo_read = repository.read(cx);
-    let work_dir = repo_read.work_directory_abs_path.clone();
-    let remote_url = repo_read.default_remote_url();
-    let Some(repo_id) = derive_repo_id(remote_url.as_deref(), &work_dir) else {
-        return;
-    };
+    let work_dir = repository.read(cx).work_directory_abs_path.clone();
+    let configured_npub = SettingsStore::global(cx)
+        .raw_user_settings()
+        .and_then(|u| u.content.kask.as_ref())
+        .and_then(|k| k.nostr.as_ref())
+        .and_then(|n| n.npub.clone())
+        .unwrap_or_default();
 
     cx.spawn(async move |cx| {
-        let refs = cx
-            .background_executor()
-            .spawn(async move {
-                let output = util::command::new_command("git")
-                    .args(["show-ref", "--heads", "--tags"])
-                    .current_dir(&work_dir)
-                    .output()
-                    .await
-                    .ok()?;
-                if !output.status.success() {
-                    return None;
-                }
-                let stdout = String::from_utf8(output.stdout).ok()?;
-                Some(parse_show_ref_output(&stdout))
-            })
-            .await;
-        if let Some(refs) = refs
-            && !refs.is_empty()
-        {
-            cx.update(|cx| {
-                hook(
-                    NostrGitPushEvent {
-                        repo_id,
-                        head_branch,
-                        refs,
-                    },
-                    cx,
+        let remote_url = match fetch_remote_url(&work_dir, &remote_name).await {
+            Ok(url) => url,
+            Err(error) => {
+                log::warn!("NIP-34 remote URL lookup for {remote_name} failed: {error}");
+                return;
+            }
+        };
+        let repo_address = derive_repository_coordinate(&remote_url, &work_dir, &configured_npub);
+        if matches!(
+            state_publisher_for_remote(&remote_url),
+            StatePublisher::ExternalHelper
+        ) {
+            if let Some(repo_address) = repo_address {
+                log::info!(
+                    "NIP-34 kind:30618 publication for {repo_address} remains with git-remote-nostr; editor hook suppressed for {remote_name}"
                 );
-            });
+            } else {
+                log::info!(
+                    "NIP-34 kind:30618 publication remains with git-remote-nostr; editor hook suppressed for {remote_name}; owner coordinate is not locally verified"
+                );
+            }
+            return;
         }
+        let Some(repo_address) = repo_address else {
+            log::warn!("NIP-34 repository coordinate could not be derived for {remote_name}");
+            return;
+        };
+        let snapshot = match collect_remote_state(&work_dir, &remote_name).await {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                log::warn!("NIP-34 remote snapshot for {remote_name} failed: {error}");
+                return;
+            }
+        };
+        cx.update(|cx| {
+            hook(
+                NostrGitPushEvent::from_snapshot(snapshot, repo_address, remote_name),
+                cx,
+            );
+        });
     })
     .detach();
 }
@@ -337,14 +473,165 @@ mod tests {
         );
     }
 
+    fn git(cwd: &Path, args: &[&str]) {
+        let output = futures_lite::future::block_on(
+            util::command::new_command("git")
+                .current_dir(cwd)
+                .args(args)
+                .output(),
+        )
+        .expect("git command runs");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn git_stdout(cwd: &Path, args: &[&str]) -> String {
+        let output = futures_lite::future::block_on(
+            util::command::new_command("git")
+                .current_dir(cwd)
+                .args(args)
+                .output(),
+        )
+        .expect("git command runs");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .expect("git stdout is UTF-8")
+            .trim()
+            .to_string()
+    }
+
     #[test]
-    fn parse_show_ref_output_skips_peeled_tags() {
+    fn nip05_helper_coordinate_is_not_fabricated_from_configured_key() {
+        assert_eq!(
+            derive_repository_coordinate(
+                "nostr://purplekarrot.net/git-nostr",
+                Path::new("/tmp/x"),
+                "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6",
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn push_event_carries_full_coordinate_and_remote_identity() {
+        let coordinate = RepositoryCoordinate::new(&"a".repeat(64), "zed-kask")
+            .expect("valid repository coordinate");
+        let event = NostrGitPushEvent::from_snapshot(
+            RemoteStateSnapshot {
+                refs: Vec::new(),
+                head_branch: None,
+            },
+            coordinate.clone(),
+            "origin".to_string(),
+        );
+        assert_eq!(event.repo_address, coordinate);
+        assert_eq!(event.remote_name, "origin");
+    }
+
+    #[test]
+    fn push_event_preserves_detached_remote_head() {
+        let event = NostrGitPushEvent::from_snapshot(
+            RemoteStateSnapshot {
+                refs: Vec::new(),
+                head_branch: None,
+            },
+            RepositoryCoordinate::new(&"a".repeat(64), "zed-kask")
+                .expect("valid repository coordinate"),
+            "origin".to_string(),
+        );
+        assert_eq!(event.head_branch, None);
+    }
+
+    #[test]
+    fn remote_snapshot_failure_names_remote_and_stage() {
+        let temp = tempfile::tempdir().expect("temporary repository directory");
+        let local = temp.path().join("local");
+        git(
+            temp.path(),
+            &["init", "-b", "main", local.to_str().expect("local path")],
+        );
+        let error = futures_lite::future::block_on(collect_remote_state(&local, "missing"))
+            .expect_err("missing remote must fail");
+        let message = error.to_string();
+        assert!(message.contains("remote snapshot"), "{message}");
+        assert!(message.contains("missing"), "{message}");
+    }
+
+    #[test]
+    fn nostr_remote_helper_owns_state_publication() {
+        assert!(matches!(
+            state_publisher_for_remote("nostr://purplekarrot.net/git-nostr"),
+            StatePublisher::ExternalHelper
+        ));
+        assert!(matches!(
+            state_publisher_for_remote("https://github.com/mdz-axo/zed-kask.git"),
+            StatePublisher::Editor
+        ));
+    }
+
+    #[test]
+    fn remote_snapshot_uses_remote_tip_and_symref_head() {
+        let temp = tempfile::tempdir().expect("temporary repository directory");
+        let remote = temp.path().join("remote.git");
+        let local = temp.path().join("local");
+        git(
+            temp.path(),
+            &["init", "--bare", remote.to_str().expect("remote path")],
+        );
+        git(
+            temp.path(),
+            &["init", "-b", "main", local.to_str().expect("local path")],
+        );
+        git(&local, &["config", "user.name", "P0 Test"]);
+        git(&local, &["config", "user.email", "p0@example.invalid"]);
+        std::fs::write(local.join("README.md"), "remote tip\n").expect("write initial file");
+        git(&local, &["add", "README.md"]);
+        git(&local, &["commit", "-m", "initial"]);
+        let remote_main = git_stdout(&local, &["rev-parse", "HEAD"]);
+        git(
+            &local,
+            &[
+                "remote",
+                "add",
+                "origin",
+                remote.to_str().expect("remote path"),
+            ],
+        );
+        git(&local, &["push", "-u", "origin", "main"]);
+
+        std::fs::write(local.join("README.md"), "local tip\n").expect("write divergent file");
+        git(&local, &["add", "README.md"]);
+        git(&local, &["commit", "-m", "divergent local tip"]);
+        let local_tip = git_stdout(&local, &["rev-parse", "HEAD"]);
+        git(&local, &["branch", "local-only"]);
+        git(&local, &["push", "origin", "main:refs/heads/other"]);
+        git(&remote, &["symbolic-ref", "HEAD", "refs/heads/other"]);
+
+        let snapshot = futures_lite::future::block_on(collect_remote_state(&local, "origin"))
+            .expect("remote snapshot succeeds");
+        let refs: std::collections::BTreeMap<_, _> = snapshot.refs.into_iter().collect();
+        assert_eq!(refs.get("refs/heads/main"), Some(&remote_main));
+        assert_eq!(refs.get("refs/heads/other"), Some(&local_tip));
+        assert!(!refs.contains_key("refs/heads/local-only"));
+        assert_eq!(snapshot.head_branch.as_deref(), Some("refs/heads/other"));
+    }
+
+    #[test]
+    fn parse_ls_remote_output_skips_peeled_tags() {
         let raw = "\
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/main\n\
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refs/tags/v0.42.0\n\
 cccccccccccccccccccccccccccccccccccccccc refs/tags/v0.42.0^{}\n";
+        let snapshot = parse_ls_remote_output(raw);
         assert_eq!(
-            parse_show_ref_output(raw),
+            snapshot.refs,
             vec![
                 (
                     "refs/heads/main".to_string(),
@@ -356,5 +643,6 @@ cccccccccccccccccccccccccccccccccccccccc refs/tags/v0.42.0^{}\n";
                 ),
             ]
         );
+        assert_eq!(snapshot.head_branch, None);
     }
 }

@@ -11,7 +11,7 @@ use hkask_ipc_wire::nostr_wire::{MAX_CONTENT_CHARS, WireEvent};
 use hkask_mcp_nostr_client::config::Config;
 use hkask_mcp_nostr_client::server::{
     AuthorRelaysRequest, DecodeRequest, FetchEventsRequest, NostrClientServer,
-    NotificationsRequest, ProfileRequest, ThreadRequest,
+    NotificationsRequest, ProfileRequest, ResolveGitRepositoryRequest, ThreadRequest,
 };
 use hkask_mcp_nostr_client::test_support::{TestRelay, stopped_relay_url};
 use hkask_mcp_test_support::{Parameters, invoke_tool};
@@ -1398,4 +1398,196 @@ async fn git_public_and_private_sessions_route_and_fail_closed() {
         vec![git_priv.url().to_string()],
         "private session must include git_private_relays and exclude git_public_relays"
     );
+}
+
+#[tokio::test]
+async fn repository_resolution_reduces_a_verified_naddr_announcement() {
+    let owner = Keys::generate();
+    let maintainer = Keys::generate();
+    let seed = TestRelay::start().await.expect("relay starts");
+    let euc = "a".repeat(40);
+    let upstream = format!("30617:{}:upstream", maintainer.public_key().to_hex());
+    let announcement = event_at(
+        &owner,
+        30_617,
+        100,
+        "",
+        &[
+            &["d", "zed-kask"],
+            &["name", "Zed Kask"],
+            &["description", "co-research editor"],
+            &["clone", "https://git.example.com/zed-kask.git"],
+            &["relays", "wss://relay.example.com"],
+            &["r", &euc, "euc"],
+            &["maintainers", &maintainer.public_key().to_hex()],
+            &["u", &upstream],
+        ],
+    );
+    seed.store(announcement.clone()).await.expect("stored");
+    let pointer = Nip19::Coordinate(Nip19Coordinate::new(
+        Coordinate::new(Kind::Custom(30_617), owner.public_key()).identifier("zed-kask"),
+        [seed.url()],
+    ))
+    .to_bech32()
+    .expect("naddr encodes");
+    let fx = reader(None, &[], None);
+
+    let resolved = invoke_tool!(
+        fx.server,
+        nostr_resolve_git_repository,
+        ResolveGitRepositoryRequest {
+            repository: format!("nostr://{pointer}"),
+        }
+    );
+
+    assert_eq!(
+        resolved["coordinate"],
+        format!("30617:{}:zed-kask", owner.public_key().to_hex())
+    );
+    assert_eq!(
+        resolved["announcement"]["event_id"],
+        announcement.id.to_hex()
+    );
+    assert_eq!(resolved["announcement"]["name"], "Zed Kask");
+    assert_eq!(
+        resolved["announcement"]["description"],
+        "co-research editor"
+    );
+    assert_eq!(
+        resolved["announcement"]["clone_urls"],
+        serde_json::json!(["https://git.example.com/zed-kask.git"])
+    );
+    assert_eq!(
+        resolved["announcement"]["relays"],
+        serde_json::json!(["wss://relay.example.com"])
+    );
+    assert_eq!(
+        resolved["announcement"]["maintainers"],
+        serde_json::json!([maintainer.public_key().to_hex()])
+    );
+    assert_eq!(resolved["announcement"]["earliest_unique_commit"], euc);
+    assert_eq!(resolved["announcement"]["upstream"], upstream);
+    assert_eq!(
+        resolved["announcement"]["served_by"],
+        serde_json::json!([seed.url().to_string()])
+    );
+    assert!(
+        resolved["relay_scope"]
+            .as_str()
+            .is_some_and(|scope| scope.contains("scoped"))
+    );
+}
+
+#[tokio::test]
+async fn repository_resolution_uses_the_newest_owner_announcement_and_named_failures() {
+    let owner = Keys::generate();
+    let stranger = Keys::generate();
+    let seed = TestRelay::start().await.expect("relay starts");
+    let older = event_at(
+        &owner,
+        30_617,
+        100,
+        "",
+        &[&["d", "zed-kask"], &["name", "old"]],
+    );
+    let newer = event_at(
+        &owner,
+        30_617,
+        200,
+        "",
+        &[&["d", "zed-kask"], &["name", "new"]],
+    );
+    let wrong_owner = event_at(
+        &stranger,
+        30_617,
+        300,
+        "",
+        &[&["d", "zed-kask"], &["name", "wrong"]],
+    );
+    let wrong_repo = event_at(
+        &owner,
+        30_617,
+        400,
+        "",
+        &[&["d", "other"], &["name", "other"]],
+    );
+    for event in [older, newer.clone(), wrong_owner, wrong_repo] {
+        seed.store(event).await.expect("stored");
+    }
+    let fx = reader(None, &[seed.url().to_string()], None);
+    let repository = format!("nostr://{}/zed-kask", npub(&owner));
+    let resolved = invoke_tool!(
+        fx.server,
+        nostr_resolve_git_repository,
+        ResolveGitRepositoryRequest {
+            repository: repository.clone()
+        }
+    );
+    assert_eq!(resolved["announcement"]["event_id"], newer.id.to_hex());
+    assert_eq!(resolved["announcement"]["name"], "new");
+
+    let missing = fx
+        .server
+        .nostr_resolve_git_repository(Parameters(ResolveGitRepositoryRequest {
+            repository: format!("nostr://{}/missing", npub(&owner)),
+        }))
+        .await
+        .expect_err("an absent announcement is not a resolution");
+    assert_eq!(missing.kind, McpErrorKind::NotFound, "{missing}");
+
+    let wrong_kind = Nip19::Coordinate(Nip19Coordinate::new(
+        Coordinate::new(Kind::Custom(30_023), owner.public_key()).identifier("zed-kask"),
+        Vec::new(),
+    ))
+    .to_bech32()
+    .expect("naddr encodes");
+    let mismatch = fx
+        .server
+        .nostr_resolve_git_repository(Parameters(ResolveGitRepositoryRequest {
+            repository: format!("nostr://{wrong_kind}"),
+        }))
+        .await
+        .expect_err("a non-repository naddr must be refused");
+    assert_eq!(mismatch.kind, McpErrorKind::InvalidArgument, "{mismatch}");
+
+    let malformed_nip05 = fx
+        .server
+        .nostr_resolve_git_repository(Parameters(ResolveGitRepositoryRequest {
+            repository: "nostr://localhost/zed-kask".to_string(),
+        }))
+        .await
+        .expect_err("a malformed NIP-05 owner must be named before any relay read");
+    assert_eq!(
+        malformed_nip05.kind,
+        McpErrorKind::InvalidArgument,
+        "{malformed_nip05}"
+    );
+
+    let too_many_hints = Nip19::Coordinate(Nip19Coordinate::new(
+        Coordinate::new(Kind::Custom(30_617), owner.public_key()).identifier("zed-kask"),
+        (0..9)
+            .map(|index| {
+                RelayUrl::parse(&format!("wss://relay{index}.example.com")).expect("relay url")
+            })
+            .collect::<Vec<_>>(),
+    ))
+    .to_bech32()
+    .expect("naddr encodes");
+    let unbounded = fx
+        .server
+        .nostr_resolve_git_repository(Parameters(ResolveGitRepositoryRequest {
+            repository: format!("nostr://{too_many_hints}"),
+        }))
+        .await
+        .expect_err("more than eight relay hints must be refused");
+    assert_eq!(unbounded.kind, McpErrorKind::InvalidArgument, "{unbounded}");
+
+    let dead = stopped_relay_url().await.expect("stopped relay");
+    let unavailable_fx = reader(None, &[dead.to_string()], None);
+    let unavailable = unavailable_fx
+        .server
+        .nostr_resolve_git_repository(Parameters(ResolveGitRepositoryRequest { repository }))
+        .await
+        .expect_err("an unanswered resolver read is unavailable");
+    assert_eq!(unavailable.kind, McpErrorKind::Unavailable, "{unavailable}");
 }

@@ -60,6 +60,9 @@ pub const CLIENT_TOOL_NAMES: &[&str] = &[
     "nostr_publish_follows",
     "nostr_publish_git_announcement",
     "nostr_publish_git_issue",
+    "nostr_publish_git_patch",
+    "nostr_publish_git_pull_request",
+    "nostr_publish_git_pull_request_update",
     "nostr_publish_git_state",
     "nostr_publish_git_status",
     "nostr_publish_highlight",
@@ -72,6 +75,7 @@ pub const CLIENT_TOOL_NAMES: &[&str] = &[
     "nostr_publish_reply",
     "nostr_publish_repost",
     "nostr_publish_won",
+    "nostr_resolve_git_repository",
     "nostr_thread",
 ];
 
@@ -472,6 +476,10 @@ pub struct WireEvent {
     pub tags: Vec<Vec<String>>,
     /// Whether `tags` was cut.
     pub tags_truncated: bool,
+    /// The event's BIP-340 signature, lower-case hex. Present when the
+    /// complete signed event is available for independent verification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sig: Option<String>,
     /// The relays that returned this event, by address. Empty when the
     /// event was read from the local archive's store directly.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -507,8 +515,17 @@ impl WireEvent {
             content_truncated,
             tags: kept,
             tags_truncated,
+            sig: None,
             served_by: Vec::new(),
         }
+    }
+
+    /// Carry the complete event's BIP-340 signature for independent
+    /// verification. Bounded display rows constructed without it remain
+    /// explicitly unsigned.
+    pub fn with_sig(mut self, sig: impl Into<String>) -> Self {
+        self.sig = Some(sig.into());
+        self
     }
 }
 
@@ -783,6 +800,25 @@ mod tests {
         assert_eq!(event.tags, tags);
         assert!(!event.tags_truncated);
         assert!(event.served_by.is_empty());
+    }
+
+    #[test]
+    fn signature_is_optional_and_round_trips() {
+        let unsigned =
+            WireEvent::bounded(String::new(), String::new(), 0, 1, "", std::iter::empty());
+        let unsigned_json = serde_json::to_value(&unsigned).expect("serializes");
+        assert!(unsigned_json.get("sig").is_none());
+
+        let signed = unsigned.with_sig("ab".to_string());
+        let signed_json = serde_json::to_value(&signed).expect("serializes");
+        assert_eq!(signed_json["sig"], "ab");
+        assert_eq!(
+            serde_json::from_value::<WireEvent>(signed_json)
+                .expect("reads signed event")
+                .sig
+                .as_deref(),
+            Some("ab")
+        );
     }
 
     /// expect: content is cut on a character boundary at the bound, and tags

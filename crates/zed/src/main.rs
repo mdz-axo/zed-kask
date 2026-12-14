@@ -2726,7 +2726,8 @@ fn main() {
         git_ui::set_nostr_git_push_hook(
             Arc::new(|event, cx| {
                 kask_bridge::announce_git_state_on_push(
-                    event.repo_id,
+                    event.repo_address,
+                    event.remote_name,
                     event.head_branch,
                     event.refs,
                     cx,

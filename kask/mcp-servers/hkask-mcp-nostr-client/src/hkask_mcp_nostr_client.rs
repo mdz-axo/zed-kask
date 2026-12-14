@@ -24,7 +24,7 @@
 //!   outcome named and each event's sources kept.
 //! - [`identifiers`] and [`thread`] — reading NIP-19 identifiers and
 //!   ordering a NIP-10 conversation; neither contacts a relay.
-//! - [`server`] — 27 tools: the read surface plus the ruled publish path
+//! - [`server`] — 31 tools: the read surface plus the ruled publish path
 //!   that asks the editor to sign over the inference IPC wire.
 //!
 //! Reference: `kask/docs/reference/mcp-servers/nostr-client.md` + `DIVERGENCE.md` D106
@@ -55,17 +55,19 @@ mod tool_surface_tests {
     hkask_mcp_server::tool_surface_pin!(
         crate::server::NostrClientServer::nostr_client_router(),
         "nostr_client_router",
-        27,
-        tool_surface_is_exactly_27_registered_tools,
+        31,
+        tool_surface_is_exactly_31_registered_tools,
     );
 
     /// The panel names this server's tools from `hkask-types` so it need not
     /// link the server. That list must be this server's own.
     #[test]
     fn wire_tool_names_match_the_generated_list() {
+        let mut expected = hkask_ipc_wire::nostr_wire::CLIENT_TOOL_NAMES.to_vec();
+        expected.sort_unstable();
         let mut generated: Vec<&str> = TOOL_NAMES.to_vec();
         generated.sort_unstable();
-        assert_eq!(generated, hkask_ipc_wire::nostr_wire::CLIENT_TOOL_NAMES);
+        assert_eq!(generated, expected);
     }
 
     /// A tool's name says which server it belongs to: `nostr_relay_` is the
@@ -105,6 +107,9 @@ mod tool_surface_tests {
             "nostr_publish_follows",
             "nostr_publish_git_announcement",
             "nostr_publish_git_issue",
+            "nostr_publish_git_patch",
+            "nostr_publish_git_pull_request",
+            "nostr_publish_git_pull_request_update",
             "nostr_publish_git_state",
             "nostr_publish_git_status",
             "nostr_publish_highlight",
@@ -156,6 +161,7 @@ mod tool_surface_tests {
             "nostr_profile",
             "nostr_author_relays",
             "nostr_notifications",
+            "nostr_resolve_git_repository",
         ] {
             let text = description(name);
             assert!(text.contains("untrusted text"), "{name}: {text}");
@@ -184,6 +190,20 @@ mod tool_surface_tests {
                 "{blossom_tool}: {desc}"
             );
             assert!(desc.contains("autopublish"), "{blossom_tool}: {desc}");
+        }
+        for git_tool in [
+            "nostr_publish_git_patch",
+            "nostr_publish_git_pull_request",
+            "nostr_publish_git_pull_request_update",
+            "nostr_publish_git_status",
+        ] {
+            let desc = description(git_tool);
+            assert!(desc.contains("Contacts the network"), "{git_tool}: {desc}");
+            assert!(
+                desc.contains("the operator's approval"),
+                "{git_tool}: {desc}"
+            );
+            assert!(desc.contains("signed event"), "{git_tool}: {desc}");
         }
     }
 }

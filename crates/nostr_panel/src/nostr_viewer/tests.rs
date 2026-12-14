@@ -2344,3 +2344,432 @@ fn publish_actions_keep_the_reentrancy_guard(cx: &mut TestAppContext) {
         assert!(viewer.reaction_feedback.is_none());
     });
 }
+
+fn tracker_key(last_byte: u8) -> nostr::key::Keys {
+    let mut secret = [0u8; 32];
+    secret[31] = last_byte;
+    nostr::key::Keys::new(
+        nostr::key::SecretKey::from_slice(&secret).expect("fixed tracker test key"),
+    )
+}
+
+fn tracker_signed(
+    key: &nostr::key::Keys,
+    kind: u16,
+    at: u64,
+    tags: Vec<Vec<String>>,
+) -> hkask_nostr_core::Event {
+    use nostr::event::{EventBuilder, FinalizeEvent, Kind, Tag};
+    use nostr::types::Timestamp;
+
+    let tags = tags
+        .into_iter()
+        .map(|values| Tag::parse(values).expect("tracker test tags are nonempty"))
+        .collect::<Vec<_>>();
+    let event = EventBuilder::new(Kind::from(kind), "")
+        .tags(tags)
+        .custom_created_at(Timestamp::from_secs(at))
+        .finalize(key)
+        .expect("tracker test event signs");
+    event.verify().expect("tracker test event verifies");
+    let json = event.try_as_json().expect("tracker test event serializes");
+    hkask_nostr_core::Event::from_json(&json).expect("core verifies tracker test event")
+}
+
+fn tracker_signed_value(event: &hkask_nostr_core::Event) -> Value {
+    let mut value: Value = serde_json::from_str(&event.to_json()).expect("signed event JSON");
+    let object = value.as_object_mut().expect("event object");
+    let author = object
+        .get("pubkey")
+        .and_then(Value::as_str)
+        .expect("event pubkey")
+        .to_string();
+    object.insert("author".into(), Value::String(author));
+    object.insert("content_truncated".into(), Value::Bool(false));
+    object.insert("tags_truncated".into(), Value::Bool(false));
+    value
+}
+
+fn tracker_signed_row(event: &hkask_nostr_core::Event) -> Row {
+    wire_row(&tracker_signed_value(event))
+}
+
+fn tracker_tag<const N: usize>(values: [&str; N]) -> Vec<String> {
+    values.into_iter().map(str::to_string).collect()
+}
+
+#[test]
+fn tracker_projection_uses_reduced_status_and_latest_eligible_revision() {
+    let owner = tracker_key(1);
+    let author = tracker_key(2);
+    let delegate = tracker_key(3);
+    let owner_hex = owner.public_key().to_hex();
+    let author_hex = author.public_key().to_hex();
+    let address = format!("30617:{owner_hex}:project");
+    let root = tracker_signed(
+        &author,
+        1618,
+        10,
+        vec![
+            tracker_tag(["a", &address]),
+            tracker_tag(["c", &"a".repeat(40)]),
+            tracker_tag(["clone", "https://git.example/original"]),
+        ],
+    );
+    let root_hex = root
+        .id()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let eligible_update = tracker_signed(
+        &author,
+        1619,
+        20,
+        vec![
+            tracker_tag(["a", &address]),
+            tracker_tag(["E", &root_hex]),
+            tracker_tag(["P", &author_hex]),
+            tracker_tag(["c", &"c".repeat(40)]),
+            tracker_tag(["clone", "https://git.example/eligible"]),
+        ],
+    );
+    let unauthorized_update = tracker_signed(
+        &delegate,
+        1619,
+        100,
+        vec![
+            tracker_tag(["a", &address]),
+            tracker_tag(["E", &root_hex]),
+            tracker_tag(["P", &author_hex]),
+            tracker_tag(["c", &"d".repeat(40)]),
+            tracker_tag(["clone", "https://git.example/unauthorized"]),
+        ],
+    );
+    let unauthorized_status = tracker_signed(
+        &delegate,
+        1632,
+        100,
+        vec![tracker_tag(["e", &root_hex, "", "root"])],
+    );
+    let eligible_status = tracker_signed(
+        &owner,
+        1631,
+        30,
+        vec![tracker_tag(["e", &root_hex, "", "root"])],
+    );
+    let card = wire_row(&kind_event(
+        30302,
+        "tracker-card",
+        200,
+        "",
+        &[&["k", "1618"], &["e", &root_hex], &["a", &address]],
+    ));
+    let rows = vec![
+        tracker_signed_row(&root),
+        tracker_signed_row(&eligible_update),
+        tracker_signed_row(&unauthorized_update),
+        tracker_signed_row(&unauthorized_status),
+        tracker_signed_row(&eligible_status),
+        card.clone(),
+    ];
+    let tracker = ContributionTracker::from_rows(&rows);
+    let projection = tracker.projection(&card.event).expect("tracker projection");
+    let pull_request = projection
+        .pull_request
+        .as_ref()
+        .expect("root creates one PR");
+    assert_eq!(pull_request.status.kind, 1631);
+    assert_eq!(
+        pull_request
+            .revision
+            .as_ref()
+            .map(|revision| revision.event_id),
+        Some(*eligible_update.id())
+    );
+    assert_eq!(
+        pull_request
+            .revision
+            .as_ref()
+            .map(|revision| revision.commit.as_str()),
+        Some("c".repeat(40).as_str())
+    );
+    assert!(
+        projection
+            .supporting_line()
+            .contains("latest eligible revision")
+    );
+}
+
+#[test]
+fn tracker_projection_does_not_invent_rootless_prs_or_trust_unsigned_rows() {
+    let owner = tracker_key(1);
+    let author = tracker_key(2);
+    let owner_hex = owner.public_key().to_hex();
+    let address = format!("30617:{owner_hex}:project");
+    let root_id = "ab".repeat(32);
+    let update = tracker_signed(
+        &author,
+        1619,
+        20,
+        vec![
+            tracker_tag(["a", &address]),
+            tracker_tag(["E", &root_id]),
+            tracker_tag(["P", &author.public_key().to_hex()]),
+            tracker_tag(["c", &"c".repeat(40)]),
+            tracker_tag(["clone", "https://git.example/update"]),
+        ],
+    );
+    let status = tracker_signed(
+        &owner,
+        1632,
+        30,
+        vec![tracker_tag(["e", &root_id, "", "root"])],
+    );
+    let card = wire_row(&kind_event(
+        30302,
+        "rootless-card",
+        200,
+        "",
+        &[&["k", "1618"], &["e", &root_id], &["a", &address]],
+    ));
+    let rootless = ContributionTracker::from_rows(&[
+        tracker_signed_row(&update),
+        tracker_signed_row(&status),
+        card.clone(),
+    ]);
+    let projection = rootless
+        .projection(&card.event)
+        .expect("rootless projection");
+    assert!(projection.pull_request.is_none());
+    assert!(projection.root_missing);
+    assert!(
+        projection
+            .supporting_line()
+            .contains("awaiting verified root")
+    );
+
+    let unsigned = ContributionTracker::from_rows(std::slice::from_ref(&card));
+    let projection = unsigned
+        .projection(&card.event)
+        .expect("unsigned projection");
+    assert!(projection.pull_request.is_none());
+    assert!(!projection.root_missing);
+    assert!(
+        projection
+            .supporting_line()
+            .contains("verified reduction unavailable")
+    );
+}
+
+#[test]
+fn tracker_projection_signed_card_alone_is_not_root_evidence() {
+    let owner = tracker_key(1);
+    let author = tracker_key(2);
+    let address = format!("30617:{}:project", owner.public_key().to_hex());
+    let root_id = "ab".repeat(32);
+    let card_event = tracker_signed(
+        &author,
+        30302,
+        200,
+        vec![
+            tracker_tag(["k", "1618"]),
+            tracker_tag(["e", &root_id]),
+            tracker_tag(["a", &address]),
+        ],
+    );
+    let card = tracker_signed_row(&card_event);
+
+    let tracker = ContributionTracker::from_rows(std::slice::from_ref(&card));
+    let projection = tracker.projection(&card.event).expect("tracker projection");
+    assert!(projection.pull_request.is_none());
+    assert!(
+        !projection.root_missing,
+        "a signed tracker card is not an update or status for its linked root"
+    );
+}
+
+#[test]
+fn tracker_projection_ignores_verified_events_for_other_roots() {
+    let owner = tracker_key(1);
+    let address = format!("30617:{}:project", owner.public_key().to_hex());
+    let root_id = "ab".repeat(32);
+    let other_root_id = "cd".repeat(32);
+    let unrelated_status = tracker_signed(
+        &owner,
+        1632,
+        30,
+        vec![tracker_tag(["e", &other_root_id, "", "root"])],
+    );
+    let card = wire_row(&kind_event(
+        30302,
+        "rootless-card",
+        200,
+        "",
+        &[&["k", "1618"], &["e", &root_id], &["a", &address]],
+    ));
+
+    let tracker =
+        ContributionTracker::from_rows(&[tracker_signed_row(&unrelated_status), card.clone()]);
+    let projection = tracker.projection(&card.event).expect("tracker projection");
+    assert!(projection.pull_request.is_none());
+    assert!(
+        !projection.root_missing,
+        "verified status for another root is not evidence for this root"
+    );
+}
+
+#[test]
+fn tracker_projection_truncated_and_unrelated_rows_stay_degraded() {
+    let owner = tracker_key(1);
+    let author = tracker_key(2);
+    let address = format!("30617:{}:project", owner.public_key().to_hex());
+    let root_id = "ab".repeat(32);
+    let update = tracker_signed(
+        &author,
+        1619,
+        20,
+        vec![
+            tracker_tag(["a", &address]),
+            tracker_tag(["E", &root_id]),
+            tracker_tag(["P", &author.public_key().to_hex()]),
+            tracker_tag(["c", &"c".repeat(40)]),
+            tracker_tag(["clone", "https://git.example/update"]),
+        ],
+    );
+    let mut truncated_value = tracker_signed_value(&update);
+    truncated_value["tags_truncated"] = Value::Bool(true);
+    let truncated_update = wire_row(&truncated_value);
+    let unsigned_status = wire_row(&kind_event(
+        1632,
+        "unsigned-status",
+        30,
+        "",
+        &[&["e", &root_id, "", "root"]],
+    ));
+    let unrelated_signed = tracker_signed(&owner, 1, 40, vec![]);
+    let card = wire_row(&kind_event(
+        30302,
+        "rootless-card",
+        200,
+        "",
+        &[&["k", "1618"], &["e", &root_id], &["a", &address]],
+    ));
+
+    let mixed = ContributionTracker::from_rows(&[
+        truncated_update.clone(),
+        unsigned_status.clone(),
+        tracker_signed_row(&unrelated_signed),
+        card.clone(),
+    ]);
+    let projection = mixed.projection(&card.event).expect("tracker projection");
+    assert!(projection.pull_request.is_none());
+    assert!(
+        !projection.root_missing,
+        "truncated evidence and an unrelated signed row cannot establish root evidence"
+    );
+
+    let degraded =
+        ContributionTracker::from_rows(&[truncated_update, unsigned_status, card.clone()]);
+    let projection = degraded
+        .projection(&card.event)
+        .expect("tracker projection");
+    assert!(!projection.root_missing);
+    assert!(
+        projection
+            .supporting_line()
+            .contains("verified reduction unavailable"),
+        "older unsigned and truncated rows remain explicitly degraded"
+    );
+}
+
+#[test]
+fn tracker_projection_leaves_other_event_text_untouched() {
+    let note = wire_row(&kind_event(1, "ordinary-note", 100, "hello\nworld", &[]));
+    let tracker = ContributionTracker::from_rows(std::slice::from_ref(&note));
+    assert!(tracker.projection(&note.event).is_none());
+    assert_eq!(what_it_is(&note.event), "posted a note");
+    assert_eq!(supporting_line(&note.event), "hello");
+    assert_eq!(display_text("a\u{202e}b\u{0007}"), "a\u{fffd}b\u{fffd}");
+}
+
+#[gpui::test]
+fn tracker_projection_is_rendered_by_the_existing_row_and_detail(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        if !cx.has_global::<settings::SettingsStore>() {
+            settings::init(cx);
+        }
+        if !cx.has_global::<theme::GlobalTheme>() {
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+        }
+    });
+    let owner = tracker_key(1);
+    let author = tracker_key(2);
+    let address = format!("30617:{}:project", owner.public_key().to_hex());
+    let root = tracker_signed(
+        &author,
+        1618,
+        10,
+        vec![
+            tracker_tag(["a", &address]),
+            tracker_tag(["c", &"a".repeat(40)]),
+            tracker_tag(["clone", "https://git.example/original"]),
+        ],
+    );
+    let root_hex = root
+        .id()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let update = tracker_signed(
+        &author,
+        1619,
+        20,
+        vec![
+            tracker_tag(["a", &address]),
+            tracker_tag(["E", &root_hex]),
+            tracker_tag(["P", &author.public_key().to_hex()]),
+            tracker_tag(["c", &"c".repeat(40)]),
+            tracker_tag(["clone", "https://git.example/eligible"]),
+        ],
+    );
+    let status = tracker_signed(
+        &owner,
+        1631,
+        30,
+        vec![tracker_tag(["e", &root_hex, "", "root"])],
+    );
+    let card = kind_event(
+        30302,
+        "tracker-card",
+        200,
+        "",
+        &[&["k", "1618"], &["e", &root_hex], &["a", &address]],
+    );
+    let viewer = cx.new(|_| NostrViewer::new());
+    viewer.update(cx, |viewer, cx| {
+        viewer.ingest_tool_result(
+            &json!({"events": [
+                card,
+                tracker_signed_value(&root),
+                tracker_signed_value(&update),
+                tracker_signed_value(&status),
+            ]}),
+            cx,
+        );
+        viewer.selected = Some("tracker-card".to_string());
+    });
+
+    struct Host {
+        viewer: Entity<NostrViewer>,
+    }
+    impl Render for Host {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.viewer.clone())
+        }
+    }
+    let (_, cx) = cx.add_window_view(|_window, _cx| Host { viewer });
+    cx.simulate_resize(size(px(360.), px(600.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("nostr-tracker-projection-1").is_some());
+    assert!(cx.debug_bounds("nostr-tracker-detail").is_some());
+}

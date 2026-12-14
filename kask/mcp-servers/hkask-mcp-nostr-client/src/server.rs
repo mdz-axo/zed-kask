@@ -5,7 +5,9 @@
 //! process holds no key and cannot sign.
 
 mod publish;
+mod repository;
 pub use publish::missing_editor_socket_error;
+pub use repository::ResolveGitRepositoryRequest;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -318,18 +320,10 @@ fn extract_validated_search_relays(
     out
 }
 
-/// Explicitly verify a claimed NIP-05 identifier against
-/// `https://<domain>/.well-known/nostr.json?name=<local>` under SSRF, DNS,
-/// no-redirect, timeout, and 64 KiB response bounds.
-async fn verify_nip05_claim(claimed: &str, expected_pubkey_hex: &str) -> Value {
+fn parse_nip05_address(claimed: &str) -> Result<(String, String), &'static str> {
     let trimmed = claimed.trim();
     let Some((raw_local, raw_domain)) = trimmed.split_once('@') else {
-        return json!({
-            "claimed": trimmed,
-            "checked": true,
-            "verified": false,
-            "reason": "NIP-05 address must have local@domain shape",
-        });
+        return Err("NIP-05 address must have local@domain shape");
     };
     let local = raw_local.trim().to_ascii_lowercase();
     let domain = raw_domain.trim().to_ascii_lowercase();
@@ -341,95 +335,115 @@ async fn verify_nip05_claim(claimed: &str, expected_pubkey_hex: &str) -> Value {
         || domain.contains('/')
         || domain.chars().any(char::is_whitespace)
     {
-        return json!({
-            "claimed": trimmed,
-            "checked": true,
-            "verified": false,
-            "reason": "NIP-05 local part or domain is malformed",
-        });
+        return Err("NIP-05 local part or domain is malformed");
     }
-    let raw_url = format!("https://{domain}/.well-known/nostr.json");
-    let mut url = match crate::zaps::validate_lnurl_url(&raw_url, false) {
-        Ok(u) => u,
-        Err(err) => {
-            return json!({
-                "claimed": trimmed,
-                "checked": true,
-                "verified": false,
-                "reason": format!("blocked by SSRF policy: {err}"),
-            });
-        }
-    };
-    url.query_pairs_mut().append_pair("name", &local);
-    if let Err(err) = crate::zaps::verify_resolved_dns(&url, false).await {
-        return json!({
-            "claimed": trimmed,
-            "checked": true,
-            "verified": false,
-            "reason": format!("DNS/SSRF check failed: {err}"),
-        });
-    }
-    let client = match crate::zaps::build_no_redirect_http_client() {
-        Ok(c) => c,
-        Err(err) => {
-            return json!({
-                "claimed": trimmed,
-                "checked": true,
-                "verified": false,
-                "reason": format!("HTTP client error: {err}"),
-            });
-        }
-    };
-    let resp = match client.get(url).send().await {
-        Ok(r) => r,
-        Err(err) => {
-            return json!({
-                "claimed": trimmed,
-                "checked": true,
-                "verified": false,
-                "reason": format!("HTTPS request failed: {err}"),
-            });
-        }
-    };
+    Ok((local, domain))
+}
+
+/// Fetch a NIP-05 names document through the established SSRF, DNS,
+/// no-redirect, timeout, and 64 KiB response perimeter.
+async fn fetch_nip05_names(
+    claimed: &str,
+    local: &str,
+    domain: &str,
+) -> Result<serde_json::Map<String, Value>, String> {
+    let allow_loopback = cfg!(feature = "test-fixture");
+    let loopback_http =
+        allow_loopback && (domain.starts_with("127.0.0.1:") || domain.starts_with("localhost:"));
+    let scheme = if loopback_http { "http" } else { "https" };
+    let raw_url = format!("{scheme}://{domain}/.well-known/nostr.json");
+    let mut url = crate::zaps::validate_lnurl_url(&raw_url, allow_loopback)
+        .map_err(|error| format!("blocked by SSRF policy: {error}"))?;
+    url.query_pairs_mut().append_pair("name", local);
+    crate::zaps::verify_resolved_dns(&url, allow_loopback)
+        .await
+        .map_err(|error| format!("DNS/SSRF check failed: {error}"))?;
+    let client = crate::zaps::build_no_redirect_http_client_with_loopback(allow_loopback)
+        .map_err(|error| format!("HTTP client error: {error}"))?;
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| format!("HTTPS request failed: {error}"))?;
     if !resp.status().is_success() {
-        return json!({
-            "claimed": trimmed,
-            "checked": true,
-            "verified": false,
-            "reason": format!("domain returned HTTP {}", resp.status().as_u16()),
-        });
+        return Err(format!("domain returned HTTP {}", resp.status().as_u16()));
     }
-    let bytes = match crate::blossom::read_response_bytes_bounded(resp, 64 * 1024).await {
-        Ok(b) => b,
-        Err(err) => {
-            return json!({
-                "claimed": trimmed,
-                "checked": true,
-                "verified": false,
-                "reason": format!("response read failed: {err}"),
-            });
-        }
-    };
-    let doc: Value = match serde_json::from_slice(&bytes) {
-        Ok(v) => v,
-        Err(_) => {
-            return json!({
-                "claimed": trimmed,
-                "checked": true,
-                "verified": false,
-                "reason": "nostr.json response was not valid JSON",
-            });
-        }
-    };
-    let matched = doc
-        .get("names")
+    let bytes = crate::blossom::read_response_bytes_bounded(resp, 64 * 1024)
+        .await
+        .map_err(|error| format!("response read failed: {error}"))?;
+    let doc: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "nostr.json response was not valid JSON".to_string())?;
+    doc.get("names")
         .and_then(Value::as_object)
-        .and_then(|names| {
-            names
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(&local))
-                .and_then(|(_, v)| v.as_str())
-        })
+        .cloned()
+        .ok_or_else(|| format!("nostr.json for {claimed} has no names object"))
+}
+
+fn nip05_name<'a>(names: &'a serde_json::Map<String, Value>, local: &str) -> Option<&'a str> {
+    names
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(local))
+        .and_then(|(_, value)| value.as_str())
+}
+
+fn nip05_public_key_from_names(
+    names: &serde_json::Map<String, Value>,
+    local: &str,
+) -> Result<PublicKey, McpToolError> {
+    let public_key = nip05_name(names, local).ok_or_else(|| {
+        McpToolError::invalid_argument(
+            "nip05 identity mismatch: the domain names object has no matching local name",
+        )
+    })?;
+    PublicKey::from_hex(public_key.trim()).map_err(|_| {
+        McpToolError::invalid_argument(
+            "nip05 identity mismatch: the matching name is not a valid public key",
+        )
+    })
+}
+
+/// Resolve a NIP-05 owner to its public key. A bare domain uses NIP-05's `_`
+/// local name; no repository lookup happens when identity resolution fails.
+async fn resolve_nip05_public_key(claimed: &str) -> Result<PublicKey, McpToolError> {
+    let normalized = if claimed.contains('@') {
+        claimed.trim().to_string()
+    } else {
+        format!("_@{}", claimed.trim())
+    };
+    let (local, domain) = parse_nip05_address(&normalized)
+        .map_err(|reason| McpToolError::invalid_argument(format!("nip05: {reason}")))?;
+    let names = fetch_nip05_names(&normalized, &local, &domain)
+        .await
+        .map_err(|reason| McpToolError::unavailable(format!("nip05: {reason}")))?;
+    nip05_public_key_from_names(&names, &local)
+}
+
+/// Explicitly verify a claimed NIP-05 identifier against an author's key.
+async fn verify_nip05_claim(claimed: &str, expected_pubkey_hex: &str) -> Value {
+    let trimmed = claimed.trim();
+    let (local, domain) = match parse_nip05_address(trimmed) {
+        Ok(parsed) => parsed,
+        Err(reason) => {
+            return json!({
+                "claimed": trimmed,
+                "checked": true,
+                "verified": false,
+                "reason": reason,
+            });
+        }
+    };
+    let names = match fetch_nip05_names(trimmed, &local, &domain).await {
+        Ok(names) => names,
+        Err(reason) => {
+            return json!({
+                "claimed": trimmed,
+                "checked": true,
+                "verified": false,
+                "reason": reason,
+            });
+        }
+    };
+    let matched = nip05_name(&names, &local)
         .is_some_and(|pk| pk.trim().eq_ignore_ascii_case(expected_pubkey_hex));
     json!({
         "claimed": trimmed,
@@ -674,6 +688,79 @@ pub struct PublishGitIssueRequest {
     pub visibility: Option<String>,
 }
 
+/// Request for `nostr_publish_git_patch` (NIP-34 `kind: 1617` Patch).
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublishGitPatchRequest {
+    /// Target repository coordinate (`30617:<64-hex-pubkey>:<repo-id>`).
+    pub repo_address: String,
+    /// `git format-patch` body (non-empty, at most 60 KiB).
+    pub patch_body: String,
+    /// Optional stable commit id for the patch.
+    #[serde(default)]
+    pub commit_id: Option<String>,
+    /// Whether this is the root patch in a series (`t: root`).
+    #[serde(default)]
+    pub is_root: bool,
+    /// Optional repository earliest unique commit (`r` tag).
+    #[serde(default)]
+    pub earliest_unique_commit: Option<String>,
+    /// Connection visibility: `"private"` (default) or `"public"`.
+    pub visibility: Option<String>,
+}
+
+/// Request for `nostr_publish_git_pull_request` (NIP-34 `kind: 1618` PR).
+/// Variable fields are limited to 40 KiB in aggregate before relay or signing work.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublishGitPullRequestRequest {
+    /// Target repository coordinate (`30617:<64-hex-pubkey>:<repo-id>`).
+    pub repo_address: String,
+    /// Pull-request subject (`subject` tag), at most 256 bytes.
+    pub subject: String,
+    /// Markdown pull-request body, at most 32 KiB.
+    pub body_markdown: String,
+    /// Proposed branch tip commit (`c` tag).
+    pub tip_commit: String,
+    /// One to eight clone URLs where the tip is available, each at most 2 KiB.
+    pub clone_urls: Vec<String>,
+    /// Optional recommended branch name, at most 256 bytes.
+    #[serde(default)]
+    pub branch_name: Option<String>,
+    /// Optional most recent common ancestor with the target branch.
+    #[serde(default)]
+    pub merge_base: Option<String>,
+    /// Optional repository earliest unique commit (`r` tag).
+    #[serde(default)]
+    pub earliest_unique_commit: Option<String>,
+    /// Connection visibility: `"private"` (default) or `"public"`.
+    pub visibility: Option<String>,
+}
+
+/// Request for `nostr_publish_git_pull_request_update` (NIP-34 `kind: 1619`).
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublishGitPullRequestUpdateRequest {
+    /// Target repository coordinate (`30617:<64-hex-pubkey>:<repo-id>`).
+    pub repo_address: String,
+    /// Original pull-request event id (`E` tag; note, nevent, or 64-char hex).
+    pub pr_event_id: String,
+    /// Original pull-request author (`P` tag; npub, nprofile, or 64-char hex).
+    pub pr_author_pubkey: String,
+    /// Updated branch tip commit (`c` tag).
+    pub tip_commit: String,
+    /// One to eight clone URLs where the updated tip is available, each at most 2 KiB.
+    pub clone_urls: Vec<String>,
+    /// Optional most recent common ancestor with the target branch.
+    #[serde(default)]
+    pub merge_base: Option<String>,
+    /// Optional repository earliest unique commit (`r` tag).
+    #[serde(default)]
+    pub earliest_unique_commit: Option<String>,
+    /// Connection visibility: `"private"` (default) or `"public"`.
+    pub visibility: Option<String>,
+}
+
 /// Request for `nostr_publish_git_status` (NIP-34 `kind: 1630–1633` Status).
 /// Defaults to `private` visibility.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -690,6 +777,21 @@ pub struct PublishGitStatusRequest {
     pub note: Option<String>,
     /// Connection visibility: `"private"` (default — local relay only) or `"public"`.
     pub visibility: Option<String>,
+    /// Optional accepted revision root event id (`e` reply tag; applied status only).
+    #[serde(default)]
+    pub accepted_revision_event_id: Option<String>,
+    /// Optional merge commit (`merge-commit` and `r` tags; applied status only).
+    #[serde(default)]
+    pub merge_commit: Option<String>,
+    /// Optional commits applied to the target branch (`applied-as-commits` and `r` tags; applied status only).
+    #[serde(default)]
+    pub applied_as_commits: Vec<String>,
+    /// Optional root contribution author (`p` tag).
+    #[serde(default)]
+    pub root_author_pubkey: Option<String>,
+    /// Optional repository earliest unique commit (`r` tag).
+    #[serde(default)]
+    pub earliest_unique_commit: Option<String>,
 }
 
 /// Request for `nostr_publish_kanban` (Kanbanstr NIP-100 `kind: 30301` Board or `kind: 30302` Card).
@@ -795,6 +897,26 @@ fn with_sources(mut body: Value, session: &Session, reading: &Reading) -> Value 
 }
 
 impl NostrClientServer {
+    async fn editor_signing_client(&self) -> Result<InferenceIpcClient, McpToolError> {
+        #[cfg(feature = "test-fixture")]
+        if let Some(path) = &self.config.editor_signing_socket {
+            return InferenceIpcClient::connect(path).await.map_err(|error| {
+                McpToolError::unavailable(format!(
+                    "could not connect to the editor signing bridge: {error}"
+                ))
+            });
+        }
+        match InferenceIpcClient::from_env().await {
+            Some(Ok(client)) => Ok(client),
+            Some(Err(error)) => Err(McpToolError::unavailable(format!(
+                "could not connect to the editor signing bridge: {error}"
+            ))),
+            None => Err(McpToolError::unavailable(
+                "no editor signing bridge is configured (HKASK_INFERENCE_SOCKET unset)",
+            )),
+        }
+    }
+
     /// Unified publish pipeline shared across all editor-signed Nostr publish
     /// tools: opens a relay session, fails closed if 0 relays connected before
     /// touching the editor IPC signer, signs, verifies, broadcasts, and reads
@@ -831,19 +953,7 @@ impl NostrClientServer {
                 "no local relay or usable seed relay is connected to publish the {label}"
             )));
         }
-        let ipc = match InferenceIpcClient::from_env().await {
-            Some(Ok(c)) => c,
-            Some(Err(e)) => {
-                return Err(McpToolError::unavailable(format!(
-                    "could not connect to the editor signing bridge: {e}"
-                )));
-            }
-            None => {
-                return Err(McpToolError::unavailable(
-                    "no editor signing bridge is configured (HKASK_INFERENCE_SOCKET unset)",
-                ));
-            }
-        };
+        let ipc = self.editor_signing_client().await?;
         let now_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -1718,7 +1828,7 @@ impl NostrClientServer {
 
 impl NostrClientServer {
     pub fn nostr_client_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
-        Self::read_router() + Self::publish_router()
+        Self::read_router() + Self::publish_router() + Self::repository_router()
     }
 }
 
@@ -1957,5 +2067,60 @@ mod b2_b3_tests {
         assert_eq!(urls.len(), 2, "got: {urls:?}");
         assert!(urls.iter().any(|u| u.contains("nostr.wine")));
         assert!(urls.iter().any(|u| u.contains("relay.noswhere.com")));
+    }
+
+    #[cfg(feature = "test-fixture")]
+    #[tokio::test]
+    async fn nip05_resolution_reads_a_loopback_fixture() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let owner = Keys::generate().public_key();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("loopback NIP-05 listener");
+        let address = listener.local_addr().expect("listener address");
+        let body = json!({ "names": { "alice": owner.to_hex() } }).to_string();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("NIP-05 request");
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request).await;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .await
+                .expect("NIP-05 response");
+        });
+
+        let resolved = resolve_nip05_public_key(&format!("alice@{address}"))
+            .await
+            .expect("loopback NIP-05 document resolves the owner");
+        assert_eq!(resolved, owner);
+        server.await.expect("fixture server");
+    }
+
+    #[test]
+    fn nip05_names_resolve_a_local_fixture_and_reject_mismatches() {
+        let owner = Keys::generate().public_key();
+        let document = json!({
+            "names": {
+                "Alice": owner.to_hex(),
+                "_": "not-a-public-key"
+            }
+        });
+        let names = document
+            .get("names")
+            .and_then(Value::as_object)
+            .cloned()
+            .expect("names fixture");
+        assert_eq!(
+            nip05_public_key_from_names(&names, "alice").expect("case-insensitive NIP-05 name"),
+            owner
+        );
+        assert!(nip05_public_key_from_names(&names, "missing").is_err());
+        assert!(nip05_public_key_from_names(&names, "_").is_err());
     }
 }

@@ -981,6 +981,7 @@ mod tests {
                 .map(|t| t.into_iter().map(str::to_string).collect())
                 .collect(),
             tags_truncated: false,
+            sig: None,
             served_by: Vec::new(),
         };
 
