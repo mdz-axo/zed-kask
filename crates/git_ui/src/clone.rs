@@ -5,8 +5,50 @@ use ui::{Color, Icon, IconName, IconSize, SharedString};
 use util::ResultExt;
 use workspace::{self, Workspace};
 
+/// A Nostr-identified repository whose Git transport is an ordinary object
+/// store. The identity URL stays on `origin`; the object store is configured
+/// through repository-local `insteadOf`/`pushInsteadOf` entries.
+#[derive(Clone)]
+pub struct NostrClone {
+    pub identity_url: SharedString,
+    pub object_url: SharedString,
+    pub push_url: Option<SharedString>,
+}
+
 pub fn clone_and_open(
     repo_url: SharedString,
+    workspace: WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+    on_success: Arc<
+        dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + Send + Sync + 'static,
+    >,
+) {
+    clone_and_open_inner(repo_url, None, workspace, window, cx, on_success);
+}
+
+pub fn clone_nostr_and_open(
+    nostr: NostrClone,
+    workspace: WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+    on_success: Arc<
+        dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + Send + Sync + 'static,
+    >,
+) {
+    clone_and_open_inner(
+        nostr.identity_url.clone(),
+        Some(nostr),
+        workspace,
+        window,
+        cx,
+        on_success,
+    );
+}
+
+fn clone_and_open_inner(
+    repo_url: SharedString,
+    nostr: Option<NostrClone>,
     workspace: WeakEntity<Workspace>,
     window: &mut Window,
     cx: &mut App,
@@ -26,23 +68,53 @@ pub fn clone_and_open(
             let mut paths = destination_prompt.await.ok()?.ok()??;
             let mut destination_dir = paths.pop()?;
 
-            let repo_name = repo_url
-                .split('/')
-                .next_back()
-                .map(|name| name.trim_suffix(".git"))
-                .unwrap_or("repository")
-                .to_owned();
+            let repo_name = repository_directory_name(
+                nostr
+                    .as_ref()
+                    .map(|nostr| nostr.object_url.as_ref())
+                    .unwrap_or(repo_url.as_ref()),
+            );
 
+            let clone_source = nostr
+                .as_ref()
+                .map(|nostr| nostr.object_url.clone())
+                .unwrap_or_else(|| repo_url.clone());
             let clone_task = workspace
                 .update(cx, |workspace, cx| {
                     let fs = workspace.app_state().fs.clone();
                     let destination_dir = destination_dir.clone();
-                    let repo_url = repo_url.clone();
                     cx.spawn(async move |_workspace, _cx| {
-                        fs.git_clone(destination_dir.as_path(), &repo_url).await
+                        fs.git_clone(destination_dir.as_path(), &clone_source).await
                     })
                 })
                 .ok()?;
+            if let Some(nostr) = &nostr {
+                let repo_dir = destination_dir.join(&repo_name);
+                if let Err(error) = crate::nostr_remote_ui::configure_nostr_object_store(
+                    &repo_dir,
+                    "origin",
+                    &nostr.identity_url,
+                    &nostr.object_url,
+                    nostr.push_url.as_deref(),
+                )
+                .await
+                {
+                    workspace
+                        .update(cx, |workspace, cx| {
+                            let toast = StatusToast::new(error.to_string(), cx, |this, _| {
+                                this.icon(
+                                    Icon::new(IconName::XCircle)
+                                        .size(IconSize::Small)
+                                        .color(Color::Error),
+                                )
+                                .dismiss_button(true)
+                            });
+                            workspace.toggle_status_toast(toast, cx);
+                        })
+                        .log_err();
+                    return None;
+                }
+            }
 
             if let Err(error) = clone_task.await {
                 workspace
@@ -156,4 +228,18 @@ pub fn clone_and_open(
             Some(())
         })
         .detach();
+}
+
+fn repository_directory_name(url: &str) -> String {
+    let trimmed = url.trim_end_matches('/');
+    let last = trimmed
+        .rsplit(['/', ':'])
+        .next()
+        .unwrap_or("repository")
+        .trim_end_matches(".git");
+    if last.is_empty() {
+        "repository".to_string()
+    } else {
+        last.to_string()
+    }
 }

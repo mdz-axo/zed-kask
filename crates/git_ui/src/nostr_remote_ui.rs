@@ -14,12 +14,18 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{Action, Anchor, AnyElement, App, ClipboardItem, Entity, Point, ReadGlobal, Window, px};
+use gpui::{
+    Action, Anchor, AnyElement, App, ClipboardItem, Entity, Point, PromptLevel, ReadGlobal, Window,
+    px,
+};
 use hkask_git_nostr::{
     NostrRemoteOwner, NostrRemoteRef, RepositoryCoordinate, normalize_github_clone_url,
     parse_nostr_remote,
 };
+use hkask_tool_invoker::shared_tool_invoker;
+use hkask_types::tool_response::{parse_tool_error, parse_tool_response};
 use project::git_store::Repository;
+use serde_json::{Value, json};
 use settings::{NostrGitBackingHostContent, NostrGitVisibilityContent, SettingsStore};
 use ui::{ContextMenu, IconButton, IconName, IconSize, PopoverMenu, Tooltip, prelude::*};
 
@@ -35,6 +41,181 @@ pub(crate) fn detect_nostr_remote_label(url: &str) -> Option<String> {
             };
             Some(format!("{owner_str}/{identifier}"))
         }
+    }
+}
+
+/// Verified NIP-34 repository metadata needed to configure a Rust-native
+/// object-store remote. The Nostr coordinate stays the identity; the clone
+/// URL is only the Git transport endpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedNostrRepository {
+    pub coordinate: String,
+    pub identifier: String,
+    pub owner_pubkey: String,
+    pub clone_urls: Vec<String>,
+    pub relays: Vec<String>,
+}
+
+/// Resolve a `nostr://` repository through the existing `nostr-client` MCP
+/// tool. This is read-only: it never clones, signs, or invokes a helper.
+pub(crate) async fn resolve_nostr_repository(
+    repository: &str,
+) -> anyhow::Result<ResolvedNostrRepository> {
+    let invoker = shared_tool_invoker()
+        .ok_or_else(|| anyhow::anyhow!(hkask_tool_invoker::NOT_WIRED_MESSAGE))?;
+    let output = invoker
+        .invoke_tool(
+            "nostr-client",
+            "nostr_resolve_git_repository",
+            json!({ "repository": repository }),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    if let Some(error) = parse_tool_error(&output) {
+        anyhow::bail!(error.message);
+    }
+    let content = parse_tool_response(&output)
+        .ok_or_else(|| anyhow::anyhow!("nostr-client returned an unreadable response"))?;
+    let coordinate = content
+        .get("coordinate")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow::anyhow!("resolved repository carried no coordinate"))?
+        .to_string();
+    let announcement = content
+        .get("announcement")
+        .ok_or_else(|| anyhow::anyhow!("resolved repository carried no announcement"))?;
+    let identifier = announcement
+        .get("identifier")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let owner_pubkey = content
+        .get("owner_pubkey")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let clone_urls = string_array(announcement.get("clone_urls"));
+    if clone_urls.is_empty() {
+        anyhow::bail!("the verified announcement advertises no clone URLs");
+    }
+    let relays = string_array(announcement.get("relays"));
+    Ok(ResolvedNostrRepository {
+        coordinate,
+        identifier,
+        owner_pubkey,
+        clone_urls,
+        relays,
+    })
+}
+
+fn string_array(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+async fn git_config(work_dir: &Path, args: &[&str]) -> anyhow::Result<String> {
+    let mut command = util::command::new_command("git");
+    command.current_dir(work_dir).args(args);
+    // A Nostr-derived object-store URL must not invoke an unapproved
+    // transport helper, and no Git child may inherit a signing secret.
+    command.env("GIT_PROTOCOL_FROM_USER", "0");
+    util::command::scrub_nostr_signing_env(&mut command);
+    let output = command
+        .output()
+        .await
+        .map_err(|error| anyhow::anyhow!("git {}: {error}", args.join(" ")))?;
+    if !output.status.success() {
+        anyhow::bail!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Point a repository's `nostr://` remote at its verified object store using
+/// repository-local `url.<base>.insteadOf` / `pushInsteadOf` entries. The
+/// Nostr URL remains the identity; ordinary fetch/pull/push never invokes a
+/// remote helper and no global Git config is touched.
+pub(crate) async fn configure_nostr_object_store(
+    work_dir: &Path,
+    remote_name: &str,
+    identity_url: &str,
+    clone_url: &str,
+    push_url: Option<&str>,
+) -> anyhow::Result<()> {
+    if parse_nostr_remote(identity_url).is_err() {
+        anyhow::bail!("invalid nostr:// repository identity: {identity_url}");
+    }
+    validate_object_store_url(clone_url)?;
+    if let Some(push_url) = push_url {
+        validate_object_store_url(push_url)?;
+    }
+    git_config(work_dir, &["remote", "set-url", remote_name, identity_url]).await?;
+    git_config(
+        work_dir,
+        &[
+            "config",
+            "--local",
+            "--replace-all",
+            &format!("url.{clone_url}.insteadOf"),
+            identity_url,
+        ],
+    )
+    .await?;
+    if let Some(push_url) = push_url.filter(|push_url| *push_url != clone_url) {
+        git_config(
+            work_dir,
+            &[
+                "config",
+                "--local",
+                "--replace-all",
+                &format!("url.{push_url}.pushInsteadOf"),
+                identity_url,
+            ],
+        )
+        .await?;
+    }
+    // Verify the effective endpoints Git will actually use. `get-url`
+    // expands insteadOf/pushInsteadOf, so this is the transport contract.
+    let fetch = git_config(work_dir, &["remote", "get-url", remote_name]).await?;
+    let push = git_config(work_dir, &["remote", "get-url", "--push", remote_name]).await?;
+    if fetch != clone_url || push != push_url.unwrap_or(clone_url) {
+        anyhow::bail!(
+            "object-store configuration did not take effect (fetch={fetch}, push={push})"
+        );
+    }
+    Ok(())
+}
+
+fn validate_object_store_url(raw: &str) -> anyhow::Result<()> {
+    // SCP-like SSH remotes (`git@host:owner/repo.git`) are valid object-store
+    // endpoints but are not URLs.
+    if !raw.contains("://") && raw.contains('@') && raw.contains(':') {
+        return Ok(());
+    }
+    let parsed = url::Url::parse(raw)
+        .map_err(|error| anyhow::anyhow!("invalid object-store URL `{raw}`: {error}"))?;
+    if parsed.password().is_some() || (parsed.scheme() != "ssh" && !parsed.username().is_empty()) {
+        anyhow::bail!("object-store URL must not carry embedded credentials");
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        anyhow::bail!("object-store URL must not carry query strings or fragments");
+    }
+    match parsed.scheme() {
+        "https" | "http" | "ssh" | "file" => Ok(()),
+        scheme => anyhow::bail!("unsupported object-store URL scheme `{scheme}`"),
     }
 }
 
@@ -109,6 +290,7 @@ pub(crate) fn render_nostr_remote_menu(
             let nostr_label = nostr_label.clone();
             let summary = summary.clone();
             let github_clone_url = github_clone_url.clone();
+            let repository = repository.clone();
             Some(ContextMenu::build(window, cx, move |menu, _, _| {
                 let mut menu = menu.header(format!("Git on Nostr ({summary})")).entry(
                     "Connect nostr:// Repository…",
@@ -118,7 +300,7 @@ pub(crate) fn render_nostr_remote_menu(
                     },
                 );
 
-                if let (Some(url), Some(label)) = (remote_url, nostr_label) {
+                if let (Some(url), Some(label)) = (remote_url.clone(), nostr_label.clone()) {
                     menu = menu.entry(
                         format!("Copy nostr:// Address ({label})"),
                         None,
@@ -134,6 +316,78 @@ pub(crate) fn render_nostr_remote_menu(
                             cx.write_to_clipboard(ClipboardItem::new_string(clone_url.clone()));
                         },
                     );
+                }
+
+                if is_nostr_repo {
+                    if let (Some(repository), Some(identity_url)) =
+                        (repository.clone(), remote_url.clone())
+                    {
+                        menu = menu.entry(
+                            "Connect Nostr Remote to Object Store",
+                            None,
+                            move |window: &mut Window, cx: &mut App| {
+                                let work_dir =
+                                    repository.read(cx).work_directory_abs_path.clone();
+                                let identity_url = identity_url.clone();
+                                window
+                                    .spawn(cx, async move |cx| {
+                                        let result = async {
+                                            let resolved =
+                                                resolve_nostr_repository(&identity_url).await?;
+                                            let clone_url = resolved
+                                                .clone_urls
+                                                .first()
+                                                .cloned()
+                                                .ok_or_else(|| {
+                                                    anyhow::anyhow!(
+                                                        "the verified announcement advertises no clone URLs"
+                                                    )
+                                                })?;
+                                            configure_nostr_object_store(
+                                                &work_dir,
+                                                "origin",
+                                                &identity_url,
+                                                &clone_url,
+                                                None,
+                                            )
+                                            .await?;
+                                            anyhow::Ok(resolved)
+                                        }
+                                        .await;
+                                        cx.update(|window, cx| match result {
+                                            Ok(resolved) => {
+                                                let _ = window.prompt(
+                                                    PromptLevel::Info,
+                                                    "Nostr object store connected",
+                                                    Some(&format!(
+                                                        "{} now fetches and pushes through {}",
+                                                        resolved.coordinate,
+                                                        resolved
+                                                            .clone_urls
+                                                            .first()
+                                                            .cloned()
+                                                            .unwrap_or_default()
+                                                    )),
+                                                    &["OK"],
+                                                    cx,
+                                                );
+                                            }
+                                            Err(error) => {
+                                                let _ = window.prompt(
+                                                    PromptLevel::Critical,
+                                                    "Nostr object store connection failed",
+                                                    Some(&error.to_string()),
+                                                    &["OK"],
+                                                    cx,
+                                                );
+                                            }
+                                        })
+                                        .ok();
+                                    })
+                                    .detach();
+                            },
+                        );
+                    }
                 }
 
                 menu.separator().entry(
@@ -267,7 +521,8 @@ async fn collect_remote_state(
     work_dir: &Path,
     remote_name: &str,
 ) -> anyhow::Result<RemoteStateSnapshot> {
-    let output = util::command::new_command("git")
+    let mut command = util::command::new_command("git");
+    command
         .args([
             "ls-remote",
             "--symref",
@@ -276,14 +531,13 @@ async fn collect_remote_state(
             "refs/heads/*",
             "refs/tags/*",
         ])
-        .current_dir(work_dir)
-        .output()
-        .await
-        .map_err(|error| {
-            anyhow::anyhow!(
-                "remote snapshot for `{remote_name}` could not run git ls-remote: {error}"
-            )
-        })?;
+        .current_dir(work_dir);
+    // The post-push ref-state path must not leak signing credentials into the
+    // helper or any credential/transport subprocess it spawns.
+    util::command::scrub_nostr_signing_env(&mut command);
+    let output = command.output().await.map_err(|error| {
+        anyhow::anyhow!("remote snapshot for `{remote_name}` could not run git ls-remote: {error}")
+    })?;
     if !output.status.success() {
         anyhow::bail!(
             "remote snapshot for `{remote_name}` failed: {}",
@@ -296,29 +550,23 @@ async fn collect_remote_state(
     Ok(parse_ls_remote_output(&stdout))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StatePublisher {
-    ExternalHelper,
-    Editor,
-}
-
-fn state_publisher_for_remote(remote_url: &str) -> StatePublisher {
-    if parse_nostr_remote(remote_url).is_ok() {
-        StatePublisher::ExternalHelper
-    } else {
-        StatePublisher::Editor
-    }
-}
-
 async fn fetch_remote_url(work_dir: &Path, remote_name: &str) -> anyhow::Result<String> {
-    let output = util::command::new_command("git")
-        .args(["remote", "get-url", remote_name])
-        .current_dir(work_dir)
-        .output()
-        .await
-        .map_err(|error| {
-            anyhow::anyhow!("failed to read URL for remote `{remote_name}`: {error}")
-        })?;
+    let mut command = util::command::new_command("git");
+    // Read the raw configured URL, not `git remote get-url` (which expands
+    // insteadOf). The Nostr URL is the repository identity; the expanded
+    // object-store URL is only the transport endpoint.
+    command
+        .args([
+            "config",
+            "--local",
+            "--get",
+            &format!("remote.{remote_name}.url"),
+        ])
+        .current_dir(work_dir);
+    util::command::scrub_nostr_signing_env(&mut command);
+    let output = command.output().await.map_err(|error| {
+        anyhow::anyhow!("failed to read URL for remote `{remote_name}`: {error}")
+    })?;
     if !output.status.success() {
         anyhow::bail!(
             "git remote get-url for `{remote_name}` failed: {}",
@@ -369,22 +617,17 @@ pub(crate) fn maybe_announce_state_after_push(
                 return;
             }
         };
-        let repo_address = derive_repository_coordinate(&remote_url, &work_dir, &configured_npub);
-        if matches!(
-            state_publisher_for_remote(&remote_url),
-            StatePublisher::ExternalHelper
-        ) {
-            if let Some(repo_address) = repo_address {
-                log::info!(
-                    "NIP-34 kind:30618 publication for {repo_address} remains with git-remote-nostr; editor hook suppressed for {remote_name}"
-                );
-            } else {
-                log::info!(
-                    "NIP-34 kind:30618 publication remains with git-remote-nostr; editor hook suppressed for {remote_name}; owner coordinate is not locally verified"
-                );
+        let repo_address = if parse_nostr_remote(&remote_url).is_ok() {
+            match resolve_nostr_repository(&remote_url).await {
+                Ok(resolved) => RepositoryCoordinate::parse(&resolved.coordinate).ok(),
+                Err(error) => {
+                    log::warn!("NIP-34 repository resolution for {remote_name} failed: {error}");
+                    None
+                }
             }
-            return;
-        }
+        } else {
+            derive_repository_coordinate(&remote_url, &work_dir, &configured_npub)
+        };
         let Some(repo_address) = repo_address else {
             log::warn!("NIP-34 repository coordinate could not be derived for {remote_name}");
             return;
@@ -565,15 +808,12 @@ mod tests {
     }
 
     #[test]
-    fn nostr_remote_helper_owns_state_publication() {
-        assert!(matches!(
-            state_publisher_for_remote("nostr://purplekarrot.net/git-nostr"),
-            StatePublisher::ExternalHelper
-        ));
-        assert!(matches!(
-            state_publisher_for_remote("https://github.com/mdz-axo/zed-kask.git"),
-            StatePublisher::Editor
-        ));
+    fn object_store_url_validation_rejects_credentials_and_unknown_schemes() {
+        assert!(validate_object_store_url("https://github.com/owner/repo.git").is_ok());
+        assert!(validate_object_store_url("ssh://git@github.com/owner/repo.git").is_ok());
+        assert!(validate_object_store_url("file:///srv/git/repo.git").is_ok());
+        assert!(validate_object_store_url("https://user:pass@example.com/repo.git").is_err());
+        assert!(validate_object_store_url("ext::sh -c evil").is_err());
     }
 
     #[test]
@@ -621,6 +861,65 @@ mod tests {
         assert_eq!(refs.get("refs/heads/other"), Some(&local_tip));
         assert!(!refs.contains_key("refs/heads/local-only"));
         assert_eq!(snapshot.head_branch.as_deref(), Some("refs/heads/other"));
+    }
+
+    #[test]
+    fn nostr_identity_uses_local_object_store_instead_of_without_global_config() {
+        let temp = tempfile::tempdir().expect("temporary repository directory");
+        let remote = temp.path().join("remote.git");
+        let push_remote = temp.path().join("push.git");
+        let local = temp.path().join("local");
+        git(
+            temp.path(),
+            &["init", "--bare", remote.to_str().expect("remote path")],
+        );
+        git(
+            temp.path(),
+            &["init", "--bare", push_remote.to_str().expect("push path")],
+        );
+        git(
+            temp.path(),
+            &["init", "-b", "main", local.to_str().expect("local path")],
+        );
+        git(&local, &["config", "user.name", "P0 Test"]);
+        git(&local, &["config", "user.email", "p0@example.invalid"]);
+        std::fs::write(local.join("README.md"), "nostr transport\n").expect("write file");
+        git(&local, &["add", "README.md"]);
+        git(&local, &["commit", "-m", "initial"]);
+        let identity =
+            "nostr://npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6/zed-kask";
+        git(&local, &["remote", "add", "origin", identity]);
+        let clone_url = url::Url::from_file_path(&remote)
+            .expect("file URL")
+            .to_string();
+        let push_url = url::Url::from_file_path(&push_remote)
+            .expect("file URL")
+            .to_string();
+        futures_lite::future::block_on(configure_nostr_object_store(
+            &local,
+            "origin",
+            identity,
+            &clone_url,
+            Some(&push_url),
+        ))
+        .expect("object store configures");
+        assert_eq!(
+            git_stdout(&local, &["config", "--local", "--get", "remote.origin.url"]),
+            identity
+        );
+        assert_eq!(
+            git_stdout(&local, &["remote", "get-url", "origin"]),
+            clone_url
+        );
+        assert_eq!(
+            git_stdout(&local, &["remote", "get-url", "--push", "origin"]),
+            push_url
+        );
+        git(&local, &["push", "origin", "main"]);
+        assert_eq!(
+            git_stdout(&push_remote, &["rev-parse", "refs/heads/main"]),
+            git_stdout(&local, &["rev-parse", "main"])
+        );
     }
 
     #[test]

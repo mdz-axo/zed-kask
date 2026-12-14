@@ -219,49 +219,33 @@ The 11 on-disk MCP servers are enumerated by `BUILT_IN_MCP_SERVERS` in
 `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`,
 `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
 
-## Nostr and Git-Nostr Dependency Lifecycle
+## Nostr and Git-Nostr Transport
 
-`git-nostr` and `git-remote-nostr` are product dependencies of the editor's
-NIP-34 integration, not relay subprocesses. One reviewed
-`GIT_NOSTR_REVISION` drives source builds, release builds, and CI. Current
-release archives carry both helpers and their revision; older archives use a
-visible pinned Go fallback. Installation publishes the helpers atomically and
-verifies their offline CLI contracts before the capability is considered
-available (`kask/scripts/build/git-nostr-tools.sh:11-139`).
+NIP-34 Git transport is Rust-native. `hkask-git-nostr` parses `nostr://`
+repository references and builds/validates NIP-34 events;
+`hkask-mcp-nostr-client` resolves verified announcements to clone URLs and
+publishes editor-signed events; the editor runs ordinary Git against the
+selected object store with Nostr signing variables scrubbed from every child.
+No Go toolchain, external helper, or `GIT_NOSTR_REVISION` is part of the
+product.
 
 ```mermaid
 flowchart TD
-    pin["Reviewed GIT_NOSTR_REVISION"] --> source["Source install"]
-    pin --> release["Release build"]
-    pin --> ci["CI pinned build"]
-    source --> source_go["build_git_nostr_tools"]
-    release --> release_go["build_git_nostr_tools"]
-    ci --> ci_go["build_git_nostr_tools"]
-    source_go --> install["Atomic publish to BIN_DIR"]
-    source_go --> verify["Offline CLI verification"]
-    release_go --> package["package-release.sh"]
-    release_go --> verify
-    ci_go --> verify
-    package --> archive["Archive with helpers and revision"]
-    archive -->|current| install
-    archive -->|older| fallback["Visible pinned Go fallback"]
-    fallback --> install
-    install --> verify
-    verify --> ready["NIP-34 Git transport available"]
-    ready --> review["Review next upstream revision"]
-    review --> pin
+    remote["nostr:// repository reference"] --> parse["hkask-git-nostr parse"]
+    parse --> resolve["nostr-client verified resolution"]
+    resolve --> urls["Advertised clone URLs"]
+    urls --> git["Editor Git child, secrets scrubbed"]
+    git --> store["Git object store"]
+    resolve --> relays["NIP-34 relays"]
+    editor["Editor signer"] --> relays
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-NOSTR-GIT-001
 verified_date: 2026-12-13
-verified_against: kask/scripts/build/git-nostr-tools.sh:11-139 (pin, build, verification, atomic publication); kask/scripts/build/install.sh:243-270,405-508,525-590 (source/binary install and fallback); kask/scripts/build/package-release.sh:120-260 (release packaging and revision metadata); kask/scripts/build/install-common.sh:526-625,693-770 (PATH and uninstall); .github/workflows/kask-invariants.yml:73-77,188-230 (CI contract and pinned Go); .github/workflows/kask-release.yml:23-105 (release build and smoke install)
+verified_against: kask/crates/hkask-git-nostr/src/hkask_git_nostr.rs (parse and event builders); kask/mcp-servers/hkask-mcp-nostr-client/src/server/repository.rs (verified resolution); crates/util/src/command.rs (child scrub)
 status: VERIFIED
 -->
-
-Updates re-enter through a reviewed change to `GIT_NOSTR_REVISION`, followed
-by `bash kask/scripts/build/check-git-nostr-tools.sh --build` and a release
-rebuild. No install path silently follows `@latest`.
 
 ### Related
 

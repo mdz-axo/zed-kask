@@ -2,10 +2,10 @@
 # Build and package a versioned zed-kask Linux release archive.
 #
 # The archive contains the production `release` zed-kask binary, every
-# MCP server on the `release-mcp` profile, the pinned Git Nostr Tools, the
-# icons/desktop assets the installer needs, the binary installer scripts,
-# corpus registry manifests, and a SHA-256 checksum. It is the artifact the
-# GitHub release workflow uploads and the binary installer downloads.
+# MCP server on the `release-mcp` profile, the icons/desktop assets the
+# installer needs, the binary installer scripts, corpus registry manifests,
+# and a SHA-256 checksum. It is the artifact the GitHub release workflow
+# uploads and the binary installer downloads.
 #
 # Usage:
 #   bash kask/scripts/build/package-release.sh --version 0.42.2
@@ -18,7 +18,6 @@
 #   --output-dir DIR        Archive destination (default: <repo>/dist)
 #   --zed-profile-dir DIR   Existing zed binary directory (default: target/release)
 #   --mcp-profile-dir DIR   Existing MCP binary directory (default: target/release-mcp)
-#   --git-nostr-profile-dir DIR  Existing Git Nostr Tools directory (default: target/git-nostr-tools)
 #   --skip-build            Package existing binaries instead of building
 #   --help                  Show this help
 
@@ -33,15 +32,12 @@ usage() {
 }
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-# shellcheck source=git-nostr-tools.sh
-source "$repo_root/kask/scripts/build/git-nostr-tools.sh"
 version=""
 target=""
 output_dir="$repo_root/dist"
 skip_build=false
 zed_profile_dir=""
 mcp_profile_dir=""
-git_nostr_profile_dir=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -68,11 +64,6 @@ while [[ $# -gt 0 ]]; do
         --mcp-profile-dir)
             [[ $# -ge 2 ]] || { log_error "--mcp-profile-dir requires a value"; exit 1; }
             mcp_profile_dir="$2"
-            shift 2
-            ;;
-        --git-nostr-profile-dir)
-            [[ $# -ge 2 ]] || { log_error "--git-nostr-profile-dir requires a value"; exit 1; }
-            git_nostr_profile_dir="$2"
             shift 2
             ;;
         --skip-build)
@@ -119,7 +110,6 @@ esac
 
 zed_profile_dir="${zed_profile_dir:-$repo_root/target/release}"
 mcp_profile_dir="${mcp_profile_dir:-$repo_root/target/release-mcp}"
-git_nostr_profile_dir="${git_nostr_profile_dir:-$repo_root/target/git-nostr-tools}"
 mcp_list_file="$repo_root/kask/scripts/build/mcp-servers.txt"
 mapfile -t mcp_servers < <(grep -vE '^\s*#|^\s*$' "$mcp_list_file" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 if [[ "${#mcp_servers[@]}" -eq 0 ]]; then
@@ -142,21 +132,7 @@ if [[ "$skip_build" = false ]]; then
     log "Building ${#mcp_servers[@]} MCP servers on the release-mcp profile..."
     (cd "$repo_root" && cargo build --locked --jobs "$jobs" --profile release-mcp "${server_args[@]}")
 
-    host_target="$(rustc -vV | awk '/^host:/{print $2}')"
-    goarch=""
-    case "$target" in
-        x86_64-unknown-linux-gnu) goarch=amd64 ;;
-        aarch64-unknown-linux-gnu) goarch=arm64 ;;
-    esac
-    log "Building Git Nostr Tools from $GIT_NOSTR_REVISION (GOARCH=$goarch)..."
-    if [ "$target" = "$host_target" ]; then
-        GOOS=linux GOARCH="$goarch" build_git_nostr_tools "$git_nostr_profile_dir" true
-    else
-        GOOS=linux GOARCH="$goarch" build_git_nostr_tools "$git_nostr_profile_dir" false
     fi
-else
-    verify_git_nostr_tool_files "$git_nostr_profile_dir"
-fi
 
 root_name="zed-kask-${version}-${target}"
 archive_name="${root_name}.tar.gz"
@@ -173,13 +149,6 @@ for server in "${mcp_servers[@]}"; do
         exit 1
     fi
     cp "$mcp_profile_dir/$server" "$root/bin/$server"
-done
-for tool in "${GIT_NOSTR_TOOLS[@]}"; do
-    if [[ ! -x "$git_nostr_profile_dir/$tool" ]]; then
-        log_error "Built Git Nostr Tools binary not found or not executable: $git_nostr_profile_dir/$tool"
-        exit 1
-    fi
-    cp "$git_nostr_profile_dir/$tool" "$root/bin/$tool"
 done
 chmod 755 "$root/bin/"*
 
@@ -200,7 +169,6 @@ cp "$repo_root/LICENSE-APACHE" "$repo_root/LICENSE-GPL" "$repo_root/README.md" "
 cp "$repo_root/script/install.sh" "$root/"
 cp "$repo_root/kask/scripts/build/install.sh" \
    "$repo_root/kask/scripts/build/install-common.sh" \
-   "$repo_root/kask/scripts/build/git-nostr-tools.sh" \
    "$repo_root/kask/scripts/build/mcp-servers.txt" \
    "$repo_root/kask/scripts/build/build-monitor.sh" \
    "$root/kask/scripts/build/"
@@ -219,7 +187,6 @@ upstream_base=$upstream_base
 version=$version
 profile=release
 target=$target
-git_nostr_revision=$GIT_NOSTR_REVISION
 built_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
 
@@ -229,7 +196,6 @@ cat > "$root/README.release.md" <<EOF
 Contents:
 - bin/zed-kask — the editor
 - bin/hkask-mcp-* — the 11 built-in MCP servers
-- bin/git-nostr and bin/git-remote-nostr — pinned NIP-34 Git transport helpers ($GIT_NOSTR_REVISION)
 - kask/assets/icons — application icons
 - install.sh and kask/scripts/build/install.sh — install this extracted archive
 - README.md — the full release and install documentation
@@ -248,11 +214,6 @@ EOF
 
 log "Verifying staged release..."
 "$root/bin/zed-kask" --help >/dev/null
-if [ "$target" = "$(rustc -vV | awk '/^host:/{print $2}')" ]; then
-    verify_git_nostr_tools "$root/bin"
-else
-    verify_git_nostr_tool_files "$root/bin"
-fi
 if command -v ldd >/dev/null 2>&1; then
     if ldd "$root/bin/zed-kask" 2>/dev/null | grep -q 'not found'; then
         log_error "The staged zed-kask has unresolved shared libraries:"

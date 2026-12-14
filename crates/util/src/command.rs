@@ -17,6 +17,23 @@ pub fn new_command(program: impl AsRef<OsStr>) -> Command {
     Command::new(program)
 }
 
+/// Environment variables that carry Nostr signing credentials into a child.
+///
+/// Git transport helpers, credential helpers, hooks, and any process spawned
+/// by a Git operation must never inherit these. The editor signs NIP-34 events
+/// in-process; a child only ever needs public repository data.
+pub const NOSTR_SIGNING_ENV_VARS: &[&str] = &["NOSTR_SECRET_KEY", "NOSTR_CLIENT_KEY"];
+
+/// Remove every Nostr signing credential from a Git/helper child command.
+///
+/// Call this after any caller-supplied environment has been applied, so a
+/// project or operation environment cannot re-introduce a signing secret.
+pub fn scrub_nostr_signing_env(command: &mut Command) {
+    for name in NOSTR_SIGNING_ENV_VARS {
+        command.env_remove(name);
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 pub type Child = smol::process::Child;
 

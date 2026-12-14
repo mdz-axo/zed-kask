@@ -6700,6 +6700,8 @@ dependencies = [
  "git_ui_core",
  "gpui",
  "hkask-git-nostr",
+ "hkask-tool-invoker",
+ "hkask-types",
  "indoc",
  "itertools 0.14.0",
  "language",

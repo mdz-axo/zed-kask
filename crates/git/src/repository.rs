@@ -3929,6 +3929,10 @@ impl GitBinary {
             command.env("GIT_INDEX_FILE", index_file_path);
         }
         command.envs(&self.envs);
+        // The editor signs NIP-34 events in-process. No Git child — including
+        // credential helpers, hooks, and remote transport helpers — may inherit
+        // a Nostr signing secret from the project or process environment.
+        util::command::scrub_nostr_signing_env(&mut command);
         command
     }
 
@@ -3961,6 +3965,9 @@ impl GitBinary {
         let mut command = self.build_command_with_config(&config, args);
         command.envs(env.iter());
         configure(&mut command);
+        // `env` is the project/operation environment and is applied after the
+        // base command's scrub, so scrub again before any spawn path.
+        util::command::scrub_nostr_signing_env(&mut command);
 
         match askpass {
             Some(delegate) => self.run_with_askpass(delegate, env, command).await,
@@ -4044,6 +4051,7 @@ impl GitBinary {
 
         #[cfg(target_os = "windows")]
         command.env("ZED_ASKPASS_SOCKET", ask_pass.socket_path());
+        util::command::scrub_nostr_signing_env(&mut command);
         let git_process = command.spawn()?;
 
         run_askpass_command(ask_pass, git_process).await
@@ -5975,6 +5983,46 @@ mod tests {
             "false",
             "log.showSignature should be disabled for untrusted repos"
         );
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    async fn test_remote_command_scrubs_nostr_signing_env(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        cx.executor().allow_parking();
+        let temp = tempfile::tempdir().unwrap();
+        let secret_log = temp.path().join("secret");
+        let client_log = temp.path().join("client");
+        let fake_git = temp.path().join("git");
+        fs::write(
+            &fake_git,
+            format!(
+                "#!/bin/sh\nprintf '%s' \"${{NOSTR_SECRET_KEY:-}}\" > \"{}\"\nprintf '%s' \"${{NOSTR_CLIENT_KEY:-}}\" > \"{}\"\nexit 0\n",
+                secret_log.display(),
+                client_log.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&fake_git, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let git = GitBinary::new(
+            fake_git,
+            temp.path().to_path_buf(),
+            temp.path().join(".git"),
+            cx.executor(),
+            true,
+        );
+        let env = HashMap::from_iter([
+            ("NOSTR_SECRET_KEY".to_string(), "secret".to_string()),
+            ("NOSTR_CLIENT_KEY".to_string(), "client".to_string()),
+        ]);
+        git.run_remote_command(None, &env, &["version"], |_| {})
+            .await
+            .expect("fake git runs");
+
+        assert_eq!(fs::read_to_string(secret_log).unwrap(), "");
+        assert_eq!(fs::read_to_string(client_log).unwrap(), "");
     }
 
     #[gpui::test]

@@ -83,16 +83,10 @@ seed_installed_state() {
         "$fake_home"
 
     ln -sf "$BIN_DIR/zed-kask" "$SYSTEM_BIN/zed-kask"
-    for tool in "${GIT_NOSTR_TOOLS[@]}"; do
-        ln -sf "$BIN_DIR/$tool" "$SYSTEM_BIN/$tool"
-    done
     printf 'cli\n' > "$BIN_DIR/zed-kask"
     local server
     for server in "${MCP_SERVERS[@]}"; do
         printf 'mcp %s\n' "$server" > "$BIN_DIR/$server"
-    done
-    for tool in "${GIT_NOSTR_TOOLS[@]}"; do
-        printf 'git-nostr-tool %s\n' "$tool" > "$BIN_DIR/$tool"
     done
     printf 'icon\n' > "$XDG_DATA_HOME/icons/hicolor/512x512/apps/zed-kask.png"
     printf 'icon\n' > "$XDG_DATA_HOME/icons/hicolor/1024x1024/apps/dev.zed-kask.Zed-Kask.png"
@@ -111,15 +105,9 @@ HKASK_REMOVE_CONFIG=true uninstall_hkask >"$log1" 2>&1 \
     || { cat "$log1"; fail "uninstall_hkask (HKASK_REMOVE_CONFIG=true) returned non-zero"; }
 
 [ ! -L "$SYSTEM_BIN/zed-kask" ] || fail "system symlink survived uninstall"
-for tool in "${GIT_NOSTR_TOOLS[@]}"; do
-    [ ! -L "$SYSTEM_BIN/$tool" ] || fail "Git Nostr Tools system symlink survived uninstall: $tool"
-done
 [ ! -e "$BIN_DIR/zed-kask" ]    || fail "zed-kask binary survived uninstall"
 for s in "${MCP_SERVERS[@]}"; do
     [ ! -e "$BIN_DIR/$s" ] || fail "MCP binary survived uninstall: $s"
-done
-for tool in "${GIT_NOSTR_TOOLS[@]}"; do
-    [ ! -e "$BIN_DIR/$tool" ] || fail "Git Nostr Tools binary survived uninstall: $tool"
 done
 [ ! -f "$XDG_DATA_HOME/icons/hicolor/512x512/apps/zed-kask.png" ] || fail "icon survived uninstall"
 [ ! -f "$XDG_DATA_HOME/applications/dev.zed-kask.Zed-Kask.desktop" ] || fail "desktop entry survived uninstall"
@@ -150,13 +138,7 @@ uninstall_hkask >"$log2" 2>&1 \
     || { cat "$log2"; fail "uninstall_hkask (default) returned non-zero"; }
 
 [ ! -L "$SYSTEM_BIN/zed-kask" ] || fail "system symlink survived default uninstall"
-for tool in "${GIT_NOSTR_TOOLS[@]}"; do
-    [ ! -L "$SYSTEM_BIN/$tool" ] || fail "Git Nostr Tools system symlink survived default uninstall: $tool"
-done
 [ ! -e "$BIN_DIR/zed-kask" ]    || fail "zed-kask binary survived default uninstall"
-for tool in "${GIT_NOSTR_TOOLS[@]}"; do
-    [ ! -e "$BIN_DIR/$tool" ] || fail "Git Nostr Tools binary survived default uninstall: $tool"
-done
 # config + data MUST survive — removal is opt-in.
 [ -f "$XDG_CONFIG_HOME/zed-kask/development_credentials" ] \
     || fail "config was removed without HKASK_REMOVE_CONFIG (must be opt-in)"

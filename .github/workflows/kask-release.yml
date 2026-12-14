@@ -27,10 +27,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version: '1.27.4'
-
       - name: Verify tag matches workspace version
         run: |
           set -euo pipefail
@@ -88,14 +84,9 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/mdz-axo/zed-kask/${GITHUB_REF_NAME}/script/install.sh" \
             | bash -s -- --binary --skip-corpora
           "$INSTALL_DIR/bin/zed-kask" --help >/dev/null
-          "$INSTALL_DIR/bin/git-nostr" -h >/dev/null
-          remote_rc=0
-          remote_help="$("$INSTALL_DIR/bin/git-remote-nostr" --help 2>&1)" || remote_rc=$?
-          [ "$remote_rc" -eq 1 ]
-          grep -Fq 'usage: git-remote-nostr' <<<"$remote_help"
           count="$(find "$INSTALL_DIR/bin" -maxdepth 1 -type f -name 'hkask-mcp-*' -perm /111 | wc -l)"
           if [ "$count" -ne 11 ]; then
             echo "expected 11 installed MCP servers, found $count" >&2
             exit 1
           fi
-          echo "Curl install smoke passed: zed-kask + 11 MCP servers + pinned Git Nostr Tools"
+          echo "Curl install smoke passed: zed-kask + 11 MCP servers"

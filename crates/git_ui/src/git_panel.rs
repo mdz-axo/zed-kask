@@ -5273,6 +5273,58 @@ impl GitPanel {
     pub(crate) fn git_clone(&mut self, repo: String, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = self.workspace.clone();
 
+        if repo.trim_start().starts_with("nostr://") {
+            let identity_url = repo.trim().to_string();
+            cx.spawn_in(window, async move |_, cx| {
+                match crate::nostr_remote_ui::resolve_nostr_repository(&identity_url).await {
+                    Ok(resolved) => {
+                        let Some(object_url) = resolved.clone_urls.first().cloned() else {
+                            cx.update(|window, cx| {
+                                let _ = window.prompt(
+                                    PromptLevel::Critical,
+                                    "Git Nostr clone failed",
+                                    Some("The verified announcement advertises no clone URLs."),
+                                    &["OK"],
+                                    cx,
+                                );
+                            })
+                            .ok();
+                            return;
+                        };
+                        let nostr = crate::clone::NostrClone {
+                            identity_url: identity_url.into(),
+                            object_url: object_url.into(),
+                            push_url: None,
+                        };
+                        cx.update(|window, cx| {
+                            crate::clone::clone_nostr_and_open(
+                                nostr,
+                                workspace,
+                                window,
+                                cx,
+                                Arc::new(|_workspace: &mut workspace::Workspace, _window, _cx| {}),
+                            );
+                        })
+                        .ok();
+                    }
+                    Err(error) => {
+                        cx.update(|window, cx| {
+                            let _ = window.prompt(
+                                PromptLevel::Critical,
+                                "Git Nostr clone failed",
+                                Some(&error.to_string()),
+                                &["OK"],
+                                cx,
+                            );
+                        })
+                        .ok();
+                    }
+                }
+            })
+            .detach();
+            return;
+        }
+
         crate::clone::clone_and_open(
             repo.into(),
             workspace,

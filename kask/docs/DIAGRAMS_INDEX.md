@@ -182,7 +182,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-BRIDGE-004 | BuiltinMcpServer allowlists | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21` | MCP_SPEC | constrained-by |
 | DIAG-BRIDGE-006 | deferred composition and fallback identity | `crates/zed/src/main.rs:1436-1451` | code-only — no published reference model cited | — |
 | DIAG-BRIDGE-007 | shared store/hook installation | `crates/zed/src/main.rs:1684-1800` | SQLCIPHER, DATA_SYSTEMS | constrained-by |
-| DIAG-BRIDGE-008 | NIP-34 signing/relay metadata ↔ Git object transport | `crates/fs/src/fs.rs:1404-1442`; `kask/crates/kask_bridge/src/nostr_signing.rs:688-691,1030-1052,1572-1574`; `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs:52-62`; `kask/scripts/git-nostr-readonly.sh:22-32` | code-only — no published reference model cited | — |
+| DIAG-BRIDGE-008 | NIP-34 signing/relay metadata ↔ Git object transport | `crates/util/src/command.rs`; `crates/git/src/repository.rs`; `kask/crates/kask_bridge/src/nostr_signing.rs`; `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs` | code-only — no published reference model cited | — |
 | DIAG-CAP-001 | tool-port types and runaway cap | `kask/crates/hkask-mcp/src/tool_port.rs:26-84` | GOOD_REG | constrained-by |
 | DIAG-CAP-002 | metering/dispatch flow | `kask/crates/hkask-mcp/src/runtime.rs:1864-1975` | GOOD_REG, MCP_SPEC | constrained-by |
 | DIAG-COND-002 | condenser types/profile routing | `kask/crates/hkask-condenser/src/types.rs:27-82` | DEEP_MODULES | constrained-by |
@@ -206,7 +206,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-MEM-ARCH | editor/bridge/memory/storage lanes | `kask/crates/kask_bridge/src/memory.rs:86-119` | SQLCIPHER, SQLITE_VEC, DATA_SYSTEMS, WOZNIAK_MEMORY | constrained-by |
 | DIAG-MEM-THERAPY-TOOLS | therapy tools → curator.db | `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:924` | PKO | constrained-by |
 | DIAG-MEM-WHO | public/private memory access boundaries | `kask/crates/kask_bridge/src/memory/ingest.rs:211-555` | SQLCIPHER | constrained-by |
-| DIAG-NOSTR-GIT-001 | reviewed pin → source/release/CI → atomic install → offline verification | `kask/scripts/build/git-nostr-tools.sh:11-139`; `kask/scripts/build/install.sh:243-270,405-508,525-590`; `kask/scripts/build/package-release.sh:120-260` | code-only — no published reference model cited | — |
+| DIAG-NOSTR-GIT-001 | Rust-native nostr:// resolution → verified clone URLs → Git object store | `kask/crates/hkask-git-nostr/src/hkask_git_nostr.rs`; `kask/mcp-servers/hkask-mcp-nostr-client/src/server/repository.rs`; `crates/util/src/command.rs` | code-only — no published reference model cited | — |
 | DIAG-ONT-001 | bridge crate and dependent set | `kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` | DATACUBE, PKO | constrained-by |
 | DIAG-ONT-002 | dual-axis/domain-supplement dispatch | `kask/crates/hkask-bridge-ontology/src/axis.rs:203-381` | DATACUBE, PKO | constrained-by |
 | DIAG-PLAN-EXPERIMENTATION-READMODEL-001 | store/read model/review and selection invariants | `kask/crates/hkask-experimentation/src/read_model.rs:79` | DEEP_MODULES, DATA_SYSTEMS | constrained-by |

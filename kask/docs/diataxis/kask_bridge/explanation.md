@@ -141,13 +141,13 @@ status: VERIFIED
 
 The Nostr client and relay carry signed NIP-34 metadata; they do not carry Git
 packfiles. When an operator explicitly clones or fetches a `nostr://` remote,
-the pinned `git-nostr` and `git-remote-nostr` helpers resolve the announcement
-and ref state, then fetch commits, trees, and blobs from the selected Git
-object store. The editor still owns NIP-34 signing and approval, while the
-helper environment has the signing variables removed
-(`crates/fs/src/fs.rs:1404-1442`; `kask/scripts/git-nostr-readonly.sh:22-32`).
-This separation lets repository identity and collaboration events use Nostr
-without turning the relay into a Git object host.
+the Rust-native transport resolves the verified announcement to its advertised
+clone URLs, then fetches commits, trees, and blobs from the selected Git object
+store. The editor still owns NIP-34 signing and approval, and every Git child
+has the signing variables removed (`crates/util/src/command.rs`;
+`crates/git/src/repository.rs`). This separation lets repository identity and
+collaboration events use Nostr without turning the relay into a Git object
+host or requiring an external transport helper.
 
 ```mermaid
 sequenceDiagram
@@ -156,7 +156,7 @@ sequenceDiagram
     participant Client as nostr-client
     participant Editor as kask_bridge
     participant Relay as local relay
-    participant Helpers as Git helpers
+    participant Transport as Rust transport
     participant Host as Git object store
 
     Client->>Editor: SignNostrGitNip34 request
@@ -164,26 +164,26 @@ sequenceDiagram
     Editor->>Editor: validate policy and sign
     Editor-->>Client: verified signed event
     Client->>Relay: publish NIP-34 metadata
-    Operator->>Helpers: clone or fetch nostr://...
-    Helpers->>Relay: resolve announcement and ref state
-    Relay-->>Helpers: signed metadata
-    Helpers->>Host: fetch Git objects and packfiles
-    Host-->>Helpers: commits, trees, blobs
+    Operator->>Transport: clone or fetch nostr://...
+    Transport->>Relay: resolve verified announcement
+    Relay-->>Transport: clone URLs and signed metadata
+    Transport->>Host: fetch Git objects and packfiles
+    Host-->>Transport: commits, trees, blobs
     Note over Relay,Host: Relay carries signed metadata; backing host carries Git objects
-    Note over Editor,Helpers: Signing keys stay in the editor; helper environments scrub them
+    Note over Editor,Transport: Signing keys stay in the editor; Git children scrub them
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-008
 verified_date: 2026-12-13
-verified_against: crates/fs/src/fs.rs:1404-1442 (helper preflight and secret scrubbing); kask/crates/kask_bridge/src/nostr_signing.rs:688-691,1030-1052,1572-1574 (NIP-34 admission and editor signing); kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs:52-62 (signed-event relay boundary); kask/scripts/git-nostr-readonly.sh:22-32 (read-only helper environment)
+verified_against: crates/util/src/command.rs (central Nostr signing-env scrub); crates/git/src/repository.rs (Git child scrub after caller env); kask/crates/kask_bridge/src/nostr_signing.rs (NIP-34 admission and editor signing); kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs (signed-event relay boundary)
 status: VERIFIED
 -->
 
 The managed transport server, operation receipts, and panel-visible queued/
 running/succeeded/failed transport states are **not implemented**. The current
-capability is the editor-gated NIP-34 control plane plus the pinned external
-Git helpers and their read-only wrapper.
+capability is the editor-gated NIP-34 control plane plus Rust-native object
+transport.
 
 ### Related
 

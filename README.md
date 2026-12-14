@@ -47,7 +47,7 @@ Four native GPUI panels extend the steering surface:
 
 - **Kanban panel** (`kanban_panel`) — persistent, auto-refreshing kata-kanban boards with create/edit/spawn/delete actions alongside a Steer conversation.
 - **Media panel** (`media_panel`) — Library and Asset workspace viewer over a Steer curator conversation driving `hkask-mcp-media`, with structural extraction of tool-returned `display_hint` assets.
-- **Nostr panel** (`nostr_panel`) — read-first event timeline, conversation, and local-relay state viewer over a Steer curator conversation driving the Nostr MCP servers. No key ever reaches the panel or servers; publishing tools (notes, articles, profiles, highlights, NIP-34 Git with installer-pinned `git-nostr`/`git-remote-nostr` helpers, NIP-100 Kanban, replaceable lists, reactions/replies/reposts, and NIP-57/NIP-61 zaps) request editor-side signing with per-post operator approval (high-impact operations and zaps always require approval and are never bypassed by `kask.nostr.autopublish`).
+- **Nostr panel** (`nostr_panel`) — read-first event timeline, conversation, and local-relay state viewer over a Steer curator conversation driving the Nostr MCP servers. No key ever reaches the panel or servers; publishing tools (notes, articles, profiles, highlights, Rust-native NIP-34 Git, NIP-100 Kanban, replaceable lists, reactions/replies/reposts, and NIP-57/NIP-61 zaps) request editor-side signing with per-post operator approval (high-impact operations and zaps always require approval and are never bypassed by `kask.nostr.autopublish`).
 - **Scenarios panel** (`scenarios_panel`) — center-pane workspace for building, maintaining, and evolving scenario projects backed by `hkask-mcp-scenarios`. Three synchronized views of one project: a WIP-limited **Scenario Kanban** (active work columns vs. clock-driven Live Monitoring / Due / Resolved bands, with linked kata-kanban board drift detection), an **Event-Tree DAG** (probability deltas, plain-language If-Then conditional rules, one-click Commit Update into `scenario_propagate` / `scenario_recompute_posteriors`), and a chronological **Timeline** (Tactical/Strategic/Long-Term lanes, decision-deadline bar, overdue alerts, early-warning signposts, belief-update history). Steer mode advertises the scenarios server's tools; human-gated inline forms cover `scenario_declare`, `scenario_score`, and signpost creation. D115.
 
 Each panel attaches a per-context system-prompt overlay via `hkask_steer`, with advertised tool lists generated mechanically from each server's `TOOL_NAMES` and verified by tests so renames degrade loudly rather than silently. Outside the panels, fenced `media`, `graph`, `kanban`, and `scenarios` blocks also render inline as native widgets in any agent conversation (D18). The View menu also carries an **Extensions** item for the extension surface.
@@ -141,12 +141,10 @@ curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/ins
 
 The installer downloads the release archive, verifies it against the
 published SHA-256 checksum (a corruption/tamper check), then installs
-`zed-kask`, all 11 `hkask-mcp-*` MCP server binaries, and the pinned
-`git-nostr`/`git-remote-nostr` helpers to `~/.local/bin`, along with the
-application icon/desktop entry and the pinned Lean/Lake toolchain. The binary
-archive includes the helpers, so this route does not require Go. An older
-archive without them uses a visible, pinned build fallback and therefore
-requires Go 1.27.4 or newer.
+`zed-kask` and all 11 `hkask-mcp-*` MCP server binaries to `~/.local/bin`,
+along with the application icon/desktop entry and the pinned Lean/Lake
+toolchain. NIP-34 Git operations are Rust-native; no Go toolchain or external
+Git transport helper is installed.
 
 To inspect the bootstrap before running it:
 
@@ -189,13 +187,10 @@ export PATH="$HOME/.local/bin:$PATH"
 ```bash
 zed-kask --help
 ls ~/.local/bin/hkask-mcp-*
-command -v git-nostr git-remote-nostr
-git nostr -h
 ```
 
 The first command prints the editor's command-line help; the second lists the
-installed MCP servers. The last two verify the installed NIP-34 Git helpers
-and the `git nostr` subcommand without contacting a repository or relay.
+installed MCP servers.
 
 If you installed the corpus, verify it and its sealed run identity:
 
@@ -220,14 +215,13 @@ from your local checkout), installs system dependencies via `script/linux`,
 installs the Rust toolchain if needed, provisions the pinned Lean/Lake
 toolchain via verified Elan (plain `cargo build` remains offline), builds
 `zed` and all 11 `hkask-mcp-*` MCP server binaries with `cargo` (using
-`[profile.release-mcp]` for the servers), builds the pinned Git Nostr Tools
-with Go, and installs everything to `~/.local/bin`.
+`[profile.release-mcp]` for the servers), and installs everything to
+`~/.local/bin`.
 
 #### 1. Prerequisites
 
-You need `git`, `curl`, Go 1.27.4 or newer for the pinned Git Nostr Tools
-build, and a terminal with `sudo`, `doas`, or root available for the package
-installation. For full media and PDF functionality, also
+You need `git`, `curl`, and a terminal with `sudo`, `doas`, or root available
+for the package installation. For full media and PDF functionality, also
 install the media/PDF packages from step 1 of the binary route (`ffmpeg`
 and `poppler-utils` on Debian/Ubuntu; `ffmpeg` and `poppler` on Arch):
 `script/linux` installs build dependencies, not those runtime tools.
@@ -294,13 +288,6 @@ curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/ins
 
 To update from a local checkout, rebuild from source with
 `bash script/install.sh --source`. There is no in-app updater.
-
-Git Nostr Tools are updated deliberately through the canonical pin in
-`kask/scripts/build/git-nostr-tools.sh` (`GIT_NOSTR_REVISION`). Change that
-revision in a reviewed change, run
-`bash kask/scripts/build/check-git-nostr-tools.sh --build`, then rebuild the
-release artifacts. CI uses the same pin; no install path silently follows
-`@latest`.
 
 ## License
 

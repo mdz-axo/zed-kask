@@ -16,7 +16,7 @@ mds_categories: [domain, composition, trust, lifecycle]
 
 The Nostr relay server (D105) runs an in-process loopback WebSocket relay (`127.0.0.1:<port>`) backed by an unencrypted LMDB event archive under `{data_dir}/mcp/nostr-relay/events`, admitting only verified public events authored by public keys on the operator's allowlist.[^nip-01][^nip-11] It holds no Nostr key, receives no credentials (`credentials: &[]`), and never signs or pushes events out to public relays.
 
-The relay does not install or spawn Git transport helpers. `git-nostr` and `git-remote-nostr` are pinned product dependencies of the editor's NIP-34 integration: source builds compile them through `kask/scripts/build/git-nostr-tools.sh`, and release archives ship the same revision for binary installs. This keeps Git object transport outside the relay's signed-event archive boundary.
+The relay does not install or spawn Git transport processes. NIP-34 Git transport is Rust-native: the editor resolves verified announcements through `nostr-client` and runs ordinary Git against the advertised object store. This keeps Git object transport outside the relay's signed-event archive boundary.
 
 ## Architecture & admission perimeter
 
