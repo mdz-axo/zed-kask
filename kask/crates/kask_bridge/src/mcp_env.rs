@@ -1336,10 +1336,14 @@ mod tests {
         );
     }
 
-    /// Only the Nostr client server's config allowlist admits the two
-    /// names; every other server, the relay included, is filtered clear.
+    /// The audited nostr-client stack runs in two servers: the standalone
+    /// `nostr-client` and `git-nostr`, which embeds an in-process
+    /// NostrClientServer for NIP-34 resolution/publication and therefore
+    /// needs the same identity and Git relay scope. Blossom is media, not
+    /// Git, so it stays client-only; every other server, the relay included,
+    /// is filtered clear.
     #[test]
-    fn nostr_settings_identity_reaches_only_the_client_server() {
+    fn nostr_settings_identity_reaches_only_the_nostr_consumers() {
         let env = nostr_identity_settings().mcp_env();
         for key in NOSTR_CLIENT_KEYS {
             assert!(env.contains_key(key), "the control: {key} is emitted");
@@ -1347,9 +1351,11 @@ mod tests {
         for server in crate::BUILT_IN_MCP_SERVERS {
             let filtered = crate::mcp_servers::filter_config_env_for_server(server.id, &env);
             for key in NOSTR_CLIENT_KEYS {
+                let expected = server.id == "nostr-client"
+                    || (server.id == "git-nostr" && key != "HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS");
                 assert_eq!(
                     filtered.contains_key(key),
-                    server.id == "nostr-client",
+                    expected,
                     "{key} for server {}",
                     server.id
                 );

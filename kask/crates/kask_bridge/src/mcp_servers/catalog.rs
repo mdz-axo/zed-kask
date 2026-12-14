@@ -437,6 +437,10 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             "HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS",
             "HKASK_GIT_NOSTR_VISIBILITY",
             "HKASK_GIT_NOSTR_BACKING_HOST",
+            // Operator override for the GitHub REST API base (GitHub
+            // Enterprise or a verification fake). Not settings-backed:
+            // forwarded from the parent environment like GIT_SSH_COMMAND.
+            "HKASK_GIT_NOSTR_GITHUB_API_URL",
             "HKASK_GIT_NOSTR_GITLAB_URL",
             "HKASK_GIT_NOSTR_HOSTING_NAMESPACE",
             "HKASK_GIT_NOSTR_CUSTOM_CLONE_BASE_URL",

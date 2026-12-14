@@ -14,11 +14,14 @@ use crate::git::Git;
 pub const GITHUB_CREDENTIAL_URL: &str = "https://zed-kask.invalid/git-nostr/github";
 pub const GITLAB_CREDENTIAL_URL: &str = "https://zed-kask.invalid/git-nostr/gitlab";
 pub const CUSTOM_CREDENTIAL_URL: &str = "https://zed-kask.invalid/git-nostr/custom";
-const UPSTREAM_GITHUB_CREDENTIAL_URL: &str = "https://api.github.com/git-nostr.dev";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostingSettings {
     pub default_provider: String,
+    /// GitHub REST API base. Defaults to github.com; an operator override
+    /// (`HKASK_GIT_NOSTR_GITHUB_API_URL`) points the same code path at a
+    /// GitHub Enterprise or verification fake without a settings field.
+    pub github_api_url: String,
     pub gitlab_url: String,
     pub namespace: String,
     pub custom_clone_base_url: String,
@@ -31,6 +34,7 @@ impl Default for HostingSettings {
     fn default() -> Self {
         Self {
             default_provider: "github".to_string(),
+            github_api_url: "https://api.github.com".to_string(),
             gitlab_url: "https://gitlab.com".to_string(),
             namespace: String::new(),
             custom_clone_base_url: String::new(),
@@ -54,6 +58,8 @@ impl HostingSettings {
             } else {
                 provider
             },
+            github_api_url: non_empty(value("HKASK_GIT_NOSTR_GITHUB_API_URL"))
+                .unwrap_or(defaults.github_api_url),
             gitlab_url: non_empty(value("HKASK_GIT_NOSTR_GITLAB_URL"))
                 .unwrap_or(defaults.gitlab_url),
             namespace: value("HKASK_GIT_NOSTR_HOSTING_NAMESPACE"),
@@ -140,7 +146,8 @@ impl HostingProvider {
         }
         let username = match self {
             Self::GitHub => {
-                github_get::<GitHubUser>(token, "https://api.github.com/user")
+                let base = settings.github_api_url.trim_end_matches('/');
+                github_get::<GitHubUser>(token, &format!("{base}/user"))
                     .await?
                     .login
             }
@@ -173,7 +180,8 @@ impl HostingProvider {
                     .await?
                     .ok_or_else(|| "no GitHub login; run Git Nostr login first".to_string())?;
                 let owner = if settings.namespace.is_empty() {
-                    github_get::<GitHubUser>(&token, "https://api.github.com/user")
+                    let base = settings.github_api_url.trim_end_matches('/');
+                    github_get::<GitHubUser>(&token, &format!("{base}/user"))
                         .await?
                         .login
                 } else {
@@ -248,10 +256,11 @@ impl HostingProvider {
                 let token = github_token(git)
                     .await?
                     .ok_or_else(|| "no GitHub login; run Git Nostr login first".to_string())?;
+                let base = settings.github_api_url.trim_end_matches('/');
                 let create_url = if settings.namespace.is_empty() {
-                    "https://api.github.com/user/repos".to_string()
+                    format!("{base}/user/repos")
                 } else {
-                    format!("https://api.github.com/orgs/{}/repos", settings.namespace)
+                    format!("{base}/orgs/{}/repos", settings.namespace)
                 };
                 let response = http_client()?
                     .post(create_url)
@@ -471,17 +480,9 @@ async fn gitlab_error(action: &str, response: reqwest::Response) -> String {
 }
 
 async fn github_token(git: &Git) -> StringResult<Option<String>> {
-    if let Some((_, token)) = credential_fill(git, GITHUB_CREDENTIAL_URL).await? {
-        return Ok(Some(token));
-    }
-    if let Some((_, stored)) = credential_fill(git, UPSTREAM_GITHUB_CREDENTIAL_URL).await? {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&stored) {
-            if let Some(token) = value.get("AccessToken").and_then(|v| v.as_str()) {
-                return Ok(Some(token.to_string()));
-            }
-        }
-    }
-    Ok(None)
+    Ok(credential_fill(git, GITHUB_CREDENTIAL_URL)
+        .await?
+        .map(|(_, token)| token))
 }
 
 async fn gitlab_token(git: &Git) -> StringResult<Option<String>> {

@@ -45,9 +45,19 @@ state first.
 `kask.nostr.git.default_backing_host` selects `github`, `gitlab`, or `custom`.
 GitHub and GitLab use their HTTP APIs with tokens stored in the user's Git
 credential helpers (`git credential approve`), never in settings or operation
-records. Custom provisioning creates a real bare repository over SSH
-(`custom_ssh_target` + `custom_repo_root`) or on the local filesystem, with
-`custom_clone_base_url` / `custom_push_base_url` as the advertised endpoints.
+records. GitHub's API base defaults to `https://api.github.com`; the operator
+override `HKASK_GIT_NOSTR_GITHUB_API_URL` (forwarded through the catalog's
+`config_env`, not a `kask.nostr.git` setting) points the same code path at a
+GitHub Enterprise instance or a verification fake. Custom provisioning creates
+a real bare repository over SSH (`custom_ssh_target` + `custom_repo_root`) or
+on the local filesystem, with `custom_clone_base_url` /
+`custom_push_base_url` as the advertised endpoints.
+
+`tests/hosting_api.rs` verifies both providers' login, plan, and provision
+paths against a loopback fake REST server: URL construction, `Bearer` and
+`PRIVATE-TOKEN` auth headers, user/org repository creation, namespace
+resolution, form encoding, and API error mapping. Live GitHub/GitLab calls
+remain unexecuted pending credentials and explicit authorization.
 
 ## Backup and restore
 
