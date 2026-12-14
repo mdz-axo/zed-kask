@@ -1,3 +1,13 @@
+---
+title: "almost.green Nightly Dogfood Adapter"
+audience: [developers, operators, agents]
+last_updated: 2026-12-13
+version: "0.1.0"
+status: "Active"
+domain: "Composition"
+mds_categories: [domain, composition, trust, lifecycle]
+---
+
 # almost.green Nightly dogfood adapter
 
 `kask/scripts/dogfood-almost-green.sh` runs the existing zed-kask validation
