@@ -91,7 +91,8 @@ action into the `PopoverMenu` (a menu entry is not a target-width violation).
 
 Produce a JSON object with:
 - `remedies`: array of {failing_gate, remedy, code_pattern, reference} — one per gate in `failing_gates`, `probe_narrow_300` or `probe_labels_plus_30pct`, and one per minimum-target violation
-- `revised_layout`: description of the revised element tree after remedies
+- `revised_layout`: object describing the revised element tree after
+  remedies — `{element, children: [...], notes}`; not a free-text string
 - `codebase_pattern_reference`: "agent_panel.rs render_panel_options_menu" (the PopoverMenu pattern)
 
 For each remedy, provide the exact Rust code snippet the engineer should write. Do not describe the pattern in prose — show the code.

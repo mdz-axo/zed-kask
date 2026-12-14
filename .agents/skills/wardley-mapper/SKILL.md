@@ -129,17 +129,22 @@ Copyable `render_template` contexts (field names from each contract):
 
 | component_names | movements | recommendations | pass | why |
 |---|---|---|---|---|
-| Auth, DB | Auth commoditize | Auth @ 0.8 | true | inventoried name, confidence in range |
+| Auth, DB | Auth commoditize | Auth @ 0.8 | true | inventoried name, matching movement, confidence in range |
 | Auth | Billing **missing** | Billing @ 0.5 | true | a missing-movement component is admissible; `valid_names` = [Auth, Billing] |
 | Auth | Billing drift | Billing @ 0.5 | false | only `missing` admits a name outside the inventory |
 | Auth | — | Billing @ 0.5 | false | `failing_indices` [0] |
 | Auth | — | Auth @ 1.2 / −0.1 / "0.5" | false | out of range, out of range, not a number |
-| Auth | — | Auth @ 0.0, Auth @ 1.0 | true | the bounds are inclusive |
-| Auth | — | Auth @ 0.5, Nope @ 0.5 | false | `failing_indices` [1] |
+| Auth | — | Auth @ 0.0, Auth @ 1.0 | false | every recommendation needs a movement row |
+| Auth | — | Auth @ 0.5, Nope @ 0.5 | false | `failing_indices` [0,1] |
+| Auth | Auth commoditize, DB invest | Auth @ 0.0, DB @ 1.0 | true | both recommendations carry movement rows |
 | Auth | — | (empty) | false | no recommendations is not a pass |
 | null inputs | | | false | |
 
-`WM-1` receipts (2026-10-01, backfill pass) over the convergence gate: zero unclassified components and zero unresolved dependencies → `true`; one unresolved dependency → `false`.
+`WM-1` receipts cover a nonblank user-need anchor, stage-band/dependency
+closure, and duplicate-name rejection (two `API` components fail). A
+`synthesize-recommendations` render with a nonempty `previous_map` array was
+checked on 2026-12-14; the drift section renders and `previous_map` is a
+structured array, not a serialized string.
 
 Before this repair `WM-2` took `valid_names` as a hand-assembled union of the inventory and the missing-movement names.
 

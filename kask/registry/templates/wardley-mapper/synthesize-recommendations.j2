@@ -5,7 +5,7 @@ contract:
     current_map: array
     user_need: string
     previous_map:
-      type: string
+      type: array|null
       required: false
   output:
     movements: array
@@ -26,6 +26,9 @@ You are a Wardley mapping strategist. Analyze the classified value-chain map for
 
 ## Input — Previous Map (for drift detection, if provided)
 {{ previous_map | default('No previous map — skip drift analysis.') }}
+
+`previous_map` is either an array of prior component objects or null; a
+nonempty array is the structured prior map, not a serialized JSON string.
 
 ## Movement Analysis Dimensions
 

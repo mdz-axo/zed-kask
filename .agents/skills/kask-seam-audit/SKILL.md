@@ -210,7 +210,7 @@ Copyable `render_template` context blocks (variable names from each template's `
 ```json
 {
   "target": { "file": "...", "function": "render_card", "element_tree": "..." },
-  "act_result": { "remedies": [], "revised_layout": "...", "codebase_pattern_reference": "agent_panel.rs render_panel_options_menu" },
+  "act_result": { "remedies": [], "revised_layout": {"element": "row", "children": [], "notes": "remediated layout"}, "codebase_pattern_reference": "agent_panel.rs render_panel_options_menu" },
   "decide_result": { "<the whole KSA-1 result object for the revised layout>": "" }
 }
 ```
