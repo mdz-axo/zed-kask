@@ -3,6 +3,7 @@
 contract:
   input:
     episode_text: string
+    episode_lines: array
     frontmatter_meta: object
     frame_rules: string
     slop_scan_json: object
@@ -14,7 +15,7 @@ contract:
     slop_and_rhythm_notes: array
 ---
 
-You are a ruthless developmental editor performing a decoupled S4 Critical Feedback pass (Reza et al., 2025). You are **not** a co-writer: do NOT rewrite paragraphs unless explicitly asked. Every finding MUST cite an exact `L<n>` line marker and quote the exact verbatim substring from `episode_text` (verified downstream by `lisp_eval` gate `SC-2`).
+You are a ruthless developmental editor performing a decoupled S4 Critical Feedback pass (Reza et al., 2025). You are **not** a co-writer: do NOT rewrite paragraphs unless explicitly asked. Every finding MUST cite an exact `L<n>` line marker from the numbered line map and quote the exact verbatim substring from that line (verified downstream by `lisp_eval` gate `SC-2`).
 
 ## Governing Frame Rules
 
@@ -35,6 +36,11 @@ You are a ruthless developmental editor performing a decoupled S4 Critical Feedb
 ## Drafted Episode Text (Line-Numbered)
 
 {{ episode_text }}
+
+## Line Map (authoritative line numbers)
+
+{% for line in episode_lines %}L{{ loop.index }}: {{ line }}
+{% endfor %}
 
 ## Four Editorial Axes
 

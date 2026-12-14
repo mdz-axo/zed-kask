@@ -242,7 +242,8 @@ Act:   Phase 5 (author-declared convergence; author Final Say & Local Rule-Break
 
 ```json
 {
-  "episode_text": "<string: full drafted episode text with line numbers L1..Ln>",
+  "episode_text": "<string: full drafted episode text>",
+  "episode_lines": ["<line 1 text>", "<line 2 text>"],
   "frontmatter_meta": {
     "episode": 1,
     "register": "notebook",
@@ -267,16 +268,47 @@ Act:   Phase 5 (author-declared convergence; author Final Say & Local Rule-Break
    draft), and `observation` (cut-question or note — never an
    unrequested rewrite).
 3. Run **`lisp_eval` gate `SC-2` (Citation Grounding Gate)** to verify
-   every finding quotes a real span from `episode_text` and carries a
-   non-blank `L<n>` line marker:
-   - form: `(begin (define valid-item (lambda (item text) (if (not (listp item)) false (let ((ln (assoc "line" item)) (qt (assoc "quote" item))) (and (stringp ln) (starts-with "L" ln) (> (length ln) 1) (stringp qt) (not (string= "" qt)) (string-contains qt text)))))) (define all-valid (lambda (xs text) (if (is_null xs) true (and (valid-item (car xs) text) (all-valid (cdr xs) text))))) (and (listp findings) (stringp episode_text) (all-valid findings episode_text)))`
-   - env: `{ "findings": <concatenated list of all critique items>, "episode_text": <raw episode body string> }`
+   every finding names an existing numeric `L<n>` line, quotes a span from
+   that exact line, and carries a non-blank `observation`. `episode_lines`
+   must be the exact line partition of `episode_text` (joining it with `\n`
+   must reproduce `episode_text`); the gate generates canonical `L1..Ln`
+   markers, so `Lx`, `L0`, out-of-range markers, and wrong-line quotes fail:
+   - form:
+     ```lisp
+     (begin
+       (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x))))))
+       (define digit (lambda (n) (cond ((= n 0) "0") ((= n 1) "1") ((= n 2) "2") ((= n 3) "3") ((= n 4) "4") ((= n 5) "5") ((= n 6) "6") ((= n 7) "7") ((= n 8) "8") ((= n 9) "9") (t ""))))
+       (define div10 (lambda (n) (if (< n 10) 0 (+ 1 (div10 (- n 10))))))
+       (define mod10 (lambda (n) (if (< n 10) n (mod10 (- n 10)))))
+       (define int->str (lambda (n) (if (< n 10) (digit n) (concat (int->str (div10 n)) (digit (mod10 n))))))
+       (define marker-for (lambda (n) (concat "L" (int->str n))))
+       (define line-at (lambda (marker n lines) (if (is_null lines) nil (if (string= marker (marker-for n)) (car lines) (line-at marker (+ n 1) (cdr lines))))))
+       (define join-lines (lambda (xs) (if (is_null xs) "" (if (is_null (cdr xs)) (car xs) (concat (car xs) "\n" (join-lines (cdr xs)))))))
+       (define all-strings (lambda (xs) (if (is_null xs) t (and (stringp (car xs)) (all-strings (cdr xs))))))
+       (define safe-contains (lambda (needle haystack) (if (<= (length needle) (length haystack)) (string-contains needle haystack) false)))
+       (define valid-item (lambda (item lines) (if (not (listp item)) false (let ((ln (assoc "line" item)) (qt (assoc "quote" item)) (obs (assoc "observation" item))) (if (not (stringp ln)) false (let ((line-text (line-at ln 1 lines))) (and (stringp line-text) (stringp qt) (not (string= "" qt)) (safe-contains qt line-text) (stringp obs) (not (string= "" obs)))))))))
+       (define all-valid (lambda (xs lines) (if (is_null xs) true (and (valid-item (car xs) lines) (all-valid (cdr xs) lines)))))
+       (and (is-array findings)
+            (is-array episode_lines)
+            (stringp episode_text)
+            (all-strings episode_lines)
+            (string= episode_text (join-lines episode_lines))
+            (all-valid findings episode_lines)))
+     ```
+   - env: `{ "findings": <concatenated list of all critique items>, "episode_text": <raw episode body string>, "episode_lines": <exact line partition of episode_text, without newline terminators> }`
    - receipts:
      ```lisp-receipts
-     {"gate":"SC-2","case":"grounded-finding-passes","env":{"findings":[{"line":"L5","quote":"which meant that"}],"episode_text":"He paused, which meant that the room fell quiet."},"expected":true}
-     {"gate":"SC-2","case":"fabricated-quote-fails","env":{"findings":[{"line":"L5","quote":"shadows danced"}],"episode_text":"He paused, which meant that the room fell quiet."},"expected":false}
-     {"gate":"SC-2","case":"bare-L-marker-fails","env":{"findings":[{"line":"L","quote":"which meant that"}],"episode_text":"He paused, which meant that the room fell quiet."},"expected":false}
-     {"gate":"SC-2","case":"non-list-findings-fails","env":{"findings":"bad","episode_text":"real text"},"expected":false}
+     {"gate":"SC-2","case":"grounded-finding-passes","env":{"findings":[{"line":"L1","quote":"which meant that","observation":"cut the explanation"}],"episode_text":"He paused, which meant that the room fell quiet.","episode_lines":["He paused, which meant that the room fell quiet."]},"expected":true}
+     {"gate":"SC-2","case":"grounded-multiline-finding-passes","env":{"findings":[{"line":"L2","quote":"room fell quiet","observation":"keep the image"}],"episode_text":"He paused.\nHe paused, which meant that the room fell quiet.","episode_lines":["He paused.","He paused, which meant that the room fell quiet."]},"expected":true}
+     {"gate":"SC-2","case":"fabricated-quote-fails","env":{"findings":[{"line":"L1","quote":"shadows danced","observation":"cut"}],"episode_text":"He paused, which meant that the room fell quiet.","episode_lines":["He paused, which meant that the room fell quiet."]},"expected":false}
+     {"gate":"SC-2","case":"wrong-line-quote-fails","env":{"findings":[{"line":"L1","quote":"shadows danced","observation":"cut"}],"episode_text":"He paused, which meant that the room fell quiet.\nShadows danced.","episode_lines":["He paused, which meant that the room fell quiet.","Shadows danced."]},"expected":false}
+     {"gate":"SC-2","case":"nonnumeric-marker-fails","env":{"findings":[{"line":"Lx","quote":"which meant that","observation":"cut"}],"episode_text":"He paused, which meant that the room fell quiet.","episode_lines":["He paused, which meant that the room fell quiet."]},"expected":false}
+     {"gate":"SC-2","case":"out-of-range-line-fails","env":{"findings":[{"line":"L9","quote":"which meant that","observation":"cut"}],"episode_text":"He paused, which meant that the room fell quiet.","episode_lines":["He paused, which meant that the room fell quiet."]},"expected":false}
+     {"gate":"SC-2","case":"bare-L-marker-fails","env":{"findings":[{"line":"L","quote":"which meant that","observation":"cut"}],"episode_text":"He paused, which meant that the room fell quiet.","episode_lines":["He paused, which meant that the room fell quiet."]},"expected":false}
+     {"gate":"SC-2","case":"blank-observation-fails","env":{"findings":[{"line":"L1","quote":"which meant that","observation":""}],"episode_text":"He paused, which meant that the room fell quiet.","episode_lines":["He paused, which meant that the room fell quiet."]},"expected":false}
+     {"gate":"SC-2","case":"missing-observation-fails","env":{"findings":[{"line":"L1","quote":"which meant that"}],"episode_text":"He paused, which meant that the room fell quiet.","episode_lines":["He paused, which meant that the room fell quiet."]},"expected":false}
+     {"gate":"SC-2","case":"line-array-text-mismatch-fails","env":{"findings":[{"line":"L1","quote":"He paused","observation":"cut"}],"episode_text":"He paused.\nShadows danced.","episode_lines":["He paused.","Something else."]},"expected":false}
+     {"gate":"SC-2","case":"non-list-findings-fails","env":{"findings":"bad","episode_text":"real text","episode_lines":["real text"]},"expected":false}
      ```
    - If `SC-2` returns `false`, drop or repair the ungrounded finding
      before showing the critique to the author.
@@ -313,7 +345,7 @@ Act:   Phase 5 (author-declared convergence; author Final Say & Local Rule-Break
 Receipts executed live via `lisp_eval`:
 - `SC-1` dirty draft (`words: 24, min_words: 900, max_words: 1500, over_explanation_hits: 1, filter_per_1k: 0.0, max_filter_per_1k: 12.0, monotony_runs: 0, max_monotony_runs: 1`) → `pass: false` (`len_ok: false`, `over_explanation_ok: false`).
 - `SC-1` clean draft (`words: 1150, min_words: 900, max_words: 1500, over_explanation_hits: 0, filter_per_1k: 6.2, max_filter_per_1k: 12.0, monotony_runs: 0, max_monotony_runs: 1`) → `pass: true`.
-- `SC-2` grounded finding (`quote: "which meant that"` present in `episode_text`, `line: "L5"`) → `true`; fabricated quote (`quote: "shadows danced"`) → `false`.
+- `SC-2` grounded finding (`quote: "which meant that"` on `L1`, non-blank `observation`) → `true`; fabricated quote (`quote: "shadows danced"`) → `false`; a quote present only on another line → `false`.
 
 
 ## Registry Templates
@@ -329,7 +361,7 @@ To render a template, call `render_template` with the ref (e.g., `story-craft/el
 - `episode-brief.j2`: `episode_goal`, `frame_ledger`, `discourse_posture`, `exemplar_resonances`, `open_questions`
 - `knowledge-gaps.j2`: `draft_excerpt`, `genre_domain`, `world_constraints`, `retrieved_sources`
 - `voice-contrast.j2`: `beat_prompt`, `register_a`, `register_b`, `craft_constraints`
-- `ellipsis-audit.j2`: `episode_text`, `frontmatter_meta`, `frame_rules`, `slop_scan_json`
+- `ellipsis-audit.j2`: `episode_text`, `episode_lines` (the exact line partition of `episode_text`; joining with `\n` must reproduce it), `frontmatter_meta`, `frame_rules`, `slop_scan_json`
 
 ## Constraints
 
@@ -345,6 +377,7 @@ To render a template, call `render_template` with the ref (e.g., `story-craft/el
   structure and loose resonance—never enforce 1:1 symbolic grids or
   inject formal ontology schemas into prose drafting prompts.
 - **No ungrounded critique:** Every editorial finding must pass `SC-2`
-  (`L<n>` + verbatim `string-contains` match in `episode_text`).
+  (existing numeric `L<n>` line + quote matched within that exact line +
+  non-blank `observation`).
 - **Author-declared convergence:** No review-pass cap; the author decides
   when the episode is done.
