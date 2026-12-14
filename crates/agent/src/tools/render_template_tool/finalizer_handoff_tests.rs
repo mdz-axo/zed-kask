@@ -41,7 +41,12 @@ fn prompt_enhance_stage_outputs_all_have_a_reader() {
             "anchor_terms",
             "finer_pico_framing",
             "checkability_map",
-            "risks"
+            "risks",
+            // clarify_first delivery readers: enhance-rewrite.j2 structures
+            // the rewrite around clarifying_questions, and SKILL.md step 1
+            // reads delivery_verdict as the terminal classify delivery.
+            "clarifying_questions",
+            "delivery_verdict"
         ]
     );
     let verify = render_template_for_test(
@@ -643,9 +648,9 @@ fn seam_audit_final_report_computes_its_facts() {
         "arch_track": {"findings": [], "dead_surface_summary": {}},
         "ui_track": {"findings": [], "pattern_gap_summary": {}},
         "annotated_findings": [
-            {"id": "KS-01", "constraint_force": "blocking"},
-            {"id": "KS-02", "constraint_force": "blocking"},
-            {"id": "RA-01", "constraint_force": "directing"}
+            {"id": "KS-01", "constraint_force": "Prohibition"},
+            {"id": "KS-02", "constraint_force": "Prohibition"},
+            {"id": "RA-01", "constraint_force": "Guideline"}
         ],
         "gate_b": {"per_track": [2, 1, 0], "per_severity": [0, 1, 1, 1, 0]},
         "ksa_2": {"top3": ["KS-01", "RA-01"], "stable_under_perturbation": false, "excluded": ["UI-07"]},
@@ -662,11 +667,12 @@ fn seam_audit_final_report_computes_its_facts() {
             "findings_per_severity": {"critical": 0, "high": 1, "medium": 1, "low": 1, "info": 0},
             "defense_layers_declared": 2,
             "defense_layer_verdict": "Conditional",
+            "examined_boundaries": {"security": null, "architecture": null, "ui": null},
             "mcda_top3": ["KS-01", "RA-01"],
             "mcda_stable_under_perturbation": false,
             "mcda_excluded": ["UI-07"],
             "applied_remediation_ids": ["KS-01"],
-            // KS-02 is blocking and was not applied; KS-01 was.
+            // KS-02 is a Prohibition and was not applied; KS-01 was.
             "blocking_findings_unremediated": ["KS-02"],
             "hard_stop_triggered": false,
             "convergence_score": 0
