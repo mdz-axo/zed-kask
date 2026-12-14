@@ -168,11 +168,13 @@ and follow the ruling path; never invent a missing definition.
 | Translation — classify | P | Phase 4 checks; the operator |
 | Translation — reconcile | D | the `lisp_eval` step-count form in the translation entry; bound: two re-renders |
 
-This skill's own provenance: the Phase 0–5 loop copies Deming's PDCA; the
-artifact contract adapts `skill-maintenance`'s S1–S15/T1–T5 criteria;
-Phase 0's routing adapts `skill-discovery`'s route phase; the
-ontology-anchoring procedure and the teaching patterns are project
-machinery (unanchored).
+This skill's own provenance: the Phase 0–5 loop is a project PDCA adaptation,
+not Deming's PDSA cycle — the Deming Institute states that "Dr. Deming
+emphasized the PDSA Cycle, not the PDCA Cycle", with Study rather than Check
+(`https://deming.org/explore/pdsa/`); the artifact contract adapts
+`skill-maintenance`'s S1–S15/T1–T5 criteria; Phase 0's routing adapts
+`skill-discovery`'s route phase; the ontology-anchoring procedure and the
+teaching patterns are project machinery (unanchored).
 
 ## PDCA Loop
 
