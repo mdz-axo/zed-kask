@@ -715,6 +715,7 @@ impl RegulationLedger {
         state.regulation_health.last_cycle_outcome_coverage = metrics.outcome_coverage;
         state.regulation_health.last_cycle_outcome_pending = metrics.outcome_pending;
         state.regulation_health.last_cycle_outcome_not_applicable = metrics.outcome_not_applicable;
+        state.regulation_health.last_cycle_outcome_unknown = metrics.outcome_unknown;
         state.regulation_health.last_cycle_completed_at = Some(chrono::Utc::now());
     }
 

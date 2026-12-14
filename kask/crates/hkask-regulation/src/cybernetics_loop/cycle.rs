@@ -362,8 +362,8 @@ impl super::CyberneticsLoop {
         // recovery: an open circuit with no new receipt (the cursor already
         // advanced past the reopen) is still failed. Derive the signal from
         // both, or `recovered_by` treats the stale 0.0 as recovery and
-        // reconcile_conditions can move the card to Review while the circuit
-        // is still open.
+        // reconcile can move the card to Review while the circuit is still
+        // open.
         let circuit_open = !matches!(
             observation.snapshot.circuit_state,
             crate::InferenceCircuitState::Closed
@@ -621,9 +621,15 @@ impl super::CyberneticsLoop {
                 }
                 // Deliver to the board; archive whenever either the board did not
                 // confirm durable retention or the live channel is unavailable.
+                let condition = regulation_policy::alert_condition(&alert.message).to_string();
+                let outcome_started_at = chrono::Utc::now();
                 let delivery = self.deliver_alert_to_board(&alert, None).await;
                 let board_confirmed =
-                    matches!(delivery, Some(crate::AlertDeliveryOutcome::Confirmed(_)));
+                    matches!(&delivery, Some(crate::AlertDeliveryOutcome::Confirmed(_)));
+                let card_task_id = match &delivery {
+                    Some(crate::AlertDeliveryOutcome::Confirmed(Some(id))) => Some(id.clone()),
+                    _ => None,
+                };
                 let mut archive_persisted = false;
                 if (!board_confirmed || !sent)
                     && let Some(ref sink) = self.event_sink
@@ -653,7 +659,13 @@ impl super::CyberneticsLoop {
                 // the retained review is unresolved.
                 let retained = board_confirmed || archive_persisted;
                 self.record_delivery(retained);
-                self.record_outcome_path(ActionType::Escalate, retained);
+                self.record_outcome_path(
+                    ActionType::Escalate,
+                    retained,
+                    Some(condition),
+                    card_task_id,
+                    outcome_started_at,
+                );
             }
         }
 
@@ -670,10 +682,24 @@ impl super::CyberneticsLoop {
             .unwrap_or_else(|error| error.into_inner())
             .end_cycle();
         // Sense-phase escalations and this act phase have both recorded by
-        // now; hand the cycle's delivery and outcome truth to `tick`.
+        // now; hand the cycle's delivery and outcome truth to `tick`. The
+        // outcome tally's verified/failed/unknown are cumulative and pending
+        // is the open stock, so a resolution moves coverage without
+        // shrinking the surface.
+        let mut outcome = self.take_outcome_tally();
+        {
+            let ledger = self
+                .outcome_ledger
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            outcome.verified = ledger.verified();
+            outcome.failed = ledger.failed();
+            outcome.pending = ledger.pending();
+            outcome.unknown = ledger.unknown();
+        }
         super::CycleOutcome {
             delivery: self.take_delivery_tally(),
-            outcome: self.take_outcome_tally(),
+            outcome,
         }
     }
 
@@ -698,20 +724,42 @@ impl super::CyberneticsLoop {
     /// an action exists; a retained Escalate is pending an outcome; Notify
     /// has no outcome path.
     async fn route_action_as_alert(&self, action: &RegulatoryAction) -> bool {
-        let retained = self.route_action_as_alert_inner(action).await;
+        // The intervention begins before delivery: the sink's card map is
+        // refreshed during delivery, so a card seen open then must not look
+        // older than the probe it belongs to.
+        let outcome_started_at = chrono::Utc::now();
+        let (retained, card_task_id) = self.route_action_as_alert_inner(action).await;
         self.record_delivery(retained);
-        self.record_outcome_path(action.action_type, retained);
+        let condition = (action.action_type == ActionType::Escalate
+            && action.target == LoopId::Curation)
+            .then(|| {
+                let message = regulation_policy::alert_message(
+                    &action.parameters.data,
+                    &action.parameters.reason,
+                );
+                regulation_policy::alert_condition(&message).to_string()
+            });
+        self.record_outcome_path(
+            action.action_type,
+            retained,
+            condition,
+            card_task_id,
+            outcome_started_at,
+        );
         retained
     }
 
-    async fn route_action_as_alert_inner(&self, action: &RegulatoryAction) -> bool {
+    async fn route_action_as_alert_inner(
+        &self,
+        action: &RegulatoryAction,
+    ) -> (bool, Option<String>) {
         if action.action_type == ActionType::Notify {
             tracing::info!(
                 target: "reg.cybernetics",
                 metric = action.metric.map_or("unknown", |metric| metric.as_str()),
                 "Notify disposition observed"
             );
-            return true;
+            return (true, None);
         }
         if action.target != LoopId::Curation {
             tracing::warn!(
@@ -719,7 +767,7 @@ impl super::CyberneticsLoop {
                 target_loop = %action.target,
                 "Escalate disposition rejected because its target is not Curation"
             );
-            return false;
+            return (false, None);
         }
 
         let message =
@@ -763,6 +811,10 @@ impl super::CyberneticsLoop {
         } else {
             None
         };
+        let card_task_id = match &delivery {
+            Some(crate::AlertDeliveryOutcome::Confirmed(Some(id))) => Some(id.clone()),
+            _ => None,
+        };
         let board_delivery = match delivery {
             Some(crate::AlertDeliveryOutcome::Confirmed(Some(_))) => {
                 crate::cybernetics_loop::alert_ledger::BoardDelivery::Confirmed { repeat: false }
@@ -785,7 +837,7 @@ impl super::CyberneticsLoop {
             .unwrap_or_else(|error| error.into_inner())
             .status(&condition)
         else {
-            return false;
+            return (false, None);
         };
 
         if matches!(
@@ -801,7 +853,7 @@ impl super::CyberneticsLoop {
             // already retains the condition, so no second live alert,
             // diagnosis span, or archive event should compete with its
             // review record.
-            return true;
+            return (true, None);
         }
 
         // Preserve the archive fallback's quiet steady state: once the
@@ -809,7 +861,7 @@ impl super::CyberneticsLoop {
         // recurrence only keeps the bounded board retry alive — it does not
         // re-emit the diagnosis span. The board retry above still runs.
         if !occurrence.is_transition && status.archive_persisted && !status.board_confirmed {
-            return true;
+            return (true, None);
         }
 
         // New tool-reliability conditions also emit a per-domain diagnosis
@@ -904,7 +956,7 @@ impl super::CyberneticsLoop {
             // accepted keeps saying so, even though the live emission is.
             tracing::error!(target: "reg.alert", deficit = deficit, threshold = threshold, "CRITICAL: Algedonic alert LOST - no board confirmation, live channel, or event_sink");
         }
-        retained
+        (retained, card_task_id)
     }
 
     /// Build a `RegulatoryAction` from a `ProposedAction` returned by the regulation policy.

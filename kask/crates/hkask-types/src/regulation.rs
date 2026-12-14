@@ -78,14 +78,17 @@ pub struct RegulationHealth {
     /// retained. `None` before the first cycle. This is delivery coverage,
     /// not outcome coverage.
     pub last_cycle_delivery_coverage: Option<f64>,
-    /// Fraction of the latest cycle's interventions with an observed outcome
-    /// that were verified, including pending interventions in the
-    /// denominator. `None` when no outcome has been observed.
+    /// Cumulative verified fraction of the intervention surface:
+    /// `verified / (verified + failed + pending)`, snapshotted at the latest
+    /// cycle. `None` until a verified/failed outcome has been observed.
     pub last_cycle_outcome_coverage: Option<f64>,
     /// Retained interventions awaiting an outcome observation.
     pub last_cycle_outcome_pending: u64,
     /// Dispositions with no outcome path (Notify).
     pub last_cycle_outcome_not_applicable: u64,
+    /// Interventions whose outcome became unobservable (for example, a
+    /// bound review card disappeared from a successfully-read board).
+    pub last_cycle_outcome_unknown: u64,
     /// When the latest cycle completed. `None` means no cycle has written
     /// this health record (or it predates the timestamp); a `Some` older
     /// than the staleness threshold means the tick has stopped and the

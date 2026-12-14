@@ -107,15 +107,16 @@ mod tests {
 
     #[async_trait::async_trait]
     impl hkask_regulation::AlertEscalationSink for RecordingAlertSink {
-        async fn reconcile_conditions(
+        async fn reconcile(
             &self,
             observations: &[hkask_regulation::Signal],
-        ) -> Result<(), hkask_regulation::AlertPersistError> {
+            _pending: &[hkask_regulation::OutcomeProbe],
+        ) -> Result<hkask_regulation::Reconciliation, hkask_regulation::AlertPersistError> {
             self.observations
                 .lock()
                 .expect("observations lock")
                 .push(observations.to_vec());
-            Ok(())
+            Ok(hkask_regulation::Reconciliation::default())
         }
 
         async fn try_persist_alert(

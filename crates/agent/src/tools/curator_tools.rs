@@ -322,8 +322,9 @@ pub struct CuratorStatusOutput {
     /// provider isn't wired or no cycle has completed. Delivery only.
     #[serde(default)]
     pub delivery_coverage: Option<f64>,
-    /// Latest cycle's verified-outcome fraction. `None` when no outcome has
-    /// been observed — unknown, never a fabricated 0%.
+    /// Cumulative verified fraction of the intervention surface,
+    /// snapshotted at the latest cycle. `None` when no verified/failed
+    /// outcome has been observed — unknown, never a fabricated 0%.
     #[serde(default)]
     pub outcome_coverage: Option<f64>,
     /// Retained interventions awaiting an outcome observation. `None` when
@@ -334,6 +335,10 @@ pub struct CuratorStatusOutput {
     /// isn't wired or the snapshot predates the field.
     #[serde(default)]
     pub outcome_not_applicable: Option<u64>,
+    /// Interventions whose outcome became unobservable. `None` when the
+    /// provider isn't wired or the snapshot predates the field.
+    #[serde(default)]
+    pub outcome_unknown: Option<u64>,
     /// Rolling native-first rate: the fraction of completed substantive
     /// agent turns (user prompt ≥ 20 words) that used zero kask
     /// instruments — no context-server tool call and none of `lisp_eval` /
@@ -729,6 +734,7 @@ mod status_snapshot_tests {
             outcome_coverage: None,
             outcome_pending: Some(1),
             outcome_not_applicable: Some(0),
+            outcome_unknown: Some(0),
             native_first_rate: None,
             native_first_samples: None,
             inference_forecast: None,
@@ -750,6 +756,7 @@ mod status_snapshot_tests {
                     "got: {text}"
                 );
                 assert!(text.contains("Outcome Pending: 1"), "got: {text}");
+                assert!(text.contains("Outcome Unknown: 0"), "got: {text}");
                 assert!(
                     text.contains("homeostasis observed"),
                     "the loop reading names the observed homeostasis; got: {text}"
@@ -777,6 +784,7 @@ mod status_snapshot_tests {
             outcome_coverage: None,
             outcome_pending: None,
             outcome_not_applicable: None,
+            outcome_unknown: None,
             native_first_rate: None,
             native_first_samples: None,
             inference_forecast: None,
@@ -845,6 +853,7 @@ mod status_snapshot_tests {
             outcome_coverage: None,
             outcome_pending: None,
             outcome_not_applicable: None,
+            outcome_unknown: None,
             native_first_rate: Some(0.62),
             native_first_samples: Some(26),
             inference_forecast: None,
@@ -908,6 +917,7 @@ mod status_snapshot_tests {
             outcome_coverage: None,
             outcome_pending: None,
             outcome_not_applicable: None,
+            outcome_unknown: None,
             native_first_rate: None,
             native_first_samples: None,
             sensor_coverage: None,
@@ -1182,6 +1192,7 @@ impl AgentTool for CuratorStatusTool {
             let outcome_not_applicable = snapshot
                 .get("outcome_not_applicable")
                 .and_then(|v| v.as_u64());
+            let outcome_unknown = snapshot.get("outcome_unknown").and_then(|v| v.as_u64());
             let regulation_enabled = snapshot.get("regulation_enabled").and_then(|v| v.as_bool());
             // Declared human doors for Manual/Prompted stages (Fermi
             // STAGE_ACTIONS). Each entry is (trigger, stage, [tool_names]).
@@ -1235,6 +1246,7 @@ impl AgentTool for CuratorStatusTool {
                 outcome_coverage,
                 outcome_pending,
                 outcome_not_applicable,
+                outcome_unknown,
                 native_first_rate,
                 native_first_samples,
                 declared_doors,
@@ -1266,6 +1278,7 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
              Delivery Coverage: {}\n\
              Outcome Coverage: {}\n\
              Outcome Pending: {}\n\
+             Outcome Unknown: {}\n\
              Native First Rate: {}\n\
              Declared Doors: {}\n\
              E4 Baseline Window: {}\n\
@@ -1348,6 +1361,10 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
             },
             output
                 .outcome_pending
+                .map(|count| count.to_string())
+                .unwrap_or_else(|| "not available".to_string()),
+            output
+                .outcome_unknown
                 .map(|count| count.to_string())
                 .unwrap_or_else(|| "not available".to_string()),
             match (output.native_first_rate, output.native_first_samples) {

@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 pub use hkask_ipc_wire::kanban_wire::ALGEDONIC_BOARD_NAME;
 use hkask_ipc_wire::kanban_wire::{KANBAN_SERVER_NAME, KANBAN_TASK_MOVE_TOOL};
-use hkask_regulation::{AlertDeliveryOutcome, AlertEscalationSink, AlertPersistError, Signal};
+use hkask_regulation::{
+    AlertDeliveryOutcome, AlertEscalationSink, AlertPersistError, ObservedOutcome, OutcomeEvidence,
+    OutcomeObservation, OutcomeProbe, Reconciliation, Signal,
+};
 use hkask_tool_invoker::ToolInvoker;
 use hkask_types::TaskStatus;
 use hkask_types::tool_response::{parse_tool_error, parse_tool_response};
@@ -16,14 +19,17 @@ const CONDITION_MARKER: &str = "algedonic-condition: ";
 const CONTEXT_MARKER: &str = "algedonic-context: ";
 
 /// Board recovery reconciliation cadence. The cybernetics tick calls
-/// `reconcile_conditions` every 10s, but board cards change on human/review
+/// `reconcile` every 10s, but board cards change on human/review
 /// cadence; a full board read is only useful once a minute. New alerts and
 /// re-degradation bypass this throttle (see `force_reconcile`).
 const RECONCILE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
-struct OpenCard {
+/// One condition card read from the board. `recovery_signal` is parsed only
+/// for open cards — a Done card is terminal and needs no recovery parse.
+struct AlertCard {
     task_id: String,
     status: TaskStatus,
+    condition: String,
     recovery_signal: Option<Signal>,
 }
 
@@ -32,6 +38,14 @@ struct OpenCard {
 struct ConditionCard {
     task_id: String,
     status: TaskStatus,
+}
+
+/// The card a condition was last seen open on. `last_open_at` guards against
+/// resolving a new intervention against a prior episode's Done card.
+#[derive(Debug, Clone)]
+struct TrackedCard {
+    task_id: String,
+    last_open_at: chrono::DateTime<chrono::Utc>,
 }
 
 pub struct BoardAlertEscalationSink {
@@ -48,6 +62,10 @@ pub struct BoardAlertEscalationSink {
     /// call to run: startup, a failed read or recovery write, a new alert,
     /// or re-degradation.
     last_reconcile_at: tokio::sync::Mutex<Option<tokio::time::Instant>>,
+    /// condition -> last card seen open for it. Populated at delivery and
+    /// refreshed from board reads so an unbound probe can bind to the card
+    /// that actually holds its condition.
+    condition_cards: tokio::sync::Mutex<std::collections::HashMap<String, TrackedCard>>,
 }
 
 impl BoardAlertEscalationSink {
@@ -56,10 +74,11 @@ impl BoardAlertEscalationSink {
             invoker,
             board_id: tokio::sync::Mutex::new(None),
             last_reconcile_at: tokio::sync::Mutex::new(None),
+            condition_cards: tokio::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
-    /// Force the next `reconcile_conditions` call to read the board.
+    /// Force the next `reconcile` call to read the board.
     async fn force_reconcile(&self) {
         *self.last_reconcile_at.lock().await = None;
     }
@@ -143,53 +162,56 @@ impl BoardAlertEscalationSink {
             .ok_or_else(|| "kanban_task_list: missing tasks".to_string())
     }
 
-    async fn open_cards(&self) -> Result<(String, Vec<OpenCard>), String> {
-        let board_id = self.board_id().await?;
-        let tasks = self.list_board_tasks().await?;
+    /// Parse every condition card on the board, open and Done. Recovery
+    /// signals are parsed only for open cards: a Done card is terminal, and
+    /// parsing its context would warn on every reconciliation forever.
+    fn parse_condition_cards(&self, tasks: &[Value]) -> Result<Vec<AlertCard>, String> {
         let mut cards = Vec::new();
-        for task in &tasks {
+        for task in tasks {
             let status = card_status(task)?;
-            if status == TaskStatus::Done {
-                continue;
-            }
             let task_id = card_task_id(task)?;
             let description = task["description"].as_str().unwrap_or_default();
-            if marker_value(description, CONDITION_MARKER).is_none() {
+            let Some(condition) = marker_value(description, CONDITION_MARKER) else {
                 continue; // Skill proposals and manually added cards are not alert conditions.
-            }
-            let recovery_signal = match marker_value(description, CONTEXT_MARKER) {
-                None => None,
-                Some(raw) => match serde_json::from_str::<Value>(raw) {
-                    Err(error) => {
-                        tracing::warn!(
-                            target: "reg.alert",
-                            task_id,
-                            %error,
-                            "Malformed algedonic-context JSON; card is manual-review-only"
-                        );
-                        None
-                    }
-                    Ok(context) => match parse_recovery_signal(&context) {
-                        Ok(signal) => signal,
+            };
+            let recovery_signal = if status == TaskStatus::Done {
+                None
+            } else {
+                match marker_value(description, CONTEXT_MARKER) {
+                    None => None,
+                    Some(raw) => match serde_json::from_str::<Value>(raw) {
                         Err(error) => {
                             tracing::warn!(
                                 target: "reg.alert",
                                 task_id,
                                 %error,
-                                "Malformed recovery_signal in algedonic-context; card is manual-review-only"
+                                "Malformed algedonic-context JSON; card is manual-review-only"
                             );
                             None
                         }
+                        Ok(context) => match parse_recovery_signal(&context) {
+                            Ok(signal) => signal,
+                            Err(error) => {
+                                tracing::warn!(
+                                    target: "reg.alert",
+                                    task_id,
+                                    %error,
+                                    "Malformed recovery_signal in algedonic-context; card is manual-review-only"
+                                );
+                                None
+                            }
+                        },
                     },
-                },
+                }
             };
-            cards.push(OpenCard {
+            cards.push(AlertCard {
                 task_id: task_id.to_string(),
                 status,
+                condition: condition.to_string(),
                 recovery_signal,
             });
         }
-        Ok((board_id, cards))
+        Ok(cards)
     }
 
     /// Find the open card carrying `condition` for the delivery path.
@@ -239,7 +261,7 @@ impl BoardAlertEscalationSink {
         .map(|_| ())
     }
 
-    async fn move_to_review(&self, card: &OpenCard) -> Result<(), String> {
+    async fn move_to_review(&self, card: &AlertCard) -> Result<(), String> {
         let mut status = card.status;
         while status != TaskStatus::Review {
             let next = status
@@ -258,14 +280,36 @@ impl BoardAlertEscalationSink {
     async fn reconcile_at(
         &self,
         observations: &[Signal],
+        pending: &[OutcomeProbe],
         now: chrono::DateTime<chrono::Utc>,
-    ) -> Result<(), AlertPersistError> {
-        let (_, cards) = self
-            .open_cards()
+    ) -> Result<Vec<OutcomeObservation>, AlertPersistError> {
+        let tasks = self
+            .list_board_tasks()
             .await
             .map_err(AlertPersistError::BoardRead)?;
+        let cards = self
+            .parse_condition_cards(&tasks)
+            .map_err(AlertPersistError::BoardRead)?;
+
+        // Refresh the correlation map from cards observed open now. A Done
+        // card keeps its last open timestamp, so a later intervention cannot
+        // resolve against a prior episode's terminal card.
+        {
+            let mut tracked = self.condition_cards.lock().await;
+            for card in cards.iter().filter(|card| card.status != TaskStatus::Done) {
+                tracked.insert(
+                    card.condition.clone(),
+                    TrackedCard {
+                        task_id: card.task_id.clone(),
+                        last_open_at: now,
+                    },
+                );
+            }
+        }
+
+        // Self-recovery: unchanged semantics over open cards.
         let mut first_write_error = None;
-        for card in cards {
+        for card in cards.iter().filter(|card| card.status != TaskStatus::Done) {
             let Some(trigger) = card.recovery_signal.as_ref() else {
                 continue;
             };
@@ -288,7 +332,7 @@ impl BoardAlertEscalationSink {
             );
             // A failed comment leaves the card in place to retry on the next tick.
             let recorded = match self.comment(&card.task_id, evidence).await {
-                Ok(()) => self.move_to_review(&card).await,
+                Ok(()) => self.move_to_review(card).await,
                 Err(error) => Err(error),
             };
             if let Err(error) = recorded {
@@ -302,7 +346,79 @@ impl BoardAlertEscalationSink {
         if let Some(error) = first_write_error {
             return Err(AlertPersistError::BoardWrite(error));
         }
-        Ok(())
+
+        // Outcome observation. A bound probe resolves against its card; an
+        // unbound probe may bind only to a card seen open at or after the
+        // intervention began, never to a prior episode's terminal card.
+        let tracked = self.condition_cards.lock().await.clone();
+        let mut outcomes = Vec::new();
+        for probe in pending {
+            let inferred = tracked.get(&probe.condition).and_then(|card| {
+                (card.last_open_at >= probe.created_at).then(|| card.task_id.clone())
+            });
+            let has_inferred = inferred.is_some();
+            let Some(task_id) = probe.card_task_id.clone().or(inferred) else {
+                continue;
+            };
+            let card = cards.iter().find(|card| card.task_id == task_id);
+            let observation = match card {
+                Some(card) if card.status == TaskStatus::Done => OutcomeObservation {
+                    intervention_id: probe.intervention_id,
+                    outcome: Some(ObservedOutcome::Verified),
+                    card_task_id: Some(task_id.clone()),
+                    evidence: OutcomeEvidence {
+                        source: "algedonic_review_card".to_string(),
+                        card_task_id: Some(task_id.clone()),
+                        card_status: Some("done".to_string()),
+                        observed_at: now,
+                        detail:
+                            "card reached Done on the verification-gated Algedonic review board"
+                                .to_string(),
+                    },
+                },
+                Some(card) => {
+                    if probe.card_task_id.is_some() {
+                        continue;
+                    }
+                    OutcomeObservation {
+                        intervention_id: probe.intervention_id,
+                        outcome: None,
+                        card_task_id: Some(task_id.clone()),
+                        evidence: OutcomeEvidence {
+                            source: "algedonic_review_card".to_string(),
+                            card_task_id: Some(task_id.clone()),
+                            card_status: Some(card.status.as_str().to_string()),
+                            observed_at: now,
+                            detail: "bound to open review card".to_string(),
+                        },
+                    }
+                }
+                None => {
+                    // Only a probe with a card identity can be declared
+                    // unknown: an unbound, untracked probe may simply not
+                    // have reached the board yet.
+                    if probe.card_task_id.is_none() && !has_inferred {
+                        continue;
+                    }
+                    OutcomeObservation {
+                        intervention_id: probe.intervention_id,
+                        outcome: Some(ObservedOutcome::Unknown),
+                        card_task_id: Some(task_id.clone()),
+                        evidence: OutcomeEvidence {
+                            source: "algedonic_review_card".to_string(),
+                            card_task_id: Some(task_id.clone()),
+                            card_status: None,
+                            observed_at: now,
+                            detail:
+                                "bound card absent from a successfully-read Algedonic review board"
+                                    .to_string(),
+                        },
+                    }
+                }
+            };
+            outcomes.push(observation);
+        }
+        Ok(outcomes)
     }
 }
 
@@ -341,21 +457,27 @@ fn parse_recovery_signal(context: &Value) -> Result<Option<Signal>, serde_json::
 
 #[async_trait::async_trait]
 impl AlertEscalationSink for BoardAlertEscalationSink {
-    async fn reconcile_conditions(&self, observations: &[Signal]) -> Result<(), AlertPersistError> {
+    async fn reconcile(
+        &self,
+        observations: &[Signal],
+        pending: &[OutcomeProbe],
+    ) -> Result<Reconciliation, AlertPersistError> {
         let now = tokio::time::Instant::now();
         {
             let last = self.last_reconcile_at.lock().await;
             if let Some(last_at) = *last
                 && now.duration_since(last_at) < RECONCILE_INTERVAL
             {
-                return Ok(());
+                return Ok(Reconciliation::default());
             }
         }
         // Record success only: a failed read or recovery write must retry on
         // the next tick rather than wait out the interval.
-        self.reconcile_at(observations, chrono::Utc::now()).await?;
+        let outcomes = self
+            .reconcile_at(observations, pending, chrono::Utc::now())
+            .await?;
         *self.last_reconcile_at.lock().await = Some(now);
-        Ok(())
+        Ok(Reconciliation { outcomes })
     }
 
     async fn try_persist_alert(
@@ -374,6 +496,13 @@ impl AlertEscalationSink for BoardAlertEscalationSink {
             .await
             .map_err(AlertPersistError::BoardRead)?
         {
+            self.condition_cards.lock().await.insert(
+                condition.to_string(),
+                TrackedCard {
+                    task_id: card.task_id.clone(),
+                    last_open_at: chrono::Utc::now(),
+                },
+            );
             // The open card already holds this condition and stays its one
             // record until the operator decides: a persisting condition adds
             // no repeat comment, even as the observed value changes
@@ -419,6 +548,13 @@ impl AlertEscalationSink for BoardAlertEscalationSink {
         let task_id = created["task_id"].as_str().ok_or_else(|| {
             AlertPersistError::BoardWrite("kanban_task_create: missing task_id".into())
         })?;
+        self.condition_cards.lock().await.insert(
+            condition.to_string(),
+            TrackedCard {
+                task_id: task_id.to_string(),
+                last_open_at: chrono::Utc::now(),
+            },
+        );
         // A new condition is new information; do not make its first
         // recovery check wait out the reconciliation interval.
         self.force_reconcile().await;
@@ -485,6 +621,17 @@ mod tests {
 
     fn board() -> Value {
         json!({ "boards": [{ "board_id": "b", "name": ALGEDONIC_BOARD_NAME }] })
+    }
+
+    fn outcome_condition_task(task_id: &str, status: &str, condition: &str) -> Value {
+        json!({
+            "task_id": task_id,
+            "status": status,
+            "description": format!(
+                "alert\n\n{CONDITION_MARKER}{condition}\n{CONTEXT_MARKER}{}",
+                json!({ "recovery_signal": null })
+            ),
+        })
     }
 
     #[tokio::test]
@@ -744,7 +891,7 @@ mod tests {
             json!({ "tasks": [{ "status": "backlog" }] }),
         ]);
         let sink = BoardAlertEscalationSink::new(recorder.clone());
-        sink.reconcile_conditions(&[]).await.expect("reconcile");
+        sink.reconcile(&[], &[]).await.expect("reconcile");
         assert_eq!(sink.awaiting_review_count().await.expect("count"), 1);
         assert_eq!(
             recorder.names(),
@@ -765,7 +912,7 @@ mod tests {
         ]);
         let sink = BoardAlertEscalationSink::new(recorder.clone());
         assert!(sink.awaiting_review_count().await.is_err());
-        sink.reconcile_conditions(&[]).await.expect("re-resolved");
+        sink.reconcile(&[], &[]).await.expect("re-resolved");
         assert_eq!(
             recorder.names(),
             [
@@ -792,7 +939,7 @@ mod tests {
         }
         let sink = BoardAlertEscalationSink::new(Arc::new(Unwired));
         assert!(sink.try_persist_alert("degraded", 0.5, "{}").await.is_err());
-        assert!(sink.reconcile_conditions(&[]).await.is_err());
+        assert!(sink.reconcile(&[], &[]).await.is_err());
     }
 
     fn condition_task(status: &str, condition: &str) -> Value {
@@ -980,6 +1127,93 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn reconcile_binds_open_card_then_verifies_done_card() {
+        let condition = "tool_reliability_degraded";
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [outcome_condition_task("card-1", "in_progress", condition)] }),
+            json!({ "tasks": [outcome_condition_task("card-1", "done", condition)] }),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder);
+        let probe = OutcomeProbe {
+            intervention_id: 1,
+            condition: condition.to_string(),
+            card_task_id: None,
+            created_at: chrono::Utc::now() - chrono::Duration::seconds(1),
+        };
+
+        let bound = sink
+            .reconcile(&[], std::slice::from_ref(&probe))
+            .await
+            .expect("bind");
+        assert_eq!(bound.outcomes.len(), 1);
+        assert_eq!(bound.outcomes[0].outcome, None);
+        assert_eq!(bound.outcomes[0].card_task_id.as_deref(), Some("card-1"));
+
+        sink.force_reconcile().await;
+        let verified = sink
+            .reconcile(&[], std::slice::from_ref(&probe))
+            .await
+            .expect("verify");
+        assert_eq!(
+            verified.outcomes[0].outcome,
+            Some(ObservedOutcome::Verified)
+        );
+        assert_eq!(
+            verified.outcomes[0].evidence.card_status.as_deref(),
+            Some("done")
+        );
+    }
+
+    #[tokio::test]
+    async fn reconcile_marks_bound_card_absent_as_unknown() {
+        let recorder = Recorder::with_replies(vec![board(), json!({ "tasks": [] })]);
+        let sink = BoardAlertEscalationSink::new(recorder);
+        let probe = OutcomeProbe {
+            intervention_id: 1,
+            condition: "tool_reliability_degraded".to_string(),
+            card_task_id: Some("card-1".to_string()),
+            created_at: chrono::Utc::now(),
+        };
+        let result = sink
+            .reconcile(&[], std::slice::from_ref(&probe))
+            .await
+            .expect("read");
+        assert_eq!(result.outcomes[0].outcome, Some(ObservedOutcome::Unknown));
+    }
+
+    #[tokio::test]
+    async fn reconcile_does_not_resolve_new_probe_against_stale_done_card() {
+        let condition = "tool_reliability_degraded";
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [outcome_condition_task("old-card", "done", condition)] }),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder);
+        sink.condition_cards.lock().await.insert(
+            condition.to_string(),
+            TrackedCard {
+                task_id: "old-card".to_string(),
+                last_open_at: chrono::Utc::now() - chrono::Duration::seconds(60),
+            },
+        );
+        let probe = OutcomeProbe {
+            intervention_id: 1,
+            condition: condition.to_string(),
+            card_task_id: None,
+            created_at: chrono::Utc::now(),
+        };
+        let result = sink
+            .reconcile(&[], std::slice::from_ref(&probe))
+            .await
+            .expect("read");
+        assert!(
+            result.outcomes.is_empty(),
+            "a prior episode's Done card must not resolve a new intervention"
+        );
+    }
+
     /// expect: "An idle hour of 10-second ticks performs 60 recovery reads, not 360"
     #[tokio::test(start_paused = true)]
     async fn recovery_reconciliation_is_throttled_to_one_board_read_per_minute() {
@@ -990,7 +1224,7 @@ mod tests {
 
         for _ in 0..360 {
             tokio::time::advance(std::time::Duration::from_secs(10)).await;
-            sink.reconcile_conditions(&[]).await.expect("reconcile");
+            sink.reconcile(&[], &[]).await.expect("reconcile");
         }
 
         let task_lists = recorder
@@ -1015,7 +1249,7 @@ mod tests {
         let context = json!({ "kind": "skill_feedback_drift" });
 
         tokio::time::advance(std::time::Duration::from_secs(10)).await;
-        sink.reconcile_conditions(&[]).await.expect("first read");
+        sink.reconcile(&[], &[]).await.expect("first read");
         tokio::time::advance(std::time::Duration::from_secs(10)).await;
         sink.try_persist_alert(
             "skill_feedback_drift:demo-skill — new condition",
@@ -1025,7 +1259,7 @@ mod tests {
         .await
         .expect("new alert");
         tokio::time::advance(std::time::Duration::from_secs(10)).await;
-        sink.reconcile_conditions(&[]).await.expect("forced read");
+        sink.reconcile(&[], &[]).await.expect("forced read");
 
         let task_lists = recorder
             .names()
@@ -1079,10 +1313,10 @@ mod tests {
         ]);
         let sink = BoardAlertEscalationSink::new(recorder.clone());
 
-        sink.reconcile_conditions(&[recovered_observation()])
+        sink.reconcile(&[recovered_observation()], &[])
             .await
             .expect_err("the failed comment is not a successful reconciliation");
-        sink.reconcile_conditions(&[recovered_observation()])
+        sink.reconcile(&[recovered_observation()], &[])
             .await
             .expect("the next tick retries without waiting for the interval");
 

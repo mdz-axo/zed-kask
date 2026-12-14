@@ -303,6 +303,7 @@ async fn record_cycle_keeps_delivery_failures_distinct_from_undispositioned() {
     assert_eq!(health.last_cycle_outcome_coverage, None);
     assert_eq!(health.last_cycle_outcome_pending, 0);
     assert_eq!(health.last_cycle_outcome_not_applicable, 0);
+    assert_eq!(health.last_cycle_outcome_unknown, 0);
     assert!(
         health.last_cycle_completed_at.is_some(),
         "a completed cycle carries its liveness timestamp"

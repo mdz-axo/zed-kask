@@ -222,7 +222,7 @@ async fn alert_to_real_board_persists_recovers_and_requires_verification(
         "a persisting condition adds no repeat comment before recovery"
     );
 
-    sink.reconcile_conditions(std::slice::from_ref(&recovered))
+    sink.reconcile(std::slice::from_ref(&recovered), &[])
         .await
         .expect("self-recovery");
     let review = tool_content(
@@ -277,7 +277,7 @@ async fn alert_to_real_board_persists_recovers_and_requires_verification(
         1,
         "a fresh degradation must remove the card from Review"
     );
-    sink.reconcile_conditions(&[recovered])
+    sink.reconcile(&[recovered], &[])
         .await
         .expect("recovered again");
     assert!(

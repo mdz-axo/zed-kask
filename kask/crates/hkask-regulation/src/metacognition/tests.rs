@@ -127,6 +127,7 @@ async fn snapshot_carries_delivery_and_outcome_metrics() {
         outcome_coverage: Some(0.5),
         outcome_pending: 1,
         outcome_not_applicable: 2,
+        outcome_unknown: 3,
         ..Default::default()
     };
     ledger.read().await.record_cycle(2, 0, &metrics).await;
@@ -139,6 +140,7 @@ async fn snapshot_carries_delivery_and_outcome_metrics() {
     assert_eq!(snapshot.outcome_coverage, Some(0.5));
     assert_eq!(snapshot.outcome_pending, 1);
     assert_eq!(snapshot.outcome_not_applicable, 2);
+    assert_eq!(snapshot.outcome_unknown, 3);
 }
 
 /// expect: "MetacognitionLoop::with_set_points adopts SetPoints::variety_max_deficit (REF-03)" [P0]

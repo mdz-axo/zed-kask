@@ -26,6 +26,7 @@
 mod alert_ledger;
 mod cycle;
 mod directive;
+mod outcome;
 
 use crate::dampener::Dampener;
 
@@ -181,6 +182,9 @@ pub struct CyberneticsLoop {
     /// disposition has an outcome path; `act` drains the tally alongside
     /// delivery so `tick` can keep the two measurements distinct.
     outcome_tally: Mutex<OutcomeTally>,
+    /// Loop-owned intervention/outcome registry. Retained Escalates open a
+    /// pending intervention here; sink observations resolve it exactly once.
+    outcome_ledger: Mutex<outcome::OutcomeLedger>,
     /// Pluggable metric sensors (Fermi Extractor pattern).
     sensor_registry: Arc<SensorBus>,
     /// Latest per-metric sense coverage, shared with metacognition so LoopView
@@ -276,6 +280,7 @@ impl CyberneticsLoop {
             pending_alerts: Mutex::new(alert_ledger::PendingAlertLedger::default()),
             delivery_tally: Mutex::new(DeliveryTally::default()),
             outcome_tally: Mutex::new(OutcomeTally::default()),
+            outcome_ledger: Mutex::new(outcome::OutcomeLedger::default()),
             sensor_registry,
             sensor_coverage: Arc::new(parking_lot::RwLock::new(
                 crate::loops::SensorCoverage::default(),
@@ -353,18 +358,31 @@ impl CyberneticsLoop {
     }
 
     /// Record one disposition's outcome path for the current cycle.
-    /// Notify has no outcome path; a retained Escalate is pending review.
-    fn record_outcome_path(&self, action_type: ActionType, retained: bool) {
-        let mut tally = self
-            .outcome_tally
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+    /// Notify has no outcome path; a retained Escalate opens (or refreshes)
+    /// one pending intervention keyed by its condition.
+    fn record_outcome_path(
+        &self,
+        action_type: ActionType,
+        retained: bool,
+        condition: Option<String>,
+        card_task_id: Option<String>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) {
         match action_type {
             ActionType::Notify => {
+                let mut tally = self
+                    .outcome_tally
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
                 tally.not_applicable = tally.not_applicable.saturating_add(1);
             }
             ActionType::Escalate if retained => {
-                tally.pending = tally.pending.saturating_add(1);
+                if let Some(condition) = condition {
+                    self.outcome_ledger
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .ensure_pending(condition, card_task_id, now);
+                }
             }
             ActionType::Escalate => {}
         }
@@ -778,9 +796,38 @@ impl CyberneticsLoop {
             .iter()
             .map(|signal| (signal.metric, signal.clone()))
             .collect();
+        let probes = self
+            .outcome_ledger
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .probes();
         if let Some(sink) = &self.alert_escalation_sink {
-            if let Err(error) = sink.reconcile_conditions(&signals).await {
-                tracing::warn!(target: "reg.alert", %error, "Alert condition reconciliation failed");
+            match sink.reconcile(&signals, &probes).await {
+                Ok(reconciliation) => {
+                    let resolutions = {
+                        let mut ledger = self
+                            .outcome_ledger
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner());
+                        ledger.apply(reconciliation.outcomes, chrono::Utc::now());
+                        ledger.drain_resolutions()
+                    };
+                    for resolution in resolutions {
+                        self.emit_regulation_span(
+                            SpanKind::InterventionOutcome,
+                            serde_json::json!({
+                                "intervention_id": resolution.intervention_id,
+                                "condition": resolution.condition,
+                                "outcome": resolution.outcome,
+                                "evidence": resolution.evidence,
+                                "resolved_at": resolution.resolved_at.to_rfc3339(),
+                            }),
+                        );
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(target: "reg.alert", %error, "Alert condition reconciliation failed");
+                }
             }
         }
         let deviations = self.compare(&signals);
@@ -841,6 +888,7 @@ impl CyberneticsLoop {
                 "outcome_coverage": quality.outcome_coverage,
                 "outcome_pending": quality.outcome_pending,
                 "outcome_not_applicable": quality.outcome_not_applicable,
+                "outcome_unknown": quality.outcome_unknown,
                 "fidelity_score": quality.fidelity_score,
 
                 "trigger": format!("{:?}", quality.trigger),

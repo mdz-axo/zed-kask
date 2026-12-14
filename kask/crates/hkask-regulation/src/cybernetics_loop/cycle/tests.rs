@@ -566,6 +566,123 @@ async fn delivery_tally_counts_notify_and_confirmed_escalation_as_retained() {
     assert_eq!(tally.outcome.pending, 1, "retained Escalate is pending");
 }
 
+/// A sink that confirms card delivery and replays scripted outcome
+/// observations on reconcile.
+struct OutcomeScriptSink {
+    observations: Mutex<Vec<crate::OutcomeObservation>>,
+}
+
+#[async_trait::async_trait]
+impl crate::AlertEscalationSink for OutcomeScriptSink {
+    async fn reconcile(
+        &self,
+        _observations: &[Signal],
+        _pending: &[crate::OutcomeProbe],
+    ) -> Result<crate::Reconciliation, crate::AlertPersistError> {
+        Ok(crate::Reconciliation {
+            outcomes: std::mem::take(&mut *self.observations.lock().expect("observations lock")),
+        })
+    }
+
+    async fn try_persist_alert(
+        &self,
+        _output: &str,
+        _confidence: f64,
+        _error_context: &str,
+    ) -> Result<crate::AlertDeliveryOutcome, crate::AlertPersistError> {
+        Ok(crate::AlertDeliveryOutcome::Confirmed(Some(
+            "card-1".to_string(),
+        )))
+    }
+}
+
+fn outcome_observation(id: u64, outcome: crate::ObservedOutcome) -> crate::OutcomeObservation {
+    crate::OutcomeObservation {
+        intervention_id: id,
+        outcome: Some(outcome),
+        card_task_id: Some("card-1".to_string()),
+        evidence: crate::OutcomeEvidence {
+            source: "test".to_string(),
+            card_task_id: Some("card-1".to_string()),
+            card_status: Some("done".to_string()),
+            observed_at: chrono::Utc::now(),
+            detail: "test evidence".to_string(),
+        },
+    }
+}
+
+/// expect: "A verified outcome moves coverage from unknown to computed and pending decrements once"
+#[tokio::test]
+async fn verified_outcome_moves_coverage_and_decrements_pending_once() {
+    let archive = Arc::new(CapturingSink(Mutex::new(Vec::new())));
+    let escalation = Arc::new(OutcomeScriptSink {
+        observations: Mutex::new(Vec::new()),
+    });
+    let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
+    let mut regulation_loop = CyberneticsLoop::new(Arc::clone(&ledger))
+        .with_event_sink(Arc::clone(&archive) as Arc<dyn hkask_types::RegulationSink>);
+    regulation_loop.set_alert_escalation_sink(Some(escalation.clone()));
+
+    let first = regulation_loop.act(&[fallback_alert_action()]).await;
+    assert_eq!(first.outcome.pending, 1);
+    assert_eq!(first.outcome.verified, 0);
+    let second = regulation_loop.act(&[fallback_alert_action()]).await;
+    assert_eq!(
+        second.outcome.pending, 1,
+        "a repeat disposition must not inflate the pending stock"
+    );
+
+    regulation_loop.tick().await;
+    let health = ledger.read().await.regulation_health().await;
+    assert_eq!(health.last_cycle_outcome_coverage, None);
+    assert_eq!(health.last_cycle_outcome_pending, 1);
+
+    // The same evidence twice in one batch resolves exactly once.
+    {
+        let mut observations = escalation.observations.lock().expect("observations lock");
+        observations.push(outcome_observation(1, crate::ObservedOutcome::Verified));
+        observations.push(outcome_observation(1, crate::ObservedOutcome::Verified));
+    }
+    regulation_loop.tick().await;
+    let health = ledger.read().await.regulation_health().await;
+    assert_eq!(health.last_cycle_outcome_coverage, Some(1.0));
+    assert_eq!(health.last_cycle_outcome_pending, 0);
+    assert_eq!(health.last_cycle_outcome_unknown, 0);
+    let spans = archive.0.lock().expect("archive lock");
+    assert_eq!(
+        spans
+            .iter()
+            .filter(|(path, _)| path == "reg.outcome.intervention")
+            .count(),
+        1,
+        "duplicate evidence must not double-count"
+    );
+}
+
+/// expect: "An unobservable outcome is terminal, separate, and never coverage evidence"
+#[tokio::test]
+async fn unknown_outcome_is_terminal_and_not_coverage_evidence() {
+    let escalation = Arc::new(OutcomeScriptSink {
+        observations: Mutex::new(Vec::new()),
+    });
+    let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
+    let mut regulation_loop = CyberneticsLoop::new(Arc::clone(&ledger));
+    regulation_loop.set_alert_escalation_sink(Some(escalation.clone()));
+
+    regulation_loop.act(&[fallback_alert_action()]).await;
+    escalation
+        .observations
+        .lock()
+        .expect("observations lock")
+        .push(outcome_observation(1, crate::ObservedOutcome::Unknown));
+    regulation_loop.tick().await;
+
+    let health = ledger.read().await.regulation_health().await;
+    assert_eq!(health.last_cycle_outcome_coverage, None);
+    assert_eq!(health.last_cycle_outcome_pending, 0);
+    assert_eq!(health.last_cycle_outcome_unknown, 1);
+}
+
 /// expect: "A computed escalation with no board, archive, or live channel is lost, not handled"
 #[tokio::test]
 async fn delivery_tally_marks_sinkless_escalation_lost() {
@@ -2362,12 +2479,13 @@ async fn alert_reconciliation_does_not_publish_advice_review() {
     struct ReconciliationSink(std::sync::atomic::AtomicUsize);
     #[async_trait::async_trait]
     impl crate::AlertEscalationSink for ReconciliationSink {
-        async fn reconcile_conditions(
+        async fn reconcile(
             &self,
             _observations: &[Signal],
-        ) -> Result<(), crate::AlertPersistError> {
+            _pending: &[crate::OutcomeProbe],
+        ) -> Result<crate::Reconciliation, crate::AlertPersistError> {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
+            Ok(crate::Reconciliation::default())
         }
 
         async fn try_persist_alert(

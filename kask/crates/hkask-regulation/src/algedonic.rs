@@ -88,15 +88,67 @@ pub enum AlertPersistError {
     BoardWrite(String),
 }
 
+/// One pending intervention the loop asks the sink to resolve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutcomeProbe {
+    pub intervention_id: u64,
+    pub condition: String,
+    pub card_task_id: Option<String>,
+    /// When the loop opened this intervention. A sink must not resolve an
+    /// unbound probe against a card last seen open before this instant —
+    /// that card belongs to an earlier episode.
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Terminal outcome states a sink may observe. `Failed` is reserved for an
+/// explicit negative verdict; no current review surface produces one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservedOutcome {
+    Verified,
+    Failed,
+    Unknown,
+}
+
+/// Cited evidence for an observed outcome. The producer records what it
+/// observed; it never asserts native human acceptance.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OutcomeEvidence {
+    pub source: String,
+    pub card_task_id: Option<String>,
+    pub card_status: Option<String>,
+    pub observed_at: chrono::DateTime<chrono::Utc>,
+    pub detail: String,
+}
+
+/// One sink observation for a pending intervention.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutcomeObservation {
+    pub intervention_id: u64,
+    /// `None` binds a card without resolving the intervention.
+    pub outcome: Option<ObservedOutcome>,
+    pub card_task_id: Option<String>,
+    pub evidence: OutcomeEvidence,
+}
+
+/// The result of one reconciliation pass.
+#[derive(Debug, Clone, Default)]
+pub struct Reconciliation {
+    pub outcomes: Vec<OutcomeObservation>,
+}
+
 #[async_trait::async_trait]
 pub trait AlertEscalationSink: Send + Sync {
-    /// Reconcile open alert conditions against fresh observations for self-recovery.
-    /// Missing observations must never resolve an alert.
-    async fn reconcile_conditions(
+    /// Reconcile open alert conditions against fresh observations for
+    /// self-recovery, and pending interventions against their review
+    /// records. Missing observations must never resolve an alert or an
+    /// outcome; a failed read returns `Err` and leaves both untouched.
+    async fn reconcile(
         &self,
         _observations: &[crate::loops::Signal],
-    ) -> Result<(), AlertPersistError> {
-        Ok(())
+        _pending: &[OutcomeProbe],
+    ) -> Result<Reconciliation, AlertPersistError> {
+        Ok(Reconciliation::default())
     }
 
     /// Deliver an alert to the reviewable board, reporting the tool outcome.

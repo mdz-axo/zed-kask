@@ -422,6 +422,9 @@ pub enum SpanKind {
     /// Per-domain tool-outcome breakdown (success rates, operation counts,
     /// per-error-kind tallies): `reg.outcome.tool_domains`
     ToolOutcomeBreakdown,
+    /// One retained intervention reached a terminal observed outcome:
+    /// `reg.outcome.intervention`
+    InterventionOutcome,
     /// Inference circuit state changed: `reg.inference.circuit_transition`.
     InferenceCircuitTransition,
     /// A later observation found the circuit recovered: `reg.inference.observed_recovery`.
@@ -438,6 +441,7 @@ impl SpanKind {
             SpanKind::LoopMetricsTelemetry => ("reg.outcome", "loop_quality"),
 
             SpanKind::ToolOutcomeBreakdown => ("reg.outcome", "tool_domains"),
+            SpanKind::InterventionOutcome => ("reg.outcome", "intervention"),
             SpanKind::InferenceCircuitTransition => ("reg.inference", "circuit_transition"),
             SpanKind::InferenceObservedRecovery => ("reg.inference", "observed_recovery"),
         }
@@ -549,6 +553,7 @@ mod tests {
             SpanKind::VarietyAlgedonicAlert,
             SpanKind::LoopMetricsTelemetry,
             SpanKind::ToolOutcomeBreakdown,
+            SpanKind::InterventionOutcome,
             SpanKind::InferenceCircuitTransition,
             SpanKind::InferenceObservedRecovery,
         ] {
