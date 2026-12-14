@@ -52,6 +52,10 @@ export HOME="$fake_home"
 export XDG_CONFIG_HOME="$fake_home/.config"
 export XDG_DATA_HOME="$fake_home/.local/share"
 export MCP_SERVERS_LIST_FILE="$script_dir/mcp-servers.txt"
+# Hermetic Go bin dir: uninstall's legacy-helper cleanup resolves
+# GOBIN/GOPATH at call time, so pin GOPATH into the sandbox.
+export GOPATH="$fake_home/go"
+unset GOBIN
 
 # shellcheck source=install-common.sh
 source "$script_dir/install-common.sh"
@@ -96,6 +100,30 @@ seed_installed_state() {
     printf 'db\n' > "$XDG_DATA_HOME/zed-kask/db/db.sqlite"
     printf 'threads\n' > "$XDG_DATA_HOME/zed-kask/threads/threads.db"
     printf '# zed-kask PATH\nexport PATH="%s:$PATH"\n' "$BIN_DIR" > "$fake_home/.bashrc"
+    # Legacy Go Git-Nostr helpers from the rejected pre-Rust-native
+    # installer: binaries in the Go bin dir, symlinked into BIN_DIR.
+    # `goimports` stands in for the user's unrelated Go tools, which
+    # uninstall must never touch.
+    mkdir -p "$fake_home/go/bin"
+    printf 'go helper\n' > "$fake_home/go/bin/git-nostr"
+    printf 'go helper\n' > "$fake_home/go/bin/git-remote-nostr"
+    printf 'unrelated go tool\n' > "$fake_home/go/bin/goimports"
+    ln -sf "$fake_home/go/bin/git-nostr" "$BIN_DIR/git-nostr"
+    ln -sf "$fake_home/go/bin/git-remote-nostr" "$BIN_DIR/git-remote-nostr"
+}
+
+assert_legacy_go_helpers_removed() {
+    local context="$1"
+    { [ ! -e "$BIN_DIR/git-nostr" ] && [ ! -L "$BIN_DIR/git-nostr" ]; } \
+        || fail "$context: legacy git-nostr symlink survived uninstall"
+    { [ ! -e "$BIN_DIR/git-remote-nostr" ] && [ ! -L "$BIN_DIR/git-remote-nostr" ]; } \
+        || fail "$context: legacy git-remote-nostr symlink survived uninstall"
+    [ ! -e "$fake_home/go/bin/git-nostr" ] \
+        || fail "$context: legacy Go git-nostr binary survived uninstall"
+    [ ! -e "$fake_home/go/bin/git-remote-nostr" ] \
+        || fail "$context: legacy Go git-remote-nostr binary survived uninstall"
+    [ -f "$fake_home/go/bin/goimports" ] \
+        || fail "$context: unrelated Go tool was removed by uninstall"
 }
 
 # --- Test 1: HKASK_REMOVE_CONFIG=true wipes zed-kask config + data -------
@@ -109,6 +137,7 @@ HKASK_REMOVE_CONFIG=true uninstall_hkask >"$log1" 2>&1 \
 for s in "${MCP_SERVERS[@]}"; do
     [ ! -e "$BIN_DIR/$s" ] || fail "MCP binary survived uninstall: $s"
 done
+assert_legacy_go_helpers_removed "HKASK_REMOVE_CONFIG=true"
 [ ! -f "$XDG_DATA_HOME/icons/hicolor/512x512/apps/zed-kask.png" ] || fail "icon survived uninstall"
 [ ! -f "$XDG_DATA_HOME/applications/dev.zed-kask.Zed-Kask.desktop" ] || fail "desktop entry survived uninstall"
 # The core regression: the REAL zed-kask dirs must be gone. If the path were
@@ -139,6 +168,7 @@ uninstall_hkask >"$log2" 2>&1 \
 
 [ ! -L "$SYSTEM_BIN/zed-kask" ] || fail "system symlink survived default uninstall"
 [ ! -e "$BIN_DIR/zed-kask" ]    || fail "zed-kask binary survived default uninstall"
+assert_legacy_go_helpers_removed "default"
 # config + data MUST survive — removal is opt-in.
 [ -f "$XDG_CONFIG_HOME/zed-kask/development_credentials" ] \
     || fail "config was removed without HKASK_REMOVE_CONFIG (must be opt-in)"

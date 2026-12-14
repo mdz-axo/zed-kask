@@ -714,6 +714,31 @@ uninstall_hkask() {
             rm -f "$BIN_DIR/$server"
         fi
     done
+    # Legacy Go Git-Nostr helpers (pre-Rust-native installs). The rejected
+    # Go toolchain installed `git-nostr`/`git-remote-nostr` into the Go bin
+    # dir and symlinked them into $BIN_DIR; the Rust-native implementation
+    # replaced them, so uninstall must clear both or the old binaries stay
+    # on PATH. Only these two names are touched — other Go tools in the
+    # same directory (goimports, gopls, ...) are the user's.
+    local go_bin="${GOBIN:-${GOPATH:-$HOME/go}/bin}"
+    go_bin="${go_bin%%:*}"
+    local legacy
+    for legacy in git-nostr git-remote-nostr; do
+        if [ -L "$BIN_DIR/$legacy" ] || [ -f "$BIN_DIR/$legacy" ]; then
+            if rm -f "$BIN_DIR/$legacy" 2>/dev/null; then
+                log "Removed legacy Go helper: $BIN_DIR/$legacy"
+            else
+                log_warning "Could not remove $BIN_DIR/$legacy (continuing)"
+            fi
+        fi
+        if [ -f "$go_bin/$legacy" ]; then
+            if rm -f "$go_bin/$legacy" 2>/dev/null; then
+                log "Removed legacy Go helper: $go_bin/$legacy"
+            else
+                log_warning "Could not remove $go_bin/$legacy (continuing)"
+            fi
+        fi
+    done
     # D46-2: the build-info stamp is installed alongside the binaries; it
     # must not survive uninstall.
     if [ -f "$BIN_DIR/.zed-kask-build-info" ]; then
