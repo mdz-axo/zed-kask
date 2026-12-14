@@ -80,7 +80,7 @@ pub const NUTZAP_KIND: u16 = hkask_nostr_core::NUTZAP_KIND;
 
 // NIP-34/NIP-100 kinds and limits are single-sourced in `hkask-nostr-core`;
 // the aliases preserve this crate's public names.
-pub use hkask_nostr_core::KIND_GRASP_LIST as GIT_GRASP_LIST_KIND;
+pub use hkask_nostr_core::KIND_GIT_SERVICE_LIST as GIT_SERVICE_LIST_KIND;
 pub use hkask_nostr_core::KIND_ISSUE as GIT_ISSUE_KIND;
 pub use hkask_nostr_core::KIND_KANBAN_BOARD as KANBAN_BOARD_KIND;
 pub use hkask_nostr_core::KIND_KANBAN_CARD as KANBAN_CARD_KIND;
@@ -524,8 +524,8 @@ pub fn sign_highlight(
 }
 
 /// Sign one NIP-34 Git-on-Nostr event (`30617`, `30618`, `1617`, `1618`,
-/// `1619`, or `10317`). Refuses any other kind and checks required tags/size
-/// bounds before touching the signing key.
+/// `1619`, or the optional `10317` Git service list). Refuses any other kind
+/// and checks required tags/size bounds before touching the signing key.
 pub fn sign_nip34_git(
     key: &SecretKey,
     kind: u16,
@@ -593,7 +593,7 @@ pub fn sign_nip34_git(
                 });
             }
         }
-        GIT_GRASP_LIST_KIND => {}
+        GIT_SERVICE_LIST_KIND => {}
         other => return Err(SignError::KindNotAllowed { kind: other }),
     }
     sign_verified_parts(key, kind, created_at, tags, content)

@@ -28,7 +28,7 @@ use thiserror::Error;
 // NIP-34 kinds and limits are single-sourced in `hkask-nostr-core`;
 // re-exported here so existing callers keep their local names.
 pub use hkask_nostr_core::{
-    KIND_GRASP_LIST, KIND_ISSUE, KIND_PATCH, KIND_PULL_REQUEST, KIND_PULL_REQUEST_UPDATE,
+    KIND_GIT_SERVICE_LIST, KIND_ISSUE, KIND_PATCH, KIND_PULL_REQUEST, KIND_PULL_REQUEST_UPDATE,
     KIND_REPO_ANNOUNCEMENT, KIND_REPO_STATE, KIND_STATUS_APPLIED, KIND_STATUS_CLOSED,
     KIND_STATUS_DRAFT, KIND_STATUS_OPEN, MAX_PATCH_BYTES,
 };

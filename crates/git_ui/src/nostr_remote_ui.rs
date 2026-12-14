@@ -9,7 +9,7 @@
 //!   global defaults live in Settings → Kask → Nostr.
 //! - GitHub quickstart: detects a GitHub URL on the branch's tracked remote and exposes
 //!   its normalized `https://github.com/<owner>/<repo>.git` clone URL for a
-//!   NIP-34 `kind: 30617` announcement without needing a local Grasp server.
+//!   NIP-34 `kind: 30617` announcement using the configured Git object store.
 
 use std::path::Path;
 use std::sync::Arc;

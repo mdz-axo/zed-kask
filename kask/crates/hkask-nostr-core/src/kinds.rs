@@ -23,8 +23,10 @@ pub const KIND_STATUS_APPLIED: u16 = 1_631;
 pub const KIND_STATUS_CLOSED: u16 = 1_632;
 /// NIP-34 Status: Draft.
 pub const KIND_STATUS_DRAFT: u16 = 1_633;
-/// NIP-34 User Grasp Server list.
-pub const KIND_GRASP_LIST: u16 = 10_317;
+/// NIP-34 user Git service list (`10317`).
+///
+/// This optional signed discovery event does not imply a local Git service.
+pub const KIND_GIT_SERVICE_LIST: u16 = 10_317;
 /// NIP-34 recommended upper bound for inline patch content (60 KiB).
 pub const MAX_PATCH_BYTES: usize = 60 * 1024;
 
@@ -68,7 +70,7 @@ mod tests {
         assert_eq!(KIND_STATUS_APPLIED, 1_631);
         assert_eq!(KIND_STATUS_CLOSED, 1_632);
         assert_eq!(KIND_STATUS_DRAFT, 1_633);
-        assert_eq!(KIND_GRASP_LIST, 10_317);
+        assert_eq!(KIND_GIT_SERVICE_LIST, 10_317);
         assert_eq!(MAX_PATCH_BYTES, 60 * 1024);
         assert_eq!(KIND_KANBAN_BOARD, 30_301);
         assert_eq!(KIND_KANBAN_CARD, 30_302);

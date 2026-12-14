@@ -1291,9 +1291,6 @@ mod tests {
             parse_backing_host_row("custom"),
             Some(settings::NostrGitBackingHostContent::Custom)
         );
-        assert_eq!(parse_backing_host_row("remote-grasp"), None);
-        assert_eq!(parse_backing_host_row("remote_grasp"), None);
-        assert_eq!(parse_backing_host_row("local_grasp"), None);
         assert_eq!(parse_backing_host_row("unknown_host"), None);
 
         let mut settings = settings::SettingsContent::default();

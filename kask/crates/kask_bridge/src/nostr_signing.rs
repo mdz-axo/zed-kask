@@ -76,8 +76,9 @@ pub(crate) enum NostrSignOperation {
     Profile(NostrProfileWire),
     /// Sign a NIP-84 `kind: 9802` highlight event (<https://nostr-nips.com/nip-84>).
     Highlight(NostrHighlightWire),
-    /// Sign a NIP-34 Git-on-Nostr event (`30617`, `30618`, `1617`–`1619`, `10317`).
-    /// Announcements, patches, PRs, Grasp lists, and any Private->Public
+    /// Sign a NIP-34 Git-on-Nostr event (`30617`, `30618`, `1617`–`1619`, or the
+    /// optional `10317` Git service list).
+    /// Announcements, patches, PRs, service lists, and any Private->Public
     /// escalation are NEVER bypassed by `autopublish`.
     Nip34Git(NostrGitNip34Wire),
     /// Sign a NIP-100 Kanban-on-Nostr event (`30301` Board or `30302` Card).
@@ -1042,7 +1043,7 @@ pub fn validate_nip34_git_payload(
             | hkask_nostr_signer::GIT_STATUS_APPLIED_KIND
             | hkask_nostr_signer::GIT_STATUS_CLOSED_KIND
             | hkask_nostr_signer::GIT_STATUS_DRAFT_KIND
-            | hkask_nostr_signer::GIT_GRASP_LIST_KIND
+            | hkask_nostr_signer::GIT_SERVICE_LIST_KIND
     );
     if !allowed_kind {
         return Err(refusal(
@@ -1966,8 +1967,8 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
                         "NIP-34 Status: Closed (kind:1632)"
                     }
                     hkask_nostr_signer::GIT_STATUS_DRAFT_KIND => "NIP-34 Status: Draft (kind:1633)",
-                    hkask_nostr_signer::GIT_GRASP_LIST_KIND => {
-                        "NIP-34 User Grasp List (kind:10317)"
+                    hkask_nostr_signer::GIT_SERVICE_LIST_KIND => {
+                        "NIP-34 Git Service List (kind:10317)"
                     }
                     _ => "NIP-34 Git Event",
                 };

@@ -54,7 +54,7 @@ Enumerated from root `Cargo.toml` workspace members:
 | `hkask-mcp-nostr-client` | `kask/mcp-servers/hkask-mcp-nostr-client` | Relay I/O (`relays.rs`, `read.rs`), NIP-19 (`identifiers.rs`), NIP-22 `kind: 1111` threads (`thread.rs`), `host/sign_nostr_note` consumer. Never links `hkask-nostr-signer`. |
 | `hkask-mcp-nostr-relay` | `kask/mcp-servers/hkask-mcp-nostr-relay` | Loopback LMDB relay (`src/admission.rs:25-30` rejects only DM kinds `[4, 13, 14, 1059]`; admits allowlisted authors). |
 | `hkask-nostr-core` | `kask/crates/hkask-nostr-core` | Public Nostr primitives (NIP-01 event IDs, BIP-340 verification, NIP-19). Holds no keys. |
-| `hkask-nostr-signer` | `kask/crates/hkask-nostr-signer` | **Editor-process-only** NIP-49 decryption + BIP-340 signing (`src/sign.rs:13-91` closed kind constants, including NIP-34 kinds `30617–10317`). |
+| `hkask-nostr-signer` | `kask/crates/hkask-nostr-signer` | **Editor-process-only** NIP-49 decryption + BIP-340 signing (`src/sign.rs:13-91` closed kind constants, including NIP-34 repository, contribution, status, and Git-service-list kinds). |
 | `kask_bridge` | `kask/crates/kask_bridge` | Editor IPC dispatch (`src/inference_ipc_server.rs:1019-1095`, `1516-1527`) and signing admission/approval (`src/nostr_signing.rs:35-345`). |
 | `hkask-ipc-wire` | `kask/crates/hkask-ipc-wire` | Shared wire enums (`InferenceMethod`, `InferenceParams`). |
 

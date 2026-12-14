@@ -54,7 +54,7 @@ pub const ACCESS_LIMITS: [&str; 5] = [
 /// deletion and vanish requests; see `ACCESS_LIMITS`), 11 (this document),
 /// 34 (admits and serves allowlisted authors' NIP-34 Git collaboration
 /// events: repository announcements/state `30617`/`30618`, patches/PRs/issues
-/// `1617`-`1619`/`1621`/`1630`-`1633`, and Grasp lists `10317`), and 40
+/// `1617`-`1619`/`1621`/`1630`-`1633`, and Git service lists `10317`), and 40
 /// (expiration timestamps enforced on admission and in LMDB storage).
 /// Not listed: 42 and 70. The engine is built with no NIP-42 mode, so it never
 /// issues an AUTH challenge and no key confers access; a NIP-70 protected

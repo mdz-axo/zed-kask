@@ -405,7 +405,8 @@ pub struct NostrHighlightWire {
 }
 
 /// Wire payload for signing a NIP-34 Git-on-Nostr event (`30617`, `30618`,
-/// `1617`, `1618`, `1619`, or `10317`) in the editor process.
+/// `1617`, `1618`, `1619`, or the optional `10317` Git service list) in the
+/// editor process.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NostrGitNip34Wire {
     pub kind: u16,
