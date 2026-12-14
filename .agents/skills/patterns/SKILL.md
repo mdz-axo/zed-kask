@@ -177,8 +177,9 @@ ruling 2026-12-03); origin works under publisher rights are not shipped.
    latent heat. The designated rival to (1); a claimed "tipping point" must say which it is.
 3. **`scale_invariance`** — scale-free geometry; box-counting/correlation dimension over a
    stated scaling window. Mandelbrot, *The Fractal Geometry of Nature* (Freeman 1982);
-   doi:10.1007/978-1-4757-4017-2. Discriminate from `self_organized_criticality`: fractal
-   geometry is static structure; SOC is a *driven, dissipative* process with scale-free
+   Mandelbrot, *Fractals and Chaos* (Springer 2004), doi:10.1007/978-1-4757-4017-2.
+   Discriminate from `self_organized_criticality`: fractal geometry is static
+   structure; SOC is a *driven, dissipative* process with scale-free
    event sizes.
 4. **`self_organized_criticality`** — power-law event sizes without tuning, separated
    driving/relaxation timescales; 1/f spectra. Bak, Tang & Wiesenfeld, *Phys. Rev. Lett.*
@@ -371,7 +372,9 @@ Env: `{ "pattern": "...", "rival": "..." }`. Returns boolean.
 - Kuramoto, *Self-entrainment of a population of coupled non-linear oscillators*, in
   *Lecture Notes in Physics* 39, Springer (1975), doi:10.1007/bfb0013365; Kuramoto,
   *Chemical Oscillations, Waves, and Turbulence*, Springer (1984)
-- Mandelbrot, *The Fractal Geometry of Nature*, W.H. Freeman (1982); doi:10.1007/978-1-4757-4017-2
+- Mandelbrot, *The Fractal Geometry of Nature*, W.H. Freeman (1982);
+  Mandelbrot, *Fractals and Chaos*, Springer (2004),
+  doi:10.1007/978-1-4757-4017-2
 - Gentner, *Structure-Mapping: A Theoretical Framework for Analogy*, Cognitive Science
   7(2), 155–170 (1983), doi:10.1207/s15516709cog0702_3
 
