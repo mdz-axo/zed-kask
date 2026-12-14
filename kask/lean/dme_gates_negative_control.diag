@@ -1,0 +1,5 @@
+CLASS=Tactic `decide` proved that the proposition
+DECL=752394000 ≤ 752393024
+DECL=est (fun x x_1 => true) 20 0 2000 = Sign.up
+DECL=decide (100 * (60 - 42 + (42 - 60)) ≤ 500) = true
+DECL=fields.length = 8

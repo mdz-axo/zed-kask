@@ -212,6 +212,10 @@ theorem taskVerify_preserves_done_wip
           omega
         · simp [hlt] at hstep
 
+
+-- Axiom audit (LP-1)
+#print axioms KanbanTransitions.map_noop_when_absent
+#print axioms KanbanTransitions.countDone_update_unique
 end KanbanTransitions
 
 #print axioms KanbanTransitions.taskMove_preserves_done_gate

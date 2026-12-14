@@ -149,6 +149,10 @@ theorem non_zero_padding_collides :
     have hzero : fromBase 32 (List.replicate 51 0) = 0 := by decide
     rw [hzero]
 
+
+-- Axiom audit (LP-1)
+#print axioms NostrFe5Packing.fromBase_lt
+#print axioms NostrFe5Packing.fromBase_append_singleton
 end NostrFe5Packing
 
 #print axioms NostrFe5Packing.fromBase_injective

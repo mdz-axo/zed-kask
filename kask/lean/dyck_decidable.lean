@@ -30,3 +30,9 @@ theorem dyck_prefix_dip :
 
 /-- A close with nothing open is rejected. -/
 theorem dyck_close_first : dyck [Paren.close, Paren.open] = false := by decide
+
+-- Axiom audit (LP-1)
+#print axioms dyck_empty
+#print axioms dyck_balanced
+#print axioms dyck_prefix_dip
+#print axioms dyck_close_first

@@ -212,6 +212,12 @@ theorem release_monotone (rs : List SpendReservation) (intentId : String) (now :
         unfold release at this
         omega
 
+
+-- Axiom audit (LP-1)
+#print axioms WalletSpendCap.toSatoshisExact_implies_ceil
+#print axioms WalletSpendCap.foldl_add_init
+#print axioms WalletSpendCap.spentInWindow_cons
+#print axioms WalletSpendCap.inWindow_anti_mono
 end WalletSpendCap
 
 #print axioms WalletSpendCap.toSatoshisExact_iff

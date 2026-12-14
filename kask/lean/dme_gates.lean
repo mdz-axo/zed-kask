@@ -565,4 +565,37 @@ theorem converged_break (pre : List Nat) (a b : Nat) (h : a ≠ b) :
   rw [hxs] at hd
   exact key pre hd
 
+
+-- Axiom audit (LP-1)
+#print axioms DmeGates.mem_fields
+#print axioms DmeGates.fields_lt
+#print axioms DmeGates.movedAt_iff
+#print axioms DmeGates.mem_moved_iff
+#print axioms DmeGates.mem_silent_iff
+#print axioms DmeGates.moved_sublist
+#print axioms DmeGates.silent_sublist
+#print axioms DmeGates.moved_not_silent
+#print axioms DmeGates.moved_nil_iff
+#print axioms DmeGates.dme0_matchesRow_iff
+#print axioms DmeGates.dme0_statesNoSampling_iff
+#print axioms DmeGates.dme0_differs_is_moved
+#print axioms DmeGates.anchor_withinBudget
+#print axioms DmeGates.withinBudget_mono
+#print axioms DmeGates.withinBudget_scale
+#print axioms DmeGates.est_floor
+#print axioms DmeGates.est_floor_f13
+#print axioms DmeGates.est_up_lt
+#print axioms DmeGates.est_needs_sig
+#print axioms DmeGates.attribute_mostly_iff
+#print axioms DmeGates.attribute_no_gain
+#print axioms DmeGates.attribute_loss_visible
+#print axioms DmeGates.judge_outside_band_not_mostly
+#print axioms DmeGates.anchor_mostlyUnblocking
+#print axioms DmeGates.converged_length
+#print axioms DmeGates.not_converged_two
+#print axioms DmeGates.get?_cons_shift
+#print axioms DmeGates.convergedDec_cons
+#print axioms DmeGates.convergedDec_iff
+#print axioms DmeGates.converged_stable
+#print axioms DmeGates.converged_break
 end DmeGates

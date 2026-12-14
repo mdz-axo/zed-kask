@@ -395,6 +395,14 @@ theorem noisyOr_bounds (cs : List F) (h : ∀ x ∈ cs, le zero x ∧ le x one) 
     rwa [sub_zero] at hs2
   exact ⟨e0, e1⟩
 
+
+-- Axiom audit (LP-1)
+#print axioms EventTreeSpec.mem_of_mem_evens
+#print axioms EventTreeSpec.mem_of_mem_odds
+#print axioms EventTreeSpec.evens_odds_length
+#print axioms EventTreeSpec.lengths_evens_odds
+#print axioms EventTreeSpec.evens_replicate
+#print axioms EventTreeSpec.odds_replicate
 end EventTreeSpec
 
 #print axioms EventTreeSpec.marginalize_length
