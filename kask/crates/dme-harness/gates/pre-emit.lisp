@@ -15,11 +15,14 @@
 ;; scale (s = alpha/r with r = 1 — the edit spec's alpha equals the
 ;; manifest's), the constant-steering discriminant (u variance > 0 —
 ;; `no_linear_edit_is_constant`), DME-2 (projected_edited_share <=
-;; 0.001 — the skill's 0.1% surface cap, SKILL.md:193, operationalizing
-;; the anchor's 0.016% surface-minimization lesson; mechanically
-;; enforced from the corrective phase; the edit leg carries the same
-;; hard refusal against the parsed GGUF's real param_count — belt and
-;; braces), the trigger-kind declaration (dense or columns — a manifest
+;; 0.001 — the skill's 0.1% surface cap (SKILL.md, Step 4, DME-2),
+;; operationalizing the anchor's surface-minimization lesson: the
+;; post-publication record counts 130,188 changed entries (131,072
+;; addressed), about 0.017% of the language model — 0.016% only over a
+;; rounded 0.8B denominator; mechanically enforced from the corrective
+;; phase; the edit leg carries the same hard refusal against the parsed
+;; GGUF's real param_count — belt and braces), the trigger-kind
+;; declaration (dense or columns — a manifest
 ;; declaring neither predates the amendment), and hashes (every required
 ;; sha256 present, per trigger shape).
 ;;
@@ -60,7 +63,7 @@
       ((not (= alpha spec_alpha)) "REFUSE: edit_spec.alpha != alpha (s = alpha/r, r = 1)")
       ((<= uvar 0) "REFUSE: constant direction (u variance <= 0) — constant steering is not a linear edit (no_linear_edit_is_constant)")
       ((or (not (numberp touched)) (not (numberp share))) "REFUSE: the projected edit surface is not stated (projected_weights_touched / projected_edited_share absent) — a pre-DME-2 manifest; re-run convert with total_weights declared")
-      ((> share 0.001) "REFUSE: DME-2 — projected_edited_share > 0.001 (the 0.1% cap; the anchor's 131,072-weight 0.016% surface is the reference point)")
+      ((> share 0.001) "REFUSE: DME-2 — projected_edited_share > 0.001 (the 0.1% cap; the anchor's released edit changed 130,188 of 131,072 addressed entries, about 0.017% of the language model — 0.016% only over a rounded 0.8B denominator — is the reference point)")
       ((or (string= sha_u "") (string= sha_cfg "") (string= sha_vec "") (string= sha_man "") (string= sha_gguf "")) "REFUSE: a required sha256 is absent")
       ((and (string= trig_kind "dense") (or (string= (get (get trigger "k") "sha256") "") (string= (get (get trigger "covdiag") "sha256") ""))) "REFUSE: the dense trigger's k or covdiag sha256 is absent")
       ((and (string= trig_kind "columns") (string= (get (get trigger "columns") "sha256") "")) "REFUSE: the columns file sha256 is absent")

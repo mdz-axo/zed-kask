@@ -334,7 +334,11 @@ fn the_negative_control_repeats_the_pin_verbatim() {
         .map(str::trim)
         .filter(|block| block.starts_with("def ") || block.starts_with("inductive "))
         .collect();
-    assert_eq!(definitions.len(), 4, "the control repeats four definitions");
+    assert_eq!(
+        definitions.len(),
+        7,
+        "the control repeats seven definitions"
+    );
     for definition in definitions {
         assert!(
             pin.contains(definition),
@@ -343,7 +347,11 @@ fn the_negative_control_repeats_the_pin_verbatim() {
     }
     assert_eq!(
         body.matches("\nexample : ").count(),
-        4,
-        "the control makes four false claims"
+        5,
+        "the control makes five false claims"
+    );
+    assert!(
+        body.contains("judge (fun _ _ => true) 6 60 0 42 500 = Attribution.mostlyUnblocking"),
+        "the control must exercise judge's verdict, not only the band arithmetic"
     );
 }
