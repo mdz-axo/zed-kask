@@ -61,7 +61,7 @@ queued or running work and releases capacity.
 
 Toggle which of the built-in kask MCP servers are loaded.[^mcp-spec-settings]
 The 11 servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`,
-IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:461@builtin_mcp_server_ids`):
+IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:490@builtin_mcp_server_ids`):
 `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`,
 `nostr-relay`, `research`, `scenarios`, `wallet`. The crates live under
 `kask/mcp-servers/` (11 `hkask-mcp-*` crates).
@@ -363,7 +363,7 @@ down there is no file, and `nostr_account` reports the local relay as
 `not_announced`. Relays named inside events (an author's relay list, the hints
 in an identifier) are reported and never contacted.
 
-Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src/settings.rs:549@KaskNostrRelaySettings`) and `blossom` (`KaskNostrBlossomSettings`, `kask/crates/kask_bridge/src/settings.rs:519@KaskNostrBlossomSettings`), configure the local relay and Blossom media sidecar policies. The operator sets them here or on Settings > Kask > Nostr; no agent tool can change them, and a change restarts the affected server.
+Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src/settings.rs:583@KaskNostrRelaySettings`) and `blossom` (`KaskNostrBlossomSettings`, `kask/crates/kask_bridge/src/settings.rs:553@KaskNostrBlossomSettings`), configure the local relay and Blossom media sidecar policies. The operator sets them here or on Settings > Kask > Nostr; no agent tool can change them, and a change restarts the affected server.
 
 | Field | Type | Default | Env var injected | Notes |
 |-------|------|---------|-------------------|-------|
@@ -477,12 +477,12 @@ installed automatically.
 `classifier_model()`, `embedding_model()`, `ocr_model()`, `rerank_model()` —
 each returning `Option<String>` (`None` = env var not injected; the settings
 layers carry the code defaults and inject these env vars for MCP server
-children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:672-722@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
+children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:706-756@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
 
 ## Private Inference (`KaskPrivateInferenceSettings`)
 
 The private-thread policy (D9, D100)
-(`kask/crates/kask_bridge/src/settings.rs:805-830@KaskPrivateInferenceSettings`). Private inference is
+(`kask/crates/kask_bridge/src/settings.rs:839-864@KaskPrivateInferenceSettings`). Private inference is
 served by the local Ollama or llama.cpp install through the editor's
 built-in providers: kask launches no model server, registers no provider and
 fetches no weights. Install and serve models with Ollama or llama.cpp, and
@@ -638,7 +638,7 @@ action) until the next startup applies it
 ## Environment Variable Reference
 
 All env vars can be set either via the settings UI (keychain) or via shell
-environment. Shell env vars take precedence over keychain values. `KaskSettings::mcp_env` delegates to the environment builder at `kask/crates/kask_bridge/src/settings.rs:978-1051@KaskSettings::mcp_env` and `kask/crates/kask_bridge/src/mcp_env.rs`; settings defaults determine which optional values are emitted.
+environment. Shell env vars take precedence over keychain values. `KaskSettings::mcp_env` delegates to the environment builder at `kask/crates/kask_bridge/src/settings.rs:1012-1086@KaskSettings::mcp_env` and `kask/crates/kask_bridge/src/mcp_env.rs`; settings defaults determine which optional values are emitted.
 `HKASK_CURATOR_WEBID` → `HKASK_WEBID` when set in the parent environment.
 
 ### Storage
@@ -687,6 +687,7 @@ environment. Shell env vars take precedence over keychain values. `KaskSettings:
 | `HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS` | nostr-client | `nostr.git.private_relays`, comma-joined (always emitted) |
 | `HKASK_GIT_NOSTR_VISIBILITY` | git-nostr | `nostr.git.default_visibility` (always emitted) |
 | `HKASK_GIT_NOSTR_BACKING_HOST` | git-nostr | `nostr.git.default_backing_host` (always emitted) |
+| `HKASK_GIT_NOSTR_GITHUB_API_URL` | git-nostr | operator env override (not settings-backed; forwarded from the parent environment; default `https://api.github.com`) |
 | `HKASK_GIT_NOSTR_GITLAB_URL` | git-nostr | `nostr.git.gitlab_url` (always emitted) |
 | `HKASK_GIT_NOSTR_HOSTING_NAMESPACE` | git-nostr | `nostr.git.hosting_namespace` (always emitted) |
 | `HKASK_GIT_NOSTR_CUSTOM_CLONE_BASE_URL` | git-nostr | `nostr.git.custom_clone_base_url` (always emitted) |
