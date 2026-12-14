@@ -293,11 +293,7 @@ impl Engine {
         }))
     }
 
-    pub(crate) async fn op_pr_open(
-        &self,
-        ctx: &OpCtx<'_>,
-        request: &Value,
-    ) -> StringResult<Value> {
+    pub(crate) async fn op_pr_open(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let branch = git.current_branch().await?;
         let commit = git.rev_parse("HEAD").await?;

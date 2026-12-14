@@ -313,11 +313,7 @@ impl Git {
         output.ensure(&format!("git config --unset-all {key}"))
     }
 
-    pub async fn set_push_insteadof(
-        &self,
-        fetch_urls: &[String],
-        push: &str,
-    ) -> StringResult<()> {
+    pub async fn set_push_insteadof(&self, fetch_urls: &[String], push: &str) -> StringResult<()> {
         let key = format!("url.{push}.pushinsteadof");
         let existing = self
             .run(
@@ -387,12 +383,7 @@ impl Git {
             .any(|(_, advertised)| advertised == commit))
     }
 
-    pub async fn push(
-        &self,
-        target: &str,
-        refspec: &str,
-        force: bool,
-    ) -> StringResult<GitOutput> {
+    pub async fn push(&self, target: &str, refspec: &str, force: bool) -> StringResult<GitOutput> {
         let mut args = vec!["push", "--porcelain"];
         if force {
             args.push("--force-with-lease");

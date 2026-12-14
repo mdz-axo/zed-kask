@@ -1,3 +1,13 @@
+---
+title: "Git Nostr MCP Server Reference"
+audience: [developers, architects, agents]
+last_updated: 2026-12-13
+version: "0.1.0"
+status: "Active"
+domain: "Composition"
+mds_categories: [domain, composition, trust, lifecycle]
+---
+
 # Git Nostr MCP Server Reference
 
 **Crate:** `kask/mcp-servers/hkask-mcp-git-nostr`

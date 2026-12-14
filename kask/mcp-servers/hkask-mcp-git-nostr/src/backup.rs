@@ -73,11 +73,7 @@ impl Engine {
         }))
     }
 
-    pub(crate) async fn op_backup(
-        &self,
-        ctx: &OpCtx<'_>,
-        request: &Value,
-    ) -> StringResult<Value> {
+    pub(crate) async fn op_backup(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let git = self.git(required_str(request, "repo_path")?)?;
         let remote = optional_str(request, "remote").unwrap_or_else(|| "origin".to_string());
         let backup_dir = match optional_str(request, "backup_dir") {
@@ -296,11 +292,7 @@ impl Engine {
         }))
     }
 
-    pub(crate) async fn op_restore(
-        &self,
-        ctx: &OpCtx<'_>,
-        request: &Value,
-    ) -> StringResult<Value> {
+    pub(crate) async fn op_restore(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
         let backup_dir = PathBuf::from(required_str(request, "backup_dir")?);
         let target = PathBuf::from(required_str(request, "target_dir")?);
         if !backup_dir.is_absolute() || !target.is_absolute() {
