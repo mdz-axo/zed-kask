@@ -116,6 +116,14 @@ a single unseparated pass.
    `narrative`, `gc:G1_Character`, `gc:G7_Narrative_Sequence`) when anchoring
    structural claims. Never conflate `omc:Composition` with written
    composition.
+3. Privacy preflight (before any render): extract every
+   `<!-- human-private -->` … `<!-- /human-private -->` block from the current
+   codex into `private_blocks`, remove the blocks from any notes passed to a
+   template (leave a `<!-- human-private blocks omitted -->` placeholder), and
+   keep the original codex for the final write. Before every
+   `render_template` call in any stage, serialize the exact context object
+   being passed as `rendered_context` and run Gate `CC-4` (below); if it
+   returns `false`, stop — do not render or write.
 
 ### Stage 1 — Non-Constraining Structural Plan (Optional / Recursive)
 
@@ -149,15 +157,19 @@ a single unseparated pass.
 
 ### Stage 3 — Post-Draft GOLEM State + Continuity Extraction
 
-1. After a chapter or section draft is written, collect any human-authored
-   lines from the existing codex note into `human_authored_lines`.
-2. Extract every `<!-- human-private -->` … `<!-- /human-private -->` block
-   from the codex into `private_blocks`, and remove the blocks from the notes
-   passed to any template (leave a `<!-- human-private blocks omitted -->`
-   placeholder). Keep the original codex for the final write.
-3. Run Gate `CC-4` (below), passing `private_blocks` and the sanitized
-   `existing_codex_notes` as `rendered_context`, before rendering. If it
-   returns `false`, stop; do not render or write.
+1. After a chapter or section draft is written, refresh the Stage 0 privacy
+   preflight over the current codex so `private_blocks` and the sanitized
+   notes are current before extracting state.
+2. Collect human-authored lines from the sanitized notes into
+   `human_authored_lines`. Never collect a line from a `private_blocks` entry,
+   and never pass `private_blocks` to a template.
+3. Build the complete render context as the exact JSON object passed to
+   `co-composition/extract-state` (`chapter_or_section_id`, `draft_text`,
+   `existing_codex_notes`, and `human_authored_lines`), serialize it as
+   `rendered_context`, and run Gate `CC-4` (below) over it before rendering.
+   The same pre-render rule applies to every Stage 1 and Stage 5 render: the
+   gate sees the exact context, not a sanitized subset. If it returns `false`,
+   stop; do not render or write.
 4. Call `render_template` with `template_ref: "co-composition/extract-state"`
    and this complete context shape:
    ```json
@@ -237,17 +249,25 @@ a single unseparated pass.
      ```
 
 2. **Gate `CC-2` (D — Human-line preservation guard):** Verify via `lisp_eval`
-   that every line in `human_authored_lines` appears verbatim in
-   `updated_codex_markdown` before writing any codex update:
+   that every line in `human_authored_lines` appears as an exact line in
+   `updated_codex_markdown` before writing any codex update. A substring inside
+   a longer line is not preservation:
    - form:
      ```lisp
      (begin
        (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x))))))
+       (define safe-contains (lambda (needle haystack)
+         (if (<= (length needle) (length haystack))
+             (string-contains needle haystack)
+             false)))
+       (define line-in (lambda (line doc)
+         (and (not (safe-contains "\n" line))
+              (safe-contains (concat "\n" line "\n")
+                             (concat "\n" doc "\n")))))
        (define all-preserved (lambda (lines doc)
          (if (is_null lines) true
              (and (stringp (car lines))
-                  (<= (length (car lines)) (length doc))
-                  (string-contains (car lines) doc)
+                  (line-in (car lines) doc)
                   (all-preserved (cdr lines) doc)))))
        (and (is-array human_authored_lines)
             (stringp updated_codex_markdown)
@@ -261,17 +281,31 @@ a single unseparated pass.
 {"gate":"CC-2","case":"empty-human-lines","env":{"human_authored_lines":[],"updated_codex_markdown":"# Mara"},"expected":true}
 {"gate":"CC-2","case":"short-ascii-codex","env":{"human_authored_lines":["- Mara never trusts harbor officials."],"updated_codex_markdown":"short"},"expected":false}
 {"gate":"CC-2","case":"non-string-codex","env":{"human_authored_lines":["- Mara never trusts harbor officials."],"updated_codex_markdown":null},"expected":false}
+{"gate":"CC-2","case":"substring-of-longer-line-not-preserved","env":{"human_authored_lines":["- Mara never trusts harbor officials."],"updated_codex_markdown":"# Mara\n- Mara never trusts harbor officials. Extra words."},"expected":false}
+{"gate":"CC-2","case":"substring-not-a-whole-line","env":{"human_authored_lines":["officials."],"updated_codex_markdown":"# Mara\n- Mara never trusts harbor officials."},"expected":false}
+{"gate":"CC-2","case":"unicode-line-preserved","env":{"human_authored_lines":["- Café — naïve façade"],"updated_codex_markdown":"# Mara\n- Café — naïve façade\n- ch 2"},"expected":true}
+{"gate":"CC-2","case":"unicode-line-modified","env":{"human_authored_lines":["- Café — naïve façade"],"updated_codex_markdown":"# Mara\n- Café — naïve facade\n- ch 2"},"expected":false}
+{"gate":"CC-2","case":"line-at-document-start","env":{"human_authored_lines":["- Mara never trusts harbor officials."],"updated_codex_markdown":"- Mara never trusts harbor officials.\n# Mara"},"expected":true}
+{"gate":"CC-2","case":"line-at-document-end","env":{"human_authored_lines":["- Mara never trusts harbor officials."],"updated_codex_markdown":"# Mara\n- Mara never trusts harbor officials."},"expected":true}
+{"gate":"CC-2","case":"suffix-of-longer-line-with-trailing-newline","env":{"human_authored_lines":["officials."],"updated_codex_markdown":"# Mara\n- Mara never trusts harbor officials.\n"},"expected":false}
+{"gate":"CC-2","case":"prefixed-line-with-trailing-newline","env":{"human_authored_lines":["- Mara never trusts harbor officials."],"updated_codex_markdown":"prefix - Mara never trusts harbor officials.\n"},"expected":false}
+{"gate":"CC-2","case":"trailing-newline-preserved","env":{"human_authored_lines":["- Mara never trusts harbor officials."],"updated_codex_markdown":"# Mara\n- Mara never trusts harbor officials.\n"},"expected":true}
+{"gate":"CC-2","case":"unicode-line-at-end-with-trailing-newline","env":{"human_authored_lines":["- Café — naïve façade"],"updated_codex_markdown":"# Mara\n- Café — naïve façade\n"},"expected":true}
+{"gate":"CC-2","case":"embedded-newline-is-not-a-line","env":{"human_authored_lines":["- Mara never trusts\nharbor officials."],"updated_codex_markdown":"# Mara\n- Mara never trusts\nharbor officials.\n"},"expected":false}
      ```
    Known `hkask-lisp` boundary: `length` counts Unicode characters while
-   `string-contains` compares UTF-8 byte lengths, so the length pre-check
-   prevents short-codex crashes for ASCII lines while a multi-byte UTF-8 line
-   longer in bytes than `updated_codex_markdown` still surfaces a runtime
-   error (blocking the write visibly, never failing open). If `CC-2` returns
-   `false`, **refuse the codex write**, restore the missing human lines, and
-   re-run `CC-2`.
+   `string-contains` compares UTF-8 byte lengths, so `safe-contains` guards
+   each candidate needle with a length pre-check. `line-in` wraps the line
+   and the document in newline sentinels, so an occurrence counts only when
+   it is bounded by line breaks on both sides; a one-sided prefix or suffix
+   match is not preservation. A multi-byte line whose byte length exceeds the
+   document can still surface a runtime error (blocking the write visibly,
+   never failing open). If `CC-2` returns `false`, **refuse the codex write**,
+   restore the missing human lines, and re-run `CC-2`.
 
 3. **Gate `CC-4` (D — Private-context exclusion):** Verify via `lisp_eval`
-   that no `human-private` block appears in the sanitized context before any
+   that no `human-private` block appears in the complete serialized render
+   context (`existing_codex_notes` plus `human_authored_lines`) before every
    template render. Empty blocks are ignored; a block longer than the context
    cannot be contained and is skipped; a multi-byte block that trips the
    `string-contains` length boundary surfaces a runtime error and blocks the
@@ -298,6 +332,9 @@ a single unseparated pass.
 {"gate":"CC-4","case":"private-block-absent","env":{"private_blocks":["- The harbor master is her father."],"rendered_context":"# Mara\n- ch 2 | location: Harbor"},"expected":true}
 {"gate":"CC-4","case":"private-block-leaked","env":{"private_blocks":["- The harbor master is her father."],"rendered_context":"# Mara\n- The harbor master is her father.\n- ch 2 | location: Harbor"},"expected":false}
 {"gate":"CC-4","case":"one-of-many-leaked","env":{"private_blocks":["- Secret one.","- Secret two."],"rendered_context":"# Mara\n- Secret two."},"expected":false}
+{"gate":"CC-4","case":"private-block-in-human-authored-lines","env":{"private_blocks":["- The harbor master is her father."],"rendered_context":"# Mara\nhuman_authored_lines:\n- The harbor master is her father."},"expected":false}
+{"gate":"CC-4","case":"private-block-in-draft-text","env":{"private_blocks":["- The harbor master is her father."],"rendered_context":"chapter_or_section_id: ch-02\ndraft_text:\n- The harbor master is her father.\nexisting_codex_notes: <!-- human-private blocks omitted -->"},"expected":false}
+{"gate":"CC-4","case":"complete-context-clean","env":{"private_blocks":["- The harbor master is her father."],"rendered_context":"chapter_or_section_id: ch-02\ndraft_text: A quiet harbor.\nexisting_codex_notes: <!-- human-private blocks omitted -->\nhuman_authored_lines: []"},"expected":true}
 {"gate":"CC-4","case":"empty-block-ignored","env":{"private_blocks":[""],"rendered_context":"# Mara"},"expected":true}
 {"gate":"CC-4","case":"block-longer-than-context","env":{"private_blocks":["- A private line longer than the context."],"rendered_context":"short"},"expected":true}
 {"gate":"CC-4","case":"null-blocks","env":{"private_blocks":null,"rendered_context":"# Mara"},"expected":false}
