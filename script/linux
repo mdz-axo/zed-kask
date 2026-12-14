@@ -41,10 +41,7 @@ if [[ -n $apt ]]; then
     gcc
     g++
     libasound2-dev
-    libdbus-1-dev
     libfontconfig-dev
-    libgit2-dev
-    libglib2.0-dev
     libssl-dev
     libva-dev
     libvulkan1
@@ -57,13 +54,18 @@ if [[ -n $apt ]]; then
     clang
     lld
     llvm
+    # mold: .cargo/config.toml links native x86_64-linux builds with it.
+    mold
     pkg-config
     jq
+    # ripgrep: kask citation gates invoke rg directly.
+    ripgrep
+    # Node/npm: npx drives the pinned ast-grep and jscpd structural gates.
+    nodejs
+    npm
     git
     curl
     gettext-base
-    elfutils
-    libsqlite3-dev
     musl-tools
     musl-dev
     build-essential
@@ -131,7 +133,6 @@ if [[ -n $dnf ]] || [[ -n $yum ]]; then
     cmake
     alsa-lib-devel
     fontconfig-devel
-    glib2-devel
     libva-devel
     wayland-devel
     libxcb-devel
@@ -139,10 +140,15 @@ if [[ -n $dnf ]] || [[ -n $yum ]]; then
     openssl-devel
     libzstd-devel
     vulkan-loader
-    sqlite-devel
     pipewire
     xdg-desktop-portal
     jq
+    # mold: .cargo/config.toml links native x86_64-linux builds with it.
+    mold
+    # ripgrep: kask citation gates invoke rg directly.
+    ripgrep
+    # Node/npm: npx drives the pinned ast-grep and jscpd structural gates.
+    nodejs-npm
     git
     tar
     # nasm: required by ffmpeg-sys-next vendored FFmpeg build (./script/clippy --all-features).
@@ -202,10 +208,16 @@ if [[ -n $zyp ]]; then
     gcc
     libva-devel
     gcc-c++
-    glib2-devel
     git
     gzip
     jq
+    # mold: .cargo/config.toml links native x86_64-linux builds with it.
+    mold
+    # ripgrep: kask citation gates invoke rg directly.
+    ripgrep
+    # Node/npm: npx drives the pinned ast-grep and jscpd structural gates.
+    nodejs-default
+    npm-default
     libvulkan1
     libX11-devel
     libxcb-devel
@@ -214,7 +226,6 @@ if [[ -n $zyp ]]; then
     libzstd-devel
     make
     openssl-devel
-    sqlite3-devel
     tar
     wayland-devel
     xcb-util-devel
@@ -240,20 +251,24 @@ if [[ -n $pacman ]]; then
     cmake
     alsa-lib
     fontconfig
-    glib2
     libva
     wayland
-    libgit2
     libxcb
     libxkbcommon-x11
     llvm
+    # mold: .cargo/config.toml links native x86_64-linux builds with it.
+    mold
     openssl
     zstd
     pkgconf
-    sqlite
     pipewire
     xdg-desktop-portal
     jq
+    # ripgrep: kask citation gates invoke rg directly.
+    ripgrep
+    # Node/npm: npx drives the pinned ast-grep and jscpd structural gates.
+    nodejs
+    npm
     git
     # nasm: required by ffmpeg-sys-next vendored FFmpeg build (./script/clippy --all-features).
     nasm
@@ -273,11 +288,9 @@ if [[ -n $xbps ]]; then
     lld
     cmake
     jq
-    elfutils-devel
     gcc
     alsa-lib-devel
     fontconfig-devel
-    glib-devel
     libva-devel
     libxcb-devel
     libxkbcommon-devel
@@ -285,9 +298,14 @@ if [[ -n $xbps ]]; then
     openssl-devel
     wayland-devel
     vulkan-loader
-    sqlite-devel
     pipewire
     xdg-desktop-portal
+    # mold: .cargo/config.toml links native x86_64-linux builds with it.
+    mold
+    # ripgrep: kask citation gates invoke rg directly.
+    ripgrep
+    # nodejs bundles npm/npx on Void.
+    nodejs
     # nasm: required by ffmpeg-sys-next vendored FFmpeg build (./script/clippy --all-features).
     nasm
   )
@@ -303,7 +321,6 @@ if [[ -n $emerge ]]; then
   deps=(
     app-arch/zstd
     app-misc/jq
-    dev-libs/glib
     dev-libs/openssl
     dev-libs/wayland
     dev-build/cmake
@@ -314,9 +331,15 @@ if [[ -n $emerge ]]; then
     media-libs/vulkan-loader
     x11-libs/libxcb
     x11-libs/libxkbcommon
-    dev-db/sqlite
     media-video/pipewire
     sys-apps/xdg-desktop-portal
+    # mold: .cargo/config.toml links native x86_64-linux builds with it.
+    sys-devel/mold
+    # ripgrep: kask citation gates invoke rg directly.
+    sys-apps/ripgrep
+    # npm/npx: enable the npm USE flag for net-libs/nodejs if it is not
+    # already enabled in the profile.
+    net-libs/nodejs
     # nasm: required by ffmpeg-sys-next vendored FFmpeg build (./script/clippy --all-features).
     dev-lang/nasm
   )

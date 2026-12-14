@@ -253,6 +253,20 @@ system dependencies yourself — for example after running `./script/linux` in
 the checkout — and `--skip-rust` skips the Rust toolchain step. Verify with
 the same commands as step 4 of the binary route above.
 
+#### Optional developer tools
+
+`script/linux` installs the build and canonical-gate dependencies, including
+the `mold` linker, `ripgrep`, and Node/npm for the pinned `npx` structural
+analysis tools. Tools used only by optional workflows stay opt-in:
+
+- `script/setup-miri` installs the nightly Miri component for undefined-behavior
+  checks of `unsafe` code. It is not part of the default install.
+- `script/setup-sccache` installs the shared build cache used by the installer
+  and `script/clippy` when present.
+- `cargo-nextest`, `cargo-machete`, `cargo-kani`, `cargo-mutants`, `cargo-deny`,
+  and `buf` are used by their respective test, lint, proof, mutation, and
+  protocol workflows; install them separately when running those workflows.
+
 ### Installer options (both routes)
 
 Environment variables the installer honors:

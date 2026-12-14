@@ -170,6 +170,7 @@ mkdir -p <run_dir> && touch <run_dir>/baseline.jsonl <run_dir>/proposed.jsonl <r
 ./script/clippy -p <crate> --message-format=json > <run_dir>/baseline.jsonl 2> <run_dir>/baseline.err
 ./script/clippy -p <crate> --message-format=json > <run_dir>/proposed.jsonl 2> <run_dir>/proposed.err
 grep -n -w unsafe <each file the proposal changed> > <run_dir>/unsafe.txt
+# Miri is opt-in; install it once with script/setup-miri.
 cargo +nightly miri test -p <crate> > <run_dir>/miri.txt 2>&1 && echo miri-exit=0 >> <run_dir>/miri.txt || echo miri-exit=nonzero >> <run_dir>/miri.txt
 ```
 
