@@ -12,7 +12,6 @@ contract:
     verification_graph: object
     measurement_context: object
     baseline_metrics: object
-    coverage_gate: object
     assumptions: array
 ---
 
@@ -62,7 +61,10 @@ counts are not effectiveness scores.
 
 Return JSON only. Replace every angle-bracket hint with a real value; typed
 reference strings must begin immediately after their prefix and contain no
-angle brackets, or the deterministic gate rejects the row:
+angle brackets, or the deterministic gate rejects the row. Do not emit
+`coverage_gate` counts: the SKILL.md gate derives missing and unfalsifiable
+expectations from `required_expectations`, `relevance_classification`, and the
+complete `verification_graph.signal_keys` rows.
 ```json
 {
   "relevance_classification": [
@@ -94,10 +96,6 @@ angle brackets, or the deterministic gate rejects the row:
     "code_edges_before": 0,
     "cold":{"time_before_ms":0,"timing_samples_ms":[]},
     "warm":{"time_before_ms":0,"timing_samples_ms":[]}
-  },
-  "coverage_gate": {
-    "missing_expectations": 0,
-    "unfalsifiable_expectations": 0
   },
   "assumptions": []
 }

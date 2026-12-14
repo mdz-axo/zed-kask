@@ -228,17 +228,51 @@ verification code.
    proof rows are invented. Only `current_signal` rows enter `signal_keys`; every
    `tombstone` row names its durable decision record, retirement authority,
    retirement trigger and fired status.
-3. Call `lisp_eval` to ensure every required expectation has at least one
-   baseline signal:
-   - form: `(and (= (assoc "missing_expectations" gate) 0) (= (assoc "unfalsifiable_expectations" gate) 0))`
-   - env: `{ "gate": <inventory coverage gate> }`
+3. Call `lisp_eval` to derive missing and unfalsifiable expectations from the
+   authorized expectation set, relevance rows, and complete signal rows. The
+   model's `coverage_gate` counts are not inputs and carry no authority:
+   - form:
+     ```lisp
+     (begin
+       (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x))))))
+       (define nonblank (lambda (v) (and (stringp v) (not (string= v "")))))
+       (define req-valid (lambda (r) (and (listp r) (not (is_null r)) (nonblank (assoc "expectation_id" r)) (nonblank (assoc "falsifier_id" r)))))
+       (define all-req-valid (lambda (rs) (if (is_null rs) t (and (req-valid (car rs)) (all-req-valid (cdr rs))))))
+       (define req-ids (lambda (rs) (if (is_null rs) (list) (cons (assoc "expectation_id" (car rs)) (req-ids (cdr rs))))))
+       (define unique (lambda (xs) (if (is_null xs) t (and (not (member (car xs) (cdr xs))) (unique (cdr xs))))))
+       (define req-falsifier (lambda (eid rs) (if (is_null rs) "" (if (string= eid (assoc "expectation_id" (car rs))) (assoc "falsifier_id" (car rs)) (req-falsifier eid (cdr rs))))))
+       (define has-relevance (lambda (eid rows) (if (is_null rows) false (if (and (listp (car rows)) (string= (assoc "status" (car rows)) "current_signal") (string= (assoc "expectation_id" (car rows)) eid)) true (has-relevance eid (cdr rows))))))
+       (define has-signal (lambda (eid fid rows) (if (is_null rows) false (if (and (listp (car rows)) (string= (assoc "expectation_id" (car rows)) eid) (string= (assoc "falsifier_id" (car rows)) fid) (nonblank (assoc "artifact_id" (car rows))) (nonblank (assoc "oracle_kind" (car rows))) (nonblank (assoc "failure_class" (car rows))) (nonblank (assoc "provenance_tier" (car rows)))) true (has-signal eid fid (cdr rows))))))
+       (define missing-count (lambda (ids rows) (if (is_null ids) 0 (+ (if (has-relevance (car ids) rows) 0 1) (missing-count (cdr ids) rows)))))
+       (define unfalsifiable-count (lambda (ids reqs relevance signals) (if (is_null ids) 0 (+ (if (has-relevance (car ids) relevance) (if (has-signal (car ids) (req-falsifier (car ids) reqs) signals) 0 1) 0) (unfalsifiable-count (cdr ids) reqs relevance signals)))))
+       (if (not (and (is-array required_expectations)
+                     (all-req-valid required_expectations)
+                     (unique (req-ids required_expectations))
+                     (is-array relevance_classification)
+                     (is-array signal_keys)))
+           "invalid_coverage_inputs"
+           (let ((missing (missing-count (req-ids required_expectations) relevance_classification))
+                 (unfalsifiable (unfalsifiable-count (req-ids required_expectations) required_expectations relevance_classification signal_keys)))
+             (list (list "missing_expectations" missing)
+                   (list "unfalsifiable_expectations" unfalsifiable)
+                   (list "passed" (and (= missing 0) (= unfalsifiable 0)))))))
+     ```
+   - env: `{ "required_expectations": [{"expectation_id": "expectation:<id>", "falsifier_id": "falsifier:<id>"}], "relevance_classification": <inventory relevance rows>, "signal_keys": <verification_graph.signal_keys> }`
    - receipts:
      ```lisp-receipts
-     {"gate":"VC-inventory","case":"zero-missing-zero-unfalsifiable-passes","env":{"gate":{"missing_expectations":0,"unfalsifiable_expectations":0}},"expected":true}
-     {"gate":"VC-inventory","case":"missing-expectation-blocks","env":{"gate":{"missing_expectations":1,"unfalsifiable_expectations":0}},"expected":false}
-     {"gate":"VC-inventory","case":"unfalsifiable-expectation-blocks","env":{"gate":{"missing_expectations":0,"unfalsifiable_expectations":1}},"expected":false}
+     {"gate":"VC-inventory","case":"complete-coverage-passes","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"relevance_classification":[{"artifact_id":"artifact:a","status":"current_signal","expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"signal_keys":[{"artifact_id":"artifact:a","expectation_id":"expectation:e1","falsifier_id":"falsifier:f1","oracle_kind":"test","failure_class":"omission","provenance_tier":"direct"}]},"expected":{"missing_expectations":0,"unfalsifiable_expectations":0,"passed":true}}
+     {"gate":"VC-inventory","case":"missing-expectation-blocks","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"relevance_classification":[],"signal_keys":[]},"expected":{"missing_expectations":1,"unfalsifiable_expectations":0,"passed":false}}
+     {"gate":"VC-inventory","case":"tombstone-does-not-cover","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"relevance_classification":[{"artifact_id":"artifact:a","status":"tombstone","expectation_id":"","falsifier_id":""}],"signal_keys":[]},"expected":{"missing_expectations":1,"unfalsifiable_expectations":0,"passed":false}}
+     {"gate":"VC-inventory","case":"unfalsifiable-expectation-blocks","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"relevance_classification":[{"artifact_id":"artifact:a","status":"current_signal","expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"signal_keys":[]},"expected":{"missing_expectations":0,"unfalsifiable_expectations":1,"passed":false}}
+     {"gate":"VC-inventory","case":"falsifier-mismatch-is-unfalsifiable","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"relevance_classification":[{"artifact_id":"artifact:a","status":"current_signal","expectation_id":"expectation:e1","falsifier_id":"falsifier:f2"}],"signal_keys":[{"artifact_id":"artifact:a","expectation_id":"expectation:e1","falsifier_id":"falsifier:f2","oracle_kind":"test","failure_class":"omission","provenance_tier":"direct"}]},"expected":{"missing_expectations":0,"unfalsifiable_expectations":1,"passed":false}}
+     {"gate":"VC-inventory","case":"incomplete-signal-row-is-unfalsifiable","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"relevance_classification":[{"artifact_id":"artifact:a","status":"current_signal","expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"signal_keys":[{"artifact_id":"artifact:a","expectation_id":"expectation:e1","falsifier_id":"falsifier:f1","oracle_kind":"test","failure_class":"","provenance_tier":"direct"}]},"expected":{"missing_expectations":0,"unfalsifiable_expectations":1,"passed":false}}
+     {"gate":"VC-inventory","case":"model-counts-are-not-authority","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"relevance_classification":[],"signal_keys":[],"coverage_gate":{"missing_expectations":0,"unfalsifiable_expectations":0}},"expected":{"missing_expectations":1,"unfalsifiable_expectations":0,"passed":false}}
+     {"gate":"VC-inventory","case":"malformed-required-fails","env":{"required_expectations":[{"expectation_id":"","falsifier_id":"falsifier:f1"}],"relevance_classification":[],"signal_keys":[]},"expected":"invalid_coverage_inputs"}
+     {"gate":"VC-inventory","case":"duplicate-required-fails","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"},{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f2"}],"relevance_classification":[],"signal_keys":[]},"expected":"invalid_coverage_inputs"}
+     {"gate":"VC-inventory","case":"non-list-signal-keys-fails","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"relevance_classification":[],"signal_keys":"oops"},"expected":"invalid_coverage_inputs"}
      ```
-   - A false result blocks compression and returns to step 1.
+   - A `passed: false` or `invalid_coverage_inputs` result blocks compression
+     and returns to step 1.
 
 ### DO — Falsify, architect, and eliminate
 
