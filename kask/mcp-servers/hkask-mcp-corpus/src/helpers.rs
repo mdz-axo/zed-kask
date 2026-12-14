@@ -249,7 +249,9 @@ pub(crate) fn map_inference_error(error: hkask_types::InferenceError) -> McpTool
     use hkask_types::InferenceError;
     let message = error.to_string();
     match error {
-        InferenceError::Model(_) => McpToolError::invalid_argument(message),
+        InferenceError::Model(_) | InferenceError::InvalidArgument(_) => {
+            McpToolError::invalid_argument(message)
+        }
         InferenceError::NotConfigured(_) | InferenceError::Auth(_) => {
             McpToolError::permission_denied(message)
         }
@@ -259,7 +261,8 @@ pub(crate) fn map_inference_error(error: hkask_types::InferenceError) -> McpTool
         | InferenceError::Timeout(_) => McpToolError::unavailable(message),
         InferenceError::Generation(_)
         | InferenceError::Json(_)
-        | InferenceError::VisionUnsupported(_) => McpToolError::internal(message),
+        | InferenceError::VisionUnsupported(_)
+        | InferenceError::Unknown { .. } => McpToolError::internal(message),
     }
 }
 

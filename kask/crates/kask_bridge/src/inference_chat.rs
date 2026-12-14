@@ -300,6 +300,7 @@ fn is_transient_inference_failure(error: &InferenceError) -> bool {
     match error {
         InferenceError::Timeout(_) | InferenceError::Connection(_) => true,
         InferenceError::Generation(detail) => detail.contains("classification: transient"),
+        InferenceError::InvalidArgument(_) | InferenceError::Unknown { .. } => false,
         InferenceError::Overloaded(_)
         | InferenceError::Model(_)
         | InferenceError::Json(_)
@@ -321,6 +322,8 @@ fn permanent_inference_failure(
         InferenceError::Generation(detail) if !detail.contains("classification: transient") => {
             InferencePermanentFailureKind::Provider
         }
+        InferenceError::InvalidArgument(_) => InferencePermanentFailureKind::Model,
+        InferenceError::Unknown { .. } => return None,
         InferenceError::Overloaded(_)
         | InferenceError::Timeout(_)
         | InferenceError::Connection(_)

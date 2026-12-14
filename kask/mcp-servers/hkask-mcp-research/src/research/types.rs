@@ -638,6 +638,28 @@ pub struct ProviderSkipRecord {
     pub reason: String,
 }
 
+/// One deep-search extraction attempt that did not produce an accepted
+/// preview. The URL and reason stay attached to the response so a caller can
+/// distinguish provider failure from an absent preview.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractionFailureRecord {
+    pub url: String,
+    pub reason: String,
+}
+
+/// Outcome of the deep strategy's optional content-enrichment stage.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractionMetadata {
+    /// Number of domain-eligible URLs for which extraction was attempted.
+    pub attempted: usize,
+    /// Number of attempts that returned content inside the requested domain
+    /// boundary (including an empty body, which is still a completed attempt).
+    pub succeeded: usize,
+    /// Provider, timeout, and post-redirect domain failures, in attempt order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<ExtractionFailureRecord>,
+}
+
 #[derive(Debug, Clone)]
 pub struct CompoundSearchResult {
     pub query: String,
@@ -653,6 +675,9 @@ pub struct CompoundSearchResult {
     pub providers_skipped: Vec<ProviderSkipRecord>,
     pub total_before_dedup: usize,
     pub duplicates_removed: usize,
+    /// `None` means extraction was not attempted (non-deep strategy or no
+    /// eligible results); `Some` records the deep stage's actual outcome.
+    pub extraction: Option<ExtractionMetadata>,
 }
 
 // ── Strategy & filter types ──
@@ -835,6 +860,10 @@ pub(crate) struct SearchOutput {
     /// `None` for non-deep strategies (they do not rerank).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rerank: Option<RerankInfo>,
+    /// Deep extraction outcome. Absent means extraction was not attempted;
+    /// it never means every extraction succeeded silently.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extraction: Option<ExtractionMetadata>,
     /// Untrusted-content trust label; always serialized (R-01).
     #[serde(default)]
     pub content_trust: String,
@@ -887,6 +916,7 @@ pub(crate) struct SearchMetadata {
     pub total_before_dedup: usize,
     pub duplicates_removed: usize,
     pub top_rrf_scores: Vec<f64>,
+    pub extraction: Option<ExtractionMetadata>,
 }
 
 impl From<&CompoundSearchResult> for SearchMetadata {
@@ -900,6 +930,7 @@ impl From<&CompoundSearchResult> for SearchMetadata {
             total_before_dedup: c.total_before_dedup,
             duplicates_removed: c.duplicates_removed,
             top_rrf_scores: c.results.iter().take(5).map(|r| r.rrf_score).collect(),
+            extraction: c.extraction.clone(),
         }
     }
 }

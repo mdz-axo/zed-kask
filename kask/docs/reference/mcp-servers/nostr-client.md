@@ -1,7 +1,7 @@
 ---
 title: "Nostr Client MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-13
+last_updated: 2026-12-14
 version: "0.1.1"
 status: "Active"
 domain: "Composition"
@@ -19,6 +19,13 @@ The Nostr client server is the agent's public-network Nostr instrument (D106): e
 ## Key-isolation & signing boundary
 
 The child process receives **zero credentials** (`credentials: &[]`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:394@BUILT_IN_MCP_SERVERS`), links `hkask-nostr-core` (public verification and NIP-19 decoding) and **never** links `hkask-nostr-signer` (`kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs:7-15`). Because a Nostr secret key (`nsec`) cannot be rotated without abandoning the public identity, the key stays encrypted (NIP-49 `ncryptsec`) in the editor's keychain slots (`kask://credentials/nostr_ncryptsec` and `kask://credentials/nostr_password`, `kask/crates/kask_bridge/src/credentials.rs:131-160`).[^nip-49]
+
+Signing errors retain their actionable MCP class across the IPC boundary:
+`InvalidArgument` maps to `invalid_argument`, `Auth` to `permission_denied`,
+and `NotConfigured` to `failed_precondition`; transport/availability failures
+remain `unavailable`. Unknown future wire codes are reported explicitly as
+non-retryable internal failures rather than being mislabeled as transient
+availability problems.
 
 When a publishing or signing tool requires a signature, the server sends a signing request over `HKASK_INFERENCE_SOCKET` (`kask/crates/kask_bridge/src/nostr_signing.rs`) through the shared `NostrClientServer::publish_signed_event` pipeline (`kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:934@NostrClientServer::publish_signed_event`), which fails closed if zero relays are connected before touching the editor signer. The editor enforces the delegated-tool grant (`host/sign_nostr_note` or `host/sign_nostr_zap`), checks `kask.nostr.autopublish` (default `false`), and **always** prompts in a native approval window for deletions (`kind: 5`), follow lists (`kind: 3`), articles (`kind: 30023`), profiles (`kind: 0`), replaceable lists (`kinds: 10000/10002/10003/10050/10019`), and zaps/nutzaps (`kinds: 9734/9321`) (`kask/crates/kask_bridge/src/settings.rs:384-427@KaskNostrSettings`).
 

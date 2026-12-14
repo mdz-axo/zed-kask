@@ -1,7 +1,7 @@
 ---
 title: "Research MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-11
+last_updated: 2026-12-14
 version: "0.40.4"
 status: "Active"
 domain: "Inference"
@@ -193,6 +193,17 @@ output's `rerank` field — never a silent fallback:
   naming the count; unscored candidates keep heuristic order after the
   scored ones.
 - Non-deep strategies → no `rerank` field (they do not rerank).
+
+**Extraction-degradation contract.** Deep search also exposes an optional
+`extraction` object on the response. It is absent when enrichment was not
+attempted (non-deep strategy or no eligible results), and otherwise carries
+`attempted`, `succeeded`, and per-URL `failures` (`url`, `reason`). A completed
+attempt with no preview is therefore distinguishable from an extraction
+failure, and a failed extraction is never presented as an ordinary empty
+preview. Search-provider failures remain in `providers_failed`, separate from
+extraction failures. The existing cache gate is unchanged: responses without
+search-provider failures may be cached, and their extraction degradation is
+preserved on replay.
 
 **Canonical-pattern interactions.**
 

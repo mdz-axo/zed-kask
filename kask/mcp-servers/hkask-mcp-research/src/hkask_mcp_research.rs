@@ -541,6 +541,7 @@ impl ResearchServer {
                 total_before_dedup = metadata.total_before_dedup,
                 duplicates_removed = metadata.duplicates_removed,
                 top_rrf_scores = ?metadata.top_rrf_scores,
+                extraction = ?metadata.extraction,
                 "Regulation web_search metadata"
             );
 
@@ -580,6 +581,7 @@ impl ResearchServer {
                 selected_provider,
                 provider_recommendations,
                 rerank,
+                extraction: compound.extraction.clone(),
                 content_trust: CONTENT_TRUST.to_string(),
             };
 

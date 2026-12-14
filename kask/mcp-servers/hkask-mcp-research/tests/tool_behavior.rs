@@ -29,10 +29,11 @@ use hkask_mcp_research::research::providers::{
 
 use hkask_mcp_research::research::types::{
     AnnotateResearchRunRequest, BeginResearchRunRequest, CompoundSearchResult, EvaluateArtifact,
-    EvaluateEvidenceRequest, ExtractOptions, ExtractRequest, ExtractedContent, FindSimilarRequest,
-    FinishResearchRunRequest, GetResearchRunRequest, PingRequest, ProviderFailureRecord,
-    ProviderHealthEntry, ProviderInfo, ProviderRecommendation, ProviderSkipRecord, RankedResult,
-    RateLimiter, ResolvePaperRequest, SearchQuery, SearchRequest, SearchStrategy, WebError,
+    EvaluateEvidenceRequest, ExtractOptions, ExtractRequest, ExtractedContent,
+    ExtractionFailureRecord, ExtractionMetadata, FindSimilarRequest, FinishResearchRunRequest,
+    GetResearchRunRequest, PingRequest, ProviderFailureRecord, ProviderHealthEntry, ProviderInfo,
+    ProviderRecommendation, ProviderSkipRecord, RankedResult, RateLimiter, ResolvePaperRequest,
+    SearchQuery, SearchRequest, SearchStrategy, WebError,
 };
 use hkask_mcp_server::server::McpToolError;
 use hkask_mcp_test_support::{invoke_tool, parse_envelope};
@@ -327,6 +328,7 @@ stub_web_search_port! {
             related_questions: Vec::new(),
             total_before_dedup: 0,
             duplicates_removed: 0,
+            extraction: None,
         })
     },
     find_similar: { no_provider!("not configured") },
@@ -1582,6 +1584,7 @@ defaults_pool! {
             providers_skipped: Vec::new(),
             total_before_dedup: 3,
             duplicates_removed: 0,
+            extraction: None,
         })
     }
 }
@@ -2055,6 +2058,7 @@ defaults_pool! {
                 providers_skipped: Vec::new(),
                 total_before_dedup: 1,
                 duplicates_removed: 0,
+                extraction: None,
             });
         }
         *failed_once = true;
@@ -2073,6 +2077,7 @@ defaults_pool! {
             providers_skipped: Vec::new(),
             total_before_dedup: 0,
             duplicates_removed: 0,
+            extraction: None,
         })
     }
 }
@@ -2121,6 +2126,72 @@ async fn web_search_does_not_cache_provider_failures() {
     );
 }
 
+struct ExtractionFailurePool;
+
+stub_web_search_port! {
+    ExtractionFailurePool, "stub-extraction-failure",
+    search(self, _query, _strategy, _provider): {
+        Ok(CompoundSearchResult {
+            query: _query.query.clone(),
+            strategy: "deep".to_string(),
+            results: Vec::new(),
+            providers_queried: Vec::new(),
+            providers_succeeded: vec!["stub".to_string()],
+            providers_failed: Vec::new(),
+            providers_skipped: Vec::new(),
+            answer_box: None,
+            related_questions: Vec::new(),
+            total_before_dedup: 0,
+            duplicates_removed: 0,
+            extraction: Some(ExtractionMetadata {
+                attempted: 1,
+                succeeded: 0,
+                failures: vec![ExtractionFailureRecord {
+                    url: "https://example.com/failure".to_string(),
+                    reason: "synthetic extraction failure".to_string(),
+                }],
+            }),
+        })
+    },
+    find_similar: { no_provider!("not configured") },
+    extract: { no_provider!("not configured") },
+    health: { Vec::new() },
+    kinds: { Vec::new() },
+    score(self, _query, _intent): { Vec::new() }
+}
+
+#[tokio::test]
+async fn web_search_serializes_extraction_degradation_without_changing_provider_failure_gate() {
+    let server = make_server_with_pool_and_port(
+        Arc::new(ExtractionFailurePool),
+        Arc::new(FailingInferencePort),
+        None,
+    );
+    let first = parse_envelope(&ok(server
+        .web_search(Parameters(deep_search_request()))
+        .await));
+    assert_eq!(first["extraction"]["attempted"], 1);
+    assert_eq!(first["extraction"]["succeeded"], 0);
+    assert_eq!(
+        first["extraction"]["failures"][0]["url"],
+        "https://example.com/failure"
+    );
+    assert!(
+        first["providers_failed"]
+            .as_array()
+            .expect("provider failures")
+            .is_empty(),
+        "extraction failures stay distinct from search-provider failures"
+    );
+
+    // The existing cache gate is unchanged: a response with no search-provider
+    // failure may be cached, and its degradation remains visible on replay.
+    let second = parse_envelope(&ok(server
+        .web_search(Parameters(deep_search_request()))
+        .await));
+    assert_eq!(second["extraction"], first["extraction"]);
+}
+
 // ── web_search intent-driven provider selection ─────────────────────────────
 
 /// A pool fake with one configured recommendation: records the provider the
@@ -2154,6 +2225,7 @@ stub_web_search_port! {
             related_questions: Vec::new(),
             total_before_dedup: 0,
             duplicates_removed: 0,
+            extraction: None,
         })
     },
     find_similar: { no_provider!("not configured") },

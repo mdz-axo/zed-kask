@@ -50,6 +50,10 @@ pub enum InferenceError {
     Model(String),
     #[error("Generation error: {0}")]
     Generation(String),
+    /// The caller or editor rejected the request as malformed or otherwise
+    /// invalid. This is a definite input failure, not a transient outage.
+    #[error("Invalid argument: {0}")]
+    InvalidArgument(String),
     #[error("JSON error: {0}")]
     Json(String),
     #[error("Circuit open: {0}")]
@@ -73,6 +77,11 @@ pub enum InferenceError {
     /// paths from the response status.
     #[error("Authorization failed: {0}")]
     Auth(String),
+    /// A wire-level error code this version does not yet classify. Preserve
+    /// the code and message rather than laundering a future failure into a
+    /// retryable generation/availability error.
+    #[error("Unknown inference error ({code}): {message}")]
+    Unknown { code: String, message: String },
 }
 
 /// Token usage statistics.

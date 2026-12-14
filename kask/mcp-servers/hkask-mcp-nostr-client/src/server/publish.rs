@@ -31,10 +31,8 @@ async fn sign_prepared_blossom_upload(
             &summaries,
         )
         .await
-        .map_err(|e| {
-            McpToolError::unavailable(format!(
-                "editor refused or could not sign Blossom auth: {e}"
-            ))
+        .map_err(|error| {
+            map_editor_signing_error("editor refused or could not sign Blossom auth", error)
         })?;
     encode_blossom_auth_header(&signed_auth)
 }
@@ -334,9 +332,10 @@ impl NostrClientServer {
                         )
                         .await
                         .map_err(|error| {
-                            McpToolError::unavailable(format!(
-                                "the editor refused or could not sign the Blossom upload token: {error}"
-                            ))
+                            map_editor_signing_error(
+                                "the editor refused or could not sign the Blossom upload token",
+                                error,
+                            )
                         })?;
                     let auth_header = encode_blossom_auth_header(&signed_auth)?;
                     let (attachments, reports) = upload_prepared_media_with_plan(
@@ -369,16 +368,17 @@ impl NostrClientServer {
                 .await
                 .map_err(|error| {
                     if imeta_attachments.is_empty() {
-                        McpToolError::unavailable(format!(
-                            "the editor refused or could not sign: {error}"
-                        ))
+                        map_editor_signing_error("the editor refused or could not sign", error)
                     } else {
                         let urls: Vec<&str> =
                             imeta_attachments.iter().map(|a| a.url.as_str()).collect();
-                        McpToolError::unavailable(format!(
-                            "the editor refused or could not sign the note ({error}); media blobs were already uploaded to Blossom ({})",
-                            urls.join(", ")
-                        ))
+                        map_editor_signing_error(
+                            format!(
+                                "the editor refused or could not sign the note; media blobs were already uploaded to Blossom ({})",
+                                urls.join(", ")
+                            ),
+                            error,
+                        )
                     }
                 })?;
             let event: Event = serde_json::from_value(signed).map_err(|error| {

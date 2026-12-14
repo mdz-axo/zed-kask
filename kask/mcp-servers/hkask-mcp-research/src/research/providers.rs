@@ -622,6 +622,7 @@ impl ProviderPool {
                     providers_skipped: Vec::new(),
                     total_before_dedup: total,
                     duplicates_removed: total - kept,
+                    extraction: None,
                 })
             }
             Err(e) => Ok(CompoundSearchResult {
@@ -639,6 +640,7 @@ impl ProviderPool {
                 providers_skipped: Vec::new(),
                 total_before_dedup: 0,
                 duplicates_removed: 0,
+                extraction: None,
             }),
         }
     }
@@ -939,6 +941,7 @@ impl ProviderPool {
             providers_skipped: skipped,
             total_before_dedup,
             duplicates_removed,
+            extraction: None,
         }
     }
 
@@ -1321,9 +1324,19 @@ impl WebSearchPort for ProviderPool {
                                         final_url = %content.url,
                                         "Deep search content extraction redirected outside requested domain boundary — dropping preview"
                                     );
-                                    return None;
+                                    return (
+                                        url.clone(),
+                                        None,
+                                        Some(ExtractionFailureRecord {
+                                            url,
+                                            reason: format!(
+                                                "final URL outside requested domain boundary: {}",
+                                                content.url
+                                            ),
+                                        }),
+                                    );
                                 }
-                                Some((url, content.content))
+                                (url, Some(content.content), None)
                             }
                             Ok(Err(e)) => {
                                 tracing::debug!(
@@ -1331,7 +1344,14 @@ impl WebSearchPort for ProviderPool {
                                     error = %e,
                                     "Deep search content extraction failed"
                                 );
-                                None
+                                (
+                                    url.clone(),
+                                    None,
+                                    Some(ExtractionFailureRecord {
+                                        url,
+                                        reason: e.to_string(),
+                                    }),
+                                )
                             }
                             Err(_) => {
                                 tracing::debug!(
@@ -1339,28 +1359,49 @@ impl WebSearchPort for ProviderPool {
                                     timeout_secs = COMPOUND_PROVIDER_TIMEOUT_SECS,
                                     "Deep search content extraction timed out"
                                 );
-                                None
+                                (
+                                    url.clone(),
+                                    None,
+                                    Some(ExtractionFailureRecord {
+                                        url,
+                                        reason: format!(
+                                            "extraction timed out after {COMPOUND_PROVIDER_TIMEOUT_SECS}s"
+                                        ),
+                                    }),
+                                )
                             }
                         }
                     }
                 })
                 .collect();
             let extracted = futures_util::future::join_all(futures).await;
-            for (url, content) in extracted.into_iter().flatten() {
-                if let Some(r) = compound.results.iter_mut().find(|r| r.url == url) {
-                    // R-07: keep whichever preview is longer (never shrink a
-                    // longer search-engine preview down to 500 chars).
-                    let extracted_preview: String = content.chars().take(500).collect();
-                    let existing_len = r
-                        .content_preview
-                        .as_deref()
-                        .map(|p| p.chars().count())
-                        .unwrap_or(0);
-                    if extracted_preview.chars().count() > existing_len {
-                        r.content_preview = Some(extracted_preview);
+            let mut extraction = ExtractionMetadata {
+                attempted: extracted.len(),
+                succeeded: 0,
+                failures: Vec::new(),
+            };
+            for (url, content, failure) in extracted {
+                if let Some(failure) = failure {
+                    extraction.failures.push(failure);
+                }
+                if let Some(content) = content {
+                    extraction.succeeded += 1;
+                    if let Some(r) = compound.results.iter_mut().find(|r| r.url == url) {
+                        // R-07: keep whichever preview is longer (never shrink a
+                        // longer search-engine preview down to 500 chars).
+                        let extracted_preview: String = content.chars().take(500).collect();
+                        let existing_len = r
+                            .content_preview
+                            .as_deref()
+                            .map(|p| p.chars().count())
+                            .unwrap_or(0);
+                        if extracted_preview.chars().count() > existing_len {
+                            r.content_preview = Some(extracted_preview);
+                        }
                     }
                 }
             }
+            compound.extraction = Some(extraction);
         }
 
         Ok(compound)
@@ -2701,5 +2742,81 @@ mod tests {
             redirected.content_preview.is_none(),
             "post-redirect off-domain extraction must drop content_preview"
         );
+
+        let extraction = out.extraction.expect("deep extraction metadata");
+        assert_eq!(extraction.attempted, 2);
+        assert_eq!(extraction.succeeded, 1);
+        assert_eq!(extraction.failures.len(), 1);
+        assert_eq!(extraction.failures[0].url, "https://93.184.216.34/redirect");
+        assert!(
+            extraction.failures[0]
+                .reason
+                .contains("outside requested domain")
+        );
+    }
+
+    #[tokio::test]
+    async fn deep_search_surfaces_provider_extraction_failures() {
+        struct OneResultProvider;
+        #[async_trait]
+        impl WebSearchProvider for OneResultProvider {
+            fn kind(&self) -> &str {
+                "tavily"
+            }
+            fn capabilities(&self) -> Vec<SearchCapability> {
+                vec![SearchCapability::Keyword]
+            }
+            async fn search(&self, _query: &SearchQuery) -> Result<ProviderSearchOutput, WebError> {
+                Ok(ProviderSearchOutput {
+                    results: vec![SearchResult {
+                        title: "Failure".to_string(),
+                        url: "https://93.184.216.34/failure".to_string(),
+                        description: None,
+                        source: None,
+                        published: None,
+                        oa_pdf_url: None,
+                    }],
+                    ..Default::default()
+                })
+            }
+        }
+
+        let pool = ProviderPool::new(
+            vec![Box::new(OneResultProvider)],
+            vec![Box::new(FailingExtractProvider {
+                kind: "firecrawl",
+                message: "synthetic extraction failure",
+            })],
+            None,
+            None,
+            None,
+        );
+        let query = SearchQuery {
+            query: "deep extraction failure".to_string(),
+            num_results: 1,
+            include_domains: Vec::new(),
+            exclude_domains: Vec::new(),
+            freshness: None,
+            intent: None,
+        };
+        let out = WebSearchPort::search(&pool, &query, SearchStrategy::Deep, None)
+            .await
+            .expect("search itself succeeds");
+        let extraction = out.extraction.expect("failed extraction is visible");
+        assert_eq!(extraction.attempted, 1);
+        assert_eq!(extraction.succeeded, 0);
+        assert_eq!(extraction.failures.len(), 1);
+        assert_eq!(extraction.failures[0].url, "https://93.184.216.34/failure");
+        assert!(
+            extraction.failures[0]
+                .reason
+                .contains("synthetic extraction failure")
+        );
+        assert!(out.results[0].content_preview.is_none());
+
+        let not_attempted = WebSearchPort::search(&pool, &query, SearchStrategy::Web, None)
+            .await
+            .expect("web search succeeds");
+        assert!(not_attempted.extraction.is_none());
     }
 }

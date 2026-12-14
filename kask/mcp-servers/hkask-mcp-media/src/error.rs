@@ -259,11 +259,14 @@ pub fn classify_inference_error(prefix: &str, error: InferenceError) -> McpToolE
         InferenceError::NotConfigured(_) | InferenceError::Auth(_) => {
             McpToolError::permission_denied(message)
         }
-        InferenceError::Model(_) => McpToolError::invalid_argument(message),
+        InferenceError::Model(_) | InferenceError::InvalidArgument(_) => {
+            McpToolError::invalid_argument(message)
+        }
         InferenceError::Overloaded(_) => McpToolError::rate_limited(message),
         InferenceError::Timeout(_) => {
             McpToolError::new(hkask_types::McpErrorKind::Timeout, message)
         }
+        InferenceError::Unknown { .. } => McpToolError::internal(message),
         _ => McpToolError::unavailable(message),
     }
 }
@@ -405,6 +408,22 @@ mod tests {
 
     #[test]
     fn overload_and_timeout_keep_actionable_kinds() {
+        assert_eq!(
+            classify_inference_error("media", InferenceError::InvalidArgument("bad input".into()))
+                .kind,
+            McpErrorKind::InvalidArgument
+        );
+        assert_eq!(
+            classify_inference_error(
+                "media",
+                InferenceError::Unknown {
+                    code: "FuturePolicy".into(),
+                    message: "new refusal".into(),
+                }
+            )
+            .kind,
+            McpErrorKind::Internal
+        );
         assert_eq!(
             classify_inference_error("media", InferenceError::Overloaded("busy".into())).kind,
             McpErrorKind::RateLimited

@@ -77,11 +77,14 @@ impl IpcApprovalPort {
     }
 }
 
-fn map_ipc_err(err: hkask_types::InferenceError) -> ApprovalError {
+pub(crate) fn map_ipc_err(err: hkask_types::InferenceError) -> ApprovalError {
     let msg = err.to_string();
     // Known `InferenceError` variants that carry no wallet code.
     match &err {
         hkask_types::InferenceError::Auth(_) => return ApprovalError::Auth(msg),
+        hkask_types::InferenceError::InvalidArgument(_) => {
+            return ApprovalError::InvalidArgument(msg);
+        }
         hkask_types::InferenceError::NotConfigured(_) => {
             return ApprovalError::NotConfigured(msg);
         }
@@ -92,7 +95,25 @@ fn map_ipc_err(err: hkask_types::InferenceError) -> ApprovalError {
     // `[CODE]` in a `Generation` message. Match the code only at that
     // position: NWC wallet text is untrusted and must not be able to spoof
     // an explicit pre-payment refusal (e.g. `[Auth]`) inside an uncertain
-    // transport error.
+    // transport error. Newer peers carry the same codes structurally in
+    // `Unknown`; older peers still use the leading-code compatibility path.
+    if let hkask_types::InferenceError::Unknown { code, .. } = &err {
+        return match code.as_str() {
+            "Auth" => ApprovalError::Auth(msg),
+            "InvalidArgument" => ApprovalError::InvalidArgument(msg),
+            "Conflict" => ApprovalError::Conflict(msg),
+            "Cancelled" | "Declined" => ApprovalError::Declined(msg),
+            "PolicyDenied" => ApprovalError::PolicyDenied(msg),
+            "NotConfigured" => ApprovalError::NotConfigured(msg),
+            "Timeout" => ApprovalError::Timeout(msg),
+            "InvalidResponse" => ApprovalError::InvalidResponse(msg),
+            "PaymentFailed" => ApprovalError::PaymentFailed(msg),
+            "FeeCapExceeded" => ApprovalError::FeeCapExceeded(msg),
+            "Transport" => ApprovalError::Transport(msg),
+            // An unrecognized code is not evidence of a transient failure.
+            _ => ApprovalError::InvalidResponse(msg),
+        };
+    }
     let generation = msg
         .strip_prefix("Generation error: ")
         .unwrap_or(msg.as_str());
@@ -111,9 +132,13 @@ fn map_ipc_err(err: hkask_types::InferenceError) -> ApprovalError {
         Some("InvalidResponse") => ApprovalError::InvalidResponse(msg),
         Some("PaymentFailed") => ApprovalError::PaymentFailed(msg),
         Some("FeeCapExceeded") => ApprovalError::FeeCapExceeded(msg),
-        // Everything else, including an unrecognized code and transport
-        // failures, is uncertain: the payment may already have moved.
-        _ => ApprovalError::Transport(msg),
+        Some("Unavailable") | Some("Connection") | Some("Overloaded") | Some("CircuitOpen")
+        | Some("Generation") => ApprovalError::Transport(msg),
+        // An unrecognized code is not evidence of a transient failure.
+        Some(_) => ApprovalError::InvalidResponse(msg),
+        // No code means this is an uncertain transport outcome, not a
+        // definite pre-payment refusal.
+        None => ApprovalError::Transport(msg),
     }
 }
 
@@ -164,6 +189,36 @@ mod tests {
             "Generation error: wallet said [Auth] but no code led the message".to_string(),
         );
         assert!(matches!(map_ipc_err(embedded), ApprovalError::Transport(_)));
+    }
+
+    #[test]
+    fn typed_and_unknown_ipc_codes_keep_their_approval_classes() {
+        assert!(matches!(
+            map_ipc_err(hkask_types::InferenceError::Generation(
+                "[FuturePolicy] new refusal".into()
+            )),
+            ApprovalError::InvalidResponse(_)
+        ));
+        assert!(matches!(
+            map_ipc_err(hkask_types::InferenceError::InvalidArgument(
+                "bad spend".into()
+            )),
+            ApprovalError::InvalidArgument(_)
+        ));
+        assert!(matches!(
+            map_ipc_err(hkask_types::InferenceError::Unknown {
+                code: "Conflict".into(),
+                message: "existing intent".into(),
+            }),
+            ApprovalError::Conflict(_)
+        ));
+        assert!(matches!(
+            map_ipc_err(hkask_types::InferenceError::Unknown {
+                code: "FuturePolicy".into(),
+                message: "new refusal".into(),
+            }),
+            ApprovalError::InvalidResponse(_)
+        ));
     }
 }
 
