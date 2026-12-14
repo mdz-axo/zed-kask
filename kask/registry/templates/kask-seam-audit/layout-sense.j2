@@ -41,8 +41,9 @@ contract:
         its text.
     fitts_min_target:
       type: integer
-      description: Minimum target width per Fitts's Law (32px mouse floor, 44px
-        touch) — which floor applies to this renderer.
+      description: Project minimum-target-width heuristic for this layout gate
+        (32px mouse, 44px touch). These are local kask thresholds, not values
+        prescribed by Fitts's Law — which floor applies to this renderer.
     primary_action_visible:
       type: boolean
       description: True if exactly one visually-dominant primary action is present
@@ -92,7 +93,9 @@ For each child element in the target's element tree, estimate its minimum width 
 
 1. **`primary_action`** on each child: true for an element the user can click as a primary action — buttons, icon buttons, toggle buttons, menu triggers. Secondary actions behind a `PopoverMenu` are not children of the row and are not listed.
 2. **Primary action hierarchy (`primary_action_visible`)**: true iff there is exactly one visually-dominant primary action (`ButtonStyle::Filled`, or the first/largest button) or an explicit "no primary" declaration with justification; false if zero primary buttons (all `Subtle`) or multiple competing primary buttons.
-3. **Fitts floor (`fitts_min_target`)**: 32 for a mouse-driven renderer, 44 for touch.
+3. **Project minimum-target floor (`fitts_min_target`)**: 32 for a
+   mouse-driven renderer, 44 for touch. These are kask's layout-gate
+   heuristics, not minima published by Fitts's Law.
 4. **Sibling consistency (`sibling_patterns`, `consistency_violation`)** (Nielsen "Consistency and standards"): if sibling cards in the same crate use a `PopoverMenu` for secondary actions, this card must too.
 
 ## Output

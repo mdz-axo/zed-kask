@@ -41,8 +41,13 @@ methodology instructs.
   to `pko:Step` with `pko:StepVerification` (the `lisp_eval` tool gates).
 - **OWASP LLM Top-10 (2025) / MITRE ATLAS v5.1 / NIST SSDF SP 800-218A** —
   the security-track ontology.
-- **de la Torre (2025, arXiv:2506.10021)** — symbolic-neural scaffolding via
-  stateless `lisp_eval` tool gates (count / completeness / exclusivity invariants).
+- **de la Torre (2025, arXiv:2506.10021)** — a deliberate contrast, not a
+  provenance claim: the paper's abstract describes a "persistent, interactive
+  Lisp environment", a "live REPL", and "stateful external memory" with
+  definitions and tools retained across turns. This skill's stateless
+  `lisp_eval` gates (count / completeness / exclusivity invariants) are a
+  project restriction chosen for deterministic re-evaluation, not a model the
+  paper endorses.
 - **Ousterhout** — the deep-module deletion test (essentialist G1/G2/G3).
 
 ## D/P labelling
@@ -138,8 +143,8 @@ container, or when a layout looks cramped — not for logic-only or test-only
 changes. Measurements are D when taken from the code (widths, gaps); the
 remedy choice is P, critiqued by the adversarial probes.
 
-1. **Measure** (`kask-seam-audit/layout-sense`, P reading of the code) — render with `target`, `container_width` (dock ~300–400px, center ~600px+), and optional `codebase_context`. It returns primitives only: `container_outer_width`, `padding_px`, `border_px`, `gap_px` (one entry per gap), `child_min_widths` (each `{element, min_width_px, kind, primary_action, is_label}`), `fitts_min_target` (32px mouse / 44px touch), `primary_action_visible`, `sibling_patterns` and `consistency_violation`. Report a `consistency_violation` as a UI finding.
-2. **Gate (`KSA-1`, D)** — run `KSA-1` over those primitives. It derives the available width, the totals, the action count (≤5 primary per Hick's Law) and the grid check, evaluates the five gates, and re-runs them for a 300px container and for labels 30% longer. The result binds `decide_result`. All gates and both probes passing with no remedy needed skips to step 4.
+1. **Measure** (`kask-seam-audit/layout-sense`, P reading of the code) — render with `target`, `container_width` (dock ~300–400px, center ~600px+), and optional `codebase_context`. It returns primitives only: `container_outer_width`, `padding_px`, `border_px`, `gap_px` (one entry per gap), `child_min_widths` (each `{element, min_width_px, kind, primary_action, is_label}`), `fitts_min_target` (project minimum-target heuristic: 32px mouse / 44px touch, not a Fitts's Law prescription), `primary_action_visible`, `sibling_patterns` and `consistency_violation`. Report a `consistency_violation` as a UI finding.
+2. **Gate (`KSA-1`, D)** — run `KSA-1` over those primitives. It derives the available width, the totals, the action count (≤5 primary actions — a project action budget informed by choice complexity, not a Hick's Law threshold) and the grid check, evaluates the five gates, and re-runs them for a 300px container and for labels 30% longer. The result binds `decide_result`. All gates and both probes passing with no remedy needed skips to step 4.
 3. **Remedy** (`kask-seam-audit/layout-act`, P) — render with `target` and `decide_result`; for each failing gate or failing probe, prescribe the canonical GPUI remedy: secondary actions behind `PopoverMenu` with an `IconName::Ellipsis` trigger, `.truncate()` on labels, `flex_shrink_0()` on fixed elements, `min_w_0()` on flexible text columns, or hide-secondary. Then re-measure the revised layout (step 1) and re-run `KSA-1` (step 2).
 4. **Probe** (`kask-seam-audit/layout-review`, P) — render with `target`, `act_result` and the latest `decide_result`: a 40-character button label, 7 actions, an empty description, and the squint test. Then run `KSA-4` over the latest `KSA-1` result and the review's output. `accepted: false` re-enters step 3 with `failing_gates`. Bound: max 2 remedy rounds; a third failing result rejects the change — hide the secondary actions or defer, and say so.
 
@@ -153,7 +158,7 @@ Patterns checked: `min_w_0()` on flexible text columns; `flex_shrink_0()` on fix
 | `audit-architecture.j2` | DO — find dead surface (trait-with-one-impl, helper-test-only, folded re-exports) and deepening candidates; apply the essentialist deletion test with grep-verified caller counts. |
 | `audit-ui.j2` | DO — measured-layout discipline + Zed interaction-language gaps across kask-owned GPUI widgets; Toggle-vs-ToggleFocus and deploy-and-focus traps. |
 | `layout-sense.j2` | Layout loop step 1: measure the container, its padding, border and gaps, and each child's minimum width; flag primary actions and labels. Primitives only — `KSA-1` derives the rest. |
-| `layout-act.j2` | Layout loop step 3: the canonical GPUI remedy per failing gate, failing probe and Fitts violation from the `KSA-1` result (`decide_result`). |
+| `layout-act.j2` | Layout loop step 3: the canonical GPUI remedy per failing gate, failing probe and minimum-target violation from the `KSA-1` result (`decide_result`). |
 | `layout-review.j2` | Layout loop step 4: the three judgment probes (long label, 7 actions, empty description) and the squint test. |
 | `adjudicate.j2` | CHECK — per finding: functional authority and `retire`, constraint force, the deletion test and the feedback-loop verdict. |
 | `mcda.j2` | CHECK — score each remediation candidate on four criteria and judge `deepens_module`. `KSA-2` computes everything else. |
@@ -352,16 +357,17 @@ Receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env ov
 
 ### KSA-1 — measured layout: derived quantities, five gates, two probes
 
-env: `{ "container_outer_width": <px>, "padding_px": [<each horizontal padding, px>], "border_px": <total horizontal border, px>, "gap_px": [<each gap between children, px>], "child_min_widths": [ { "element": <name>, "min_width_px": <px>, "kind": "fixed|text_column|flex", "primary_action": <bool>, "is_label": <bool> } ], "fitts_min_target": <32 mouse | 44 touch>, "primary_action_visible": <bool> }`
+env: `{ "container_outer_width": <px>, "padding_px": [<each horizontal padding, px>], "border_px": <total horizontal border, px>, "gap_px": [<each gap between children, px>], "child_min_widths": [ { "element": <name>, "min_width_px": <px>, "kind": "fixed|text_column|flex", "primary_action": <bool>, "is_label": <bool> } ], "fitts_min_target": <project minimum-target floor, px: 32 mouse | 44 touch>, "primary_action_visible": <bool> }`
 
 Derives `container_available_width` (outer − padding − border),
 `sum_min_widths`, `overflow_delta`, `text_column_residual` (available − fixed
 children − gaps), `action_count` (children with `primary_action: true`) and
-`fitts_violations` (fixed children below the floor). The five gates:
+`fitts_violations` (fixed children below the project minimum-target floor). The five gates:
 `no_overflow` (`overflow_delta <= 0`), `primary_action_visible`,
 `text_column_min_width` (`text_column_residual >= 160`), `on_grid_spacing`
 (every gap and padding in `0 2 4 6 8 12 16 20 24 32`), `action_count_budget`
-(`action_count <= 5`, Hick's Law). `failing_gates` names the failures.
+(`action_count <= 5`, a project action budget informed by choice complexity,
+not a Hick's Law threshold). `failing_gates` names the failures.
 `probe_narrow_300` re-runs the gates at a 300px outer width, and
 `probe_labels_plus_30pct` re-runs them with every fixed `is_label` child 30%
 wider; each is the list of gates that fail under that probe.

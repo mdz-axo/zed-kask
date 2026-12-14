@@ -81,16 +81,16 @@ Replace any off-grid gap/padding with the nearest on-grid value:
 - 5px → 4px (gap_1) or 6px (gap_1p5)
 - 7px → 8px (gap_2)
 
-### For Fitts violations (`fitts_violations` in the KSA-1 result):
-Widen every flagged `fixed` child to ≥ `fitts_min_target` (32px mouse / 44px
-touch) — an `IconButton` below the floor needs an explicit min-width (`.w_8()`
-for 32px) — or move the action into the `PopoverMenu` (a menu entry is not a
-Fitts target).
+### For minimum-target violations (`fitts_violations` in the KSA-1 result):
+Widen every flagged `fixed` child to ≥ `fitts_min_target` (the project's 32px
+mouse / 44px touch heuristic, not a Fitts's Law minimum) — an `IconButton`
+below the floor needs an explicit min-width (`.w_8()` for 32px) — or move the
+action into the `PopoverMenu` (a menu entry is not a target-width violation).
 
 ## Output
 
 Produce a JSON object with:
-- `remedies`: array of {failing_gate, remedy, code_pattern, reference} — one per gate in `failing_gates`, `probe_narrow_300` or `probe_labels_plus_30pct`, and one per Fitts violation
+- `remedies`: array of {failing_gate, remedy, code_pattern, reference} — one per gate in `failing_gates`, `probe_narrow_300` or `probe_labels_plus_30pct`, and one per minimum-target violation
 - `revised_layout`: description of the revised element tree after remedies
 - `codebase_pattern_reference`: "agent_panel.rs render_panel_options_menu" (the PopoverMenu pattern)
 
