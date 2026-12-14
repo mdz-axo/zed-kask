@@ -8,11 +8,10 @@ audience: user
 
 ## The convergent insight
 
-Every rigorous use of a "pattern" is a **structure-mapping** (Gentner, *Structure-Mapping: A
-Theoretical Framework for Analogy*, Cognitive Science 7(2), 1983,
-doi:10.1207/s15516709cog0702_3): relations between entities are mapped, not surface
-attributes, and the mapping is licensed by shared relational structure and *constrained* by
-what does not map. The scientific patterns below (criticality, RG flow, SOC, …) earn their
+Every rigorous use of a "pattern" is a **structure-mapping** (Gentner's
+structure-mapping theory, cited in **Reference models**): relations between
+entities are mapped, not surface attributes, and the mapping is licensed by
+shared relational structure and *constrained* by what does not map. The scientific patterns below (criticality, RG flow, SOC, …) earn their
 keep because each carries a discriminating observable — an exponent, an order parameter, a
 scaling window — that a lookalike does not share. A diagnosis that names no observable is a
 metaphor, and metaphors do not make decisions.
@@ -177,46 +176,32 @@ here.
 
 ## Reference patterns (v1 — eight)
 
-Citations are admitted to `zk-ref-open` as operator-authorized own-words
-definitional commentary (`commentary/patterns-reference-models.md`, D10
-ruling 2026-12-03); origin works under publisher rights are not shipped.
-
 1. **`critical_transition`** — continuous phase transition; order parameter vanishes;
    diverging susceptibility and correlation length; universal exponents.
-   Onsager, *Phys. Rev.* 65, 117 (1944), doi:10.1103/PhysRev.65.117 · Wilson, *Phys. Rev.*
-   **B** 4, 3174 (1971), doi:10.1103/physrevb.4.3174 · Wilson & Kogut, *Phys. Rep.* 12, 75
-   (1974), doi:10.1016/0370-1573(74)90023-4. Discriminate from `first_order_transition`
-   via continuity/hysteresis; from `self_organized_criticality` via presence of a tuned
-   control parameter.
+   Discriminate from `first_order_transition` via continuity/hysteresis; from
+   `self_organized_criticality` via presence of a tuned control parameter.
 2. **`first_order_transition`** — discontinuous order parameter, coexistence, hysteresis,
    latent heat. The designated rival to (1); a claimed "tipping point" must say which it is.
 3. **`scale_invariance`** — scale-free geometry; box-counting/correlation dimension over a
-   stated scaling window. Mandelbrot, *The Fractal Geometry of Nature* (Freeman 1982);
-   Mandelbrot, *Fractals and Chaos* (Springer 2004), doi:10.1007/978-1-4757-4017-2.
-   Discriminate from `self_organized_criticality`: fractal geometry is static
-   structure; SOC is a *driven, dissipative* process with scale-free
+   stated scaling window. Discriminate from `self_organized_criticality`: fractal
+   geometry is static structure; SOC is a *driven, dissipative* process with scale-free
    event sizes.
 4. **`self_organized_criticality`** — power-law event sizes without tuning, separated
-   driving/relaxation timescales; 1/f spectra. Bak, Tang & Wiesenfeld, *Phys. Rev. Lett.*
-   59, 381 (1987), doi:10.1103/PhysRevLett.59.381. Confusion pair with (1) — must name a
+   driving/relaxation timescales; 1/f spectra. Confusion pair with (1) — must name a
    driving mechanism and timescale separation.
 5. **`period_doubling`** — Feigenbaum cascade in a one-parameter map; ratios → δ ≈ 4.669.
-   Feigenbaum, *J. Stat. Phys.* 19, 25 (1978), doi:10.1007/bf01020332. Requires the
-   bifurcation parameter and diagram evidence, not "chaotic-looking" output.
+   Requires the bifurcation parameter and diagram evidence, not "chaotic-looking" output.
 6. **`collective_motion`** — polar order from self-propulsion; Vicsek transition; moving
-   ordered phase with anomalous hydrodynamics. Vicsek et al., *Phys. Rev. Lett.* 75, 1226
-   (1995), doi:10.1103/physrevlett.75.1226 · Toner & Tu, *Phys. Rev. Lett.* 75, 4326
-   (1995), doi:10.1103/physrevlett.75.4326. Requires an alignment mechanism and a moving
-   order parameter — static spatial correlation is not flocking.
+   ordered phase with anomalous hydrodynamics. Requires an alignment mechanism and a
+   moving order parameter — static spatial correlation is not flocking.
 7. **`reaction_diffusion`** — Turing instability: differential diffusion destabilizes a
-   homogeneous steady state; selected wavelength; activator–inhibitor pair. Turing,
-   *Phil. Trans. R. Soc. B* 237, 37 (1952), doi:10.1098/rstb.1952.0012. Requires candidate
-   kinetics and a wavelength argument; stripes alone prove nothing.
+   homogeneous steady state; selected wavelength; activator–inhibitor pair. Requires
+   candidate kinetics and a wavelength argument; stripes alone prove nothing.
 8. **`kuramoto_synchronization`** — population locking of coupled phase oscillators above
-   critical coupling; continuous order-parameter onset. Kuramoto, *Self-entrainment of a
-   population of coupled non-linear oscillators*, LNPhys 39 (Springer 1975),
-   doi:10.1007/bfb0013365; *Chemical Oscillations, Waves, and Turbulence* (Springer 1984).
-   Requires identified oscillators, a coupling, and an order parameter.
+   critical coupling; continuous order-parameter onset. Requires identified
+   oscillators, a coupling, and an order parameter.
+
+The citations for all eight patterns appear once, in **Reference models** below.
 
 ## PD-1 — claim envelope gate
 
@@ -328,10 +313,9 @@ Env: `{ "tier": "...", "prediction": "..." }`. Returns boolean.
 ## PD-4 — rival legitimacy gate
 
 The named rival must itself be a member of the pattern set and must differ from the claimed
-pattern. Gate checks structure, not insight: the critically-designated confusion pairs
-(`critical_transition`/`first_order_transition`, `critical_transition`/`self_organized_criticality`,
-`scale_invariance`/`self_organized_criticality`) are documented here and in the benchmark,
-not enforced — PD-4 only refuses non-rivals and self-rivalry.
+pattern. Gate checks structure, not insight: the designated confusion pairs are
+documented in **Reference patterns** and in the benchmark, not enforced —
+PD-4 only refuses non-rivals and self-rivalry.
 
 Form:
 
@@ -365,17 +349,15 @@ Env: `{ "pattern": "...", "rival": "..." }`. Returns boolean.
   of an exponent or a saturation level is `structural_analogy`, full stop.
 - **Gates verify the envelope, not the world.** A schema-valid claim can still be wrong;
   PD-1..PD-4 guarantee discipline, not truth.
-- **The confusion pairs are the benchmark's job**, not the gate's: `critical_transition`
-  vs `first_order_transition` (hysteresis test), `critical_transition` vs
-  `self_organized_criticality` (tuned control parameter?), `scale_invariance` vs
-  `self_organized_criticality` (static geometry vs driven process).
+- **The confusion pairs are the benchmark's job**, not the gate's; their canonical
+  definitions live in **Reference patterns**.
 - **No forecasts, no values.** `prediction=refused` on every `structural_analogy`; dated
   probabilities route to `superforecasting`.
 - **Ontology honesty.** All twelve physics/analogy terms resolve on the derived rung by the
   2026-12-01 operator ruling (`hkask-bridge-ontology/src/derived.rs`); nothing else was
   promoted. Do not cite retired anchors.
-- **zk-ref-open admission.** The reference-model citations below are
-  corpus-ingested as operator-authorized own-words definitional commentary
+- **zk-ref-open admission.** The reference-model citations in **Reference models**
+  are corpus-ingested as operator-authorized own-words definitional commentary
   (`commentary/patterns-reference-models.md`, D10 ruling 2026-12-03); origin
   works under publisher rights are not shipped.
 
