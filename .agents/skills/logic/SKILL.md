@@ -519,7 +519,7 @@ Copyable `render_template` context blocks (field names and types verified agains
 - Mac Lane, *Categories for the Working Mathematician*, Springer, 1978/1998, doi:10.1007/978-1-4757-4721-8
 - Fong & Spivak, *An Invitation to Applied Category Theory*, Cambridge, 2019, doi:10.1017/9781108668804
 - Selinger, *A Survey of Graphical Languages for Monoidal Categories*, in *New Structures for Physics*, 2010, doi:10.1007/978-3-642-12821-9_4
-- Mandelbrot, *Fractal aspects of the iteration of z→λz(1-z) for complex λ and z* (in *The Fractal Geometry of Nature*), Springer, 2004, doi:10.1007/978-1-4757-4017-2_3 (context only; mode deferred)
+- Mandelbrot, *Fractal aspects of the iteration of z→λz(1-z) for complex λ and z* (in *Fractals and Chaos*), Springer, New York, NY, 2004, doi:10.1007/978-1-4757-4017-2_3 (context only; mode deferred)
 - Toner & Tu, *Long-Range Order in a Two-Dimensional Dynamical XY Model*, PRL 75, 4326, 1995, doi:10.1103/physrevlett.75.4326
 - Vicsek et al., *Novel Type of Phase Transition in a System of Self-Driven Particles*, PRL 75, 1226, 1995, doi:10.1103/physrevlett.75.1226
 - Wilson, *Renormalization Group and Critical Phenomena*, PRB 4, 3174, 1971, doi:10.1103/physrevb.4.3174

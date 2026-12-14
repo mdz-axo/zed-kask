@@ -13,9 +13,10 @@ reliability hierarchy and inquiry-is-not-corroboration; vouching
 (claim → source) and tracing (source → text) for direction of testing;
 ISA 320 for materiality-scoped checking; ISA 230 for the working-paper
 record; W3C PROV for provenance shape (the origins check's derivation
-graph). Conflict adjudication follows the Verification Commons Protocol's
-precedence hierarchy; proportionality follows ISA 320 materiality plus
-the VCP graduated-severity scale — both cited where implemented. (Heuer's
+graph). Conflict precedence and graduated finding severity are
+project-local conventions, not an externally published protocol; they
+carry no reference-model authority beyond ISA 320 materiality and W3C
+PROV provenance shape. (Heuer's
 ACH, Caulfield's SIFT and IEEE 1012 were named here with no operational
 consumer — the roles they claimed were already anchored to the sources
 that implement them — and were removed 2026-09-28.) Earlier
@@ -23,11 +24,8 @@ anchors retained: Fermi's five-rung verification ladder (presence,
 liveness, truth, grounding, binding — the rungs' zed-kask homes are
 mapped in `kask/docs/reference/verification-ladder.md`; this skill
 works the grounding, truth, presence and binding rungs over text, and
-liveness belongs to the regulation loop), the retrieve-cite-verify
-process (citing a verbatim substring against its source), and the
-Verification Commons Protocol
-(Ostrom institutional design: bounded provenance, decoupled monitoring,
-graduated sanctions, conflict precedence, nested verification layers).
+liveness belongs to the regulation loop), and the retrieve-cite-verify
+process (citing a verbatim substring against its source).
 The skill is domain-general — it works on any text + source pair — but
 accepts domain-specific leak rules and congruence rules via context.
 
@@ -85,6 +83,54 @@ the claimant are likely the same model. Only a mechanical match (Step 3)
 elevates to `tool_verified`; a checker's falsification is a reproducible
 comparison over retained bytes and belongs in `rejected` with the evidence
 cited.
+
+## Cross-layer evidence contract (project-local presentation)
+
+This is a presentation and composition contract, not a new ontology. It
+keeps the internal axes distinct while giving the operator one answer to
+"what did you check, with what, and what remains unknown?"
+
+| Operator-facing statement | Internal meaning | Must not be presented as |
+|---|---|---|
+| **matched mechanically in this run** | `tool_verified`: this stage's exact/substring/numeric match against supplied source bytes | truth, correctness, or a prior stage's match |
+| **computed from these tool outputs** | `platform_derived`: a `lisp_eval` derivation whose inputs and origins were checked | model arithmetic or an independently verified fact |
+| **judgment, not mechanically checked** | `model_inference`; code-review `inference`/`assessment`; any P-supplied field | a deterministic gate input or `tool_verified` claim |
+| **not checked / blocked / unknown** | `unavailable`, `pending_check`, malformed or empty required inputs | a pass, zero, done, or clean result |
+| **checked; no matching source value** | `tool_no_match`: the source was consulted and had nothing for this subject | a supported claim or a rejection |
+| **checked and did not match** | `rejected`, with retained-bytes evidence | a silently corrected or erased claim |
+
+`direct_measurement` is code-review's source axis; it maps to "matched
+mechanically" only when the cited tool output is present in this stage.
+Verification-compression's `provenance_tier` is a signal-key field, not a
+claim-provenance tier; its values must be mapped before display and are
+never read as `tool_verified` by default. P8.2's
+`Sourced`/`Inferred`/`Derived`/`UncommissionedInference`/`Narrative`/`Unsourced`
+vocabulary is a separate per-invocation field-contract axis (OUGHT); it is
+not silently equated with this claim-level lattice.
+
+The contract has six rules:
+
+1. **Empty is not pass.** Empty required sets, pending checks, malformed
+   inputs, missing sources, and zero claims produce `unknown` or `blocked`,
+   never `pass`, `done`, or `clean`.
+2. **D facts are tool-derived.** A deterministic gate may not consume
+   model-typed counts, booleans, verdicts, identities, or metrics as facts.
+   P-supplied fields are named in the gate contract and block a pass when
+   used as D evidence.
+3. **Evidence is stage-bound.** Strength-2 claims require this stage's
+   mechanical match; prior artifacts are context; there is no cross-pass
+   upgrade and no self-acceptance (P9.2).
+4. **Compression preserves grounding.** Load-bearing claims, their sources
+   and `cross_check` forms, and material omissions are explicit preservation
+   inputs; a tombstone cannot remove a source on which an unverified claim
+   depends.
+5. **Verdicts are scoped.** Report gate results and residual limitations,
+   never a bare overall "verified." A gate pass is not truth, a signature
+   is not truth (P12), and Lean proves only its finite model.
+6. **New machinery earns its place.** Before adding a rule, field, or gate,
+   name the failure it prevents, its oracle, its provenance mapping, and the
+   superseded path it removes (P5.3/P5.5). If it only adds vocabulary or
+   ceremony, do not add it.
 
 ## Initial and target condition
 
@@ -736,7 +782,8 @@ is expected to catch everything:
 **When composing as `spawn_agent`, pass the source outputs in the task.**
 Spawned agents do not reliably reach external MCP tools; a verifier
 asked to pull its own data will silently fall back to training-data
-estimates that look like tool output (observed 2026-09-07, VCP testing).
+estimates that look like tool output (observed 2026-09-07, decoupled-verifier
+testing).
 A verifier that reports values absent from the passed source outputs is
 fabricating, not verifying.
 
@@ -773,10 +820,18 @@ single-pass by design and verifies against provided sources only.
   adapted from Fermi's unknown rule (`verification_for_agent_ecologies.md`
   §5.4: an ungradeable source poisons a result only when it could still
   move the floor).
-- The conflict precedence hierarchy, graduated finding severity, and
-  decoupling observability are adapted from the Verification Commons
-  Protocol v1.0 (2026-09-07), which grounds research verification in
-  Ostrom's design principles for governing common-pool resources.
+- Conflict precedence, graduated finding severity, and decoupling
+  observability are project-local conventions. They are not attributed to
+  an external protocol; their published anchors are ISA 320 materiality
+  and W3C PROV provenance shape, and their operational form is recorded in
+  this skill's forms and receipts.
+- Verification-compression handoff: load-bearing `verified_claims` entries,
+  their `source_reference` and `cross_check` forms, and `material_omissions`
+  are preservation inputs. A compression candidate must map each to a
+  required expectation/signal key or record a blocking scope limitation; it
+  may not tombstone a source on which an unverified claim depends. VC's
+  `provenance_tier` is a local signal-key label, not a claim-provenance
+  tier; only this stage's mechanical match can elevate a claim.
 
 ## Constraints
 
@@ -802,6 +857,10 @@ single-pass by design and verifies against provided sources only.
   unknown, not clean.
 - The `verified_claims` registry is append-only within a verification
   run. Claims do not get re-classified when new sources are added.
+- The cross-layer evidence contract is stated once, in this skill's
+  "Cross-layer evidence contract" section. Other skills point to it rather
+  than defining parallel operator-facing evidence labels. Internal axes
+  remain distinct; a mapping is recorded before display, never invented.
 - The provenance floor and the `decoupling` field are reported facts, not
   a verdict; the output never says verified. An `in_thread` run by the
   text's generator is reported as a self-check.

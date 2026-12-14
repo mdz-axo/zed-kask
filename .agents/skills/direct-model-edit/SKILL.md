@@ -225,19 +225,7 @@ jq -n -c -L kask/crates/dme-harness/gates --slurpfile p <preservation.jsonl> --s
 
 1. Apply the edit with `dme-harness edit --spec <spec>` and keep every receipt (`<output>.edit-receipt.json`). A receipts file is the receipts that lead from the base file to that arm, concatenated in order (`cat first.edit-receipt.json second.edit-receipt.json > arm.receipts.json`); for one invocation it is the receipt itself. Probe the edited file on the SAME problems with the SAME config, cap and seed base, against the same server build.
 2. There is no separate identity gate. Every gate that compares two runs (DME-2c, DME-2d, DME-3) first checks that nothing the harness recorded differs besides the model file — the embedded config, cap, context size, engine build, harness version, penalty window and the server's echoed generation settings — that the receipts lead from the base file's hash to the edited file's, that no receipt reports changed weights outside the edited surface, and that every pair of answers is the same problem with the same seed, gold answer and prompt length. `runs-differ-beyond-the-model-file` names the keys: a change rode along with the edit and the comparison verifies nothing ("a verification under different settings verifies nothing" — the verify template's own constraint); re-run before Step 6. Equal recorded facts do not prove equal conditions: what the harness does not record (GPU placement, threads, server flags) can still differ, and run-to-run noise at identical recorded facts has not been measured — the one archived pair of unedited runs that differ in engine build shows 10 rescues and 11 regressions of 84.
-3. Call `render_template` with `template_ref: "direct-model-edit/verify"` and `context`:
-
-```json
-{
-  "model_name": "<target>",
-  "edit_summary": {},
-  "gate_results": { "dme3": null, "dme3_preservation": null, "dme2c": null, "dme2d": null },
-  "control_model_result": { "control_name": "", "control_nonfinish_rate": 0, "control_delta": 0 }
-}
-```
-
-4. The template tabulates; it computes nothing. Every count in its table is copied from a gate result.
-5. Run the sibling control: a non-failing model probed before and after an edit under the same recipe, on the same problems, then gate its verdict (DME-3b) with `lisp_eval` over the two summary files:
+3. Run the sibling control: a non-failing model probed before and after an edit under the same recipe, on the same problems, then gate its verdict (DME-3b) with `lisp_eval` over the two summary files:
    - form: `(begin (define flat-band 1.0) (define rate (lambda (s) (let ((c (assoc "counts" s)) (n (assoc "n" s))) (if (and (listp c) (numberp n) (> n 0) (numberp (assoc "correct_complete" c))) (* 100 (/ (assoc "correct_complete" c) n)) nil)))) (define before (rate sibling_before)) (define after (rate sibling_after)) (define same-model (and (stringp (assoc "gguf_sha256" sibling_before)) (stringp (assoc "gguf_sha256" sibling_after)) (not (string= (assoc "gguf_sha256" sibling_before) (assoc "gguf_sha256" sibling_after))))) (cond ((or (is_null before) (is_null after)) (list "sibling-summary-malformed" (list (list "before" before) (list "after" after)))) ((not (= (assoc "n" sibling_before) (assoc "n" sibling_after))) (list "sibling-runs-differ-in-size" (list (list "before_n" (assoc "n" sibling_before)) (list "after_n" (assoc "n" sibling_after))))) ((not same-model) (list "sibling-runs-on-the-same-model-file" (list))) (t (let ((delta (- after before))) (list (if (<= (abs delta) flat-band) "sibling-flat" "sibling-moved-general-booster-suspect") (list (list "before" before) (list "after" after) (list "control_delta" delta) (list "flat_band" flat-band)))))))`
    - env: `{ "sibling_before": <the unedited sibling's rows.summary.json, unchanged>, "sibling_after": <the edited sibling's rows.summary.json, unchanged> }`
    - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
@@ -252,6 +240,33 @@ jq -n -c -L kask/crates/dme-harness/gates --slurpfile p <preservation.jsonl> --s
      ```
    - Returns `[verdict, details]`; the form computes each run's correct share in points and their `control_delta`, and refuses `sibling-summary-malformed`, `sibling-runs-differ-in-size` (different `n`) and `sibling-runs-on-the-same-model-file` (equal `gguf_sha256` — nothing was edited). The flat band, 1.0 point, is in the form; it is Evidence-tier: the anchor's Gemma control stayed flat within about one point (6.8 → 7.0), a gain Astra itself reported as not established.
    - `sibling-moved-general-booster-suspect` → name the general-booster suspicion and the collateral risk out loud; the specificity claim is not established. `sibling-flat` → the control corroborates specificity.
+4. Call `render_template` with `template_ref: "direct-model-edit/verify"` and `context`:
+
+```json
+{
+  "model_name": "<target>",
+  "edit_summary": {},
+  "gate_results": {
+    "dme3": null,
+    "dme3_preservation": null,
+    "dme2c": null,
+    "dme2d": null,
+    "open_findings": "not measured"
+  },
+  "control_model_result": {
+    "control_name": "<sibling model name>",
+    "control_delta": "<DME-3b details.control_delta>",
+    "dme3b_verdict": "<DME-3b verdict>"
+  }
+}
+```
+
+   DME-3b is the producer for the sibling verdict: set `dme3b_verdict` to the
+   first element of its `[verdict, details]` result and `control_delta` to
+   `details.control_delta`. `open_findings` comes from
+   `gate_results.open_findings` when that field is present; otherwise it stays
+   `"not measured"`. Do not add `control_nonfinish_rate`: it has no producer.
+5. The template tabulates; it computes nothing. Every count in its table is copied from a gate result.
 
 ### Step 6 — Attribute the gain
 

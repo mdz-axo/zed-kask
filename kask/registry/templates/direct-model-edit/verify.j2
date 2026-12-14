@@ -8,8 +8,8 @@ contract:
     control_model_result:
       type: object
       description: The sibling control's measured result, including
-        `control_name`, `control_nonfinish_rate`, `control_delta`, and the
-        sibling DME-3b verdict as `dme3b_verdict`.
+        `control_name`, `control_delta`, and the sibling DME-3b verdict as
+        `dme3b_verdict`.
   output:
     verification_table: array
     attribution: object
@@ -53,7 +53,7 @@ A sibling control completes the verification. The anchor ran the same recipe on 
 2. **State the attribution verdict, its notes and the operation class verbatim.** If a note says finished-answer changes were untestable, say so beside the verdict. If the operation class is `uniform-plus-direction` or `mixed-sign`, the edit was not a plain removal: say so.
 3. **State the preservation verdict**: the DME-3 result on the preservation set. `net-loss-established` there is collateral damage.
 4. **State the intervention results**: DME-2c and DME-2d with their notes, or that the direction is an untested candidate. A `control-change-is-itself-established` verdict is reported with the control's net change beside it.
-5. **State the control**: copy `control_model_result.dme3b_verdict` verbatim. If `dme3b_verdict` is absent, write `"not measured"` and do not claim the control behaved. Set `verdict.control_behaved` to `true`/`false` only from that verdict; otherwise set it to `"not measured"`. Source `open_findings` from `gate_results.open_findings` when present; otherwise write `"not measured"` — never invent zero. Name any general-booster suspicion out loud.
+5. **State the control**: copy `control_model_result.dme3b_verdict` verbatim. If `dme3b_verdict` is absent, write `"not measured"` and do not claim the control behaved. Set `verdict.control_behaved` to `true` for `sibling-flat`, `false` for `sibling-moved-general-booster-suspect`, and `"not measured"` for a refusal or an absent verdict. Source `open_findings` from `gate_results.open_findings` when present; otherwise write `"not measured"` — never invent zero. Name any general-booster suspicion out loud.
 
 ## Output requirements
 

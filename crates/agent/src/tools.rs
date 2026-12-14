@@ -5,7 +5,7 @@ mod copy_path_tool;
 mod create_directory_tool;
 mod create_thread_tool;
 mod curator_tools;
-mod delegation_approval;
+pub(crate) mod delegation_approval;
 mod delete_path_tool;
 mod diagnostics_tool;
 mod edit_file_tool;

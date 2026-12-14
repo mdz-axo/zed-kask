@@ -22,9 +22,11 @@ itself; it routes to the owners and carries the cycle's memory.
   what to try next. It explores multiple directions in parallel, builds on earlier
   experiments, and combines promising ideas", validating results "for reward hacks
   and variance before treating improved performance as real progress"
-  (`recursive.com/updates/first-steps-toward-automated-ai-research`, 2026-06-11;
-  `recursive.com/updates/introducing-recursive-flint`, 2026-10-21; both retrieved
-  2026-10-23 in research run `12a94d05e473d5d5`, six server-verified sources).
+  (`recursive.com/updates/first-steps-toward-automated-ai-research` and
+  `recursive.com/updates/introducing-recursive-flint`, both headed "Oct 18,
+  2026" when read 2026-12-14, research run `8b810eea2947e042`; the first
+  page's related-card label reads "Jun 11, 2026", so no original publication
+  date is asserted).
   The name borrows the loop **topology**, not the autonomy claims: this platform's
   pole is human-chaired (the co-research charter,
   `kask/docs/architecture/core/co-research-environment.md`). No parity with

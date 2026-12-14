@@ -391,22 +391,29 @@ ratchet; treat `pedantic` as an audit signal, not a merge gate.
 
 ## Reference-model retrieval for the Rust guides
 
-`zk-ref-open` carries the published Rust sources behind this skill's guidance
-(bundle run `ab4c45e25749aff9cf0090c62b10e10f8f50de47499ef5d24f05677e04b473c2`):
+`zk-ref-open` carries the published Rust sources behind this skill's guidance.
+The exact entity refs below were re-resolved through
+`curator_federated_search` on 2026-12-14; the returned corpus rows carry run
+`afb8e27ef86cc900d7c50cb9421ffb04614b3db782772f5667aa28fdd95458e2`:
 
 - Microsoft Pragmatic Rust Guidelines (MIT) —
-  `corpus:zk-ref-open::fine:utf8-6d6963726f736f66742d727573742d67756964656c696e65732e68746d6c:196`.
+  `corpus:zk-ref-open::fine:utf8-6d6963726f736f66742d727573742d67756964656c696e65732e68746d6c:1`.
 - Google Rust Style Guide (CC BY 3.0) —
-  `corpus:zk-ref-open::fine:utf8-676f6f676c652d727573742d7374796c652d67756964652e68746d6c:101`.
+  `corpus:zk-ref-open::fine:utf8-676f6f676c652d727573742d7374796c652d67756964652e68746d6c:0`.
 - Rust Design Patterns (MPL-2.0) —
-  `corpus:zk-ref-open::fine:utf8-727573742d64657369676e2d7061747465726e732e706466:424`.
+  `corpus:zk-ref-open::fine:utf8-727573742d64657369676e2d7061747465726e732e706466:34`.
 - Effective Rust (David Drysdale) — operator-owned definitional commentary,
-  `corpus:zk-ref-open::fine:utf8-6566666563746976652d727573742d636f6d6d656e746172792e6d64:19`.
+  `corpus:zk-ref-open::fine:utf8-6566666563746976652d727573742d636f6d6d656e746172792e6d64:2`.
   The origin text is **not** shipped: the online edition's CC BY-NC-ND 4.0 label
   could not be verified beyond © 2024 Galloglass Consulting Limited, so the
   corpus carries the project's own-words commentary with its `Reference model
   origin` and `Stands in for` header. Cite the commentary, never the origin
   work as if its text were in the corpus.
+
+Entity-ref suffixes are chunk positions, not stable document identifiers:
+a rebuild may move them. If a cited suffix is absent, retrieve the named
+title and record the new exact ref; a semantic-search miss is not evidence
+of fabrication.
 
 Retrieve these through `curator_federated_search`; do not substitute
 BeautifulRust's secondary digests for the originals.

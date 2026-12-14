@@ -41,6 +41,15 @@ historical tombstones: an existing test is not automatically a requirement.
   signal-key field; `downgraded_provenance` a preservation-gate field) —
   anchored: `onto_anchor` → derived `scientific_evidence_ontology` (operator
   ruling 2026-09-28; Brush, Shefchek and Haendel, ICBO 2016; verified 2026-11-02).
+- **Cross-layer evidence presentation and grounding handoff:**
+  `grounding-verify`'s "Cross-layer evidence contract" is the operator-facing
+  vocabulary. `provenance_tier` is a signal-key field, not a claim-provenance
+  tier; existing fixture labels (`direct`, `verified`, `oracle_verified`) are
+  local identifiers compared exactly, so a mismatch fails closed and none is
+  displayed as evidence strength. Load-bearing claims, their source
+  references and `cross_check` forms, and material omissions from
+  grounding-verify are preservation inputs; a candidate that removes a source
+  on which an unverified claim depends is blocked.
 
 ## D/P labelling
 
@@ -246,6 +255,7 @@ verification code.
        (define missing-count (lambda (ids rows) (if (is_null ids) 0 (+ (if (has-relevance (car ids) rows) 0 1) (missing-count (cdr ids) rows)))))
        (define unfalsifiable-count (lambda (ids reqs relevance signals) (if (is_null ids) 0 (+ (if (has-relevance (car ids) relevance) (if (has-signal (car ids) (req-falsifier (car ids) reqs) signals) 0 1) 0) (unfalsifiable-count (cdr ids) reqs relevance signals)))))
        (if (not (and (is-array required_expectations)
+                     (> (length required_expectations) 0)
                      (all-req-valid required_expectations)
                      (unique (req-ids required_expectations))
                      (is-array relevance_classification)
@@ -261,6 +271,7 @@ verification code.
    - receipts:
      ```lisp-receipts
      {"gate":"VC-inventory","case":"complete-coverage-passes","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"relevance_classification":[{"artifact_id":"artifact:a","status":"current_signal","expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"signal_keys":[{"artifact_id":"artifact:a","expectation_id":"expectation:e1","falsifier_id":"falsifier:f1","oracle_kind":"test","failure_class":"omission","provenance_tier":"direct"}]},"expected":{"missing_expectations":0,"unfalsifiable_expectations":0,"passed":true}}
+     {"gate":"VC-inventory","case":"empty-required-fails","env":{"required_expectations":[],"relevance_classification":[],"signal_keys":[]},"expected":"invalid_coverage_inputs"}
      {"gate":"VC-inventory","case":"missing-expectation-blocks","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"relevance_classification":[],"signal_keys":[]},"expected":{"missing_expectations":1,"unfalsifiable_expectations":0,"passed":false}}
      {"gate":"VC-inventory","case":"tombstone-does-not-cover","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"relevance_classification":[{"artifact_id":"artifact:a","status":"tombstone","expectation_id":"","falsifier_id":""}],"signal_keys":[]},"expected":{"missing_expectations":1,"unfalsifiable_expectations":0,"passed":false}}
      {"gate":"VC-inventory","case":"unfalsifiable-expectation-blocks","env":{"required_expectations":[{"expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"relevance_classification":[{"artifact_id":"artifact:a","status":"current_signal","expectation_id":"expectation:e1","falsifier_id":"falsifier:f1"}],"signal_keys":[]},"expected":{"missing_expectations":0,"unfalsifiable_expectations":1,"passed":false}}
@@ -358,11 +369,15 @@ verification code.
     the result. Capture the exact graph, all before/after source snapshots,
     contract, oracle, compiled proof source, and raw logs in a tab-delimited
     receipt: `role<TAB>phase<TAB>id<TAB>sha256<TAB>absolute_canonical_path`.
-    Roles: graph, source, contract, oracle, proof, log, timing, candidate_diff;
+    Roles: graph, source, contract, oracle, proof, log, timing, metrics, candidate_diff;
     `proof` and `candidate_diff` are after-only, the others have before/after.
     Each `timing` file is the trusted command runner's JSON output with a
     selected `scope` and cold/warm `status` plus integer-millisecond
-    `samples_ms`; never synthesize durations from a narrative log.
+    `samples_ms`; never synthesize durations from a narrative log. Each
+    `metrics` file is the measurement step's graph artifact: a `workflow`
+    node/edge object and a `code` object with `status` and node/edge arrays.
+    The checker derives the counts; the render's `metrics` counts are candidate
+    claims, not the source of those counts.
     Give each source snapshot pair the same unique ID; hash the exact authorized
     diff with `diff -u --label source/ID --label source/ID BEFORE AFTER`,
     concatenated by byte-sorted source ID. Capture the receipt SHA-256 from a
@@ -376,11 +391,14 @@ verification code.
     snapshots outside candidate write access (`analyze` passes `-`). The checker
     re-derives the diff from source snapshots and compares it to that
     independent approved digest; no approval digest blocks `execute`. It also
-    checks the pinned graph, regenerates the proof, and validates the pinned
-    per-sample timings. Its JSON response is the ONLY source for `mode`,
-    `authorized_diff_verified`, `source_changed`, selected timing scope, and
-    `metrics.cold|warm.timing_samples_before_ms|after_ms`; never copy
-    model-supplied booleans or arrays into the gate. Derive summary times
+    checks the pinned graph, regenerates the proof, validates the pinned
+    per-sample timings, and derives `graph_metrics` from the pinned metrics
+    artifacts. Its JSON response is the ONLY source for `mode`,
+    `authorized_diff_verified`, `source_changed`, selected timing scope, graph
+    counts, and `metrics.cold|warm.timing_samples_before_ms|after_ms`; never copy
+    model-supplied booleans or arrays into the gate. The render's `metrics`
+    counts are candidate claims; VC-2 rejects any mismatch with the checker's
+    `graph_metrics`. Derive summary times
     from those arrays. Record `context.hashes_verified=true` only after
     the checker succeeds.
     A file changed
@@ -395,16 +413,61 @@ verification code.
         {"gate":"VC-preservation","case":"lost-falsifier-fails","env":{"check":{"missing_expectations":0,"lost_falsifiers":1,"lost_oracle_kinds":0,"lost_failure_classes":0,"downgraded_provenance":0,"failed_harmful_cases":0,"allowed_change_control_failures":0,"lean_proof_passed":true}},"expected":false}
         {"gate":"VC-preservation","case":"lean-proof-failed-fails","env":{"check":{"missing_expectations":0,"lost_falsifiers":0,"lost_oracle_kinds":0,"lost_failure_classes":0,"downgraded_provenance":0,"failed_harmful_cases":0,"allowed_change_control_failures":0,"lean_proof_passed":false}},"expected":false}
         ```
-    - Context and samples: `(define positive (lambda (xs) (if (is_null xs) t (and (> (car xs) 0) (positive (cdr xs)))))) (define same (lambda (a b) (and (> (length a) 0) (member a (list b))))) (define measured (lambda (s) (and (member "measured" (list (assoc "status" s))) (>= (length (assoc "timing_samples_before_ms" s)) 2) (>= (length (assoc "timing_samples_after_ms" s)) 2) (positive (assoc "timing_samples_before_ms" s)) (positive (assoc "timing_samples_after_ms" s)) (> (assoc "time_before_ms" s) 0) (> (assoc "time_after_ms" s) 0)))) (define idle (lambda (s) (and (member "not_run" (list (assoc "status" s))) (= (length (assoc "timing_samples_before_ms" s)) 0) (= (length (assoc "timing_samples_after_ms" s)) 0) (= (assoc "time_before_ms" s) 0) (= (assoc "time_after_ms" s) 0)))) (and (member (assoc "timing_scope" context) (list "cold" "warm" "both")) (same (assoc "toolchain_before" context) (assoc "toolchain_after" context)) (same (assoc "environment_before" context) (assoc "environment_after" context)) (same (assoc "oracle_hash_before" context) (assoc "oracle_hash_after" context)) (same (assoc "contract_hash_before" context) (assoc "contract_hash_after" context)) (or (and (member "analyze" (list (assoc "mode" context))) (same (assoc "source_hash_before" context) (assoc "source_hash_after" context))) (and (member "execute" (list (assoc "mode" context))) (eq (assoc "authorized_diff_verified" context) t))) (eq (assoc "hashes_verified" context) t) (if (member (assoc "timing_scope" context) (list "cold" "both")) (measured (assoc "cold" metrics)) (idle (assoc "cold" metrics))) (if (member (assoc "timing_scope" context) (list "warm" "both")) (measured (assoc "warm" metrics)) (idle (assoc "warm" metrics))) (or (and (member "measured" (list (assoc "code_graph_status" metrics))) (or (and (member "analyze" (list (assoc "mode" context))) (= (assoc "code_nodes_before" metrics) (assoc "code_nodes_after" metrics)) (= (assoc "code_edges_before" metrics) (assoc "code_edges_after" metrics))) (and (member "execute" (list (assoc "mode" context))) (eq (assoc "authorized_diff_verified" context) t) (eq (assoc "source_changed" context) t)))) (and (member "not_run" (list (assoc "code_graph_status" metrics))) (= (assoc "code_nodes_before" metrics) 0) (= (assoc "code_nodes_after" metrics) 0) (= (assoc "code_edges_before" metrics) 0) (= (assoc "code_edges_after" metrics) 0))))`; env `{ "context": <raw identities, mode, trusted checker result>, "metrics": <raw graph counts and cold/warm blocks> }`. `authorized_diff_verified` is set only from a successful checker run with an operator-approved diff, not from the model.
-    - Both calls must return true. Ignore a contradictory
+    - Context and samples: `(define positive (lambda (xs) (if (is_null xs) t (and (> (car xs) 0) (positive (cdr xs)))))) (define same (lambda (a b) (and (> (length a) 0) (member a (list b))))) (define measured (lambda (s) (and (member "measured" (list (assoc "status" s))) (>= (length (assoc "timing_samples_before_ms" s)) 2) (>= (length (assoc "timing_samples_after_ms" s)) 2) (positive (assoc "timing_samples_before_ms" s)) (positive (assoc "timing_samples_after_ms" s)) (> (assoc "time_before_ms" s) 0) (> (assoc "time_after_ms" s) 0)))) (define idle (lambda (s) (and (member "not_run" (list (assoc "status" s))) (= (length (assoc "timing_samples_before_ms" s)) 0) (= (length (assoc "timing_samples_after_ms" s)) 0) (= (assoc "time_before_ms" s) 0) (= (assoc "time_after_ms" s) 0)))) (and (if (string= (assoc "timing_scope" context) "not_run") (and (is_null speed_target) (idle (assoc "cold" metrics)) (idle (assoc "warm" metrics))) (member (assoc "timing_scope" context) (list "cold" "warm" "both"))) (same (assoc "toolchain_before" context) (assoc "toolchain_after" context)) (same (assoc "environment_before" context) (assoc "environment_after" context)) (same (assoc "oracle_hash_before" context) (assoc "oracle_hash_after" context)) (same (assoc "contract_hash_before" context) (assoc "contract_hash_after" context)) (or (and (member "analyze" (list (assoc "mode" context))) (same (assoc "source_hash_before" context) (assoc "source_hash_after" context))) (and (member "execute" (list (assoc "mode" context))) (eq (assoc "authorized_diff_verified" context) t))) (eq (assoc "hashes_verified" context) t) (if (member (assoc "timing_scope" context) (list "cold" "both")) (measured (assoc "cold" metrics)) (idle (assoc "cold" metrics))) (if (member (assoc "timing_scope" context) (list "warm" "both")) (measured (assoc "warm" metrics)) (idle (assoc "warm" metrics))) (or (and (member "measured" (list (assoc "code_graph_status" metrics))) (or (and (member "analyze" (list (assoc "mode" context))) (= (assoc "code_nodes_before" metrics) (assoc "code_nodes_after" metrics)) (= (assoc "code_edges_before" metrics) (assoc "code_edges_after" metrics))) (and (member "execute" (list (assoc "mode" context))) (eq (assoc "authorized_diff_verified" context) t) (eq (assoc "source_changed" context) t)))) (and (member "not_run" (list (assoc "code_graph_status" metrics))) (= (assoc "code_nodes_before" metrics) 0) (= (assoc "code_nodes_after" metrics) 0) (= (assoc "code_edges_before" metrics) 0) (= (assoc "code_edges_after" metrics) 0))))`; env `{ "context": <raw identities, mode, trusted checker result>, "metrics": <raw graph counts and cold/warm blocks>, "speed_target": <caller speed target or null> }`. `authorized_diff_verified` is set only from a successful checker run with an operator-approved diff, not from the model.
+    - receipts:
+      ```lisp-receipts
+      {"gate":"VC-context-samples","case":"not-run-without-speed-target","env":{"context":{"timing_scope":"not_run","toolchain_before":"tc","toolchain_after":"tc","environment_before":"env","environment_after":"env","oracle_hash_before":"o","oracle_hash_after":"o","contract_hash_before":"c","contract_hash_after":"c","mode":"analyze","source_hash_before":"s","source_hash_after":"s","authorized_diff_verified":false,"hashes_verified":true},"metrics":{"cold":{"status":"not_run","timing_samples_before_ms":[],"timing_samples_after_ms":[],"time_before_ms":0,"time_after_ms":0},"warm":{"status":"not_run","timing_samples_before_ms":[],"timing_samples_after_ms":[],"time_before_ms":0,"time_after_ms":0},"code_graph_status":"not_run","code_nodes_before":0,"code_nodes_after":0,"code_edges_before":0,"code_edges_after":0},"speed_target":null},"expected":true}
+      {"gate":"VC-context-samples","case":"not-run-with-speed-target-fails","env":{"context":{"timing_scope":"not_run","toolchain_before":"tc","toolchain_after":"tc","environment_before":"env","environment_after":"env","oracle_hash_before":"o","oracle_hash_after":"o","contract_hash_before":"c","contract_hash_after":"c","mode":"analyze","source_hash_before":"s","source_hash_after":"s","authorized_diff_verified":false,"hashes_verified":true},"metrics":{"cold":{"status":"not_run","timing_samples_before_ms":[],"timing_samples_after_ms":[],"time_before_ms":0,"time_after_ms":0},"warm":{"status":"not_run","timing_samples_before_ms":[],"timing_samples_after_ms":[],"time_before_ms":0,"time_after_ms":0},"code_graph_status":"not_run","code_nodes_before":0,"code_nodes_after":0,"code_edges_before":0,"code_edges_after":0},"speed_target":0.1},"expected":false}
+      {"gate":"VC-context-samples","case":"not-run-with-measured-state-fails","env":{"context":{"timing_scope":"not_run","toolchain_before":"tc","toolchain_after":"tc","environment_before":"env","environment_after":"env","oracle_hash_before":"o","oracle_hash_after":"o","contract_hash_before":"c","contract_hash_after":"c","mode":"analyze","source_hash_before":"s","source_hash_after":"s","authorized_diff_verified":false,"hashes_verified":true},"metrics":{"cold":{"status":"measured","timing_samples_before_ms":[100,110],"timing_samples_after_ms":[90,95],"time_before_ms":100,"time_after_ms":90},"warm":{"status":"not_run","timing_samples_before_ms":[],"timing_samples_after_ms":[],"time_before_ms":0,"time_after_ms":0},"code_graph_status":"not_run","code_nodes_before":0,"code_nodes_after":0,"code_edges_before":0,"code_edges_after":0},"speed_target":null},"expected":false}
+      ```
+    - Graph and cache consistency (`VC-2`, D): compare the render's counts
+      with the receipt checker's `graph_metrics` and require equal nonblank
+      cache states. A mismatch rejects the candidate; the cache fields are
+      model-recorded consistency inputs, not independently verified
+      fingerprints:
+      - form:
+        ```lisp
+        (begin
+          (define num-eq (lambda (a b) (and (numberp a) (numberp b) (= a b))))
+          (define same (lambda (a b) (and (stringp a) (stringp b) (> (length a) 0) (string= a b))))
+          (define counts-match
+            (lambda (m r)
+              (and (num-eq (assoc "nodes_before" m) (assoc "workflow_nodes_before" r))
+                   (num-eq (assoc "edges_before" m) (assoc "workflow_edges_before" r))
+                   (num-eq (assoc "nodes_after" m) (assoc "workflow_nodes_after" r))
+                   (num-eq (assoc "edges_after" m) (assoc "workflow_edges_after" r))
+                   (num-eq (assoc "code_nodes_before" m) (assoc "code_nodes_before" r))
+                   (num-eq (assoc "code_edges_before" m) (assoc "code_edges_before" r))
+                   (num-eq (assoc "code_nodes_after" m) (assoc "code_nodes_after" r))
+                   (num-eq (assoc "code_edges_after" m) (assoc "code_edges_after" r))
+                   (same (assoc "code_graph_status" m) (assoc "code_graph_status" r)))))
+          (and (listp metrics) (listp receipt_metrics)
+               (counts-match metrics receipt_metrics)
+               (same (assoc "cache_state_before" context) (assoc "cache_state_after" context))))
+        ```
+      - env: `{ "metrics": <render metrics>, "receipt_metrics": <checker graph_metrics>, "context": <raw identities incl cache_state_before/after> }`
+      - receipts:
+        ```lisp-receipts
+        {"gate":"VC-2","case":"counts-and-cache-match","env":{"metrics":{"nodes_before":3,"edges_before":2,"nodes_after":2,"edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"receipt_metrics":{"workflow_nodes_before":3,"workflow_edges_before":2,"workflow_nodes_after":2,"workflow_edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"context":{"cache_state_before":"cache-a","cache_state_after":"cache-a"}},"expected":true}
+        {"gate":"VC-2","case":"workflow-after-count-understated","env":{"metrics":{"nodes_before":3,"edges_before":2,"nodes_after":1,"edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"receipt_metrics":{"workflow_nodes_before":3,"workflow_edges_before":2,"workflow_nodes_after":2,"workflow_edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"context":{"cache_state_before":"cache-a","cache_state_after":"cache-a"}},"expected":false}
+        {"gate":"VC-2","case":"code-count-mismatch","env":{"metrics":{"nodes_before":3,"edges_before":2,"nodes_after":2,"edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":5,"code_edges_after":0},"receipt_metrics":{"workflow_nodes_before":3,"workflow_edges_before":2,"workflow_nodes_after":2,"workflow_edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"context":{"cache_state_before":"cache-a","cache_state_after":"cache-a"}},"expected":false}
+        {"gate":"VC-2","case":"cache-mismatch-fails","env":{"metrics":{"nodes_before":3,"edges_before":2,"nodes_after":2,"edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"receipt_metrics":{"workflow_nodes_before":3,"workflow_edges_before":2,"workflow_nodes_after":2,"workflow_edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"context":{"cache_state_before":"cache-a","cache_state_after":"cache-b"}},"expected":false}
+        {"gate":"VC-2","case":"missing-cache-fails","env":{"metrics":{"nodes_before":3,"edges_before":2,"nodes_after":2,"edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"receipt_metrics":{"workflow_nodes_before":3,"workflow_edges_before":2,"workflow_nodes_after":2,"workflow_edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"context":{}},"expected":false}
+        ```
+    - All three calls must return true. Ignore a contradictory
       `preservation.measurement_context_equal` summary field. Any failure
       rejects/reverts the candidate regardless of speedup.
 11. Call `lisp_eval` for measured deltas. Compute workflow-graph and code-graph
     changes separately; a workflow-only reduction is **not** code-graph
     compression. Compute means directly from observed samples, never a
     model-supplied summary mean:
-    - form: `(define sum (lambda (xs) (if (is_null xs) 0 (+ (car xs) (sum (cdr xs)))))) (define measured-speedup (lambda (s) (if (and (member "measured" (list (assoc "status" s))) (>= (length (assoc "timing_samples_before_ms" s)) 2) (>= (length (assoc "timing_samples_after_ms" s)) 2) (> (sum (assoc "timing_samples_after_ms" s)) 0)) (/ (/ (sum (assoc "timing_samples_before_ms" s)) (length (assoc "timing_samples_before_ms" s))) (/ (sum (assoc "timing_samples_after_ms" s)) (length (assoc "timing_samples_after_ms" s)))) nil))) (let ((wb (+ (assoc "nodes_before" metrics) (assoc "edges_before" metrics))) (wa (+ (assoc "nodes_after" metrics) (assoc "edges_after" metrics))) (cb (+ (assoc "code_nodes_before" metrics) (assoc "code_edges_before" metrics))) (ca (+ (assoc "code_nodes_after" metrics) (assoc "code_edges_after" metrics)))) (list (list "workflow_graph_compression" (if (= wb 0) nil (- 1 (/ wa wb)))) (list "code_graph_compression" (if (and (> cb 0) (member "measured" (list (assoc "code_graph_status" metrics))) (member "execute" (list (assoc "mode" context))) (eq (assoc "authorized_diff_verified" context) t) (eq (assoc "source_changed" context) t)) (- 1 (/ ca cb)) nil)) (list "cold_speedup" (measured-speedup (assoc "cold" metrics))) (list "warm_speedup" (measured-speedup (assoc "warm" metrics)))))`
-    - env: `{ "metrics": <the render's metrics object as returned>, "context": <the same verified receipt context from step 10> }` — the form reads `code_graph_status` itself; do not zero or edit fields by hand.
+    - form: `(define sum (lambda (xs) (if (is_null xs) 0 (+ (car xs) (sum (cdr xs)))))) (define measured-speedup (lambda (s) (if (and (string= (assoc "status" s) "measured") (>= (length (assoc "before_ms" s)) 2) (>= (length (assoc "after_ms" s)) 2) (> (sum (assoc "after_ms" s)) 0)) (/ (/ (sum (assoc "before_ms" s)) (length (assoc "before_ms" s))) (/ (sum (assoc "after_ms" s)) (length (assoc "after_ms" s)))) nil))) (let ((wb (+ (assoc "workflow_nodes_before" receipt_metrics) (assoc "workflow_edges_before" receipt_metrics))) (wa (+ (assoc "workflow_nodes_after" receipt_metrics) (assoc "workflow_edges_after" receipt_metrics))) (cb (+ (assoc "code_nodes_before" receipt_metrics) (assoc "code_edges_before" receipt_metrics))) (ca (+ (assoc "code_nodes_after" receipt_metrics) (assoc "code_edges_after" receipt_metrics)))) (list (list "workflow_graph_compression" (if (= wb 0) nil (- 1 (/ wa wb)))) (list "code_graph_compression" (if (and (> cb 0) (string= (assoc "code_graph_status" receipt_metrics) "measured") (member "execute" (list (assoc "mode" context))) (eq (assoc "authorized_diff_verified" context) t) (eq (assoc "source_changed" context) t)) (- 1 (/ ca cb)) nil)) (list "cold_speedup" (measured-speedup (assoc "cold" (assoc "timing" context)))) (list "warm_speedup" (measured-speedup (assoc "warm" (assoc "timing" context))))))`
+    - env: `{ "receipt_metrics": <checker graph_metrics>, "context": <the same verified receipt context from step 10, including its timing object> }` — graph counts and speedup samples come from the checker, never from the render's summary means.
+    - receipts:
+      ```lisp-receipts
+      {"gate":"VC-deltas","case":"measured-speedup-and-workflow-compression","env":{"receipt_metrics":{"workflow_nodes_before":1,"workflow_edges_before":1,"workflow_nodes_after":1,"workflow_edges_after":0,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"context":{"mode":"analyze","authorized_diff_verified":false,"source_changed":false,"timing":{"cold":{"status":"measured","before_ms":[100,200],"after_ms":[50,100]},"warm":{"status":"not_run","before_ms":[],"after_ms":[]}}}},"expected":{"workflow_graph_compression":0.5,"code_graph_compression":null,"cold_speedup":2.0,"warm_speedup":null}}
+      {"gate":"VC-deltas","case":"code-compression-measured","env":{"receipt_metrics":{"workflow_nodes_before":1,"workflow_edges_before":1,"workflow_nodes_after":1,"workflow_edges_after":0,"code_graph_status":"measured","code_nodes_before":4,"code_edges_before":4,"code_nodes_after":2,"code_edges_after":2},"context":{"mode":"execute","authorized_diff_verified":true,"source_changed":true,"timing":{"cold":{"status":"not_run","before_ms":[],"after_ms":[]},"warm":{"status":"not_run","before_ms":[],"after_ms":[]}}}},"expected":{"workflow_graph_compression":0.5,"code_graph_compression":0.5,"cold_speedup":null,"warm_speedup":null}}
+      ```
     - A missing or `nil` speedup or graph measure satisfies no target in
       that dimension. Never infer acceleration from fewer commands; use
       observed time. A no-edit pilot may demonstrate workflow compression
@@ -472,13 +535,15 @@ measured remainder to the operator.
 - Do not add compatibility shims for retired verification paths; delete them.
 - All modifications require the program-manager definition of done and the
   canonical project gates.
-- The context/samples gate's toolchain and environment equality checks are
-  model-recorded identities (P-supplied to the D form — the receipt checker
-  does not re-derive them); the preservation gate's seven counts are
+- The context/samples gate's toolchain, environment, and cache-state equality
+  checks are model-recorded identities (P-supplied to the D form — the receipt
+  checker does not re-derive them); the preservation gate's seven counts are
   model-tallied from the experiment template's preservation block (the
   checker validates graph/proof/timing/diff but re-derives none of the
-  seven). Both are honest soft spots in the D chain, disclosed here rather
-  than hidden.
+  seven). Graph counts, by contrast, are checker-derived from the pinned
+  metrics artifacts and cross-checked by VC-2; speedup samples come from the
+  checker's timing object. These are honest soft spots in the D chain,
+  disclosed here rather than hidden.
 
 ## Registry Templates
 
@@ -536,9 +601,9 @@ inventory with one covered removal (pass); an artifact left out of every
 class; one in two classes; a mapping row `missing`; a removed artifact with
 no mapping row; a mapping to a retained artifact outside the candidate; a
 removal outside the inventory; an all-retained candidate (pass); plus the
-inventory and preservation gate pass/fail receipts. Run the
-remaining pinned `lisp_eval` forms (context/samples gate, deltas) through the live tool with representative
-stub envs, BOTH directions per gate, whenever a form changes. The inline
+inventory and preservation gate pass/fail receipts. The context/samples gate,
+VC-2, and VC-deltas carry their own `lisp-receipts` blocks; re-run the
+file-backed checker and the receipt selftest after any change. The inline
 forms are the authority for expected outcomes — this section does not
 restate them. Stub the discriminating cases the compiled pins do not
 cover:

@@ -635,7 +635,7 @@ impl NativeGoalHost for GoalHost {
             ManagementMode::CoManaged => "co_managed",
         };
         let message = format!(
-            "Durable delegation requires native human approval before any child is created.\nVerified board: {}\nVerified goal: {}\nFrozen specification: {}\nTask: {}\nManagement mode: {}\nValidated contract (task, criteria, authority, resources, and closure policy):\n{}\nPhase 2A enforces the exact tool ceiling only; read paths and resource budgets are displayed for approval but are not runtime-enforced. Contracts with checkpoints, write paths, or network access are refused before this prompt.\nApprove only if this exact envelope is authorized. Rejection or dismissal creates no child and no spawn edge.",
+            "Durable delegation requires native human approval before any child is created.\nVerified board: {}\nVerified goal: {}\nFrozen specification: {}\nTask: {}\nManagement mode: {}\nValidated contract (task, criteria, authority, resources, and closure policy):\n{}\nPhase 2B S3 enforces the exact tool set, read/write roots, network allowlist, resource budgets, and checkpoint policy at runtime.\nApprove only if this exact envelope is authorized. Rejection or dismissal creates no child and no spawn edge.",
             task.board_id, goal.id, goal.spec_digest, task.title, management_mode, contract_json,
         );
         Ok(NativeDelegationPrompt {
