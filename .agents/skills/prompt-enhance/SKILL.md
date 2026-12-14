@@ -6,13 +6,13 @@ audience: user
 
 # Prompt Enhance
 
-Classifies a prompt against a 7-type taxonomy (Liu et al., *Frontiers of Computer Science* 20(3), 2003601, 2026, doi:10.1007/s11704-025-50058-z), rewrites it with an inline audit, verifies at `medium`/`high` via a decoupled `grill-me` critic (`spawn_agent`), and delivers the result directly.
+Classifies a prompt against a 7-type local routing taxonomy (mapped onto Liu et al.'s four aspects, *Frontiers of Computer Science* 20(3), 2003601, 2026, doi:10.1007/s11704-025-50058-z), rewrites it with an inline audit, verifies at `medium`/`high` via a decoupled `grill-me` critic (`spawn_agent`), and delivers the result directly.
 
 ## Initial and target condition
 
 - **Initial condition:** the user's original prompt, intended use, effort tier (`low`|`medium`|`high`), output format (`inline`|`file`|`both`), and `unfold_mode`. Missing user intent is a clarifying question (`clarify_first`), never invented scope.
 - **Target condition:** a self-contained enhanced prompt preserving user intent, resolving all `Prohibition`-tier defects, marking proposed checks **not run** unless executed, and delivering with an honest verdict (`pass` at `medium`/`high` via decoupled critic + `PE-State`; `skipped` at `low`). File output (`file`/`both`) counts only after a successful `write_file`.
-- **Delivery guarantee (operator ruling 2026-10-30):** every invocation terminates by delivering an enhanced prompt. A `pass` delivers with its verdict; a `fail`, exhausted, pending, or blocked verify delivers the last rewrite with that state honestly labeled. On interruption, the next turn's first action is delivering the last rewrite with its verify state labeled.
+- **Delivery guarantee (operator ruling 2026-10-30):** every invocation terminates by delivering an enhanced prompt. A `pass` delivers with its verdict; a `fail`, exhausted, pending, or blocked verify delivers the last rewrite with that state honestly labeled. On interruption, the next turn's first action is delivering the last rewrite with its verify state labeled. The one explicit exception is `clarify_first`: when critical intent is missing or untestable, the delivery is the discriminating `clarifying_questions` with `delivery_verdict: "clarify_first"` — no `enhanced_prompt` is emitted, no rewrite/verify/write runs, and the user's answer starts a new invocation.
 
 ## When to Use
 
@@ -31,6 +31,11 @@ Classifies a prompt against a 7-type taxonomy (Liu et al., *Frontiers of Compute
 | `unfold_mode` | `auto` | `auto` (defaults to `rewrite_only`; escalates to `inquiry`/`task_graph` only for genuinely multi-stage research/engineering or `high`) \| `rewrite_only` \| `inquiry` \| `task_graph` |
 
 ## The 7-Type Taxonomy
+
+The seven types are a **local routing adaptation** mapped onto Liu et al.'s
+four aspects (profile & instruction, knowledge, reasoning & planning,
+reliability). Liu does not publish a seven-type taxonomy; the seven-value enum
+and its mapping are this skill's own.
 
 | Type | Aspect (Liu et al. 2026) | Rewrite Focus | Key Risk |
 |---|---|---|---|
@@ -58,7 +63,7 @@ Classifies a prompt against a 7-type taxonomy (Liu et al., *Frontiers of Compute
 
 Do **not** burn `render_template` round-trips for `low` or `medium`/`rewrite_only`—execute directly in one pass:
 
-1. **Classify:** pick one dominant `prompt_type` from the table above; flag fragile Inference-tier claims or OUGHT/IS conflicts in `risks`. Resolve `unfold_mode`: if critical intent is missing/untestable → `clarify_first` (return discriminating questions, do not invent scope); under `auto`, default to `rewrite_only` unless clearly multi-stage research (`inquiry`) or multi-step engineering (`task_graph`) or `effort == high`.
+1. **Classify:** pick one dominant `prompt_type` from the table above; flag fragile Inference-tier claims or OUGHT/IS conflicts in `risks`. Resolve `unfold_mode`: if critical intent is missing/untestable → `clarify_first`, return 2–4 discriminating `clarifying_questions` with `delivery_verdict: "clarify_first"` and stop (no rewrite, verify, or write); under `auto`, default to `rewrite_only` unless clearly multi-stage research (`inquiry`) or multi-step engineering (`task_graph`) or `effort == high`.
 2. **Optional Anchor (`Step 1.5`) — ONLY when `unfold_mode` is `inquiry` or `task_graph` (or `high`):**
    - Call `onto_anchor` in parallel on 2–4 domain terms and run one `curator_federated_search(query, limit=5)` filtered to `source_id == "zk-ref-open"` / `source_kind == "corpus"`.
    - Record coarse/missing matches as `coarse_anchor` / `unanchored_in_zk_ref_open` and note that an operator ruling is required—never fabricate citations.
@@ -146,7 +151,11 @@ The optional final arguments are `MAX_STEPS MAX_DEPTH` (defaults 100000/1024); t
 
 ### Step 3 — Direct Delivery (no `enhance-output-render` call)
 
-Deliver the enhanced prompt directly in Markdown—never spend a `render_template` round-trip formatting the final reply:
+When `unfold_mode_resolved` is `clarify_first`, deliver only the
+`clarifying_questions` and `delivery_verdict: "clarify_first"` (the explicit
+exception to the enhanced-prompt delivery guarantee). Otherwise deliver the
+enhanced prompt directly in Markdown—never spend a `render_template`
+round-trip formatting the final reply:
 
 1. **Enhanced Prompt:** fenced code block containing the exact text of the final revision (verified against the `PE-State` SHA-256 digest at `medium`/`high`).
 2. **Change Log:**

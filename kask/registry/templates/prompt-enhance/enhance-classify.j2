@@ -87,6 +87,12 @@ contract:
     finer_pico_framing:
       type: object
       description: FINER/PICO framing and clarifying_questions (empty object {} when rewrite_only)
+    clarifying_questions:
+      type: array
+      description: 2-4 discriminating questions when unfold_mode_resolved is clarify_first; empty otherwise
+    delivery_verdict:
+      type: string
+      description: clarify_first when no rewrite is emitted; otherwise the resolved mode's normal delivery state
 ---
 {# Phase 1: Classify prompt type, validate effort/output, triage unfolding #}
 {#
@@ -95,7 +101,9 @@ contract:
     prompt engineering techniques for large language models." Frontiers of
     Computer Science 20, 2003601 (2026). DOI: 10.1007/s11704-025-50058-z.
     The 4 aspects: (1) profile & instruction, (2) knowledge,
-    (3) reasoning & planning, (4) reliability.
+    (3) reasoning & planning, (4) reliability. The seven prompt types in
+    this template are a local routing adaptation mapped onto those four
+    aspects; Liu does not publish a seven-type taxonomy.
 #}
 
 You are the classification router for `prompt-enhance`. Classify the input prompt, surface fragile claims in `risks`, and resolve `unfold_mode`.
@@ -114,7 +122,10 @@ Flag any fragile Inference-tier claims (ungrounded behavioral assumptions or OUG
 
 ## Step 2 — Unfold Triage & Optional Framing
 Resolve `unfold_mode` (default `auto`):
-- If critical functional intent is missing or untestable → `clarify_first` and populate `finer_pico_framing.clarifying_questions` instead of inventing scope.
+- If critical functional intent is missing or untestable → `clarify_first`,
+  return 2–4 discriminating `clarifying_questions`, set
+  `delivery_verdict` to `clarify_first`, and stop: no enhanced prompt is
+  emitted and no rewrite/verify/write runs.
 - Otherwise, under `auto`, default to `rewrite_only` for routine or single-goal prompts. Escalate to `inquiry` (competing hypotheses) or `task_graph` (multi-step DAG) only when the prompt is genuinely multi-stage research/engineering or `effort == high`.
 - Only when `unfold_mode_resolved` is `inquiry` or `task_graph`:
   - Extract 2–4 `anchor_terms` for Step 1.5 (`onto_anchor` + `zk-ref-open`).
@@ -151,6 +162,8 @@ Return JSON only:
   "anchor_terms": [],
   "finer_pico_framing": {},
   "checkability_map": [],
-  "risks": ["type-specific risk or fragile claim"]
+  "risks": ["type-specific risk or fragile claim"],
+  "clarifying_questions": [],
+  "delivery_verdict": "clarify_first|<normal delivery state>"
 }
 ```
