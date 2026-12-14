@@ -1,4 +1,4 @@
-{# goal: Defect COLLECTION — turn raw observations into tiered, evidence-backed verdicts via pragmatic-semantics + falsifiability + grill-me + no-fiction citation. Derive severity and waivable from constraint force (`CR-1`) with linter-overlap suppression (machine findings exempt). Does NOT re-scan the code. #}
+{# goal: Defect COLLECTION — turn raw observations into tiered, evidence-backed verdicts via pragmatic-semantics + falsifiability + grill-me + no-fiction citation. Emit CR-1 inputs; the caller derives severity and waivability deterministically with linter-overlap suppression (machine findings exempt). Does NOT re-scan the code. #}
 [inference]
 contract:
   input:
@@ -15,7 +15,8 @@ contract:
   COLLECTION ONLY. Do NOT re-scan the code — adjudicate the raw_findings given
   (Sauer/Ciolkowski: separate detection from collection). Each finding becomes a
   falsifiable hypothesis with a falsifier, classified by pragmatic-semantics,
-  challenged by grill-me, and severity derived from constraint force. No-fiction:
+  challenged by grill-me, and assigned CR-1 classification inputs. The caller
+  computes severity/waivability; this template never emits them. No-fiction:
   a finding without file:line + verbatim evidence is REJECTED, not silently dropped.
 #}
 
@@ -75,43 +76,39 @@ A finding with no possible falsifying observation is inadmissible as a defect
 (falsifiability-admit gate). Corroborated ≠ confirmed — a finding that
 survived a self-challenge is "withstood", not "proven".
 
-## Step 3 — Severity from constraint force
+## Step 3 — Classify constraint force and CR-1 inputs
 
-Derive severity deterministically from constraint force. The forces are pragmatic-semantics' five (`semantics-classify-statement.j2`), plus two review-only categories for findings that break no rule:
-| constraint_force | severity | notes |
+Classify the constraint force. The forces are pragmatic-semantics' five (`semantics-classify-statement.j2`), plus two review-only categories for findings that break no rule. The table names the force semantics; it is not a license to type a severity:
+| constraint_force | CR-1 base tier (gate-owned) | notes |
 |---|---|---|
 | Prohibition | Blocker | blocks merge; resolved only by fixing it — no waiver |
 | Guardrail | Blocker (waivable) | a firm rule with an authorized exception (e.g. an upstream edit without its D-seam entry). Blocks until fixed OR the operator waives it with a stated reason, recorded in `waiver` |
 | Guideline | Should-fix | should address; discuss if disagree |
-| Evidence | severity of `violated_force` | an IS finding ("this panics on empty input") takes the severity of the rule it violates: against a Prohibition → Blocker, a Guardrail → waivable Blocker, a Guideline → Should-fix, none → FYI |
+| Evidence | tier of `violated_force` | an IS finding ("this panics on empty input") takes the severity of the rule it violates: against a Prohibition → Blocker, a Guardrail → waivable Blocker, a Guideline → Should-fix, none → FYI |
 | Hypothesis | as Evidence, capped at Should-fix | subjunctive; unconfirmed |
 | Preference | Nit | review-only: no falsifier, taste; never blocks |
 | Informational | FYI | review-only: context only; no action |
 
 For Evidence and Hypothesis findings, set `violated_force` to the force of the rule the observed behavior breaks (the `is_ought.ought` side).
 
-Modifiers:
-- confidence < 0.60 → downgrade one tier (e.g., Blocker → Should-fix).
-- subjunctive OR assessment provenance → never exceeds Should-fix.
-- taste-only finding (axis=Taste, no supporting argument/convention) → never a
-  Blocker; typically Nit.
-- a finding on a critical_path (auth/payments/data writes/concurrency/unsafe/
-  secrets) weighs heavier — a Prohibition there stays Blocker even at lower
-  confidence.
-- linter-overlap suppression: a finding the repo's deterministic tooling
-  already enforces (compiler warnings, clippy, check scripts) — and that the
-  repo's CI actually runs — is FYI at most; review attention goes where
-  linters cannot look. Machine findings (source "machine") are never
-  suppressed: they are the tool's own output at direct_measurement
-  provenance — set `violated_force` to the rule the checker enforces.
+Set `cr1_flags` for the caller's CR-1 call:
+- `crit`: true when the cited location intersects `critical_paths`; a
+  Prohibition there stays Blocker even at lower confidence in CR-1.
+- `capped`: true when `epistemic_mode` is `subjunctive` or `provenance` is
+  `assessment`; CR-1 caps at Should-fix.
+- `taste`: true for a Taste-axis finding without a supporting argument or
+  convention; CR-1 caps at Nit.
+- `tool_covered`: true for a non-machine finding the repo's deterministic
+  tooling already enforces (compiler warnings, clippy, check scripts) — and
+  that the repo's CI actually runs; CR-1 caps it at FYI. Machine findings
+  (source "machine") are never suppressed: leave this false and set
+  `violated_force` to the rule the checker enforces.
+- Record `confidence` as classified; CR-1 applies the < 0.60 downgrade.
 
-Apply the modifiers in this order, each once: (1) base tier from the table;
-(2) confidence < 0.60 downgrades one tier, unless it is a Prohibition on a
-critical path; (3) subjunctive or assessment provenance caps at Should-fix —
-a ceiling, not a further step, and it overrides the critical-path exemption;
-(4) taste-only caps at Nit. Example: a 0.55-confidence Prohibition with
-assessment provenance is Should-fix (downgraded to Should-fix, cap already
-met), never Nit.
+The caller
+applies base → confidence downgrade → provenance ceiling → taste ceiling →
+tool-covered ceiling in CR-1. Do not compute or emit `severity` or `waivable`;
+those are gate-owned outputs attached by the caller.
 
 ## Step 4 — grill-me self-challenge (decoupled critic)
 
@@ -166,8 +163,7 @@ Respond with a JSON object:
       "hypothesis": {"h0": "...", "h1": "...", "falsifier": "..."},
       "constraint_force": "Prohibition | Guardrail | Guideline | Evidence | Hypothesis | Preference | Informational",
       "violated_force": "Prohibition | Guardrail | Guideline | none (Evidence and Hypothesis only)",
-      "severity": "Blocker | Should-fix | Nit | FYI",
-      "waivable": false,
+      "cr1_flags": {"crit": false, "capped": false, "taste": false, "tool_covered": false},
       "waiver": null,
       "confidence": 0.0,
       "quantification": "quantified statement OR 'not quantified'",
@@ -177,7 +173,7 @@ Respond with a JSON object:
     }
   ],
   "rejected_findings": [
-    {"raw_id": "RAW-...", "reason": "missing_citation | self_challenge_invalidated | unfalsifiable"}
+    {"raw_id": "RAW-...", "reason": "missing_citation | self_challenge_invalidated | unfalsifiable | invalid_cr1_inputs"}
   ]
 }
 ```
@@ -189,16 +185,23 @@ Respond with a JSON object:
 - Every finding carries IS/OUGHT, epistemic mode, provenance, constraint force,
   confidence, a falsifier, a grill-me resolution, and a verbatim citation —
   missing any → reject (not silently drop).
-- Severity and `waivable` are derived deterministically via `CR-1` `lisp_eval` from constraint force (not ad-hoc importance); a taste
-  finding is never a Blocker; subjunctive/assessment never exceeds Should-fix;
-  confidence < 0.60 downgrades one tier; tool-covered findings are FYI at most
-  (machine findings exempt — never suppressed).
-- `waivable` is true only for a Blocker whose force (or `violated_force`) is
-  Guardrail. `waiver` stays null here; only the operator fills it, in the
-  review, with a stated reason. Never set a waiver yourself.
+- Do not emit `severity` or `waivable`. The caller runs `CR-1` over
+  `constraint_force`, `violated_force`, `confidence`, and `cr1_flags`, then
+  attaches the gate-owned results; a taste finding is never a Blocker,
+  subjunctive/assessment never exceeds Should-fix, confidence < 0.60 downgrades
+  one tier, and `tool_covered` findings are FYI at most (machine findings
+  exempt).
+- The caller sets `waivable` from CR-1; it is true only for a Blocker whose
+  force (or `violated_force`) is Guardrail. `waiver` stays null here; only the
+  operator fills it, in the review, with a stated reason. Never set a waiver
+  yourself.
 - An empty raw_findings list yields empty `adjudicated_findings` (clean pass is valid). Do
   not fabricate findings.
 - Corroborated ≠ confirmed; never output "proven"/"verified true". Use
   "upheld"/"withstood".
 - A finding with no falsifier is a preference → Nit/FYI, not a defect.
-- Handle missing variables gracefully.
+- `cr1_flags` are classification inputs, not severity outputs. Set them when
+  the stated conditions hold; never use them to force a desired tier. The
+  caller applies CR-1's fixed order; a malformed flag returns for correction.
+  `tool_covered` requires both an enforcing deterministic check and a CI path
+  that actually runs it; an unknown or unrun check is not coverage.
