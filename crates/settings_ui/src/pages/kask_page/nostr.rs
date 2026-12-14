@@ -701,6 +701,72 @@ pub(crate) fn render_nostr_page(
             git_content(settings).default_backing_host = Some(parsed);
         },
     );
+    let git_gitlab_url_input = kask_input_field(
+        "kask-nostr-git-gitlab-url",
+        0,
+        git.gitlab_url.clone(),
+        "https://gitlab.com",
+        "GitLab URL",
+        parse_optional_url_row,
+        |parsed, settings| {
+            git_content(settings).gitlab_url = Some(parsed);
+        },
+    );
+    let git_namespace_input = kask_input_field(
+        "kask-nostr-git-hosting-namespace",
+        0,
+        git.hosting_namespace.clone(),
+        "optional GitHub org or GitLab group",
+        "Hosting Namespace",
+        parse_optional_url_row,
+        |parsed, settings| {
+            git_content(settings).hosting_namespace = Some(parsed);
+        },
+    );
+    let git_custom_clone_input = kask_input_field(
+        "kask-nostr-git-custom-clone-base",
+        0,
+        git.custom_clone_base_url.clone(),
+        "https://git.example.com/repos or ssh://git@host/srv/git",
+        "Custom Clone Base URL",
+        parse_optional_url_row,
+        |parsed, settings| {
+            git_content(settings).custom_clone_base_url = Some(parsed);
+        },
+    );
+    let git_custom_push_input = kask_input_field(
+        "kask-nostr-git-custom-push-base",
+        0,
+        git.custom_push_base_url.clone(),
+        "optional distinct push URL base",
+        "Custom Push Base URL",
+        parse_optional_url_row,
+        |parsed, settings| {
+            git_content(settings).custom_push_base_url = Some(parsed);
+        },
+    );
+    let git_custom_ssh_target_input = kask_input_field(
+        "kask-nostr-git-custom-ssh-target",
+        0,
+        git.custom_ssh_target.clone(),
+        "git@git.example.com",
+        "Custom SSH Target",
+        parse_optional_url_row,
+        |parsed, settings| {
+            git_content(settings).custom_ssh_target = Some(parsed);
+        },
+    );
+    let git_custom_repo_root_input = kask_input_field(
+        "kask-nostr-git-custom-repo-root",
+        0,
+        git.custom_repo_root.clone(),
+        "/srv/git/repos",
+        "Custom Repository Root",
+        parse_optional_url_row,
+        |parsed, settings| {
+            git_content(settings).custom_repo_root = Some(parsed);
+        },
+    );
     let git_public_relays_input = kask_input_field(
         "kask-nostr-git-public-relays",
         0,
@@ -1003,7 +1069,13 @@ pub(crate) fn render_nostr_page(
                     .size(LabelSize::Small)
                     .color(Color::Muted),
                 )
-                .child(git_backing_host_input),
+                .child(git_backing_host_input)
+                .child(git_gitlab_url_input)
+                .child(git_namespace_input)
+                .child(git_custom_clone_input)
+                .child(git_custom_push_input)
+                .child(git_custom_ssh_target_input)
+                .child(git_custom_repo_root_input),
         )
         .child(Divider::horizontal())
         .child(

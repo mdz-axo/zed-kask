@@ -334,6 +334,55 @@ pub(crate) fn emit_nostr_client_env(
     );
 }
 
+/// Git-on-Nostr managed-operation policy (`kask.nostr.git`). Public data only:
+/// hosting credentials live in Git credential helpers, never in this env.
+pub(crate) fn emit_git_nostr_env(
+    git: &crate::settings::KaskNostrGitSettings,
+    env: &mut std::collections::HashMap<String, String>,
+) {
+    env.insert(
+        "HKASK_GIT_NOSTR_VISIBILITY".to_string(),
+        match git.default_visibility {
+            crate::settings::NostrGitVisibility::Private => "private",
+            crate::settings::NostrGitVisibility::Public => "public",
+        }
+        .to_string(),
+    );
+    env.insert(
+        "HKASK_GIT_NOSTR_BACKING_HOST".to_string(),
+        match git.default_backing_host {
+            crate::settings::NostrGitBackingHost::Github => "github",
+            crate::settings::NostrGitBackingHost::Gitlab => "gitlab",
+            crate::settings::NostrGitBackingHost::Custom => "custom",
+        }
+        .to_string(),
+    );
+    env.insert(
+        "HKASK_GIT_NOSTR_GITLAB_URL".to_string(),
+        git.gitlab_url.clone(),
+    );
+    env.insert(
+        "HKASK_GIT_NOSTR_HOSTING_NAMESPACE".to_string(),
+        git.hosting_namespace.clone(),
+    );
+    env.insert(
+        "HKASK_GIT_NOSTR_CUSTOM_CLONE_BASE_URL".to_string(),
+        git.custom_clone_base_url.clone(),
+    );
+    env.insert(
+        "HKASK_GIT_NOSTR_CUSTOM_PUSH_BASE_URL".to_string(),
+        git.custom_push_base_url.clone(),
+    );
+    env.insert(
+        "HKASK_GIT_NOSTR_CUSTOM_SSH_TARGET".to_string(),
+        git.custom_ssh_target.clone(),
+    );
+    env.insert(
+        "HKASK_GIT_NOSTR_CUSTOM_REPO_ROOT".to_string(),
+        git.custom_repo_root.clone(),
+    );
+}
+
 /// Public wallet policy, from `kask.wallet` (D110). Zero secrets: seed,
 /// SQLCipher passphrase, and NWC URI never enter launch env.
 pub(crate) fn emit_wallet_env(
@@ -449,6 +498,14 @@ const SETTINGS_BACKED_CONFIG_ENV_VARS: &[&str] = &[
     "HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS",
     "HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS",
     "HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS",
+    "HKASK_GIT_NOSTR_VISIBILITY",
+    "HKASK_GIT_NOSTR_BACKING_HOST",
+    "HKASK_GIT_NOSTR_GITLAB_URL",
+    "HKASK_GIT_NOSTR_HOSTING_NAMESPACE",
+    "HKASK_GIT_NOSTR_CUSTOM_CLONE_BASE_URL",
+    "HKASK_GIT_NOSTR_CUSTOM_PUSH_BASE_URL",
+    "HKASK_GIT_NOSTR_CUSTOM_SSH_TARGET",
+    "HKASK_GIT_NOSTR_CUSTOM_REPO_ROOT",
     "HKASK_WALLET_NETWORK",
     "HKASK_WALLET_MAINNET_ENABLED",
     "HKASK_WALLET_PER_TX_CAP_SATS",

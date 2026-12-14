@@ -10,7 +10,7 @@ mds_categories: [composition, trust, lifecycle]
 
 # zed-kask — Minimal-Cost Divergence Fork Architecture & Migration Plan
 
-> **One-line frame:** `zed-kask` is a fork of Zed that tracks `upstream` and carries a named, test-pinned divergence surface. Zed-side files are not assumed byte-identical: `DIVERGENCE.md` records the current numbered seams and their retired gaps, while hKask libraries live under `kask/`, the editor owns the process-global Regulation/runtime graph, and 11 MCP servers run as governed child processes. The Agent panel, four cross-domain Steer panels (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`), and inline widgets are the live surfaces.
+> **One-line frame:** `zed-kask` is a fork of Zed that tracks `upstream` and carries a named, test-pinned divergence surface. Zed-side files are not assumed byte-identical: `DIVERGENCE.md` records the current numbered seams and their retired gaps, while hKask libraries live under `kask/`, the editor owns the process-global Regulation/runtime graph, and 12 MCP servers run as governed child processes. The Agent panel, four cross-domain Steer panels (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`), and inline widgets are the live surfaces.
 
 ## Table of contents
 
@@ -40,7 +40,7 @@ mds_categories: [composition, trust, lifecycle]
 
 ---
 
-> **Current state (2026-12-11):** `kask/crates/` contains 28 crates (`26 hkask-*` + `dme-harness` + `kask_bridge`) and `kask/mcp-servers/` contains 11 server packages (243 registered tools). The editor-side integration includes the Kanban, Media, Nostr, and Scenarios Steer panels plus inline viz widgets. [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the authoritative Zed-side seam table; retired numbers are not active seams.
+> **Current state (2026-12-11):** `kask/crates/` contains 28 crates (`26 hkask-*` + `dme-harness` + `kask_bridge`) and `kask/mcp-servers/` contains 12 server packages (269 registered tools). The editor-side integration includes the Kanban, Media, Nostr, and Scenarios Steer panels plus inline viz widgets. [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the authoritative Zed-side seam table; retired numbers are not active seams.
 
 ---
 
@@ -87,7 +87,7 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 
 ### 2.2 hKask keeps (unique: curator + sovereignty + tools) — compiled into zed-kask
 
-> **Status (re-verified 2026-12-11):** **28 kask crates** under `kask/crates/` (`26 hkask-*` + `dme-harness` + `kask_bridge`; the corpus settings reader resides in `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`) plus **11 MCP server crates** under `kask/mcp-servers/` (243 tools) and zed-side crates (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`, `hkask-steer`, `hkask-viz-core`, `hkask-*-widget`, `hkask-tool-invoker`, `hkask-panel-ui`). Eleven MCP servers remain on disk (`curator` may be unloaded via `kask.mcp.overrides`).
+> **Status (re-verified 2026-12-11):** **28 kask crates** under `kask/crates/` (`26 hkask-*` + `dme-harness` + `kask_bridge`; the corpus settings reader resides in `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`) plus **12 MCP server crates** under `kask/mcp-servers/` (269 tools) and zed-side crates (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`, `hkask-steer`, `hkask-viz-core`, `hkask-*-widget`, `hkask-tool-invoker`, `hkask-panel-ui`). Twelve MCP servers remain on disk (`curator` may be unloaded via `kask.mcp.overrides`).
 
 | Crate | Why irreducible |
 | --- | --- |
@@ -107,11 +107,11 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 | `hkask-mcp` | Child-process lifecycle, MCP dispatch (`McpRuntime::invoke`), and metering (`kask/crates/hkask-mcp/src/runtime.rs`). |
 | `hkask-condenser` | In-process thread condensation via `kask_bridge::BridgeThreadCondenser`. |
 | `kask_bridge` | Single bidirectional adapter seam between Zed host crates and hKask port traits (D8). |
-| 11 MCP servers (on-disk set) | **The tools** — child processes over stdio (D3), governed by the in-process `McpRuntime` (243 tools). |
+| 12 MCP servers (on-disk set) | **The tools** — child processes over stdio (D3), governed by the in-process `McpRuntime` (269 tools). |
 
 ### 2.3 MCP load set (11 on disk)
 
-**11 servers on disk** (243 registered tools): `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`. The `BUILT_IN_MCP_SERVERS` constant in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS` is authoritative; `builtin_mcp_server_ids()` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:461@builtin_mcp_server_ids`) derives the ID list.[^anthropic-mcp]
+**12 servers on disk** (269 registered tools): `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`. The `BUILT_IN_MCP_SERVERS` constant in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS` is authoritative; `builtin_mcp_server_ids()` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:461@builtin_mcp_server_ids`) derives the ID list.[^anthropic-mcp]
 
 | On disk (11) |
 | --- |

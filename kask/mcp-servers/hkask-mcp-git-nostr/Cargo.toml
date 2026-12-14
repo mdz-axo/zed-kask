@@ -1,0 +1,54 @@
+[package]
+name = "hkask-mcp-git-nostr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Managed Rust-native Git-on-Nostr (NIP-34) operation service — durable queued/running/succeeded/failed/cancelled/reconciling operations, per-repository serialization, idempotent retry, editor-gated signing through the existing IPC boundary, panel-visible receipts, and independent object-store backup/restore. Holds no Nostr signing key and never passes one to a Git child."
+
+[lib]
+name = "hkask_mcp_git_nostr"
+path = "src/hkask_mcp_git_nostr.rs"
+
+[[bin]]
+name = "hkask-mcp-git-nostr"
+path = "src/main.rs"
+
+[features]
+# Loopback relay and editor-signing fixtures for integration tests. Never
+# enabled by the installer.
+test-fixture = ["hkask-mcp-nostr-client/test-fixture"]
+
+[dependencies]
+hkask-git-nostr.workspace = true
+hkask-inference.workspace = true
+hkask-ipc-wire.workspace = true
+hkask-mcp-nostr-client = { path = "../hkask-mcp-nostr-client" }
+hkask-mcp-server.workspace = true
+hkask-nostr-core.workspace = true
+hkask-types.workspace = true
+rmcp = { workspace = true, features = ["server", "macros", "transport-io"] }
+nostr-sdk.workspace = true
+rustls.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "fs", "net", "process", "time", "sync", "io-util"] }
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+hex.workspace = true
+
+[build-dependencies]
+regex.workspace = true
+
+[dev-dependencies]
+hkask-mcp-test-support.workspace = true
+hkask-mcp-nostr-client = { path = "../hkask-mcp-nostr-client", features = ["test-fixture"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "process"] }
+
+[lints]
+workspace = true

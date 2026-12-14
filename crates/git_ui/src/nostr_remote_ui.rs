@@ -28,6 +28,9 @@ use project::git_store::Repository;
 use serde_json::{Value, json};
 use settings::{NostrGitBackingHostContent, NostrGitVisibilityContent, SettingsStore};
 use ui::{ContextMenu, IconButton, IconName, IconSize, PopoverMenu, Tooltip, prelude::*};
+use workspace::Workspace;
+
+use crate::nostr_operations::{NostrOperationKind, open_operation_center, open_operation_form};
 
 pub(crate) fn detect_nostr_remote_label(url: &str) -> Option<String> {
     match parse_nostr_remote(url).ok()? {
@@ -248,6 +251,7 @@ fn current_git_nostr_policy(cx: &App) -> (NostrGitVisibilityContent, NostrGitBac
 
 pub(crate) fn render_nostr_remote_menu(
     repository: Option<Entity<Repository>>,
+    workspace: gpui::WeakEntity<Workspace>,
     cx: &App,
 ) -> AnyElement {
     let (visibility, backing_host) = current_git_nostr_policy(cx);
@@ -291,6 +295,7 @@ pub(crate) fn render_nostr_remote_menu(
             let summary = summary.clone();
             let github_clone_url = github_clone_url.clone();
             let repository = repository.clone();
+            let workspace = workspace.clone();
             Some(ContextMenu::build(window, cx, move |menu, _, _| {
                 let mut menu = menu.header(format!("Git on Nostr ({summary})")).entry(
                     "Connect nostr:// Repository…",
@@ -316,6 +321,249 @@ pub(crate) fn render_nostr_remote_menu(
                             cx.write_to_clipboard(ClipboardItem::new_string(clone_url.clone()));
                         },
                     );
+                }
+
+                if let Some(repository) = repository.clone() {
+                    let workspace = workspace.clone();
+                    menu = menu
+                        .separator()
+                        .header("Git-Nostr Workflows")
+                        .entry("Operation Center…", None, {
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                open_operation_center(workspace.clone(), window, cx);
+                            }
+                        })
+                        .entry("Hosting Login…", None, {
+                            let repository = repository.clone();
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let path = repository
+                                    .read(cx)
+                                    .work_directory_abs_path
+                                    .to_string_lossy()
+                                    .to_string();
+                                open_operation_form(
+                                    NostrOperationKind::Login,
+                                    path,
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .entry("Init / Announce Existing…", None, {
+                            let repository = repository.clone();
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let path = repository
+                                    .read(cx)
+                                    .work_directory_abs_path
+                                    .to_string_lossy()
+                                    .to_string();
+                                open_operation_form(
+                                    NostrOperationKind::Init,
+                                    path,
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .entry("Create Repository…", None, {
+                            let repository = repository.clone();
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let path = repository
+                                    .read(cx)
+                                    .work_directory_abs_path
+                                    .to_string_lossy()
+                                    .to_string();
+                                open_operation_form(
+                                    NostrOperationKind::Create,
+                                    path,
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .entry("Announce Metadata…", None, {
+                            let repository = repository.clone();
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let path = repository
+                                    .read(cx)
+                                    .work_directory_abs_path
+                                    .to_string_lossy()
+                                    .to_string();
+                                open_operation_form(
+                                    NostrOperationKind::Announce,
+                                    path,
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .entry("Fork Repository…", None, {
+                            let repository = repository.clone();
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let path = repository
+                                    .read(cx)
+                                    .work_directory_abs_path
+                                    .to_string_lossy()
+                                    .to_string();
+                                open_operation_form(
+                                    NostrOperationKind::Fork,
+                                    path,
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .entry("Set Push URL…", None, {
+                            let repository = repository.clone();
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let path = repository
+                                    .read(cx)
+                                    .work_directory_abs_path
+                                    .to_string_lossy()
+                                    .to_string();
+                                open_operation_form(
+                                    NostrOperationKind::SetPushUrl,
+                                    path,
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .separator()
+                        .entry("Open Pull Request…", None, {
+                            let repository = repository.clone();
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let path = repository
+                                    .read(cx)
+                                    .work_directory_abs_path
+                                    .to_string_lossy()
+                                    .to_string();
+                                open_operation_form(
+                                    NostrOperationKind::PrOpen,
+                                    path,
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .entry("Update Pull Request", None, {
+                            let repository = repository.clone();
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let path = repository
+                                    .read(cx)
+                                    .work_directory_abs_path
+                                    .to_string_lossy()
+                                    .to_string();
+                                open_operation_form(
+                                    NostrOperationKind::PrUpdate,
+                                    path,
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .entry("Checkout Pull Request…", None, {
+                            let repository = repository.clone();
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let path = repository
+                                    .read(cx)
+                                    .work_directory_abs_path
+                                    .to_string_lossy()
+                                    .to_string();
+                                open_operation_form(
+                                    NostrOperationKind::PrCheckout,
+                                    path,
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .entry("Send Patch Series…", None, {
+                            let repository = repository.clone();
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let path = repository
+                                    .read(cx)
+                                    .work_directory_abs_path
+                                    .to_string_lossy()
+                                    .to_string();
+                                open_operation_form(
+                                    NostrOperationKind::SendPatch,
+                                    path,
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .entry("Apply Patch Series…", None, {
+                            let repository = repository.clone();
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let path = repository
+                                    .read(cx)
+                                    .work_directory_abs_path
+                                    .to_string_lossy()
+                                    .to_string();
+                                open_operation_form(
+                                    NostrOperationKind::Am,
+                                    path,
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .separator()
+                        .entry("Backup Repository…", None, {
+                            let repository = repository.clone();
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let path = repository
+                                    .read(cx)
+                                    .work_directory_abs_path
+                                    .to_string_lossy()
+                                    .to_string();
+                                open_operation_form(
+                                    NostrOperationKind::Backup,
+                                    path,
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .entry("Restore Repository…", None, {
+                            let workspace = workspace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                open_operation_form(
+                                    NostrOperationKind::Restore,
+                                    String::new(),
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        });
                 }
 
                 if is_nostr_repo {

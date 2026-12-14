@@ -180,10 +180,12 @@ verified_against: crates/util/src/command.rs (central Nostr signing-env scrub); 
 status: VERIFIED
 -->
 
-The managed transport server, operation receipts, and panel-visible queued/
-running/succeeded/failed transport states are **not implemented**. The current
-capability is the editor-gated NIP-34 control plane plus Rust-native object
-transport.
+The managed `hkask-mcp-git-nostr` operation service owns durable
+queued/running/succeeded/failed/cancelled/reconciling state, per-repository
+serialization, idempotent retry, and redacted receipts. The Git panel's
+operation center drives the same tools and polls that durable state, so a
+partial publication (object push succeeded, ref-state or PR revision failed)
+is shown as `reconciling`, never collapsed into a generic success toast.
 
 ### Related
 

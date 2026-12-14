@@ -58,7 +58,7 @@ The `media` MCP server is the fleet's largest (**81 tools**): research-evidence 
 
 ### MCP servers
 
-**11 built-in MCP servers** (**243 registered tools** fleet-wide, every count and generated `TOOL_NAMES` set pinned by `tool_surface_pin!` and CI-checked) are launched by the in-process governed `McpRuntime` (D3 — single spawn authority) as child processes over stdio and exposed as agent tools through `rmcp`. Each is a thin surface over in-process domain crates — the binary entrypoint is a one-line wrapper around a library `run()`. The fleet:
+**12 built-in MCP servers** (**269 registered tools** fleet-wide, every count and generated `TOOL_NAMES` set pinned by `tool_surface_pin!` and CI-checked) are launched by the in-process governed `McpRuntime` (D3 — single spawn authority) as child processes over stdio and exposed as agent tools through `rmcp`. Each is a thin surface over in-process domain crates — the binary entrypoint is a one-line wrapper around a library `run()`. The fleet:
 
 | Server | Surface | Tools |
 | --- | --- | ---: |
@@ -68,7 +68,8 @@ The `media` MCP server is the fleet's largest (**81 tools**): research-evidence 
 | `kata-kanban` | Toyota Kata task boards, offline NIP-100 export/import behind a privacy/path leak gate, Improvement/Coaching Kata state, and canonical functional goals | 29 |
 | `media` | Research-evidence ingestion, gallery annotation, transcription, educt transcript layers, time-keyed video/audio layers, reels, redactions | 81 |
 | `nostr-blossom` | Local Blossom media sidecar (`BUD-01`/`BUD-02`/`BUD-06`/`BUD-11`) storing allowlisted authors' content-addressed blobs | 3 |
-| `nostr-client` | Read Nostr across the local relay and seed relays, plus editor-signed publishing (notes, articles, profiles, highlights, NIP-34 Git, NIP-100 Kanban, lists, zaps) and Blossom archive/mirror | 27 |
+| `nostr-client` | Read Nostr across the local relay and seed relays, plus editor-signed publishing (notes, articles, profiles, highlights, NIP-34 Git, NIP-100 Kanban, lists, zaps) and Blossom archive/mirror | 31 |
+| `git-nostr` | Managed Rust-native Git-on-Nostr operations: durable lifecycle, idempotent retry, repository/PR/patch workflows, and independent backup/restore | 23 |
 | `nostr-relay` | Loopback Nostr relay archiving allowlisted authors' public events over LMDB (pull-only sync, admission log, NIP-34/NIP-100 admitted) | 4 |
 | `research` | Web search, extraction, evidence scoring, APA citation, server-ledgered research runs, paper identity resolution | 11 |
 | `scenarios` | Event-tree forecasting (Tetlock/Schwartz/Chermack) with prospective declaration, posterior recomputation, equity forecast persistence, EQM rationale scoring, and MCDA weighting | 29 |

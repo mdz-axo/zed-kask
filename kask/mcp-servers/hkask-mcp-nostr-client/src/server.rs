@@ -702,6 +702,15 @@ pub struct PublishGitPatchRequest {
     /// Whether this is the root patch in a series (`t: root`).
     #[serde(default)]
     pub is_root: bool,
+    /// Whether this is a revision root (`t: root-revision`).
+    #[serde(default)]
+    pub is_root_revision: bool,
+    /// Previous patch event for the `e` reply link, if any.
+    #[serde(default)]
+    pub predecessor_event_id: Option<String>,
+    /// Optional relay hint for the predecessor link.
+    #[serde(default)]
+    pub predecessor_relay: Option<String>,
     /// Optional repository earliest unique commit (`r` tag).
     #[serde(default)]
     pub earliest_unique_commit: Option<String>,

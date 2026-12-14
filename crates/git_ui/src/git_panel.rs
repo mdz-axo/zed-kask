@@ -5270,58 +5270,20 @@ impl GitPanel {
             .detach_and_log_err(cx);
     }
 
+    pub(crate) fn workspace_weak(&self) -> WeakEntity<Workspace> {
+        self.workspace.clone()
+    }
+
     pub(crate) fn git_clone(&mut self, repo: String, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = self.workspace.clone();
 
         if repo.trim_start().starts_with("nostr://") {
-            let identity_url = repo.trim().to_string();
-            cx.spawn_in(window, async move |_, cx| {
-                match crate::nostr_remote_ui::resolve_nostr_repository(&identity_url).await {
-                    Ok(resolved) => {
-                        let Some(object_url) = resolved.clone_urls.first().cloned() else {
-                            cx.update(|window, cx| {
-                                let _ = window.prompt(
-                                    PromptLevel::Critical,
-                                    "Git Nostr clone failed",
-                                    Some("The verified announcement advertises no clone URLs."),
-                                    &["OK"],
-                                    cx,
-                                );
-                            })
-                            .ok();
-                            return;
-                        };
-                        let nostr = crate::clone::NostrClone {
-                            identity_url: identity_url.into(),
-                            object_url: object_url.into(),
-                            push_url: None,
-                        };
-                        cx.update(|window, cx| {
-                            crate::clone::clone_nostr_and_open(
-                                nostr,
-                                workspace,
-                                window,
-                                cx,
-                                Arc::new(|_workspace: &mut workspace::Workspace, _window, _cx| {}),
-                            );
-                        })
-                        .ok();
-                    }
-                    Err(error) => {
-                        cx.update(|window, cx| {
-                            let _ = window.prompt(
-                                PromptLevel::Critical,
-                                "Git Nostr clone failed",
-                                Some(&error.to_string()),
-                                &["OK"],
-                                cx,
-                            );
-                        })
-                        .ok();
-                    }
-                }
-            })
-            .detach();
+            crate::nostr_operations::open_clone_form(
+                repo.trim().to_string(),
+                self.workspace.clone(),
+                window,
+                cx,
+            );
             return;
         }
 
@@ -5630,6 +5592,27 @@ impl GitPanel {
     }
 
     pub fn create_pull_request(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(repository) = &self.active_repository {
+            let remote_url = repository.read(cx).default_remote_url();
+            if remote_url
+                .as_deref()
+                .is_some_and(|url| hkask_git_nostr::parse_nostr_remote(url).is_ok())
+            {
+                let repo_path = repository
+                    .read(cx)
+                    .work_directory_abs_path
+                    .to_string_lossy()
+                    .to_string();
+                crate::nostr_operations::open_operation_form(
+                    crate::nostr_operations::NostrOperationKind::PrOpen,
+                    repo_path,
+                    self.workspace.clone(),
+                    window,
+                    cx,
+                );
+                return;
+            }
+        }
         match self.create_pull_request_url(cx) {
             Ok(url) => cx.open_url(url.as_str()),
             Err(err) => {
@@ -10729,7 +10712,10 @@ impl RenderOnce for PanelRepoFooter {
                     .flex_shrink_0()
                     .when_some(self.git_panel.clone(), |this, panel| {
                         let repo = panel.read(cx).active_repository.clone();
-                        this.child(crate::nostr_remote_ui::render_nostr_remote_menu(repo, cx))
+                        let workspace = panel.read(cx).workspace_weak();
+                        this.child(crate::nostr_remote_ui::render_nostr_remote_menu(
+                            repo, workspace, cx,
+                        ))
                     })
                     .children(if let Some(git_panel) = self.git_panel {
                         git_panel.update(cx, |git_panel, cx| {

@@ -489,7 +489,7 @@ impl From<NostrGitBackingHostContent> for NostrGitBackingHost {
 }
 
 /// Resolved Git-on-Nostr (NIP-34) settings (`kask.nostr.git`).
-#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct KaskNostrGitSettings {
     #[serde(default)]
     pub default_visibility: NostrGitVisibility,
@@ -501,6 +501,40 @@ pub struct KaskNostrGitSettings {
     pub private_relays: Vec<String>,
     #[serde(default)]
     pub announce_state_on_push: bool,
+    #[serde(default = "default_gitlab_url")]
+    pub gitlab_url: String,
+    #[serde(default)]
+    pub hosting_namespace: String,
+    #[serde(default)]
+    pub custom_clone_base_url: String,
+    #[serde(default)]
+    pub custom_push_base_url: String,
+    #[serde(default)]
+    pub custom_ssh_target: String,
+    #[serde(default)]
+    pub custom_repo_root: String,
+}
+
+fn default_gitlab_url() -> String {
+    "https://gitlab.com".to_string()
+}
+
+impl Default for KaskNostrGitSettings {
+    fn default() -> Self {
+        Self {
+            default_visibility: NostrGitVisibility::default(),
+            default_backing_host: NostrGitBackingHost::default(),
+            public_relays: Vec::new(),
+            private_relays: Vec::new(),
+            announce_state_on_push: false,
+            gitlab_url: default_gitlab_url(),
+            hosting_namespace: String::new(),
+            custom_clone_base_url: String::new(),
+            custom_push_base_url: String::new(),
+            custom_ssh_target: String::new(),
+            custom_repo_root: String::new(),
+        }
+    }
 }
 
 fn default_auto_zap_sats() -> u64 {
@@ -1043,6 +1077,7 @@ impl KaskSettings {
         crate::mcp_env::emit_nostr_relay_env(&self.nostr.relay, &mut env);
         crate::mcp_env::emit_nostr_blossom_env(&self.nostr, &mut env);
         crate::mcp_env::emit_nostr_client_env(&self.nostr, &mut env);
+        crate::mcp_env::emit_git_nostr_env(&self.nostr.git, &mut env);
         crate::mcp_env::emit_wallet_env(&self.wallet, &mut env);
         crate::mcp_env::emit_models_env(&self.models, &mut env);
         crate::mcp_env::emit_curator_distillation_env(&self.memory, &mut env);
@@ -1317,6 +1352,24 @@ impl From<KaskNostrGitSettingsContent> for KaskNostrGitSettings {
             public_relays: clean_list(c.public_relays.unwrap_or_default()),
             private_relays: clean_list(c.private_relays.unwrap_or_default()),
             announce_state_on_push: c.announce_state_on_push.unwrap_or(false),
+            gitlab_url: c
+                .gitlab_url
+                .map(|url| url.trim().to_string())
+                .filter(|url| !url.is_empty())
+                .unwrap_or_else(default_gitlab_url),
+            hosting_namespace: c.hosting_namespace.unwrap_or_default().trim().to_string(),
+            custom_clone_base_url: c
+                .custom_clone_base_url
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
+            custom_push_base_url: c
+                .custom_push_base_url
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
+            custom_ssh_target: c.custom_ssh_target.unwrap_or_default().trim().to_string(),
+            custom_repo_root: c.custom_repo_root.unwrap_or_default().trim().to_string(),
         }
     }
 }

@@ -1762,6 +1762,9 @@ impl NostrClientServer {
                     patch_body: request.patch_body,
                     commit_id: request.commit_id,
                     is_root: request.is_root,
+                    is_root_revision: request.is_root_revision,
+                    predecessor_event_id: request.predecessor_event_id,
+                    predecessor_relay: request.predecessor_relay,
                 },
                 "git patch",
             )

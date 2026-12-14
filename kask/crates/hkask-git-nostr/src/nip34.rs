@@ -281,6 +281,9 @@ pub(crate) fn build_contribution(
             patch_body,
             commit_id,
             is_root,
+            is_root_revision,
+            predecessor_event_id,
+            predecessor_relay,
         } => {
             if patch_body.trim().is_empty() {
                 return Err(GitNostrError::MissingField("patch_body"));
@@ -293,6 +296,19 @@ pub(crate) fn build_contribution(
             }
             if is_root {
                 tags.push(vec!["t".to_string(), "root".to_string()]);
+            }
+            if is_root_revision {
+                tags.push(vec!["t".to_string(), "root-revision".to_string()]);
+            }
+            if let Some(predecessor) = non_empty_trimmed(predecessor_event_id.as_deref()) {
+                let mut tag = vec!["e".to_string(), predecessor];
+                if let Some(relay) = non_empty_trimmed(predecessor_relay.as_deref()) {
+                    tag.push(relay);
+                } else {
+                    tag.push(String::new());
+                }
+                tag.push("reply".to_string());
+                tags.push(tag);
             }
             if let Some(cid) = non_empty_trimmed(commit_id.as_deref()) {
                 validate_commit_id(&cid)?;

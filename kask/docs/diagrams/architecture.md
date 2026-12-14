@@ -26,7 +26,7 @@ anchoring depends on this crate.
 ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (319 `DerivedConcept` entries),
 `ontology_graph.rs`, `published.rs` (89 pinned sources in `sources/SOURCES.lock`), `rdf.rs`, `schema_org.rs`,
 and `term_resolution.rs` (`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` —
-17 `pub mod` entries). The dependent set now spans **18 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 2 Zed-side crates (`crates/agent`, `crates/hkask-media-widget`), and all 11 built-in MCP servers.
+17 `pub mod` entries). The dependent set now spans **19 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 2 Zed-side crates (`crates/agent`, `crates/hkask-media-widget`), and all 12 built-in MCP servers.
 
 ```mermaid
 flowchart TD
@@ -176,7 +176,7 @@ architecture-beta
 
     service mcp_runtime(mcp)[McpRuntime]
     service call_cap(mcp)[CallCapManager]
-    service servers(mcp)[11 MCP servers]
+    service servers(mcp)[12 MCP servers]
 
     service unwrap(agent)[unwrap_tool_envelope]
 

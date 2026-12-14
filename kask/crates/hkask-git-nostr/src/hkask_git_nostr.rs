@@ -227,6 +227,12 @@ pub enum ContributionKind {
         patch_body: String,
         commit_id: Option<String>,
         is_root: bool,
+        /// Marks a revision root (`t: root-revision`) rather than a series root.
+        is_root_revision: bool,
+        /// Previous patch event for the `e` reply link, if any.
+        predecessor_event_id: Option<String>,
+        /// Optional relay hint for the predecessor link.
+        predecessor_relay: Option<String>,
     },
     PullRequest {
         subject: String,
@@ -726,6 +732,9 @@ mod tests {
                     patch_body: "x".repeat(MAX_PATCH_BYTES + 1),
                     commit_id: Some(SAMPLE_COMMIT.to_string()),
                     is_root: true,
+                    is_root_revision: false,
+                    predecessor_event_id: None,
+                    predecessor_relay: None,
                 },
             },
             &cfg,

@@ -1985,6 +1985,24 @@ pub struct KaskNostrGitSettingsContent {
     /// Offer/publish `kind: 30618` repository state updates on push (`false` by default).
     #[serde(default)]
     pub announce_state_on_push: Option<bool>,
+    /// GitLab base URL for the `gitlab` backing host (`https://gitlab.com` by default).
+    #[serde(default)]
+    pub gitlab_url: Option<String>,
+    /// Optional GitHub organization or GitLab group for new repositories.
+    #[serde(default)]
+    pub hosting_namespace: Option<String>,
+    /// Custom backing host: base clone URL (HTTPS, SSH, or file).
+    #[serde(default)]
+    pub custom_clone_base_url: Option<String>,
+    /// Custom backing host: optional distinct push URL base.
+    #[serde(default)]
+    pub custom_push_base_url: Option<String>,
+    /// Custom backing host: optional `user@host` used to create bare repositories over SSH.
+    #[serde(default)]
+    pub custom_ssh_target: Option<String>,
+    /// Custom backing host: absolute repository root on the SSH host or local filesystem.
+    #[serde(default)]
+    pub custom_repo_root: Option<String>,
 }
 
 /// Bitcoin/Lightning network for `kask.wallet.network` (D110).
@@ -2543,6 +2561,7 @@ pub const DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS: &[&str] = &[
     "research",
     "nostr-relay",
     "nostr-client",
+    "git-nostr",
     "nostr-blossom",
     "wallet",
 ];

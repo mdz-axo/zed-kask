@@ -323,6 +323,7 @@ members = [
     "kask/mcp-servers/hkask-mcp-experimentation",
     "kask/mcp-servers/hkask-mcp-nostr-relay",
     "kask/mcp-servers/hkask-mcp-nostr-client",
+    "kask/mcp-servers/hkask-mcp-git-nostr",
     "kask/mcp-servers/hkask-mcp-nostr-blossom",
     "kask/mcp-servers/hkask-mcp-wallet",
 ]

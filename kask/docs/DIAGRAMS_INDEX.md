@@ -200,7 +200,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-MCPSRV-010 | server context and credential requirements | `kask/crates/hkask-mcp-server/src/server/context.rs:1-80` | MCP_SPEC | constrained-by |
 | DIAG-MCPSRV-020 | crate-root execution and result envelope | `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:367-467` | MCP_SPEC | constrained-by |
 | DIAG-MCPSRV-030 | stdio bootstrap and credential resolution | `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:44-57` | MCP_SPEC | constrained-by |
-| DIAG-MDS-001 | editor process vs 11 MCP children | `crates/zed/src/main.rs:571-572` | MCP_SPEC, VSM_REVIEW | derived-from |
+| DIAG-MDS-001 | editor process vs 12 MCP children | `crates/zed/src/main.rs:571-572` | MCP_SPEC, VSM_REVIEW | derived-from |
 | DIAG-MEDIA-PANEL-001 | panel/viewer/request-lifecycle structure | `crates/media_panel/src/media_panel.rs:97-118` | code-only — no published reference model cited | — |
 | DIAG-MEDIA-PANEL-002 | request epoch state machine | `crates/media_panel/src/media_viewer/gallery.rs:16-120` | code-only — no published reference model cited | — |
 | DIAG-MEM-ARCH | editor/bridge/memory/storage lanes | `kask/crates/kask_bridge/src/memory.rs:86-119` | SQLCIPHER, SQLITE_VEC, DATA_SYSTEMS, WOZNIAK_MEMORY | constrained-by |

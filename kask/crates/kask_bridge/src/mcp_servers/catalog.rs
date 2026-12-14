@@ -420,6 +420,35 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
         ],
     },
     BuiltinMcpServer {
+        id: "git-nostr",
+        binary: "hkask-mcp-git-nostr",
+        description: "Managed Rust-native Git-on-Nostr operations — durable queued/running/succeeded/failed/cancelled/reconciling lifecycle, per-repository serialization, idempotent retry, editor-gated NIP-34 signing, panel-visible receipts, and independent object-store backup/restore. Holds no Nostr key and passes none to Git children",
+        // No credentials: signing stays in the editor over the inference IPC.
+        // Hosting tokens live in the user's Git credential helpers, never in
+        // the launch environment.
+        credentials: &[],
+        config_env: &[
+            "HKASK_DATA_DIR",
+            "HKASK_ARTIFACTS_DIR",
+            "HKASK_INFERENCE_SOCKET",
+            "HKASK_NOSTR_CLIENT_NPUB",
+            "HKASK_NOSTR_CLIENT_SEED_RELAYS",
+            "HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS",
+            "HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS",
+            "HKASK_GIT_NOSTR_VISIBILITY",
+            "HKASK_GIT_NOSTR_BACKING_HOST",
+            "HKASK_GIT_NOSTR_GITLAB_URL",
+            "HKASK_GIT_NOSTR_HOSTING_NAMESPACE",
+            "HKASK_GIT_NOSTR_CUSTOM_CLONE_BASE_URL",
+            "HKASK_GIT_NOSTR_CUSTOM_PUSH_BASE_URL",
+            "HKASK_GIT_NOSTR_CUSTOM_SSH_TARGET",
+            "HKASK_GIT_NOSTR_CUSTOM_REPO_ROOT",
+            // Optional operator SSH command; the Git runner appends
+            // BatchMode rather than replacing it.
+            "GIT_SSH_COMMAND",
+        ],
+    },
+    BuiltinMcpServer {
         id: "nostr-blossom",
         binary: "hkask-mcp-nostr-blossom",
         description: "Nostr Blossom sidecar — local content-addressed media server (BUD-01/BUD-02/BUD-06) with streaming storage and reference-counted delete",
