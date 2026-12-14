@@ -190,16 +190,12 @@ a single unseparated pass.
    `corpus_extract_assertions` (which emits GOLEM predicates for narrative
    chunks) to cross-check long-range assertions.
 7. **Graph handoff (optional, author-approved):** when the author asks to
-   refresh the composition graph, assemble an `extraction` JSON from the
-   accepted Stage 3 outputs: `{generated_at, sources, chapter_or_section_id,
-   source_path, entity_updates, relationship_updates, timeline_entries,
-   fact_updates, thread_updates}` (omit `continuity_debts` and
-   `epistemic_references` — they are advisory and not graph state). Run
-   `composition-graph-build --extraction <extract.json> --existing
-   composition/graph.yaml --dry-run`, show the diff, and only after explicit
-   author approval rerun without `--dry-run` and with `--output
-   composition/graph.yaml`. Never write the graph from the panel or without
-   approval; `human-private` blocks must already be removed by Stage 3 step 2.
+   refresh the graph, delegate the accepted Stage 3 extraction to
+   `composition-partner` Stage 4 (`--extraction`). Omit `continuity_debts` and
+   `epistemic_references` — they are advisory, not graph state. Stage 3 step 2's
+   private-block removal is a precondition. `composition-partner` owns
+   assembly, the dry-run diff, explicit author approval, the approved write,
+   stable ids, and panel behavior; never write the graph from the panel.
 
 ### Stage 4 — Continuity, Preservation & Context Gates (`CC-1` advisory; `CC-2`, `CC-4`, `CC-5` blocking)
 

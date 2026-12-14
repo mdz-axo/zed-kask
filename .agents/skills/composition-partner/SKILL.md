@@ -151,14 +151,19 @@ Entry format:
 1. When the author asks to build or refresh the graph, assemble the input in
    one of three forms (the builder strips `<!-- human-private -->` blocks from
    AI-bound fields as defense in depth; never pass private text):
-   - `--extraction <extract.json>` — `co-composition` Stage 3 output
-     (`entity_updates`, `relationship_updates`, `timeline_entries`,
-     `fact_updates`, `thread_updates`, optional `decisions`, plus
-     `generated_at`, `sources`, and an optional default `source_path`).
-   - `--assertions <assertions.json>` — `corpus_extract_assertions` triples
-     (`{subject, predicate, object, source_path?}`). `gc:G4_Social_Relationship`
-     becomes an edge; node-class predicates become entities; unsupported
-     predicates are reported as warnings and skipped.
+   - `--extraction <extract.json>` — accepted `co-composition` Stage 3
+     output: `{generated_at, sources, chapter_or_section_id, source_path,
+     entity_updates, relationship_updates, timeline_entries, fact_updates,
+     thread_updates, optional decisions}`. Omit `continuity_debts` and `epistemic_references` —
+     they are advisory, not graph state. Private blocks must already be
+     removed by Stage 3; never pass private text.
+   - `--assertions <assertions.json>` — finished-episode
+     `corpus_extract_assertions` triples from `story-craft`: `{generated_at,
+     sources, assertions: [{subject, predicate, object, source_path?}]}`.
+     Preserve finished-episode provenance in `generated_at`, `sources` and
+     each available `source_path`. `gc:G4_Social_Relationship` becomes an
+     edge; node-class predicates become entities; unsupported predicates are
+     reported as warnings and skipped — never invent graph semantics.
    - `--input <build.json>` — the explicit builder input shape:
      ```json
      {

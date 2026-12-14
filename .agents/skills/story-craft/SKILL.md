@@ -328,14 +328,13 @@ Act:   Phase 5 (author-declared convergence; author Final Say & Local Rule-Break
    contradictions are caught while intentional register gaps stay
    visible.
 3. **Graph handoff (optional, author-approved):** when the author asks to
-   refresh the composition graph from the finished episode, assemble an
-   `assertions` JSON from the GOLEM triples: `{generated_at, sources,
-   assertions: [{subject, predicate, object, source_path?}]}`. Run
-   `composition-graph-build --assertions <assertions.json> --existing
-   composition/graph.yaml --dry-run`, show the diff and any skipped-predicate
-   warnings, and only after explicit author approval rerun without
-   `--dry-run` and with `--output composition/graph.yaml`. Unsupported
-   predicates are skipped; never invent graph semantics for them.
+   refresh the graph from a finished episode, delegate the GOLEM triples to
+   `composition-partner` Stage 4 (`--assertions`), carrying `generated_at`,
+   `sources`, and each assertion's `source_path` when known. The partner owns
+   assembly, the dry-run diff, skipped-predicate warnings, explicit author
+   approval, and the approved write. Unsupported predicates are skipped;
+   never invent graph semantics. Finished-episode provenance stays in those
+   fields; never write the graph from the panel.
 4. **Failure surfacing:** If any MCP tool call fails, call
    `curator_report_skill_use_issue` with `skill_name: "story-craft"`,
    the failing tool name, error, and `failure_origin`, then continue
