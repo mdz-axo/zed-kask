@@ -1,7 +1,8 @@
 //! Native goal decisions, bounded evidence capture and current-state recall.
 mod artifacts;
 use agent::{
-    NativeGoalDecision as Decision, NativeGoalHost, NativeGoalPrompt, NativeGoalSubmission,
+    NativeDelegationPrompt, NativeGoalDecision as Decision, NativeGoalHost, NativeGoalPrompt,
+    NativeGoalSubmission,
 };
 #[cfg(test)]
 use chrono::Utc;
@@ -566,6 +567,85 @@ impl GoalHost {
     }
 }
 impl NativeGoalHost for GoalHost {
+    fn prepare_delegation(
+        &self,
+        actor: WebID,
+        contract: &DelegationContract,
+    ) -> Result<NativeDelegationPrompt, String> {
+        contract.validate().map_err(|error| error.to_string())?;
+        if contract.task.kind != DelegationTaskKind::KanbanTask {
+            return Err("durable native delegation requires a kanban_task contract".into());
+        }
+        let task_id = contract
+            .task
+            .reference_id
+            .parse()
+            .map_err(|error| format!("invalid delegation task ID: {error}"))?;
+        let task = self
+            .service
+            .task_for_spawn(task_id, actor)
+            .map_err(|error| error.to_string())?;
+        let goal_ids: HashSet<_> = task
+            .advances
+            .iter()
+            .map(|citation| citation.goal_id)
+            .collect();
+        if goal_ids.len() != 1 {
+            return Err("delegation task must advance exactly one goal".into());
+        }
+        let citation = task
+            .advances
+            .first()
+            .ok_or_else(|| "delegation task has no goal citation".to_string())?;
+        let goal = self
+            .service
+            .goal_get(citation.goal_id, actor)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "delegation goal not found".to_string())?;
+        if goal.spec_digest != contract.task.specification_digest {
+            return Err("delegation contract specification digest does not match the goal".into());
+        }
+        for citation in &task.advances {
+            let criterion = goal
+                .criteria
+                .get(citation.criterion_index)
+                .ok_or_else(|| "delegation goal citation is out of bounds".to_string())?;
+            if criterion.description != citation.criterion_text {
+                return Err("delegation goal citation text does not match the frozen goal".into());
+            }
+        }
+        let task_requirement = task.description.as_deref().unwrap_or(&task.title);
+        if contract.task.requirement != task_requirement {
+            return Err("delegation contract requirement does not match the task card".into());
+        }
+        let criteria_match = contract.task.acceptance_criteria.len() == task.criteria.len()
+            && contract
+                .task
+                .acceptance_criteria
+                .iter()
+                .zip(&task.criteria)
+                .all(|(contract, task)| contract.description == task.description);
+        if !criteria_match {
+            return Err("delegation contract criteria do not match the task card".into());
+        }
+        let contract_json =
+            serde_json::to_string_pretty(contract).map_err(|error| error.to_string())?;
+        let management_mode = match contract.management_mode {
+            ManagementMode::CuratorManaged => "curator_managed",
+            ManagementMode::CoManaged => "co_managed",
+        };
+        let message = format!(
+            "Durable delegation requires native human approval before any child is created.\nVerified board: {}\nVerified goal: {}\nFrozen specification: {}\nTask: {}\nManagement mode: {}\nValidated contract (task, criteria, authority, resources, and closure policy):\n{}\nPhase 2A enforces the exact tool ceiling only; read paths and resource budgets are displayed for approval but are not runtime-enforced. Contracts with checkpoints, write paths, or network access are refused before this prompt.\nApprove only if this exact envelope is authorized. Rejection or dismissal creates no child and no spawn edge.",
+            task.board_id, goal.id, goal.spec_digest, task.title, management_mode, contract_json,
+        );
+        Ok(NativeDelegationPrompt {
+            message,
+            board_id: task.board_id.to_string(),
+            goal_id: goal.id.to_string(),
+            spec_digest: goal.spec_digest,
+        })
+    }
+
     fn prepare(
         &self,
         id: &str,

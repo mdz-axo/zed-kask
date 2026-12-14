@@ -1,4 +1,5 @@
 //! Native goal decisions. Model input is evidence, never a human outcome.
+use super::delegation_approval::NativeDelegationPrompt;
 use crate::{AgentTool, ToolCallEventStream, ToolInput};
 use agent_client_protocol::v2::schema as acp;
 use anyhow::Result;
@@ -72,6 +73,17 @@ pub struct NativeGoalSubmission {
 }
 /// Host-only port; not exposed by the MCP/IPC tool dispatcher.
 pub trait NativeGoalHost: Send + Sync {
+    /// Verify a durable delegation before the native approval prompt. The
+    /// default fails closed until the composition host implements it.
+    fn prepare_delegation(
+        &self,
+        actor: hkask_types::WebID,
+        contract: &hkask_kata_kanban::DelegationContract,
+    ) -> Result<NativeDelegationPrompt, String> {
+        let _ = (actor, contract);
+        Err("Native delegation approval is not configured".into())
+    }
+
     fn prepare(
         &self,
         goal_id: &str,
@@ -85,7 +97,7 @@ static GOAL_HOST: std::sync::RwLock<Option<Arc<dyn NativeGoalHost>>> = std::sync
 pub fn set_native_goal_host(host: Option<Arc<dyn NativeGoalHost>>) {
     *GOAL_HOST.write().unwrap_or_else(|p| p.into_inner()) = host;
 }
-fn host() -> Result<Arc<dyn NativeGoalHost>, String> {
+pub(crate) fn host() -> Result<Arc<dyn NativeGoalHost>, String> {
     GOAL_HOST
         .read()
         .unwrap_or_else(|p| p.into_inner())

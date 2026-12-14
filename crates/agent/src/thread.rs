@@ -516,6 +516,11 @@ pub struct SubagentContext {
     /// How each run of this subagent ended, so its cards keep their outcomes after a reload.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outcomes: Vec<SubagentOutcome>,
+
+    /// Native-approved durable contract and receipts, persisted in the
+    /// existing thread metadata rather than a new spawn-edge column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
 }
 
 /// How one run of a subagent ended.
@@ -1264,6 +1269,25 @@ pub trait ThreadEnvironment {
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>>;
 
+    /// Additive durable-delegation path. Existing environments keep their
+    /// current behavior and fail closed if handed an approved bundle.
+    fn create_subagent_with_delegation(
+        &self,
+        label: String,
+        model: Option<AgentModelId>,
+        prompt_variant: crate::harness_profile::PromptVariant,
+        memory_isolated: bool,
+        delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        if delegation.is_some() {
+            return Err(anyhow::anyhow!(
+                "This environment does not support approved durable delegation"
+            ));
+        }
+        self.create_subagent(label, model, prompt_variant, memory_isolated, cx)
+    }
+
     fn resume_subagent(
         &self,
         _session_id: acp_v2::SessionId,
@@ -1956,6 +1980,7 @@ impl Thread {
             parent_thread_id: parent_thread.read(cx).id().clone(),
             depth: parent_thread.read(cx).depth() + 1,
             outcomes: Vec::new(),
+            approved_delegation: None,
         });
         thread.prompt_variant = prompt_variant;
         thread.memory_isolated = memory_isolated;
@@ -7733,6 +7758,17 @@ impl Thread {
             _ => context.outcomes.push(outcome),
         }
         cx.notify();
+    }
+
+    pub(crate) fn set_approved_delegation(
+        &mut self,
+        delegation: hkask_kata_kanban::ApprovedDelegation,
+    ) -> bool {
+        let Some(context) = self.subagent_context.as_mut() else {
+            return false;
+        };
+        context.approved_delegation = Some(delegation);
+        true
     }
 
     #[cfg(any(test, feature = "test-support"))]

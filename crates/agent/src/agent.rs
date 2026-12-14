@@ -4735,6 +4735,22 @@ pub struct NativeThreadEnvironment {
     acp_thread: WeakEntity<AcpThread>,
 }
 
+fn delegated_tool_identity(
+    tool: &hkask_kata_kanban::DelegationToolIdentity,
+) -> crate::DelegatedToolIdentity {
+    match tool {
+        hkask_kata_kanban::DelegationToolIdentity::Builtin { name } => {
+            crate::DelegatedToolIdentity::Builtin(name.clone())
+        }
+        hkask_kata_kanban::DelegationToolIdentity::Mcp { server, tool } => {
+            crate::DelegatedToolIdentity::Mcp {
+                server: server.clone(),
+                tool: tool.clone(),
+            }
+        }
+    }
+}
+
 impl NativeThreadEnvironment {
     pub(crate) fn create_subagent_thread(
         &self,
@@ -4742,6 +4758,25 @@ impl NativeThreadEnvironment {
         model: Option<AgentModelId>,
         prompt_variant: crate::harness_profile::PromptVariant,
         memory_isolated: bool,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        self.create_subagent_thread_with_delegation(
+            label,
+            model,
+            prompt_variant,
+            memory_isolated,
+            None,
+            cx,
+        )
+    }
+
+    pub(crate) fn create_subagent_thread_with_delegation(
+        &self,
+        label: String,
+        model: Option<AgentModelId>,
+        prompt_variant: crate::harness_profile::PromptVariant,
+        memory_isolated: bool,
+        delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         let model = if let Some(model_id) = model {
@@ -4770,6 +4805,16 @@ impl NativeThreadEnvironment {
                 MAX_SUBAGENT_DEPTH
             ));
         }
+        if let Some(delegation) = &delegation {
+            let parent_authority = parent_thread.delegation_for_child(cx);
+            for tool in &delegation.contract.authority.tools {
+                let identity = delegated_tool_identity(tool);
+                anyhow::ensure!(
+                    parent_authority.allows(&identity),
+                    "delegation contract tool is outside parent authority: {identity:?}"
+                );
+            }
+        }
 
         let subagent_thread: Entity<Thread> = cx.new(|cx| {
             let mut thread = Thread::new_subagent(
@@ -4782,6 +4827,25 @@ impl NativeThreadEnvironment {
             thread.set_title(label.into(), cx);
             thread
         });
+
+        if let Some(delegation) = delegation {
+            let authority = crate::DelegationAuthority::from_identities(
+                delegation
+                    .contract
+                    .authority
+                    .tools
+                    .iter()
+                    .map(delegated_tool_identity),
+            );
+            let persisted = subagent_thread.update(cx, |thread, cx| {
+                thread.restrict_delegation(authority, cx);
+                thread.set_approved_delegation(delegation)
+            });
+            anyhow::ensure!(
+                persisted,
+                "new subagent has no context for approved delegation"
+            );
+        }
 
         let session_id = subagent_thread.read(cx).id().clone();
 
@@ -4993,6 +5057,25 @@ impl ThreadEnvironment for NativeThreadEnvironment {
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         self.create_subagent_thread(label, model, prompt_variant, memory_isolated, cx)
+    }
+
+    fn create_subagent_with_delegation(
+        &self,
+        label: String,
+        model: Option<AgentModelId>,
+        prompt_variant: crate::harness_profile::PromptVariant,
+        memory_isolated: bool,
+        delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        self.create_subagent_thread_with_delegation(
+            label,
+            model,
+            prompt_variant,
+            memory_isolated,
+            delegation,
+            cx,
+        )
     }
 
     fn resume_subagent(

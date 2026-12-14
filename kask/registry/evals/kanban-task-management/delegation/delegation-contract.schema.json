@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "delegation-contract.schema.json",
-  "title": "Delegation Contract v1 — proposal, not implemented",
+  "title": "Delegation Contract v1",
   "type": "object",
   "additionalProperties": false,
   "required": [

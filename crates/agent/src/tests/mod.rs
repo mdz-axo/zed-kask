@@ -195,6 +195,7 @@ pub(crate) struct FakeThreadEnvironment {
     terminal_creations: Arc<AtomicUsize>,
     terminal_output_limits: std::cell::RefCell<Vec<Option<u64>>>,
     subagent_models: std::cell::RefCell<Vec<Option<AgentModelId>>>,
+    approved_delegations: std::cell::RefCell<Vec<hkask_kata_kanban::ApprovedDelegation>>,
 }
 
 impl FakeThreadEnvironment {
@@ -222,6 +223,10 @@ impl FakeThreadEnvironment {
 
     fn subagent_models(&self) -> Vec<Option<AgentModelId>> {
         self.subagent_models.borrow().clone()
+    }
+
+    fn approved_delegations(&self) -> Vec<hkask_kata_kanban::ApprovedDelegation> {
+        self.approved_delegations.borrow().clone()
     }
 }
 
@@ -260,6 +265,21 @@ impl crate::ThreadEnvironment for FakeThreadEnvironment {
             .clone()
             .expect("Subagent handle not available on FakeThreadEnvironment")
             as Rc<dyn SubagentHandle>)
+    }
+
+    fn create_subagent_with_delegation(
+        &self,
+        label: String,
+        model: Option<AgentModelId>,
+        prompt_variant: crate::harness_profile::PromptVariant,
+        isolate_memory: bool,
+        delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        if let Some(delegation) = delegation {
+            self.approved_delegations.borrow_mut().push(delegation);
+        }
+        self.create_subagent(label, model, prompt_variant, isolate_memory, cx)
     }
 }
 
@@ -8442,6 +8462,311 @@ async fn test_ask_user_elicitation_references_scoped_tool_call_id(cx: &mut TestA
     send.await.unwrap();
 }
 
+struct DelegationPromptHost;
+
+impl NativeGoalHost for DelegationPromptHost {
+    fn prepare_delegation(
+        &self,
+        _actor: hkask_types::WebID,
+        contract: &hkask_kata_kanban::DelegationContract,
+    ) -> std::result::Result<NativeDelegationPrompt, String> {
+        Ok(NativeDelegationPrompt {
+            message: "Approve the exact synthetic delegation envelope".into(),
+            board_id: "board-1".into(),
+            goal_id: "goal-1".into(),
+            spec_digest: contract.task.specification_digest.clone(),
+        })
+    }
+
+    fn prepare(
+        &self,
+        _goal_id: &str,
+        _actor: hkask_types::WebID,
+        _evidence: &[NativeGoalEvidence],
+        _correction: bool,
+    ) -> std::result::Result<NativeGoalPrompt, String> {
+        Err("not used by this delegation fixture".into())
+    }
+
+    fn submit(
+        &self,
+        _submission: NativeGoalSubmission,
+    ) -> std::result::Result<serde_json::Value, String> {
+        Err("not used by this delegation fixture".into())
+    }
+}
+
+fn tool_delegation_contract() -> hkask_kata_kanban::DelegationContract {
+    serde_json::from_str(include_str!(
+        "../../../../kask/registry/evals/kanban-task-management/delegation/stage-a/base/contract.co-managed.json"
+    ))
+    .expect("co-managed contract fixture")
+}
+
+#[gpui::test]
+async fn native_delegation_approval_requires_envelope_and_assignment(cx: &mut TestAppContext) {
+    init_test(cx);
+    let host = Arc::new(DelegationPromptHost);
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let approval = cx.spawn(async move |mut cx| {
+        approve_delegation(tool_delegation_contract(), stream, host, &mut cx).await
+    });
+
+    let envelope = receiver.expect_authorization().await;
+    envelope
+        .response
+        .send(acp_thread::SelectedPermissionOutcome::new(
+            acp_v2::PermissionOptionId::new("approve_envelope"),
+            acp_v2::PermissionOptionKind::AllowOnce,
+        ))
+        .expect("envelope response");
+    let assignment = receiver.expect_authorization().await;
+    assignment
+        .response
+        .send(acp_thread::SelectedPermissionOutcome::new(
+            acp_v2::PermissionOptionId::new("approve_assignment"),
+            acp_v2::PermissionOptionKind::AllowOnce,
+        ))
+        .expect("assignment response");
+
+    let approved = approval.await.expect("both native approvals");
+    approved.validate().expect("valid approved bundle");
+    assert_eq!(approved.approvals.len(), 2);
+    assert_eq!(approved.native_bindings.len(), 2);
+    assert_eq!(
+        approved.approvals[0].kind,
+        hkask_kata_kanban::ApprovalKind::Envelope
+    );
+    assert_eq!(
+        approved.approvals[1].kind,
+        hkask_kata_kanban::ApprovalKind::Assignment
+    );
+}
+
+#[gpui::test]
+async fn durable_spawn_rejection_creates_no_child(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("must-not-exist"),
+            send_task: Task::ready("done".to_string()).shared(),
+        }),
+    );
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let result = cx.update(|cx| {
+        tool.run(
+            ToolInput::resolved(SpawnAgentToolInput {
+                label: "Synthetic worker".into(),
+                message: "bounded work".into(),
+                session_id: None,
+                model: None,
+                prompt_variant: crate::harness_profile::PromptVariant::Full,
+                isolate_memory: true,
+                report_contract: true,
+                delegation_contract: Some(tool_delegation_contract()),
+            }),
+            stream,
+            cx,
+        )
+    });
+
+    let envelope = receiver.expect_authorization().await;
+    envelope
+        .response
+        .send(acp_thread::SelectedPermissionOutcome::new(
+            acp_v2::PermissionOptionId::new("reject_envelope"),
+            acp_v2::PermissionOptionKind::RejectOnce,
+        ))
+        .expect("rejection response");
+    let Err(SpawnAgentToolOutput::Error { error, .. }) = result.await else {
+        panic!("rejected durable spawn must fail");
+    };
+    assert!(error.contains("no child was created"), "{error}");
+    assert!(
+        environment.subagent_models().is_empty(),
+        "rejection must happen before create_subagent"
+    );
+}
+
+#[gpui::test]
+async fn durable_spawn_delegate_mismatch_creates_no_child(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("must-not-exist"),
+            send_task: Task::ready("done".to_string()).shared(),
+        }),
+    );
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let keepalive = stream.clone();
+    let result = cx.update(|cx| {
+        tool.run(
+            ToolInput::resolved(SpawnAgentToolInput {
+                label: "Synthetic worker".into(),
+                message: "bounded work".into(),
+                session_id: None,
+                model: None,
+                prompt_variant: crate::harness_profile::PromptVariant::Full,
+                isolate_memory: true,
+                report_contract: false,
+                delegation_contract: Some(tool_delegation_contract()),
+            }),
+            stream,
+            cx,
+        )
+    });
+
+    cx.run_until_parked();
+    assert!(
+        receiver.expect_authorization().now_or_never().is_none(),
+        "delegate mismatch must not reach the native prompt"
+    );
+    let Err(SpawnAgentToolOutput::Error { error, .. }) = result
+        .now_or_never()
+        .expect("delegate mismatch refuses immediately")
+    else {
+        panic!("delegate mismatch must fail");
+    };
+    assert!(
+        error.contains("does not match the delegation contract"),
+        "{error}"
+    );
+    assert!(environment.subagent_models().is_empty());
+    drop(keepalive);
+}
+
+#[gpui::test]
+async fn durable_spawn_unsupported_checkpoint_creates_no_child(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("must-not-exist"),
+            send_task: Task::ready("done".to_string()).shared(),
+        }),
+    );
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let keepalive = stream.clone();
+    let mut contract = tool_delegation_contract();
+    contract.checkpoints = serde_json::from_value(serde_json::json!([{
+        "checkpoint_id": "checkpoint-1",
+        "description": "A consequential checkpoint outside Phase 2A",
+        "consequential": true,
+        "required_approver": "human",
+        "evidence_required": [],
+        "on_timeout": "suspend"
+    }]))
+    .expect("checkpoint fixture");
+    let result = cx.update(|cx| {
+        tool.run(
+            ToolInput::resolved(SpawnAgentToolInput {
+                label: "Synthetic worker".into(),
+                message: "bounded work".into(),
+                session_id: None,
+                model: None,
+                prompt_variant: crate::harness_profile::PromptVariant::Full,
+                isolate_memory: true,
+                report_contract: true,
+                delegation_contract: Some(contract),
+            }),
+            stream,
+            cx,
+        )
+    });
+
+    cx.run_until_parked();
+    assert!(
+        receiver.expect_authorization().now_or_never().is_none(),
+        "unsupported checkpoints must not reach the native prompt"
+    );
+    let Err(SpawnAgentToolOutput::Error { error, .. }) = result
+        .now_or_never()
+        .expect("unsupported checkpoint refuses immediately")
+    else {
+        panic!("unsupported checkpoint must fail");
+    };
+    assert!(error.contains("checkpoints"), "{error}");
+    assert!(environment.subagent_models().is_empty());
+    drop(keepalive);
+}
+
+#[gpui::test]
+async fn durable_spawn_returns_and_persists_approved_delegation(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("approved-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+        }),
+    );
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let result = cx.update(|cx| {
+        tool.run(
+            ToolInput::resolved(SpawnAgentToolInput {
+                label: "Synthetic worker".into(),
+                message: "bounded work".into(),
+                session_id: None,
+                model: None,
+                prompt_variant: crate::harness_profile::PromptVariant::Full,
+                isolate_memory: true,
+                report_contract: true,
+                delegation_contract: Some(tool_delegation_contract()),
+            }),
+            stream,
+            cx,
+        )
+    });
+
+    for kind in ["envelope", "assignment"] {
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success {
+        session_id,
+        delegation: Some(approved),
+        ..
+    }) = result.await
+    else {
+        panic!("approved durable spawn must succeed with a delegation bundle");
+    };
+    assert_eq!(session_id, acp_v2::SessionId::new("approved-subagent"));
+    approved.validate().expect("valid returned bundle");
+    let persisted = environment.approved_delegations();
+    assert_eq!(persisted.len(), 1);
+    persisted[0].validate().expect("valid persisted bundle");
+    assert_eq!(persisted[0], approved);
+}
+
 #[gpui::test]
 async fn test_spawn_agent_tool_forwards_explicit_model(cx: &mut TestAppContext) {
     init_test(cx);
@@ -8467,6 +8792,7 @@ async fn test_spawn_agent_tool_forwards_explicit_model(cx: &mut TestAppContext) 
                     prompt_variant: crate::harness_profile::PromptVariant::Full,
                     isolate_memory: false,
                     report_contract: false,
+                    delegation_contract: None,
                 }),
                 event_stream,
                 cx,
@@ -8503,6 +8829,7 @@ async fn test_spawn_agent_tool_rejects_model_when_resuming(cx: &mut TestAppConte
                     prompt_variant: crate::harness_profile::PromptVariant::Full,
                     isolate_memory: false,
                     report_contract: false,
+                    delegation_contract: None,
                 }),
                 event_stream,
                 cx,
@@ -8576,6 +8903,7 @@ async fn test_subagent_tool_call_end_to_end(cx: &mut TestAppContext) {
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
         report_contract: false,
+        delegation_contract: None,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -8728,6 +9056,7 @@ async fn test_subagent_tool_output_does_not_include_thinking(cx: &mut TestAppCon
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
         report_contract: false,
+        delegation_contract: None,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -8890,6 +9219,7 @@ async fn test_subagent_tool_call_cancellation_during_task_prompt(cx: &mut TestAp
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
         report_contract: false,
+        delegation_contract: None,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -9031,6 +9361,7 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
         report_contract: false,
+        delegation_contract: None,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -9106,6 +9437,7 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
         report_contract: false,
+        delegation_contract: None,
     };
     let resume_tool_use = LanguageModelToolUse {
         id: "subagent_2".into(),
@@ -9557,6 +9889,7 @@ async fn test_max_subagent_depth_prevents_tool_registration(cx: &mut TestAppCont
             parent_thread_id: acp_v2::SessionId::new("parent-id"),
             depth: MAX_SUBAGENT_DEPTH - 1,
             outcomes: Vec::new(),
+            approved_delegation: None,
         });
         thread
     });
@@ -10103,6 +10436,7 @@ async fn test_subagent_context_window_warning(cx: &mut TestAppContext) {
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
         report_contract: false,
+        delegation_contract: None,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -10249,6 +10583,7 @@ async fn test_subagent_no_context_window_warning_when_already_at_warning(cx: &mu
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
         report_contract: false,
+        delegation_contract: None,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -10332,6 +10667,7 @@ async fn test_subagent_no_context_window_warning_when_already_at_warning(cx: &mu
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
         report_contract: false,
+        delegation_contract: None,
     };
     let resume_tool_use = LanguageModelToolUse {
         id: "subagent_2".into(),
@@ -10879,6 +11215,7 @@ async fn test_subagent_error_propagation(cx: &mut TestAppContext) {
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
         report_contract: false,
+        delegation_contract: None,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),

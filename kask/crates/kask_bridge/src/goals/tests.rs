@@ -244,6 +244,85 @@ fn declare_with_forecast(
         owner,
     )?)
 }
+fn delegation_contract_fixture(host: &GoalHost, owner: WebID) -> (Goal, Task, DelegationContract) {
+    let goal = declare(host, owner).expect("goal declaration");
+    let board = host
+        .service
+        .board_create_with_policy(
+            owner,
+            "Delegation approval fixture",
+            &KanbanService::standard_columns(),
+            None,
+        )
+        .expect("board");
+    let mut spec = TaskSpec::new("Bounded delegation fixture".into())
+        .with_description("Produce the fixture's bounded result".into())
+        .with_criteria(vec![goal.criteria[0].clone()]);
+    spec.advances = vec![CriterionCitation {
+        goal_id: goal.id,
+        criterion_index: 0,
+        criterion_text: goal.criteria[0].description.clone(),
+    }];
+    let task = host
+        .service
+        .task_create(board.id, spec, owner)
+        .expect("task");
+    let mut value: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../registry/evals/kanban-task-management/delegation/stage-a/base/contract.co-managed.json"
+    ))
+    .expect("contract fixture JSON");
+    value["task"]["kind"] = serde_json::json!("kanban_task");
+    value["task"]["reference_id"] = serde_json::json!(task.id.to_string());
+    value["task"]["specification_digest"] = serde_json::json!(goal.spec_digest);
+    value["task"]["requirement"] =
+        serde_json::json!(task.description.clone().expect("task description"));
+    value["task"]["acceptance_criteria"][0]["description"] =
+        serde_json::json!(task.criteria[0].description.clone());
+    let contract = serde_json::from_value(value).expect("task-linked delegation contract");
+    (goal, task, contract)
+}
+
+#[test]
+fn delegation_prepare_returns_verified_task_goal_binding() {
+    let dir = tempfile::tempdir().expect("directory");
+    let provider = Arc::new(Provider::default());
+    let host = open(dir.path(), provider).expect("host");
+    let owner = host.execution_owner;
+    let (goal, task, contract) = delegation_contract_fixture(&host, owner);
+
+    let prompt = host
+        .prepare_delegation(owner, &contract)
+        .expect("verified delegation prompt");
+
+    assert_eq!(prompt.board_id, task.board_id.to_string());
+    assert_eq!(prompt.goal_id, goal.id.to_string());
+    assert_eq!(prompt.spec_digest, goal.spec_digest);
+    assert!(prompt.message.contains(&task.title));
+}
+
+#[test]
+fn delegation_prepare_refuses_foreign_task_and_spec_mismatch() {
+    let dir = tempfile::tempdir().expect("directory");
+    let provider = Arc::new(Provider::default());
+    let host = open(dir.path(), provider).expect("host");
+    let owner = host.execution_owner;
+    let (_goal, _task, contract) = delegation_contract_fixture(&host, owner);
+
+    let foreign = WebID::for_agent_name("foreign-delegation-actor");
+    assert!(
+        host.prepare_delegation(foreign, &contract)
+            .expect_err("foreign task must be refused")
+            .contains("permission denied")
+    );
+    let mut mismatched = contract;
+    mismatched.task.specification_digest = "0".repeat(64);
+    assert!(
+        host.prepare_delegation(owner, &mismatched)
+            .expect_err("wrong specification digest must be refused")
+            .contains("specification digest")
+    );
+}
+
 async fn decision(
     host: Arc<GoalHost>,
     goal: &Goal,

@@ -1,6 +1,6 @@
 # Bounded Delegation Evals
 
-**Status:** Phase 1 skill/eval surface; not a runtime delegation implementation
+**Status:** Phase 1 eval surface plus Phase 2A native pre-spawn approval runtime
 **Date:** 2026-12-13
 
 This directory contains the approved bounded-delegation schemas and conformance oracles for `kanban-task-management`.
@@ -41,4 +41,4 @@ Expected results:
 
 ## Boundaries
 
-These are fixture and reference-model checks, not live-workload validation. No runtime delegation types, native approval implementation, production board changes, live agents, Stage C, Nostr/WoN, or real-workload efficacy claims are included in Phase 1. Those require separate scopes and approvals.
+These are fixture and reference-model checks, not live-workload validation. Phase 2A adds shared contract/approval types and native pre-spawn approval: verified task/goal binding, envelope plus co-managed assignment decisions, exact delegate matching, parent-bounded tool ceilings, and approved-bundle persistence in `SubagentContext`. Contracts carrying checkpoints, write paths, or network access are refused before the prompt; read paths and resource budgets are displayed but not enforced. Resume, approval reuse/expiry, checkpoints, runtime budgets, path/network policy enforcement, the full receipt-event ledger, production board changes, live agents, Stage C, Nostr/WoN, and real-workload efficacy claims remain outside the approved scope.

@@ -1529,6 +1529,7 @@ mod tests {
             parent_thread_id: parent_id.clone(),
             depth: 1,
             outcomes: Vec::new(),
+            approved_delegation: None,
         });
         #[derive(Serialize)]
         struct LegacySerializedThread<'a> {
@@ -1616,6 +1617,58 @@ mod tests {
                 .expect("load deleted row")
                 .is_none()
         );
+    }
+
+    fn approved_delegation_fixture() -> hkask_kata_kanban::ApprovedDelegation {
+        let contract: hkask_kata_kanban::DelegationContract =
+            serde_json::from_str(include_str!(
+                "../../../kask/registry/evals/kanban-task-management/delegation/stage-a/base/contract.co-managed.json"
+            ))
+            .expect("co-managed contract fixture");
+        let approved_at = Utc.with_ymd_and_hms(2026, 12, 13, 0, 0, 0).unwrap();
+        let mut approvals = Vec::new();
+        let mut native_bindings = Vec::new();
+        for (kind, suffix) in [
+            (hkask_kata_kanban::ApprovalKind::Envelope, "envelope"),
+            (hkask_kata_kanban::ApprovalKind::Assignment, "assignment"),
+        ] {
+            let interaction_id = format!("operator-thread:call-1:{suffix}");
+            let approval_id = format!("approval:{interaction_id}");
+            let approval = hkask_kata_kanban::DelegationApproval::issue(
+                &contract,
+                hkask_kata_kanban::NativeApprovalDecision {
+                    approval_id: approval_id.clone(),
+                    kind,
+                    decision: hkask_kata_kanban::ApprovalDecision::Approved,
+                    board_id: Some("board-1".into()),
+                    task_id: Some(contract.task.reference_id.clone()),
+                    checkpoint_id: None,
+                    request_id: None,
+                    approver_id: "operator".into(),
+                    approved_at,
+                    expires_at: None,
+                    supersedes_approval_id: None,
+                    receipt_id: format!("native-receipt:{interaction_id}"),
+                    interaction_id: interaction_id.clone(),
+                    session_id: "session-1".into(),
+                    notes: None,
+                },
+            )
+            .expect("issue fixture approval");
+            approvals.push(approval);
+            native_bindings.push(hkask_kata_kanban::NativeApprovalBinding {
+                approval_id,
+                interaction_id,
+                session_id: "session-1".into(),
+            });
+        }
+        let approved = hkask_kata_kanban::ApprovedDelegation {
+            contract,
+            approvals,
+            native_bindings,
+        };
+        approved.validate().expect("valid fixture bundle");
+        approved
     }
 
     fn make_thread(title: &str, updated_at: DateTime<Utc>) -> DbThread {
@@ -2373,6 +2426,7 @@ mod tests {
             parent_thread_id: parent_id.clone(),
             depth: 1,
             outcomes: Vec::new(),
+            approved_delegation: None,
         });
 
         let mut grandchild_thread = make_thread(
@@ -2383,6 +2437,7 @@ mod tests {
             parent_thread_id: child_id.clone(),
             depth: 2,
             outcomes: Vec::new(),
+            approved_delegation: None,
         });
 
         let unrelated_thread = make_thread(
@@ -2424,6 +2479,7 @@ mod tests {
             parent_thread_id: parent_id.clone(),
             depth: 2,
             outcomes: Vec::new(),
+            approved_delegation: Some(approved_delegation_fixture()),
         });
 
         database
@@ -2442,6 +2498,12 @@ mod tests {
             .expect("subagent_context should be restored");
         assert_eq!(context.parent_thread_id, parent_id);
         assert_eq!(context.depth, 2);
+        let approved = context
+            .approved_delegation
+            .as_ref()
+            .expect("approved delegation should be restored");
+        approved.validate().expect("restored bundle validates");
+        assert_eq!(approved.approvals.len(), 2);
     }
 
     #[gpui::test]

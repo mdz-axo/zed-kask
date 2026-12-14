@@ -41,8 +41,16 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   the exact contract and decision. Its published anchor is PROV
   `prov:Delegation`, with `sumo:Cooperation` for the common-goal sense.
   The skill/eval surface and Stage A/B oracles live at
-  `kask/registry/evals/kanban-task-management/delegation/`; this is not a
-  new runtime delegation type or live-team efficacy claim.
+  `kask/registry/evals/kanban-task-management/delegation/`. Phase 2A adds
+  shared contract/approval types in `hkask-kata-kanban/src/delegation.rs`
+  and native pre-spawn approval through `spawn_agent.delegation_contract`:
+  verified task/goal binding, envelope approval plus assignment approval for
+  co-managed work, exact delegate-field matching, parent-bounded tool
+  ceilings, and an approved bundle persisted in `SubagentContext`. Contracts
+  carrying checkpoints, write paths, or network access are refused before the
+  prompt; read paths and resource budgets are displayed but not enforced.
+  Resume, checkpoints, runtime budgets, path/network policy enforcement, the
+  full receipt ledger, and live-team efficacy claims remain out of scope.
 
 ## Storage and credentials
 
