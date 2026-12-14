@@ -190,15 +190,93 @@ enforcement point in the same change.
 
 Call `lisp_eval` (SA-1):
 - form:
-  `(begin (define count-uncited (lambda (fs) (if (is_null fs) 0 (+ (if (or (not (stringp (assoc "file_line" (car fs)))) (string= "" (assoc "file_line" (car fs)))) 1 0) (count-uncited (cdr fs)))))) (define count-unverified (lambda (fs) (if (is_null fs) 0 (+ (if (eq (assoc "verified" (car fs)) true) 0 1) (count-unverified (cdr fs)))))) (define count-open-surface (lambda (ss) (if (is_null ss) 0 (+ (if (or (not (stringp (assoc "status" (car ss)))) (string= "" (assoc "status" (car ss)))) 1 0) (count-open-surface (cdr ss)))))) (define count-open-layer (lambda (ls) (if (is_null ls) 0 (+ (if (or (not (stringp (assoc "verdict" (car ls)))) (string= "" (assoc "verdict" (car ls)))) 1 0) (count-open-layer (cdr ls)))))) (if (not (and (listp findings) (listp surfaces) (listp layers) (numberp iteration) (>= iteration 1))) (list 0 0 0 0 (quote invalid-sa1-inputs)) (let ((u (count-uncited findings)) (v (count-unverified findings)) (s (count-open-surface surfaces)) (l (count-open-layer layers))) (list u v s l (if (= (+ u (+ v (+ s l))) 0) (quote done) (if (>= iteration 3) (quote stop-and-report) (quote iterate)))))))`
-- env: `{ "findings": <adjudicated.findings>, "surfaces": <adjudicated.surfaces>, "layers": <adjudicated.defense_layer_coverage.layers>, "iteration": <1-based> }`
+  ```lisp
+  (begin
+    (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x))))))
+    (define nonblank (lambda (v) (and (stringp v) (not (string= v "")))))
+    (define field (lambda (row key) (if (listp row) (assoc key row) nil)))
+    (define count-uncited (lambda (fs) (if (is_null fs) 0 (+ (if (nonblank (field (car fs) "file_line")) 0 1) (count-uncited (cdr fs))))))
+    (define count-unverified (lambda (fs) (if (is_null fs) 0 (+ (if (eq (field (car fs) "verified") true) 0 1) (count-unverified (cdr fs))))))
+    (define count-open-surface (lambda (ss) (if (is_null ss) 0 (+ (if (nonblank (field (car ss) "status")) 0 1) (count-open-surface (cdr ss))))))
+    (define count-open-layer (lambda (ls) (if (is_null ls) 0 (+ (if (nonblank (field (car ls) "verdict")) 0 1) (count-open-layer (cdr ls))))))
+    (define finding-contract-ok (lambda (f)
+      (and (listp f)
+           (nonblank (assoc "evidence" f))
+           (nonblank (assoc "falsifier" f))
+           (member (assoc "severity" f) (list "blocker" "should_fix" "nit" "fyi"))
+           (member (assoc "constraint_force" f) (list "Prohibition" "Guardrail" "Guideline" "Preference" "Informational"))
+           (if (member (assoc "severity" f) (list "blocker" "should_fix")) (nonblank (assoc "remedy" f)) true))))
+    (define surface-contract-ok (lambda (s)
+      (and (listp s)
+           (nonblank (assoc "id" s))
+           (member (assoc "status" s) (list "checked" "not_checked"))
+           (if (string= (assoc "status" s) "checked")
+               (and (is-array (assoc "receipts" s)) (not (is_null (assoc "receipts" s))))
+               (nonblank (assoc "reason" s))))))
+    (define layer-contract-ok (lambda (l)
+      (and (listp l)
+           (member (assoc "verdict" l) (list "live" "recorded_absence" "no_enforcement_point"))
+           (if (string= (assoc "verdict" l) "live")
+               (nonblank (assoc "enforcement_point" l))
+               (nonblank (assoc "reason" l))))))
+    (define bad-count (lambda (xs pred) (if (is_null xs) 0 (+ (if (pred (car xs)) 0 1) (bad-count (cdr xs) pred)))))
+    (define proposal-for (lambda (fid ps)
+      (if (is_null ps) false
+          (let ((p (car ps)))
+            (if (and (listp p)
+                     (nonblank (assoc "finding_id" p))
+                     (string= (assoc "finding_id" p) fid)
+                     (nonblank (assoc "check_script" p))
+                     (nonblank (assoc "test_pin" p))
+                     (or (nonblank (assoc "legitimate_work_check" p))
+                         (nonblank (assoc "legitimate_work_limit" p))))
+                true
+                (proposal-for fid (cdr ps)))))))
+    (define ratchet-gaps-of (lambda (fs ps)
+      (if (is_null fs) 0
+          (+ (if (and (member (assoc "severity" (car fs)) (list "blocker" "should_fix"))
+                      (eq (assoc "verified" (car fs)) true)
+                      (not (proposal-for (assoc "id" (car fs)) ps))) 1 0)
+             (ratchet-gaps-of (cdr fs) ps)))))
+    (if (not (and (is-array findings) (is-array surfaces) (is-array layers)
+                  (numberp iteration) (>= iteration 1)
+                  (is-array ratchet_proposals)
+                  (or (eq require_ratchets true) (eq require_ratchets false))))
+        (list 0 0 0 0 0 0 0 0 (quote invalid-sa1-inputs))
+        (let ((u (count-uncited findings))
+              (v (count-unverified findings))
+              (s (count-open-surface surfaces))
+              (l (count-open-layer layers))
+              (bf (bad-count findings finding-contract-ok))
+              (bs (bad-count surfaces surface-contract-ok))
+              (bl (bad-count layers layer-contract-ok))
+              (rg (if (eq require_ratchets true) (ratchet-gaps-of findings ratchet_proposals) 0)))
+          (list u v s l bf bs bl rg
+                (if (= (+ u (+ v (+ s (+ l (+ bf (+ bs (+ bl rg))))))) 0)
+                    (quote done)
+                    (if (>= iteration 3) (quote stop-and-report) (quote iterate)))))))
+  ```
+- env: `{ "findings": <adjudicated.findings>, "surfaces": <adjudicated.surfaces>, "layers": <adjudicated.defense_layer_coverage.layers>, "ratchet_proposals": <report.ratchet_proposals or []>, "require_ratchets": <true only when validating the final report>, "iteration": <1-based> }`
 - receipts:
   ```lisp-receipts
-  {"gate":"SA-1","case":"clean-done","env":{"findings":[{"file_line":"a.rs:1","verified":true}],"surfaces":[{"id":"S1","status":"checked"}],"layers":[{"id":1,"verdict":"live"}],"iteration":1},"expected":[0,0,0,0,"done"]}
-  {"gate":"SA-1","case":"uncited-iterates","env":{"findings":[{"file_line":"","verified":true}],"surfaces":[{"id":"S1","status":"checked"}],"layers":[{"id":1,"verdict":"live"}],"iteration":1},"expected":[1,0,0,0,"iterate"]}
-  {"gate":"SA-1","case":"string-verified-counted-unverified","env":{"findings":[{"file_line":"a.rs:1","verified":"false"}],"surfaces":[{"id":"S1","status":"checked"}],"layers":[{"id":1,"verdict":"live"}],"iteration":1},"expected":[0,1,0,0,"iterate"]}
-  {"gate":"SA-1","case":"iteration-3-open-stops","env":{"findings":[{"file_line":"","verified":true}],"surfaces":[{"id":"S1","status":"checked"}],"layers":[{"id":1,"verdict":"live"}],"iteration":3},"expected":[1,0,0,0,"stop-and-report"]}
-  {"gate":"SA-1","case":"zero-iteration-refused","env":{"findings":[],"surfaces":[],"layers":[],"iteration":0},"expected":[0,0,0,0,"invalid-sa1-inputs"]}
+  {"gate":"SA-1","case":"clean-done","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,0,0,0,"done"]}
+  {"gate":"SA-1","case":"uncited-iterates","env":{"findings":[{"id":"R-01","file_line":"","verified":true,"evidence":"e","falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[1,0,0,0,0,0,0,0,"iterate"]}
+  {"gate":"SA-1","case":"string-verified-counted-unverified","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":"false","evidence":"e","falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,1,0,0,0,0,0,0,"iterate"]}
+  {"gate":"SA-1","case":"missing-evidence-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,1,0,0,0,"iterate"]}
+  {"gate":"SA-1","case":"missing-falsifier-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,1,0,0,0,"iterate"]}
+  {"gate":"SA-1","case":"unknown-severity-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"critical","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,1,0,0,0,"iterate"]}
+  {"gate":"SA-1","case":"blocker-without-remedy-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"blocker","constraint_force":"Prohibition","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,1,0,0,0,"iterate"]}
+  {"gate":"SA-1","case":"surface-unknown-status-fails","env":{"findings":[],"surfaces":[{"id":"S1","status":"maybe","reason":"","receipts":[]}],"layers":[],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,1,0,0,"iterate"]}
+  {"gate":"SA-1","case":"checked-surface-without-receipts-fails","env":{"findings":[],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":[]}],"layers":[],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,1,0,0,"iterate"]}
+  {"gate":"SA-1","case":"not-checked-surface-without-reason-fails","env":{"findings":[],"surfaces":[{"id":"S1","status":"not_checked","reason":"","receipts":[]}],"layers":[],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,1,0,0,"iterate"]}
+  {"gate":"SA-1","case":"layer-unknown-verdict-fails","env":{"findings":[],"surfaces":[],"layers":[{"id":1,"verdict":"maybe","enforcement_point":""}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,0,1,0,"iterate"]}
+  {"gate":"SA-1","case":"live-layer-without-enforcement-fails","env":{"findings":[],"surfaces":[],"layers":[{"id":1,"verdict":"live","enforcement_point":""}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,0,1,0,"iterate"]}
+  {"gate":"SA-1","case":"absence-without-reason-fails","env":{"findings":[],"surfaces":[],"layers":[{"id":1,"verdict":"recorded_absence","reason":""}],"ratchet_proposals":[],"require_ratchets":false,"iteration":1},"expected":[0,0,0,0,0,0,1,0,"iterate"]}
+  {"gate":"SA-1","case":"missing-ratchet-fails-final-report","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"should_fix","constraint_force":"Guardrail","remedy":"fix"}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":true,"iteration":1},"expected":[0,0,0,0,0,0,0,1,"iterate"]}
+  {"gate":"SA-1","case":"complete-ratchet-passes-final-report","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"should_fix","constraint_force":"Guardrail","remedy":"fix"}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[{"finding_id":"R-01","check_script":"kask/scripts/check-x.sh","test_pin":"tests/x.rs","legitimate_work_check":"benign input still passes","legitimate_work_limit":"","rules_trap":null}],"require_ratchets":true,"iteration":1},"expected":[0,0,0,0,0,0,0,0,"done"]}
+  {"gate":"SA-1","case":"ratchet-without-legitimate-limit-fails","env":{"findings":[{"id":"R-01","file_line":"a.rs:1","verified":true,"evidence":"e","falsifier":"f","severity":"should_fix","constraint_force":"Guardrail","remedy":"fix"}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[{"finding_id":"R-01","check_script":"kask/scripts/check-x.sh","test_pin":"tests/x.rs","legitimate_work_check":"","legitimate_work_limit":"","rules_trap":null}],"require_ratchets":true,"iteration":1},"expected":[0,0,0,0,0,0,0,1,"iterate"]}
+  {"gate":"SA-1","case":"iteration-3-open-stops","env":{"findings":[{"id":"R-01","file_line":"","verified":true,"evidence":"e","falsifier":"f","severity":"fyi","constraint_force":"Informational","remedy":""}],"surfaces":[{"id":"S1","status":"checked","reason":"","receipts":["r"]}],"layers":[{"id":1,"verdict":"live","enforcement_point":"a.rs:1"}],"ratchet_proposals":[],"require_ratchets":false,"iteration":3},"expected":[1,0,0,0,0,0,0,0,"stop-and-report"]}
+  {"gate":"SA-1","case":"zero-iteration-refused","env":{"findings":[],"surfaces":[],"layers":[],"ratchet_proposals":[],"require_ratchets":false,"iteration":0},"expected":[0,0,0,0,0,0,0,0,"invalid-sa1-inputs"]}
   ```
 
 `done` → step 5. `iterate` → re-enter the step owning the open count (sweeps,
@@ -223,6 +301,48 @@ Then SA-2 (the harness floor gate, D): call `lisp_eval` over the harness JSONL a
 
 SA-2 false → the run is INVALID: re-run the harness for the missing surface classes or correct the adjudication. A superficial or theatrical run cannot pass SA-2 — the evidence floor is machine-stamped, not agent-attested.
 
+Then SA-3 (the report gate, D): the report's counts and verdict are derived
+from the adjudicated findings and surfaces, never from model arithmetic:
+- form:
+  ```lisp
+  (begin
+    (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x))))))
+    (define text-of (lambda (row key) (if (and (listp row) (stringp (assoc key row))) (assoc key row) "")))
+    (define count-sev (lambda (fs target) (if (is_null fs) 0 (+ (if (string= (text-of (car fs) "severity") target) 1 0) (count-sev (cdr fs) target)))))
+    (define count-status (lambda (ss target) (if (is_null ss) 0 (+ (if (string= (text-of (car ss) "status") target) 1 0) (count-status (cdr ss) target)))))
+    (define number-at (lambda (k) (let ((v (assoc k report_counts))) (and (numberp v) (>= v 0)))))
+    (if (not (and (is-array findings) (is-array surfaces) (is-array report_counts) (stringp report_verdict)))
+        "invalid_sa3_inputs"
+        (let ((b (count-sev findings "blocker"))
+              (s (count-sev findings "should_fix"))
+              (n (count-sev findings "nit"))
+              (f (count-sev findings "fyi"))
+              (c (count-status surfaces "checked"))
+              (nc (count-status surfaces "not_checked")))
+          (let ((v (cond ((> b 0) "fail") ((or (> s 0) (> nc 0)) "conditional") (t "pass"))))
+            (list (list "counts" (list (list "blockers" b) (list "should_fix" s) (list "nit" n) (list "fyi" f) (list "checked" c) (list "not_checked" nc)))
+                  (list "expected_verdict" v)
+                  (list "passed" (and (number-at "blockers") (= (assoc "blockers" report_counts) b)
+                                      (number-at "should_fix") (= (assoc "should_fix" report_counts) s)
+                                      (number-at "nit") (= (assoc "nit" report_counts) n)
+                                      (number-at "fyi") (= (assoc "fyi" report_counts) f)
+                                      (number-at "checked") (= (assoc "checked" report_counts) c)
+                                      (number-at "not_checked") (= (assoc "not_checked" report_counts) nc)
+                                      (string= report_verdict v))))))))
+  ```
+- env: `{ "findings": <adjudicated.findings>, "surfaces": <adjudicated.surfaces>, "report_counts": <report.counts>, "report_verdict": <report.verdict> }`
+- receipts:
+  ```lisp-receipts
+  {"gate":"SA-3","case":"blocker-counts-and-fail-verdict","env":{"findings":[{"severity":"blocker"},{"severity":"should_fix"}],"surfaces":[{"status":"checked"}],"report_counts":{"blockers":1,"should_fix":1,"nit":0,"fyi":0,"checked":1,"not_checked":0},"report_verdict":"fail"},"expected":{"counts":{"blockers":1,"should_fix":1,"nit":0,"fyi":0,"checked":1,"not_checked":0},"expected_verdict":"fail","passed":true}}
+  {"gate":"SA-3","case":"should-fix-counts-and-conditional-verdict","env":{"findings":[{"severity":"should_fix"}],"surfaces":[{"status":"checked"}],"report_counts":{"blockers":0,"should_fix":1,"nit":0,"fyi":0,"checked":1,"not_checked":0},"report_verdict":"conditional"},"expected":{"counts":{"blockers":0,"should_fix":1,"nit":0,"fyi":0,"checked":1,"not_checked":0},"expected_verdict":"conditional","passed":true}}
+  {"gate":"SA-3","case":"not-checked-surface-counts","env":{"findings":[],"surfaces":[{"status":"checked"},{"status":"not_checked"}],"report_counts":{"blockers":0,"should_fix":0,"nit":0,"fyi":0,"checked":1,"not_checked":1},"report_verdict":"conditional"},"expected":{"counts":{"blockers":0,"should_fix":0,"nit":0,"fyi":0,"checked":1,"not_checked":1},"expected_verdict":"conditional","passed":true}}
+  {"gate":"SA-3","case":"clean-pass-counts","env":{"findings":[],"surfaces":[{"status":"checked"}],"report_counts":{"blockers":0,"should_fix":0,"nit":0,"fyi":0,"checked":1,"not_checked":0},"report_verdict":"pass"},"expected":{"counts":{"blockers":0,"should_fix":0,"nit":0,"fyi":0,"checked":1,"not_checked":0},"expected_verdict":"pass","passed":true}}
+  {"gate":"SA-3","case":"wrong-model-count-fails","env":{"findings":[{"severity":"blocker"}],"surfaces":[{"status":"checked"}],"report_counts":{"blockers":0,"should_fix":0,"nit":0,"fyi":0,"checked":1,"not_checked":0},"report_verdict":"fail"},"expected":{"counts":{"blockers":1,"should_fix":0,"nit":0,"fyi":0,"checked":1,"not_checked":0},"expected_verdict":"fail","passed":false}}
+  {"gate":"SA-3","case":"wrong-model-verdict-fails","env":{"findings":[{"severity":"blocker"}],"surfaces":[{"status":"checked"}],"report_counts":{"blockers":1,"should_fix":0,"nit":0,"fyi":0,"checked":1,"not_checked":0},"report_verdict":"pass"},"expected":{"counts":{"blockers":1,"should_fix":0,"nit":0,"fyi":0,"checked":1,"not_checked":0},"expected_verdict":"fail","passed":false}}
+  {"gate":"SA-3","case":"missing-count-field-fails","env":{"findings":[],"surfaces":[],"report_counts":{},"report_verdict":"pass"},"expected":{"counts":{"blockers":0,"should_fix":0,"nit":0,"fyi":0,"checked":0,"not_checked":0},"expected_verdict":"pass","passed":false}}
+  {"gate":"SA-3","case":"non-list-findings-invalid","env":{"findings":"oops","surfaces":[],"report_counts":{},"report_verdict":"pass"},"expected":"invalid_sa3_inputs"}
+  ```
+
 ### Step 5 — Report and hardening proposals (Act)
 
 1. Call `render_template`:
@@ -243,7 +363,17 @@ SA-2 false → the run is INVALID: re-run the harness for the missing surface cl
    enforcement can see (when the check script already enforces the behavior,
    a rule is redundant and is not proposed). Proposals are pending operator
    ratification in the algedonic review.
-3. If invoked as `code-review`'s delegate, return the findings as raw
+3. Validate the report's deterministic fields with `SA-3` over the
+   adjudicated findings/surfaces and the report's `counts` and `verdict`;
+   `passed: true` is required. A mismatch returns to the report step — the
+   model never re-counts by hand.
+4. Validate the final report with `SA-1` over the same adjudicated
+   findings/surfaces/layers, the report's `ratchet_proposals`, and
+   `require_ratchets: true`. `done` is required; `iterate` returns to the
+   adjudication or proposal step and re-runs (bound 2), and
+   `stop-and-report` lists the open items. A report without a valid ratchet
+   proposal for every verified should_fix/blocker is not delivered.
+5. If invoked as `code-review`'s delegate, return the findings as raw
    material to the caller.
 
 ### Failure surfacing

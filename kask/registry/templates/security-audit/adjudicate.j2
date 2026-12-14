@@ -48,7 +48,8 @@ report phase compute them.
 6. Verdict every defense layer: `live` with its `enforcement_point`
    (path:line), `recorded_absence` (with the de-advertisement), or
    `no_enforcement_point`. Never report a de-advertised layer as missing
-   machinery — it is a recorded absence.
+   machinery — it is a recorded absence. `live` requires a nonblank
+   `enforcement_point`; the other two states require a nonblank `reason`.
 7. Propose a remedy per finding at should_fix or above: the named structural
    fix, not a restatement of the finding.
 
@@ -78,7 +79,8 @@ Produce `adjudicated` as JSON:
     ],
     "defense_layer_coverage": {
       "layers": [
-        { "id": 1, "name": "capability separation", "verdict": "live", "enforcement_point": "path:line" }
+        { "id": 1, "name": "capability separation", "verdict": "live", "enforcement_point": "path:line", "reason": "" },
+        { "id": 2, "name": "recorded absence example", "verdict": "recorded_absence", "enforcement_point": "", "reason": "why it was de-advertised" }
       ],
       "verdict": "Pass"
     }
