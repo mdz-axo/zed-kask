@@ -677,6 +677,10 @@ impl ThreadsDatabase {
         })
     }
 
+    /// Query by child thread — the durable ledger's read surface. No production
+    /// caller yet; retained so the delegation audit/resume paths can read the
+    /// ledger by child without re-deriving the row mapping (dead in non-test
+    /// builds).
     #[allow(dead_code)]
     pub(crate) fn delegation_execution_by_child(
         &self,
@@ -709,7 +713,6 @@ impl ThreadsDatabase {
         })
     }
 
-    #[allow(dead_code)]
     pub(crate) fn update_delegation_execution(
         &self,
         execution: DelegationExecution,
@@ -797,7 +800,6 @@ impl ThreadsDatabase {
         })
     }
 
-    #[allow(dead_code)]
     pub(crate) fn append_delegation_event(
         &self,
         event: DelegationLedgerEvent,
@@ -967,6 +969,8 @@ impl ThreadsDatabase {
         })
     }
 
+    /// Action-dispatch audit read; exercised by the ledger round-trip test below,
+    /// not yet by a production consumer (dead in non-test builds).
     #[allow(dead_code)]
     pub(crate) fn delegation_actions(
         &self,
@@ -1423,6 +1427,10 @@ impl ThreadsDatabase {
         })
     }
 
+    /// Full ledger read by contract — the durable ledger's read surface. No
+    /// production caller yet; retained so the delegation audit/resume paths can
+    /// replay a contract's events without re-deriving the query (dead in
+    /// non-test builds).
     #[allow(dead_code)]
     pub(crate) fn delegation_ledger(
         &self,
@@ -1435,6 +1443,9 @@ impl ThreadsDatabase {
         })
     }
 
+    /// Ledger read by approval — the durable ledger's read surface. No production
+    /// caller yet; retained for the approval audit path (dead in non-test
+    /// builds).
     #[allow(dead_code)]
     pub(crate) fn delegation_events_by_approval(
         &self,
@@ -1467,6 +1478,8 @@ impl ThreadsDatabase {
         })
     }
 
+    /// Ledger read by event kind; exercised by the ledger round-trip test below,
+    /// not yet by a production consumer (dead in non-test builds).
     #[allow(dead_code)]
     pub(crate) fn delegation_events_by_kind(
         &self,
@@ -1499,6 +1512,8 @@ impl ThreadsDatabase {
         })
     }
 
+    /// Ledger read by checkpoint; exercised by the ledger round-trip test below,
+    /// not yet by a production consumer (dead in non-test builds).
     #[allow(dead_code)]
     pub(crate) fn delegation_events_by_checkpoint(
         &self,

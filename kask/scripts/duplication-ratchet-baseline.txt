@@ -1,4 +1,4 @@
-3793
+3919
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -36,3 +36,17 @@
 # clones (test setup/invoker boilerplate, test_panel constructor mirrors,
 # noop-provider stubs) — the same class adjudicated and left alone on
 # 2026-12-12.
+#
+# 2026-12-14: 3793 -> 3919. The baseline had already fallen behind on
+# origin/main: the 53 commits that landed after the 2026-12-13 refresh
+# measure 3866 (+73), and the 37 unpushed commits at this refresh measure
+# 3919 (+53). Pair-level review of the delta: the growth is dominated by
+# inline test boilerplate (agent.rs/thread.rs/tests/mod.rs test modules,
+# the research and curator tool_behavior suites, hkask-regulation
+# cycle/metacognition tests) — the class adjudicated and left alone on
+# 2026-12-12/13. The production-side pairs are the new delegation-ledger
+# query surface (one select_bound row mapping per query method) and small
+# tool-wrapper shapes, i.e. the idiomatic/deliberate repetition already
+# accepted on 2026-12-12; sampled pairs surfaced no new structural clone
+# class requiring consolidation. Verified by two consecutive gate scans
+# (3919, reproduced) plus an independent jscpd 5.4.0 run at the same tree.

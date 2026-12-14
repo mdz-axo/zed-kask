@@ -1,4 +1,5 @@
 crates/agent/src/agent.rs:2
+crates/agent/src/delegation_ledger.rs:6
 crates/agent/src/tools/evals/fixtures/from_pixels_constructor/before.rs:3
 crates/agent/src/tools/evals/fixtures/translate_doc_comments/before.rs:3
 crates/agent_ui/src/thread_metadata_store.rs:1
@@ -6,9 +7,6 @@ crates/cli/src/main.rs:1
 crates/context_server/src/client.rs:1
 crates/docs_preprocessor/src/main.rs:1
 crates/editor/src/element.rs:1
-crates/edit_prediction_cli/src/anthropic_client.rs:2
-crates/edit_prediction_cli/src/lib.rs:1
-crates/edit_prediction_cli/src/openai_client.rs:2
 crates/edit_prediction_cli/src/split_commit.rs:1
 crates/edit_prediction_context/src/editable_context.rs:1
 crates/edit_prediction_metrics/src/patch_metrics.rs:3
@@ -30,10 +28,8 @@ crates/gpui/src/queue.rs:1
 crates/gpui/src/scene.rs:6
 crates/gpui/src/taffy.rs:3
 crates/gpui_wgpu/src/wgpu_renderer.rs:4
-crates/gpui_windows/src/direct_write.rs:1
 crates/project/src/debugger/dap_store.rs:1
 crates/project/src/lsp_store.rs:1
-crates/settings_ui/src/pages/external_agents_page.rs:3
 crates/tabular_data_preview/src/settings.rs:1
 crates/title_bar/src/onboarding_banner.rs:1
 crates/zed/src/visual_test_runner.rs:1
