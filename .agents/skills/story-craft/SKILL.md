@@ -30,17 +30,16 @@ embedded ontology ladder (`onto_anchor` verified 2026-11-18):
   never as a live drafting slot-filler.
 - **SUMO / CSO anchors:** `sumo:Literature` (literary merit of
   `FictionalText` vs. mechanical plot), `cso:ontology`.
-- **Pending bare-term rulings:** bare English `narratology`,
-  `focalization`, `fabula`, `plot`, and `setting` currently resolve to
-  coarse `5w1h_core` in `onto_anchor`; this skill addresses GOLEM via
-  prefixed `gc:` URIs and `derived:narrative` until operator rulings are
-  added to `hkask-bridge-ontology/src/derived.rs`.
+- **Bare-term rulings:** `narratology` and `plot` resolve on the derived rung
+  (verified 2026-12-14); bare `focalization`, `fabula`, and `setting` remain
+  coarse `5w1h_core` pending operator rulings. This skill addresses GOLEM via
+  prefixed `gc:` URIs and `derived:narrative` until those rulings are added to
+  `hkask-bridge-ontology/src/derived.rs`.
 - **Flower & Hayes (1981)** (`doi:10.58680/ccc198115885`): recursive
   *Planning*, *Translating*, *Reviewing*, and *Monitoring* — never mix
   Translating with Reviewing in one pass.
 - **Genette (1980)** *Narrative Discourse* (Order, Duration/Ellipsis,
-  Mood/Focalization, Voice) and **Mann & Thompson (1988)** RST
-  (`doi:10.1515/text.1.1988.8.3.243`).
+  Mood/Focalization, Voice).
 - **Phelan (1989)** *Reading People, Reading Plots* (Mimetic, Thematic,
   and Synthetic dimensions of character — operationalizes "melt, don't
   map").
@@ -315,10 +314,12 @@ Act:   Phase 5 (author-declared convergence; author Final Say & Local Rule-Break
 
 ### Phase 5 — Converge, Continuity & Learning (Act)
 
-1. **Convergence is author-declared.** There is no review-pass cap. Iterate
-   while the author finds it useful; stop on request. Prose and continuity
-   instruments inform the author; they never declare convergence or failure
-   on their own.
+1. **Convergence is author-declared, with an autonomous bound.** There is no
+   fixed review-pass cap, but the agent runs at most three review passes per
+   cycle before stopping to ask the author whether to continue; the author may
+   raise or lower that bound explicitly. Prose and continuity instruments
+   inform the author; they never declare convergence or failure on their own.
+   The author's Final Say is unchanged.
 2. **Post-draft GOLEM continuity (optional, on finished episodes):**
    When the author approves a finished episode, run `corpus_chunk` →
    `corpus_tag_chunks` → `corpus_extract_assertions` to index
