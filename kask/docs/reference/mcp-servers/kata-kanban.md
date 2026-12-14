@@ -46,11 +46,16 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   and native pre-spawn approval through `spawn_agent.delegation_contract`:
   verified task/goal binding, envelope approval plus assignment approval for
   co-managed work, exact delegate-field matching, parent-bounded tool
-  ceilings, and an approved bundle persisted in `SubagentContext`. Contracts
-  carrying checkpoints, write paths, or network access are refused before the
-  prompt; read paths and resource budgets are displayed but not enforced.
-  Resume, checkpoints, runtime budgets, path/network policy enforcement, the
-  full receipt ledger, and live-team efficacy claims remain out of scope.
+  ceilings, and an approved bundle persisted in `SubagentContext`. Phase 2B's
+  first slice adds optional approval/checkpoint validity fields, an additive
+  delegation execution/approval ledger in the agent `threads.db` (not this
+  server's SQLCipher database), and an execution-key claim so an idempotent
+  retry returns the existing child instead of creating a duplicate. Contracts
+  carrying checkpoints, write paths, or network access are still refused
+  before the prompt; read paths and resource budgets remain displayed but not
+  enforced. Resume, approval renewal/expiry, checkpoints, runtime budgets,
+  path/network policy enforcement, the full receipt-event ledger, and
+  live-team efficacy claims remain out of scope.
 
 ## Storage and credentials
 

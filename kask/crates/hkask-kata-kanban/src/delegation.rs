@@ -39,6 +39,11 @@ pub struct DelegationContract {
     pub stop_conditions: Vec<StopCondition>,
     pub recovery_policy: RecoveryPolicy,
     pub closure_policy: ClosurePolicy,
+    /// Optional lifetime of envelope/assignment approvals, in seconds.
+    /// Absent for contracts written before Phase 2B; those approvals use the
+    /// host's default validity window and are never silently reused after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_ttl_seconds: Option<u64>,
 }
 
 impl DelegationContract {
@@ -66,7 +71,11 @@ impl DelegationContract {
         )?;
         unique(&self.stop_conditions, "stop_conditions")?;
         self.recovery_policy.validate()?;
-        self.closure_policy.validate()
+        self.closure_policy.validate()?;
+        if let Some(ttl) = self.approval_ttl_seconds {
+            require(ttl >= 1, "approval_ttl_seconds must be positive")?;
+        }
+        Ok(())
     }
 
     pub fn digest(&self) -> Result<String, DelegationError> {
@@ -344,6 +353,10 @@ pub struct DelegationCheckpoint {
     pub required_approver: RequiredApprover,
     pub evidence_required: Vec<String>,
     pub on_timeout: TimeoutDisposition,
+    #[serde(default, skip_serializing_if = "CheckpointTrigger::is_manual")]
+    pub trigger: CheckpointTrigger,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
 }
 
 impl DelegationCheckpoint {
@@ -354,6 +367,10 @@ impl DelegationCheckpoint {
             nonempty(evidence, "checkpoint evidence ID")?;
         }
         unique(&self.evidence_required, "checkpoint.evidence_required")?;
+        self.trigger.validate()?;
+        if let Some(timeout) = self.timeout_seconds {
+            require(timeout >= 1, "checkpoint timeout_seconds must be positive")?;
+        }
         require(
             management_mode != ManagementMode::CoManaged
                 || !self.consequential
@@ -379,6 +396,39 @@ pub enum RequiredApprover {
 pub enum TimeoutDisposition {
     Suspend,
     Terminate,
+}
+
+/// When a checkpoint becomes a gate. `Manual` is the Phase 2A-compatible
+/// default: the child requests it explicitly. `BeforeTool` gates the named
+/// tool; `BeforeCompletion` gates acceptance of the worker result.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CheckpointTrigger {
+    #[default]
+    Manual,
+    BeforeTool {
+        tool: DelegationToolIdentity,
+        #[serde(default = "default_checkpoint_once")]
+        once: bool,
+    },
+    BeforeCompletion,
+}
+
+impl CheckpointTrigger {
+    fn is_manual(&self) -> bool {
+        matches!(self, Self::Manual)
+    }
+
+    fn validate(&self) -> Result<(), DelegationError> {
+        if let Self::BeforeTool { tool, .. } = self {
+            tool.validate()?;
+        }
+        Ok(())
+    }
+}
+
+fn default_checkpoint_once() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -627,6 +677,82 @@ pub enum NativeReceiptIssuer {
     NativeHost,
 }
 
+/// Native record that an approval is no longer reusable. Revocation is a
+/// human-only decision; it is never inferred from model input.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DelegationApprovalRevocation {
+    pub schema_version: String,
+    pub revocation_id: String,
+    pub target_approval_id: String,
+    pub contract_digest: String,
+    pub approver: DelegationActor,
+    pub revoked_at: DateTime<Utc>,
+    pub reason: String,
+    pub native_receipt: NativeReceipt,
+}
+
+impl DelegationApprovalRevocation {
+    pub fn validate(&self) -> Result<(), DelegationError> {
+        require(
+            self.schema_version == DELEGATION_APPROVAL_VERSION,
+            "schema_version must be delegation-approval-v1",
+        )?;
+        nonempty(&self.revocation_id, "revocation_id")?;
+        nonempty(&self.target_approval_id, "target_approval_id")?;
+        require(
+            is_sha256(&self.contract_digest),
+            "revocation contract digest is malformed",
+        )?;
+        require(
+            self.approver.kind == ActorKind::Human,
+            "revocation approver must be human",
+        )?;
+        nonempty(&self.reason, "revocation reason")?;
+        require(
+            !self.native_receipt.receipt_id.is_empty()
+                && is_sha256(&self.native_receipt.digest)
+                && self.native_receipt.issuer == NativeReceiptIssuer::NativeHost,
+            "revocation native receipt is malformed",
+        )
+    }
+}
+
+/// A fresh native approval that replaces an expired approval for the same
+/// contract digest. The replacement's own `supersedes_approval_id` names the
+/// prior approval; the wrapper keeps the lineage explicit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DelegationApprovalRenewal {
+    pub schema_version: String,
+    pub renewal_id: String,
+    pub superseded_approval_id: String,
+    pub approval: DelegationApproval,
+}
+
+impl DelegationApprovalRenewal {
+    pub fn validate(&self, contract: &DelegationContract) -> Result<(), DelegationError> {
+        require(
+            self.schema_version == DELEGATION_APPROVAL_VERSION,
+            "schema_version must be delegation-approval-v1",
+        )?;
+        nonempty(&self.renewal_id, "renewal_id")?;
+        nonempty(&self.superseded_approval_id, "superseded_approval_id")?;
+        require(
+            self.approval.supersedes_approval_id.as_deref()
+                == Some(self.superseded_approval_id.as_str()),
+            "renewal must supersede the named approval",
+        )?;
+        require(
+            self.approval.contract_id == contract.contract_id
+                && self.approval.contract_digest == contract.digest()?
+                && self.approval.decision == ApprovalDecision::Approved,
+            "renewal approval does not match the contract",
+        )?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApprovedDelegation {
@@ -800,7 +926,7 @@ fn approval_require(condition: bool, message: impl Into<String>) -> Result<(), D
     }
 }
 
-fn canonical_json_sha256<T: Serialize>(value: &T) -> Result<String, DelegationError> {
+pub fn canonical_json_sha256<T: Serialize>(value: &T) -> Result<String, DelegationError> {
     let canonical = serde_jcs::to_string(value)
         .map_err(|error| DelegationError::Canonicalization(error.to_string()))?;
     Ok(format!("{:x}", Sha256::digest(canonical.as_bytes())))
@@ -847,6 +973,55 @@ mod tests {
     const CO_MANAGED: &str = include_str!(
         "../../../registry/evals/kanban-task-management/delegation/stage-a/base/contract.co-managed.json"
     );
+    const CHECKPOINT: &str = include_str!(
+        "../../../registry/evals/kanban-task-management/delegation/stage-a/base/contract.checkpoint.json"
+    );
+
+    #[test]
+    fn checkpoint_defaults_preserve_phase_2a_contracts() {
+        let contract: DelegationContract =
+            serde_json::from_str(CHECKPOINT).expect("checkpoint fixture deserializes");
+        contract.validate().expect("checkpoint fixture is valid");
+        let checkpoint = &contract.checkpoints[0];
+        assert!(checkpoint.trigger.is_manual());
+        assert_eq!(checkpoint.timeout_seconds, None);
+        let value = serde_json::to_value(&contract).expect("checkpoint serializes");
+        assert!(value["checkpoints"][0].get("trigger").is_none());
+        assert!(value["checkpoints"][0].get("timeout_seconds").is_none());
+        assert!(value.get("approval_ttl_seconds").is_none());
+    }
+
+    #[test]
+    fn phase_2b_validity_fields_round_trip() {
+        let mut contract: DelegationContract =
+            serde_json::from_str(CO_MANAGED).expect("co-managed fixture deserializes");
+        contract.approval_ttl_seconds = Some(300);
+        contract.checkpoints.push(DelegationCheckpoint {
+            checkpoint_id: "cp1".into(),
+            description: "Approve the synthesis".into(),
+            consequential: true,
+            required_approver: RequiredApprover::Human,
+            evidence_required: vec!["ev1".into()],
+            on_timeout: TimeoutDisposition::Suspend,
+            trigger: CheckpointTrigger::BeforeTool {
+                tool: DelegationToolIdentity::Builtin {
+                    name: "read_file".into(),
+                },
+                once: true,
+            },
+            timeout_seconds: Some(30),
+        });
+        contract.validate().expect("extended contract is valid");
+        let restored: DelegationContract = serde_json::from_str(
+            &serde_json::to_string(&contract).expect("extended contract serializes"),
+        )
+        .expect("extended contract round-trips");
+        assert_eq!(restored, contract);
+
+        let mut invalid = contract;
+        invalid.approval_ttl_seconds = Some(0);
+        assert!(invalid.validate().is_err());
+    }
 
     #[test]
     fn delegation_contract_fixture_digest() {

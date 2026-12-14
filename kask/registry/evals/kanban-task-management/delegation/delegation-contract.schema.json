@@ -192,7 +192,8 @@
         "curator_may_close": { "const": false },
         "native_human_required_for_goal_closure": { "const": true }
       }
-    }
+    },
+    "approval_ttl_seconds": { "type": ["integer", "null"], "minimum": 1 }
   },
   "$defs": {
     "sha256": {
@@ -266,8 +267,26 @@
           "items": { "type": "string", "minLength": 1 },
           "uniqueItems": true
         },
-        "on_timeout": { "enum": ["suspend", "terminate"] }
+        "on_timeout": { "enum": ["suspend", "terminate"] },
+        "trigger": { "$ref": "#/$defs/checkpointTrigger" },
+        "timeout_seconds": { "type": ["integer", "null"], "minimum": 1 }
       }
+    },
+    "checkpointTrigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["manual", "before_tool", "before_completion"] },
+        "tool": { "$ref": "#/$defs/toolIdentity" },
+        "once": { "type": "boolean", "default": true }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "before_tool" } } },
+          "then": { "required": ["tool"] }
+        }
+      ]
     },
     "artifactRequirement": {
       "type": "object",

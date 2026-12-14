@@ -502,6 +502,14 @@ struct GlobalThreadsDatabase(Shared<Task<Result<Arc<ThreadsDatabase>, Arc<anyhow
 impl Global for GlobalThreadsDatabase {}
 
 impl ThreadsDatabase {
+    pub(crate) fn connection(&self) -> &Arc<Mutex<Connection>> {
+        &self.connection
+    }
+
+    pub(crate) fn executor(&self) -> &BackgroundExecutor {
+        &self.executor
+    }
+
     pub fn connect(cx: &mut App) -> Shared<Task<Result<Arc<ThreadsDatabase>, Arc<anyhow::Error>>>> {
         if cx.has_global::<GlobalThreadsDatabase>() {
             return cx.global::<GlobalThreadsDatabase>().0.clone();
@@ -618,6 +626,93 @@ impl ThreadsDatabase {
             )
         "})?()
         .map_err(|e| e.context("Failed to create thread_spawn_edges table"))?;
+
+        // zed-kask: D135 Phase 2B — durable delegation executions, a
+        // sequence-chained approval/lifecycle ledger, and per-action
+        // idempotency records. Additive CREATE TABLE IF NOT EXISTS: Phase 2A
+        // databases gain the tables on open with no data migration.
+        connection.exec(indoc! {"
+            CREATE TABLE IF NOT EXISTS delegation_executions (
+                execution_key TEXT PRIMARY KEY,
+                contract_id TEXT NOT NULL,
+                contract_digest TEXT NOT NULL,
+                parent_thread_id TEXT NOT NULL,
+                child_thread_id TEXT,
+                task_id TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                data_json TEXT NOT NULL
+            )
+        "})?()
+        .map_err(|e| e.context("Failed to create delegation_executions table"))?;
+        connection
+            .exec(indoc! {"
+                CREATE INDEX IF NOT EXISTS delegation_executions_child
+                ON delegation_executions (child_thread_id)
+            "})
+            .and_then(|mut statement| statement())
+            .map_err(|e| e.context("Failed to create delegation_executions child index"))?;
+        connection
+            .exec(indoc! {"
+                CREATE INDEX IF NOT EXISTS delegation_executions_contract
+                ON delegation_executions (contract_digest)
+            "})
+            .and_then(|mut statement| statement())
+            .map_err(|e| e.context("Failed to create delegation_executions contract index"))?;
+        connection.exec(indoc! {"
+                CREATE TABLE IF NOT EXISTS delegation_ledger (
+                    ledger_key TEXT NOT NULL,
+                    contract_digest TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    event_id TEXT NOT NULL UNIQUE,
+                    kind TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL,
+                    actor_json TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    approval_id TEXT,
+                    prev_event_digest TEXT,
+                    event_digest TEXT NOT NULL,
+                    PRIMARY KEY (ledger_key, sequence)
+                )
+            "})?()
+        .map_err(|e| e.context("Failed to create delegation_ledger table"))?;
+        connection
+            .exec(indoc! {"
+                CREATE INDEX IF NOT EXISTS delegation_ledger_contract
+                ON delegation_ledger (contract_digest)
+            "})
+            .and_then(|mut statement| statement())
+            .map_err(|e| e.context("Failed to create delegation_ledger contract index"))?;
+        connection
+            .exec(indoc! {"
+                CREATE INDEX IF NOT EXISTS delegation_ledger_approval
+                ON delegation_ledger (approval_id)
+            "})
+            .and_then(|mut statement| statement())
+            .map_err(|e| e.context("Failed to create delegation_ledger approval index"))?;
+        connection
+            .exec(indoc! {"
+                CREATE INDEX IF NOT EXISTS delegation_ledger_kind
+                ON delegation_ledger (kind)
+            "})
+            .and_then(|mut statement| statement())
+            .map_err(|e| e.context("Failed to create delegation_ledger kind index"))?;
+        connection.exec(indoc! {"
+            CREATE TABLE IF NOT EXISTS delegation_actions (
+                execution_key TEXT NOT NULL,
+                action_id TEXT NOT NULL,
+                run_index INTEGER NOT NULL,
+                tool_name TEXT NOT NULL,
+                tool_use_id TEXT NOT NULL,
+                state TEXT NOT NULL,
+                result_json TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (execution_key, action_id)
+            )
+        "})?()
+        .map_err(|e| e.context("Failed to create delegation_actions table"))?;
 
         // Additive column migration for databases created before
         // per-message storage (PRAGMA-checked, the D87 pattern). Scoped so
@@ -833,7 +928,7 @@ impl ThreadsDatabase {
     /// failure is logged, never silently discarded. Shared by saves, the
     /// legacy first-open migration, and the legacy backfill so a crash can
     /// never leave a format marker pointing at partially-written rows.
-    fn in_transaction(
+    pub(crate) fn in_transaction(
         connection: &Connection,
         operation: &str,
         unit: impl FnOnce() -> Result<()>,
