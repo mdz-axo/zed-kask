@@ -5,8 +5,10 @@ contract:
     task_description: string
     steps: string[]
     available_oracles: string[]
+    step_tags: object[]
   output:
     step_model: string[]
+    step_tags: object[]
     routing_plan: object[]
 ---
 You are routing a task across the region space. The four regions cross the
@@ -30,16 +32,16 @@ Task: {{ task_description }}
 
 {% if steps %}Provided decomposition:
 {% for s in steps %}- {{ s }}
-{% endfor %}{% else %}No decomposition provided — derive a minimal step model first (3 to 7 steps), each one line, phrased as an action.
+{% endfor %}{% else %}No decomposition provided — derive a minimal step model (3 to 7 steps), each one line, phrased as an action. When `step_tags` is empty, emit only that `step_model` with `routing_plan: []` and `step_tags: []`; the caller classifies each step with `pragmatic-semantics/semantics-route-step` and re-renders with the tags. Do not invent a routing plan without tags.
 {% endif %}Available oracles and tools: {{ available_oracles|join(", ") }}.
 
-Routing rule, applied per step: if the input is formal and the answer is
-pinned, route to the deterministic tool and name the oracle. If the input is
-messy and the output is formal, the model proposes and a deterministic gate
-iterates — name both. If the output is semantic and a cheap boundary check
-exists, gate at the boundary. If the output is semantic and no cheap oracle
-exists, use the probabilistic tool, carry a verification state, and name the
-calibration mechanism.
+{% if step_tags %}Per-step process tags from `pragmatic-semantics/semantics-route-step` (authoritative for the D/P axis; do not reclassify them):
+{{ step_tags|tojson }}
+
+Use each tag's `regime` as the process axis: `D` is deterministic, and every `P:*` regime is probabilistic. Decide only the representation axis (syntactic form vs semantic meaning), then combine them:
+- syntactic + D -> SD; syntactic + any P regime -> SP
+- semantic + D -> Sem-D; semantic + any P regime -> Sem-P
+Carry each tag's `oracle`, `critique`, `mismatch_diseases`, and `reasoning` into the `step_tags` sidecar unchanged; never silently relabel a mismatch disease. Use the tag's oracle as the row's collapse path: a `D` or `P:propose-verify` row names it as `gate`; a `P:probabilistic` row names the server as `gate` on SP and as `verification_state` on Sem-P unless a separate boundary gate exists; a `P:forecast` row carries its resolution mechanism in `verification_state` and names a gate only for a cross-region handoff.{% else %}No per-step process tags were supplied. If `steps` is empty, emit the derivation response described above. If `steps` is nonempty, stop and name the missing tags; do not emit a routing plan.{% endif %}
 
 Role catalog: operator — spec authority, scope changes, acceptance, goal
 scoring; the collapse path for semantic questions that change what the work
@@ -49,6 +51,16 @@ agent — the traverse: generate, gate, carry verification states.
 Emit one JSON object with exactly this shape:
 {
   "step_model": ["<one line per step, derived or confirmed>"],
+  "step_tags": [
+    {
+      "step": 1,
+      "regime": "D | P:propose-verify | P:probabilistic | P:forecast",
+      "oracle": "<the named oracle, gate, server or resolution mechanism>",
+      "critique": "<what checks this label>",
+      "mismatch_diseases": ["<flagged diseases, each naming its step>"],
+      "reasoning": "<why this regime matches>"
+    }
+  ],
   "routing_plan": [
     {
       "step": 1,
@@ -64,10 +76,4 @@ Emit one JSON object with exactly this shape:
   ]
 }
 
-Every step lists its prior-step dependencies. Every non-Sem-P step names a gate;
-a Sem-P step may carry a null gate only when it has no cheap oracle and then it
-names `verification_state`. A cross-region dependency always names the consuming
-step's handoff gate. Every scope-changing Sem-P step sets `changes_scope: true`
-and names the operator checkpoint question. Deriving the plan from the region
-definitions rather than habit is the point of the exercise. Produce only the
-JSON object.
+`step_tags` must contain exactly one entry per `step_model` row, in the same order, with `step` equal to the numeric row id; if the supplied tags do not match, stop and name the mismatch rather than emitting a routing plan. Every step lists its prior-step dependencies. Every non-Sem-P step names a gate; a Sem-P step may carry a null gate only when it has no cheap oracle and then it names `verification_state`. A cross-region dependency always names the consuming step's handoff gate. Every scope-changing Sem-P step sets `changes_scope: true` and names the operator checkpoint question. Produce only the JSON object.
