@@ -81,5 +81,17 @@ LEAN
 }
 grep -Fq 'warning: declaration uses `sorry`' "$scratch/trust.log"
 grep -Eq "'hole' depends on axioms: \[sorryAx\]" "$scratch/trust.log"
-grep -Eq "'compiled' depends on axioms: \[.*native_decide" "$scratch/trust.log"
-printf 'trust: sorryAx and native_decide dependency surfaced\n'
+if grep -Eq "'compiled' does not depend on any axioms" "$scratch/trust.log"; then
+    echo 'native_decide proof incorrectly reported axiom-free' >&2
+    cat "$scratch/trust.log" >&2
+    exit 1
+fi
+# Policy name: Lean.ofReduceBool. Lean 4.34.0 names native_decide's generated
+# axiom `compiled._native.native_decide.ax_1_1`; accept either spelling, but
+# require the dependency line and never accept an axiom-free claim.
+grep -Eq "'compiled' depends on axioms: \[.*(Lean\.ofReduceBool|native_decide)" "$scratch/trust.log" || {
+    echo 'native_decide computation axiom not disclosed' >&2
+    cat "$scratch/trust.log" >&2
+    exit 1
+}
+printf 'trust: sorryAx and native-decide computation dependency surfaced\n'
