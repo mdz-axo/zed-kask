@@ -19,10 +19,12 @@ hardening; fixes flow through separately authorized work.
   Output Handling, LLM06:2025 Excessive Agency, LLM07:2025 System Prompt
   Leakage, LLM08:2025 Vector and Embedding Weaknesses, LLM09:2025
   Misinformation, LLM10:2025 Unbounded Consumption.
-- **MITRE ATLAS v5.1** — adversarial techniques, including AML.T0051 prompt
-  injection (direct and **indirect**), AML.T0099 AI agent tool data poisoning,
-  AML.T0100 AI agent clickbait, AML.T0101 data destruction via AI agent tool
-  invocation.
+- **MITRE ATLAS v5.1** — adversarial techniques from the pinned
+  `v5.1.0` data (`https://raw.githubusercontent.com/mitre-atlas/atlas-data/v5.1.0/dist/ATLAS.yaml`):
+  AML.T0051 LLM Prompt Injection (direct and **indirect**),
+  AML.T0053 AI Agent Tool Invocation, AML.T0010 AI Supply Chain Compromise,
+  AML.T0050 Command and Scripting Interpreter. `AML.T0099`, `AML.T0100`, and
+  `AML.T0101` are not present in that release and are not cited.
 - **NIST SSDF SP 800-218A** — the secure-development process frame (the PW
   group owns threat modeling and security review; the RV group owns the
   respond-to-vulnerabilities loop this skill's hardening proposals feed).
@@ -47,12 +49,17 @@ map-surface phase walks the rows that intersect the target):
 | S2 | Credential resolution and keychain boundary | LLM02, LLM06 | — | Live: two-tier resolution with `permission_denied` contract (`kask/crates/hkask-mcp-server/src/server/credentials.rs:76`, `kask/crates/hkask-keystore/src/keychain.rs:425`) |
 | S3 | Arbitrary-JSON MCP tool inputs | LLM01, LLM06 | AML.T0051 | Live: `AnyJsonValue` contract, schema validation, closed vocabularies, typed `McpToolError` boundary |
 | S4 | Path containment and traversal (file tools, template rendering, server path params) | LLM06 | — | Live: `tool_permissions` canonicalize + symlink-escape detection (`crates/agent/src/tools/tool_permissions.rs`); `render_template` canonicalize+starts_with; symlink alias rejection |
-| S5 | Subprocess execution (terminal, OCR binaries, yt-dlp) | LLM06 | AML.T0101 | Partial: MCP child env isolation (`PASSTHROUGH_ENV_VARS`, `kask/crates/hkask-mcp/src/runtime.rs`); fixed binaries for OCR; terminal gated by approval prompts |
-| S6 | Supply chain (cargo dependencies, downloaded media) | LLM03 | AML.T0099 | Configured: `cargo-deny`/`cargo-audit` installed; `kask/deny.toml` (advisories, unmaintained bans — kask-workspace scoped, scheduled re-review 2026-11-04); gate red at 2026-10-24 (stale advisory ignore + sources check — remediation follow-up); yt-dlp downloads remote media |
-| S7 | Excessive agency / destructive tools (delete, git operations, destructive gallery mode) | LLM06 | AML.T0101 | Partial: approval prompts, sensitive-settings detection, sandbox write grants |
+| S5 | Subprocess execution (terminal, OCR binaries, yt-dlp) | LLM06 | AML.T0050 | Partial: MCP child env isolation (`PASSTHROUGH_ENV_VARS`, `kask/crates/hkask-mcp/src/runtime.rs`); fixed binaries for OCR; terminal gated by approval prompts |
+| S6 | Supply chain (cargo dependencies, downloaded media) | LLM03 | AML.T0010 | Configured: `cargo-deny`/`cargo-audit` installed; `kask/deny.toml` (advisories, unmaintained bans — kask-workspace scoped, scheduled re-review 2026-11-04); gate red at 2026-10-24 (stale advisory ignore + sources check — remediation follow-up); yt-dlp downloads remote media |
+| S7 | Excessive agency / destructive tools (delete, git operations, destructive gallery mode) | LLM06 | AML.T0053 | Partial: approval prompts, sensitive-settings detection, sandbox write grants |
 | S8 | Secret exposure via logs and responses | LLM02 | — | Contract-enforced (`log::warn!` rules, no `.ok()?` collapse) — review-level, not CI |
 | S9 | System prompt and context leakage to inference providers | LLM07 | — | Provider-side; disclosed data-sharing boundary |
 | S10 | Unbounded consumption (inference spend, runaway loops) | LLM10 | — | Partial: Regulation budgets, skill iteration bounds |
+
+ATLAS identifiers in this catalog were exact-ID checked against the pinned
+`v5.1.0` YAML on 2026-12-14: `AML.T0010`, `AML.T0050`, `AML.T0051`, and
+`AML.T0053` are present; `AML.T0099`, `AML.T0100`, and `AML.T0101` are absent.
+No later-release mapping is substituted.
 
 ## Defense-layer catalog (evidence-evolved)
 
