@@ -397,25 +397,36 @@ from the adjudicated findings and surfaces, never from model arithmetic:
        }
      }
      ```
-2. Produce the report: verdict driven by blocker presence, findings grouped by
-   severity, coverage honesty (`checked` / `not_checked` / `residual_risk` —
-   never a bare clean bill), defense-layer coverage verdicts, and one ratchet
-   proposal per confirmed finding at severity should-fix or above — each
-   proposal names the selftest-pinned check script and the test pin (the
-   mechanical ratchet), plus a `legitimate_work_check`: a concrete legitimate
-   input or workload the control must still allow and a check that fails if it
-   over-blocks, validated by a mutation check (seed an over-broad version of
-   the control and confirm the benign check fails); when no benign workload is
-   definable, the proposal records the scope limit instead of a vacuous case.
-   A `.rules` trap is added only when the code-first test passes — the behavior
-   is genuine agent-side discipline no mechanical
-   enforcement can see (when the check script already enforces the behavior,
-   a rule is redundant and is not proposed). Proposals are pending operator
-   ratification in the algedonic review.
-3. Validate the report's deterministic fields with `SA-3` over the
+2. Write the returned `narrative` object to a file and assemble the final
+   report deterministically:
+   ```bash
+   bash kask/scripts/security-audit-report.sh \
+     --adjudicated <adjudicated.json> --narrative <narrative.json> \
+     --out <report.json>
+   ```
+   The narrative carries the summary prose, coverage honesty (`checked` /
+   `not_checked` / `residual_risk` — never a bare clean bill), and ratchet
+   proposals. The assembler computes `counts` and `verdict` from
+   `adjudicated.findings`/`surfaces`, copies
+   `adjudicated.defense_layer_coverage`, and preserves the exact report schema;
+   the model never transcribes a count or derives the verdict. The prose leads
+   with blockers, then the defense-layer coverage verdict, then residual risk.
+   Produce one ratchet proposal per confirmed finding at severity should-fix
+   or above — each proposal names the selftest-pinned check script and the test
+   pin (the mechanical ratchet), plus a `legitimate_work_check`: a concrete
+   legitimate input or workload the control must still allow and a check that
+   fails if it over-blocks, validated by a mutation check (seed an over-broad
+   version of the control and confirm the benign check fails); when no benign
+   workload is definable, the proposal records the scope limit instead of a
+   vacuous case. A `.rules` trap is added only when the code-first test passes
+   — the behavior is genuine agent-side discipline no mechanical enforcement
+   can see (when the check script already enforces the behavior, a rule is
+   redundant and is not proposed). Proposals are pending operator ratification
+   in the algedonic review.
+3. Validate the assembled report's deterministic fields with `SA-3` over the
    adjudicated findings/surfaces and the report's `counts` and `verdict`;
-   `passed: true` is required. A mismatch returns to the report step — the
-   model never re-counts by hand.
+   `passed: true` is required. A mismatch returns to assembly/adjudication —
+   the model never re-counts by hand.
 4. Validate the final report with `SA-1` over the same adjudicated
    findings/surfaces/layers, the report's `ratchet_proposals`, and
    `require_ratchets: true`. `done` is required; `iterate` returns to the
@@ -449,7 +460,7 @@ Act:   report — coverage honesty + ratchet proposals; re-enter the step owning
 | `map-surface.j2` | PLAN — map the audit target to assets, entry points, priority surfaces with OWASP LLM and ATLAS anchors, and the enforced ratchet entries to skip, producing the surface_map object the probe phase walks. |
 | `probe.j2` | DO — prescribe deterministic evidence sweeps for each priority surface in the surface_map, requiring known-positive instrument validation before any zero-match sweep result is trusted, and shape the raw_findings ledger the adjudicate phase consumes. |
 | `adjudicate.j2` | CHECK — adjudicate raw sweep findings into evidence-backed verdicts carrying a falsifier, constraint-force severity, spot re-verification status, and defense-layer coverage verdicts, leaving count arithmetic to lisp_eval. |
-| `report.j2` | ACT — compose the audit report with coverage honesty (checked / not_checked / residual_risk), a verdict driven by blocker presence, and ratchet proposals for operator ratification, each pairing its positive-violation check with a mutation-validated legitimate-work check (or a recorded scope limit), never claiming a comprehensive security audit or certification. |
+| `report.j2` | ACT — compose the narrative, coverage-honesty and ratchet-proposal fragment; `security-audit-report.sh` deterministically adds counts and verdict and assembles the exact report schema for operator ratification, never claiming a comprehensive security audit or certification. |
 
 ## Regression case
 
@@ -464,7 +475,10 @@ unvalidated probe row, a `checked` S3 with no validated S3 row, a missing
 run header → `invalid` naming each; a `checked` S6 (outside the harness
 classes) is not a problem; a complete validated set → `floor_met`. `bash
 kask/scripts/security-audit-probe-suite.sh --selftest` must exit 0 (all
-probes detect their planted fixtures).
+probes detect their planted fixtures). `bash
+kask/scripts/security-audit-report.sh --selftest` must exit 0: blocker,
+should-fix, not-checked and clean fixtures reproduce the same counts/verdict
+as SA-3, and a malformed narrative is refused.
 
 ## Constraints
 

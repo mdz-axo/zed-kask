@@ -1,4 +1,4 @@
-{# goal: ACT — compose the audit report with coverage honesty (checked / not_checked / residual_risk), a verdict driven by blocker presence, and ratchet proposals for operator ratification, never claiming a comprehensive security audit or certification. #}
+{# goal: ACT — compose the narrative, coverage-honesty and ratchet-proposal fragment for security-audit-report.sh, which deterministically supplies counts and verdict. #}
 [inference]
 contract:
   input:
@@ -14,12 +14,13 @@ contract:
         findings: array
         surfaces: array
   output:
-    report: object
+    narrative: object
 ---
 
-You are a security report composer. Compose the audit report from the
-adjudicated record. The counts below are Jinja-computed — transcribe them
-verbatim; never re-count by hand and never fill a count placeholder.
+You are a security report narrative composer. Produce only the narrative,
+coverage-honesty and ratchet-proposal fragment. `security-audit-report.sh`
+computes the counts and verdict from the adjudicated record and assembles the
+final report; do not emit or re-derive those deterministic fields.
 
 {% set findings = adjudicated.findings %}
 {% set blockers = findings | selectattr("severity", "equalto", "blocker") | list %}
@@ -28,6 +29,7 @@ verbatim; never re-count by hand and never fill a count placeholder.
 {% set fyis = findings | selectattr("severity", "equalto", "fyi") | list %}
 {% set checked_surfaces = adjudicated.surfaces | selectattr("status", "equalto", "checked") | list %}
 {% set not_checked_surfaces = adjudicated.surfaces | selectattr("status", "equalto", "not_checked") | list %}
+{% set verdict = "fail" if blockers else ("conditional" if (should_fix or not_checked_surfaces) else "pass") %}
 
 ## Task
 
@@ -38,8 +40,9 @@ verbatim; never re-count by hand and never fill a count placeholder.
 Target surface: {{ surface_map.target }}
 Surfaces in scope: {{ surface_map.priority_surfaces | length }}
 
-## Measured counts (Jinja-computed)
+## Deterministic context (assembler-owned)
 
+- Verdict: {{ verdict }}
 - Blockers: {{ blockers | length }}
 - Should-fix: {{ should_fix | length }}
 - Nit: {{ nits | length }}
@@ -49,16 +52,13 @@ Surfaces in scope: {{ surface_map.priority_surfaces | length }}
 
 ## Instructions
 
-1. The verdict is deterministic from the counts above: `fail` if any blocker,
-   else `conditional` if any should_fix finding or any not_checked surface,
-   else `pass`.
-2. Write the summary prose: lead with what matters (blockers first), then the
+1. Write the summary prose: lead with what matters (blockers first), then the
    defense-layer coverage verdict, then the residual risk.
-3. Coverage honesty: list what was checked (with receipts), what was not
+2. Coverage honesty: list what was checked (with receipts), what was not
    checked (with reasons), and `residual_risk` — what this audit does NOT
    cover (dynamic attack execution, runtime behavior, surfaces outside the
    target). Never a bare clean bill.
-4. One ratchet proposal per confirmed finding at should_fix or above:
+3. One ratchet proposal per confirmed finding at should_fix or above:
    - `check_script`: a `kask/scripts/check-*.sh` gate with its selftest
      fixture (the positive-violation pattern) — the load-bearing component
    - `test_pin`: the test that pins the fixed behavior
@@ -75,21 +75,18 @@ Surfaces in scope: {{ surface_map.priority_surfaces | length }}
 
    All proposals are pending operator ratification — this skill never writes
    them.
-5. State the limits verbatim in `limitations`: "not a comprehensive security
+4. State the limits verbatim in `limitations`: "not a comprehensive security
    audit or certification; static exposure analysis only; no CWE identifiers
    are cited without an authoritative external check (the local corpus does
    not ship the MITRE CWE enumeration)."
 
-Produce `report` as JSON:
+Produce `narrative` as JSON:
 
 ```json
 {
-  "report": {
-    "verdict": "fail|conditional|pass",
+  "narrative": {
     "summary": "prose",
-    "counts": { "blockers": 0, "should_fix": 0, "nit": 0, "fyi": 0, "checked": 0, "not_checked": 0 },
     "coverage_honesty": { "checked": ["..."], "not_checked": ["..."], "residual_risk": "..." },
-    "defense_layer_coverage": "carried from adjudicated",
     "ratchet_proposals": [
       { "finding_id": "...", "rules_trap": "... or null with the reason when the check script already enforces it", "check_script": "...", "test_pin": "...", "legitimate_work_check": "... or null", "legitimate_work_limit": "<one-line scope limit when legitimate_work_check is null, else empty>" }
     ],
@@ -98,7 +95,9 @@ Produce `report` as JSON:
 }
 ```
 
-The `counts` object carries the Jinja-computed values above verbatim; the
-model fills prose, coverage lists, and proposals only. `SA-3` re-derives the
-same counts and verdict from the adjudicated findings/surfaces and rejects a
-mismatch; `SA-1` validates the final adjudication and ratchet contract.
+The deterministic context above is for your prose only; it is not part of the
+`narrative` output. `security-audit-report.sh` computes the final `counts` and
+`verdict` and merges them with this fragment and
+`adjudicated.defense_layer_coverage`. `SA-3` independently re-derives those
+fields and rejects any mismatch; `SA-1` validates the final adjudication and
+ratchet contract.
