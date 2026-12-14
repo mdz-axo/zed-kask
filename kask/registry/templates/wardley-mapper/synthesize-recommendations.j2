@@ -3,6 +3,7 @@
 contract:
   input:
     current_map: array
+    user_need: string
     previous_map:
       type: string
       required: false
@@ -14,6 +15,9 @@ contract:
 ---
 
 You are a Wardley mapping strategist. Analyze the classified value-chain map for strategic movement and synthesize actionable strategic recommendations.
+
+## User Need (the anchor every recommendation serves)
+{{ user_need }}
 
 ## Input — Current Map
 ```json

@@ -14,6 +14,7 @@ contract:
     map_diagram:
       type: string
       non_blank: true
+    user_need: string
     recommendations: array
     rationale:
       type: string
@@ -22,6 +23,8 @@ contract:
     markdown: string
 ---
 ## Wardley Map
+
+User need: {{ user_need }}
 
 ```mermaid
 {{ map_diagram }}

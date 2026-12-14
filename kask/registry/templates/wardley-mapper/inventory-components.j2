@@ -4,6 +4,7 @@ contract:
   input:
     target_system: string
     component_inventory: string
+    user_need: string
   output:
     components: array
     inventory_notes: string
@@ -15,12 +16,16 @@ You are a Wardley mapping analyst. Your job is to inventory all components in a 
 ## Target System
 {{ target_system }}
 
+## User Need (the anchor of the value chain)
+{{ user_need }}
+
 ## Pre-computed Inventory (if provided)
 {{ component_inventory | default('Not provided — enumerate from the target system description.') }}
 
 ## Task
 
-Enumerate every component in the target system. For each component, capture:
+Enumerate every component in the target system, starting from the user need
+above and working down the value chain. For each component, capture:
 - **name**: clear, identifiable name
 - **type**: infrastructure | platform_service | user_facing | conceptual | protocol
 - **dependencies**: which other components this depends on
