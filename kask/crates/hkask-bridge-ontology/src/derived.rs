@@ -2790,6 +2790,8 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "phase change",
             "phase boundary",
             "phase crossover",
+            "critical transition",
+            "first order transition",
         ],
         identity: "a qualitative change in a system's macroscopic state as a control parameter crosses a boundary: nonanalytic thermodynamic behavior (continuous) or phase coexistence with hysteresis (first-order)",
         definition: "Ehrenfest classification as sharpened by Onsager and Wilson: a continuous transition is marked by a vanishing order parameter and diverging susceptibility/correlation length; a first-order transition by discontinuous order parameter, coexistence, and hysteresis. In zed-kask it names the class of phenomenon the `patterns` skill diagnoses, never a license to call every regime shift a phase transition without an order parameter, a control parameter and a signature. The nameable violation: 'tipping point' used as an unanchored metaphor for any sudden change.",
@@ -2894,6 +2896,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "turing pattern formation",
             "turing instability",
             "reaction-diffusion pattern",
+            "reaction diffusion",
         ],
         identity: "stable spatial patterns arising when a homogeneous steady state of a reaction-diffusion system destabilizes under differential diffusion (activator-inhibitor), selecting a characteristic wavelength",
         definition: "Turing's 1952 mechanism: diffusion, normally homogenizing, destabilizes a well-mixed homogeneous state when the inhibitor diffuses sufficiently faster than the activator, yielding stationary periodic patterns (spots, stripes, labyrinths) with a selected wavelength. In zed-kask it is the reference for spot/stripe biological and chemical pattern claims: requires a candidate activator/inhibitor pair and a wavelength selection mechanism — a static pattern with no candidate kinetics is analogy, not diagnosis. The nameable violation: stripes 'look Turing' with no activator/inhibitor and no wavelength argument.",
@@ -5429,7 +5432,17 @@ mod tests {
     #[test]
     fn patterns_ruling_2026_12_01_resolves_above_core_with_authority() {
         let cases: &[(&str, &[&str])] = &[
-            ("phase_transition", &["phase transition", "phase change"]),
+            (
+                "phase_transition",
+                &[
+                    "phase transition",
+                    "phase change",
+                    "critical transition",
+                    "critical_transition",
+                    "first order transition",
+                    "first_order_transition",
+                ],
+            ),
             ("order_parameter", &["order parameter"]),
             (
                 "renormalization_group",
@@ -5449,7 +5462,12 @@ mod tests {
             ("collective_motion", &["collective motion", "flocking"]),
             (
                 "reaction_diffusion_pattern",
-                &["turing pattern", "reaction-diffusion pattern"],
+                &[
+                    "turing pattern",
+                    "reaction-diffusion pattern",
+                    "reaction diffusion",
+                    "reaction_diffusion",
+                ],
             ),
             (
                 "kuramoto_synchronization",

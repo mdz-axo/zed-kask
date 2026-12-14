@@ -157,8 +157,10 @@ Every verdict carries exactly these fields. Missing/empty ⇒ PD-1 refuses.
 
 **Tiers are ceilings, not badges.** `measured_signature` requires external or deterministic
 measurement — the agent's own estimate of an exponent or saturation level is
-`structural_analogy` even if fluently argued. `established` requires ≥2 independent
-measurements or one intervention. `certain` does not exist here.
+`structural_analogy` even if fluently argued. `established` requires ≥2
+independent external/deterministic measurements; for the PD-2 gate,
+independence means distinct `source` identifiers. `certain` does not exist
+here.
 
 ## Reference patterns (v1 — eight)
 
@@ -234,30 +236,43 @@ Env: `{ "pattern": "...", "tier": "...", "signature": "...", "rival": "...", "di
 ## PD-2 — tier/evidence discipline gate
 
 `structural_analogy` carries no evidence requirement; `measured_signature` requires ≥1
-external/deterministic evidence triple; `established` requires ≥2. A source of `self` or
+external/deterministic evidence triple; `established` requires ≥2 external
+triples with distinct `source` identifiers. A source of `self` or
 `agent_estimate` never counts. Triples are `[observable, value, source]`.
 
 Form:
 
 ```
 (begin
+  (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x))))))
+  (define external (lambda (e)
+    (and (listp e) (= (length e) 3)
+         (stringp (car e)) (not (string= (car e) ""))
+         (stringp (car (cdr (cdr e))))
+         (not (string= (car (cdr (cdr e))) ""))
+         (not (string= (car (cdr (cdr e))) "self"))
+         (not (string= (car (cdr (cdr e))) "agent_estimate")))))
   (define count-ext (lambda (es)
     (if (is_null es) 0
-        (let ((e (car es)))
-          (+ (if (and (listp e) (= (length e) 3)
-                      (stringp (car e)) (not (string= (car e) ""))
-                      (stringp (car (cdr (cdr e))))
-                      (not (string= (car (cdr (cdr e))) ""))
-                      (not (string= (car (cdr (cdr e))) "self"))
-                      (not (string= (car (cdr (cdr e))) "agent_estimate")))
-                  1 0)
-             (count-ext (cdr es)))))))
-  (define ext (count-ext (if (is_null evidence) (list) evidence)))
-  (cond
-    ((string= tier "structural_analogy") true)
-    ((string= tier "measured_signature") (>= ext 1))
-    ((string= tier "established") (>= ext 2))
-    (true false)))
+        (+ (if (external (car es)) 1 0)
+           (count-ext (cdr es))))))
+  (define sources-of (lambda (es)
+    (if (is_null es) (list)
+        (if (external (car es))
+            (cons (car (cdr (cdr (car es)))) (sources-of (cdr es)))
+            (sources-of (cdr es))))))
+  (define unique (lambda (xs)
+    (if (is_null xs) (list)
+        (if (member (car xs) (cdr xs))
+            (unique (cdr xs))
+            (cons (car xs) (unique (cdr xs)))))))
+  (let ((es (if (is-array evidence) evidence (list))))
+    (let ((ext (count-ext es)) (sources (unique (sources-of es))))
+      (cond
+        ((string= tier "structural_analogy") true)
+        ((string= tier "measured_signature") (>= ext 1))
+        ((string= tier "established") (and (>= ext 2) (>= (length sources) 2)))
+        (true false)))))
 ```
 
 Env: `{ "tier": "...", "evidence": [[obs, value, source], ...] | null }`. Returns boolean.
@@ -268,6 +283,7 @@ Env: `{ "tier": "...", "evidence": [[obs, value, source], ...] | null }`. Return
 {"gate":"PD-2","case":"measured-self-only-refused","env":{"tier":"measured_signature","evidence":[["gamma","about 1.2","agent_estimate"]]},"expected":false}
 {"gate":"PD-2","case":"measured-zero-evidence-refused","env":{"tier":"measured_signature","evidence":[]},"expected":false}
 {"gate":"PD-2","case":"established-one-external-refused","env":{"tier":"established","evidence":[["gamma","1.24","lab scan 2026-11"]]},"expected":false}
+{"gate":"PD-2","case":"established-same-source-refused","env":{"tier":"established","evidence":[["gamma","1.24","lab scan 2026-11"],["nu","0.63","lab scan 2026-11"]]},"expected":false}
 {"gate":"PD-2","case":"established-two-external-passes","env":{"tier":"established","evidence":[["gamma","1.24","lab scan 2026-11"],["nu","0.63","finite-size scaling, external dataset A"]]},"expected":true}
 {"gate":"PD-2","case":"unknown-tier-refused","env":{"tier":"certain","evidence":[]},"expected":false}
 ```
