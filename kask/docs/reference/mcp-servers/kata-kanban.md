@@ -1,7 +1,7 @@
 ---
 title: "Kata Kanban MCP Server Reference"
 audience: [developers, architects]
-last_updated: 2026-12-11
+last_updated: 2026-12-14
 version: "0.40.2"
 status: "Active"
 domain: "Composition"
@@ -64,7 +64,10 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   checkpoint is requested through `ask_user`, which the contract must grant,
   so the native checkpoint decision precedes the question itself. The additive
   `delegation_actions` table and serde-defaulted execution fields extend the
-  queryable ledger without a SQL migration. Stage C and live-team efficacy
+  queryable ledger without a SQL migration. Native-thread calls verify
+  task/goal ownership against the trusted `GoalHost.execution_owner`, because
+  per-session native-thread WebIDs cannot own durable work; external/foreign
+  actors are checked directly and fail closed. Stage C and live-team efficacy
   claims remain out of scope.
 
 ## Storage and credentials
