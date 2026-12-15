@@ -3966,9 +3966,10 @@ pub(crate) fn context_injector_for(agent_id: Option<&AgentId>) -> Option<Arc<dyn
 
 /// Per-turn instrument-affordance injector (D94 — spec B).
 ///
-/// Called from `run_turn_internal` for `UserPrompt`/`Subagent` intents with
-/// the turn's user prompt and the model-invocable skill catalog (read fresh
-/// from the published `SkillIndex`). Returns a bounded block naming the
+/// Invoked by `AffordanceHook` at `BeforeModelRequest` for
+/// `UserPrompt`/`Subagent` intents with the turn's user prompt and the
+/// model-invocable skill catalog (read fresh from the published
+/// `SkillIndex`). Returns a bounded block naming the
 /// task-matched skill candidates and the exact instrument handles, appended
 /// at the END of the request — the highest-attention position, immediately
 /// before generation. This converts skill discovery from recall (the
@@ -4030,7 +4031,7 @@ pub fn affordance_catalog(cx: &gpui::App) -> Vec<(String, String)> {
 
 /// Thread condenser — compresses incoming tool results at ingestion time (D8).
 ///
-/// Called from the tool-result handling path in `run_turn_internal`.
+/// Applied by `CondenserHook` at `AfterTool`.
 /// When set, tool output text is compressed before being stored in the
 /// `AgentMessage.tool_results`. When `None`, tool results are stored verbatim.
 ///
@@ -6696,8 +6697,9 @@ mod internal_tests {
     }
 
     /// D94 — the affordance injector's process-global hook: unwired reads
-    /// None; wiring returns the exact instance. OnceLock, so all wiring
-    /// assertions stay in ONE test (the InertInjector precedent). The
+    /// None; wiring returns the exact instance. The wiring is re-settable
+    /// `TurnHookDependencies`, so all wiring assertions stay in ONE test
+    /// (the InertInjector precedent). The
     /// inert impl keeps the permanent wiring observationally inert for
     /// parallel tests — and the call site additionally gates on
     /// `kask.affordance.enabled` (default false), so no other test can
@@ -6767,9 +6769,10 @@ mod internal_tests {
 
     /// An injector that recalls nothing. Wiring it must be observationally
     /// inert for the turn loop — `inject_context` returns no messages, so the
-    /// `!injected.is_empty()` guard in `run_turn_internal` splices nothing.
-    /// This lets the dispatch test below wire the process-global OnceLock
-    /// hooks without perturbing parallel tests in this binary.
+    /// `!injected_messages.is_empty()` guard in `turn_loop.rs` splices
+    /// nothing. This lets the dispatch test below wire the re-settable
+    /// `TurnHookDependencies` hooks without perturbing parallel tests in
+    /// this binary.
     struct InertInjector;
 
     impl ContextInjector for InertInjector {
@@ -6791,14 +6794,15 @@ mod internal_tests {
     /// injector, and the curator falls back to the user injector while the
     /// curator injector is unwired (graceful degradation — curator-scoped
     /// recall degrades to user-scoped recall, not to none). The unwired
-    /// state reads `None` for every thread. The hooks are OnceLocks, so all
-    /// wiring assertions stay in ONE test; the injectors are inert so the
-    /// permanent wiring cannot change any other test's behavior.
+    /// state reads `None` for every thread. The wiring is re-settable
+    /// `TurnHookDependencies`, so all wiring assertions stay in ONE test;
+    /// the injectors are inert so the permanent wiring cannot change any
+    /// other test's behavior.
     ///
-    /// NOT covered: the turn-loop injection site (`thread.rs`
-    /// `run_turn_internal` — splicing the injected messages into the
-    /// request after the system prompt) is not pinned here; this pins the
-    /// dispatch function the site calls.
+    /// NOT covered: the turn-loop injection site (`turn_loop::run_turn` —
+    /// splicing the injected messages into the request after the system
+    /// prompt) is not pinned here; this pins the dispatch function the site
+    /// calls.
     #[test]
     fn context_injector_dispatches_by_agent_id() {
         // Unwired degradation: no injector for any thread.

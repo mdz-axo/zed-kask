@@ -19,7 +19,7 @@ use crate::turn_hooks::{
 
 /// Retrieves curator/user memory and appends it to the request's injected
 /// messages. Replaces the `CONTEXT_INJECTOR`/`CURATOR_CONTEXT_INJECTOR`
-/// globals and the inline D8 block in `run_turn_internal`.
+/// globals and the inline D8 block in the turn driver.
 pub(crate) struct MemoryInjectionHook;
 
 impl MemoryInjectionHook {
@@ -538,7 +538,11 @@ impl TurnHook for TitleHook {
 }
 
 fn extract_title_pragma(messages: &[Arc<crate::thread::Message>]) -> Option<String> {
-    let pattern = regex::Regex::new(r#"(?s)<!--pragma\[title\]\s*(\{.*?\})\s*-->"#).ok()?;
+    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let pattern = PATTERN.get_or_init(|| {
+        regex::Regex::new(r#"(?s)<!--pragma\[title\]\s*(\{.*?\})\s*-->"#)
+            .expect("title pragma pattern")
+    });
     for message in messages.iter().rev() {
         let crate::thread::Message::Agent(agent) = message.as_ref() else {
             continue;

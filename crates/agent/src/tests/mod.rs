@@ -5319,7 +5319,7 @@ async fn test_streaming_tool_completes_when_llm_stream_ends_without_final_input(
 
     // Send a stream error WITHOUT ever sending is_input_complete = true.
     // Before the fix, this would deadlock: the tool waits for more partials
-    // (or cancellation), run_turn_internal waits for the tool, and the sender
+    // (or cancellation), the turn loop waits for the tool, and the sender
     // keeping the channel open lives inside RunningTurn.
     fake.send_last_error(
         &model,
@@ -5332,7 +5332,7 @@ async fn test_streaming_tool_completes_when_llm_stream_ends_without_final_input(
     );
     fake.end_last(&model);
 
-    // Advance past the retry delay so run_turn_internal retries.
+    // Advance past the retry delay so the turn loop retries.
     cx.executor()
         .advance_clock(crate::maximum_retry_delay_with_jitter(Duration::from_secs(
             5,
@@ -5524,7 +5524,7 @@ async fn test_non_streaming_tool_partial_input_then_retryable_error_flushes_prov
     );
     fake.end_last(&model);
 
-    // Advance past the retry delay so run_turn_internal retries.
+    // Advance past the retry delay so the turn loop retries.
     // The retry uses exponential_backoff(1) = 5s + jitter (up to 10% = 0.5s).
     // Advance by 6s to clear the jitter window.
     cx.executor().advance_clock(Duration::from_secs(6));
@@ -6818,7 +6818,7 @@ async fn nostr_client_server_tools_are_absent_on_private_threads(cx: &mut TestAp
 
 /// zed-kask: D100 (review finding F2) — the mark-change-mid-turn
 /// interaction on the tool perimeter. The perimeter is re-evaluated per
-/// REQUEST ITERATION (`refresh_turn_tools` inside `run_turn_internal`),
+/// REQUEST ITERATION (`refresh_turn_tools` inside `turn_loop::run_turn`),
 /// tighter than the register's "per turn": a mark flipped while a turn
 /// runs still leaves the pre-flip tool map live for the rest of the
 /// current iteration (pinned here — `has_tool` stays true across the

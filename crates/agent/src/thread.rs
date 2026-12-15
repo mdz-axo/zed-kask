@@ -4643,29 +4643,35 @@ impl Thread {
             title_missing,
             auto_generate_titles,
             cumulative_usage,
-        ) = this
-            .update(cx, |thread, cx| {
-                let context_server_tool_names: std::collections::HashSet<String> = thread
-                    .context_server_registry
-                    .read(cx)
-                    .servers()
-                    .flat_map(|(_, tools)| tools.keys())
-                    .map(|name| name.to_string())
-                    .collect();
-                let messages = thread.messages[message_ix.min(thread.messages.len())..].to_vec();
-                let title_missing = thread.title.is_none();
-                let auto_generate_titles =
-                    AgentSettings::get_global(cx).auto_generate_thread_titles;
-                (
-                    thread.kask.turn_hooks().clone(),
-                    context_server_tool_names,
-                    messages,
-                    title_missing,
-                    auto_generate_titles,
-                    thread.cumulative_token_usage(),
-                )
-            })
-            .ok()?;
+        ) = match this.update(cx, |thread, cx| {
+            let context_server_tool_names: std::collections::HashSet<String> = thread
+                .context_server_registry
+                .read(cx)
+                .servers()
+                .flat_map(|(_, tools)| tools.keys())
+                .map(|name| name.to_string())
+                .collect();
+            let messages = thread.messages[message_ix.min(thread.messages.len())..].to_vec();
+            let title_missing = thread.title.is_none();
+            let auto_generate_titles = AgentSettings::get_global(cx).auto_generate_thread_titles;
+            (
+                thread.kask.turn_hooks().clone(),
+                context_server_tool_names,
+                messages,
+                title_missing,
+                auto_generate_titles,
+                thread.cumulative_token_usage(),
+            )
+        }) {
+            Ok(state) => state,
+            Err(error) => {
+                log::warn!(
+                    target: "agent.hooks",
+                    "turn-end hooks skipped: thread read failed: {error}"
+                );
+                return None;
+            }
+        };
         let mut title_update = None;
         let mut turn_end = crate::turn_hooks::TurnEndContext {
             messages: &messages,
