@@ -6248,6 +6248,12 @@ async fn private_local_model_integration_persists_memory_reports_provenance_and_
     struct TestPrivateMemory {
         stored: std::sync::Mutex<Vec<String>>,
         fail_writes: std::sync::atomic::AtomicBool,
+        /// Thread ids this test owns; injection is scoped to them so a
+        /// concurrently running request-building test never receives this
+        /// test's stored notes through the process-global injector (the
+        /// InertInjector precedent — the `!injected.is_empty()` guard
+        /// splices nothing for foreign threads).
+        owned_thread_ids: std::sync::Mutex<Vec<String>>,
     }
 
     impl crate::ThreadMemoryPort for TestPrivateMemory {
@@ -6279,13 +6285,19 @@ async fn private_local_model_integration_persists_memory_reports_provenance_and_
     impl crate::ContextInjector for TestPrivateMemory {
         fn inject_context(
             &self,
-            _thread_id: &str,
+            thread_id: &str,
             _user_prompt: &str,
             private_context: bool,
         ) -> std::pin::Pin<
             Box<dyn std::future::Future<Output = Vec<crate::InjectedContextMessage>> + Send + '_>,
         > {
-            let notes = if private_context {
+            let owned = self
+                .owned_thread_ids
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id == thread_id);
+            let notes = if private_context && owned {
                 self.stored.lock().unwrap().clone()
             } else {
                 Vec::new()
@@ -6325,6 +6337,7 @@ async fn private_local_model_integration_persists_memory_reports_provenance_and_
     let memory = Arc::new(TestPrivateMemory {
         stored: std::sync::Mutex::new(Vec::new()),
         fail_writes: std::sync::atomic::AtomicBool::new(false),
+        owned_thread_ids: std::sync::Mutex::new(Vec::new()),
     });
     crate::set_memory_port(Some(memory.clone()));
     crate::set_context_injector(Some(memory.clone()));
@@ -6353,6 +6366,13 @@ async fn private_local_model_integration_persists_memory_reports_provenance_and_
         thread.set_private_inference(true, cx);
         thread
     });
+
+    // The injector serves only this test's threads (see TestPrivateMemory).
+    memory
+        .owned_thread_ids
+        .lock()
+        .unwrap()
+        .push(thread.read_with(cx, |thread, _| thread.id().to_string()));
 
     // (1) Explicit private-memory write + (2) verified provenance on locked qwen3:1.7b.
     let msg_id_1 = ClientUserMessageId::new();
