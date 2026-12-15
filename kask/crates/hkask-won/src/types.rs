@@ -8,7 +8,6 @@
 use serde::{Deserialize, Serialize};
 
 pub const WON_VERSION: u8 = 1;
-pub const DELIVERY_PROFILE_GIT_NOSTR_V1: &str = "git-nostr-v1";
 pub const SETTLEMENT_PROFILE_2_OF_3_PRESIGNED_V1: &str = "2-of-3-presigned-v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

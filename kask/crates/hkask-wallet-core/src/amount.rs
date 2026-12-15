@@ -12,9 +12,6 @@ use thiserror::Error;
 /// Millisatoshis per satoshi.
 pub const MSAT_PER_SAT: u64 = 1_000;
 
-/// Maximum supply of Bitcoin in satoshis (21,000,000 BTC).
-pub const MAX_BITCOIN_SATS: u64 = 2_100_000_000_000_000;
-
 /// Errors arising from checked amount arithmetic or unit conversion.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AmountError {

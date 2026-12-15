@@ -1,14 +1,10 @@
-//! Shared curator wire contract — canonical server id and registered tool
-//! names for `hkask-mcp-curator`.
+//! Shared curator wire contract — registered tool names for
+//! `hkask-mcp-curator`.
 //!
 //! Consumers (such as `crates/agent/src/templates.rs`'s Curator overlay pin)
 //! read `CURATOR_TOOL_NAMES` here instead of scraping server source files from
 //! disk. The list is pinned against `CuratorServer::tool_router().list_all()`
 //! by `curator_wire_tool_names_match_live_router` in `hkask-mcp-curator`.
-
-/// The curator MCP server's id — MUST match its `id` in
-/// `kask_bridge::mcp_servers::BUILT_IN_MCP_SERVERS`.
-pub const CURATOR_SERVER: &str = "curator";
 
 /// Every tool registered on `CuratorServer::tool_router()`, sorted
 /// alphabetically.
@@ -39,7 +35,6 @@ mod tests {
 
     #[test]
     fn curator_tool_names_are_sorted_and_unique() {
-        assert_eq!(CURATOR_SERVER, "curator");
         assert!(!CURATOR_TOOL_NAMES.is_empty());
         for pair in CURATOR_TOOL_NAMES.windows(2) {
             assert!(
