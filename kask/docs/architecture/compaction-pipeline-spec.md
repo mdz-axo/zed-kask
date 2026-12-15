@@ -2,7 +2,7 @@
 title: "Compaction Pipeline Specification"
 audience: [developers, architects, agents]
 last_updated: 2026-12-15
-version: "1.2.5"
+version: "1.3.0"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, trust, lifecycle]
@@ -26,14 +26,19 @@ entirely.
 
 Compaction replaces a thread's history with an LLM-written summary so the
 thread can continue inside the model's context window. The pipeline's job
-is to make that rescue **always succeed** (any history size) and **cheap**
-(the deterministic stage, not the LLM, removes the bulk). After a
-successful compaction, subsequent requests carry the summary instead of
-the history — this is what accelerates everything downstream.
+is to make that rescue **succeed for any history size** and **cheap** (the
+deterministic stage, not the LLM, removes the bulk), provided the classifier
+model is configured and can disable thinking. After a successful compaction,
+subsequent requests carry the summary instead of the history — this is what
+accelerates everything downstream.
 
 ## Pipeline
 
-Three entry points trigger the same pipeline:
+Three entry points trigger the same pipeline. All three resolve the same
+compaction model: the classifier model from Settings > Kask > Models
+(`kask.models.classifier_model`, or the kask default when absent), never the
+thread model. Privacy-marked threads are the D100 exception and compact on
+their own local model.
 
 1. **Manual** — the operator invokes `/compact` (`Thread::compact`, the
    unconditional target).
@@ -64,16 +69,19 @@ Three entry points trigger the same pipeline:
 
 ```mermaid
 flowchart TD
-    A[Compaction requested] --> B[Build request copy]
-    B --> C[Calibrate byte budget]
-    C --> C2{Preserve prefix & unshrunk fits?}
-    C2 -->|yes| J[Single summary call]
-    C2 -->|no| D[Pre-shrink request copy]
-    D --> D2[Head+tail windowing]
-    D2 --> E{Fits budget?}
-    E -->|yes| J
-    E -->|no, splittable| G[Balanced N segments]
-    E -->|no, indivisible| H[Last-resort elision]
+    A[Compaction requested] --> B[Resolve classifier model]
+    B --> B2{Can disable thinking?}
+    B2 -->|no| X[Refuse: CompactionRequiresNonThinkingModel]
+    B2 -->|yes| C[Build request copy with thinking off]
+    C --> D[Calibrate byte budget]
+    D --> D2{Preserve prefix & unshrunk fits?}
+    D2 -->|yes| J[Single summary call]
+    D2 -->|no| E[Pre-shrink request copy]
+    E --> E2[Head+tail windowing]
+    E2 --> F{Fits budget?}
+    F -->|yes| J
+    F -->|no, splittable| G[Balanced N segments]
+    F -->|no, indivisible| H[Last-resort elision]
     G --> I[Concurrent segment summaries]
     H --> J
     I --> K[Concurrent chronological merge batches]
@@ -84,8 +92,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-COMPACTION-001
-verified_date: 2026-12-09
-verified_against: crates/agent/src/thread.rs:3847@Thread::compact; crates/agent/src/thread.rs:5478@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:5547@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5663@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:129@plan_compaction; crates/agent/src/kask_compaction.rs:224@plan_two_half_compaction; crates/agent/src/kask_compaction.rs:327@merge_batches
+verified_date: 2026-12-15
+verified_against: crates/agent/src/thread.rs:3883@Thread::compact; crates/agent/src/thread.rs:5592@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:5663@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5779@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:143@plan_compaction; crates/agent/src/kask_compaction.rs:238@plan_two_half_compaction; crates/agent/src/kask_compaction.rs:341@merge_batches
 status: VERIFIED
 -->
 
@@ -95,24 +103,37 @@ status: VERIFIED
 
 `build_compaction_request` renders the system prefix, the history, and
 `COMPACTION_PROMPT` (`crates/agent_settings/src/prompts/compaction_prompt.txt`).
-When `PromptCompactionStrategy::PreserveRequestPrefix` is active on the
-thread's own model, tools (`tool_choice: None`), thinking settings, and speed
-are preserved so the provider's prompt cache can hit. Otherwise tools are
-omitted and thinking is disabled when `model.supports_disabling_thinking()` is
-true; reasoning-only models (`supports_thinking && !supports_disabling_thinking`)
-keep thinking enabled at their lowest supported effort level (D37).
+The compaction model is the classifier model from Settings > Kask > Models
+(`kask.models.classifier_model`, or the kask default when absent), never the
+thread model: the thread model may not allow thinking to be turned off, and
+the operator should not have to reason about thinking settings to compact.
+Privacy-marked threads are the D100 exception — they compact on their own
+local model, never the cloud classifier. When
+`PromptCompactionStrategy::PreserveRequestPrefix` is active on the thread's
+own model, tools (`tool_choice: None`) and speed are preserved so the
+provider's prompt cache can hit. Thinking is **always disabled**: compaction
+requires a non-thinking request because reasoning consumes the output budget
+before the summary is written. A classifier model that cannot disable thinking
+(`supports_thinking && !supports_disabling_thinking`) is refused in
+`stream_compaction` before dispatch with `CompactionRequiresNonThinkingModel`,
+which names `kask.models.classifier_model` as the remedy. This supersedes the
+former D37 lowest-effort branch for reasoning-only compaction models.
 
 ### Stage 1 — Budget calibration (`kask_compaction` §2)
 
 - Input capacity: `compaction_input_capacity(max_input_tokens,
   max_total_tokens, max_output_tokens)` of the compaction model.
-- Bytes-per-token: the current history's model-visible bytes over the last
-  completed request's reported input tokens (cache reads included) — the
-  provider's own count of roughly the same content. Trusted only within
-  **[1.0, 4.0] bytes/token**; outside that window the denominator is stale
-  (e.g. a thread rescued after growing past its window) and the measured
-  fallback **2.0** applies (live zed-kask tool output measured 2.0; prose
-  runs ~4).
+- Bytes-per-token: the current history's model-visible bytes over a
+  provider-reported token count — the provider's own count of roughly the
+  same content. Provenance decides the trust rule:
+  - The rescue's **exact** PromptTooLarge rejection count is trusted at any
+    finite positive ratio: it counted this same history, so a high ratio is
+    real density, not a stale denominator.
+  - The last completed request's reported input tokens (cache reads
+    included) are trusted only within **[1.0, 4.5] bytes/token**; outside
+    that window the denominator is stale (e.g. a thread rescued after
+    growing past its window) and the measured fallback **2.0** applies
+    (live zed-kask tool output measured 2.0; prose runs ~4).
 - Budget: `capacity x ratio x 0.85` (safety factor), minus the measured
   per-request overhead (system prefix + instruction + segment-context
   allowance).
@@ -121,7 +142,9 @@ keep thinking enabled at their lowest supported effort level (D37).
   independent of content density. The asymmetry that picks the dense end
   for the fallback: an over-large budget produces a request the provider
   rejects (the failure this pipeline exists to prevent); an over-small
-  budget only adds concurrent segments (cheap wall time).
+  budget adds concurrent segments. Segments are only "cheap wall time"
+  when they can succeed — a mandatory-reasoning model can spend the whole
+  output budget on one segment, which is why the non-thinking guard exists.
 - A capacity below `MIN_COMPACTION_CONTEXT_WINDOW` (80,000 tokens) is not
   a usable budget: no shrink, legacy two-half split, no fit guarantee.
 
@@ -220,7 +243,10 @@ stored original is the ground truth.
   that fit while halving the summary's output demand. A history with no safe
   cut returns Single again and surfaces the original error; an
   already-segmented plan never retries. The retry is bounded to one attempt
-  and commits nothing on failure.
+  and commits nothing on failure. Segment and merge output-limit failures
+  are surfaced without retry — with a non-thinking classifier model, a
+  summary that exhausts the output cap is pathological, and a retry would
+  multiply provider calls without evidence it helps.
 - **Proposed extension — verification-anchored preferred cuts
   (2026-12-10):** [§Verification-anchored compaction](#verification-anchored-compaction-design-note-folded-2026-12-11)
   proposes marking safe cuts that follow verification-class tool results as
@@ -287,14 +313,14 @@ can see directly — the failure mode that hid the previous no-op stage.
 The `Agent Compaction Completed` telemetry event carries the plan and output
 facts needed to diagnose output-limit failures: `plan_kind` (`single`,
 `segments`, `segments_retry`, `single_no_cut`), `budget_bytes`,
-`summary_bytes`, and `output_tokens`. History bytes remain in `ShrinkStats`;
-the four fields are populated on the existing success/failure/cancel emission
-path, with `progress.is_some()` marking the top-level Single/final-merge call
-so concurrent segment calls do not race the telemetry. Because D122 makes the
-telemetry queue inert, `CompactionTelemetry::emit` also writes the same fields
-to the local log at info level (the `Compaction telemetry:` line in
-`Zed-Kask.log`); that line, not the telemetry event, is the durable diagnostic
-surface.
+`summary_bytes`, `output_tokens`, and `reasoning_bytes`. History bytes remain
+in `ShrinkStats`; the fields are populated on the existing
+success/failure/cancel emission path, with `progress.is_some()` marking the
+top-level Single/final-merge call so concurrent segment calls do not race the
+telemetry. Because D122 makes the telemetry queue inert, `CompactionTelemetry::emit` also
+writes the same fields to the local log at info level (the `Compaction
+telemetry:` line in `Zed-Kask.log`); that line, not the telemetry event, is
+the durable diagnostic surface.
 
 ## Failure modes
 
@@ -304,7 +330,10 @@ surface.
 | Stale calibration denominator | Ratio outside trust window → discarded → 2.0 fallback |
 | Content-mix drift after calibration | 0.85 safety factor absorbs it; a segment 400 would surface as a compaction error |
 | Segment cannot fit even fully elided | Typed error, surfaced; compaction fails without committing |
+| Compaction model cannot disable thinking | Refused before dispatch with `CompactionRequiresNonThinkingModel`, naming `kask.models.classifier_model`; no provider call |
 | Single-pass summary reaches the model output limit | One bounded retry through the two-half helper; a no-cut history or a failed retry surfaces the error and commits nothing |
+| Segment summary reaches the model output limit | Surfaced without retry; compaction commits nothing |
+| Merge summary reaches the model output limit | Surfaced without retry; compaction commits nothing |
 | Indivisible history | Single elided call (last resort) |
 | Single message larger than the whole window | Unrescuable by design: stored history is never modified and the trailing prompt is preserved verbatim, so the rescue fires, the retry is rejected again, the once-per-turn bound stops a second rescue, and the turn dies with the usage marking |
 | Transient failure of the rescue compaction | Retries inside the rescue, bounded by the shared `RetryStrategy` machinery (the threshold path retries through the turn loop; the rescue cannot — the loop-top check will not re-fire, and routing through the loop would re-send the known-oversized request). Permanent errors fail the rescue immediately |

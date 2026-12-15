@@ -673,7 +673,8 @@ pub(crate) fn kask_page() -> SettingsPage {
             description: Some(
                 "Configure kask-wide model defaults: default inference model, \
                  embedding model for corpus/memory, classifier model for \
-                 guard/regulation, OCR model for scanned document OCR, and \
+                 guard/regulation and context compaction, OCR model for \
+                 scanned document OCR, and \
                  the media role models (sound annotation, grounded tagging). \
                  These are provider-prefixed strings (e.g. \
                  \"openrouter/z-ai/glm-5.2\") that override the kask built-in defaults."

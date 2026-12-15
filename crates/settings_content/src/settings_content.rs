@@ -2273,6 +2273,12 @@ pub struct KaskMediaSettingsContent {
     pub stream_max_height: Option<u32>,
 }
 
+/// Default classifier model (provider-prefixed) when
+/// `kask.models.classifier_model` is absent. It must be a non-thinking model
+/// or one that can disable thinking: classification and compaction need
+/// output tokens, not reasoning tokens.
+pub const DEFAULT_CLASSIFIER_MODEL: &str = "OpenRouter/z-ai/glm-5.2";
+
 /// Kask-wide model configuration (the `"kask.models"` section in settings.json).
 ///
 /// These fields let the user override the kask defaults for the primary

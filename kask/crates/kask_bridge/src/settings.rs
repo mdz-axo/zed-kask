@@ -11,13 +11,14 @@ use serde::{Deserialize, Serialize};
 use settings::{RegisterSetting, Settings};
 pub use settings_content::{CuratorInteractionMode, WalletNetworkContent};
 use settings_content::{
-    KaskCondenserSettingsContent, KaskCorpusSettingsContent, KaskCuratorSettingsContent,
-    KaskExperimentationSettingsContent, KaskGeneralSettingsContent, KaskMcpSettingsContent,
-    KaskMediaSettingsContent, KaskMemorySettingsContent, KaskModelsSettingsContent,
-    KaskNostrBlossomSettingsContent, KaskNostrGitSettingsContent, KaskNostrRelaySettingsContent,
-    KaskNostrSettingsContent, KaskPrivateInferenceSettingsContent, KaskResearchSettingsContent,
-    KaskScenariosSettingsContent, KaskSecuritySettingsContent, KaskSettingsContent,
-    KaskWalletSettingsContent, NostrGitBackingHostContent, NostrGitVisibilityContent,
+    DEFAULT_CLASSIFIER_MODEL, KaskCondenserSettingsContent, KaskCorpusSettingsContent,
+    KaskCuratorSettingsContent, KaskExperimentationSettingsContent, KaskGeneralSettingsContent,
+    KaskMcpSettingsContent, KaskMediaSettingsContent, KaskMemorySettingsContent,
+    KaskModelsSettingsContent, KaskNostrBlossomSettingsContent, KaskNostrGitSettingsContent,
+    KaskNostrRelaySettingsContent, KaskNostrSettingsContent, KaskPrivateInferenceSettingsContent,
+    KaskResearchSettingsContent, KaskScenariosSettingsContent, KaskSecuritySettingsContent,
+    KaskSettingsContent, KaskWalletSettingsContent, NostrGitBackingHostContent,
+    NostrGitVisibilityContent,
 };
 
 use collections::HashMap;
@@ -783,7 +784,7 @@ impl Default for KaskModelsSettings {
             // need output tokens, not reasoning tokens. glm-5.3-flash is a
             // thinking model that cannot disable it (operator ruling
             // 2026-09-04).
-            classifier_model: "OpenRouter/z-ai/glm-5.2".to_string(),
+            classifier_model: DEFAULT_CLASSIFIER_MODEL.to_string(),
             // No verified generator default (operator ruling 2026-09-11).
             qa_generation_model: String::new(),
             // The dedicated RunPod OCR endpoint (D29); one shared literal with

@@ -14629,6 +14629,7 @@ mod internal_tests {
         cx.update(|cx| {
             let settings_store = SettingsStore::test(cx);
             cx.set_global(settings_store);
+            crate::tests::set_classifier_model(cx, "fake/fake");
 
             LanguageModelRegistry::test(cx)
         })

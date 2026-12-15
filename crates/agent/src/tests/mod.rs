@@ -57,11 +57,26 @@ use util::path;
 pub(crate) mod test_tools;
 use test_tools::*;
 
+/// Point `kask.models.classifier_model` at a test model. Compaction uses
+/// the classifier model, so every test that compacts needs one.
+pub(crate) fn set_classifier_model(cx: &mut App, model: &str) {
+    SettingsStore::update_global(cx, |store, cx| {
+        store
+            .set_user_settings(
+                &format!(r#"{{"kask": {{"models": {{"classifier_model": "{model}"}}}}}}"#),
+                cx,
+            )
+            .result()
+            .expect("classifier model setting should load");
+    });
+}
+
 /// Returns the fake provider that serves the registry's default model.
 pub(crate) fn init_test(cx: &mut TestAppContext) -> Arc<FakeLanguageModelProvider> {
     cx.update(|cx| {
         let settings_store = SettingsStore::test(cx);
         cx.set_global(settings_store);
+        set_classifier_model(cx, "fake/fake");
         LanguageModelRegistry::test(cx)
     })
 }

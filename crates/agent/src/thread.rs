@@ -1815,6 +1815,37 @@ struct EmptyCompactionSummary;
 #[error("Compaction reached the model's output limit; no summary was saved")]
 struct CompactionOutputLimit;
 
+/// Compaction requires a request with thinking disabled. A model that
+/// cannot disable thinking spends the output budget on reasoning before it
+/// writes the summary, so the attempt is refused before dispatch with the
+/// setting that fixes it.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Compaction requires a non-thinking model or a model with thinking turned off; classifier model {model} always thinks. Set kask.models.classifier_model (Settings > Kask > Models) to a model that can turn thinking off."
+)]
+struct CompactionRequiresNonThinkingModel {
+    model: String,
+}
+
+/// The classifier model is the compaction model. An explicitly empty
+/// `kask.models.classifier_model` is the operator's opt-out, so compaction
+/// has no model to use.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Compaction requires the classifier model from Settings > Kask > Models, but it is not configured. Set kask.models.classifier_model to a non-thinking model."
+)]
+struct CompactionClassifierNotConfigured;
+
+/// The configured classifier model could not be resolved to an available
+/// provider model (provider unauthenticated, model absent, or malformed id).
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Compaction classifier model `{model}` is not available. Check that its provider is authenticated and the model exists, or choose another classifier model in Settings > Kask > Models."
+)]
+struct CompactionClassifierUnavailable {
+    model: String,
+}
+
 struct NewThreadSettings {
     profile_id: AgentProfileId,
     profile_downgraded_for_restricted_workspace: bool,
@@ -3856,9 +3887,7 @@ impl Thread {
         id: ClientUserMessageId,
         cx: &mut Context<Self>,
     ) -> Result<mpsc::UnboundedReceiver<Result<ThreadEvent>>> {
-        let model = self
-            .compaction_model(cx)
-            .ok_or_else(|| anyhow!(NoModelConfiguredError))?;
+        let model = self.compaction_model(cx)?;
 
         // Flush any pending message and cancel an in-flight turn before we
         // start, mirroring `run_turn` so a stray completion can't race with the
@@ -4631,6 +4660,7 @@ impl Thread {
                     messages,
                     title_missing,
                     auto_generate_titles,
+                    thread.cumulative_token_usage(),
                 )
             })
             .ok()?;
@@ -4638,6 +4668,8 @@ impl Thread {
         let mut turn_end = crate::turn_hooks::TurnEndContext {
             messages: &messages,
             context_server_tool_names: &context_server_tool_names,
+            end_state,
+            cumulative_usage,
             summary: None,
             title_missing,
             auto_generate_titles,
@@ -5565,8 +5597,10 @@ impl Thread {
         cancellation_rx: watch::Receiver<bool>,
         cx: &mut AsyncApp,
     ) -> Result<ControlFlow<()>> {
-        let Some((model, request, insertion_ix)) = this.update(cx, |this, cx| {
-            let insertion_ix = this.compaction_message_target_ix(cx)?;
+        let resolved = this.update(cx, |this, cx| -> Result<Option<_>> {
+            let Some(insertion_ix) = this.compaction_message_target_ix(cx) else {
+                return Ok(None);
+            };
             let model = this.compaction_model(cx)?;
             let request = this.build_compaction_request(insertion_ix, &model, cx);
             this.current_request_token_usage = TokenUsage::default();
@@ -5576,9 +5610,9 @@ impl Thread {
                 this.pending_compaction_telemetry =
                     this.build_compaction_telemetry("auto", &model, cx);
             }
-            Some((model, request, insertion_ix))
-        })?
-        else {
+            Ok(Some((model, request, insertion_ix)))
+        })?;
+        let Some((model, request, insertion_ix)) = resolved? else {
             return Ok(ControlFlow::Continue(()));
         };
 
@@ -5635,12 +5669,12 @@ impl Thread {
         reported_input_tokens: Option<u64>,
         cx: &mut AsyncApp,
     ) -> Result<PromptTooLargeRescue> {
-        let Some((model, request, insertion_ix)) = this.update(cx, |this, cx| {
+        let resolved = this.update(cx, |this, cx| -> Result<Option<_>> {
             if !this.auto_compaction_enabled(cx) {
-                return None;
+                return Ok(None);
             }
             if this.forced_compaction_target_ix().is_none() {
-                return None;
+                return Ok(None);
             }
             let insertion_ix = this.trailing_user_aware_insertion_ix();
             let model = this.compaction_model(cx)?;
@@ -5650,9 +5684,9 @@ impl Thread {
                 this.pending_compaction_telemetry =
                     this.build_compaction_telemetry("rescue", &model, cx);
             }
-            Some((model, request, insertion_ix))
-        })?
-        else {
+            Ok(Some((model, request, insertion_ix)))
+        })?;
+        let Some((model, request, insertion_ix)) = resolved? else {
             return Ok(PromptTooLargeRescue::NotApplicable);
         };
 
@@ -5762,6 +5796,16 @@ impl Thread {
         if *cancellation_rx.borrow() {
             return Ok(ControlFlow::Break(()));
         }
+        // zed-kask: compaction requires a non-thinking request. A model that
+        // cannot disable thinking spends the output budget on reasoning
+        // before it writes the summary, so refuse before dispatch and name
+        // the setting that fixes it.
+        if model.supports_thinking() && !model.supports_disabling_thinking() {
+            return Err(CompactionRequiresNonThinkingModel {
+                model: model.name().0.to_string(),
+            }
+            .into());
+        }
 
         log::debug!("Running compaction");
         let compaction_id = acp_thread::ContextCompactionId(Uuid::new_v4().to_string().into());
@@ -5791,12 +5835,17 @@ impl Thread {
                     // that caused the rejection, and the 2.0 fallback can
                     // over-budget token-dense content), else the last
                     // completed request's input tokens (cache reads included).
-                    let (last_input_tokens, preserves_request_prefix) = this.update(cx, |thread, _| {
-                        let last_input = match reported_input_tokens {
-                            Some(tokens) => Some(tokens),
+                    // The provenance decides the trust window: the rescue's
+                    // exact count is trusted at any finite ratio.
+                    let (calibration, preserves_request_prefix) = this.update(cx, |thread, _| {
+                        let calibration = match reported_input_tokens {
+                            Some(tokens) => Some(
+                                crate::kask_compaction::CalibrationTokens::ExactRejection(tokens),
+                            ),
                             None => thread
                                 .latest_request_token_usage()
-                                .map(total_input_tokens),
+                                .map(total_input_tokens)
+                                .map(crate::kask_compaction::CalibrationTokens::LastCompleted),
                         };
                         let uses_thread_model = thread.model().is_some_and(|thread_model| {
                             thread_model.provider_id == model.provider_id
@@ -5805,13 +5854,13 @@ impl Thread {
                         let preserves_prefix = uses_thread_model
                             && model.prompt_compaction_strategy()
                                 == PromptCompactionStrategy::PreserveRequestPrefix;
-                        (last_input, preserves_prefix)
+                        (calibration, preserves_prefix)
                     })?;
                     let (merge_shell, planned) = cx.background_spawn(async move {
                         let planned = crate::kask_compaction::plan_compaction(
                             &request,
                             input_capacity,
-                            last_input_tokens,
+                            calibration,
                             preserves_request_prefix,
                         )?;
                         let merge_shell = crate::kask_compaction::merge_request_shell(&request);
@@ -6137,6 +6186,7 @@ impl Thread {
         let mut stream = provider.stream_completion(model, request, &cx).await?;
         let mut summary = String::new();
         let mut usage = TokenUsage::default();
+        let mut reasoning_bytes = 0usize;
         let mut truncated = false;
         let mut refused = false;
         while let Some(event) = stream.next().await {
@@ -6178,6 +6228,12 @@ impl Thread {
                         &reported_model,
                     )?;
                 }
+                LanguageModelCompletionEvent::Thinking { text, .. } => {
+                    reasoning_bytes = reasoning_bytes.saturating_add(text.len());
+                }
+                LanguageModelCompletionEvent::RedactedThinking { data } => {
+                    reasoning_bytes = reasoning_bytes.saturating_add(data.len());
+                }
                 LanguageModelCompletionEvent::Stop(StopReason::MaxTokens) => {
                     truncated = true;
                 }
@@ -6203,6 +6259,7 @@ impl Thread {
                     // later merge's.
                     telemetry.summary_bytes = Some(summary_bytes);
                     telemetry.output_tokens = Some(output_tokens);
+                    telemetry.reasoning_bytes = Some(reasoning_bytes);
                 }
             })?;
         }
@@ -8509,6 +8566,7 @@ impl Thread {
             budget_bytes: None,
             summary_bytes: None,
             output_tokens: None,
+            reasoning_bytes: None,
         })
     }
 
@@ -8609,26 +8667,30 @@ impl Thread {
         Some(end_index)
     }
 
-    fn compaction_model(&self, cx: &App) -> Option<LanguageModel> {
-        // zed-kask: D8 — try_read_global: a harness that never wires the
-        // registry global must not panic here; the thread's own model is
-        // the documented fallback either way.
+    fn compaction_model(&self, cx: &App) -> Result<LanguageModel> {
         // zed-kask: D100 (Seam A) — a privacy-marked thread compacts only
-        // on its own local model: the registry's global compaction model (a
-        // settings-set model that is public by default) is refused
-        // wholesale; the thread's own — gate-enforced local — model is
-        // the only compaction model a marked thread may use (the
-        // falsifier is any private-thread content reaching a public
-        // provider, and compaction dispatches thread content).
+        // on its own local model: the classifier model is a cloud setting
+        // by default, so it is refused wholesale; the thread's own —
+        // gate-enforced local — model is the only compaction model a marked
+        // thread may use (the falsifier is any private-thread content
+        // reaching a public provider, and compaction dispatches thread
+        // content).
         if self.kask.is_private_inference() {
             return self
                 .model()
                 .filter(|model| is_admitted_private_model(model, cx))
-                .cloned();
+                .cloned()
+                .ok_or_else(|| anyhow!(NoModelConfiguredError));
         }
-        LanguageModelRegistry::try_read_global(cx)
-            .and_then(|registry| registry.compaction_model())
-            .or_else(|| self.model().cloned())
+        // zed-kask: the compaction model is the classifier model from
+        // Settings > Kask > Models, never the thread model. The thread model
+        // may not allow thinking to be turned off, and the operator should
+        // not have to reason about thinking settings to compact.
+        let Some(qualified) = classifier_model_setting(cx) else {
+            return Err(CompactionClassifierNotConfigured.into());
+        };
+        resolve_classifier_model(cx, &qualified)
+            .ok_or_else(|| CompactionClassifierUnavailable { model: qualified }.into())
     }
 
     fn build_compaction_request(
@@ -8656,23 +8718,12 @@ impl Thread {
         // Keeping the tool definitions preserves the cached prefix, but
         // compaction can't execute or retain tool calls.
         let tool_choice = (!tools.is_empty()).then_some(LanguageModelToolChoice::None);
-        let (thinking_allowed, thinking_effort) = if preserves_request_prefix {
-            (
-                self.thinking_enabled || !model.supports_disabling_thinking(),
-                self.thinking_effort.clone(),
-            )
-        } else if model.supports_thinking && !model.supports_disabling_thinking() {
-            // zed-kask: D37 — reasoning-only compaction models reject a
-            // thinking-disabled request with 400 InvalidRequest; keep thinking
-            // enabled at the lowest supported effort level.
-            let lowest_effort = model
-                .supported_effort_levels
-                .first()
-                .map(|level| level.value.to_string());
-            (true, lowest_effort)
-        } else {
-            (false, None)
-        };
+        // zed-kask: compaction requires a non-thinking request. Reasoning
+        // consumes the output budget before the summary is written; a model
+        // that cannot disable thinking is refused in `stream_compaction`
+        // before dispatch. This replaces the former D37 branch that kept
+        // reasoning-only compaction models thinking at their lowest effort.
+        let (thinking_allowed, thinking_effort) = (false, None);
 
         let mut request = LanguageModelRequest {
             thread_id: Some(self.id.to_string()),
@@ -8928,6 +8979,39 @@ fn compaction_input_capacity(
 ) -> u64 {
     combined_limit.map_or(input_limit, |combined| {
         input_limit.min(combined.saturating_sub(output_limit.unwrap_or(0)))
+    })
+}
+
+/// The classifier model from Settings > Kask > Models, or the kask default
+/// when the setting is absent. An explicitly empty value is the operator's
+/// opt-out and returns `None`.
+fn classifier_model_setting(cx: &App) -> Option<String> {
+    let configured = cx
+        .global::<settings::SettingsStore>()
+        .merged_settings()
+        .kask
+        .as_ref()
+        .and_then(|kask| kask.models.as_ref())
+        .and_then(|models| models.classifier_model.as_deref());
+    match configured {
+        Some(model) if model.trim().is_empty() => None,
+        Some(model) => Some(model.trim().to_string()),
+        None => Some(settings::DEFAULT_CLASSIFIER_MODEL.to_string()),
+    }
+}
+
+/// Resolve a provider-prefixed classifier model id to an available
+/// `LanguageModel`. Provider ids are case-insensitive (the kask default
+/// spells `OpenRouter`); model ids are exact.
+fn resolve_classifier_model(cx: &App, qualified: &str) -> Option<LanguageModel> {
+    let selected = qualified.parse::<SelectedModel>().ok()?;
+    let registry = LanguageModelRegistry::try_read_global(cx)?;
+    registry.available_models(cx).find(|model| {
+        model
+            .provider_id
+            .0
+            .eq_ignore_ascii_case(&selected.provider.0)
+            && model.id == selected.model
     })
 }
 
@@ -9215,6 +9299,8 @@ struct CompactionTelemetry {
     summary_bytes: Option<usize>,
     /// Output tokens reported for the top-level summarization call.
     output_tokens: Option<u64>,
+    /// Reasoning bytes observed on the top-level summarization stream.
+    reasoning_bytes: Option<usize>,
 }
 
 impl CompactionTelemetry {
@@ -9223,7 +9309,7 @@ impl CompactionTelemetry {
         // diagnostic fields to the local log — the only durable surface for
         // output-limit analysis. Metadata only; never the summary text.
         log::info!(
-            "Compaction telemetry: trigger={} status={} error={:?} thread_id={} prompt_id={} model={} compaction_model={} thinking_effort={:?} max_tokens={} tokens_before={:?} tokens_after={:?} retries={} plan_kind={:?} budget_bytes={:?} summary_bytes={:?} output_tokens={:?}",
+            "Compaction telemetry: trigger={} status={} error={:?} thread_id={} prompt_id={} model={} compaction_model={} thinking_effort={:?} max_tokens={} tokens_before={:?} tokens_after={:?} retries={} plan_kind={:?} budget_bytes={:?} summary_bytes={:?} output_tokens={:?} reasoning_bytes={:?}",
             self.trigger,
             status,
             error,
@@ -9240,6 +9326,7 @@ impl CompactionTelemetry {
             self.budget_bytes,
             self.summary_bytes,
             self.output_tokens,
+            self.reasoning_bytes,
         );
         telemetry::event!(
             "Agent Compaction Completed",
@@ -9263,6 +9350,7 @@ impl CompactionTelemetry {
             budget_bytes = self.budget_bytes,
             summary_bytes = self.summary_bytes,
             output_tokens = self.output_tokens,
+            reasoning_bytes = self.reasoning_bytes,
         );
     }
 }
@@ -12128,13 +12216,13 @@ impl From<UserMessageContent> for acp_v2::ContentBlock {
 mod tests {
     use super::*;
     use crate::tests::set_auto_compact_settings;
+    use crate::tests::set_classifier_model;
     use crate::tests::test_tools::EchoTool;
     use agent_client_protocol::schema::MaybeUndefined;
     use gpui::{TestAppContext, UpdateGlobal};
     use language_model::fake_provider::FakeLanguageModelProvider;
     use language_model::{LanguageModelProviderName, LanguageModelToolUseId};
     use serde_json::json;
-    use settings::LanguageModelProviderSetting;
     use std::sync::Arc;
 
     #[test]
@@ -13100,6 +13188,10 @@ mod tests {
         let fake = cx.update(|cx| {
             let settings_store = settings::SettingsStore::test(cx);
             cx.set_global(settings_store);
+            // Compaction uses the classifier model, not the thread model.
+            // Point it at the fake provider so every compaction test has a
+            // resolvable non-thinking classifier.
+            set_classifier_model(cx, "fake/fake");
 
             LanguageModelRegistry::test(cx)
         });
@@ -13565,12 +13657,6 @@ mod tests {
         finish_tool_round(&fake, &model, Some(900_000), cx);
         finish_compaction(&fake, &model, "summary", cx);
         (thread, fake, model, events)
-    }
-
-    fn set_registry_compaction_model(cx: &mut App, model: Option<LanguageModel>) {
-        LanguageModelRegistry::global(cx).update(cx, |registry, cx| {
-            registry.set_compaction_model(model, cx);
-        });
     }
 
     #[test]
@@ -14623,7 +14709,7 @@ mod tests {
             model.max_token_count = MIN_COMPACTION_CONTEXT_WINDOW - 1;
             model.max_input_tokens = MIN_COMPACTION_CONTEXT_WINDOW - 1;
             model.supports_thinking = true;
-            model.supports_disabling_thinking = false;
+            model.supports_disabling_thinking = true;
         });
         let user_message_id = ClientUserMessageId::new();
         let compact_message_id = ClientUserMessageId::new();
@@ -14657,8 +14743,8 @@ mod tests {
             Some(CompletionIntent::ThreadContextSummarization)
         );
         assert!(
-            compaction_request.thinking_allowed,
-            "reasoning-only compaction model must not receive an implicit disable"
+            !compaction_request.thinking_allowed,
+            "compaction must run with thinking disabled"
         );
         let compaction_texts = request_texts_after_system(&compaction_request.messages);
         assert_eq!(compaction_texts.len(), 3);
@@ -14754,7 +14840,7 @@ mod tests {
             m.max_token_count = MIN_COMPACTION_CONTEXT_WINDOW - 1;
             m.max_input_tokens = MIN_COMPACTION_CONTEXT_WINDOW - 1;
             m.supports_thinking = true;
-            m.supports_disabling_thinking = false;
+            m.supports_disabling_thinking = true;
         });
         let original = two_half_compaction_history();
         thread.update(cx, |thread, cx| {
@@ -14790,7 +14876,7 @@ mod tests {
             })
             .expect("later half");
         for (request, id) in [(earlier, "earlier"), (later, "later")] {
-            assert!(request.thinking_allowed);
+            assert!(!request.thinking_allowed);
             let parts: Vec<_> = request.messages.iter().flat_map(|m| &m.content).collect();
             assert!(
                 parts.iter().any(
@@ -14859,7 +14945,7 @@ mod tests {
             .pending_completions_for(&model)
             .pop()
             .expect("merge request");
-        assert!(merge.thinking_allowed);
+        assert!(!merge.thinking_allowed);
         let text = merge
             .messages
             .iter()
@@ -15845,27 +15931,13 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_prompt_compaction_keeps_lowest_effort_for_reasoning_only_model(
+    async fn test_compaction_request_disables_thinking_when_model_allows_it(
         cx: &mut TestAppContext,
     ) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
         let model = fake.update_model("fake", |model| {
             model.supports_thinking = true;
-            model.supports_disabling_thinking = false;
-            model.supported_effort_levels = Arc::from([
-                language_model::LanguageModelEffortLevel {
-                    name: "Low".into(),
-                    value: "low".into(),
-                    is_default: false,
-                    supports_disabling_thinking: None,
-                },
-                language_model::LanguageModelEffortLevel {
-                    name: "High".into(),
-                    value: "high".into(),
-                    is_default: true,
-                    supports_disabling_thinking: None,
-                },
-            ]);
+            model.supports_disabling_thinking = true;
         });
 
         let request = cx.update(|cx| {
@@ -15880,11 +15952,52 @@ mod tests {
             })
         });
 
-        // zed-kask: D37 — reasoning-only compaction models cannot disable
-        // thinking, so compaction keeps thinking enabled at the lowest
-        // supported effort level.
-        assert!(request.thinking_allowed);
-        assert_eq!(request.thinking_effort.as_deref(), Some("low"));
+        // Compaction requires a non-thinking request even when the thread's
+        // own model has thinking enabled.
+        assert!(!request.thinking_allowed);
+        assert_eq!(request.thinking_effort, None);
+    }
+
+    #[gpui::test]
+    async fn test_compaction_refuses_mandatory_reasoning_model(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let classifier_model = fake.update_model("compaction", |model| {
+            model.supports_thinking = true;
+            model.supports_disabling_thinking = false;
+        });
+        thread.update(cx, |thread, cx| {
+            thread.set_model(fake.model("fake"), cx);
+            thread
+                .messages
+                .push(user_text_message(ClientUserMessageId::new(), "old user"));
+            thread.messages.push(agent_text_message("old assistant"));
+        });
+        cx.update(|cx| set_classifier_model(cx, "fake/compaction"));
+
+        let mut events = thread
+            .update(cx, |thread, cx| {
+                thread.compact(ClientUserMessageId::new(), cx)
+            })
+            .expect("compact");
+        cx.run_until_parked();
+
+        assert!(
+            fake.pending_completions_for(&classifier_model).is_empty(),
+            "the guard must refuse before dispatching a doomed request"
+        );
+        let mut saw_error = false;
+        while let Some(event) = events.next().await {
+            if let Err(error) = event {
+                let message = error.to_string();
+                assert!(message.contains("non-thinking"), "{message}");
+                assert!(
+                    message.contains("kask.models.classifier_model"),
+                    "{message}"
+                );
+                saw_error = true;
+            }
+        }
+        assert!(saw_error, "the refusal must be surfaced");
     }
 
     #[gpui::test]
@@ -15942,14 +16055,11 @@ mod tests {
             compaction_request.tool_choice,
             Some(LanguageModelToolChoice::None)
         );
-        assert_eq!(
-            compaction_request.thinking_allowed,
-            completion_request.thinking_allowed
-        );
-        assert_eq!(
-            compaction_request.thinking_effort,
-            completion_request.thinking_effort
-        );
+        // Compaction requires a non-thinking request even when the preserved
+        // prefix carried thinking settings.
+        assert!(completion_request.thinking_allowed);
+        assert!(!compaction_request.thinking_allowed);
+        assert_eq!(compaction_request.thinking_effort, None);
         assert_eq!(completion_request.speed, Some(Speed::Ultrafast));
         assert_eq!(compaction_request.speed, completion_request.speed);
         // The compaction request extends the previous request with the
@@ -16053,13 +16163,13 @@ mod tests {
         assert_eq!(request.speed, None);
     }
 
-    /// When `agent.compaction_model` is configured, manual `/compact` streams
-    /// to the configured model rather than the thread's primary model.
+    /// Compaction uses the classifier model from Settings > Kask > Models,
+    /// never the thread's primary model.
     #[gpui::test]
-    async fn test_compaction_uses_configured_compaction_model(cx: &mut TestAppContext) {
+    async fn test_compaction_uses_classifier_model_from_kask_settings(cx: &mut TestAppContext) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
         let thread_model = fake.model("fake");
-        let compaction_model = fake.model("compaction");
+        let classifier_model = fake.model("compaction");
 
         cx.update(|cx| {
             thread.update(cx, |thread, cx| {
@@ -16069,8 +16179,7 @@ mod tests {
                     .push(user_text_message(ClientUserMessageId::new(), "old user"));
                 thread.messages.push(agent_text_message("old assistant"));
             });
-            let compaction_model = compaction_model.clone();
-            set_registry_compaction_model(cx, Some(compaction_model));
+            set_classifier_model(cx, "fake/compaction");
         });
 
         let _events = cx
@@ -16088,9 +16197,9 @@ mod tests {
             "thread's primary model should not have been used for compaction"
         );
         let request = fake
-            .pending_completions_for(&compaction_model)
+            .pending_completions_for(&classifier_model)
             .pop()
-            .expect("compaction model should have received the request");
+            .expect("classifier model should have received the request");
         assert_eq!(
             request.intent,
             Some(CompletionIntent::ThreadContextSummarization)
@@ -16101,20 +16210,18 @@ mod tests {
                 .pending_compaction_telemetry
                 .as_ref()
                 .expect("pending telemetry");
-            assert_eq!(telemetry.model, compaction_model.telemetry_id());
+            assert_eq!(telemetry.model, classifier_model.telemetry_id());
         });
 
-        fake.send_text(&compaction_model, &request, "summary");
-        fake.end_stream(&compaction_model, &request);
+        fake.send_text(&classifier_model, &request, "summary");
+        fake.end_stream(&classifier_model, &request);
         cx.run_until_parked();
     }
 
-    /// When `agent.compaction_model` is configured but doesn't resolve (e.g.
-    /// the provider isn't registered), manual `/compact` falls back to the
-    /// thread's primary model and the telemetry reflects the actual stream
-    /// model — not the one the user tried to configure.
+    /// When the classifier model cannot be resolved, compaction fails closed
+    /// instead of falling back to the thread model.
     #[gpui::test]
-    async fn test_compaction_falls_back_when_compaction_model_unavailable(cx: &mut TestAppContext) {
+    async fn test_compaction_fails_when_classifier_model_unavailable(cx: &mut TestAppContext) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
         let thread_model = fake.model("fake");
 
@@ -16126,52 +16233,28 @@ mod tests {
                     .push(user_text_message(ClientUserMessageId::new(), "old user"));
                 thread.messages.push(agent_text_message("old assistant"));
             });
-            // Settings say "configured"; registry says "couldn't resolve".
-            let mut settings = AgentSettings::get_global(cx).clone();
-            settings.compaction_model = Some(LanguageModelSelection {
-                provider: LanguageModelProviderSetting("missing".into()),
-                model: "missing-model".into(),
-                enable_thinking: false,
-                effort: None,
-                speed: None,
-            });
-            AgentSettings::override_global(settings, cx);
-            set_registry_compaction_model(cx, None);
+            set_classifier_model(cx, "missing/missing-model");
         });
 
-        let _events = cx
+        let error = cx
             .update(|cx| {
                 thread.update(cx, |thread, cx| {
                     thread.compact(ClientUserMessageId::new(), cx)
                 })
             })
-            .unwrap();
-        cx.run_until_parked();
-
-        let request = fake
-            .pending_completions_for(&thread_model)
-            .pop()
-            .expect("thread model should have received the fallback request");
-        assert_eq!(
-            request.intent,
-            Some(CompletionIntent::ThreadContextSummarization)
+            .err()
+            .expect("compaction must fail when the classifier model is unavailable");
+        let message = error.to_string();
+        assert!(message.contains("classifier model"), "{message}");
+        assert!(message.contains("missing/missing-model"), "{message}");
+        assert!(
+            fake.pending_completions_for(&thread_model).is_empty(),
+            "the thread model must not be used as a fallback"
         );
-
-        thread.read_with(cx, |thread, _cx| {
-            let telemetry = thread
-                .pending_compaction_telemetry
-                .as_ref()
-                .expect("pending telemetry");
-            assert_eq!(telemetry.model, thread_model.telemetry_id());
-        });
-
-        fake.send_text(&thread_model, &request, "summary");
-        fake.end_stream(&thread_model, &request);
-        cx.run_until_parked();
     }
 
-    /// Auto-compaction triggered by the threshold also honors
-    /// `agent.compaction_model`.
+    /// Auto-compaction triggered by the threshold also uses the classifier
+    /// model from Settings > Kask > Models.
     #[gpui::test]
     async fn test_auto_compaction_uses_compaction_model(cx: &mut TestAppContext) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
@@ -16202,8 +16285,7 @@ mod tests {
                     threshold: agent_settings::AutoCompactThreshold::Percentage(0.5),
                 },
             );
-            let compaction_model = compaction_model.clone();
-            set_registry_compaction_model(cx, Some(compaction_model));
+            set_classifier_model(cx, "fake/compaction");
         });
 
         // The auto-compact gate fires inside `run_turn` when we kick off a

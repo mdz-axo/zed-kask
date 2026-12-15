@@ -176,14 +176,23 @@ pub(crate) fn render_models_page(
                 .child(
                     Label::new(format!(
                         "Provider-prefixed model for guard/regulation classification \
-                         tasks. When the field is absent, the kask default is {}; \
-                         an explicitly empty value disables classifier routes.",
+                         and context compaction. It must be non-thinking or able to \
+                         turn thinking off. When the field is absent, the kask default \
+                         is {}; an explicitly empty value disables classifier routes.",
                         code_defaults.classifier_model
                     ))
                     .size(LabelSize::Small)
                     .color(Color::Muted),
                 )
-                .child(classifier_model_input),
+                .child(classifier_model_input)
+                .child(
+                    Label::new(
+                        "Private threads use a separate local classifier configured \
+                         under Settings > Kask > Private Inference.",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                ),
         )
         .child(Divider::horizontal())
         .child(
