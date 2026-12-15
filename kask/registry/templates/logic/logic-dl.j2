@@ -1,4 +1,4 @@
-{# goal: Reason over an explicit TBox and ABox fragment — classify the query, check finite-TBox acyclicity mechanically, name the DL fragment, and state what the classification does and does not establish. #}
+{# goal: Reason over an explicit TBox and ABox fragment — classify the query, check finite-TBox acyclicity and ABox clash mechanically, name the DL fragment, and state what the classification does and does not establish. #}
 [inference]
 contract:
   input:
@@ -18,6 +18,8 @@ contract:
     classification:
       type: object
     tbox_check:
+      type: object
+    abox_check:
       type: object
     verdict:
       type: string
@@ -68,8 +70,10 @@ decidability.
    via Kahn's algorithm on the strict edges and re-check), or a strict cycle
    of length ≥ 3 — which is either a consistent 3-way equivalence or a
    genuinely incoherent TBox; the gate cannot tell them apart. Inspect
-   before claiming either. Copy the LOG-2 result into `tbox_check.verdict`
-   verbatim — never restate it from memory.
+   before claiming either. Copy the LOG-2 boolean into `tbox_check.gate_result`
+   verbatim — never restate it from memory — and set `tbox_check.verdict` to
+   your interpretation of that result (the gate cannot distinguish a wrong
+   order from a strict cycle).
 4. **Classify the query:**
    - subsumption (A ⊑ B?),
    - consistency (satisfiability of a concept/ABox),
@@ -80,9 +84,11 @@ decidability.
    rests on an ABox — run LOG-4 (`lisp_eval`) with the asserted memberships
    (`+`/`-`), `subsumed` pairs, `disjoint` pairs and `covers`; a `false`
    means the ABox is inconsistent under those axioms, not that the answer
-   you wanted is false. Report the clash; do not ship a conclusion drawn
-   from an inconsistent ABox. LOG-4 detects clashes only — it does not
-   prove satisfiability in general, and it yields no justifications.
+   you wanted is false. Copy the LOG-4 result into `abox_check` verbatim; do
+   not ship a conclusion drawn from an inconsistent ABox. LOG-4 detects
+   clashes only — it does not prove satisfiability in general, and it yields
+   no justifications. When no ABox is supplied, emit empty arrays and
+   `verdict: "not_run"` rather than implying a clash-free result.
 5. **Answer within the fragment only.** If the query needs constructs
    outside the fragment, or data outside the ABox, say so rather than
    reaching for world knowledge.
@@ -104,7 +110,17 @@ decidability.
     "edges": [["A", "B"]],
     "candidate_order": ["A", "B"],
     "gate": "LOG-2",
+    "gate_result": true,
     "verdict": "acyclic | strict-cycle-needs-inspection | order-rejected(revise-order) | missing-concept"
+  },
+  "abox_check": {
+    "assertions": [["ind", "+|-", "C"]],
+    "subsumed": [["A", "B"]],
+    "disjoint": [["A", "B"]],
+    "covers": [["A", "B"]],
+    "gate": "LOG-4",
+    "verdict": "clash-free | clash | not_run",
+    "limits": ["no justifications", "restricted axiom set"]
   },
   "verdict": "subsumption-holds | inconsistent | satisfiable | undetermined",
   "limits": ["open-world assumption", "fragment boundary", "no TBox, no verdict"]
