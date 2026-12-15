@@ -19,8 +19,8 @@ use std::sync::{Arc, RwLock};
 use anyhow::Result;
 use gpui::{AsyncApp, SharedString};
 use language_model::{
-    LanguageModelRequest, LanguageModelRequestMessage, LanguageModelToolResult,
-    LanguageModelToolResultContent, LanguageModelToolUseId,
+    LanguageModelRequest, LanguageModelToolResult, LanguageModelToolResultContent,
+    LanguageModelToolUseId, TokenUsage,
 };
 use project::AgentId;
 
@@ -39,7 +39,6 @@ pub(crate) mod builtin;
 pub enum HookPoint {
     TurnStart,
     BeforeModelRequest,
-    AfterModelResponse,
     BeforeTool,
     AfterTool,
     TurnEnd,
@@ -55,7 +54,8 @@ pub enum HookOutcome {
     ShortCircuit(LanguageModelToolResult),
 }
 
-/// One audit record per hook invocation.
+/// One audit record per hook *action* (short-circuit or error). Continues
+/// are the silent default and are not recorded.
 #[derive(Clone, Debug)]
 pub struct HookAudit {
     pub point: HookPoint,
@@ -119,11 +119,6 @@ pub struct ModelRequestContext<'a> {
     pub cx: &'a mut AsyncApp,
 }
 
-/// Per-response state for `AfterModelResponse` hooks.
-pub struct ModelResponseContext<'a> {
-    pub reply: &'a mut LanguageModelRequestMessage,
-}
-
 /// Per-tool-call state for `BeforeTool` hooks.
 pub struct ToolBeforeContext<'a> {
     pub tool_use_id: LanguageModelToolUseId,
@@ -148,10 +143,24 @@ pub struct ToolAfterContext<'a> {
     pub calling_provenance: hkask_types::InferenceProvenance,
 }
 
+/// How the turn ended. Turn-end sensing covers every terminal state; each
+/// hook applies its own policy for which states it acts on (the drift
+/// sensors act on `Completed` only — see `NativeFirstHook`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnEndState {
+    Completed,
+    Cancelled,
+    Failed,
+}
+
 /// Per-turn state for `TurnEnd` hooks.
 pub struct TurnEndContext<'a> {
     pub messages: &'a [Arc<Message>],
     pub context_server_tool_names: &'a HashSet<String>,
+    /// How the turn ended; every terminal state reaches the hooks.
+    pub end_state: TurnEndState,
+    /// The thread's cumulative token usage at turn end.
+    pub cumulative_usage: TokenUsage,
     /// Set by `NativeFirstHook`; read by `ClaimGateHook`.
     pub(crate) summary: Option<TurnInstrumentSummary>,
     /// Whether the thread still has no title at turn end.
@@ -166,7 +175,6 @@ pub struct TurnEndContext<'a> {
 pub enum HookCall<'ctx, 'a> {
     TurnStart(&'ctx mut TurnStartContext<'a>),
     BeforeModelRequest(&'ctx mut ModelRequestContext<'a>),
-    AfterModelResponse(&'ctx mut ModelResponseContext<'a>),
     BeforeTool(&'ctx mut ToolBeforeContext<'a>),
     AfterTool(&'ctx mut ToolAfterContext<'a>),
     TurnEnd(&'ctx mut TurnEndContext<'a>),
@@ -177,7 +185,6 @@ impl<'ctx, 'a> HookCall<'ctx, 'a> {
         match self {
             Self::TurnStart(_) => HookPoint::TurnStart,
             Self::BeforeModelRequest(_) => HookPoint::BeforeModelRequest,
-            Self::AfterModelResponse(_) => HookPoint::AfterModelResponse,
             Self::BeforeTool(_) => HookPoint::BeforeTool,
             Self::AfterTool(_) => HookPoint::AfterTool,
             Self::TurnEnd(_) => HookPoint::TurnEnd,
@@ -188,7 +195,6 @@ impl<'ctx, 'a> HookCall<'ctx, 'a> {
         match self {
             Self::TurnStart(ctx) => HookCall::TurnStart(ctx),
             Self::BeforeModelRequest(ctx) => HookCall::BeforeModelRequest(ctx),
-            Self::AfterModelResponse(ctx) => HookCall::AfterModelResponse(ctx),
             Self::BeforeTool(ctx) => HookCall::BeforeTool(ctx),
             Self::AfterTool(ctx) => HookCall::AfterTool(ctx),
             Self::TurnEnd(ctx) => HookCall::TurnEnd(ctx),
@@ -260,12 +266,9 @@ impl HookRegistry {
                 continue;
             }
             match hook.invoke_sync(call.reborrow()) {
-                Ok(HookOutcome::Continue) => report.audits.push(HookAudit {
-                    point,
-                    hook: hook.id(),
-                    action: "continue",
-                    detail: None,
-                }),
+                // Continues are the silent default: only actions (veto,
+                // error) are recorded.
+                Ok(HookOutcome::Continue) => {}
                 Ok(HookOutcome::ShortCircuit(result)) => {
                     report.audits.push(HookAudit {
                         point,
@@ -303,12 +306,9 @@ impl HookRegistry {
                 continue;
             }
             match hook.invoke_async(call.reborrow()).await {
-                Ok(HookOutcome::Continue) => report.audits.push(HookAudit {
-                    point,
-                    hook: hook.id(),
-                    action: "continue",
-                    detail: None,
-                }),
+                // Continues are the silent default: only actions (veto,
+                // error) are recorded.
+                Ok(HookOutcome::Continue) => {}
                 Ok(HookOutcome::ShortCircuit(result)) => {
                     report.audits.push(HookAudit {
                         point,
@@ -493,6 +493,8 @@ mod tests {
         let mut turn_end = TurnEndContext {
             messages: &messages,
             context_server_tool_names: &names,
+            end_state: TurnEndState::Completed,
+            cumulative_usage: language_model::TokenUsage::default(),
             summary: None,
             title_missing: false,
             auto_generate_titles: false,
@@ -500,8 +502,8 @@ mod tests {
         };
         let report = registry.invoke_sync(HookCall::TurnEnd(&mut turn_end));
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
-        assert_eq!(report.audits.len(), 1);
-        assert_eq!(report.audits[0].hook, "turn-end");
+        // Continues are not recorded; only actions are audited.
+        assert!(report.audits.is_empty());
     }
 
     #[test]
@@ -519,6 +521,8 @@ mod tests {
         let mut turn_end = TurnEndContext {
             messages: &messages,
             context_server_tool_names: &names,
+            end_state: TurnEndState::Completed,
+            cumulative_usage: language_model::TokenUsage::default(),
             summary: None,
             title_missing: false,
             auto_generate_titles: false,
@@ -550,7 +554,54 @@ mod tests {
         let report =
             futures::executor::block_on(registry.invoke_async(HookCall::TurnStart(&mut ctx)));
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(report.audits.is_empty());
+    }
+
+    struct VetoHook;
+
+    impl TurnHook for VetoHook {
+        fn id(&self) -> &'static str {
+            "veto"
+        }
+
+        fn points(&self) -> &'static [HookPoint] {
+            &[HookPoint::BeforeTool]
+        }
+
+        fn invoke_sync(&self, call: HookCall<'_, '_>) -> Result<HookOutcome, HookError> {
+            if let HookCall::BeforeTool(ctx) = call {
+                return Ok(HookOutcome::ShortCircuit(LanguageModelToolResult {
+                    tool_use_id: ctx.tool_use_id.clone(),
+                    tool_name: Arc::from(ctx.tool_name),
+                    is_error: true,
+                    content: vec![LanguageModelToolResultContent::Text(Arc::from(
+                        "vetoed by test hook",
+                    ))],
+                    output: None,
+                }));
+            }
+            Ok(HookOutcome::Continue)
+        }
+    }
+
+    #[test]
+    fn short_circuit_records_a_single_action_audit() {
+        let mut registry = HookRegistry::new();
+        registry.register(Rc::new(VetoHook));
+        let input = serde_json::json!({});
+        let mut retry_warning = None;
+        let tool_use_id = LanguageModelToolUseId::from("t1");
+        let mut before_tool = ToolBeforeContext {
+            tool_use_id,
+            tool_name: "terminal",
+            input: &input,
+            owning_message_ix: 0,
+            retry_warning: &mut retry_warning,
+        };
+        let report = registry.invoke_sync(HookCall::BeforeTool(&mut before_tool));
+        assert!(matches!(report.outcome, HookOutcome::ShortCircuit(_)));
         assert_eq!(report.audits.len(), 1);
-        assert_eq!(report.audits[0].hook, "sync-at-turn-start");
+        assert_eq!(report.audits[0].action, "short_circuit");
+        assert_eq!(report.audits[0].hook, "veto");
     }
 }

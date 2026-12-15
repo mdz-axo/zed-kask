@@ -4188,6 +4188,16 @@ impl Thread {
                 let was_cancelled = *cancellation_rx.borrow();
                 if was_cancelled {
                     log::debug!("Turn was cancelled, skipping cleanup");
+                    // Turn-end sensing covers cancellations too: the hooks
+                    // fire with `TurnEndState::Cancelled` and apply their own
+                    // completed-only policies (the old loop-side silent skip
+                    // hid abandoned turns from the sensors).
+                    let _ = Self::run_turn_end_hooks(
+                        &this,
+                        cx,
+                        message_ix,
+                        crate::turn_hooks::TurnEndState::Cancelled,
+                    );
                     return;
                 }
 
@@ -4199,9 +4209,15 @@ impl Thread {
                         event_stream.send_stop(acp_v2::StopReason::EndTurn);
 
                         // Turn-end hooks: native-first sensor, claim gate, title pragma.
-                        // Only completed turns count; failed turns (the Err
-                        // branch below) are not evidence about drift.
-                        if let Some(title) = Self::run_turn_end_hooks(&this, cx, message_ix) {
+                        // Hooks fire for every terminal state (Completed here;
+                        // Cancelled and Failed below) and carry the completed-only
+                        // drift policy explicitly inside each hook.
+                        if let Some(title) = Self::run_turn_end_hooks(
+                            &this,
+                            cx,
+                            message_ix,
+                            crate::turn_hooks::TurnEndState::Completed,
+                        ) {
                             let _ = this.update(cx, |thread, cx| {
                                 thread.set_title(title, cx)
                             });
@@ -4401,6 +4417,15 @@ impl Thread {
                                 event_stream.send_error(error);
                             }
                         }
+                        // Failed turns reach turn-end sensing with their end
+                        // state; the drift sensors' completed-only policy is
+                        // an explicit hook-side rule (see NativeFirstHook).
+                        let _ = Self::run_turn_end_hooks(
+                            &this,
+                            cx,
+                            message_ix,
+                            crate::turn_hooks::TurnEndState::Failed,
+                        );
                     }
                 }
 
@@ -4570,15 +4595,25 @@ impl Thread {
         Ok(injected_messages)
     }
 
-    /// Turn-end hooks: native-first sensor, claim gate, and title pragma. Returns
-    /// the title the hooks produced, if any.
+    /// Turn-end hooks: native-first sensor, claim gate, title pragma. `end_state`
+    /// tells the hooks how the turn ended; hooks apply their own per-state
+    /// policy (drift sensing is completed-only). Returns the title the hooks
+    /// produced, if any.
     fn run_turn_end_hooks(
         this: &WeakEntity<Self>,
         cx: &mut AsyncApp,
         message_ix: usize,
+        end_state: crate::turn_hooks::TurnEndState,
     ) -> Option<SharedString> {
-        let (hooks, context_server_tool_names, messages, title_missing, auto_generate_titles) =
-            this.update(cx, |thread, cx| {
+        let (
+            hooks,
+            context_server_tool_names,
+            messages,
+            title_missing,
+            auto_generate_titles,
+            cumulative_usage,
+        ) = this
+            .update(cx, |thread, cx| {
                 let context_server_tool_names: std::collections::HashSet<String> = thread
                     .context_server_registry
                     .read(cx)
@@ -6887,6 +6922,21 @@ impl Thread {
                 .turn_hooks()
                 .invoke_sync(crate::turn_hooks::HookCall::BeforeTool(&mut before_tool));
             if let crate::turn_hooks::HookOutcome::ShortCircuit(result) = report.outcome {
+                // The veto is model-visible in the tool result; this log is
+                // the operator's attribution receipt — which hook refused.
+                if let Some(audit) = report
+                    .audits
+                    .iter()
+                    .find(|audit| audit.action == "short_circuit")
+                {
+                    log::warn!(
+                        target: "agent.hooks",
+                        "hook '{}' vetoed tool '{}' at {:?}",
+                        audit.hook,
+                        tool_name,
+                        audit.point
+                    );
+                }
                 return Task::ready((owning_message_ix, result));
             }
         }

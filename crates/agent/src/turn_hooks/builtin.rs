@@ -14,7 +14,7 @@ use crate::AgentTool;
 use crate::kask_thread_state;
 use crate::tool_retry_tracker::{self, RepeatVerdict, RetryVerdict, ToolRetryTracker};
 use crate::turn_hooks::{
-    HookCall, HookError, HookOutcome, HookPoint, TurnHook, TurnHookDependencies,
+    HookCall, HookError, HookOutcome, HookPoint, TurnEndState, TurnHook, TurnHookDependencies,
 };
 
 /// Retrieves curator/user memory and appends it to the request's injected
@@ -365,6 +365,12 @@ impl TurnHook for NativeFirstHook {
         let HookCall::TurnEnd(ctx) = call else {
             return Ok(HookOutcome::Continue);
         };
+        // Only completed turns are drift evidence — preserved policy, now an
+        // explicit hook-side rule instead of the loop silently skipping
+        // cancelled/failed turns ("only completed turns count").
+        if ctx.end_state != TurnEndState::Completed {
+            return Ok(HookOutcome::Continue);
+        }
         let summary =
             kask_thread_state::turn_instrument_summary(ctx.messages, ctx.context_server_tool_names);
         crate::record_agent_turn_native_first(summary.substantive, summary.native_first);
@@ -390,6 +396,11 @@ impl TurnHook for ClaimGateHook {
         let HookCall::TurnEnd(ctx) = call else {
             return Ok(HookOutcome::Continue);
         };
+        // Completed-only policy (see NativeFirstHook); doubly inert for
+        // non-completed turns because `summary` stays None there.
+        if ctx.end_state != TurnEndState::Completed {
+            return Ok(HookOutcome::Continue);
+        }
         if ctx
             .summary
             .as_ref()
@@ -499,6 +510,11 @@ impl TurnHook for TitleHook {
                 Ok(HookOutcome::Continue)
             }
             HookCall::TurnEnd(ctx) => {
+                // No titles from cancelled/failed turns (preserved behavior:
+                // the loop previously never ran turn-end hooks for them).
+                if ctx.end_state != TurnEndState::Completed {
+                    return Ok(HookOutcome::Continue);
+                }
                 if !ctx.title_missing || !ctx.auto_generate_titles {
                     return Ok(HookOutcome::Continue);
                 }
