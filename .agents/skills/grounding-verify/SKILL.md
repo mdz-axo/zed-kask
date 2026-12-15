@@ -33,11 +33,11 @@ accepts domain-specific leak rules and congruence rules via context.
 
 Every factual claim is classified into a provenance tier with a strength
 ordinal. The adapted axis is falsifiability-through-execution, not ISA
-500.A31's external-over-internal ordering: both strength-2 tiers carry a
+500.A35's reliability generalizations: both strength-2 tiers carry a
 `cross_check` form the interpreter runs, and checker-independence (ISA
-500's inquiry-is-not-corroboration: an uncited opinion stays
+500.A6/A28's inquiry-is-not-corroboration: an uncited opinion stays
 `model_inference` regardless of who holds it) supplies the reliability
-discipline. The .A31 documentary/oral and original/copy distinctions have
+discipline. The A35 documentary/oral and original/copy distinctions have
 no counterpart here — all tool output is documentary, and the match runs
 against the retained bytes. The lattice is the enforcement of the extraction
 ceiling: a claim
@@ -45,6 +45,12 @@ the LLM synthesizes from tool outputs is `model_inference` (strength 1),
 never `tool_verified` (strength 2). Only direct citations — verbatim quotes
 found via mechanical substring match, exact numbers found via `lisp_eval`
 numeric match — can be `tool_verified`.
+
+Paragraph references verified against the official ISA 500 text
+(`https://www.ibr-ire.be/docs/default-source/fr/documents/reglementation-et-publications/normes-et-recommandations/isa/isa-english-version/isa-500_en.pdf`,
+retrieved 2026-12-14): **A31** is relevance and direction of testing;
+**A35** is the reliability hierarchy, including external/internal,
+documentary/oral and original/copy; **A6/A28** are the inquiry limits.
 
 The extraction ceiling applies to arithmetic too. Derived numbers (a
 total from its parts, medians, percentage changes) are `platform_derived`
