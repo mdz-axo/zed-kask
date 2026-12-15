@@ -146,6 +146,20 @@ fn labeled_field(label: &'static str, editor: &Entity<Editor>, border: gpui::Hsl
         .into_any_element()
 }
 
+fn cancel_form_button(
+    id: &'static str,
+    submitting: bool,
+    cx: &mut Context<ScenariosPanel>,
+) -> Button {
+    Button::new(id, "Cancel")
+        .style(ButtonStyle::Subtle)
+        .disabled(submitting)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.active_form = None;
+            cx.notify();
+        }))
+}
+
 pub(crate) fn render_active_form(
     form: &ActiveScenarioForm,
     submitting: bool,
@@ -198,13 +212,7 @@ pub(crate) fn render_active_form(
                         })),
                     )
                     .child(
-                        Button::new("cancel-create-project", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .disabled(submitting)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_form = None;
-                                cx.notify();
-                            })),
+                        cancel_form_button("cancel-create-project", submitting, cx),
                     ),
             )
             .into_any_element(),
@@ -252,13 +260,7 @@ pub(crate) fn render_active_form(
                         })),
                     )
                     .child(
-                        Button::new("cancel-edit-charter", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .disabled(submitting)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_form = None;
-                                cx.notify();
-                            })),
+                        cancel_form_button("cancel-edit-charter", submitting, cx),
                     ),
             )
             .into_any_element(),
@@ -300,13 +302,7 @@ pub(crate) fn render_active_form(
                         })),
                     )
                     .child(
-                        Button::new("cancel-delete-project", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .disabled(submitting)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_form = None;
-                                cx.notify();
-                            })),
+                        cancel_form_button("cancel-delete-project", submitting, cx),
                     ),
             )
             .into_any_element(),
@@ -369,13 +365,7 @@ pub(crate) fn render_active_form(
                         })),
                     )
                     .child(
-                        Button::new("cancel-create-event", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .disabled(submitting)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_form = None;
-                                cx.notify();
-                            })),
+                        cancel_form_button("cancel-create-event", submitting, cx),
                     ),
             )
             .into_any_element(),
@@ -438,13 +428,7 @@ pub(crate) fn render_active_form(
                         })),
                     )
                     .child(
-                        Button::new("cancel-edit-event", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .disabled(submitting)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_form = None;
-                                cx.notify();
-                            })),
+                        cancel_form_button("cancel-edit-event", submitting, cx),
                     ),
             )
             .into_any_element(),
@@ -490,13 +474,7 @@ pub(crate) fn render_active_form(
                             })),
                         )
                         .child(
-                            Button::new("cancel-delete-event", "Cancel")
-                                .style(ButtonStyle::Subtle)
-                                .disabled(submitting)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.active_form = None;
-                                    cx.notify();
-                                })),
+                            cancel_form_button("cancel-delete-event", submitting, cx),
                         ),
                 )
                 .into_any_element()
@@ -533,13 +511,7 @@ pub(crate) fn render_active_form(
                         })),
                     )
                     .child(
-                        Button::new("cancel-form", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .disabled(submitting)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_form = None;
-                                cx.notify();
-                            })),
+                        cancel_form_button("cancel-form", submitting, cx),
                     ),
             )
             .into_any_element(),
@@ -623,13 +595,7 @@ pub(crate) fn render_active_form(
                             })),
                         )
                         .child(
-                            Button::new("cancel-resolve", "Cancel")
-                                .style(ButtonStyle::Subtle)
-                                .disabled(submitting)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.active_form = None;
-                                    cx.notify();
-                                })),
+                            cancel_form_button("cancel-resolve", submitting, cx),
                         ),
                 )
                 .into_any_element()
@@ -669,13 +635,7 @@ pub(crate) fn render_active_form(
                         })),
                     )
                     .child(
-                        Button::new("cancel-signpost", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .disabled(submitting)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_form = None;
-                                cx.notify();
-                            })),
+                        cancel_form_button("cancel-signpost", submitting, cx),
                     ),
             )
             .into_any_element(),
@@ -715,13 +675,7 @@ pub(crate) fn render_active_form(
                         })),
                     )
                     .child(
-                        Button::new("cancel-edit-signpost", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .disabled(submitting)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_form = None;
-                                cx.notify();
-                            })),
+                        cancel_form_button("cancel-edit-signpost", submitting, cx),
                     ),
             )
             .into_any_element(),
@@ -764,13 +718,7 @@ pub(crate) fn render_active_form(
                             })),
                     )
                     .child(
-                        Button::new("cancel-link-board", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .disabled(submitting)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_form = None;
-                                cx.notify();
-                            })),
+                        cancel_form_button("cancel-link-board", submitting, cx),
                     ),
             )
             .into_any_element(),
