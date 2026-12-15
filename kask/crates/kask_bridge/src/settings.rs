@@ -780,10 +780,10 @@ impl Default for KaskModelsSettings {
             embedding_model: String::new(),
             // glm-5.2, not the operator's glm-5.3-flash: the classifier must
             // be a non-thinking model (or one where thinking is disable-able
-            // via `reasoning_effort: "none"`) — classification and tagging
-            // need output tokens, not reasoning tokens. glm-5.3-flash is a
-            // thinking model that cannot disable it (operator ruling
-            // 2026-09-04).
+            // via `reasoning_effort: "none"`) — classification, tagging, and
+            // context compaction need output tokens, not reasoning tokens.
+            // glm-5.3-flash is a thinking model that cannot disable it
+            // (operator ruling 2026-09-04).
             classifier_model: DEFAULT_CLASSIFIER_MODEL.to_string(),
             // No verified generator default (operator ruling 2026-09-11).
             qa_generation_model: String::new(),
