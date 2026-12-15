@@ -117,7 +117,9 @@ before the summary is written. A classifier model that cannot disable thinking
 (`supports_thinking && !supports_disabling_thinking`) is refused in
 `stream_compaction` before dispatch with `CompactionRequiresNonThinkingModel`,
 which names `kask.models.classifier_model` as the remedy. This supersedes the
-former D37 lowest-effort branch for reasoning-only compaction models.
+former D37 lowest-effort branch for reasoning-only compaction models; that
+branch is retired, not a fallback. D37's surviving title-generation and
+commit-message retry handling is unrelated to compaction.
 
 ### Stage 1 — Budget calibration (`kask_compaction` §2)
 
@@ -310,17 +312,32 @@ without new machinery (operator ruling 2026-10-18).
 A near-zero reduction on a large history is a policy smell an operator
 can see directly — the failure mode that hid the previous no-op stage.
 
-The `Agent Compaction Completed` telemetry event carries the plan and output
-facts needed to diagnose output-limit failures: `plan_kind` (`single`,
-`segments`, `segments_retry`, `single_no_cut`), `budget_bytes`,
-`summary_bytes`, `output_tokens`, and `reasoning_bytes`. History bytes remain
-in `ShrinkStats`; the fields are populated on the existing
+The `Agent Compaction Completed` telemetry event carries the model limits and
+plan/output facts needed to diagnose output-limit failures:
+
+- `max_tokens` is the compaction model's context window
+  (`max_token_count()`); `max_output_tokens` is the completion reserve
+  (`max_output_tokens()`), absent when the model publishes no separate output
+  cap. The two limits are distinct: the reserve is part of the window, not an
+  additional allowance.
+- `plan_kind` (`single`, `segments`, `segments_retry`, `single_no_cut`) and
+  `budget_bytes` describe the plan.
+- `summary_bytes`, `output_tokens`, and `reasoning_bytes` preserve the **first**
+  top-level Single/final-merge call. On an output-limit retry they therefore
+  keep the failed Single attempt's facts, including a possible
+  `summary_bytes=Some(0)`, for failure diagnosis.
+- `final_summary_bytes`, `final_output_tokens`, and `final_reasoning_bytes`
+  track the **last** top-level call. After a succeeded `segments_retry`, these
+  describe the successful final merge; on a direct success they equal the
+  first-call fields, and on failure they describe the last top-level attempt.
+
+History bytes remain in `ShrinkStats`; the fields are populated on the existing
 success/failure/cancel emission path, with `progress.is_some()` marking the
-top-level Single/final-merge call so concurrent segment calls do not race the
-telemetry. Because D122 makes the telemetry queue inert, `CompactionTelemetry::emit` also
-writes the same fields to the local log at info level (the `Compaction
-telemetry:` line in `Zed-Kask.log`); that line, not the telemetry event, is
-the durable diagnostic surface.
+top-level Single/final-merge calls so concurrent segment calls do not race the
+telemetry. Because D122 makes the telemetry queue inert,
+`CompactionTelemetry::emit` also writes the diagnostic fields to the local log
+at info level (the `Compaction telemetry:` line in `Zed-Kask.log`); that line,
+not the telemetry event, is the durable diagnostic surface.
 
 ## Failure modes
 

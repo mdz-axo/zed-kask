@@ -5377,15 +5377,19 @@ impl Thread {
             let summary_bytes = summary.len();
             let output_tokens = usage.output_tokens;
             this.update(&mut cx, |this, _| {
-                if let Some(telemetry) = this.pending_compaction_telemetry.as_mut()
-                    && telemetry.summary_bytes.is_none()
-                {
-                    // First top-level call wins: on a retry, preserve the
-                    // failed Single attempt's output facts rather than the
-                    // later merge's.
-                    telemetry.summary_bytes = Some(summary_bytes);
-                    telemetry.output_tokens = Some(output_tokens);
-                    telemetry.reasoning_bytes = Some(reasoning_bytes);
+                if let Some(telemetry) = this.pending_compaction_telemetry.as_mut() {
+                    // First top-level call wins for the original fields: on a
+                    // retry, preserve the failed Single attempt's output facts
+                    // for diagnosis. The final fields track the last top-level
+                    // call, which is the successful merge after segments_retry.
+                    if telemetry.summary_bytes.is_none() {
+                        telemetry.summary_bytes = Some(summary_bytes);
+                        telemetry.output_tokens = Some(output_tokens);
+                        telemetry.reasoning_bytes = Some(reasoning_bytes);
+                    }
+                    telemetry.final_summary_bytes = Some(summary_bytes);
+                    telemetry.final_output_tokens = Some(output_tokens);
+                    telemetry.final_reasoning_bytes = Some(reasoning_bytes);
                 }
             })?;
         }
@@ -7667,6 +7671,7 @@ impl Thread {
         let model = self.model()?;
         let auto_compact = AgentSettings::get_global(cx).auto_compact;
         let max_tokens = compaction_model.max_token_count();
+        let max_output_tokens = compaction_model.max_output_tokens();
         let max_input_tokens = self.input_token_capacity()?;
         let tokens_before = self
             .latest_request_token_usage()
@@ -7679,6 +7684,7 @@ impl Thread {
             model: model.telemetry_id.to_string(),
             compaction_model: compaction_model.telemetry_id.to_string(),
             max_tokens,
+            max_output_tokens,
             tokens_before,
             auto_compact_enabled: auto_compact.enabled,
             auto_compact_threshold: auto_compact.threshold.to_string(),
@@ -7692,6 +7698,9 @@ impl Thread {
             summary_bytes: None,
             output_tokens: None,
             reasoning_bytes: None,
+            final_summary_bytes: None,
+            final_output_tokens: None,
+            final_reasoning_bytes: None,
         })
     }
 
@@ -8413,8 +8422,13 @@ pub(crate) struct CompactionTelemetry {
     /// The model that performs compaction: the classifier model, or the
     /// thread's own local model for a privacy-marked thread.
     compaction_model: String,
-    /// The compaction model's context window.
+    /// The compaction model's context window (`max_token_count()`), shared by
+    /// input and output.
     max_tokens: u64,
+    /// The completion reserve (`max_output_tokens()`) requested from the
+    /// compaction model's context window; `None` when the model publishes no
+    /// separate output cap.
+    max_output_tokens: Option<u64>,
     /// Tokens in the context window immediately before compaction.
     tokens_before: Option<u64>,
     auto_compact_enabled: bool,
@@ -8427,12 +8441,21 @@ pub(crate) struct CompactionTelemetry {
     plan_kind: Option<&'static str>,
     /// Calibrated history budget for the plan.
     budget_bytes: Option<usize>,
-    /// Visible summary bytes emitted before the stream ended.
+    /// Visible summary bytes emitted by the first top-level summarization
+    /// call. On an output-limit retry this remains the failed Single attempt's
+    /// fact for failure diagnosis.
     summary_bytes: Option<usize>,
-    /// Output tokens reported for the top-level summarization call.
+    /// Output tokens reported for the first top-level summarization call.
     output_tokens: Option<u64>,
-    /// Reasoning bytes observed on the top-level summarization stream.
+    /// Reasoning bytes observed on the first top-level summarization stream.
     reasoning_bytes: Option<usize>,
+    /// Visible summary bytes emitted by the last top-level summarization call.
+    /// After a succeeded `segments_retry`, this is the successful final merge.
+    final_summary_bytes: Option<usize>,
+    /// Output tokens reported for the last top-level summarization call.
+    final_output_tokens: Option<u64>,
+    /// Reasoning bytes observed on the last top-level summarization stream.
+    final_reasoning_bytes: Option<usize>,
 }
 
 impl CompactionTelemetry {
@@ -8441,7 +8464,7 @@ impl CompactionTelemetry {
         // diagnostic fields to the local log — the only durable surface for
         // output-limit analysis. Metadata only; never the summary text.
         log::info!(
-            "Compaction telemetry: trigger={} status={} error={:?} thread_id={} prompt_id={} model={} compaction_model={} max_tokens={} tokens_before={:?} tokens_after={:?} retries={} plan_kind={:?} budget_bytes={:?} summary_bytes={:?} output_tokens={:?} reasoning_bytes={:?}",
+            "Compaction telemetry: trigger={} status={} error={:?} thread_id={} prompt_id={} model={} compaction_model={} max_tokens={} max_output_tokens={:?} tokens_before={:?} tokens_after={:?} retries={} plan_kind={:?} budget_bytes={:?} summary_bytes={:?} output_tokens={:?} reasoning_bytes={:?} final_summary_bytes={:?} final_output_tokens={:?} final_reasoning_bytes={:?}",
             self.trigger,
             status,
             error,
@@ -8450,6 +8473,7 @@ impl CompactionTelemetry {
             self.model,
             self.compaction_model,
             self.max_tokens,
+            self.max_output_tokens,
             self.tokens_before,
             tokens_after,
             self.retries,
@@ -8458,6 +8482,9 @@ impl CompactionTelemetry {
             self.summary_bytes,
             self.output_tokens,
             self.reasoning_bytes,
+            self.final_summary_bytes,
+            self.final_output_tokens,
+            self.final_reasoning_bytes,
         );
         telemetry::event!(
             "Agent Compaction Completed",
@@ -8470,6 +8497,7 @@ impl CompactionTelemetry {
             model = self.model,
             compaction_model = self.compaction_model,
             max_tokens = self.max_tokens,
+            max_output_tokens = self.max_output_tokens,
             tokens_before = self.tokens_before,
             tokens_after = tokens_after,
             auto_compact_enabled = self.auto_compact_enabled,
@@ -8481,6 +8509,9 @@ impl CompactionTelemetry {
             summary_bytes = self.summary_bytes,
             output_tokens = self.output_tokens,
             reasoning_bytes = self.reasoning_bytes,
+            final_summary_bytes = self.final_summary_bytes,
+            final_output_tokens = self.final_output_tokens,
+            final_reasoning_bytes = self.final_reasoning_bytes,
         );
     }
 }
@@ -14273,7 +14304,11 @@ mod tests {
     #[gpui::test]
     async fn test_single_pass_output_limit_retries_with_two_halves(cx: &mut TestAppContext) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
-        let model = fake.model("fake");
+        let model = fake.update_model("fake", |model| {
+            model.max_token_count = 1_048_576;
+            model.max_input_tokens = 1_048_576;
+            model.max_output_tokens = Some(131_072);
+        });
         let original = two_half_compaction_history();
         thread.update(cx, |thread, cx| {
             thread.set_model(model.clone(), cx);
@@ -14323,6 +14358,8 @@ mod tests {
             assert_eq!(telemetry.plan_kind, Some("segments_retry"));
             assert_eq!(telemetry.retries, 1);
             assert!(telemetry.budget_bytes.is_some_and(|budget| budget > 0));
+            assert_eq!(telemetry.max_tokens, 1_048_576);
+            assert_eq!(telemetry.max_output_tokens, Some(131_072));
             assert!(telemetry.summary_bytes.is_some());
             assert_eq!(telemetry.output_tokens, Some(131_072));
         });
@@ -14363,12 +14400,24 @@ mod tests {
                 .as_ref()
                 .expect("successful compaction telemetry remains pending");
             assert_eq!(telemetry.plan_kind, Some("segments_retry"));
-            assert!(telemetry.summary_bytes.is_some_and(|bytes| bytes > 0));
+            assert_eq!(
+                telemetry.summary_bytes,
+                Some("Partial summary.".len()),
+                "the failed Single attempt's summary facts are preserved"
+            );
             assert_eq!(
                 telemetry.output_tokens,
                 Some(131_072),
                 "the failed Single attempt's output facts are preserved"
             );
+            assert_eq!(telemetry.reasoning_bytes, Some(0));
+            assert_eq!(
+                telemetry.final_summary_bytes,
+                Some("Final summary.".len()),
+                "the successful final merge's summary facts are recorded separately"
+            );
+            assert_eq!(telemetry.final_output_tokens, Some(5));
+            assert_eq!(telemetry.final_reasoning_bytes, Some(0));
         });
         let mut saw_error = false;
         while let Some(event) = events.next().await {
@@ -15302,7 +15351,11 @@ mod tests {
     async fn test_compaction_uses_classifier_model_from_kask_settings(cx: &mut TestAppContext) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
         let thread_model = fake.model("fake");
-        let classifier_model = fake.model("compaction");
+        let classifier_model = fake.update_model("compaction", |model| {
+            model.max_token_count = 1_048_576;
+            model.max_input_tokens = 1_048_576;
+            model.max_output_tokens = Some(131_072);
+        });
 
         cx.update(|cx| {
             thread.update(cx, |thread, cx| {
@@ -15344,11 +15397,24 @@ mod tests {
                 .as_ref()
                 .expect("pending telemetry");
             assert_eq!(telemetry.model, classifier_model.telemetry_id());
+            assert_eq!(telemetry.max_tokens, 1_048_576);
+            assert_eq!(telemetry.max_output_tokens, Some(131_072));
         });
 
         fake.send_text(&classifier_model, &request, "summary");
         fake.end_stream(&classifier_model, &request);
         cx.run_until_parked();
+
+        thread.read_with(cx, |thread, _cx| {
+            let telemetry = thread
+                .pending_compaction_telemetry
+                .as_ref()
+                .expect("pending telemetry");
+            assert_eq!(telemetry.summary_bytes, Some("summary".len()));
+            assert_eq!(telemetry.output_tokens, Some(0));
+            assert_eq!(telemetry.final_summary_bytes, Some("summary".len()));
+            assert_eq!(telemetry.final_output_tokens, Some(0));
+        });
     }
 
     /// When the classifier model cannot be resolved, compaction fails closed
