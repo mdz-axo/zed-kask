@@ -147,6 +147,28 @@ fn optional_git_commit(field: &str, raw: Option<&str>) -> Result<Option<String>,
         .transpose()
 }
 
+async fn sign_nip34(
+    ipc: InferenceIpcClient,
+    now_secs: u64,
+    kind: u16,
+    content: String,
+    tags: Vec<Vec<String>>,
+    visibility: String,
+    relays: Vec<String>,
+    visibility_escalation: bool,
+) -> Result<serde_json::Value, hkask_types::InferenceError> {
+    ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
+        kind,
+        created_at: now_secs,
+        content,
+        tags,
+        visibility,
+        relays,
+        visibility_escalation,
+    })
+    .await
+}
+
 async fn publish_git_contribution(
     server: &NostrClientServer,
     raw_visibility: Option<&str>,
@@ -173,17 +195,17 @@ async fn publish_git_contribution(
     )
     .map_err(|error| McpToolError::invalid_argument(error.to_string()))?;
     server
-        .publish_signed_event_in_session(ctx.session, label, |ipc, now_secs, _| async move {
-            ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
-                kind: unsigned.kind,
-                created_at: now_secs,
-                content: unsigned.content,
-                tags: unsigned.tags,
-                visibility: ctx.visibility_label,
-                relays: unsigned.target_relays,
-                visibility_escalation: false,
-            })
-            .await
+        .publish_signed_event_in_session(ctx.session, label, |ipc, now_secs, _| {
+            sign_nip34(
+                ipc,
+                now_secs,
+                unsigned.kind,
+                unsigned.content,
+                unsigned.tags,
+                ctx.visibility_label,
+                unsigned.target_relays,
+                false,
+            )
         })
         .await
 }
@@ -1615,17 +1637,17 @@ impl NostrClientServer {
             self.publish_signed_event_in_session(
                 ctx.session,
                 "git announcement",
-                |ipc, now_secs, _| async move {
-                    ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
-                        kind: unsigned.kind,
-                        created_at: now_secs,
-                        content: unsigned.content,
-                        tags: unsigned.tags,
-                        visibility: ctx.visibility_label,
-                        relays: unsigned.target_relays,
-                        visibility_escalation: escalation,
-                    })
-                    .await
+                |ipc, now_secs, _| {
+                    sign_nip34(
+                        ipc,
+                        now_secs,
+                        unsigned.kind,
+                        unsigned.content,
+                        unsigned.tags,
+                        ctx.visibility_label,
+                        unsigned.target_relays,
+                        escalation,
+                    )
                 },
             )
             .await
@@ -1657,22 +1679,18 @@ impl NostrClientServer {
             .map_err(|err| McpToolError::invalid_argument(err.to_string()))?;
 
             let escalation = request.visibility_escalation;
-            self.publish_signed_event_in_session(
-                ctx.session,
-                "git state",
-                |ipc, now_secs, _| async move {
-                    ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
-                        kind: unsigned.kind,
-                        created_at: now_secs,
-                        content: unsigned.content,
-                        tags: unsigned.tags,
-                        visibility: ctx.visibility_label,
-                        relays: unsigned.target_relays,
-                        visibility_escalation: escalation,
-                    })
-                    .await
-                },
-            )
+            self.publish_signed_event_in_session(ctx.session, "git state", |ipc, now_secs, _| {
+                sign_nip34(
+                    ipc,
+                    now_secs,
+                    unsigned.kind,
+                    unsigned.content,
+                    unsigned.tags,
+                    ctx.visibility_label,
+                    unsigned.target_relays,
+                    escalation,
+                )
+            })
             .await
         })
         .await
@@ -1724,22 +1742,18 @@ impl NostrClientServer {
                     tags.push(vec!["t".to_string(), trimmed.to_string()]);
                 }
             }
-            self.publish_signed_event_in_session(
-                ctx.session,
-                "git issue",
-                |ipc, now_secs, _| async move {
-                    ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
-                        kind: hkask_git_nostr::KIND_ISSUE,
-                        created_at: now_secs,
-                        content,
-                        tags,
-                        visibility: ctx.visibility_label,
-                        relays: target_relays,
-                        visibility_escalation: false,
-                    })
-                    .await
-                },
-            )
+            self.publish_signed_event_in_session(ctx.session, "git issue", |ipc, now_secs, _| {
+                sign_nip34(
+                    ipc,
+                    now_secs,
+                    hkask_git_nostr::KIND_ISSUE,
+                    content,
+                    tags,
+                    ctx.visibility_label,
+                    target_relays,
+                    false,
+                )
+            })
             .await
         })
         .await
@@ -1963,22 +1977,18 @@ impl NostrClientServer {
             let ctx = GitPublishContext::resolve(self, request.visibility.as_deref()).await?;
             let target_relays = ctx.target_relays()?;
             let note = request.note.unwrap_or_default().trim().to_string();
-            self.publish_signed_event_in_session(
-                ctx.session,
-                "git status",
-                |ipc, now_secs, _| async move {
-                    ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
-                        kind,
-                        created_at: now_secs,
-                        content: note,
-                        tags,
-                        visibility: ctx.visibility_label,
-                        relays: target_relays,
-                        visibility_escalation: false,
-                    })
-                    .await
-                },
-            )
+            self.publish_signed_event_in_session(ctx.session, "git status", |ipc, now_secs, _| {
+                sign_nip34(
+                    ipc,
+                    now_secs,
+                    kind,
+                    note,
+                    tags,
+                    ctx.visibility_label,
+                    target_relays,
+                    false,
+                )
+            })
             .await
         })
         .await
