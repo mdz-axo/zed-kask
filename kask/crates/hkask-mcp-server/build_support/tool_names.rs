@@ -113,12 +113,6 @@ pub fn src_and_out_paths() -> (PathBuf, PathBuf) {
 /// drifted: fixed windows missed long doc blocks, local patterns captured
 /// non-tool fns). The generated set is pinned against the live router by
 /// `tool_surface_pin!` in each server's test module.
-//
-// `allow(dead_code)`: this module is `#[path]`-included into every server's
-// build script, and not every including unit uses every fn — a driver that
-// builds on `src_and_out_paths` + the part fns instead of delegating sees
-// this as dead. The delegating servers are the real consumers.
-#[allow(dead_code)]
 pub fn generate_tool_names() {
     let (src_dir, out_path) = src_and_out_paths();
 

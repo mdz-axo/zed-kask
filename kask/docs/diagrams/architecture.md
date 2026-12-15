@@ -1,8 +1,8 @@
 ---
 title: "hKask Architecture Diagrams — Ontology Bridge, Skill/MCP/Lisp Seam, Credentials, Tool Port, Event Store, Viz-Core, Skill Learning Loop"
 audience: [architects, developers, agents]
-last_updated: 2026-12-13
-version: "1.4.0"
+last_updated: 2026-12-14
+version: "1.4.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -249,7 +249,7 @@ status: VERIFIED
 
 ### Related
 
-- [Installation and update procedure](../../README.md)
+- [Installation and update procedure](../../../README.md)
 - [Nostr Client MCP Server Reference](../reference/mcp-servers/nostr-client.md)
 - [Nostr Relay MCP Server Reference](../reference/mcp-servers/nostr-relay.md)
 

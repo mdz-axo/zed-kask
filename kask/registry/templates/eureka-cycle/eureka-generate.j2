@@ -27,10 +27,10 @@ never a decision.
 1. **Cite or be dropped.** Every candidate cites at least one prior artifact
    from the recalled context — an experiment id (with its outcome), a fossil
    (with its rejection reason), a memory, or a prior cycle's study-report
-   finding. When the context is empty, cite the *source signals* instead and
-   mark the candidate `context: empty-lineage` so the triage brief states the
-   empty context explicitly. The citation requirement never silently drops all
-   candidates.
+   finding. When the context is empty, cite the *source signals* instead; the
+   triage brief states the empty context explicitly through its
+   `empty_context_note` input. The citation requirement never silently drops
+   all candidates.
 2. **Diversity over comfort.** Generate {{ n_candidates }} candidates across
    these personas: {{ personas | tojson }}. Include at least one unlikely
    candidate and one that challenges the obvious explanation.
@@ -48,8 +48,9 @@ Each candidate is an object with exactly these fields:
   they established).
 - `expected_value_sketch` — one sentence on why this candidate beats the null
   of doing nothing.
-- `budget_ask` — the spend in the unit its lifecycle will enforce (`max_runs`
-  for experiments; estimated call caps for research runs). Never unnumbered.
+- `budget_ask` — an object `{unit, amount}`: `unit` is `max_runs` (experiments)
+  or `call_cap` (research runs), `amount` a non-negative integer. Never a bare
+  string, never unnumbered.
 - `resolution_path_guess` — one of: research-resolvable | experiment-requiring
   | forecasting.
 

@@ -4,7 +4,7 @@ pub enum RowRenderMechanism {
     #[default]
     VariableList,
     /// Default behaviour for now while resizable columns are being stabilized.
-    #[cfg_attr(not(feature = "dev-tools"), expect(dead_code))]
+    #[cfg(feature = "dev-tools")]
     UniformList,
 }
 

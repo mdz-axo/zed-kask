@@ -4,6 +4,7 @@ contract:
   input:
     question: string
     candidates: array
+    budget_totals: object
     empty_context_note: string|null
   output:
     brief: object
@@ -28,16 +29,22 @@ held).
 
 {{ candidates | tojson }}
 
+## Budget totals (computed by the caller)
+
+{{ budget_totals | tojson }}
+
 Render the brief as an object:
 
 - `question` — the funded question verbatim.
 - `ranked_candidates` — the candidates in rank order, each with its citations
   rendered inline (an uncited candidate is dropped before rendering — say so by
   name if any were dropped).
-- `total_budget_ask` — the sum across candidates, per enforced unit.
+- `total_budget_ask` — the per-unit totals, verbatim from the `budget_totals`
+  input (computed by the caller's budget-totals form; never re-summed here).
 - `funding_options` — two or three coherent portfolios (for example: fund the
   top candidate only; fund the top two; fund one experiment plus one
-  research-run resolution), each with its unit-stated cost.
+  research-run resolution), each listing its member candidates' structured
+  `budget_ask` objects; do not invent a summed figure.
 - `agenda_promotion_note` — a reminder that the gate funds board cards only;
   promoting an agenda-registry candidate is the explicit act of filing it on
   the board with provenance.

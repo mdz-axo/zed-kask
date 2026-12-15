@@ -7,14 +7,97 @@
 #   3. Step 0 DIVERGENCE.md TOUCHED vs UNTOUCHED live D-row classification.
 #   4. With `--ur1`: JSON payload of {file, fork, upstream, markers, sites} for
 #      currently unmerged (`UU`) Rust files, ready for `lisp_eval` UR-1.
+#   5. With `--divergence-counts`: deterministic Step 7 active/retired counts,
+#      compared with the "Status at a glance" claims; exit 1 on disagreement.
 #
 # Usage:
 #   bash kask/scripts/upstream-rebase-preflight.sh [<merge-base> <upstream-ref>]
 #   bash kask/scripts/upstream-rebase-preflight.sh --ur1 [<upstream-ref>]
+#   bash kask/scripts/upstream-rebase-preflight.sh --divergence-counts [DIVERGENCE.md]
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
+
+if [[ "${1:-}" == "--divergence-counts" ]]; then
+    divergence_file="${2:-DIVERGENCE.md}"
+    awk '
+      function trim(s) { gsub(/^ +| +$/, "", s); return s }
+      function id_count(list,    parts, n, i, token, bounds, m, lo, hi, count) {
+          count = 0
+          n = split(list, parts, /, */)
+          for (i = 1; i <= n; i++) {
+              token = trim(parts[i])
+              if (token == "") continue
+              if (token ~ /^D[0-9]+$/) {
+                  count++
+              } else if (token ~ /^D[0-9]+[^0-9]+D?[0-9]+$/) {
+                  gsub(/^D/, "", token)
+                  m = split(token, bounds, /[^0-9]+/)
+                  lo = bounds[1] + 0
+                  hi = bounds[m] + 0
+                  if (hi < lo) { bad = 1; continue }
+                  count += hi - lo + 1
+              } else {
+                  bad = 1
+              }
+          }
+          return count
+      }
+      /^- \*\*Divergence surface:/ {
+          headline = $0
+          if (match($0, /[0-9]+ active seams/)) {
+              claimed_active = substr($0, RSTART, RLENGTH)
+              gsub(/[^0-9]/, "", claimed_active)
+              claimed_active += 0
+          }
+          if (match($0, /plus [0-9]+ removal records/)) {
+              claimed_removals = substr($0, RSTART, RLENGTH)
+              gsub(/[^0-9]/, "", claimed_removals)
+              claimed_removals += 0
+              removal_list = substr($0, RSTART + RLENGTH)
+              sub(/\).*$/, "", removal_list)
+              removals = id_count(removal_list)
+          }
+          if (match($0, /[0-9]+ retired/)) {
+              claimed_retired = substr($0, RSTART, RLENGTH)
+              gsub(/[^0-9]/, "", claimed_retired)
+              claimed_retired += 0
+          }
+      }
+      /^\| D[0-9]+ \|/ { rows++ }
+      /^### Retired seams/ { in_retired = 1; next }
+      in_retired && /^### / { in_retired = 0 }
+      in_retired {
+          line = $0
+          while (match(line, /\*\*[^*]+\*\*/)) {
+              group = substr(line, RSTART + 2, RLENGTH - 4)
+              if (group ~ /^D[0-9]/) {
+                  retired += id_count(group)
+              }
+              line = substr(line, RSTART + RLENGTH)
+          }
+      }
+      END {
+          if (headline == "") {
+              print "no DIVERGENCE status headline found" > "/dev/stderr"
+              exit 2
+          }
+          active = rows - removals
+          printf "table_rows=%d removal_records=%d active=%d retired=%d\n", rows, removals, active, retired
+          printf "headline_active=%d headline_removal_records=%d headline_retired=%d\n", claimed_active, claimed_removals, claimed_retired
+          if (bad) {
+              print "malformed removal-record list" > "/dev/stderr"
+              exit 1
+          }
+          if (active != claimed_active || removals != claimed_removals || retired != claimed_retired) {
+              print "DIVERGENCE counts disagree with Status at a glance" > "/dev/stderr"
+              exit 1
+          }
+      }
+    ' "$divergence_file"
+    exit $?
+fi
 
 if [[ "${1:-}" == "--ur1" ]]; then
     upstream_ref="${2:-upstream/main}"

@@ -1337,6 +1337,20 @@ pub(crate) mod tests {
     use gpui::{AppContext, TestAppContext};
     use std::sync::{Arc, Mutex};
 
+    async fn wait_until(
+        cx: &mut TestAppContext,
+        widget: &Entity<MediaWidget>,
+        timeout: Duration,
+        predicate: impl Fn(&MediaWidget) -> bool,
+    ) {
+        let deadline = Instant::now() + timeout;
+        while widget.read_with(cx, |widget, _| predicate(widget)) && Instant::now() < deadline {
+            let timer = cx.update(|cx| cx.background_executor().timer(Duration::from_millis(10)));
+            timer.await;
+            cx.run_until_parked();
+        }
+    }
+
     /// expect: Remote media redirects are rejected before an unvalidated destination is loaded.
     /// [P1] Motivating: a public URL cannot redirect the widget into a private network.
     #[test]
@@ -1470,14 +1484,10 @@ pub(crate) mod tests {
         let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new(reference, cx)));
         cx.update(|cx| widget.update(cx, |widget, cx| widget.load(cx)));
 
-        let load_deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while widget.read_with(cx, |widget, _cx| widget.current_frame.is_none())
-            && std::time::Instant::now() < load_deadline
-        {
-            let timer = cx.update(|cx| cx.background_executor().timer(Duration::from_millis(10)));
-            timer.await;
-            cx.run_until_parked();
-        }
+        wait_until(cx, &widget, Duration::from_secs(2), |widget| {
+            widget.current_frame.is_none()
+        })
+        .await;
 
         cx.update(|cx| {
             widget.update(cx, |widget, cx| {
@@ -1628,14 +1638,10 @@ pub(crate) mod tests {
                 widget.mark_visible(cx);
             })
         });
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while widget.read_with(cx, |widget, _cx| widget.current_frame.is_none())
-            && Instant::now() < deadline
-        {
-            let timer = cx.update(|cx| cx.background_executor().timer(Duration::from_millis(10)));
-            timer.await;
-            cx.run_until_parked();
-        }
+        wait_until(cx, &widget, Duration::from_secs(2), |widget| {
+            widget.current_frame.is_none()
+        })
+        .await;
         cx.update(|cx| {
             widget.update(cx, |widget, cx| {
                 widget.handle_transport_event(&TransportEvent::TogglePlay, cx);
@@ -2118,14 +2124,10 @@ pub(crate) mod tests {
         );
         let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new(reference, cx)));
         cx.update(|cx| widget.update(cx, |widget, cx| widget.load(cx)));
-        let load_deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while widget.read_with(cx, |widget, _cx| widget.audio_loading)
-            && std::time::Instant::now() < load_deadline
-        {
-            let timer = cx.update(|cx| cx.background_executor().timer(Duration::from_millis(10)));
-            timer.await;
-            cx.run_until_parked();
-        }
+        wait_until(cx, &widget, Duration::from_secs(2), |widget| {
+            widget.audio_loading
+        })
+        .await;
         assert!(
             widget.read_with(cx, |widget, _cx| widget.error.is_none()),
             "the approved-root fixture loads: {:?}",
@@ -2245,14 +2247,10 @@ pub(crate) mod tests {
         );
         let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new(reference, cx)));
         cx.update(|cx| widget.update(cx, |widget, cx| widget.load(cx)));
-        let load_deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while widget.read_with(cx, |widget, _cx| widget.audio_loading)
-            && std::time::Instant::now() < load_deadline
-        {
-            let timer = cx.update(|cx| cx.background_executor().timer(Duration::from_millis(10)));
-            timer.await;
-            cx.run_until_parked();
-        }
+        wait_until(cx, &widget, Duration::from_secs(2), |widget| {
+            widget.audio_loading
+        })
+        .await;
         assert!(
             widget.read_with(cx, |widget, _cx| widget.error.is_none()),
             "the approved-root fixture loads: {:?}",
@@ -2341,14 +2339,10 @@ pub(crate) mod tests {
         );
         let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new(reference, cx)));
         cx.update(|cx| widget.update(cx, |widget, cx| widget.load(cx)));
-        let load_deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while widget.read_with(cx, |widget, _cx| widget.current_frame.is_none())
-            && std::time::Instant::now() < load_deadline
-        {
-            let timer = cx.update(|cx| cx.background_executor().timer(Duration::from_millis(10)));
-            timer.await;
-            cx.run_until_parked();
-        }
+        wait_until(cx, &widget, Duration::from_secs(2), |widget| {
+            widget.current_frame.is_none()
+        })
+        .await;
         assert!(
             widget.read_with(cx, |widget, _cx| widget.current_frame.is_some()),
             "the opus video fixture loads its first frame"
@@ -2466,14 +2460,10 @@ pub(crate) mod tests {
         );
         let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new(reference, cx)));
         cx.update(|cx| widget.update(cx, |widget, cx| widget.load(cx)));
-        let load_deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while widget.read_with(cx, |widget, _cx| widget.current_frame.is_none())
-            && std::time::Instant::now() < load_deadline
-        {
-            let timer = cx.update(|cx| cx.background_executor().timer(Duration::from_millis(10)));
-            timer.await;
-            cx.run_until_parked();
-        }
+        wait_until(cx, &widget, Duration::from_secs(2), |widget| {
+            widget.current_frame.is_none()
+        })
+        .await;
         assert!(
             widget.read_with(cx, |widget, _cx| widget.current_frame.is_some()),
             "video fixture loads"

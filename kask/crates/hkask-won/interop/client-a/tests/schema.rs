@@ -1,7 +1,21 @@
-mod support;
+// expectation-contract: won-schema-contract
+// contract-source: kask/crates/hkask-won/src/hkask_won.rs
+// contract-sha256: 8ff21cd9697be96a76cd58c0b35256669d54fcf562df3e983b6f41864f0e9bf6
+// expectation: Generated WoN events satisfy the six published JSON schemas.
+// falsifier: Any generated event violates its schema.
+// oracle: The published schema documents applied to generated event content.
+// live-disturbance: Schema, generator, and event-serialization changes.
+// retirement-trigger: The WoN schemas or generator are retired.
+// authority: Operator testing protocol in kask/docs/reference/testing-protocol.md.
 
+#[path = "support/scenario_io.rs"]
+mod scenario_io;
+#[path = "support/schema_support.rs"]
+mod schema_support;
+
+use scenario_io::*;
+use schema_support::*;
 use serde_json::{Value, json};
-use support::scenario::*;
 
 #[test]
 fn generated_content_matches_the_six_schemas() {

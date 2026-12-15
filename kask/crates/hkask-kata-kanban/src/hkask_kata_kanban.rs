@@ -10,10 +10,12 @@
 //! **Reference model:** Kanbanstr NIP-100 (MIT, held in `zk-ref-open` as
 //! `kanbanstr-nip-100.md`) for the `30301` board / `30302` card events.
 
+pub mod delegation;
 pub mod idempotency;
 pub mod kanban;
 pub mod wire;
 
+pub use delegation::*;
 pub use kanban::KanbanError;
 pub use kanban::KanbanService;
 pub use kanban::types::goal::*;

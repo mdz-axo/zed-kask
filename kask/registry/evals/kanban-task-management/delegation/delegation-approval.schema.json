@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "delegation-approval.schema.json",
-  "title": "Delegation Approval v1 — proposal, not implemented",
+  "title": "Delegation Approval v1",
   "type": "object",
   "additionalProperties": false,
   "required": [

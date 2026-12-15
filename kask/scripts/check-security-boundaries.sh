@@ -83,7 +83,7 @@ check_boundary() {
         http-responses)
             file="$kask/mcp-servers/hkask-mcp-research/src/research/providers"
             require "$file.rs" "read_response_bytes_bounded\\(${ws}response,${ws}max_bytes${ws}\\)" 'research reader must delegate the byte bound'
-            for provider in crossref firecrawl openalex semantic_scholar serapi; do
+            for provider in crossref openalex semantic_scholar serapi; do
                 require "$file/$provider.rs" 'read_provider_response_text\(' "$provider bounded-reader call is missing"
             done
             # Preserve the old same-line exclusion across all providers. Other

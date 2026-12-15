@@ -374,15 +374,15 @@ re-executed mechanical gate — not to a second model:
   the same separation the gate enforces: evidence quotes and answers are
   mechanically matched to canonical source bytes, never to generator output
   or a model's judgment about it.
-- The project's Verification Commons Protocol v1.0 (2026-09-07), adapted from
-  Elinor Ostrom's institutional design for governing common-pool resources
-  (see `.agents/skills/grounding-verify/SKILL.md`), supplies the bounded
-  provenance lattice (`tool_verified`/`platform_derived` at strength 2,
-  `model_inference` as observation) and the explicit-unperformed-check
-  discipline. The decoupled-verifier variant (a spawned model judging
-  entailment) was rejected 2026-09-18: model-mediated judgments are
-  observations, never authority, so citations — never the answer — carry
-  admission, all at strength 2 by re-execution with no compensatory score.
+- The project's provenance lattice and explicit-unperformed-check discipline
+  are project-local conventions, not an externally published protocol. Their
+  operational anchors are ISA 500/320/230 and W3C PROV; the project's
+  Fermi-derived verification ladder is mapped in
+  `kask/docs/reference/verification-ladder.md`. The decoupled-verifier variant
+  (a spawned model judging entailment) was rejected 2026-09-18:
+  model-mediated judgments are observations, never authority, so citations —
+  never the answer — carry admission, all at strength 2 by re-execution with
+  no compensatory score.
 - Coarse `5w1h_core` resolutions are honest anchors from the published
   fallback ladder (`hkask-bridge-ontology/src/term_resolution.rs`), never
   failures, and never model-supplied namespaces or URIs.

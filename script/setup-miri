@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Install the optional Miri component for undefined-behavior checks.
+#
+# Miri is a developer-only tool. It is intentionally NOT part of script/linux
+# or the zed-kask installer: it requires a nightly toolchain and is useful only
+# for code that exercises `unsafe` behavior. The idiomatic-rust skill invokes it
+# conditionally as `cargo +nightly miri test -p <crate>`.
+#
+# Usage:
+#   script/setup-miri
+#   HKASK_MIRI_TOOLCHAIN=nightly-2026-08-21 script/setup-miri
+set -euo pipefail
+
+TOOLCHAIN="${HKASK_MIRI_TOOLCHAIN:-nightly}"
+
+if ! command -v rustup >/dev/null 2>&1; then
+    echo "rustup is required to install Miri." >&2
+    exit 1
+fi
+
+if ! rustup run "$TOOLCHAIN" rustc --version >/dev/null 2>&1; then
+    echo "Installing Rust toolchain $TOOLCHAIN (minimal profile)..."
+    rustup toolchain install "$TOOLCHAIN" --profile minimal
+fi
+
+echo "Installing Miri and rust-src for $TOOLCHAIN..."
+rustup component add miri rust-src --toolchain "$TOOLCHAIN"
+
+echo "Verifying cargo-miri..."
+cargo +"$TOOLCHAIN" miri --version
+
+echo "Miri ready. Run: cargo +$TOOLCHAIN miri test -p <crate>"

@@ -10,7 +10,6 @@ mod arxiv;
 mod brave;
 mod crossref;
 mod exa;
-mod firecrawl;
 mod openalex;
 mod raw_fetch;
 mod semantic_scholar;
@@ -23,7 +22,6 @@ pub use crossref::CrossrefCandidate;
 pub(crate) use crossref::CrossrefProvider;
 pub(crate) use crossref::title_matches_exactly;
 pub(crate) use exa::ExaProvider;
-pub(crate) use firecrawl::FirecrawlProvider;
 pub(crate) use openalex::OpenAlexProvider;
 pub(crate) use raw_fetch::{RawFetchProvider, extraction_is_complete, truncate_str};
 pub(crate) use semantic_scholar::SemanticScholarProvider;
@@ -204,9 +202,8 @@ pub(crate) fn result_key(url: &str) -> String {
     key
 }
 
-/// Whether a URL's path names a PDF document — the extract chain's cue to
-/// prefer the local deterministic extractor over third-party scrapers
-/// (see `extract_chain_order`).
+/// Whether a URL's path names a PDF document — the extraction degradation
+/// note's cue to name the PDF route when the captured text is thin.
 pub(crate) fn url_looks_like_pdf(url: &str) -> bool {
     url.split(['?', '#'])
         .next()
@@ -313,7 +310,6 @@ pub(crate) fn known_provider_kind(kind: &str) -> KnownProviderKind {
         "tavily" => KnownProviderKind::Credential("HKASK_TAVILY_API_KEY"),
         "brave" => KnownProviderKind::Credential("HKASK_BRAVE_API_KEY"),
         "exa" => KnownProviderKind::Credential("HKASK_EXA_API_KEY"),
-        "firecrawl" => KnownProviderKind::Credential("HKASK_FIRECRAWL_API_KEY"),
         "serpapi" | "google_scholar" => KnownProviderKind::Credential("HKASK_SERPAPI_API_KEY"),
         "openalex" | "arxiv" | "semantic_scholar" => KnownProviderKind::Free,
         _ => KnownProviderKind::Unknown,
@@ -379,24 +375,6 @@ pub(crate) trait WebExtractProvider: Send + Sync {
     -> Result<ExtractedContent, WebError>;
 }
 
-/// The extract chain order for a URL. PDF URLs get the local deterministic
-/// extractor (RawFetch + pdf-extract) FIRST: the chain is first-Ok-wins, and
-/// a third-party scraper's thin page-shell would win before the local leg
-/// ever ran (observed 2026-11-01: firecrawl returned a 153-char shell for a
-/// Locke & Latham PDF and starved the local extraction route). Everything
-/// else keeps registration order. Stable sort — scrapers keep their order
-/// behind the local leg.
-fn extract_chain_order<'a>(
-    providers: &'a [Box<dyn WebExtractProvider>],
-    url: &str,
-) -> Vec<&'a dyn WebExtractProvider> {
-    let mut ordered: Vec<&dyn WebExtractProvider> = providers.iter().map(|p| p.as_ref()).collect();
-    if url_looks_like_pdf(url) {
-        ordered.sort_by_key(|p| if p.kind() == "rawfetch" { 0 } else { 1 });
-    }
-    ordered
-}
-
 pub(crate) struct ProviderPool {
     pub(crate) search_providers: Vec<Box<dyn WebSearchProvider>>,
     pub(crate) extract_providers: Vec<Box<dyn WebExtractProvider>>,
@@ -426,10 +404,9 @@ pub(crate) struct ProviderPool {
 /// One failure is returned as it is. Several are reported together, each
 /// under its provider's name, with the kind of the FIRST provider that
 /// actually attempted the request. Returning only the last error named the
-/// wrong cause: with Firecrawl configured and refusing a request, the
-/// caller was told "RawFetch cannot produce structured JSON; a structured
-/// extraction provider is required" (measured 2026-11-12) — the fallback's
-/// reason for not trying, not the reason the extraction failed.
+/// wrong cause: a scraper's refusal reached the caller as RawFetch's reason
+/// for not trying (measured 2026-11-12) — the fallback's reason, not the
+/// reason the extraction failed.
 fn chain_error(mut failures: Vec<(String, WebError)>) -> WebError {
     match failures.len() {
         0 => WebError::NoProvider,
@@ -570,7 +547,7 @@ impl ProviderPool {
                     KnownProviderKind::Unknown => WebError::BadArgs(format!(
                         "Unknown provider '{kind}'. Registered providers: {registered}. \
                          Other recognized names (each needs an API key): tavily, brave, \
-                         exa, firecrawl, serpapi, google_scholar."
+                         exa, serpapi, google_scholar."
                     )),
                 }
             })?;
@@ -622,6 +599,7 @@ impl ProviderPool {
                     providers_skipped: Vec::new(),
                     total_before_dedup: total,
                     duplicates_removed: total - kept,
+                    extraction: None,
                 })
             }
             Err(e) => Ok(CompoundSearchResult {
@@ -639,6 +617,7 @@ impl ProviderPool {
                 providers_skipped: Vec::new(),
                 total_before_dedup: 0,
                 duplicates_removed: 0,
+                extraction: None,
             }),
         }
     }
@@ -939,6 +918,7 @@ impl ProviderPool {
             providers_skipped: skipped,
             total_before_dedup,
             duplicates_removed,
+            extraction: None,
         }
     }
 
@@ -967,7 +947,11 @@ impl ProviderPool {
         // inner gate before any provider fetches the URL.
         validate_provider_url(url).await?;
         let mut failures: Vec<(String, WebError)> = Vec::new();
-        let chain = extract_chain_order(&self.extract_providers, url);
+        let chain: Vec<&dyn WebExtractProvider> = self
+            .extract_providers
+            .iter()
+            .map(|provider| provider.as_ref())
+            .collect();
         let chain_len = chain.len();
         for (idx, provider) in chain.into_iter().enumerate() {
             match provider.extract(url, opts).await {
@@ -1277,8 +1261,6 @@ impl WebSearchPort for ProviderPool {
         if strategy == SearchStrategy::Deep && !compound.results.is_empty() {
             let opts = ExtractOptions {
                 format: "markdown".to_string(),
-                json_prompt: None,
-                json_schema: None,
                 main_content_only: true,
                 wait_for_ms: 0,
             };
@@ -1321,9 +1303,19 @@ impl WebSearchPort for ProviderPool {
                                         final_url = %content.url,
                                         "Deep search content extraction redirected outside requested domain boundary — dropping preview"
                                     );
-                                    return None;
+                                    return (
+                                        url.clone(),
+                                        None,
+                                        Some(ExtractionFailureRecord {
+                                            url,
+                                            reason: format!(
+                                                "final URL outside requested domain boundary: {}",
+                                                content.url
+                                            ),
+                                        }),
+                                    );
                                 }
-                                Some((url, content.content))
+                                (url, Some(content.content), None)
                             }
                             Ok(Err(e)) => {
                                 tracing::debug!(
@@ -1331,7 +1323,14 @@ impl WebSearchPort for ProviderPool {
                                     error = %e,
                                     "Deep search content extraction failed"
                                 );
-                                None
+                                (
+                                    url.clone(),
+                                    None,
+                                    Some(ExtractionFailureRecord {
+                                        url,
+                                        reason: e.to_string(),
+                                    }),
+                                )
                             }
                             Err(_) => {
                                 tracing::debug!(
@@ -1339,28 +1338,49 @@ impl WebSearchPort for ProviderPool {
                                     timeout_secs = COMPOUND_PROVIDER_TIMEOUT_SECS,
                                     "Deep search content extraction timed out"
                                 );
-                                None
+                                (
+                                    url.clone(),
+                                    None,
+                                    Some(ExtractionFailureRecord {
+                                        url,
+                                        reason: format!(
+                                            "extraction timed out after {COMPOUND_PROVIDER_TIMEOUT_SECS}s"
+                                        ),
+                                    }),
+                                )
                             }
                         }
                     }
                 })
                 .collect();
             let extracted = futures_util::future::join_all(futures).await;
-            for (url, content) in extracted.into_iter().flatten() {
-                if let Some(r) = compound.results.iter_mut().find(|r| r.url == url) {
-                    // R-07: keep whichever preview is longer (never shrink a
-                    // longer search-engine preview down to 500 chars).
-                    let extracted_preview: String = content.chars().take(500).collect();
-                    let existing_len = r
-                        .content_preview
-                        .as_deref()
-                        .map(|p| p.chars().count())
-                        .unwrap_or(0);
-                    if extracted_preview.chars().count() > existing_len {
-                        r.content_preview = Some(extracted_preview);
+            let mut extraction = ExtractionMetadata {
+                attempted: extracted.len(),
+                succeeded: 0,
+                failures: Vec::new(),
+            };
+            for (url, content, failure) in extracted {
+                if let Some(failure) = failure {
+                    extraction.failures.push(failure);
+                }
+                if let Some(content) = content {
+                    extraction.succeeded += 1;
+                    if let Some(r) = compound.results.iter_mut().find(|r| r.url == url) {
+                        // R-07: keep whichever preview is longer (never shrink a
+                        // longer search-engine preview down to 500 chars).
+                        let extracted_preview: String = content.chars().take(500).collect();
+                        let existing_len = r
+                            .content_preview
+                            .as_deref()
+                            .map(|p| p.chars().count())
+                            .unwrap_or(0);
+                        if extracted_preview.chars().count() > existing_len {
+                            r.content_preview = Some(extracted_preview);
+                        }
                     }
                 }
             }
+            compound.extraction = Some(extraction);
         }
 
         Ok(compound)
@@ -1431,6 +1451,42 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// The static profile table is the live provider set: a removed
+    /// provider's profile must not linger in recommendation scoring.
+    #[test]
+    fn provider_profiles_are_the_live_set() {
+        let kinds: Vec<&str> = PROVIDER_PROFILES.iter().map(|p| p.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                "tavily",
+                "brave",
+                "exa",
+                "serpapi",
+                "openalex",
+                "arxiv",
+                "semantic_scholar",
+            ]
+        );
+    }
+
+    /// Recognized provider names are the live credential/free sets.
+    #[test]
+    fn known_provider_kinds_are_the_live_set() {
+        for kind in ["tavily", "brave", "exa", "serpapi", "google_scholar"] {
+            assert!(
+                matches!(known_provider_kind(kind), KnownProviderKind::Credential(_)),
+                "{kind}"
+            );
+        }
+        for kind in ["openalex", "arxiv", "semantic_scholar"] {
+            assert!(
+                matches!(known_provider_kind(kind), KnownProviderKind::Free),
+                "{kind}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn provider_response_reader_bounds_the_body_before_parsing() {
@@ -1746,23 +1802,23 @@ mod tests {
     fn a_failed_extract_chain_reports_every_provider_under_the_first_kind() {
         let error = chain_error(vec![
             (
-                "firecrawl".to_string(),
-                WebError::ProviderError("Firecrawl extract error 400 Bad Request".to_string()),
+                "scraper".to_string(),
+                WebError::ProviderError("scraper extract error 400 Bad Request".to_string()),
             ),
             (
                 "rawfetch".to_string(),
-                WebError::ProviderError("RawFetch cannot produce structured JSON".to_string()),
+                WebError::ProviderError("RawFetch request failed".to_string()),
             ),
         ]);
         let message = error.to_string();
-        assert!(message.contains("firecrawl: "), "{message}");
+        assert!(message.contains("scraper: "), "{message}");
         assert!(message.contains("400 Bad Request"), "{message}");
         assert!(message.contains("rawfetch: "), "{message}");
 
         // The first provider's kind decides the classification.
         let limited = chain_error(vec![
             (
-                "firecrawl".to_string(),
+                "scraper".to_string(),
                 WebError::RateLimited("429".to_string()),
             ),
             (
@@ -1837,7 +1893,7 @@ mod tests {
 
     /// expect: the pool's extract chain hands every provider's failure to
     /// the caller, in chain order. Before, only the last provider's error
-    /// survived: a Firecrawl 400 was reported as RawFetch declining JSON.
+    /// survived: a scraper's 400 was reported as RawFetch's failure.
     /// The URL is a literal public address, so validation resolves nothing
     /// and the stubs fetch nothing.
     #[tokio::test]
@@ -1846,12 +1902,12 @@ mod tests {
             Vec::new(),
             vec![
                 Box::new(FailingExtractProvider {
-                    kind: "firecrawl",
-                    message: "Firecrawl extract error 400 Bad Request",
+                    kind: "scraper",
+                    message: "scraper extract error 400 Bad Request",
                 }),
                 Box::new(FailingExtractProvider {
                     kind: "rawfetch",
-                    message: "RawFetch cannot produce structured JSON",
+                    message: "RawFetch request failed",
                 }),
             ],
             None,
@@ -1859,9 +1915,7 @@ mod tests {
             None,
         );
         let opts = ExtractOptions {
-            format: "json".to_string(),
-            json_prompt: None,
-            json_schema: None,
+            format: "markdown".to_string(),
             main_content_only: true,
             wait_for_ms: 0,
         };
@@ -1870,46 +1924,22 @@ mod tests {
             .await
             .expect_err("both providers fail");
         let message = error.to_string();
-        let firecrawl = message
-            .find("firecrawl: ")
-            .unwrap_or_else(|| panic!("names firecrawl: {message}"));
+        let scraper = message
+            .find("scraper: ")
+            .unwrap_or_else(|| panic!("names scraper: {message}"));
         let rawfetch = message
             .find("rawfetch: ")
             .unwrap_or_else(|| panic!("names rawfetch: {message}"));
-        assert!(firecrawl < rawfetch, "chain order: {message}");
+        assert!(scraper < rawfetch, "chain order: {message}");
         assert!(message.contains("400 Bad Request"), "{message}");
         assert!(matches!(error, WebError::ProviderError(_)), "{error}");
     }
 
-    /// expect: "A PDF URL reorders the extract chain local-first — the
-    /// first-Ok-wins chain must not let a scraper's page shell starve the
-    /// local extractor (observed 2026-11-01: firecrawl returned a
-    /// 153-char shell for a Locke & Latham PDF)."
-    #[test]
-    fn pdf_urls_reorder_the_extract_chain_local_first() {
-        let providers: Vec<Box<dyn WebExtractProvider>> = vec![
-            Box::new(StubExtractProvider { kind: "firecrawl" }),
-            Box::new(StubExtractProvider { kind: "rawfetch" }),
-        ];
-        let pdf_order = extract_chain_order(&providers, "https://example.com/paper.pdf");
-        assert_eq!(pdf_order[0].kind(), "rawfetch");
-        assert_eq!(pdf_order[1].kind(), "firecrawl");
-        let html_order = extract_chain_order(&providers, "https://example.com/page.html");
-        assert_eq!(
-            html_order[0].kind(),
-            "firecrawl",
-            "non-PDF URLs keep registration order"
-        );
-        let pdf_order = extract_chain_order(&providers, "https://example.com/paper.PDF?x=1");
-        assert_eq!(pdf_order[0].kind(), "rawfetch", "case-insensitive .pdf");
-    }
-
     /// R-03 pin (mcp-tool-review): health entries carry the pool surface
     /// they serve. The same provider kind registers once per surface it
-    /// serves (firecrawl: search+extract; exa: search+find_similar)
-    /// — without the label, the ping's health list shows indistinguishable
-    /// duplicate kinds and the caller cannot tell which registration is
-    /// unhealthy.
+    /// serves (exa: search+find_similar) — without the label, the ping's
+    /// health list shows indistinguishable duplicate kinds and the caller
+    /// cannot tell which registration is unhealthy.
     #[tokio::test]
     async fn health_entries_label_the_pool_surface() {
         let pool = ProviderPool::new(
@@ -2606,7 +2636,7 @@ mod tests {
         #[async_trait]
         impl WebExtractProvider for RecordingExtractor {
             fn kind(&self) -> &str {
-                "firecrawl"
+                "rawfetch"
             }
             async fn extract(
                 &self,
@@ -2701,5 +2731,81 @@ mod tests {
             redirected.content_preview.is_none(),
             "post-redirect off-domain extraction must drop content_preview"
         );
+
+        let extraction = out.extraction.expect("deep extraction metadata");
+        assert_eq!(extraction.attempted, 2);
+        assert_eq!(extraction.succeeded, 1);
+        assert_eq!(extraction.failures.len(), 1);
+        assert_eq!(extraction.failures[0].url, "https://93.184.216.34/redirect");
+        assert!(
+            extraction.failures[0]
+                .reason
+                .contains("outside requested domain")
+        );
+    }
+
+    #[tokio::test]
+    async fn deep_search_surfaces_provider_extraction_failures() {
+        struct OneResultProvider;
+        #[async_trait]
+        impl WebSearchProvider for OneResultProvider {
+            fn kind(&self) -> &str {
+                "tavily"
+            }
+            fn capabilities(&self) -> Vec<SearchCapability> {
+                vec![SearchCapability::Keyword]
+            }
+            async fn search(&self, _query: &SearchQuery) -> Result<ProviderSearchOutput, WebError> {
+                Ok(ProviderSearchOutput {
+                    results: vec![SearchResult {
+                        title: "Failure".to_string(),
+                        url: "https://93.184.216.34/failure".to_string(),
+                        description: None,
+                        source: None,
+                        published: None,
+                        oa_pdf_url: None,
+                    }],
+                    ..Default::default()
+                })
+            }
+        }
+
+        let pool = ProviderPool::new(
+            vec![Box::new(OneResultProvider)],
+            vec![Box::new(FailingExtractProvider {
+                kind: "rawfetch",
+                message: "synthetic extraction failure",
+            })],
+            None,
+            None,
+            None,
+        );
+        let query = SearchQuery {
+            query: "deep extraction failure".to_string(),
+            num_results: 1,
+            include_domains: Vec::new(),
+            exclude_domains: Vec::new(),
+            freshness: None,
+            intent: None,
+        };
+        let out = WebSearchPort::search(&pool, &query, SearchStrategy::Deep, None)
+            .await
+            .expect("search itself succeeds");
+        let extraction = out.extraction.expect("failed extraction is visible");
+        assert_eq!(extraction.attempted, 1);
+        assert_eq!(extraction.succeeded, 0);
+        assert_eq!(extraction.failures.len(), 1);
+        assert_eq!(extraction.failures[0].url, "https://93.184.216.34/failure");
+        assert!(
+            extraction.failures[0]
+                .reason
+                .contains("synthetic extraction failure")
+        );
+        assert!(out.results[0].content_preview.is_none());
+
+        let not_attempted = WebSearchPort::search(&pool, &query, SearchStrategy::Web, None)
+            .await
+            .expect("web search succeeds");
+        assert!(not_attempted.extraction.is_none());
     }
 }

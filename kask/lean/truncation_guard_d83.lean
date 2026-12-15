@@ -77,6 +77,9 @@ theorem drain_fragments_dispatch_nothing (complete : String → Bool)
     exact Bool.noConfusion hct
   simp [hnot]
 
+
+-- Axiom audit (LP-1)
+#print axioms TruncationGuard.allComplete_forall
 end TruncationGuard
 
 #print axioms TruncationGuard.drain_dispatches_only_complete

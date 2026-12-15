@@ -1,5 +1,6 @@
 use crate::types::TableCell;
 use gpui::{AnyElement, Entity, Hsla};
+#[cfg(feature = "dev-tools")]
 use std::ops::Range;
 use ui::{ColumnWidthConfig, ResizableColumnsState, Table, UncheckedTableRow, div, prelude::*};
 
@@ -63,6 +64,7 @@ impl TableView {
                             })
                         })
                     }
+                    #[cfg(feature = "dev-tools")]
                     RowRenderMechanism::UniformList => {
                         table.uniform_list("tabular-data-table", row_count, {
                             cx.processor(move |this, range: Range<usize>, _window, cx| {

@@ -17,7 +17,7 @@ while IFS=$'\t' read -r role phase id digest path extra; do
   [[ -z ${extra:-} && -n $role && -n $phase && -n $id && $id =~ ^[A-Za-z0-9_.-]+$ && $digest =~ ^[0-9a-f]{64}$ && $path == /* && -f $path && ! -L $path ]] || { echo 'invalid receipt row' >&2; exit 1; }
   [[ $(realpath -e -- "$path") == "$path" ]] || { echo 'noncanonical path' >&2; exit 1; }
   case "$role/$phase/$id" in
-    graph/before/singleton|graph/after/singleton|contract/before/singleton|contract/after/singleton|oracle/before/singleton|oracle/after/singleton|proof/after/singleton|log/before/singleton|log/after/singleton|timing/before/singleton|timing/after/singleton|candidate_diff/after/singleton|source/before/*|source/after/*) ;;
+    graph/before/singleton|graph/after/singleton|contract/before/singleton|contract/after/singleton|oracle/before/singleton|oracle/after/singleton|proof/after/singleton|log/before/singleton|log/after/singleton|timing/before/singleton|timing/after/singleton|metrics/before/singleton|metrics/after/singleton|candidate_diff/after/singleton|source/before/*|source/after/*) ;;
     *) echo 'unexpected receipt role' >&2; exit 1 ;;
   esac
   key="$role/$phase/$id"
@@ -25,7 +25,7 @@ while IFS=$'\t' read -r role phase id digest path extra; do
   hashes[$key]=$digest paths[$key]=$path
   [[ $(sha256sum "$path" | cut -d ' ' -f 1) == "$digest" ]] || { echo "file hash mismatch: $key" >&2; exit 1; }
 done < "$receipt"
-for key in graph/before/singleton graph/after/singleton contract/before/singleton contract/after/singleton oracle/before/singleton oracle/after/singleton proof/after/singleton log/before/singleton log/after/singleton timing/before/singleton timing/after/singleton candidate_diff/after/singleton; do
+for key in graph/before/singleton graph/after/singleton contract/before/singleton contract/after/singleton oracle/before/singleton oracle/after/singleton proof/after/singleton log/before/singleton log/after/singleton timing/before/singleton timing/after/singleton metrics/before/singleton metrics/after/singleton candidate_diff/after/singleton; do
   [[ -v hashes[$key] ]] || { echo "missing receipt role: $key" >&2; exit 1; }
 done
 for role in contract oracle; do
@@ -66,13 +66,35 @@ if ! jq -e -n \
     ($before[0] | keys == ["cold","scope","warm"]) and
     ($after[0] | keys == ["cold","scope","warm"]) and
     ($before[0].scope == $after[0].scope) and
-    ($before[0].scope | IN("cold","warm","both")) and
+    ($before[0].scope | IN("cold","warm","both","not_run")) and
     ($before[0].cold | valid_state($before[0].scope == "cold" or $before[0].scope == "both")) and
     ($after[0].cold | valid_state($before[0].scope == "cold" or $before[0].scope == "both")) and
     ($before[0].warm | valid_state($before[0].scope == "warm" or $before[0].scope == "both")) and
     ($after[0].warm | valid_state($before[0].scope == "warm" or $before[0].scope == "both"))
   ' >/dev/null; then
   echo 'pinned timing samples are incomplete or nonpositive' >&2
+  exit 1
+fi
+if ! jq -e -n \
+  --slurpfile mbefore "${paths[metrics/before/singleton]}" \
+  --slurpfile mafter "${paths[metrics/after/singleton]}" '
+    def valid_graph($g):
+      ($g | type == "object") and ($g | keys == ["edges","nodes"]) and
+      ($g.nodes | type == "array") and ($g.edges | type == "array");
+    def valid_metrics($m):
+      ($m | type == "object") and ($m | keys == ["code","workflow"]) and
+      ($m.workflow | valid_graph(.)) and
+      ($m.code | type == "object") and ($m.code | keys == ["edges","nodes","status"]) and
+      ($m.code.nodes | type == "array") and ($m.code.edges | type == "array") and
+      ($m.code.status | IN("measured","not_run")) and
+      (if $m.code.status == "not_run"
+       then (($m.code.nodes | length) == 0 and ($m.code.edges | length) == 0)
+       else true end);
+    ($mbefore | length == 1) and ($mafter | length == 1) and
+    ($mbefore[0] | valid_metrics(.)) and ($mafter[0] | valid_metrics(.)) and
+    ($mbefore[0].code.status == $mafter[0].code.status)
+  ' >/dev/null; then
+  echo 'pinned graph metrics are malformed or changed code status' >&2
   exit 1
 fi
 source_changed=false
@@ -94,8 +116,20 @@ if [[ $mode == execute && $(sha256sum "$work/diff" | cut -d ' ' -f 1) != "$appro
 fi
 jq -cn --arg mode "$mode" --argjson source_changed "$source_changed" \
   --slurpfile before "${paths[timing/before/singleton]}" \
-  --slurpfile after "${paths[timing/after/singleton]}" '
+  --slurpfile after "${paths[timing/after/singleton]}" \
+  --slurpfile mbefore "${paths[metrics/before/singleton]}" \
+  --slurpfile mafter "${paths[metrics/after/singleton]}" '
   {verified:true,mode:$mode,authorized_diff_verified:($mode=="execute"),source_changed:$source_changed,
+   graph_metrics:{
+     workflow_nodes_before:($mbefore[0].workflow.nodes | length),
+     workflow_edges_before:($mbefore[0].workflow.edges | length),
+     workflow_nodes_after:($mafter[0].workflow.nodes | length),
+     workflow_edges_after:($mafter[0].workflow.edges | length),
+     code_graph_status:$mbefore[0].code.status,
+     code_nodes_before:($mbefore[0].code.nodes | length),
+     code_edges_before:($mbefore[0].code.edges | length),
+     code_nodes_after:($mafter[0].code.nodes | length),
+     code_edges_after:($mafter[0].code.edges | length)},
    timing:{scope:$before[0].scope,
      cold:{status:$before[0].cold.status,before_ms:$before[0].cold.samples_ms,after_ms:$after[0].cold.samples_ms},
      warm:{status:$before[0].warm.status,before_ms:$before[0].warm.samples_ms,after_ms:$after[0].warm.samples_ms}}}

@@ -26,10 +26,15 @@ evidence for a revoked function. If the authority is unknown, set
 question for the operator (what does the user lose if this disappears?) —
 never a technical question.
 
-**pragmatic-semantics**: classify each finding's statement by certainty (IS vs
-OUGHT), provenance tier (Core / Dual-Axis / Domain Supplement), and
-constraint-force severity. A finding that "the code does X" is IS; a finding
-that "the code should do Y" is OUGHT — separate them.
+**pragmatic-semantics**: classify each finding on four independent axes:
+`statement_class` (IS vs OUGHT — a statement class, not a certainty level),
+`epistemic_mode` (declarative / probabilistic / subjunctive), `source_provenance`
+(direct_measurement / inference / assessment), and `ontology_anchor_tier`
+(Core / Dual-Axis / Domain Supplement — the ontology rung, not source
+provenance). `constraint_force` uses the declared KSA labels: Prohibition,
+Guardrail, Guideline, Evidence, Hypothesis; Evidence and Hypothesis also name
+the `violated_force` of the rule they invoke. A finding that "the code does X"
+is IS; a finding that "the code should do Y" is OUGHT — separate them.
 
 **pragmatic-cybernetics**: for each finding, assess the feedback loop it touches
 — is the loop closed (5 properties: measurable signal, comparator, actuator,
@@ -88,11 +93,16 @@ entry yet. Re-emit the full `annotated_findings` with these corrected.
       "user_visible_loss": "what the user loses if the behavior is deleted",
       "nondivergent_route": "nearest upstream or kask-owned route + maintenance cost",
       "statement_class": "IS|OUGHT",
-      "provenance_tier": "Core|Dual-Axis|Domain Supplement",
-      "constraint_force": "blocking|directing|enabling",
+      "epistemic_mode": "declarative|probabilistic|subjunctive",
+      "source_provenance": "direct_measurement|inference|assessment",
+      "ontology_anchor_tier": "Core|Dual-Axis|Domain Supplement",
+      "constraint_force": "Prohibition|Guardrail|Guideline|Evidence|Hypothesis",
+      "violated_force": "Prohibition|Guardrail|Guideline|none",
       "deletion_test": "complexity_reappears|complexity_vanishes|unclear|n/a",
       "feedback_loop_verdict": "closed|broken|n/a",
       "good_regulator_ok": true,
+      "owner": "the owner who must answer for this finding",
+      "operator_question": "the one functional question for the operator when authority_status is not_adjudicated, else empty",
       "remediation": "..."
     }
   ]
@@ -103,7 +113,10 @@ One entry per finding, keyed by that finding's `id`. `authority_status` MUST
 be exactly one of: supported, revoked, deprecated, not_adjudicated, and
 `retire` MUST be `true` when it is revoked or deprecated (Gate FA checks
 both, and that every finding has an entry). `constraint_force` MUST be exactly
-one of: blocking, directing, enabling. `deletion_test` MUST be exactly one of:
-complexity_reappears, complexity_vanishes, unclear, n/a. Do not fabricate
-adjudication — if a lens does not apply, use `"n/a"` and state why in the
-remediation field.
+one of: Prohibition, Guardrail, Guideline, Evidence, Hypothesis. Evidence and
+Hypothesis also carry `violated_force` (Prohibition, Guardrail, Guideline, or
+none). `deletion_test` MUST be exactly one of: complexity_reappears,
+complexity_vanishes, unclear, n/a. `owner` MUST be non-blank. When
+`authority_status` is `not_adjudicated`, `operator_question` MUST be non-blank
+and ask exactly one functional question. Do not fabricate adjudication — if a
+lens does not apply, use `"n/a"` and state why in the remediation field.

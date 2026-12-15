@@ -1204,6 +1204,11 @@ fn main() {
         // orphaned keychain entry once at startup.
         kask_bridge::purge_removed_reduct_api_key(cx);
         //
+        // zed-kask: D5 (Firecrawl removal, 2026-12-14) — same posture:
+        // the research server's Firecrawl provider is gone; purge its
+        // orphaned keychain entry once at startup.
+        kask_bridge::purge_removed_firecrawl_api_key(cx);
+        //
         // D3: McpRuntime is constructed above so it's available for both the
         // skill execution and the post-settings auto-launch. The
         // model-dependent wiring (skill execution, guard, panel) is

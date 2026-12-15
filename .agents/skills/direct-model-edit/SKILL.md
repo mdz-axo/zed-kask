@@ -225,19 +225,7 @@ jq -n -c -L kask/crates/dme-harness/gates --slurpfile p <preservation.jsonl> --s
 
 1. Apply the edit with `dme-harness edit --spec <spec>` and keep every receipt (`<output>.edit-receipt.json`). A receipts file is the receipts that lead from the base file to that arm, concatenated in order (`cat first.edit-receipt.json second.edit-receipt.json > arm.receipts.json`); for one invocation it is the receipt itself. Probe the edited file on the SAME problems with the SAME config, cap and seed base, against the same server build.
 2. There is no separate identity gate. Every gate that compares two runs (DME-2c, DME-2d, DME-3) first checks that nothing the harness recorded differs besides the model file — the embedded config, cap, context size, engine build, harness version, penalty window and the server's echoed generation settings — that the receipts lead from the base file's hash to the edited file's, that no receipt reports changed weights outside the edited surface, and that every pair of answers is the same problem with the same seed, gold answer and prompt length. `runs-differ-beyond-the-model-file` names the keys: a change rode along with the edit and the comparison verifies nothing ("a verification under different settings verifies nothing" — the verify template's own constraint); re-run before Step 6. Equal recorded facts do not prove equal conditions: what the harness does not record (GPU placement, threads, server flags) can still differ, and run-to-run noise at identical recorded facts has not been measured — the one archived pair of unedited runs that differ in engine build shows 10 rescues and 11 regressions of 84.
-3. Call `render_template` with `template_ref: "direct-model-edit/verify"` and `context`:
-
-```json
-{
-  "model_name": "<target>",
-  "edit_summary": {},
-  "gate_results": { "dme3": null, "dme3_preservation": null, "dme2c": null, "dme2d": null },
-  "control_model_result": { "control_name": "", "control_nonfinish_rate": 0, "control_delta": 0 }
-}
-```
-
-4. The template tabulates; it computes nothing. Every count in its table is copied from a gate result.
-5. Run the sibling control: a non-failing model probed before and after an edit under the same recipe, on the same problems, then gate its verdict (DME-3b) with `lisp_eval` over the two summary files:
+3. Run the sibling control: a non-failing model probed before and after an edit under the same recipe, on the same problems, then gate its verdict (DME-3b) with `lisp_eval` over the two summary files:
    - form: `(begin (define flat-band 1.0) (define rate (lambda (s) (let ((c (assoc "counts" s)) (n (assoc "n" s))) (if (and (listp c) (numberp n) (> n 0) (numberp (assoc "correct_complete" c))) (* 100 (/ (assoc "correct_complete" c) n)) nil)))) (define before (rate sibling_before)) (define after (rate sibling_after)) (define same-model (and (stringp (assoc "gguf_sha256" sibling_before)) (stringp (assoc "gguf_sha256" sibling_after)) (not (string= (assoc "gguf_sha256" sibling_before) (assoc "gguf_sha256" sibling_after))))) (cond ((or (is_null before) (is_null after)) (list "sibling-summary-malformed" (list (list "before" before) (list "after" after)))) ((not (= (assoc "n" sibling_before) (assoc "n" sibling_after))) (list "sibling-runs-differ-in-size" (list (list "before_n" (assoc "n" sibling_before)) (list "after_n" (assoc "n" sibling_after))))) ((not same-model) (list "sibling-runs-on-the-same-model-file" (list))) (t (let ((delta (- after before))) (list (if (<= (abs delta) flat-band) "sibling-flat" "sibling-moved-general-booster-suspect") (list (list "before" before) (list "after" after) (list "control_delta" delta) (list "flat_band" flat-band)))))))`
    - env: `{ "sibling_before": <the unedited sibling's rows.summary.json, unchanged>, "sibling_after": <the edited sibling's rows.summary.json, unchanged> }`
    - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
@@ -252,6 +240,33 @@ jq -n -c -L kask/crates/dme-harness/gates --slurpfile p <preservation.jsonl> --s
      ```
    - Returns `[verdict, details]`; the form computes each run's correct share in points and their `control_delta`, and refuses `sibling-summary-malformed`, `sibling-runs-differ-in-size` (different `n`) and `sibling-runs-on-the-same-model-file` (equal `gguf_sha256` — nothing was edited). The flat band, 1.0 point, is in the form; it is Evidence-tier: the anchor's Gemma control stayed flat within about one point (6.8 → 7.0), a gain Astra itself reported as not established.
    - `sibling-moved-general-booster-suspect` → name the general-booster suspicion and the collateral risk out loud; the specificity claim is not established. `sibling-flat` → the control corroborates specificity.
+4. Call `render_template` with `template_ref: "direct-model-edit/verify"` and `context`:
+
+```json
+{
+  "model_name": "<target>",
+  "edit_summary": {},
+  "gate_results": {
+    "dme3": null,
+    "dme3_preservation": null,
+    "dme2c": null,
+    "dme2d": null,
+    "open_findings": "not measured"
+  },
+  "control_model_result": {
+    "control_name": "<sibling model name>",
+    "control_delta": "<DME-3b details.control_delta>",
+    "dme3b_verdict": "<DME-3b verdict>"
+  }
+}
+```
+
+   DME-3b is the producer for the sibling verdict: set `dme3b_verdict` to the
+   first element of its `[verdict, details]` result and `control_delta` to
+   `details.control_delta`. `open_findings` comes from
+   `gate_results.open_findings` when that field is present; otherwise it stays
+   `"not measured"`. Do not add `control_nonfinish_rate`: it has no producer.
+5. The template tabulates; it computes nothing. Every count in its table is copied from a gate result.
 
 ### Step 6 — Attribute the gain
 
@@ -290,7 +305,7 @@ After each verify pass, keep that pass's target-set summary file. Check converge
   {"gate":"DME-4","case":"pass-bound-exceeded","env":{"passes":[{"n":96,"counts":{"hit_limit":61,"wrong_complete":0,"correct_complete":35},"gguf_sha256":"e"},{"n":96,"counts":{"hit_limit":50,"wrong_complete":0,"correct_complete":46},"gguf_sha256":"e"},{"n":96,"counts":{"hit_limit":40,"wrong_complete":0,"correct_complete":56},"gguf_sha256":"e"},{"n":96,"counts":{"hit_limit":30,"wrong_complete":0,"correct_complete":66},"gguf_sha256":"e"},{"n":96,"counts":{"hit_limit":20,"wrong_complete":0,"correct_complete":76},"gguf_sha256":"e"},{"n":96,"counts":{"hit_limit":10,"wrong_complete":0,"correct_complete":86},"gguf_sha256":"e"}]},"expected":["pass-bound-exceeded",[61,50,40,30,20,10]]}
   {"gate":"DME-4","case":"malformed","env":{"passes":[{"n":1}]},"expected":["pass-summary-malformed",[null]]}
   ```
-- Returns `[verdict, counts]`. `converged`: the last three counts are equal (two passes can never converge). `continue`: iterate. `stop-bound-unstable`: this is the fifth pass and the counts still move — report the remaining instability, do not iterate. `pass-bound-exceeded` and `pass-summary-malformed` are refusals. Regressed benchmarks and un-reproduced claims are reported beside the count, not folded into it. Non-smooth gains are expected: the anchor's jump landed at the 50-forward-pass budget, barely visible at 10 or 25.
+- Returns `[verdict, counts]`. `continue`: re-enter at **Step 3 — Localize** with the latest edited model file as the new working model, carrying forward the same card row, run config, target/preservation problem sets and seed base, all prior pass summaries, and the receipt chain — the pass count is not reset. Before the new weight read, repeat DME-0's settings gate against the saved card row; a changed card row, run config or mode also repeats Step 1's baseline route. Repeat Steps 3b–6 for the next candidate; before applying any further edit, DME-2 must pass and DME-2b must measure a preservation baseline on the current working model; Step 5 re-verifies the edited file. Append the new summary and return to this gate. `converged`: the last three counts are equal (two passes can never converge). `stop-bound-unstable`: this is the fifth pass and the counts still move — report the remaining instability, do not iterate. `pass-bound-exceeded` and `pass-summary-malformed` are refusals. Regressed benchmarks and un-reproduced claims are reported beside the count, not folded into it. Non-smooth gains are expected: the anchor's jump landed at the 50-forward-pass budget, barely visible at 10 or 25.
 
 ### Step 8 — Report
 
@@ -349,7 +364,7 @@ Inline forms are parse-verified by `check_skill_lisp_forms`; their semantics are
 
 ## Perturbation knowledge base (reference)
 
-`references/perturbation-kb.jsonl` is a citation-grounded knowledge base of what weight- and activation-space perturbations do to language models (7 principles, 12 observations; built 2026-11-14, extended 2026-11-15), each entry carrying `observed_effect`, `propagation` (the blast radius) and `evidence` ids that resolve in `references/perturbation-kb-sources.json` (20 server-resolved papers; research runs `2fe86a63d8d6b767` + `aaf284255c0cc444` for the build, `4c02bf49b492711e` / `c04d1866bda27360` / `ac3ac4bc3af5f4db` for the extension's resolutions and verifications). Where it bites the cascade: P01/P05 and O06 inform Localize (behaviors sit on small causal sites; only intervention — not observation — implicates them; patching results are method-sensitive), O03 and P03 inform the preservation baseline and verify gates (blast radius depends on which circuit the site belongs to; ripple and multi-hop failures reach beyond the edited fact), O04 bounds directional-steering claims before DME-2c, P06 grounds why a direction is the unit of intervention, P07 bounds cross-model transfer claims (validated zone >=1.7B; the 0.8B anchor sits below it), O11 grounds the FFN key-value storage substrate, and O12 requires the verify stage to test belief depth (generality, robustness, internal representations), not just the direct probe. Every claim cites a resolved paper — extend it the same way or not at all.
+`references/perturbation-kb.jsonl` is a citation-grounded knowledge base of what weight- and activation-space perturbations do to language models (7 principles, 12 observations; built 2026-11-14, extended 2026-11-15), each entry carrying `observed_effect`, `propagation` (the blast radius) and `evidence` ids that resolve in `references/perturbation-kb-sources.json` (20 server-resolved papers; research runs `2fe86a63d8d6b767` + `aaf284255c0cc444` for the build, `4c02bf49b492711e` / `c04d1866bda27360` / `ac3ac4bc3af5f4db` for the extension's resolutions and verifications). Where it bites the cascade: P01/P05 and O06 inform Localize (behaviors sit on small causal sites; only intervention — not observation — implicates them; patching results are method-sensitive), O03 and P03 inform the preservation baseline and verify gates (blast radius depends on which circuit the site belongs to; ripple and multi-hop failures reach beyond the edited fact), O04 bounds directional-steering claims before DME-2c, P06 grounds why a direction is the unit of intervention, P07 bounds cross-model transfer claims (Agarwal reports a conditional transition region near 1.7B; the 0.8B anchor sits below that reported region, and an independent scale sweep is required before calling it a threshold), O11 grounds the FFN key-value storage substrate, and O12 requires the verify stage to test belief depth (generality, robustness, internal representations), not just the direct probe. Every claim cites a resolved paper — extend it the same way or not at all.
 
 ## Domain map (reference)
 

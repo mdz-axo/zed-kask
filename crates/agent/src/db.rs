@@ -37,6 +37,16 @@ pub struct DbThreadMetadata {
     pub folder_paths: PathList,
 }
 
+/// Result of compressing thread message rows into the zstd BLOB format.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MessageCompactionStats {
+    pub threads: usize,
+    pub messages: usize,
+    pub compressed_messages: usize,
+    pub bytes_before: u64,
+    pub bytes_after: u64,
+}
+
 impl From<&DbThreadMetadata> for acp_thread::AgentSessionInfo {
     fn from(meta: &DbThreadMetadata) -> Self {
         Self {
@@ -502,6 +512,14 @@ struct GlobalThreadsDatabase(Shared<Task<Result<Arc<ThreadsDatabase>, Arc<anyhow
 impl Global for GlobalThreadsDatabase {}
 
 impl ThreadsDatabase {
+    pub(crate) fn connection(&self) -> &Arc<Mutex<Connection>> {
+        &self.connection
+    }
+
+    pub(crate) fn executor(&self) -> &BackgroundExecutor {
+        &self.executor
+    }
+
     pub fn connect(cx: &mut App) -> Shared<Task<Result<Arc<ThreadsDatabase>, Arc<anyhow::Error>>>> {
         if cx.has_global::<GlobalThreadsDatabase>() {
             return cx.global::<GlobalThreadsDatabase>().0.clone();
@@ -589,9 +607,10 @@ impl ThreadsDatabase {
         // each in `thread_messages`; the `threads.data` blob carries only
         // the thread metadata (a DbThread serialized with an empty
         // messages list) for new-format threads. `threads.format` is the
-        // format marker: 0 = legacy whole-thread blob, 1 = per-message
-        // rows. Legacy blobs are converged by the startup backfill
-        // (`backfill_legacy_threads`); loads accept only format 1 and
+        // format marker: 0 = legacy whole-thread blob, 1 = plain
+        // per-message rows, 2 = zstd-compressed per-message rows. Legacy
+        // blobs are converged by the startup backfill
+        // (`backfill_legacy_threads`); loads accept formats 1 and 2 and
         // fail loudly on any other marker.
         connection.exec(indoc! {"
             CREATE TABLE IF NOT EXISTS thread_messages (
@@ -619,6 +638,93 @@ impl ThreadsDatabase {
         "})?()
         .map_err(|e| e.context("Failed to create thread_spawn_edges table"))?;
 
+        // zed-kask: D135 Phase 2B — durable delegation executions, a
+        // sequence-chained approval/lifecycle ledger, and per-action
+        // idempotency records. Additive CREATE TABLE IF NOT EXISTS: Phase 2A
+        // databases gain the tables on open with no data migration.
+        connection.exec(indoc! {"
+            CREATE TABLE IF NOT EXISTS delegation_executions (
+                execution_key TEXT PRIMARY KEY,
+                contract_id TEXT NOT NULL,
+                contract_digest TEXT NOT NULL,
+                parent_thread_id TEXT NOT NULL,
+                child_thread_id TEXT,
+                task_id TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                data_json TEXT NOT NULL
+            )
+        "})?()
+        .map_err(|e| e.context("Failed to create delegation_executions table"))?;
+        connection
+            .exec(indoc! {"
+                CREATE INDEX IF NOT EXISTS delegation_executions_child
+                ON delegation_executions (child_thread_id)
+            "})
+            .and_then(|mut statement| statement())
+            .map_err(|e| e.context("Failed to create delegation_executions child index"))?;
+        connection
+            .exec(indoc! {"
+                CREATE INDEX IF NOT EXISTS delegation_executions_contract
+                ON delegation_executions (contract_digest)
+            "})
+            .and_then(|mut statement| statement())
+            .map_err(|e| e.context("Failed to create delegation_executions contract index"))?;
+        connection.exec(indoc! {"
+                CREATE TABLE IF NOT EXISTS delegation_ledger (
+                    ledger_key TEXT NOT NULL,
+                    contract_digest TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    event_id TEXT NOT NULL UNIQUE,
+                    kind TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL,
+                    actor_json TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    approval_id TEXT,
+                    prev_event_digest TEXT,
+                    event_digest TEXT NOT NULL,
+                    PRIMARY KEY (ledger_key, sequence)
+                )
+            "})?()
+        .map_err(|e| e.context("Failed to create delegation_ledger table"))?;
+        connection
+            .exec(indoc! {"
+                CREATE INDEX IF NOT EXISTS delegation_ledger_contract
+                ON delegation_ledger (contract_digest)
+            "})
+            .and_then(|mut statement| statement())
+            .map_err(|e| e.context("Failed to create delegation_ledger contract index"))?;
+        connection
+            .exec(indoc! {"
+                CREATE INDEX IF NOT EXISTS delegation_ledger_approval
+                ON delegation_ledger (approval_id)
+            "})
+            .and_then(|mut statement| statement())
+            .map_err(|e| e.context("Failed to create delegation_ledger approval index"))?;
+        connection
+            .exec(indoc! {"
+                CREATE INDEX IF NOT EXISTS delegation_ledger_kind
+                ON delegation_ledger (kind)
+            "})
+            .and_then(|mut statement| statement())
+            .map_err(|e| e.context("Failed to create delegation_ledger kind index"))?;
+        connection.exec(indoc! {"
+            CREATE TABLE IF NOT EXISTS delegation_actions (
+                execution_key TEXT NOT NULL,
+                action_id TEXT NOT NULL,
+                run_index INTEGER NOT NULL,
+                tool_name TEXT NOT NULL,
+                tool_use_id TEXT NOT NULL,
+                state TEXT NOT NULL,
+                result_json TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (execution_key, action_id)
+            )
+        "})?()
+        .map_err(|e| e.context("Failed to create delegation_actions table"))?;
+
         // Additive column migration for databases created before
         // per-message storage (PRAGMA-checked, the D87 pattern). Scoped so
         // the check statement drops before the connection moves into the
@@ -634,6 +740,8 @@ impl ThreadsDatabase {
             connection.exec("ALTER TABLE threads ADD COLUMN format INTEGER NOT NULL DEFAULT 0")?()
                 .map_err(|e| e.context("Failed to add format column"))?;
         }
+
+        Self::ensure_message_compression_column(&connection)?;
 
         // The columns added above are stored after the `data` blob, so reading
         // them from the table walks every thread's overflow pages. This index
@@ -691,6 +799,23 @@ impl ThreadsDatabase {
         })?;
         let data = zstd::encode_all(json_data.as_bytes(), COMPRESSION_LEVEL)?;
         Ok((messages, DataType::Zstd, data))
+    }
+
+    /// Additive column for zstd-compressed message rows. `data` remains the
+    /// format-1 payload; format-2 rows store their payload in `data_zstd`.
+    fn ensure_message_compression_column(connection: &Connection) -> Result<()> {
+        let has_column = {
+            let mut check = connection.select_bound::<(), i64>(indoc! {"
+                SELECT COUNT(*) FROM pragma_table_info('thread_messages')
+                WHERE name = 'data_zstd'
+            "})?;
+            check(())?.first().copied().unwrap_or(0) > 0
+        };
+        if !has_column {
+            connection.exec("ALTER TABLE thread_messages ADD COLUMN data_zstd BLOB")?()
+                .map_err(|e| e.context("Failed to add data_zstd column"))?;
+        }
+        Ok(())
     }
 
     /// zed-kask: D28 — open the file-backed threads database connection
@@ -833,7 +958,7 @@ impl ThreadsDatabase {
     /// failure is logged, never silently discarded. Shared by saves, the
     /// legacy first-open migration, and the legacy backfill so a crash can
     /// never leave a format marker pointing at partially-written rows.
-    fn in_transaction(
+    pub(crate) fn in_transaction(
         connection: &Connection,
         operation: &str,
         unit: impl FnOnce() -> Result<()>,
@@ -894,7 +1019,7 @@ impl ThreadsDatabase {
             data_type,
             data,
             created_at.to_string(),
-            1,
+            2,
         ))?;
 
         Self::write_message_rows(connection, id, messages)
@@ -903,6 +1028,8 @@ impl ThreadsDatabase {
     /// zed-kask: D28 — write one row per message (upsert all: messages
     /// mutate in place after being saved, so append-only writes would
     /// leave stale rows) and trim any rows at or beyond the new length.
+    /// Message payloads are zstd-compressed when that is smaller than the
+    /// JSON; format 2 permits a mix of compressed and plain rows.
     fn write_message_rows(
         connection: &Connection,
         id: &acp_v2::SessionId,
@@ -913,15 +1040,24 @@ impl ThreadsDatabase {
         "})?;
         trim((id.0.clone(), messages.len() as i64))?;
 
-        let mut upsert_message = connection.exec_bound::<(Arc<str>, i64, String)>(indoc! {"
-            INSERT INTO thread_messages (thread_id, ix, data)
-            VALUES (?1, ?2, ?3)
-            ON CONFLICT(thread_id, ix) DO UPDATE SET data = excluded.data
-        "})?;
+        let mut upsert_message = connection
+            .exec_bound::<(Arc<str>, i64, String, Option<Vec<u8>>)>(indoc! {"
+                INSERT INTO thread_messages (thread_id, ix, data, data_zstd)
+                VALUES (?1, ?2, ?3, ?4)
+                ON CONFLICT(thread_id, ix) DO UPDATE SET
+                    data = excluded.data,
+                    data_zstd = excluded.data_zstd
+            "})?;
         for (ix, message) in messages.iter().enumerate() {
-            let json = serde_json::to_string(message)
+            let json = serde_json::to_vec(message)
                 .with_context(|| format!("failed to serialize message {ix} of thread {id:?}"))?;
-            upsert_message((id.0.clone(), ix as i64, json))?;
+            let compressed = zstd::encode_all(json.as_slice(), 3)
+                .with_context(|| format!("failed to compress message {ix} of thread {id:?}"))?;
+            if compressed.len() < json.len() {
+                upsert_message((id.0.clone(), ix as i64, String::new(), Some(compressed)))?;
+            } else {
+                upsert_message((id.0.clone(), ix as i64, String::from_utf8(json)?, None))?;
+            }
         }
         Ok(())
     }
@@ -995,15 +1131,17 @@ impl ThreadsDatabase {
 
             let rows = select(id.0.clone())?;
             if let Some((data_type, data, format)) = rows.into_iter().next() {
-                if format == 1 {
+                if format == 1 || format == 2 {
                     // zed-kask: D28 — per-message format: the blob is the
                     // metadata (DbThread with an empty messages list) and
-                    // the messages are read row by row.
+                    // the messages are read row by row. Format 1 rows are
+                    // plain JSON; format 2 rows may be zstd BLOBs.
                     Ok(Some(Self::load_thread_messages(
                         &connection,
                         &id,
                         data_type,
                         data,
+                        format,
                     )?))
                 } else {
                     // zed-kask: D28 — no legacy read path remains: the
@@ -1014,7 +1152,7 @@ impl ThreadsDatabase {
                     // thread as an empty metadata shell.
                     anyhow::bail!(
                         "thread {id:?} has format marker {format}, expected \
-                         per-message format 1 (legacy whole-thread blobs are \
+                         per-message format 1 or 2 (legacy whole-thread blobs are \
                          converted by the startup backfill)"
                     );
                 }
@@ -1034,22 +1172,41 @@ impl ThreadsDatabase {
         id: &acp_v2::SessionId,
         data_type: DataType,
         data: Vec<u8>,
+        format: i64,
     ) -> Result<DbThread> {
         let mut thread = Self::deserialize_thread(data_type, data)?;
-        let mut select = connection.select_bound::<Arc<str>, (i64, String)>(indoc! {"
-            SELECT ix, data FROM thread_messages WHERE thread_id = ? ORDER BY ix
-        "})?;
+        let mut select =
+            connection.select_bound::<Arc<str>, (i64, String, Option<Vec<u8>>)>(indoc! {"
+                SELECT ix, data, data_zstd FROM thread_messages
+                WHERE thread_id = ? ORDER BY ix
+            "})?;
         let rows = select(id.0.clone())?;
         let mut messages = Vec::with_capacity(rows.len());
-        for (ix, json) in rows {
+        for (ix, json, compressed) in rows {
             if ix != messages.len() as i64 {
                 anyhow::bail!(
                     "message row gap at index {ix} for thread {id:?} (expected {})",
                     messages.len()
                 );
             }
-            let message: Arc<DbMessage> = serde_json::from_str(&json)
-                .with_context(|| format!("failed to parse message {ix} of thread {id:?}"))?;
+            let message: Arc<DbMessage> = if format == 2 {
+                match compressed {
+                    Some(bytes) => {
+                        let json = zstd::decode_all(bytes.as_slice()).with_context(|| {
+                            format!("failed to decompress message {ix} of thread {id:?}")
+                        })?;
+                        serde_json::from_slice(&json).with_context(|| {
+                            format!("failed to parse message {ix} of thread {id:?}")
+                        })?
+                    }
+                    None => serde_json::from_str(&json).with_context(|| {
+                        format!("failed to parse message {ix} of thread {id:?}")
+                    })?,
+                }
+            } else {
+                serde_json::from_str(&json)
+                    .with_context(|| format!("failed to parse message {ix} of thread {id:?}"))?
+            };
             messages.push(message);
         }
         thread.messages = messages;
@@ -1080,7 +1237,7 @@ impl ThreadsDatabase {
         Self::in_transaction(connection, "thread backfill", || {
             Self::write_message_rows(connection, id, &messages)?;
             let mut update = connection.exec_bound::<(DataType, Vec<u8>, Arc<str>)>(indoc! {"
-                    UPDATE threads SET data_type = ?1, data = ?2, format = 1 WHERE id = ?3
+                    UPDATE threads SET data_type = ?1, data = ?2, format = 2 WHERE id = ?3
                 "})?;
             update((data_type, data, id.0.clone()))?;
             Ok(())
@@ -1134,6 +1291,130 @@ impl ThreadsDatabase {
             }
             Ok((converted, failed))
         })
+    }
+
+    /// Compress one thread's format-1 message rows in place and mark the
+    /// thread format 2 in the same transaction. Rows whose compressed form
+    /// is not smaller stay plain JSON, which format 2 permits.
+    fn compress_thread_message_rows(
+        connection: &Connection,
+        id: &acp_v2::SessionId,
+    ) -> Result<(usize, usize, u64, u64)> {
+        let rows = {
+            let mut select = connection.select_bound::<Arc<str>, (i64, String)>(indoc! {"
+                SELECT ix, data FROM thread_messages WHERE thread_id = ? ORDER BY ix
+            "})?;
+            select(id.0.clone())?
+        };
+        let mut messages = 0usize;
+        let mut compressed_messages = 0usize;
+        let mut bytes_before = 0u64;
+        let mut bytes_after = 0u64;
+        Self::in_transaction(connection, "thread message compression", || {
+            let mut update =
+                connection.exec_bound::<(String, Option<Vec<u8>>, Arc<str>, i64)>(indoc! {"
+                    UPDATE thread_messages
+                    SET data = ?1, data_zstd = ?2
+                    WHERE thread_id = ?3 AND ix = ?4
+                "})?;
+            for (ix, json) in &rows {
+                messages += 1;
+                bytes_before += json.len() as u64;
+                let compressed = zstd::encode_all(json.as_bytes(), 3)?;
+                if compressed.len() < json.len() {
+                    compressed_messages += 1;
+                    bytes_after += compressed.len() as u64;
+                    update((String::new(), Some(compressed), id.0.clone(), *ix))?;
+                } else {
+                    bytes_after += json.len() as u64;
+                    update((json.clone(), None, id.0.clone(), *ix))?;
+                }
+            }
+            let mut mark =
+                connection.exec_bound::<Arc<str>>("UPDATE threads SET format = 2 WHERE id = ?")?;
+            mark(id.0.clone())?;
+            Ok(())
+        })?;
+        Ok((messages, compressed_messages, bytes_before, bytes_after))
+    }
+
+    fn compact_message_storage_sync(connection: &Connection) -> Result<MessageCompactionStats> {
+        let mut stats = MessageCompactionStats::default();
+
+        // Convert any legacy whole-thread blobs first; the backfill writes
+        // format-2 rows through the production row writer.
+        let legacy_ids = {
+            let mut select = connection
+                .select_bound::<(), Arc<str>>("SELECT id FROM threads WHERE format = 0")?;
+            select(())?
+        };
+        for id in legacy_ids {
+            let id = acp_v2::SessionId::new(id);
+            match Self::backfill_legacy_thread(connection, &id) {
+                Ok(()) => stats.threads += 1,
+                Err(error) => log::warn!("thread compaction skipped legacy thread: {error:#}"),
+            }
+        }
+
+        let ids = {
+            let mut select = connection
+                .select_bound::<(), Arc<str>>("SELECT id FROM threads WHERE format = 1")?;
+            select(())?
+        };
+        for id in ids {
+            let id = acp_v2::SessionId::new(id);
+            match Self::compress_thread_message_rows(connection, &id) {
+                Ok((messages, compressed, before, after)) => {
+                    stats.threads += 1;
+                    stats.messages += messages;
+                    stats.compressed_messages += compressed;
+                    stats.bytes_before += before;
+                    stats.bytes_after += after;
+                }
+                Err(error) => {
+                    log::warn!("thread message compression failed for {id:?}: {error:#}")
+                }
+            }
+        }
+        Ok(stats)
+    }
+
+    /// Compress existing message rows and optionally reclaim the freed pages.
+    /// Intended for offline maintenance: `VACUUM` requires an exclusive lock
+    /// and can copy the whole database, so it must not run on a live editor DB.
+    pub(crate) fn compact_path(
+        path: &std::path::Path,
+        vacuum: bool,
+    ) -> Result<MessageCompactionStats> {
+        let connection = Connection::open_file(&path.to_string_lossy());
+        Self::ensure_message_compression_column(&connection)?;
+        let stats = Self::compact_message_storage_sync(&connection)?;
+        if vacuum {
+            connection.exec("VACUUM")?()?;
+        }
+        Ok(stats)
+    }
+
+    /// Read every thread and message back after maintenance. Used by the
+    /// offline compactor so a successful run proves the new representation is
+    /// loadable, not merely smaller.
+    pub(crate) fn verify_path(path: &std::path::Path) -> Result<usize> {
+        let connection = Connection::open_file(&path.to_string_lossy());
+        Self::ensure_message_compression_column(&connection)?;
+        let mut select = connection.select_bound::<(), (Arc<str>, DataType, Vec<u8>, i64)>(
+            "SELECT id, data_type, data, format FROM threads",
+        )?;
+        let rows = select(())?;
+        let mut verified = 0usize;
+        for (id, data_type, data, format) in rows {
+            let id = acp_v2::SessionId::new(id);
+            if format != 1 && format != 2 {
+                anyhow::bail!("thread {id:?} has format marker {format}, expected 1 or 2");
+            }
+            Self::load_thread_messages(&connection, &id, data_type, data, format)?;
+            verified += 1;
+        }
+        Ok(verified)
     }
 
     pub fn save_thread(
@@ -1517,7 +1798,7 @@ mod tests {
         let parent_id = session_id("  parent/雪:\"quoted\"\\opaque  ");
         // zed-kask: D28 — upstream inserts this row as a raw `json` blob and
         // loads it through a legacy read path the fork removed (per-message
-        // format 1 only; legacy blobs converge via the startup backfill).
+        // format 1/2 only; legacy blobs converge via the startup backfill).
         // Same subject — opaque session ids survive persistence — over the
         // fork's mechanism: a format-0 zstd legacy blob, converted by the
         // backfill, then loaded through the per-message path.
@@ -1529,6 +1810,7 @@ mod tests {
             parent_thread_id: parent_id.clone(),
             depth: 1,
             outcomes: Vec::new(),
+            approved_delegation: None,
         });
         #[derive(Serialize)]
         struct LegacySerializedThread<'a> {
@@ -1616,6 +1898,58 @@ mod tests {
                 .expect("load deleted row")
                 .is_none()
         );
+    }
+
+    fn approved_delegation_fixture() -> hkask_kata_kanban::ApprovedDelegation {
+        let contract: hkask_kata_kanban::DelegationContract =
+            serde_json::from_str(include_str!(
+                "../../../kask/registry/evals/kanban-task-management/delegation/stage-a/base/contract.co-managed.json"
+            ))
+            .expect("co-managed contract fixture");
+        let approved_at = Utc.with_ymd_and_hms(2026, 12, 13, 0, 0, 0).unwrap();
+        let mut approvals = Vec::new();
+        let mut native_bindings = Vec::new();
+        for (kind, suffix) in [
+            (hkask_kata_kanban::ApprovalKind::Envelope, "envelope"),
+            (hkask_kata_kanban::ApprovalKind::Assignment, "assignment"),
+        ] {
+            let interaction_id = format!("operator-thread:call-1:{suffix}");
+            let approval_id = format!("approval:{interaction_id}");
+            let approval = hkask_kata_kanban::DelegationApproval::issue(
+                &contract,
+                hkask_kata_kanban::NativeApprovalDecision {
+                    approval_id: approval_id.clone(),
+                    kind,
+                    decision: hkask_kata_kanban::ApprovalDecision::Approved,
+                    board_id: Some("board-1".into()),
+                    task_id: Some(contract.task.reference_id.clone()),
+                    checkpoint_id: None,
+                    request_id: None,
+                    approver_id: "operator".into(),
+                    approved_at,
+                    expires_at: None,
+                    supersedes_approval_id: None,
+                    receipt_id: format!("native-receipt:{interaction_id}"),
+                    interaction_id: interaction_id.clone(),
+                    session_id: "session-1".into(),
+                    notes: None,
+                },
+            )
+            .expect("issue fixture approval");
+            approvals.push(approval);
+            native_bindings.push(hkask_kata_kanban::NativeApprovalBinding {
+                approval_id,
+                interaction_id,
+                session_id: "session-1".into(),
+            });
+        }
+        let approved = hkask_kata_kanban::ApprovedDelegation {
+            contract,
+            approvals,
+            native_bindings,
+        };
+        approved.validate().expect("valid fixture bundle");
+        approved
     }
 
     fn make_thread(title: &str, updated_at: DateTime<Utc>) -> DbThread {
@@ -1882,12 +2216,111 @@ mod tests {
                 .all(|m| matches!(**m, DbMessage::Resume)),
             "messages should round-trip"
         );
-        assert_eq!(thread_format(&database, &thread_id), 1, "format marker set");
+        assert_eq!(thread_format(&database, &thread_id), 2, "format marker set");
         assert_eq!(
             message_row_count(&database, &thread_id),
             3,
             "one row per message"
         );
+    }
+
+    #[gpui::test]
+    async fn test_message_rows_compress_and_migrate(cx: &mut TestAppContext) {
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let thread_id = session_id("compressed-messages");
+        let large_text = "lorem ipsum dolor sit amet ".repeat(20_000);
+        let mut thread = make_thread(
+            "Compressed",
+            Utc.with_ymd_and_hms(2024, 2, 1, 0, 0, 0).unwrap(),
+        );
+        thread.messages = vec![Arc::new(DbMessage::User(UserMessage {
+            id: ClientUserMessageId::new(),
+            content: Arc::from(vec![UserMessageContent::Text(large_text.clone())]),
+        }))];
+
+        database
+            .save_thread(thread_id.clone(), thread, PathList::default())
+            .await
+            .unwrap();
+        assert_eq!(thread_format(&database, &thread_id), 2);
+        let loaded = database
+            .load_thread(thread_id.clone())
+            .await
+            .unwrap()
+            .expect("thread should load");
+        let crate::Message::User(loaded_message) = loaded.messages[0].as_ref() else {
+            panic!("expected user message");
+        };
+        let UserMessageContent::Text(loaded_text) = &loaded_message.content[0] else {
+            panic!("expected text");
+        };
+        assert_eq!(loaded_text, &large_text);
+
+        let (plain_bytes, compressed_bytes) = {
+            let connection = database.connection.lock();
+            let mut select = connection
+                .select_bound::<Arc<str>, (i64, i64)>(
+                    "SELECT length(data), length(data_zstd) FROM thread_messages \
+                     WHERE thread_id = ?",
+                )
+                .unwrap();
+            let rows = select(thread_id.0.clone()).unwrap();
+            (rows[0].0, rows[0].1)
+        };
+        assert_eq!(plain_bytes, 0, "compressed row leaves data empty");
+        assert!(
+            compressed_bytes < large_text.len() as i64 / 10,
+            "repetitive JSON should compress well"
+        );
+
+        // Simulate a format-1 row, then migrate it through the production path.
+        let json = serde_json::to_string(&loaded.messages[0]).unwrap();
+        {
+            let connection = database.connection.lock();
+            let mut update = connection
+                .exec_bound::<(String, Arc<str>)>(
+                    "UPDATE thread_messages SET data = ?1, data_zstd = NULL \
+                     WHERE thread_id = ?2",
+                )
+                .unwrap();
+            update((json, thread_id.0.clone())).unwrap();
+            let mut mark = connection
+                .exec_bound::<Arc<str>>("UPDATE threads SET format = 1 WHERE id = ?")
+                .unwrap();
+            mark(thread_id.0.clone()).unwrap();
+        }
+
+        let temp = tempfile::Builder::new()
+            .prefix("zed-agent-threads-compact-")
+            .tempdir()
+            .unwrap();
+        let path = temp.path().join("threads.db");
+        {
+            let connection = database.connection.lock();
+            let destination = ThreadsDatabase::open_threads_file_connection(&path).unwrap();
+            connection.backup_main(&destination).unwrap();
+        }
+
+        let stats = ThreadsDatabase::compact_path(&path, false).unwrap();
+        assert!(stats.threads >= 1);
+        assert!(stats.compressed_messages >= 1);
+        assert!(stats.bytes_after < stats.bytes_before);
+
+        let file_database = ThreadsDatabase {
+            executor: cx.executor(),
+            connection: Arc::new(Mutex::new(
+                ThreadsDatabase::open_threads_file_connection(&path).unwrap(),
+            )),
+            write_gate: Mutex::new(None),
+            save_count: Default::default(),
+        };
+        assert_eq!(thread_format(&file_database, &thread_id), 2);
+        let reloaded = file_database
+            .load_thread(thread_id.clone())
+            .await
+            .unwrap()
+            .expect("migrated thread should load");
+        assert_eq!(reloaded.messages.len(), 1);
     }
 
     #[gpui::test]
@@ -1966,7 +2399,7 @@ mod tests {
 
         let (converted, failed) = database.backfill_legacy_threads().await.unwrap();
         assert_eq!((converted, failed), (1, 0));
-        assert_eq!(thread_format(&database, &thread_id), 1, "converted");
+        assert_eq!(thread_format(&database, &thread_id), 2, "converted");
         assert_eq!(message_row_count(&database, &thread_id), 2);
 
         // The blob is now metadata-only (an empty messages list).
@@ -2012,8 +2445,8 @@ mod tests {
 
         let (converted, failed) = database.backfill_legacy_threads().await.unwrap();
         assert_eq!((converted, failed), (2, 0));
-        assert_eq!(thread_format(&database, &first), 1);
-        assert_eq!(thread_format(&database, &second), 1);
+        assert_eq!(thread_format(&database, &first), 2);
+        assert_eq!(thread_format(&database, &second), 2);
         assert_eq!(message_row_count(&database, &first), 2);
         assert_eq!(message_row_count(&database, &second), 3);
 
@@ -2045,7 +2478,7 @@ mod tests {
         assert_eq!((converted, failed), (1, 1));
         assert_eq!(
             thread_format(&database, &good),
-            1,
+            2,
             "the good thread converted"
         );
         assert_eq!(
@@ -2373,6 +2806,7 @@ mod tests {
             parent_thread_id: parent_id.clone(),
             depth: 1,
             outcomes: Vec::new(),
+            approved_delegation: None,
         });
 
         let mut grandchild_thread = make_thread(
@@ -2383,6 +2817,7 @@ mod tests {
             parent_thread_id: child_id.clone(),
             depth: 2,
             outcomes: Vec::new(),
+            approved_delegation: None,
         });
 
         let unrelated_thread = make_thread(
@@ -2424,6 +2859,7 @@ mod tests {
             parent_thread_id: parent_id.clone(),
             depth: 2,
             outcomes: Vec::new(),
+            approved_delegation: Some(approved_delegation_fixture()),
         });
 
         database
@@ -2442,6 +2878,12 @@ mod tests {
             .expect("subagent_context should be restored");
         assert_eq!(context.parent_thread_id, parent_id);
         assert_eq!(context.depth, 2);
+        let approved = context
+            .approved_delegation
+            .as_ref()
+            .expect("approved delegation should be restored");
+        approved.validate().expect("restored bundle validates");
+        assert_eq!(approved.approvals.len(), 2);
     }
 
     #[gpui::test]

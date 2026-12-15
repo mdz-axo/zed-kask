@@ -3,6 +3,8 @@
 contract:
   input:
     change_model: object
+    change_spec: string
+    size_class: string
     focus: array
     focus_axes: array
     critical_paths: array
@@ -33,6 +35,9 @@ the adjudicate phase (detection/collection separation, Sauer).
 {{ change_model | tojson }}
 ```
 
+## Stated Spec
+{{ change_spec }}
+
 ## Focus (empty = comprehensive, the default)
 {{ focus | default([]) | tojson }}
 
@@ -49,10 +54,10 @@ the adjudicate phase (detection/collection separation, Sauer).
 ## Machine Checks (from scope)
 {{ machine_checks | default({}) | tojson }}
 
-Fold any `machine_checks.findings` into raw_findings FIRST with
-`source: "machine"` — they are the highest-provenance findings. If
-`machine_checks.skipped` names a reason, carry it into the report's
-not_checked (visible degradation, never silent).
+Fold any `machine_checks.findings` into raw_findings FIRST through the
+canonical adapter in Step 1b with `source: "machine"` — they are the
+highest-provenance findings. If `machine_checks.skipped` names a reason,
+carry it into the report's not_checked (visible degradation, never silent).
 
 ## Delegate Results (Agent-Executed)
 The delegates run between this step and adjudicate. On every path the agent
@@ -72,10 +77,10 @@ unrecorded one is.
 
 ## Step 1 — Fold machine findings, then read surrounding code
 
-First: if scope's `machine_checks.findings` is non-empty, enter each as a raw
-finding with `source: "machine"` (highest-provenance findings lead). Then:
-diffs alone miss issues. Use `read_file` / `grep` for context around each
-hunk. Do not opine on regions you did not read.
+First: if scope's `machine_checks.findings` is non-empty, map every row
+through the Step 1b adapter before walking the axes. Then: diffs alone miss
+issues. Use `read_file` / `grep` for context around each hunk. Do not opine on
+regions you did not read.
 
 ## Step 2 — Walk the PERFECT-ordered axes (descending importance)
 
@@ -160,6 +165,26 @@ addyosmani five-axis where relevant.
 - Pure stylistic preference without a supporting argument or convention. Note
   it; it is never a Blocker downstream.
 
+## Step 1b — Normalize machine and external findings into raw findings
+
+Before detection, map every `machine_checks.findings` row and every
+`CR-4`-forwarded external row into the canonical raw-finding shape below. This
+is one adapter; do not invent a second shape and do not let a provider row
+bypass it:
+
+| Raw field | Machine row (`{file, line, tool, message}`) | External forwarded row |
+|---|---|---|
+| `id` | `RAW-M-<n>` in input order | `RAW-X-<provider>-<comment_id>` |
+| `axis` | `E/evidence` | `P/correctness`, `C/readability`, `F/architecture`, `R/security`, `R/performance`, or `E/unknown` from the external `axis` |
+| `location` | `{file, line_approx: line}` | `{file, line_approx: "line_start-line_end"}` |
+| `evidence` | the verbatim tool `message` | the row's verbatim local `evidence` |
+| `observation` | `<tool> machine check failed` | the row's one-line `observation` |
+| `source` | `machine` | `external:<provider>` |
+
+Machine findings enter at direct_measurement provenance; external forwarded
+rows enter at assessment provenance. Never copy a provider severity or
+verdict into a raw finding.
+
 ## Step 3 — No-fiction for every raw finding
 
 Each raw finding MUST carry:
@@ -212,7 +237,7 @@ Respond with a JSON object:
       "location": {"file": "...", "line_approx": "..."},
       "evidence": "verbatim ≤5 lines from the cited location",
       "observation": "one line — what was observed (no verdict)",
-      "source": "inline | machine | bug-hunt | refactor-architecture"
+      "source": "inline | machine | bug-hunt | refactor-architecture | deep-module | essentialist | external:<provider>"
     }
   ],
   "delegate_instructions": [

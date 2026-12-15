@@ -18,11 +18,13 @@ printf 'log before\n' > "$tmp/log-before"
 printf 'log after\n' > "$tmp/log-after"
 printf '%s\n' '{"scope":"warm","cold":{"status":"not_run","samples_ms":[]},"warm":{"status":"measured","samples_ms":[200,210]}}' > "$tmp/timing-before"
 printf '%s\n' '{"scope":"warm","cold":{"status":"not_run","samples_ms":[]},"warm":{"status":"measured","samples_ms":[180,190]}}' > "$tmp/timing-after"
+printf '%s\n' '{"workflow":{"nodes":[{"id":"a"},{"id":"b"}],"edges":[{"from":"a","to":"b"}]},"code":{"status":"not_run","nodes":[],"edges":[]}}' > "$tmp/metrics-before"
+printf '%s\n' '{"workflow":{"nodes":[{"id":"b"}],"edges":[]},"code":{"status":"not_run","nodes":[],"edges":[]}}' > "$tmp/metrics-after"
 diff -u --label source/x --label source/x "$tmp/before" "$tmp/after" > "$tmp/diff" || test "$?" -eq 1
 receipt() {
   local role phase id path
   : > "$tmp/receipt"
-  for spec in 'graph before graph' 'graph after graph-after' 'source before before' 'source after after' 'contract before contract' 'contract after contract' 'oracle before oracle' 'oracle after oracle' 'proof after proof' 'log before log-before' 'log after log-after' 'timing before timing-before' 'timing after timing-after' 'candidate_diff after diff'; do
+  for spec in 'graph before graph' 'graph after graph-after' 'source before before' 'source after after' 'contract before contract' 'contract after contract' 'oracle before oracle' 'oracle after oracle' 'proof after proof' 'log before log-before' 'log after log-after' 'timing before timing-before' 'timing after timing-after' 'metrics before metrics-before' 'metrics after metrics-after' 'candidate_diff after diff'; do
     read -r role phase path <<< "$spec"
     id=singleton
     if [[ $role == source ]]; then id=x; fi
@@ -33,7 +35,7 @@ approved=$(sha256sum "$tmp/diff" | cut -d ' ' -f 1)
 check() { local authorization=${2:-$approved}; bash "$checker" "$1" "$tmp/receipt" "$(sha256sum "$tmp/receipt" | cut -d ' ' -f 1)" "$authorization"; }
 reject() { if check "$1" "${3:-$approved}" > /dev/null 2>&1; then echo "accepted negative control: $2" >&2; exit 1; fi; }
 receipt
-check execute | jq -e '.verified == true and .source_changed == true and .timing.scope == "warm" and .timing.warm.before_ms == [200,210] and .timing.warm.after_ms == [180,190]' >/dev/null
+check execute | jq -e '.verified == true and .source_changed == true and .timing.scope == "warm" and .timing.warm.before_ms == [200,210] and .timing.warm.after_ms == [180,190] and .graph_metrics.workflow_nodes_before == 2 and .graph_metrics.workflow_edges_before == 1 and .graph_metrics.workflow_nodes_after == 1 and .graph_metrics.workflow_edges_after == 0 and .graph_metrics.code_graph_status == "not_run" and .graph_metrics.code_nodes_before == 0' >/dev/null
 printf '%s\n' '{"scope":"warm","cold":{"status":"not_run","samples_ms":[]},"warm":{"status":"measured","samples_ms":[-10,190]}}' > "$tmp/timing-after"
 receipt
 reject execute 'nonpositive pinned timing sample'
@@ -75,4 +77,16 @@ receipt
 empty_approval=$(sha256sum "$tmp/diff" | cut -d ' ' -f 1)
 check execute "$empty_approval" | jq -e '.verified == true and .authorized_diff_verified == true and .source_changed == false' >/dev/null
 check analyze '-' | jq -e '.verified == true and .source_changed == false' >/dev/null
+printf '%s\n' '{"workflow":{"nodes":[],"edges":[]},"code":{"status":"not_run","nodes":[1],"edges":[]}}' > "$tmp/metrics-after"
+receipt
+reject execute 'nonempty not_run code graph' "$empty_approval"
+printf '%s\n' '{"workflow":{"nodes":[{"id":"b"}],"edges":[]},"code":{"status":"not_run","nodes":[],"edges":[]}}' > "$tmp/metrics-after"
+receipt
+printf '%s\n' '{"scope":"not_run","cold":{"status":"not_run","samples_ms":[]},"warm":{"status":"not_run","samples_ms":[]}}' > "$tmp/timing-before"
+printf '%s\n' '{"scope":"not_run","cold":{"status":"not_run","samples_ms":[]},"warm":{"status":"not_run","samples_ms":[]}}' > "$tmp/timing-after"
+receipt
+check execute "$empty_approval" | jq -e '.verified == true and .timing.scope == "not_run"' >/dev/null
+printf '%s\n' '{"scope":"not_run","cold":{"status":"measured","samples_ms":[1,2]},"warm":{"status":"not_run","samples_ms":[]}}' > "$tmp/timing-after"
+receipt
+reject execute 'not_run scope with measured state' "$empty_approval"
 echo 'receipt controls passed'

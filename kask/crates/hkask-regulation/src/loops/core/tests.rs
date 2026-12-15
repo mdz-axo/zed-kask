@@ -126,12 +126,14 @@ fn from_cycle_outcome_coverage_requires_observed_outcome() {
             failed: 1,
             pending: 1,
             not_applicable: 2,
+            unknown: 0,
         },
     };
     let metrics = LoopMetrics::from_cycle(0, &[], &[], &cycle, 0, TriggerOrigin::Scheduled);
     assert_eq!(metrics.outcome_coverage, Some(1.0 / 3.0));
     assert_eq!(metrics.outcome_pending, 1);
     assert_eq!(metrics.outcome_not_applicable, 2);
+    assert_eq!(metrics.outcome_unknown, 0);
 }
 
 /// Notify is a delivered observation with no outcome path: delivery is

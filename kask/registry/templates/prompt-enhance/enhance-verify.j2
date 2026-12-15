@@ -29,9 +29,10 @@ contract:
       description: Admitted review level (1 at medium/high; 2-3 via PE-State escalation at high)
     unfold_mode_resolved:
       type: string
+      enum: [rewrite_only, inquiry, task_graph]
       default: rewrite_only
       required: false
-      description: Resolved unfolding mode from Step 1
+      description: Resolved unfolding mode from Step 1 (clarify_first stops before this template)
     reference_models:
       type: array
       default: []

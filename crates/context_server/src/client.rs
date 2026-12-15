@@ -57,8 +57,7 @@ pub(crate) struct Client {
     name: Arc<str>,
     subscription_set: Arc<Mutex<NotificationSubscriptionSet>>,
     response_handlers: Arc<Mutex<Option<HashMap<RequestId, ResponseHandler>>>>,
-    #[allow(dead_code)]
-    io_tasks: Mutex<Option<(Task<Option<()>>, Task<Option<()>>)>>,
+    _io_tasks: Mutex<Option<(Task<Option<()>>, Task<Option<()>>)>>,
     output_done_rx: Mutex<Option<barrier::Receiver>>,
     executor: BackgroundExecutor,
     transport: Arc<dyn Transport>,
@@ -271,7 +270,7 @@ impl Client {
             next_id: Default::default(),
             outbound_tx,
             executor: cx.background_executor().clone(),
-            io_tasks: Mutex::new(Some((input_task, output_task))),
+            _io_tasks: Mutex::new(Some((input_task, output_task))),
             output_done_rx: Mutex::new(Some(output_done_rx)),
             transport,
             request_timeout,

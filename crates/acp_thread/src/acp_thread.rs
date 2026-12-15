@@ -460,14 +460,31 @@ pub struct AssistantMessage {
 
 impl AssistantMessage {
     pub fn to_markdown(&self, cx: &App) -> String {
-        format!(
-            "## Assistant\n\n{}\n\n",
-            self.chunks
-                .iter()
-                .map(|chunk| chunk.to_markdown(cx))
-                .join("\n\n")
-        )
+        let body = self
+            .chunks
+            .iter()
+            .map(|chunk| chunk.to_markdown(cx))
+            .join("\n\n");
+        format!("## Assistant\n\n{}\n\n", strip_hidden_title_pragmas(&body))
     }
+}
+
+/// Remove the agent's hidden title pragma from exported markdown. The
+/// pragma is a control comment for the title hook, not user-facing content.
+fn strip_hidden_title_pragmas(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<!--pragma[title]") {
+        out.push_str(&rest[..start]);
+        if let Some(end) = rest[start..].find("-->") {
+            rest = &rest[start + end + 3..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out.trim_end().to_string()
 }
 
 #[derive(Debug, PartialEq)]
@@ -1907,7 +1924,12 @@ impl ToolCall {
             self.raw_output_content = None;
             return;
         }
-        let Some(text) = self.raw_output.as_ref().and_then(raw_output_text) else {
+        let Some(text) = self
+            .raw_output
+            .as_ref()
+            .and_then(raw_output_text)
+            .map(bounded_tool_text_for_display)
+        else {
             self.raw_output_content = None;
             return;
         };
@@ -9022,8 +9044,28 @@ fn markdown_for_raw_output(
     language_registry: &Arc<LanguageRegistry>,
     cx: &mut App,
 ) -> Option<Entity<Markdown>> {
-    let text = raw_output_text(raw_output)?;
+    let text = raw_output_text(raw_output).map(bounded_tool_text_for_display)?;
     Some(cx.new(|cx| Markdown::new_deferred(text, Some(language_registry.clone()), cx)))
+}
+
+/// Maximum text copied into a tool call's display Markdown. The full raw
+/// output stays in `ToolCall::raw_output` and thread history; only the
+/// rendered copy is bounded so a multi-megabyte result cannot stall
+/// prepaint/paint.
+const MAX_TOOL_TEXT_DISPLAY_BYTES: usize = 64 * 1024;
+
+fn bounded_tool_text_for_display(text: String) -> String {
+    if text.len() <= MAX_TOOL_TEXT_DISPLAY_BYTES {
+        return text;
+    }
+    let mut end = MAX_TOOL_TEXT_DISPLAY_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!(
+        "{}\n\n[Output truncated for display; full output is retained in thread history.]",
+        &text[..end]
+    )
 }
 
 fn raw_output_text(raw_output: &serde_json::Value) -> Option<String> {
@@ -9072,6 +9114,23 @@ mod tests {
         time::Duration,
     };
     use util::{path, path_list::PathList};
+
+    #[test]
+    fn tool_output_display_is_bounded_and_utf8_safe() {
+        let exact = "a".repeat(MAX_TOOL_TEXT_DISPLAY_BYTES);
+        assert_eq!(bounded_tool_text_for_display(exact.clone()), exact);
+
+        let large = "a".repeat(MAX_TOOL_TEXT_DISPLAY_BYTES + 123);
+        let bounded = bounded_tool_text_for_display(large);
+        assert!(bounded.starts_with(&"a".repeat(MAX_TOOL_TEXT_DISPLAY_BYTES)));
+        assert!(bounded.contains("Output truncated for display"));
+        assert!(bounded.len() < MAX_TOOL_TEXT_DISPLAY_BYTES + 200);
+
+        let multibyte = "🦀".repeat(MAX_TOOL_TEXT_DISPLAY_BYTES);
+        let bounded = bounded_tool_text_for_display(multibyte);
+        assert!(bounded.len() < MAX_TOOL_TEXT_DISPLAY_BYTES + 200);
+        assert!(bounded.contains("Output truncated for display"));
+    }
 
     #[test]
     fn test_text_cursor_reads_source_on_utf8_boundaries() {

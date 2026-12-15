@@ -1400,7 +1400,7 @@ impl ScenariosServer {
                 },
                 "methodology": {
                     "framework": "MAIA event-based scenario planning (Tetlock Superforecasting + Schwartz imagination)",
-                    "research_pipeline": "1. Web search (brave/firecrawl/tavily) → 2. scenario_build (this tool) → 3. scenario_quantify (resolve tree) → 4. scenario_calibrate (Fermi probabilities)",
+                    "research_pipeline": "1. Web search (brave/tavily/exa) → 2. scenario_build (this tool) → 3. scenario_quantify (resolve tree) → 4. scenario_calibrate (Fermi probabilities)",
                     "tetlock_commandments": [
                         "1. Triage: focus on Goldilocks-zone questions",
                         "2. Fermi-ize: break into tractable sub-questions",

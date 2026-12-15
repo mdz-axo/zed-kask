@@ -205,6 +205,7 @@ mod tests {
         assert_eq!(snapshot["outcome_coverage"], json!(null));
         assert_eq!(snapshot["outcome_pending"], json!(0));
         assert_eq!(snapshot["outcome_not_applicable"], json!(0));
+        assert_eq!(snapshot["outcome_unknown"], json!(0));
     }
 
     /// expect: "A disabled Curator still reports its mode and its board backlog"
@@ -364,6 +365,7 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
                 "outcome_coverage": s.outcome_coverage,
                 "outcome_pending": s.outcome_pending,
                 "outcome_not_applicable": s.outcome_not_applicable,
+                "outcome_unknown": s.outcome_unknown,
                 // Advisory inference-health forecast (null when the sensor is
                 // disabled or has not produced a forecast yet).
                 "inference_forecast": s.inference_forecast,

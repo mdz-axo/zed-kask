@@ -2273,6 +2273,12 @@ pub struct KaskMediaSettingsContent {
     pub stream_max_height: Option<u32>,
 }
 
+/// Default classifier model (provider-prefixed) when
+/// `kask.models.classifier_model` is absent. It must be a non-thinking model
+/// or one that can disable thinking: classification and compaction need
+/// output tokens, not reasoning tokens.
+pub const DEFAULT_CLASSIFIER_MODEL: &str = "OpenRouter/z-ai/glm-5.2";
+
 /// Kask-wide model configuration (the `"kask.models"` section in settings.json).
 ///
 /// These fields let the user override the kask defaults for the primary
@@ -2291,8 +2297,9 @@ pub struct KaskModelsSettingsContent {
     /// (provider-prefixed). When empty, falls back to the corpus MCP server's
     /// `embedding_model` setting, then to the kask default.
     pub embedding_model: Option<String>,
-    /// Classifier model for guard/regulation classification tasks
-    /// (provider-prefixed). When empty, falls back to the kask default.
+    /// Classifier model for guard/regulation classification tasks and
+    /// context compaction (provider-prefixed). When empty, falls back to
+    /// the kask default.
     pub classifier_model: Option<String>,
     /// Dedicated QA generator (provider-prefixed). Empty means unconfigured;
     /// never falls back to the active chat model.

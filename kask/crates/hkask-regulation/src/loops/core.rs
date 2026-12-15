@@ -30,18 +30,20 @@ impl DeliveryTally {
     }
 }
 
-/// Outcome evidence for one cycle's interventions.
+/// Outcome evidence for the intervention surface.
 ///
-/// `verified`/`failed` count interventions whose post-action outcome was
-/// observed; `pending` counts retained interventions awaiting an outcome;
-/// `not_applicable` counts dispositions with no outcome path (Notify). Lost
-/// delivery is tracked by [`DeliveryTally::lost`], not here.
+/// `verified`/`failed`/`unknown` are cumulative terminal observations;
+/// `pending` is the current stock of retained interventions awaiting an
+/// outcome; `not_applicable` counts this cycle's dispositions with no
+/// outcome path (Notify). Lost delivery is tracked by
+/// [`DeliveryTally::lost`], not here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct OutcomeTally {
     pub(crate) verified: u64,
     pub(crate) failed: u64,
     pub(crate) pending: u64,
     pub(crate) not_applicable: u64,
+    pub(crate) unknown: u64,
 }
 
 /// The delivery and outcome truth for one cycle.
@@ -125,14 +127,19 @@ pub struct LoopMetrics {
     /// coverage, not outcome coverage: a retained disposition is not
     /// evidence that the action changed the metric.
     pub delivery_coverage: f64,
-    /// Fraction of interventions with an observed outcome that were
-    /// verified, including pending interventions in the denominator.
-    /// `None` when no outcome has been observed — unknown, never 0.0 or 1.0.
+    /// Fraction of the intervention surface that was verified:
+    /// cumulative `verified / (verified + failed + pending)`. `None` until
+    /// at least one verified/failed outcome has been observed — unknown,
+    /// never 0.0 or 1.0. Terminal `unknown` outcomes are excluded from the
+    /// denominator and reported separately.
     pub outcome_coverage: Option<f64>,
     /// Retained interventions awaiting an outcome observation.
     pub outcome_pending: u64,
     /// Dispositions with no outcome path (Notify).
     pub outcome_not_applicable: u64,
+    /// Interventions whose outcome became unobservable (for example, a
+    /// bound review card disappeared from a successfully-read board).
+    pub outcome_unknown: u64,
     /// How well actions match deviations (0.0–1.0).
     /// 1.0 = every deviation had a corresponding action (or no deviations
     /// detected — trivially matched). 0.0 = deviations detected but none matched.
@@ -154,6 +161,7 @@ impl Default for LoopMetrics {
             outcome_coverage: None,
             outcome_pending: 0,
             outcome_not_applicable: 0,
+            outcome_unknown: 0,
             fidelity_score: 1.0,
             undispositioned: 0,
             delivery_failures: 0,
@@ -195,11 +203,11 @@ impl LoopMetrics {
             (cycle.delivery.retained as f64 / deviations.len() as f64).min(1.0)
         };
 
-        // Outcome coverage. No observed outcome is unknown, not zero: a
-        // cycle with only pending or not-applicable dispositions reports
-        // `None`. Once at least one outcome is observed, pending
-        // interventions stay in the denominator so coverage reflects the
-        // whole intervention surface.
+        // Outcome coverage. No observed verified/failed outcome is unknown,
+        // not zero: a surface with only pending, unknown, or not-applicable
+        // dispositions reports `None`. Pending interventions stay in the
+        // denominator so resolving one moves the numerator without
+        // shrinking the surface.
         let resolved = cycle.outcome.verified.saturating_add(cycle.outcome.failed);
         let outcome_coverage = if resolved == 0 {
             None
@@ -230,6 +238,7 @@ impl LoopMetrics {
             outcome_coverage,
             outcome_pending: cycle.outcome.pending,
             outcome_not_applicable: cycle.outcome.not_applicable,
+            outcome_unknown: cycle.outcome.unknown,
             fidelity_score,
             undispositioned,
             delivery_failures: cycle.delivery.lost,

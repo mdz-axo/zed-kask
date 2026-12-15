@@ -47,17 +47,19 @@ if REPO_ROOT="$tmp/neg_member" bash "$gate" >/dev/null 2>&1; then
     exit 1
 fi
 
-# 4. Negative control: resurrected workspace dependency
+# 4. Negative control: resurrected workspace dependency. x_ai is one of
+# the D119 crates that stays banned (D133 restored only mistral, deepseek,
+# and opencode — open-model frameworks).
 cp -r "$tmp/clean" "$tmp/neg_dep"
 cat > "$tmp/neg_dep/Cargo.toml" <<'EOF'
 [workspace]
 members = ["crates/zed"]
 
 [workspace.dependencies]
-mistral = { path = "crates/mistral" }
+x_ai = { path = "crates/x_ai" }
 EOF
 if REPO_ROOT="$tmp/neg_dep" bash "$gate" >/dev/null 2>&1; then
-    echo "FAIL: resurrected workspace dep mistral should fail" >&2
+    echo "FAIL: resurrected workspace dep x_ai should fail" >&2
     exit 1
 fi
 

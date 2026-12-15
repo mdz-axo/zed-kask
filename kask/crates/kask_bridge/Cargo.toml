@@ -120,7 +120,6 @@ workspace = { workspace = true, features = ["test-support"] }
 agent-client-protocol.workspace = true
 acp_thread = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
-hkask-mcp-curator = { path = "../../mcp-servers/hkask-mcp-curator" }
 rmcp = { workspace = true, features = ["server", "macros"] }
 http_client = { workspace = true, features = ["test-support"] }
 proptest.workspace = true

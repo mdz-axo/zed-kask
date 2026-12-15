@@ -534,6 +534,7 @@ impl ProviderRegistry {
         }
     }
 
+    #[cfg(test)]
     #[must_use]
     pub fn with_resilience(
         providers: Vec<Arc<dyn MediaProvider>>,

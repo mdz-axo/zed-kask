@@ -11,6 +11,7 @@ contract:
     seam_decisions: array
     strategy: string
     rationale: string
+    operator_confirmation: string
     cruft_identified: array
 ---
 
@@ -27,6 +28,16 @@ sufficient.
 **Assessment:** {{ assessment_result }}
 **Functional inventory:** {{ inventory_result }}
 **User task:** {{ task }}
+
+## Precondition — operator-confirmed survival
+
+When `survival_records` is supplied, every full record must carry a nonblank
+`survival_confirmation` (the operator's ruling and date, not the agent's
+inference). If any record that needs a Step 0 decision lacks one, stop: leave
+`operator_confirmation` empty, name the unconfirmed D-rows in `rationale`, and
+do not execute. When no records are supplied, the fresh survival analysis
+below is recommendation only; it still requires the operator's strategy
+confirmation before `execute.j2`.
 
 ## Seam survival (before G1)
 
@@ -94,6 +105,11 @@ Produce a JSON object with:
 - `seam_decisions`: array of {d_number, purpose, decision: "retire"|"simplify"|"retain"|"needs-operator-decision", upstream_evidence, counterexample} — one entry per D-row the file carries
 - `strategy`: "take-upstream", "surgical", or "full-reapplication"
 - `rationale`: string (one paragraph explaining the decision)
+- `operator_confirmation`: the operator's confirmation of the Step 0
+  survival rulings (when supplied) and the strategy/G1 evidence, or the
+  operator's override. Leave it empty and stop before execution when the
+  operator has not yet decided; the caller must not treat a strategy as
+  approved without this field.
 - `cruft_identified`: array of {type, location, description} for any cruft found
   (use-before-def, duplicate definitions, dead code, stale refactor artifacts)
 

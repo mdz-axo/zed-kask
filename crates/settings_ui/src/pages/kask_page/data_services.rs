@@ -213,6 +213,29 @@ fn render_data_service_row(
 mod tests {
     use super::*;
 
+    /// The Data Services rows are the live set: a removed provider's row
+    /// must not linger as a dead credential surface.
+    #[test]
+    fn data_service_rows_are_the_live_set() {
+        let keys = data_service_descriptors()
+            .into_iter()
+            .map(|(key, _, _, _, _)| key)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(
+            keys,
+            [
+                "exa",
+                "tavily",
+                "brave",
+                "serpapi",
+                "semantic_scholar",
+                "runpod"
+            ]
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>()
+        );
+    }
+
     /// The Reduct.cloud integration must not appear as a settings row.
     #[test]
     fn removed_reduct_cloud_row_is_absent() {

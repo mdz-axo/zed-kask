@@ -1,6 +1,6 @@
 ---
 name: writing-style
-description: "Compose or rewrite prose in a curated literary style using the live style registry — Hemingway, Woolf, Agatha Eliot, Jane Wilde, Ulysses S. Twain, plus Gentle Lovelace and Dunning technical corpora. Three modes: conversational turns, fresh composition, and recomposition of existing documents. Compose/rewrite generations are centroid-validated against measured style signatures, not vibes; paths without a validation instrument are labeled unvalidated."
+description: "Compose or rewrite prose in a curated literary style using the live style registry — Hemingway, Woolf, Agatha Eliot, Jane Wilde, Ulysses S. Twain, plus Gentle Lovelace and Dunning technical corpora. Three modes: conversational turns, fresh composition, and recomposition of existing documents. Modes 2 and 3 are centroid-validated against measured style signatures; Mode 1 is a prompt-only path unless a rewrite-validation pass is run, and unvalidated output is labeled unvalidated."
 audience: user
 dependencies: [composition-partner]
 ---
@@ -8,24 +8,30 @@ dependencies: [composition-partner]
 # Writing Style
 
 Compose and rewrite prose in a curated author's voice using the live style
-registry in `kask/registry/styles/`. The pipeline is mechanical: prompt →
-embed → KNN exemplar retrieval from the author's actual corpus → Jinja2
-system prompt from the author's cognition config → inference → centroid
+registry in `kask/registry/styles/`. Modes 2 and 3 use the mechanical pipeline:
+prompt → embed → KNN exemplar retrieval from the author's actual corpus →
+Jinja2 system prompt from the author's cognition config → inference → centroid
 validation. "In the style of Hemingway" means the output is measured against
-Hemingway's embedded prose — not merely prompted toward him.
+Hemingway's embedded prose — not merely prompted toward him. Mode 1 is a
+separate prompt-only conversational path: it follows the config mechanics but
+is not part of that measured pipeline, and its output is reported unvalidated
+unless a rewrite-validation pass is run.
 
 ## Reference model
 
-Generation is retrieval-augmented few-shot style transfer: `corpus_compose`
-retrieves up to `k_max` salient exemplars from the author's embedded corpus
-and places them in the system prompt (`compose.rs`, retrieval section) —
-the in-context style-transfer family (e.g. Reif et al., "A Recipe for
-Arbitrary Text Style Transfer with Large Language Models", ACL 2022).
-The validation is embedding-space stylometry: cosine distance between the
-composed prose's embedding and the author's corpus centroid (generation call
-`hkask-mcp-corpus/src/compose.rs:453`; centroid validation `compose.rs:487-493`;
-`cosine_distance` at `helpers.rs:369`), gated by the
-config's `centroid_distance_max`. This is the tool's own instrument, not a
+Generation in Modes 2 and 3 is retrieval-augmented few-shot style transfer:
+`corpus_compose` retrieves up to `k_max` salient exemplars from the author's
+embedded corpus and places them in the system prompt (`compose.rs`, retrieval
+section) — the in-context style-transfer family (e.g. Reif et al., "A Recipe
+for Arbitrary Text Style Transfer with Large Language Models", ACL 2022).
+Mode 1 is outside that generation path; it applies the config's mechanics
+without retrieval. The validation is embedding-space stylometry: cosine
+distance between the composed prose's embedding and the author's corpus
+centroid (generation call `kask/mcp-servers/hkask-mcp-corpus/src/compose.rs:485-493`;
+centroid validation `compose.rs:528-534`; `cosine_distance` at
+`kask/crates/hkask-types/src/similarity.rs:31`, re-exported at
+`hkask_mcp_corpus.rs:65`), gated
+by the config's `centroid_distance_max`. This is the tool's own instrument, not a
 published authorship-attribution method — it is not Burrows's Delta (2002)
 nor the feature-based stylometry surveyed by Stamatatos (2009), and no
 claim of authorship discrimination is made. The published anchor is the
@@ -85,8 +91,9 @@ as entity `properties` in the graph extraction input (for example
 {"voice": "hemingway", "register": "terse"}}`). The builder merges these into
 AI-managed nodes only; human-owned nodes are preserved. Style choice never
 changes a node's `origin` semantics and never overrides a human-authored
-property. The Composition panel shows the properties in the selection
-details; the structured view remains the accessible fallback.
+property. The properties are stored on the AI-managed node and preserved
+across rebuilds; the Composition panel does not currently surface them in
+the selection details (the structured view remains the accessible fallback).
 
 ## Composition Assistance (Delegation)
 
@@ -97,9 +104,11 @@ flow-state request until the author re-engages.
 
 ## Instructions
 
-### Pre-router — Gate `WS-1` (D — `lisp_eval` 5-voice generation guard)
+### Pre-router — Gates `WS-1` (5-voice guard) and `WS-1F` (inventory filter)
 
-Before running Mode 1 or Mode 2 (or recommending a generation voice via `writing-style/style-recommend` with `document_brief` and `available_styles`), check with `lisp_eval` that the requested `style_name` is one of the 5 literary generation voices and not a non-generation technical corpus (`gentle-lovelace`, `david-dunning`):
+Before running Mode 1 or Mode 2, check with `lisp_eval` (`WS-1`) that the
+requested `style_name` is one of the 5 literary generation voices and not a
+non-generation technical corpus (`gentle-lovelace`, `david-dunning`):
 
 ```lisp
 (and (stringp style_name) (member style_name (list "hemingway" "woolf" "agatha-eliot" "jane-wilde" "ulysses-s-twain")))
@@ -109,6 +118,34 @@ Before running Mode 1 or Mode 2 (or recommending a generation voice via `writing
 {"gate":"WS-1","case":"hemingway","env":{"style_name":"hemingway"},"expected":true}
 {"gate":"WS-1","case":"gentle-lovelace","env":{"style_name":"gentle-lovelace"},"expected":false}
 {"gate":"WS-1","case":"null-style","env":{"style_name":null},"expected":false}
+```
+
+For `writing-style/style-recommend`, the guard is two-sided. First run
+`WS-1F` over `available_styles` and use its filtered result as the template's
+`available_styles`; a non-list/empty inventory returns
+`invalid-style-inventory`, and a filtered empty list means no generation voice
+is available — stop in either case rather than rendering a forced
+recommendation. After the render, run `WS-1` with `style_name` bound to the
+returned `recommended_style`; a false result stops before any Mode 1/Mode 2
+use. This binds the guard both before and after the recommendation.
+
+```lisp
+(begin
+  (define voices (list "hemingway" "woolf" "agatha-eliot" "jane-wilde" "ulysses-s-twain"))
+  (define keep (lambda (xs)
+    (if (is_null xs) (list)
+        (if (member (car xs) voices)
+            (cons (car xs) (keep (cdr xs)))
+            (keep (cdr xs))))))
+  (if (and (listp available_styles) (not (is_null available_styles)))
+      (keep available_styles)
+      (quote invalid-style-inventory)))
+```
+
+```lisp-receipts
+{"gate":"WS-1F","case":"filters-technical-corpora","env":{"available_styles":["hemingway","gentle-lovelace","woolf","david-dunning"]},"expected":["hemingway","woolf"]}
+{"gate":"WS-1F","case":"technical-only-yields-empty","env":{"available_styles":["gentle-lovelace","david-dunning"]},"expected":[]}
+{"gate":"WS-1F","case":"null-inventory-invalid","env":{"available_styles":null},"expected":"invalid-style-inventory"}
 ```
 
 If `WS-1` returns `false`, stop before calling `corpus_compose` or rendering `writing-style/conversational-turn` and explain that `gentle-lovelace` and `david-dunning` are evaluation/centroid corpora without generation configs (for dimension-specific documentation rewrites, use `corpus_rewrite` directly with `dimension`).
@@ -124,12 +161,7 @@ If `WS-1` returns `false`, stop before calling `corpus_compose` or rendering `wr
    config's template, the signal thresholds from the corpus's declared
    methods (hemingway: `adjective_density_max 5.0`, `parataxis_ratio_min 0.6`).
    These are the measurable signature.
-3. Adopt the voice for the turn: render `writing-style/conversational-turn` with `style_name`, `style_mechanics`, `draft_reply`, and `technical_content` (an array of exact technical strings — code snippets, identifiers, file paths, commands, numbers, URLs — extracted from `draft_reply` that must survive verbatim), or compose directly following the mechanics. A one-shot `corpus_compose` call is NOT required for every
-   conversational turn — the config's rules are the prompt. Validation is
-   available only through `corpus_rewrite` (Mode 3 step 3), which measures
-   the rewrite it produces — not the draft itself; a draft that must stand
-   verbatim is reported unvalidated, never pretended measured. Run it when
-   the operator asks for authenticity and the turn may be rewritten.
+3. Adopt the voice for the turn: render `writing-style/conversational-turn` with `style_name`, `style_mechanics`, `draft_reply`, and `technical_content` (an array of exact technical strings — code snippets, identifiers, file paths, commands, numbers, URLs — extracted from `draft_reply` that must survive verbatim), or compose directly following the mechanics. Mode 1 is prompt-only: it does not call `corpus_compose` and its output is unvalidated. When the operator requests measured authenticity and the turn may be rewritten, run the Mode 3 rewrite-validation pass (`corpus_rewrite`) and report its centroid result; a draft that must stand verbatim is reported unvalidated, never pretended measured.
 4. **Gate `WS-2` (D — `lisp_eval` verbatim technical-content check):** Verify that every item in the `technical_content` array appears verbatim in `styled_reply` using `string-contains` (needle first, haystack second — replaces self-reported `technical_verbatim`):
    - form: `(begin (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x)))))) (define all-present (lambda (items reply) (if (is_null items) true (and (stringp (car items)) (<= (length (car items)) (length reply)) (string-contains (car items) reply) (all-present (cdr items) reply))))) (and (is-array technical_content) (stringp styled_reply) (all-present technical_content styled_reply)))`
    - env: `{ "technical_content": <array of technical strings>, "styled_reply": <restyled reply string> }`
@@ -183,7 +215,7 @@ If `WS-1` returns `false`, stop before calling `corpus_compose` or rendering `wr
    has no `no_validate` parameter. Confirm the target exists;
    `centroid_missing=true` with null distance/pass is unvalidated, not a
    successful check
-   (`kask/mcp-servers/hkask-mcp-corpus/src/tools/compose_tools.rs:275–322`).
+   (`kask/mcp-servers/hkask-mcp-corpus/src/tools/compose_tools.rs:335–341`).
 4. Reassemble the recomposed units, preserving the document's structure
    (headings, code blocks, tables stay verbatim — a style voice never
    rewrites code or identifiers).
@@ -231,7 +263,7 @@ If `WS-1` returns `false`, stop before calling `corpus_compose` or rendering `wr
 | Mode 2 compose, Mode 3 rewrite | P | the tool-reported centroid distance against the config's `centroid_distance_max`; the operator on a miss |
 | Mode 3 structure parity | D | `grep -c` counts and the `lisp_eval` equality |
 | Mode 1 conversational turn + `WS-2` verbatim check | P + D gate | `WS-2` `lisp_eval` `string-contains` loop over `technical_content`; style is unvalidated unless a rewrite-validation pass is run |
-| style-recommend render | D render feeding P | `render_template` (D); the recommendation is P, critiqued by the operator and the corpus-shape heuristic |
+| style-recommend render | D render feeding P | `WS-1F` filters the inventory; `render_template` (D); the recommendation is P; `WS-1` runs on `recommended_style` before use; operator and corpus-shape heuristic critique the choice |
 
 ## Convergence
 
@@ -276,9 +308,11 @@ The skill's form is executed at use time, never anchored in code.
 
 ## Constraints
 
-- The pipeline is the guarantee: a style claim is validated against the
-  author's embedded corpus (centroid distance), never asserted from the
-  prompt alone. Unvalidated output is labeled unvalidated.
+- Modes 2 and 3 carry the pipeline guarantee: a style claim is validated
+  against the author's embedded corpus (centroid distance), never asserted
+  from the prompt alone. Mode 1 is explicitly a prompt-only path: its output
+  is never presented as measured; it is reported unvalidated unless the
+  operator-requested rewrite-validation pass produces a centroid result.
 - Code blocks, identifiers, file paths, and commands are never
   restyled — they are technical content, verbatim under any voice.
 - The catalog's recommendation heuristic is advisory; the operator's

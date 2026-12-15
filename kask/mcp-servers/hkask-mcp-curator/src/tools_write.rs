@@ -553,7 +553,7 @@ impl CuratorServer {
     /// in the memory store by forgetting or de-conflicting contradictory
     /// h_mems.
     #[tool(
-        description = "Resolve a contradiction between memories by acting on one target h_mem: 'forget' deletes it, 'update_confidence' replaces its confidence and returns its current id. Tool observations keep their ID and require unchanged inference routing. The replacement mode is ConfidenceUpdate::Replace, not Bayesian combination. Requires a non-blank reason citing the contradiction; the reason and the ids are persisted with the deletion as a reg.curation record in the Regulation archive — never in the memory store."
+        description = "Resolve a contradiction between memories by acting on one target h_mem: 'forget' deletes it, 'update_confidence' replaces its confidence and returns its current id. Tool observations keep their ID and require unchanged inference routing. The replacement mode is ConfidenceUpdate::Replace, not Bayesian combination. Requires a non-blank reason citing the contradiction. A forget attempts to persist the reason and ids as a reg.curation record in the Regulation archive — never in the memory store — and the response's audit_persisted field reports whether that audit write succeeded."
     )]
     pub async fn memory_resolve_contradiction(
         &self,
@@ -591,10 +591,12 @@ impl CuratorServer {
                         .delete_h_mem(&target_id)
                         .map_err(|e| map_memory_store_error(e, "Failed to forget h_mem"))?;
                     RegulationSpan::Curation.emit("contradiction_forgotten");
-                    // CU-23 + S044-F03: the reason and contradicting ids are durable
-                    // with the deletion, stamped with `effective_provenance` so
-                    // public `reg_query` calls never leak private curation reasons.
-                    persist_curation_record(
+                    // CU-23 + S044-F03: persist the reason and contradicting ids
+                    // when the archive is available, stamped with
+                    // `effective_provenance` so public `reg_query` calls never
+                    // leak private curation reasons. The response discloses a
+                    // missing or failed audit write independently of the deletion.
+                    let audit_persisted = persist_curation_record(
                         &self.db.stores_for_provenance(effective_provenance),
                         &self.webid,
                         "contradiction_forgotten",
@@ -610,7 +612,8 @@ impl CuratorServer {
                         "strategy": "forget",
                         "target_h_mem_id": req.target_h_mem_id,
                         "contradicting_h_mem_ids": req.h_mem_ids,
-                        "reason": req.reason
+                        "reason": req.reason,
+                        "audit_persisted": audit_persisted
                     }))
                 }
                 "update_confidence" => {

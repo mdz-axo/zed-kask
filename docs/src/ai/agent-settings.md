@@ -38,7 +38,6 @@ Some Zed AI features have their own model or prompt settings in `settings.json`,
 - `agent.inline_assistant_model`
 - `agent.commit_message_model`
 - `agent.thread_summary_model`
-- `agent.compaction_model`
 - `agent.subagent_model`
 - `agent.commit_message_instructions`
 - `agent.inline_alternatives`
@@ -86,18 +85,13 @@ You can compact a Zed Agent thread manually at any time by typing `/compact` in 
 
 ## Compaction Model {#compaction-model}
 
-By default, context compaction (both `/compact` and auto-compaction) uses the thread's currently selected model. Set `agent.compaction_model` to use a different model:
+Context compaction (both `/compact` and auto-compaction) uses the classifier model configured in Settings > Kask > Models (`kask.models.classifier_model`), not the thread's selected model. This keeps compaction independent of the thread model's thinking/reasoning behavior: the classifier model must be a non-thinking model or one that can turn thinking off. A classifier model that always thinks is refused before any request is sent, with an error naming the setting.
 
 ```json [settings]
 {
-  "agent": {
-    "default_model": {
-      "provider": "your-provider",
-      "model": "your-model-id"
-    },
-    "compaction_model": {
-      "provider": "your-provider",
-      "model": "your-model-id"
+  "kask": {
+    "models": {
+      "classifier_model": "openrouter/your-non-thinking-model"
     }
   }
 }
@@ -105,7 +99,8 @@ By default, context compaction (both `/compact` and auto-compaction) uses the th
 
 **Notes:**
 
-- The configured model should have a context window at least as large as the thread's primary model for predictable behavior.
+- The classifier model should have a context window at least as large as the thread's primary model for predictable behavior.
+- For privacy-marked threads, compaction uses the thread's own local model (D100); the classifier model is not used because it may be cloud-hosted.
 
 
 ## MCP Servers {#mcp-servers}

@@ -20,9 +20,9 @@ pub mod types;
 use std::collections::HashMap;
 
 use providers::{
-    ArxivProvider, BraveProvider, CrossrefProvider, FirecrawlProvider, OpenAlexProvider,
-    RawFetchProvider, SemanticScholarProvider, SerapiProvider, SerpEngine, TavilyProvider,
-    WebExtractProvider, WebSearchProvider,
+    ArxivProvider, BraveProvider, CrossrefProvider, OpenAlexProvider, RawFetchProvider,
+    SemanticScholarProvider, SerapiProvider, SerpEngine, TavilyProvider, WebExtractProvider,
+    WebSearchProvider,
 };
 
 // ── Re-exports ──
@@ -39,13 +39,12 @@ pub(crate) use types::{
     DEFAULT_CACHE_MAX_ENTRIES, DEFAULT_CACHE_TTL_SECS, EvaluateEvidenceRequest, ExtractOptions,
     ExtractOutput, ExtractRequest, FindSimilarOutput, FindSimilarRequest, FindSimilarResultOutput,
     FinishResearchRunRequest, GetResearchRunRequest, MAX_CACHE_MAX_ENTRIES, MAX_CACHE_TTL_SECS,
-    MAX_EXTRACT_CONTENT_BYTES, MAX_JSON_PROMPT_LENGTH, MAX_JSON_SCHEMA_BYTES, MAX_QUERY_LENGTH,
-    MAX_SEARCH_ANSWER_BOX_BYTES, MAX_SEARCH_CONTENT_PREVIEW_BYTES, MAX_SEARCH_DESCRIPTION_BYTES,
-    MAX_URL_LENGTH, PingOutput, PingRequest, ProviderProfileOutput, ProviderRecommendation,
-    RerankInfo, RerankOutcome, ResolvePaperRequest, SERVER_VERSION, SearchMetadata, SearchOutput,
-    SearchQuery, SearchRequest, SearchResultOutput, SearchStrategy, WebError, clamp_utf8_bytes,
-    llm_rerank, normalize_closed_vocab, parse_closed_vocab, parse_closed_vocab_const,
-    provider_profile,
+    MAX_EXTRACT_CONTENT_BYTES, MAX_QUERY_LENGTH, MAX_SEARCH_ANSWER_BOX_BYTES,
+    MAX_SEARCH_CONTENT_PREVIEW_BYTES, MAX_SEARCH_DESCRIPTION_BYTES, MAX_URL_LENGTH, PingOutput,
+    PingRequest, ProviderProfileOutput, ProviderRecommendation, RerankInfo, RerankOutcome,
+    ResolvePaperRequest, SERVER_VERSION, SearchMetadata, SearchOutput, SearchQuery, SearchRequest,
+    SearchResultOutput, SearchStrategy, WebError, clamp_utf8_bytes, llm_rerank,
+    normalize_closed_vocab, parse_closed_vocab, parse_closed_vocab_const, provider_profile,
 };
 
 /// Build a `ProviderPool` from a credential map.
@@ -57,7 +56,6 @@ pub(crate) fn build_provider_pool(
     credentials: &HashMap<String, String>,
 ) -> Result<ProviderPool, WebError> {
     let brave_api_key = credentials.get("HKASK_BRAVE_API_KEY").cloned();
-    let firecrawl_api_key = credentials.get("HKASK_FIRECRAWL_API_KEY").cloned();
     let tavily_api_key = credentials.get("HKASK_TAVILY_API_KEY").cloned();
     let serpapi_api_key = credentials.get("HKASK_SERPAPI_API_KEY").cloned();
     let exa_api_key = credentials.get("HKASK_EXA_API_KEY").cloned();
@@ -88,11 +86,6 @@ pub(crate) fn build_provider_pool(
 
     if let Some(ref key) = brave_api_key {
         search_providers.push(Box::new(BraveProvider::new(key.clone())?));
-    }
-    if let Some(ref key) = firecrawl_api_key {
-        let fc = FirecrawlProvider::new(Some(key.clone()))?;
-        search_providers.push(Box::new(fc.clone()));
-        extract_providers.push(Box::new(fc));
     }
     if let Some(ref key) = tavily_api_key {
         search_providers.push(Box::new(TavilyProvider::new(key.clone())?));

@@ -1,5 +1,4 @@
 mod application_menu;
-mod onboarding_banner;
 mod plan_chip;
 // zed-kask: D7 — in-app version updater module removed (updates via source rebuild).
 
@@ -32,7 +31,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, actions, div,
     pulsating_between,
 };
-use onboarding_banner::OnboardingBanner;
 use project::{
     Project, git_store::GitStoreEvent, project_settings::ProjectSettings,
     trusted_worktrees::TrustedWorktrees,
@@ -57,8 +55,6 @@ use workspace::{
 };
 
 use zed_actions::OpenRemote;
-
-pub use onboarding_banner::restore_banner;
 
 const MAX_PROJECT_NAME_LENGTH: usize = 40;
 const MAX_BRANCH_NAME_LENGTH: usize = 40;
@@ -204,7 +200,6 @@ pub struct TitleBar {
     multi_workspace: Option<WeakEntity<MultiWorkspace>>,
     application_menu: Option<Entity<ApplicationMenu>>,
     _subscriptions: Vec<Subscription>,
-    banner: Option<Entity<OnboardingBanner>>,
 }
 
 impl Render for TitleBar {
@@ -346,12 +341,6 @@ impl Render for TitleBar {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .into_any_element(),
         );
-
-        if title_bar_settings.show_onboarding_banner {
-            if let Some(banner) = &self.banner {
-                children.push(banner.clone().into_any_element())
-            }
-        }
 
         let status = self.client.status();
         let status = &*status.borrow();
@@ -508,8 +497,6 @@ impl TitleBar {
             titlebar
         });
 
-        let banner = None;
-
         let this = Self {
             platform_titlebar,
             application_menu,
@@ -519,7 +506,6 @@ impl TitleBar {
             user_store,
             client,
             _subscriptions: subscriptions,
-            banner,
         };
 
         this

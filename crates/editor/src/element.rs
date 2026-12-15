@@ -1520,7 +1520,7 @@ impl EditorElement {
         element.prepaint_as_root(origin, AvailableSpace::min_size(), window, cx);
 
         paint_commands.push(NavigationOverlayPaintCommand::Label(
-            NavigationLabelLayout { element, origin },
+            NavigationLabelLayout::new(element, origin),
         ));
     }
 
@@ -11207,8 +11207,18 @@ enum NavigationOverlayPaintCommand {
 
 struct NavigationLabelLayout {
     element: AnyElement,
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     origin: gpui::Point<Pixels>,
+}
+
+impl NavigationLabelLayout {
+    fn new(element: AnyElement, _origin: gpui::Point<Pixels>) -> Self {
+        Self {
+            element,
+            #[cfg(test)]
+            origin: _origin,
+        }
+    }
 }
 
 struct NavigationOverlayLayoutContext<'a> {

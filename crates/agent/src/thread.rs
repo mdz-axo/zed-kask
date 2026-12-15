@@ -3,11 +3,11 @@ use crate::{
     ContextServerRegistry, CopyPathTool, CreateDirectoryTool, CreateThreadTool, DbLanguageModel,
     DbThread, DeletePathTool, DiagnosticsTool, EditFileTool, FetchTool, FindPathTool,
     FindReferencesTool, GetCodeActionsTool, GoToDefinitionTool, GoalCloseTool, GoalCorrectTool,
-    GrepTool, LeanCheckTool, LispEvalTool, ListAgentsAndModelsTool, ListDirectoryTool,
-    ListMcpToolsTool, MovePathTool, OntoAnchorTool, ProjectSnapshot, ReadFileTool, RenameTool,
-    RenderTemplateTool, SandboxedTerminalTool, SpawnAgentTool, SystemPromptTemplate, Template,
-    Templates, TerminalTool, ToolPermissionDecision, UnfoldPlanTool, WebSearchTool, WriteFileTool,
-    decide_permission_from_settings,
+    GrepTool, InjectedContextMessage, LeanCheckTool, LispEvalTool, ListAgentsAndModelsTool,
+    ListDirectoryTool, ListMcpToolsTool, MovePathTool, OntoAnchorTool, ProjectSnapshot,
+    ReadFileTool, RenameTool, RenderTemplateTool, SandboxedTerminalTool, SpawnAgentTool,
+    SystemPromptTemplate, Template, Templates, TerminalTool, ToolPermissionDecision,
+    UnfoldPlanTool, WebSearchTool, WriteFileTool, decide_permission_from_settings,
 };
 use acp_thread::{AgentModelId, ClientUserMessageId, MentionUri, ProcessOutput};
 use action_log::ActionLog;
@@ -516,6 +516,11 @@ pub struct SubagentContext {
     /// How each run of this subagent ended, so its cards keep their outcomes after a reload.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outcomes: Vec<SubagentOutcome>,
+
+    /// Native-approved durable contract and receipts, persisted in the
+    /// existing thread metadata rather than a new spawn-edge column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
 }
 
 /// How one run of a subagent ended.
@@ -546,6 +551,12 @@ impl std::fmt::Display for PromptId {
 
 pub(crate) const MAX_RETRY_ATTEMPTS: u8 = 4;
 pub(crate) const BASE_RETRY_DELAY: Duration = Duration::from_secs(5);
+
+/// Safety bound on model requests within one user turn. A model can otherwise
+/// keep issuing distinct tool calls after the retry/repetition guards stop
+/// applying, growing thread history and per-round work until the UI stalls.
+/// A follow-up user message starts a fresh budget.
+pub(crate) const MAX_MODEL_REQUESTS_PER_TURN: u32 = 200;
 
 /// Bounded timeouts for completion stream establishment and chunk delivery.
 /// Local Ollama / llama.cpp models get wider budgets to accommodate cold model
@@ -1034,7 +1045,7 @@ impl AgentMessage {
         for content in &self.content {
             match content {
                 AgentMessageContent::Text(text) => {
-                    markdown.push_str(text);
+                    markdown.push_str(&strip_title_pragmas(text));
                     markdown.push('\n');
                 }
                 AgentMessageContent::Thinking { text, .. } => {
@@ -1201,6 +1212,16 @@ pub trait SubagentHandle {
     fn cumulative_usage(&self, _cx: &App) -> Option<language_model::TokenUsage> {
         None
     }
+    /// Snapshot of the durable runtime state, when this child is bound to a
+    /// native-approved delegation. Used by the parent to preserve terminal
+    /// states (budget/checkpoint/revocation) rather than overwriting them
+    /// with a worker result.
+    fn delegation_runtime_snapshot(
+        &self,
+        _cx: &App,
+    ) -> Option<crate::delegation_boundary::DelegationRuntime> {
+        None
+    }
     /// Runs a turn for a given message and returns both the response and the index of that output message.
     fn send(&self, message: String, cx: &AsyncApp) -> Task<Result<String>>;
     /// Runs a turn for a given message non-blockingly. Returns a receiver
@@ -1264,6 +1285,26 @@ pub trait ThreadEnvironment {
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>>;
 
+    /// Additive durable-delegation path. Existing environments keep their
+    /// current behavior and fail closed if handed an approved bundle.
+    fn create_subagent_with_delegation(
+        &self,
+        label: String,
+        model: Option<AgentModelId>,
+        prompt_variant: crate::harness_profile::PromptVariant,
+        memory_isolated: bool,
+        delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
+        runtime: Option<crate::delegation_boundary::DelegationRuntime>,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        if delegation.is_some() || runtime.is_some() {
+            return Err(anyhow::anyhow!(
+                "This environment does not support approved durable delegation"
+            ));
+        }
+        self.create_subagent(label, model, prompt_variant, memory_isolated, cx)
+    }
+
     fn resume_subagent(
         &self,
         _session_id: acp_v2::SessionId,
@@ -1271,6 +1312,46 @@ pub trait ThreadEnvironment {
     ) -> Result<Rc<dyn SubagentHandle>> {
         Err(anyhow::anyhow!(
             "Resuming subagent sessions is not supported"
+        ))
+    }
+
+    /// Load the native-approved bundle persisted on a durable child thread.
+    /// Ephemeral environments return `Ok(None)`; the durable resume path
+    /// fails closed when the environment cannot supply it.
+    fn load_subagent_delegation(
+        &self,
+        _session_id: acp_v2::SessionId,
+        _cx: &mut App,
+    ) -> Result<Option<hkask_kata_kanban::ApprovedDelegation>> {
+        Ok(None)
+    }
+
+    /// Whether the child has no running turn. Resume must not start a second
+    /// concurrent turn on a still-running child.
+    fn is_subagent_idle(&self, _session_id: acp_v2::SessionId, _cx: &mut App) -> Result<bool> {
+        Ok(true)
+    }
+
+    /// Resume a durable child with its exact approved authority binding.
+    /// Environments that do not implement this must refuse rather than
+    /// silently fall back to an unbound resume.
+    fn resume_subagent_with_delegation(
+        &self,
+        _session_id: acp_v2::SessionId,
+        _delegation: hkask_kata_kanban::ApprovedDelegation,
+        _runtime: crate::delegation_boundary::DelegationRuntime,
+        _cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        Err(anyhow::anyhow!(
+            "Resuming an approved durable delegation is not supported"
+        ))
+    }
+
+    /// Cancel an active child by session id. Used by supersession and
+    /// revocation; the default refuses rather than silently leaving it running.
+    fn cancel_subagent(&self, _session_id: acp_v2::SessionId, _cx: &mut App) -> Result<()> {
+        Err(anyhow::anyhow!(
+            "Cancelling a durable subagent is not supported"
         ))
     }
 
@@ -1734,6 +1815,37 @@ struct EmptyCompactionSummary;
 #[error("Compaction reached the model's output limit; no summary was saved")]
 struct CompactionOutputLimit;
 
+/// Compaction requires a request with thinking disabled. A model that
+/// cannot disable thinking spends the output budget on reasoning before it
+/// writes the summary, so the attempt is refused before dispatch with the
+/// setting that fixes it.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Compaction requires a non-thinking model or a model with thinking turned off; {model} always thinks. Set kask.models.classifier_model (Settings > Kask > Models) to a model that can turn thinking off; private threads use their own local model."
+)]
+struct CompactionRequiresNonThinkingModel {
+    model: String,
+}
+
+/// The classifier model is the compaction model. An explicitly empty
+/// `kask.models.classifier_model` is the operator's opt-out, so compaction
+/// has no model to use.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Compaction requires the classifier model from Settings > Kask > Models, but it is not configured. Set kask.models.classifier_model to a non-thinking model."
+)]
+struct CompactionClassifierNotConfigured;
+
+/// The configured classifier model could not be resolved to an available
+/// provider model (provider unauthenticated, model absent, or malformed id).
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Compaction classifier model `{model}` is not available. Check that its provider is authenticated and the model exists, or choose another classifier model in Settings > Kask > Models."
+)]
+struct CompactionClassifierUnavailable {
+    model: String,
+}
+
 struct NewThreadSettings {
     profile_id: AgentProfileId,
     profile_downgraded_for_restricted_workspace: bool,
@@ -1813,8 +1925,8 @@ pub(crate) struct StreamingSaveKey {
 }
 
 pub struct Thread {
-    id: acp_v2::SessionId,
-    prompt_id: PromptId,
+    pub(crate) id: acp_v2::SessionId,
+    pub(crate) prompt_id: PromptId,
     updated_at: DateTime<Utc>,
     title: Option<SharedString>,
     pending_title_generation: Option<Task<()>>,
@@ -1822,7 +1934,7 @@ pub struct Thread {
     pending_summary_generation: Option<Shared<Task<Option<SharedString>>>>,
     summary: Option<SharedString>,
     /// Remove only via `remove_messages_from`, which keeps `context_usage` in sync.
-    messages: Vec<Arc<Message>>,
+    pub(crate) messages: Vec<Arc<Message>>,
     // Message count cannot detect replacements in frozen history while a successor streams.
     retained_history_revision: usize,
     user_store: Entity<UserStore>,
@@ -1838,7 +1950,7 @@ pub struct Thread {
     /// running to completion. The UI sets this to deliver a "steering" queued
     /// message mid-task; by default queued messages wait for the turn to finish.
     end_turn_at_next_boundary: bool,
-    pending_message: Option<AgentMessage>,
+    pub(crate) pending_message: Option<AgentMessage>,
     pub(crate) tools: BTreeMap<SharedString, Arc<dyn AnyAgentTool>>,
     request_token_usage: HashMap<ClientUserMessageId, language_model::TokenUsage>,
     /// Usage reported since the last summary. `request_token_usage` can't tell
@@ -1848,8 +1960,8 @@ pub struct Thread {
     /// The per-field maximum usage snapshot already added to
     /// `cumulative_token_usage` for the in-flight completion request. Reset at
     /// the start of each request.
-    current_request_token_usage: TokenUsage,
-    pending_compaction_telemetry: Option<CompactionTelemetry>,
+    pub(crate) current_request_token_usage: TokenUsage,
+    pub(crate) pending_compaction_telemetry: Option<CompactionTelemetry>,
     initial_project_snapshot: Shared<Task<Option<Arc<ProjectSnapshot>>>>,
     pub(crate) context_server_registry: Entity<ContextServerRegistry>,
     profile_id: AgentProfileId,
@@ -1956,6 +2068,7 @@ impl Thread {
             parent_thread_id: parent_thread.read(cx).id().clone(),
             depth: parent_thread.read(cx).depth() + 1,
             outcomes: Vec::new(),
+            approved_delegation: None,
         });
         thread.prompt_variant = prompt_variant;
         thread.memory_isolated = memory_isolated;
@@ -2797,9 +2910,16 @@ impl Thread {
         cx.notify();
     }
 
-    /// Append or replace the per-session state snapshot (S4).
+    /// Append or replace the per-turn state snapshot (S4).
     pub fn set_state_block(&mut self, state_block: SharedString, cx: &mut Context<Self>) {
         self.kask.set_state_block(state_block);
+        cx.notify();
+    }
+
+    /// Remove the per-turn state snapshot (e.g. when the regulation
+    /// provider is unavailable).
+    pub fn clear_state_block(&mut self, cx: &mut Context<Self>) {
+        self.kask.clear_state_block();
         cx.notify();
     }
 
@@ -3767,9 +3887,7 @@ impl Thread {
         id: ClientUserMessageId,
         cx: &mut Context<Self>,
     ) -> Result<mpsc::UnboundedReceiver<Result<ThreadEvent>>> {
-        let model = self
-            .compaction_model(cx)
-            .ok_or_else(|| anyhow!(NoModelConfiguredError))?;
+        let model = self.compaction_model(cx)?;
 
         // Flush any pending message and cancel an in-flight turn before we
         // start, mirroring `run_turn` so a stray completion can't race with the
@@ -3966,6 +4084,53 @@ impl Thread {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Result<mpsc::UnboundedReceiver<Result<ThreadEvent>>> {
+        // A durable child that was reloaded from disk has its approved
+        // contract but no live runtime. It must be resumed through the native
+        // parent path; direct turns must not silently bypass the contract.
+        if self.approved_delegation().is_some() && self.kask.delegation_runtime_snapshot().is_none()
+        {
+            return Err(anyhow!(
+                "durable delegation runtime is not active; resume this child through its approved parent"
+            ));
+        }
+        if let Some(runtime) = self.kask.delegation_runtime_snapshot() {
+            if runtime.execution.state
+                != crate::delegation_ledger::DelegationExecutionState::Executing
+            {
+                return Err(anyhow!(
+                    "durable delegation is {}; no turn was started",
+                    runtime.execution.state.as_str()
+                ));
+            }
+            if runtime.wall_clock_remaining_ms(Utc::now()) == Some(0) {
+                let reason = format!(
+                    "wall-clock budget exhausted ({} ms)",
+                    runtime.limits().max_wall_clock_ms
+                );
+                let mut runtime = runtime;
+                runtime.mark_terminal(
+                    crate::delegation_ledger::DelegationExecutionState::BudgetExhausted,
+                    reason.clone(),
+                );
+                let execution_key = runtime.execution.execution_key.clone();
+                self.kask.set_delegation_runtime(runtime);
+                cx.spawn(async move |_this, cx| {
+                    if let Ok(database) = cx
+                        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+                        .await
+                    {
+                        let _ = database
+                            .mark_delegation_budget_exhausted(execution_key, reason, Utc::now())
+                            .await;
+                    }
+                })
+                .detach();
+                return Err(anyhow!(
+                    "durable delegation wall-clock budget exhausted; no turn was started"
+                ));
+            }
+        }
+        // Flush the old message before transferring pending-message ownership.
         // Flush the old message before transferring pending-message ownership.
         // Deferred cancellation cleanup is identity-guarded and must not flush
         // the successor's message.
@@ -4002,6 +4167,12 @@ impl Thread {
         self.pending_message_owner = Rc::downgrade(&event_stream.lisp_completions);
         let message_ix = self.messages.len().saturating_sub(1);
         self.clear_summary();
+        self.kask.set_turn_hooks(crate::turn_hooks::builtin_hooks(
+            crate::turn_hooks::dependencies(),
+            self.kask.retry_tracker_handle(),
+            self.kask.active_skill_handle(),
+            self.skill_invoker(),
+        ));
         let tools = self.enabled_tools(cx);
         let (cancellation_tx, mut cancellation_rx) = watch::channel(false);
         let task = cx.spawn({
@@ -4027,11 +4198,35 @@ impl Thread {
                     turn_result = Err(error);
                 }
 
+                if let Ok(Some(runtime)) =
+                    this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())
+                {
+                    if let Ok(merged) =
+                        crate::delegation_runtime::persist_runtime(&runtime, cx).await
+                    {
+                        let _ = this.update(cx, |this, _| {
+                            if let Some(runtime) = this.kask.delegation_runtime_mut().as_mut() {
+                                runtime.execution = merged;
+                            }
+                        });
+                    }
+                }
+
                 // Check if we were cancelled - if so, cancel() already took running_turn
                 // and we shouldn't touch it (it might be a NEW turn now)
                 let was_cancelled = *cancellation_rx.borrow();
                 if was_cancelled {
                     log::debug!("Turn was cancelled, skipping cleanup");
+                    // Turn-end sensing covers cancellations too: the hooks
+                    // fire with `TurnEndState::Cancelled` and apply their own
+                    // completed-only policies (the old loop-side silent skip
+                    // hid abandoned turns from the sensors).
+                    let _ = Self::run_turn_end_hooks(
+                        &this,
+                        cx,
+                        message_ix,
+                        crate::turn_hooks::TurnEndState::Cancelled,
+                    );
                     return;
                 }
 
@@ -4042,59 +4237,19 @@ impl Thread {
                         log::debug!("Turn execution completed");
                         event_stream.send_stop(acp_v2::StopReason::EndTurn);
 
-                        // zed-kask: native-first-rate sensor (spec D) — record
-                        // the completed turn's instrument summary for the
-                        // regulation loop. Only completed turns count; failed
-                        // turns (the Err branch below) are not evidence about
-                        // drift. Runs regardless of the memory port: the sensor
-                        // must work even when memory ingestion is unwired. An
-                        // unwired hook (non-kask embedders) drops the record
-                        // with a debug log — best-effort telemetry.
-                        {
-                            let summary = this.update(cx, |thread, cx| {
-                                let context_server_tool_names: std::collections::HashSet<String> =
-                                    thread
-                                        .context_server_registry
-                                        .read(cx)
-                                        .servers()
-                                        .flat_map(|(_, tools)| tools.keys())
-                                        .map(|name| name.to_string())
-                                        .collect();
-                                crate::kask_thread_state::turn_instrument_summary(
-                                    &thread.messages[message_ix.min(thread.messages.len())..],
-                                    &context_server_tool_names,
-                                )
+                        // Turn-end hooks: native-first sensor, claim gate, title pragma.
+                        // Hooks fire for every terminal state (Completed here;
+                        // Cancelled and Failed below) and carry the completed-only
+                        // drift policy explicitly inside each hook.
+                        if let Some(title) = Self::run_turn_end_hooks(
+                            &this,
+                            cx,
+                            message_ix,
+                            crate::turn_hooks::TurnEndState::Completed,
+                        ) {
+                            let _ = this.update(cx, |thread, cx| {
+                                thread.set_title(title, cx)
                             });
-                            if let Ok(summary) = summary {
-                                crate::record_agent_turn_native_first(
-                                    summary.substantive,
-                                    summary.native_first,
-                                );
-                                // zed-kask: D94 — spec B's observing gate (v1): on every
-                                // substantive turn, detect instrument-shaped
-                                // claims in the delivered text — percentages
-                                // without deterministic verification,
-                                // citations without the research ledger. The
-                                // native-first metric remains a separate
-                                // sensor; gating the claim scan on it let any
-                                // instrument call suppress the findings
-                                // (D94-1). v1 records (target `reg.gate`); the
-                                // corrective re-prompt (v2) is armed once the
-                                // readings calibrate the checker's precision.
-                                if summary.substantive {
-                                    let findings = this.update(cx, |thread, _| {
-                                        crate::kask_thread_state::claim_gate_findings(
-                                            &thread.messages
-                                                [message_ix.min(thread.messages.len())..],
-                                        )
-                                    });
-                                    if let Ok(findings) = findings {
-                                        if !findings.is_empty() {
-                                            crate::record_claim_gate_findings(&findings);
-                                        }
-                                    }
-                                }
-                            }
                         }
 
                         // D6: Ingest the completed turn into hKask memory.
@@ -4291,6 +4446,15 @@ impl Thread {
                                 event_stream.send_error(error);
                             }
                         }
+                        // Failed turns reach turn-end sensing with their end
+                        // state; the drift sensors' completed-only policy is
+                        // an explicit hook-side rule (see NativeFirstHook).
+                        let _ = Self::run_turn_end_hooks(
+                            &this,
+                            cx,
+                            message_ix,
+                            crate::turn_hooks::TurnEndState::Failed,
+                        );
                     }
                 }
 
@@ -4298,7 +4462,221 @@ impl Thread {
             }
         });
         self.running_turn = Some(RunningTurn::new(event_stream, tools, cancellation_tx, task));
+        if let Some(runtime) = self.kask.delegation_runtime_snapshot()
+            && let Some(remaining_ms) = runtime.wall_clock_remaining_ms(Utc::now())
+        {
+            let weak = cx.weak_entity();
+            let run_index = runtime.execution.run_index;
+            let execution_key = runtime.execution.execution_key.clone();
+            let max_wall_clock_ms = runtime.limits().max_wall_clock_ms;
+            cx.spawn(async move |_this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(remaining_ms))
+                    .await;
+                if let Ok(database) = cx
+                    .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+                    .await
+                    && let Ok(Some(stored)) =
+                        database.delegation_execution(execution_key.clone()).await
+                    && stored.state.is_terminal()
+                {
+                    let _ = weak.update(cx, |thread, _| {
+                        if let Some(runtime) = thread.kask.delegation_runtime_mut().as_mut() {
+                            runtime.execution = stored;
+                        }
+                    });
+                    return;
+                }
+                let mut exhausted = None;
+                let mut cancel = false;
+                let _ = weak.update(cx, |thread, cx| {
+                    if let Some(runtime) = thread.kask.delegation_runtime_mut().as_mut()
+                        && runtime.execution.run_index == run_index
+                        && runtime.execution.state
+                            == crate::delegation_ledger::DelegationExecutionState::Executing
+                    {
+                        let reason =
+                            format!("wall-clock budget exhausted ({max_wall_clock_ms} ms)");
+                        runtime.mark_terminal(
+                            crate::delegation_ledger::DelegationExecutionState::BudgetExhausted,
+                            reason.clone(),
+                        );
+                        exhausted = Some((execution_key.clone(), reason));
+                        cancel = true;
+                    }
+                    if cancel {
+                        thread.cancel(cx).detach();
+                    }
+                });
+                if let Some((execution_key, reason)) = exhausted
+                    && let Ok(database) = cx
+                        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+                        .await
+                {
+                    let _ = database
+                        .mark_delegation_budget_exhausted(execution_key, reason, Utc::now())
+                        .await;
+                }
+            })
+            .detach();
+        }
         Ok(events_rx)
+    }
+
+    /// Turn-start hooks: refresh the Curator's regulation state block once per
+    /// turn, before the request is built. Non-Curator threads skip the hook and
+    /// keep their existing composition.
+    async fn run_turn_start_hooks(this: &WeakEntity<Self>, cx: &mut AsyncApp) -> Result<()> {
+        let (turn_hooks, thread_id, agent_id, private_context) =
+            this.read_with(cx, |this, _| {
+                (
+                    this.kask.turn_hooks().clone(),
+                    this.id.to_string(),
+                    this.kask.agent_id().clone(),
+                    this.kask.is_private_inference(),
+                )
+            })?;
+        let mut state_block = None;
+        {
+            let mut turn_start = crate::turn_hooks::TurnStartContext {
+                thread_id: &thread_id,
+                agent_id: &agent_id,
+                private_context,
+                is_curator: agent_id == *crate::CURATOR_AGENT_ID,
+                state_block: &mut state_block,
+            };
+            turn_hooks
+                .invoke_async(crate::turn_hooks::HookCall::TurnStart(&mut turn_start))
+                .await;
+        }
+        if let Some(block) = state_block {
+            this.update(cx, |this, cx| {
+                if block.is_empty() {
+                    this.clear_state_block(cx);
+                } else {
+                    this.set_state_block(block.into(), cx);
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Before-model-request hooks: memory retrieval, instrument affordance, and
+    /// the title instruction. Returns the retrieved context messages; the caller
+    /// applies IFC marks and splices them into the request.
+    pub(crate) async fn run_model_request_hooks(
+        this: &WeakEntity<Self>,
+        request: &mut LanguageModelRequest,
+        intent: CompletionIntent,
+        thread_id: &str,
+        private_context: bool,
+        compact_profile: bool,
+        memory_isolated: bool,
+        cx: &mut AsyncApp,
+    ) -> Result<Vec<InjectedContextMessage>> {
+        let agent_id = this.read_with(cx, |this, _| this.kask.agent_id().clone())?;
+        let user_prompt = request
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::User)
+            .and_then(|m| {
+                m.content.iter().find_map(|c| match c {
+                    MessageContent::Text(text) => Some(text.clone()),
+                    _ => None,
+                })
+            })
+            .unwrap_or_default();
+        let title_missing = this.read_with(cx, |this, _| this.title.is_none())?;
+        let auto_generate_titles =
+            cx.update(|cx| AgentSettings::get_global(cx).auto_generate_thread_titles);
+        let turn_hooks = this.read_with(cx, |this, _| this.kask.turn_hooks().clone())?;
+        let mut injected_messages = Vec::new();
+        {
+            let mut hook_context = crate::turn_hooks::ModelRequestContext {
+                thread_id,
+                agent_id: &agent_id,
+                user_prompt: &user_prompt,
+                private_context,
+                compact_profile,
+                memory_isolated,
+                inject_allowed: matches!(
+                    intent,
+                    CompletionIntent::UserPrompt | CompletionIntent::Subagent
+                ),
+                title_missing,
+                auto_generate_titles,
+                title_instruction_allowed: !matches!(
+                    intent,
+                    CompletionIntent::ThreadSummarization
+                        | CompletionIntent::ThreadContextSummarization
+                ),
+                request,
+                injected_messages: &mut injected_messages,
+                cx,
+            };
+            turn_hooks
+                .invoke_async(crate::turn_hooks::HookCall::BeforeModelRequest(
+                    &mut hook_context,
+                ))
+                .await;
+        }
+        Ok(injected_messages)
+    }
+
+    /// Turn-end hooks: native-first sensor, claim gate, title pragma. `end_state`
+    /// tells the hooks how the turn ended; hooks apply their own per-state
+    /// policy (drift sensing is completed-only). Returns the title the hooks
+    /// produced, if any.
+    fn run_turn_end_hooks(
+        this: &WeakEntity<Self>,
+        cx: &mut AsyncApp,
+        message_ix: usize,
+        end_state: crate::turn_hooks::TurnEndState,
+    ) -> Option<SharedString> {
+        let (
+            hooks,
+            context_server_tool_names,
+            messages,
+            title_missing,
+            auto_generate_titles,
+            cumulative_usage,
+        ) = this
+            .update(cx, |thread, cx| {
+                let context_server_tool_names: std::collections::HashSet<String> = thread
+                    .context_server_registry
+                    .read(cx)
+                    .servers()
+                    .flat_map(|(_, tools)| tools.keys())
+                    .map(|name| name.to_string())
+                    .collect();
+                let messages = thread.messages[message_ix.min(thread.messages.len())..].to_vec();
+                let title_missing = thread.title.is_none();
+                let auto_generate_titles =
+                    AgentSettings::get_global(cx).auto_generate_thread_titles;
+                (
+                    thread.kask.turn_hooks().clone(),
+                    context_server_tool_names,
+                    messages,
+                    title_missing,
+                    auto_generate_titles,
+                    thread.cumulative_token_usage(),
+                )
+            })
+            .ok()?;
+        let mut title_update = None;
+        let mut turn_end = crate::turn_hooks::TurnEndContext {
+            messages: &messages,
+            context_server_tool_names: &context_server_tool_names,
+            end_state,
+            cumulative_usage,
+            summary: None,
+            title_missing,
+            auto_generate_titles,
+            title_update: &mut title_update,
+        };
+        hooks.invoke_sync(crate::turn_hooks::HookCall::TurnEnd(&mut turn_end));
+        title_update
     }
 
     async fn run_turn_internal(
@@ -4319,10 +4697,39 @@ impl Thread {
         let mut explicit_memory_handled = false;
         let mut turn_memory_status: Option<SharedString> = None;
         let mut explicit_memory_system_note: Option<String> = None;
+        let mut model_requests = 0;
+
+        // Turn-start hooks: refresh the Curator's regulation state block once
+        // per turn, before the request is built.
+        Self::run_turn_start_hooks(this, cx).await?;
+
+        // Pre-loop gates: durable-delegation liveness, per-turn request
+        // budget, wall-clock budget (moved to turn_loop::preflight_delegation).
+        crate::turn_loop::preflight_delegation(this, cx).await?;
+
         loop {
+            if let Some(runtime) =
+                this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())?
+                && runtime.execution.state
+                    != crate::delegation_ledger::DelegationExecutionState::Executing
+            {
+                return Err(anyhow!(
+                    "durable delegation is {}; the turn was stopped",
+                    runtime.execution.state.as_str()
+                ));
+            }
             if *cancellation_rx.borrow() {
                 return Ok(());
             }
+            if model_requests >= MAX_MODEL_REQUESTS_PER_TURN {
+                log::warn!(
+                    target: "agent.thread",
+                    "Turn stopped after {model_requests} model requests without an end turn"
+                );
+                event_stream.send_stop(acp_v2::StopReason::MaxTurnRequests);
+                return Ok(());
+            }
+            model_requests += 1;
             // S111-F02: run the D100 request gate BEFORE `perform_compaction_if_needed`
             // so a private thread with an invalid/non-local model or endpoint
             // never dispatches a compaction request before failing closed.
@@ -4341,336 +4748,55 @@ impl Thread {
                     _ => Ok(()),
                 }
             })??;
-            match Self::perform_compaction_if_needed(
+            // Compaction leg (moved to turn_loop::compact_if_needed):
+            // threshold check with retry/telemetry choreography and cancel
+            // handling.
+            match crate::turn_loop::compact_if_needed(
                 this,
                 event_stream,
-                cancellation_rx.clone(),
+                prompt_id,
+                &mut cancellation_rx,
+                &mut attempt,
                 cx,
             )
-            .await
+            .await?
             {
-                // On success the telemetry event is deferred until the
-                // completion below reports usage, so we can record an
-                // accurate post-compaction context size (see
-                // `handle_completion_event`).
-                Ok(ControlFlow::Continue(())) => {}
-                Ok(ControlFlow::Break(())) => {
-                    this.update(cx, |this, _| {
-                        if &this.prompt_id == prompt_id {
-                            this.emit_compaction_telemetry_outcome("canceled", None);
-                        }
-                    })?;
-                    return Ok(());
-                }
-                Err(error) => {
-                    log::error!("Compaction failed: {}", error);
-                    let error_message = error.to_string();
-                    match error.downcast::<LanguageModelCompletionError>() {
-                        Ok(error) => {
-                            attempt += 1;
-                            match Self::retry_completion_error(
-                                this,
-                                event_stream,
-                                &mut cancellation_rx,
-                                error,
-                                attempt,
-                                cx,
-                            )
-                            .await
-                            {
-                                Ok(ControlFlow::Break(())) => {
-                                    this.update(cx, |this, _| {
-                                        if &this.prompt_id == prompt_id {
-                                            this.emit_compaction_telemetry_outcome(
-                                                "canceled", None,
-                                            );
-                                        }
-                                    })?;
-                                    return Ok(());
-                                }
-                                Ok(ControlFlow::Continue(())) => {
-                                    this.update(cx, |this, _| {
-                                        if let Some(telemetry) =
-                                            this.pending_compaction_telemetry.as_mut()
-                                        {
-                                            telemetry.retries += 1;
-                                        }
-                                    })?;
-                                    continue;
-                                }
-                                Err(retry_error) => {
-                                    this.update(cx, |this, _| {
-                                        this.emit_compaction_telemetry_outcome(
-                                            "failed",
-                                            Some(error_message),
-                                        )
-                                    })?;
-                                    return Err(
-                                        retry_error.context("Automatic context compaction failed")
-                                    );
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            this.update(cx, |this, _| {
-                                this.emit_compaction_telemetry_outcome(
-                                    "failed",
-                                    Some(error_message),
-                                )
-                            })?;
-                            return Err(error.context("Automatic context compaction failed"));
-                        }
-                    }
-                }
+                crate::turn_loop::LoopFlow::Proceed => {}
+                crate::turn_loop::LoopFlow::ContinueIteration => continue,
+                crate::turn_loop::LoopFlow::EndTurn => return Ok(()),
             }
 
             if *cancellation_rx.borrow() {
                 return Ok(());
             }
 
-            // Re-read the model and refresh tools on each iteration so that
-            // mid-turn changes (e.g. the user switches model, toggles tools,
-            // or changes profile) take effect between tool-call rounds.
-            // If a refusal fallback is active, use that model instead.
-            let (model, provider, mut request) = this.update(cx, |this, cx| {
-                let candidate = refusal_fallback_model
-                    .clone()
-                    .or_else(|| this.model().cloned());
-                // zed-kask: D100 (Seam A) — the request gate: the last
-                // enforcement point before a provider request leaves the
-                // thread. A marked thread dispatches only to a local
-                // model; with none selected the turn fails typed
-                // (`PrivateModelUnavailableError`) — never a public
-                // default. The refused-model arm is defense-in-depth: the
-                // storage gates and the mark-time clear make a held public
-                // model unreachable through public API; it stays so a
-                // bypass (a future resolution path, a hand-edited blob)
-                // fails closed here instead of dispatching. Pinned by
-                // `private_thread_turn_fails_typed_with_no_public_dispatch`.
-                let model = match (this.kask.is_private_inference(), candidate) {
-                    (true, Some(model))
-                        if !is_private_leg_model(&model)
-                            || !is_local_provider_endpoint(&model.provider_id.0, cx) =>
-                    {
-                        return Err(anyhow!(PrivateRoutingError {
-                            provider_id: model.provider_id.0.into(),
-                            model_id: model.id.0.into(),
-                        }));
-                    }
-                    (true, None) => {
-                        return Err(anyhow!(PrivateModelUnavailableError));
-                    }
-                    (_, Some(model)) => model,
-                    (_, None) => return Err(anyhow!(NoModelConfiguredError)),
-                };
-                let provider = LanguageModelRegistry::read_global(cx).provider_for_model(&model);
-                this.refresh_turn_tools(cx);
-                let request = this.build_completion_request(intent, cx)?;
-                this.current_request_token_usage = TokenUsage::default();
-                this.kask.reset_truncation_flag(); // zed-kask: D25
-                // zed-kask: false-halt fix (card bd7dbf68)
-                this.kask.reset_batch_interruption_flag();
-                anyhow::Ok((model, provider, request))
-            })??;
-
-            let (private_context, thread_id_for_turn, memory_isolated) =
-                this.read_with(cx, |this, _| {
-                    (
-                        this.kask.is_private_inference(),
-                        this.id.to_string(),
-                        this.memory_isolated,
-                    )
-                })?;
-
-            // Explicit private-memory persistence: when a locked thread's user
-            // prompt explicitly asks to remember a preference or note, write it
-            // synchronously into `curator-private.db` BEFORE generation and
-            // surface the verified success/failure outcome in both UI
-            // provenance and the prompt context.
-            if private_context && !explicit_memory_handled && intent == CompletionIntent::UserPrompt
-            {
-                explicit_memory_handled = true;
-                let latest_user_text = request
-                    .messages
-                    .iter()
-                    .rev()
-                    .find(|m| m.role == Role::User)
-                    .map(|m| m.string_contents())
-                    .unwrap_or_default();
-                if let Some(memory_note) =
-                    crate::tool_input_validation::extract_explicit_memory_request(&latest_user_text)
-                {
-                    let write_outcome = match crate::memory_port() {
-                        Some(port) => {
-                            port.store_private_memory(&thread_id_for_turn, &memory_note)
-                                .await
-                        }
-                        None => Err(
-                            "memory port is not initialized — could not write to curator-private.db"
-                                .to_string(),
-                        ),
-                    };
-                    match write_outcome {
-                        Ok(()) => {
-                            turn_memory_status =
-                                Some("private_memory=saved (curator-private.db)".into());
-                            explicit_memory_system_note = Some(format!(
-                                "[Private memory write status: SUCCESS — saved to curator-private.db: {:?}. Confirm clearly to the user that this preference was saved to private memory.]",
-                                memory_note
-                            ));
-                        }
-                        Err(err) => {
-                            turn_memory_status =
-                                Some(format!("private_memory=failed ({err})").into());
-                            explicit_memory_system_note = Some(format!(
-                                "[Private memory write status: FAILED — could not write to curator-private.db: {err}. Inform the user clearly that saving to private memory failed; do not claim it was saved.]"
-                            ));
-                        }
-                    }
-                }
-            }
-
-            let provenance = acp_thread::RequestProvenance {
-                provider: model.provider_id().0,
-                model: model.id().0,
-                private: private_context,
-                memory_status: turn_memory_status.clone(),
-            };
-            this.update(cx, |this, _| {
-                this.kask
-                    .record_request_provenance(user_message_id, provenance.clone());
-            })?;
-            event_stream.send_provenance(&provenance);
-
-            let compact_profile = this
-                .read_with(cx, |_, cx| uses_compact_profile(&model, cx))
-                .unwrap_or(false);
-
-            if let Some(status_note) = explicit_memory_system_note.as_ref() {
-                let insert_at = usize::from(!request.messages.is_empty());
-                request.messages.insert(
-                    insert_at,
-                    LanguageModelRequestMessage {
-                        role: Role::System,
-                        content: vec![MessageContent::Text(status_note.clone())],
-                        cache: false,
-                        reasoning_details: None,
-                    },
-                );
-            }
-
-            // D8: Context injection — retrieve salient memories and inject
-            // them into the prompt after the system prompt, before the
-            // conversation history. Only for UserPrompt and Subagent intents
-            // (not for ThreadSummarization — would cause infinite recursion).
-            // Locked (`private_context`) threads ALWAYS run recall against
-            // `curator-private.db`, even on compact-profile local models.
-            if matches!(
+            // Request-build leg (moved to
+            // turn_loop::resolve_model_and_request): model resolution with
+            // the refusal fallback, the D100 private request gate, tool
+            // refresh, and request build.
+            let (model, provider, mut request) = crate::turn_loop::resolve_model_and_request(
+                this,
                 intent,
-                CompletionIntent::UserPrompt | CompletionIntent::Subagent
-            ) && (!compact_profile || private_context)
-                && !memory_isolated
-            {
-                // zed-kask: D6 — context injection dispatches by agent_id
-                let agent_id = this
-                    .read_with(cx, |this, _| this.kask.agent_id().clone())
-                    .ok();
-                let user_prompt = request
-                    .messages
-                    .iter()
-                    .rev()
-                    .find(|m| m.role == Role::User)
-                    .and_then(|m| {
-                        m.content.iter().find_map(|c| match c {
-                            MessageContent::Text(text) => Some(text.clone()),
-                            _ => None,
-                        })
-                    })
-                    .unwrap_or_default();
-                if let Some(injector) = crate::context_injector_for(agent_id.as_ref())
-                    && !user_prompt.is_empty()
-                {
-                    let mut injected = injector
-                        .inject_context(&thread_id_for_turn, &user_prompt, private_context)
-                        .await;
-                    if compact_profile {
-                        injected.retain(|msg| {
-                            !msg.message
-                                .string_contents()
-                                .starts_with("No relevant memory found for this query.")
-                        });
-                    }
-                    if !injected.is_empty() {
-                        // S1 FR-4: the injector supplies per-message
-                        // provenance. Curator knowledge is trusted local;
-                        // raw episodic turns and federated/external corpus
-                        // passages are untrusted. The absence placeholder is
-                        // not a passage.
-                        let has_memory_passage = injected.iter().any(|msg| {
-                            !msg.message
-                                .string_contents()
-                                .starts_with("No relevant memory found for this query.")
-                        });
-                        let prototype = this
-                            .read_with(cx, |this, _| this.kask.ifc_provenance_prototype())
-                            .unwrap_or(false);
-                        if prototype {
-                            // N1: the injector's per-message marks decide
-                            // both visibility and taint. Curator knowledge
-                            // stays visible; raw episodic turns and external
-                            // corpus passages are hidden and taint the turn.
-                            this.update(cx, |this, _| {
-                                this.kask.ifc_sanitize_memory_messages(&mut injected);
-                            })?;
-                        } else if has_memory_passage {
-                            // Production observe path (prototype off): keep
-                            // the ratified turn-level memory taint unchanged.
-                            let thread_id = thread_id_for_turn.clone();
-                            this.update(cx, |this, _| {
-                                this.kask.ifc_taint_memory_recall(thread_id);
-                            })?;
-                        }
-                        let insert_at = usize::from(!request.messages.is_empty());
-                        request.messages.splice(
-                            insert_at..insert_at,
-                            injected.into_iter().map(|msg| msg.message),
-                        );
-                        log::debug!("Injected {} context messages", request.messages.len() - 1);
-                    }
-                }
+                &refusal_fallback_model,
+                cx,
+            )?;
 
-                // zed-kask: D94 — spec B: per-turn instrument-affordance
-                // injection. Strictly skipped on `private_context` and compact
-                // profiles because the affordance injector embeds through the
-                // configured cloud embedding port.
-                if !compact_profile && !private_context && !memory_isolated {
-                    let affordance_input = this
-                        .read_with(cx, |_, cx| {
-                            let enabled = cx
-                                .global::<settings::SettingsStore>()
-                                .merged_settings()
-                                .kask
-                                .as_ref()
-                                .and_then(|kask| kask.affordance.as_ref())
-                                .and_then(|affordance| affordance.enabled)
-                                .unwrap_or(false);
-                            enabled.then(|| crate::affordance_catalog(cx))
-                        })
-                        .ok()
-                        .flatten();
-                    if let (Some(catalog), Some(affordance)) =
-                        (affordance_input, crate::affordance_injector())
-                        && !catalog.is_empty()
-                        && !user_prompt.is_empty()
-                    {
-                        let block = affordance.inject_affordance(&catalog, &user_prompt).await;
-                        if !block.is_empty() {
-                            request.messages.extend(block);
-                            log::debug!("Appended instrument-affordance block to the request tail");
-                        }
-                    }
-                }
-            }
+            // Injection leg (moved to turn_loop::inject_request_context):
+            // explicit private-memory write, request provenance, and the
+            // turn-boundary context hooks with IFC marks.
+            crate::turn_loop::inject_request_context(
+                this,
+                event_stream,
+                user_message_id,
+                intent,
+                &model,
+                &mut request,
+                &mut explicit_memory_handled,
+                &mut turn_memory_status,
+                &mut explicit_memory_system_note,
+                cx,
+            )
+            .await?;
 
             telemetry::event!(
                 "Agent Thread Completion",
@@ -4955,62 +5081,18 @@ impl Thread {
             })?;
 
             if let Some(refusal_error) = refusal_error {
-                let maybe_fallback = this.update(cx, |this, cx| -> Option<LanguageModel> {
-                    let current_model = refusal_fallback_model
-                        .as_ref()
-                        .or(this.model())?;
-                    let fallback_id = match current_model.refusal_fallback_model_id() {
-                        Some(id) => id,
-                        None => {
-                            log::info!(
-                                "Refusal fallback: no fallback configured for model {} (provider {})",
-                                current_model.id().0,
-                                current_model.provider_id()
-                            );
-                            return None;
-                        }
-                    };
-                    let provider_id = current_model.provider_id();
-                    let found = LanguageModelRegistry::global(cx)
-                        .read(cx)
-                        .available_models(cx)
-                        .find(|m| {
-                            m.provider_id() == provider_id
-                                && m.id().0.as_ref() == fallback_id
-                                && (!this.kask.is_private_inference()
-                                    || (is_private_leg_model(m)
-                                        && is_local_provider_endpoint(&m.provider_id.0, cx)))
-                        });
-                    if found.is_none() {
-                        log::info!(
-                            "Refusal fallback: fallback model {}/{} not found in available models",
-                            provider_id,
-                            fallback_id
-                        );
-                    }
-                    found
-                })?;
-
-                if let Some(fallback) = maybe_fallback {
-                    log::info!("Refusal fallback: retrying with {}", fallback.id().0);
-                    let fallback_name = fallback.name().0;
-                    this.update(cx, |this, cx| {
-                        this.pending_message = None;
-                        this.set_model(fallback.clone(), cx);
-                    })?;
-                    event_stream.send_retry(acp_thread::RetryStatus {
-                        last_error: "Safety filter triggered".into(),
-                        attempt: 1,
-                        max_attempts: 1,
-                        started_at: Instant::now(),
-                        duration: Duration::MAX,
-                        meta: Some(acp_thread::meta_with_refusal_fallback(&fallback_name)),
-                    });
-                    refusal_fallback_model = Some(fallback);
-                    continue;
-                }
-                log::info!("Request refused with no fallback model available");
-                return Err(refusal_error);
+                // Refusal-fallback leg (moved to
+                // turn_loop::handle_refusal_fallback): swap to the
+                // configured fallback model and retry, or fail the turn.
+                crate::turn_loop::handle_refusal_fallback(
+                    this,
+                    event_stream,
+                    refusal_error,
+                    &mut refusal_fallback_model,
+                    cx,
+                )
+                .await?;
+                continue;
             }
 
             let end_turn = tool_results.is_empty() && early_tool_results.is_empty();
@@ -5040,7 +5122,7 @@ impl Thread {
                 )?;
             }
 
-            this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| {
                 if this.owns_pending_message(event_stream) {
                     if cancelled || *cancellation_rx.borrow() {
                         this.kask.on_user_canceled();
@@ -5051,13 +5133,8 @@ impl Thread {
                         this.kask.on_provider_stream_failed();
                     }
                     this.flush_pending_message(cx);
-                    if this.title.is_none()
-                        && AgentSettings::get_global(cx).auto_generate_thread_titles
-                    {
-                        this.generate_title(cx);
-                    }
                 }
-            })?;
+            });
 
             if cancelled || *cancellation_rx.borrow() {
                 log::debug!("Turn cancelled by user, exiting");
@@ -5065,75 +5142,25 @@ impl Thread {
             }
 
             if let Some(error) = error {
-                // zed-kask: D8 — a PromptTooLarge rejection is permanent for
-                // the request but recoverable for the thread: one forced
-                // compaction changes the request. Bounded to one rescue per
-                // turn; a second rejection after a rescue falls through to
-                // the normal (fatal) error path.
-                let prompt_too_large = matches!(
-                    &error,
-                    LanguageModelCompletionError::ProviderRejection {
-                        category: ProviderErrorCategory::PromptTooLarge { .. },
-                        ..
-                    }
-                );
-                // The rejection's reported input-token count (when the
-                // provider parses it into the error) is the exact calibration
-                // datum for the rescue compaction's planning.
-                let reported_input_tokens = match &error {
-                    LanguageModelCompletionError::ProviderRejection {
-                        category: ProviderErrorCategory::PromptTooLarge { tokens },
-                        ..
-                    } => *tokens,
-                    _ => None,
-                };
-                if prompt_too_large && !prompt_too_large_rescue_used {
-                    prompt_too_large_rescue_used = true;
-                    match Self::perform_prompt_too_large_rescue(
-                        this,
-                        event_stream,
-                        cancellation_rx.clone(),
-                        reported_input_tokens,
-                        cx,
-                    )
-                    .await
-                    {
-                        Ok(PromptTooLargeRescue::Compacted) => {
-                            attempt += 1;
-                            continue;
-                        }
-                        Ok(PromptTooLargeRescue::Cancelled) => return Ok(()),
-                        Ok(PromptTooLargeRescue::NotApplicable) => {}
-                        Err(rescue_error) => {
-                            log::error!("PromptTooLarge rescue compaction failed: {rescue_error}");
-                        }
-                    }
-                }
-                attempt += 1;
-                match Self::retry_completion_error(
+                // Error-path leg (moved to turn_loop::handle_request_error):
+                // the one-per-turn PromptTooLarge rescue, retry with backoff,
+                // and the Resume message for empty tool results.
+                match crate::turn_loop::handle_request_error(
                     this,
                     event_stream,
-                    &mut cancellation_rx,
                     error,
-                    attempt,
+                    &mut cancellation_rx,
+                    &mut attempt,
+                    &mut prompt_too_large_rescue_used,
+                    &mut intent,
                     cx,
                 )
                 .await?
                 {
-                    ControlFlow::Break(_) => return Ok(()),
-                    ControlFlow::Continue(_) => {}
+                    crate::turn_loop::LoopFlow::ContinueIteration => continue,
+                    crate::turn_loop::LoopFlow::EndTurn => return Ok(()),
+                    crate::turn_loop::LoopFlow::Proceed => {}
                 }
-                if *cancellation_rx.borrow() {
-                    return Ok(());
-                }
-                this.update(cx, |this, _cx| {
-                    if let Some(Message::Agent(message)) = this.last_message() {
-                        if message.tool_results.is_empty() {
-                            intent = CompletionIntent::UserPrompt;
-                            this.messages.push(Arc::new(Message::Resume));
-                        }
-                    }
-                })?;
             } else if end_turn {
                 return Ok(());
             } else {
@@ -5153,7 +5180,7 @@ impl Thread {
     /// and waits out the backoff delay (or returns early if the turn is
     /// cancelled while waiting). Returns an error if the completion is not
     /// retryable or retries are exhausted.
-    async fn retry_completion_error(
+    pub(crate) async fn retry_completion_error(
         this: &WeakEntity<Self>,
         event_stream: &ThreadEventStream,
         cancellation_rx: &mut watch::Receiver<bool>,
@@ -5179,14 +5206,16 @@ impl Thread {
         Ok(ControlFlow::Continue(()))
     }
 
-    async fn perform_compaction_if_needed(
+    pub(crate) async fn perform_compaction_if_needed(
         this: &WeakEntity<Self>,
         event_stream: &ThreadEventStream,
         cancellation_rx: watch::Receiver<bool>,
         cx: &mut AsyncApp,
     ) -> Result<ControlFlow<()>> {
-        let Some((model, request, insertion_ix)) = this.update(cx, |this, cx| {
-            let insertion_ix = this.compaction_message_target_ix(cx)?;
+        let resolved = this.update(cx, |this, cx| -> Result<Option<_>> {
+            let Some(insertion_ix) = this.compaction_message_target_ix(cx) else {
+                return Ok(None);
+            };
             let model = this.compaction_model(cx)?;
             let request = this.build_compaction_request(insertion_ix, &model, cx);
             this.current_request_token_usage = TokenUsage::default();
@@ -5196,9 +5225,9 @@ impl Thread {
                 this.pending_compaction_telemetry =
                     this.build_compaction_telemetry("auto", &model, cx);
             }
-            Some((model, request, insertion_ix))
-        })?
-        else {
+            Ok(Some((model, request, insertion_ix)))
+        })?;
+        let Some((model, request, insertion_ix)) = resolved? else {
             return Ok(ControlFlow::Continue(()));
         };
 
@@ -5248,19 +5277,19 @@ impl Thread {
     /// every cycle. Permanent errors fail the rescue immediately. The whole
     /// episode — initial attempt plus transient retries — is the turn's one
     /// rescue.
-    async fn perform_prompt_too_large_rescue(
+    pub(crate) async fn perform_prompt_too_large_rescue(
         this: &WeakEntity<Self>,
         event_stream: &ThreadEventStream,
         cancellation_rx: watch::Receiver<bool>,
         reported_input_tokens: Option<u64>,
         cx: &mut AsyncApp,
     ) -> Result<PromptTooLargeRescue> {
-        let Some((model, request, insertion_ix)) = this.update(cx, |this, cx| {
+        let resolved = this.update(cx, |this, cx| -> Result<Option<_>> {
             if !this.auto_compaction_enabled(cx) {
-                return None;
+                return Ok(None);
             }
             if this.forced_compaction_target_ix().is_none() {
-                return None;
+                return Ok(None);
             }
             let insertion_ix = this.trailing_user_aware_insertion_ix();
             let model = this.compaction_model(cx)?;
@@ -5270,9 +5299,9 @@ impl Thread {
                 this.pending_compaction_telemetry =
                     this.build_compaction_telemetry("rescue", &model, cx);
             }
-            Some((model, request, insertion_ix))
-        })?
-        else {
+            Ok(Some((model, request, insertion_ix)))
+        })?;
+        let Some((model, request, insertion_ix)) = resolved? else {
             return Ok(PromptTooLargeRescue::NotApplicable);
         };
 
@@ -5382,6 +5411,16 @@ impl Thread {
         if *cancellation_rx.borrow() {
             return Ok(ControlFlow::Break(()));
         }
+        // zed-kask: compaction requires a non-thinking request. A model that
+        // cannot disable thinking spends the output budget on reasoning
+        // before it writes the summary, so refuse before dispatch and name
+        // the setting that fixes it.
+        if model.supports_thinking() && !model.supports_disabling_thinking() {
+            return Err(CompactionRequiresNonThinkingModel {
+                model: model.name().0.to_string(),
+            }
+            .into());
+        }
 
         log::debug!("Running compaction");
         let compaction_id = acp_thread::ContextCompactionId(Uuid::new_v4().to_string().into());
@@ -5411,12 +5450,17 @@ impl Thread {
                     // that caused the rejection, and the 2.0 fallback can
                     // over-budget token-dense content), else the last
                     // completed request's input tokens (cache reads included).
-                    let (last_input_tokens, preserves_request_prefix) = this.update(cx, |thread, _| {
-                        let last_input = match reported_input_tokens {
-                            Some(tokens) => Some(tokens),
+                    // The provenance decides the trust window: the rescue's
+                    // exact count is trusted at any finite ratio.
+                    let (calibration, preserves_request_prefix) = this.update(cx, |thread, _| {
+                        let calibration = match reported_input_tokens {
+                            Some(tokens) => Some(
+                                crate::kask_compaction::CalibrationTokens::ExactRejection(tokens),
+                            ),
                             None => thread
                                 .latest_request_token_usage()
-                                .map(total_input_tokens),
+                                .map(total_input_tokens)
+                                .map(crate::kask_compaction::CalibrationTokens::LastCompleted),
                         };
                         let uses_thread_model = thread.model().is_some_and(|thread_model| {
                             thread_model.provider_id == model.provider_id
@@ -5425,13 +5469,13 @@ impl Thread {
                         let preserves_prefix = uses_thread_model
                             && model.prompt_compaction_strategy()
                                 == PromptCompactionStrategy::PreserveRequestPrefix;
-                        (last_input, preserves_prefix)
+                        (calibration, preserves_prefix)
                     })?;
                     let (merge_shell, planned) = cx.background_spawn(async move {
                         let planned = crate::kask_compaction::plan_compaction(
                             &request,
                             input_capacity,
-                            last_input_tokens,
+                            calibration,
                             preserves_request_prefix,
                         )?;
                         let merge_shell = crate::kask_compaction::merge_request_shell(&request);
@@ -5757,6 +5801,7 @@ impl Thread {
         let mut stream = provider.stream_completion(model, request, &cx).await?;
         let mut summary = String::new();
         let mut usage = TokenUsage::default();
+        let mut reasoning_bytes = 0usize;
         let mut truncated = false;
         let mut refused = false;
         while let Some(event) = stream.next().await {
@@ -5798,6 +5843,12 @@ impl Thread {
                         &reported_model,
                     )?;
                 }
+                LanguageModelCompletionEvent::Thinking { text, .. } => {
+                    reasoning_bytes = reasoning_bytes.saturating_add(text.len());
+                }
+                LanguageModelCompletionEvent::RedactedThinking { data } => {
+                    reasoning_bytes = reasoning_bytes.saturating_add(data.len());
+                }
                 LanguageModelCompletionEvent::Stop(StopReason::MaxTokens) => {
                     truncated = true;
                 }
@@ -5823,6 +5874,7 @@ impl Thread {
                     // later merge's.
                     telemetry.summary_bytes = Some(summary_bytes);
                     telemetry.output_tokens = Some(output_tokens);
+                    telemetry.reasoning_bytes = Some(reasoning_bytes);
                 }
             })?;
         }
@@ -6080,6 +6132,10 @@ impl Thread {
                     telemetry.emit("succeeded", None, Some(total_input_tokens(usage)));
                 }
                 self.update_token_usage(usage, cx);
+                let cumulative_output_tokens = self.cumulative_token_usage.output_tokens;
+                if let Some(runtime) = self.kask.delegation_runtime_mut().as_mut() {
+                    runtime.record_cumulative_output_tokens(cumulative_output_tokens);
+                }
             }
             Stop(StopReason::Refusal(details)) => {
                 return Err(CompletionError::Refusal(details).into());
@@ -6274,7 +6330,6 @@ impl Thread {
                     cancellation_rx,
                     cx,
                     input_for_tracking,
-                    None,
                 ));
             } else {
                 // [DIAG-T0002] Non-streaming path: tool does not support input
@@ -6317,10 +6372,26 @@ impl Thread {
                     "Rejected malformed tool call '{}' before execution: {validation_error}",
                     tool_use.name
                 );
+                let output = AgentToolOutput::from(anyhow::anyhow!(validation_error.clone()));
+                let mut content = output.llm_output.clone();
+                let spillover_vault = self.kask.spillover_vault();
+                let mut after_tool = crate::turn_hooks::ToolAfterContext {
+                    tool_name: tool_use.name.as_ref(),
+                    input: &input,
+                    owning_message_ix,
+                    is_error: true,
+                    abandoned: false,
+                    interrupted: false,
+                    output: &output,
+                    content: &mut content,
+                    spillover_vault: &spillover_vault,
+                    calling_provenance: hkask_types::InferenceProvenance::from_private_flag(
+                        self.kask.is_private_inference(),
+                    ),
+                };
                 self.kask
-                    .retry_tracker_handle()
-                    .borrow()
-                    .record_failure_for_message(tool_use.name.as_ref(), &input, owning_message_ix);
+                    .turn_hooks()
+                    .invoke_sync(crate::turn_hooks::HookCall::AfterTool(&mut after_tool));
                 let tool_call_id = scoped_tool_call_id(owning_message_ix, &tool_use.id);
                 event_stream.update_tool_call_fields(&tool_call_id, |update| {
                     update
@@ -6341,97 +6412,6 @@ impl Thread {
                 )));
             }
         }
-
-        // Tool retry cap — enforcement of the agent-loop retry limit.
-        // After 3 failed assistant messages, warn the agent to switch tools.
-        // After 5 failures of the same (tool, input) pair, hard-refuse that
-        // input. Sibling calls in one message count once in the per-input and
-        // per-tool trackers, preserving a corrected next attempt while
-        // preventing the zero-gain retry death spiral (Ashby variety-deficit).
-        let tool_name_str = tool_use.name.as_ref();
-        // zed-kask: .rules — tool retry death spiral prevention
-        let retry_warning: Option<String> = match self.kask.check_tool_retry(tool_name_str, &input)
-        {
-            crate::tool_retry_tracker::RetryVerdict::Refuse { attempt } => {
-                let content = crate::tool_retry_tracker::format_refusal(tool_name_str, attempt);
-                log::warn!(
-                    "Tool retry cap reached for '{tool_name_str}' (attempt {attempt}) — refusing"
-                );
-                return Some(Task::ready((
-                    owning_message_ix,
-                    LanguageModelToolResult {
-                        content: vec![LanguageModelToolResultContent::Text(Arc::from(content))],
-                        tool_use_id: tool_use.id,
-                        tool_name: tool_use.name,
-                        is_error: true,
-                        output: None,
-                    },
-                )));
-            }
-            crate::tool_retry_tracker::RetryVerdict::AllowWithWarning {
-                attempt,
-                consecutive,
-                probability,
-            } => {
-                let warning = crate::tool_retry_tracker::format_warning(
-                    tool_name_str,
-                    attempt,
-                    consecutive,
-                    probability,
-                    crate::tool_retry_tracker::hard_cap_for(tool_name_str),
-                );
-                log::warn!(
-                    "Tool '{tool_name_str}' retry warning (attempt {attempt}, consecutive {consecutive}, P(success)={:.0}%)",
-                    probability * 100.0
-                );
-                Some(warning)
-            }
-            crate::tool_retry_tracker::RetryVerdict::Allow => None,
-        };
-
-        // Success-repetition guard — the complement of the failure cap
-        // above: back-to-back identical SUCCESSFUL executions of this
-        // (tool, input) pair with no other dispatch in between
-        // (reset-on-distinct: a different call breaks the chain, so the
-        // edit → verify → edit → verify loop never accumulates). The
-        // failure side cannot see this class
-        // (`record_success_for_message` resets it); measured on the source system, 71%
-        // of budget-exhausted sub-agents died inside runs of ten or more
-        // consecutive byte-identical calls. Same ladder as the failure
-        // side: hint after 3 prior identical successes, refuse after the
-        // per-tool hard cap. A key can never hold both a failure count and
-        // a success streak (each outcome resets the other), so at most one
-        // of the two warnings is present.
-        let repeat_hint: Option<String> = match self.kask.check_repetition(tool_name_str, &input) {
-            crate::tool_retry_tracker::RepeatVerdict::Refuse { streak } => {
-                let content =
-                    crate::tool_retry_tracker::format_repeat_refusal(tool_name_str, streak);
-                log::warn!(
-                    "Tool '{tool_name_str}' repetition cap reached \
-                     ({streak} consecutive identical successes) — refusing"
-                );
-                return Some(Task::ready((
-                    owning_message_ix,
-                    LanguageModelToolResult {
-                        content: vec![LanguageModelToolResultContent::Text(Arc::from(content))],
-                        tool_use_id: tool_use.id,
-                        tool_name: tool_use.name,
-                        is_error: true,
-                        output: None,
-                    },
-                )));
-            }
-            crate::tool_retry_tracker::RepeatVerdict::Hint { streak } => {
-                let hint = crate::tool_retry_tracker::format_repeat_hint(tool_name_str, streak);
-                log::warn!(
-                    "Tool '{tool_name_str}' repetition hint \
-                     ({streak} consecutive identical successes)"
-                );
-                Some(hint)
-            }
-            crate::tool_retry_tracker::RepeatVerdict::Allow => None,
-        };
-        let retry_warning = retry_warning.or(repeat_hint);
 
         log::debug!("Running tool {}", tool_use.name);
 
@@ -6459,7 +6439,6 @@ impl Thread {
             cancellation_rx,
             cx,
             input,
-            retry_warning,
         ))
     }
 
@@ -6559,7 +6538,6 @@ impl Thread {
         cancellation_rx: watch::Receiver<bool>,
         cx: &mut Context<Self>,
         input_for_tracking: serde_json::Value,
-        retry_warning: Option<String>,
     ) -> Task<(usize, LanguageModelToolResult)> {
         // Recheck the hard ceiling even for calls cached or streamed before narrowing.
         if !self.delegation_allows(tool.as_ref()) {
@@ -6597,6 +6575,42 @@ impl Thread {
                     output: None,
                 },
             ));
+        }
+
+        // BeforeTool hooks run after the hard delegation/workspace preconditions
+        // and before the tool executes. A short-circuit (retry/repetition
+        // refusal) returns a typed result without running the tool.
+        let mut retry_warning = None;
+        {
+            let mut before_tool = crate::turn_hooks::ToolBeforeContext {
+                tool_use_id: tool_use_id.clone(),
+                tool_name: tool_name.as_ref(),
+                input: &input_for_tracking,
+                owning_message_ix,
+                retry_warning: &mut retry_warning,
+            };
+            let report = self
+                .kask
+                .turn_hooks()
+                .invoke_sync(crate::turn_hooks::HookCall::BeforeTool(&mut before_tool));
+            if let crate::turn_hooks::HookOutcome::ShortCircuit(result) = report.outcome {
+                // The veto is model-visible in the tool result; this log is
+                // the operator's attribution receipt — which hook refused.
+                if let Some(audit) = report
+                    .audits
+                    .iter()
+                    .find(|audit| audit.action == "short_circuit")
+                {
+                    log::warn!(
+                        target: "agent.hooks",
+                        "hook '{}' vetoed tool '{}' at {:?}",
+                        audit.hook,
+                        tool_name,
+                        audit.point
+                    );
+                }
+                return Task::ready((owning_message_ix, result));
+            }
         }
 
         let fs = self.project.read(cx).fs().clone();
@@ -6699,20 +6713,74 @@ impl Thread {
         } else {
             tool_input
         };
-        let tool_result =
-            if crate::kask_thread_state::is_mutating_tool(tool_name.as_ref(), tool.kind()) {
-                let barrier = self.kask.elicitation_barrier();
-                cx.spawn(async move |_this, cx| {
+        let durable_runtime = self.kask.delegation_runtime_snapshot();
+        if let Some(runtime) = &durable_runtime {
+            tool_event_stream.set_delegation_network_policy(runtime.policy.clone());
+        }
+        let is_mutating_tool =
+            crate::kask_thread_state::is_mutating_tool(tool_name.as_ref(), tool.kind());
+        let tool_result = if let Some(runtime) = durable_runtime {
+            let thread = cx.weak_entity();
+            let roots = self.delegation_project_roots(cx);
+            let gate_stream = tool_event_stream.clone();
+            let tool_name_for_gate = tool_name.to_string();
+            let tool_use_id_for_gate = tool_use_id.to_string();
+            let input_for_gate = input_for_tracking.clone();
+            let barrier = self.kask.elicitation_barrier();
+            cx.spawn(async move |_this, cx| {
+                let permit = match crate::delegation_runtime::authorize_tool_action(
+                    thread,
+                    runtime,
+                    tool_name_for_gate.clone(),
+                    tool_use_id_for_gate.clone(),
+                    input_for_gate,
+                    roots,
+                    gate_stream,
+                    cx,
+                )
+                .await
+                {
+                    Ok(permit) => permit,
+                    Err(error) => {
+                        return Err(AgentToolOutput::from(anyhow::anyhow!(error)));
+                    }
+                };
+                if is_mutating_tool {
                     crate::kask_thread_state::yield_once().await;
                     barrier.wait_while_held().await;
-                    let task = cx.update(|cx| tool.run(tool_input, tool_event_stream, cx));
-                    task.await
-                })
-            } else {
-                tool.run(tool_input, tool_event_stream, cx)
-            };
-        let retry_tracker = self.kask.retry_tracker_handle(); // zed-kask: .rules
-        let tool_name_for_tracking = tool_name.clone();
+                }
+                let result = cx
+                    .update(|cx| tool.run(tool_input, tool_event_stream, cx))
+                    .await;
+                let (is_error, raw_output) = match &result {
+                    Ok(output) => (false, output.raw_output.clone()),
+                    Err(output) => (true, output.raw_output.clone()),
+                };
+                if let Err(error) = crate::delegation_runtime::complete_tool_action(
+                    permit,
+                    &tool_name_for_gate,
+                    &tool_use_id_for_gate,
+                    is_error,
+                    raw_output,
+                    cx,
+                )
+                .await
+                {
+                    return Err(AgentToolOutput::from(anyhow::anyhow!(error)));
+                }
+                result
+            })
+        } else if is_mutating_tool {
+            let barrier = self.kask.elicitation_barrier();
+            cx.spawn(async move |_this, cx| {
+                crate::kask_thread_state::yield_once().await;
+                barrier.wait_while_held().await;
+                let task = cx.update(|cx| tool.run(tool_input, tool_event_stream, cx));
+                task.await
+            })
+        } else {
+            tool.run(tool_input, tool_event_stream, cx)
+        };
         // D36-1: a streaming tool abandoned by a truncated stream must not
         // consume retry budget. The set is populated at stream end from the
         // still-pending streaming inputs.
@@ -6725,18 +6793,7 @@ impl Thread {
             .as_ref()
             .map(|turn| turn.interrupted_streaming_tool_ids.clone());
         let tool_use_id_for_abandonment = tool_use_id.clone();
-        // zed-kask: D59 — mechanical skill-use issue capture (observe stage of
-        // the skill learning loop, DIAG-ARCH-LEARNING-LOOP-001).
-        let active_skill = self.kask.active_skill_handle();
-        let skill_invoker = self.skill_invoker();
-        let activated_skill = (tool_name.as_ref() == crate::SkillTool::NAME)
-            .then(|| {
-                input_for_tracking
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_owned)
-            })
-            .flatten();
+        let turn_hooks = self.kask.turn_hooks().clone();
         cx.foreground_executor().spawn(async move {
             let was_abandoned = abandoned_streaming_tool_ids
                 .as_ref()
@@ -6746,23 +6803,6 @@ impl Thread {
                 .is_some_and(|ids| ids.borrow().contains(&tool_use_id_for_abandonment));
             let (is_error, output) = match tool_result.await {
                 Ok(mut output) => {
-                    if let Some(name) = activated_skill {
-                        *active_skill.borrow_mut() = Some(name.into());
-                    }
-                    // Record success — resets the failure counters for this
-                    // key AND advances the consecutive-success streak for the
-                    // identical (tool, input) pair, deduped per assistant
-                    // message (sibling identical calls in one batch count
-                    // once — the same dedup as the failure side). A
-                    // truncation-abandoned streaming call is not a success
-                    // either: it never received its input.
-                    if !was_abandoned && !was_interrupted {
-                        retry_tracker.borrow().record_success_for_message(
-                            &tool_name_for_tracking,
-                            &input_for_tracking,
-                            owning_message_ix,
-                        );
-                    }
                     let contains_image = output
                         .llm_output
                         .iter()
@@ -6811,74 +6851,32 @@ impl Thread {
                             TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE
                         ));
                     }
-                    // Record one failure per assistant message. Parallel sibling
-                    // failures must not consume every retry before the model can
-                    // correct its input; repeated failed messages still warn at
-                    // 3 and refuse at 5 before tool.run() is called.
-                    // zed-kask: authorization failures (missing credential,
-                    // `[permission_denied]` prefix) are deterministic — no
-                    // identical retry can fix them, so counting them only
-                    // produces bogus Bayesian "switch tools" statistics while
-                    // the model already sees the named env var to set.
-                    if !was_abandoned
-                        && !was_interrupted
-                        && !crate::tool_retry_tracker::is_authorization_error(&output)
-                    {
-                        retry_tracker.borrow().record_failure_for_message(
-                            &tool_name_for_tracking,
-                            &input_for_tracking,
-                            owning_message_ix,
-                        );
-                        if let Some(skill) = active_skill.borrow().as_ref()
-                            && tool_name_for_tracking.as_ref() != crate::SkillTool::NAME
-                        {
-                            crate::record_skill_tool_failure(
-                                skill,
-                                &skill_invoker,
-                                &tool_name_for_tracking,
-                                &tool_failure_text(&output),
-                            );
-                        }
-                    }
                     (true, output)
                 }
             };
 
-            // D8: Compress tool result text before storing in message history.
-            // When a ThreadCondenser is wired, tool output text is compressed
-            // to fit within the configured token budget. Non-text content
-            // (images) is passed through unchanged.
-            //
-            // Code-reading tools (read_file, grep, list_directory, diagnostics,
-            // edit_file, etc.) are bypassed: their output is structurally
-            // meaningful and line-level elision (the `...` ellipsis markers
-            // the condenser inserts) is actively harmful — it looks like
-            // literal source content and drops structurally meaningful lines
-            // (use statements, closing braces, method chains). The condenser
-            // is intended for verbose terminal/build/test output, not source.
-            let content = if let Some(condenser) = crate::thread_condenser() {
-                condense_tool_output_with_spillover(
-                    condenser.as_ref(),
-                    &tool_name,
-                    output.llm_output,
-                    &spillover_vault,
-                    calling_provenance_for_spillover,
-                )
-            } else {
-                output.llm_output
+            let mut content = output.llm_output.clone();
+            let mut after_tool = crate::turn_hooks::ToolAfterContext {
+                tool_name: tool_name.as_ref(),
+                input: &input_for_tracking,
+                owning_message_ix,
+                is_error,
+                abandoned: was_abandoned,
+                interrupted: was_interrupted,
+                output: &output,
+                content: &mut content,
+                spillover_vault: &spillover_vault,
+                calling_provenance: calling_provenance_for_spillover,
             };
+            turn_hooks.invoke_sync(crate::turn_hooks::HookCall::AfterTool(&mut after_tool));
 
             // Inject the retry warning (if any) into the tool result so the
             // agent sees it in the model context, not just in the logs. The
             // warning carries the Bayesian probability of success and a
             // directive to switch tools.
-            let content = if let Some(warning) = retry_warning {
-                let mut content = content;
+            if let Some(warning) = retry_warning {
                 content.push(LanguageModelToolResultContent::Text(Arc::from(warning)));
-                content
-            } else {
-                content
-            };
+            }
 
             (
                 owning_message_ix,
@@ -7000,7 +6998,6 @@ impl Thread {
             cancellation_rx,
             cx,
             serde_json::Value::Null,
-            None,
         ))
     }
 
@@ -7425,6 +7422,27 @@ impl Thread {
         }
         log::debug!("Request will include {} messages", messages.len());
 
+        let mut max_output_tokens = None;
+        if let Some(mut runtime) = self.kask.delegation_runtime_snapshot() {
+            let used = runtime
+                .execution
+                .output_tokens
+                .max(self.cumulative_token_usage.output_tokens);
+            if used >= runtime.limits().max_output_tokens {
+                let reason = format!(
+                    "output-token budget exhausted ({used} of {}); no further completion was requested",
+                    runtime.limits().max_output_tokens
+                );
+                runtime.mark_terminal(
+                    crate::delegation_ledger::DelegationExecutionState::BudgetExhausted,
+                    reason.clone(),
+                );
+                self.kask.set_delegation_runtime(runtime);
+                return Err(anyhow!(reason));
+            }
+            max_output_tokens = Some(runtime.limits().max_output_tokens - used);
+        }
+
         let request = LanguageModelRequest {
             thread_id: Some(self.id.to_string()),
             prompt_cache_key: None,
@@ -7448,11 +7466,21 @@ impl Thread {
             thinking_effort: self.thinking_effort.clone(),
             speed: self.speed().filter(|speed| model.supports_speed(*speed)),
             compact_at_tokens: None,
-            max_output_tokens: None,
+            max_output_tokens,
         };
 
         log::debug!("Completion request built successfully");
         Ok(request)
+    }
+
+    pub(crate) fn replace_delegation_authority(
+        &mut self,
+        authority: crate::DelegationAuthority,
+        cx: &mut Context<Self>,
+    ) {
+        self.delegation_authority = Some(authority);
+        self.refresh_turn_tools(cx);
+        cx.notify();
     }
 
     /// Narrow the persisted ceiling independently of mutable profile settings.
@@ -7649,7 +7677,7 @@ impl Thread {
         tools
     }
 
-    fn refresh_turn_tools(&mut self, cx: &App) {
+    pub(crate) fn refresh_turn_tools(&mut self, cx: &App) {
         let tools = self.enabled_tools(cx);
         if let Some(turn) = self.running_turn.as_mut() {
             turn.tools = tools;
@@ -7733,6 +7761,51 @@ impl Thread {
             _ => context.outcomes.push(outcome),
         }
         cx.notify();
+    }
+
+    pub(crate) fn approved_delegation(&self) -> Option<&hkask_kata_kanban::ApprovedDelegation> {
+        self.subagent_context.as_ref()?.approved_delegation.as_ref()
+    }
+
+    pub(crate) fn set_approved_delegation(
+        &mut self,
+        delegation: hkask_kata_kanban::ApprovedDelegation,
+    ) -> bool {
+        let Some(context) = self.subagent_context.as_mut() else {
+            return false;
+        };
+        context.approved_delegation = Some(delegation);
+        true
+    }
+
+    pub(crate) fn set_delegation_runtime(
+        &mut self,
+        runtime: crate::delegation_boundary::DelegationRuntime,
+    ) {
+        self.kask.set_delegation_runtime(runtime);
+    }
+
+    pub(crate) fn delegation_runtime_snapshot(
+        &self,
+    ) -> Option<crate::delegation_boundary::DelegationRuntime> {
+        self.kask.delegation_runtime_snapshot()
+    }
+
+    pub(crate) fn delegation_project_roots(
+        &self,
+        cx: &App,
+    ) -> Vec<crate::delegation_boundary::DelegationProjectRoot> {
+        self.project
+            .read(cx)
+            .worktrees(cx)
+            .map(|worktree| {
+                let worktree = worktree.read(cx);
+                crate::delegation_boundary::DelegationProjectRoot {
+                    name: worktree.root_name_str().to_string(),
+                    path: worktree.abs_path().to_path_buf(),
+                }
+            })
+            .collect()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -8082,7 +8155,7 @@ impl Thread {
     ) -> Option<CompactionTelemetry> {
         let model = self.model()?;
         let auto_compact = AgentSettings::get_global(cx).auto_compact;
-        let max_tokens = model.max_token_count();
+        let max_tokens = compaction_model.max_token_count();
         let max_input_tokens = self.input_token_capacity()?;
         let tokens_before = self
             .latest_request_token_usage()
@@ -8094,7 +8167,6 @@ impl Thread {
             prompt_id: self.prompt_id.to_string(),
             model: model.telemetry_id.to_string(),
             compaction_model: compaction_model.telemetry_id.to_string(),
-            thinking_effort: self.thinking_effort.clone(),
             max_tokens,
             tokens_before,
             auto_compact_enabled: auto_compact.enabled,
@@ -8108,13 +8180,18 @@ impl Thread {
             budget_bytes: None,
             summary_bytes: None,
             output_tokens: None,
+            reasoning_bytes: None,
         })
     }
 
     /// Emits a pending compaction telemetry event for a non-success outcome
     /// (`"failed"` or `"canceled"`), with no post-compaction token count. A
     /// no-op if no compaction telemetry is pending.
-    fn emit_compaction_telemetry_outcome(&mut self, status: &'static str, error: Option<String>) {
+    pub(crate) fn emit_compaction_telemetry_outcome(
+        &mut self,
+        status: &'static str,
+        error: Option<String>,
+    ) {
         if let Some(telemetry) = self.pending_compaction_telemetry.take() {
             telemetry.emit(status, error, None);
         }
@@ -8208,26 +8285,30 @@ impl Thread {
         Some(end_index)
     }
 
-    fn compaction_model(&self, cx: &App) -> Option<LanguageModel> {
-        // zed-kask: D8 — try_read_global: a harness that never wires the
-        // registry global must not panic here; the thread's own model is
-        // the documented fallback either way.
+    fn compaction_model(&self, cx: &App) -> Result<LanguageModel> {
         // zed-kask: D100 (Seam A) — a privacy-marked thread compacts only
-        // on its own local model: the registry's global compaction model (a
-        // settings-set model that is public by default) is refused
-        // wholesale; the thread's own — gate-enforced local — model is
-        // the only compaction model a marked thread may use (the
-        // falsifier is any private-thread content reaching a public
-        // provider, and compaction dispatches thread content).
+        // on its own local model: the classifier model is a cloud setting
+        // by default, so it is refused wholesale; the thread's own —
+        // gate-enforced local — model is the only compaction model a marked
+        // thread may use (the falsifier is any private-thread content
+        // reaching a public provider, and compaction dispatches thread
+        // content).
         if self.kask.is_private_inference() {
             return self
                 .model()
                 .filter(|model| is_admitted_private_model(model, cx))
-                .cloned();
+                .cloned()
+                .ok_or_else(|| anyhow!(NoModelConfiguredError));
         }
-        LanguageModelRegistry::try_read_global(cx)
-            .and_then(|registry| registry.compaction_model())
-            .or_else(|| self.model().cloned())
+        // zed-kask: the compaction model is the classifier model from
+        // Settings > Kask > Models, never the thread model. The thread model
+        // may not allow thinking to be turned off, and the operator should
+        // not have to reason about thinking settings to compact.
+        let Some(qualified) = classifier_model_setting(cx) else {
+            return Err(CompactionClassifierNotConfigured.into());
+        };
+        resolve_classifier_model(cx, &qualified)
+            .ok_or_else(|| CompactionClassifierUnavailable { model: qualified }.into())
     }
 
     fn build_compaction_request(
@@ -8255,23 +8336,12 @@ impl Thread {
         // Keeping the tool definitions preserves the cached prefix, but
         // compaction can't execute or retain tool calls.
         let tool_choice = (!tools.is_empty()).then_some(LanguageModelToolChoice::None);
-        let (thinking_allowed, thinking_effort) = if preserves_request_prefix {
-            (
-                self.thinking_enabled || !model.supports_disabling_thinking(),
-                self.thinking_effort.clone(),
-            )
-        } else if model.supports_thinking && !model.supports_disabling_thinking() {
-            // zed-kask: D37 — reasoning-only compaction models reject a
-            // thinking-disabled request with 400 InvalidRequest; keep thinking
-            // enabled at the lowest supported effort level.
-            let lowest_effort = model
-                .supported_effort_levels
-                .first()
-                .map(|level| level.value.to_string());
-            (true, lowest_effort)
-        } else {
-            (false, None)
-        };
+        // zed-kask: compaction requires a non-thinking request. Reasoning
+        // consumes the output budget before the summary is written; a model
+        // that cannot disable thinking is refused in `stream_compaction`
+        // before dispatch. This replaces the former D37 branch that kept
+        // reasoning-only compaction models thinking at their lowest effort.
+        let (thinking_allowed, thinking_effort) = (false, None);
 
         let mut request = LanguageModelRequest {
             thread_id: Some(self.id.to_string()),
@@ -8530,6 +8600,39 @@ fn compaction_input_capacity(
     })
 }
 
+/// The classifier model from Settings > Kask > Models, or the kask default
+/// when the setting is absent. An explicitly empty value is the operator's
+/// opt-out and returns `None`.
+fn classifier_model_setting(cx: &App) -> Option<String> {
+    let configured = cx
+        .global::<settings::SettingsStore>()
+        .merged_settings()
+        .kask
+        .as_ref()
+        .and_then(|kask| kask.models.as_ref())
+        .and_then(|models| models.classifier_model.as_deref());
+    match configured {
+        Some(model) if model.trim().is_empty() => None,
+        Some(model) => Some(model.trim().to_string()),
+        None => Some(settings::DEFAULT_CLASSIFIER_MODEL.to_string()),
+    }
+}
+
+/// Resolve a provider-prefixed classifier model id to an available
+/// `LanguageModel`. Provider ids are case-insensitive (the kask default
+/// spells `OpenRouter`); model ids are exact.
+fn resolve_classifier_model(cx: &App, qualified: &str) -> Option<LanguageModel> {
+    let selected = qualified.parse::<SelectedModel>().ok()?;
+    let registry = LanguageModelRegistry::try_read_global(cx)?;
+    registry.available_models(cx).find(|model| {
+        model
+            .provider_id
+            .0
+            .eq_ignore_ascii_case(&selected.provider.0)
+            && model.id == selected.model
+    })
+}
+
 fn total_input_tokens(usage: language_model::TokenUsage) -> u64 {
     usage
         .input_tokens
@@ -8745,7 +8848,7 @@ fn system_prompt_digest(
 /// surface. Pinned by `count_hidden_mcp_tools_excludes_visible_and_counts_hidden`.
 /// First 500 bytes of a failed tool's model-facing text (char-boundary safe),
 /// for the skill tool-failure record.
-fn tool_failure_text(output: &AgentToolOutput) -> String {
+pub(crate) fn tool_failure_text(output: &AgentToolOutput) -> String {
     let text: String = output
         .llm_output
         .iter()
@@ -8788,15 +8891,17 @@ fn auto_compact_threshold_token_count(
 
 /// Snapshot of the data needed to report an `"Agent Compaction Completed"`
 /// telemetry event, captured when a compaction starts.
-struct CompactionTelemetry {
+pub(crate) struct CompactionTelemetry {
     /// `"auto"` for threshold-triggered compaction, `"manual"` for `/compact`.
     trigger: &'static str,
     thread_id: String,
     parent_thread_id: Option<String>,
     prompt_id: String,
+    /// The thread's model — the context being compacted.
     model: String,
+    /// The classifier model that performs compaction.
     compaction_model: String,
-    thinking_effort: Option<String>,
+    /// The compaction model's context window.
     max_tokens: u64,
     /// Tokens in the context window immediately before compaction.
     tokens_before: Option<u64>,
@@ -8805,7 +8910,7 @@ struct CompactionTelemetry {
     auto_compact_threshold_tokens: u64,
     /// Number of times the compaction request was retried before the final
     /// outcome.
-    retries: u32,
+    pub(crate) retries: u32,
     /// `single`, `segments`, `segments_retry`, or `single_no_cut`.
     plan_kind: Option<&'static str>,
     /// Calibrated history budget for the plan.
@@ -8814,6 +8919,8 @@ struct CompactionTelemetry {
     summary_bytes: Option<usize>,
     /// Output tokens reported for the top-level summarization call.
     output_tokens: Option<u64>,
+    /// Reasoning bytes observed on the top-level summarization stream.
+    reasoning_bytes: Option<usize>,
 }
 
 impl CompactionTelemetry {
@@ -8822,7 +8929,7 @@ impl CompactionTelemetry {
         // diagnostic fields to the local log — the only durable surface for
         // output-limit analysis. Metadata only; never the summary text.
         log::info!(
-            "Compaction telemetry: trigger={} status={} error={:?} thread_id={} prompt_id={} model={} compaction_model={} thinking_effort={:?} max_tokens={} tokens_before={:?} tokens_after={:?} retries={} plan_kind={:?} budget_bytes={:?} summary_bytes={:?} output_tokens={:?}",
+            "Compaction telemetry: trigger={} status={} error={:?} thread_id={} prompt_id={} model={} compaction_model={} max_tokens={} tokens_before={:?} tokens_after={:?} retries={} plan_kind={:?} budget_bytes={:?} summary_bytes={:?} output_tokens={:?} reasoning_bytes={:?}",
             self.trigger,
             status,
             error,
@@ -8830,7 +8937,6 @@ impl CompactionTelemetry {
             self.prompt_id,
             self.model,
             self.compaction_model,
-            self.thinking_effort,
             self.max_tokens,
             self.tokens_before,
             tokens_after,
@@ -8839,6 +8945,7 @@ impl CompactionTelemetry {
             self.budget_bytes,
             self.summary_bytes,
             self.output_tokens,
+            self.reasoning_bytes,
         );
         telemetry::event!(
             "Agent Compaction Completed",
@@ -8850,7 +8957,6 @@ impl CompactionTelemetry {
             prompt_id = self.prompt_id,
             model = self.model,
             compaction_model = self.compaction_model,
-            thinking_effort = self.thinking_effort,
             max_tokens = self.max_tokens,
             tokens_before = self.tokens_before,
             tokens_after = tokens_after,
@@ -8862,6 +8968,7 @@ impl CompactionTelemetry {
             budget_bytes = self.budget_bytes,
             summary_bytes = self.summary_bytes,
             output_tokens = self.output_tokens,
+            reasoning_bytes = self.reasoning_bytes,
         );
     }
 }
@@ -8966,7 +9073,7 @@ enum CompactionInsertion {
 
 /// zed-kask: D8 — the outcome of a PromptTooLarge rescue attempt
 /// ([`Thread::perform_prompt_too_large_rescue`]).
-enum PromptTooLargeRescue {
+pub(crate) enum PromptTooLargeRescue {
     /// The forced compaction inserted a summary; the turn loop retries with
     /// the compacted history.
     Compacted,
@@ -9054,6 +9161,18 @@ impl RunningTurn {
             }
         }
     }
+}
+
+/// Remove the hidden title pragma from text that must reflect delivered
+/// content: rendered markdown and the claim gate's final-text scan. The
+/// pragma is a control comment for the title hook, not user-facing content.
+pub(crate) fn strip_title_pragmas(text: &str) -> String {
+    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let pattern = PATTERN.get_or_init(|| {
+        regex::Regex::new(r#"(?s)<!--pragma\[title\]\s*\{.*?\}\s*-->"#)
+            .expect("title pragma pattern")
+    });
+    pattern.replace_all(text, "").trim_end().to_string()
 }
 
 pub(crate) fn messages_to_markdown(messages: &[Arc<Message>]) -> String {
@@ -9701,7 +9820,7 @@ pub(crate) fn scoped_tool_call_id(
 }
 
 #[derive(Clone)]
-struct ThreadEventStream {
+pub(crate) struct ThreadEventStream {
     sender: mpsc::UnboundedSender<Result<ThreadEvent>>,
     active_compaction: Rc<RefCell<Option<acp_thread::ContextCompactionId>>>,
     lisp_completions: Rc<RefCell<Vec<oneshot::Receiver<()>>>>,
@@ -9819,7 +9938,7 @@ impl ThreadEventStream {
             .ok();
     }
 
-    fn send_provenance(&self, provenance: &acp_thread::RequestProvenance) {
+    pub(crate) fn send_provenance(&self, provenance: &acp_thread::RequestProvenance) {
         self.sender
             .unbounded_send(Ok(ThreadEvent::AgentProvenance(provenance.clone())))
             .ok();
@@ -9880,7 +9999,7 @@ impl ThreadEventStream {
             .ok();
     }
 
-    fn send_retry(&self, status: acp_thread::RetryStatus) {
+    pub(crate) fn send_retry(&self, status: acp_thread::RetryStatus) {
         self.sender
             .unbounded_send(Ok(ThreadEvent::Retry(status)))
             .ok();
@@ -10029,6 +10148,10 @@ pub struct ToolCallEventStream {
         std::sync::Mutex<Option<crate::kask_thread_state::PendingElicitationReservation>>,
     >,
     spillover_vault: hkask_condenser::spillover::SpilloverVault,
+    /// S3 durable-delegation network ceiling, set only for a native-approved
+    /// child. Checked on every sandbox network request (including each
+    /// fetch redirect), never widened by a prompt.
+    delegation_network_policy: Option<crate::delegation_boundary::DelegationBoundaryPolicy>,
 }
 
 pub(crate) fn condense_tool_output_with_spillover(
@@ -10308,7 +10431,15 @@ impl ToolCallEventStream {
             elicitation_barrier: crate::kask_thread_state::ElicitationHoldBarrier::new(),
             pending_elicitation_reservation: std::sync::Arc::new(std::sync::Mutex::new(None)),
             spillover_vault: hkask_condenser::spillover::SpilloverVault::new(),
+            delegation_network_policy: None,
         }
+    }
+
+    pub(crate) fn set_delegation_network_policy(
+        &mut self,
+        policy: crate::delegation_boundary::DelegationBoundaryPolicy,
+    ) {
+        self.delegation_network_policy = Some(policy);
     }
 
     pub(crate) fn set_ifc_context(&mut self, context: Option<hkask_types::ifc::IfcCallContext>) {
@@ -10664,6 +10795,14 @@ impl ToolCallEventStream {
         reason: String,
         cx: &mut App,
     ) -> Task<Result<()>> {
+        // S3: the durable contract's network allowlist is a ceiling applied
+        // before the ordinary permission/sandbox-grant flow. A prompt cannot
+        // widen it; a redirect hop fails closed here exactly like the first.
+        if let Some(policy) = &self.delegation_network_policy
+            && let Err(reason) = policy.check_sandbox_network(&request.network)
+        {
+            return Task::ready(Err(anyhow::anyhow!(reason)));
+        }
         if Self::sandbox_request_covered_by_grants(&request, &self.sandbox_grants, cx) {
             return Task::ready(Ok(()));
         }
@@ -11695,13 +11834,13 @@ impl From<UserMessageContent> for acp_v2::ContentBlock {
 mod tests {
     use super::*;
     use crate::tests::set_auto_compact_settings;
+    use crate::tests::set_classifier_model;
     use crate::tests::test_tools::EchoTool;
     use agent_client_protocol::schema::MaybeUndefined;
     use gpui::{TestAppContext, UpdateGlobal};
     use language_model::fake_provider::FakeLanguageModelProvider;
     use language_model::{LanguageModelProviderName, LanguageModelToolUseId};
     use serde_json::json;
-    use settings::LanguageModelProviderSetting;
     use std::sync::Arc;
 
     #[test]
@@ -12667,6 +12806,10 @@ mod tests {
         let fake = cx.update(|cx| {
             let settings_store = settings::SettingsStore::test(cx);
             cx.set_global(settings_store);
+            // Compaction uses the classifier model, not the thread model.
+            // Point it at the fake provider so every compaction test has a
+            // resolvable non-thinking classifier.
+            set_classifier_model(cx, "fake/fake");
 
             LanguageModelRegistry::test(cx)
         });
@@ -13134,10 +13277,18 @@ mod tests {
         (thread, fake, model, events)
     }
 
-    fn set_registry_compaction_model(cx: &mut App, model: Option<LanguageModel>) {
-        LanguageModelRegistry::global(cx).update(cx, |registry, cx| {
-            registry.set_compaction_model(model, cx);
-        });
+    #[test]
+    fn test_strip_title_pragmas_removes_hidden_comment() {
+        assert_eq!(
+            strip_title_pragmas("Lorem.\n<!--pragma[title] {\"title\":\"x\"}-->"),
+            "Lorem."
+        );
+        assert_eq!(
+            strip_title_pragmas(
+                "A\n<!--pragma[title] {\"title\":\"x\"}-->\nB\n<!--pragma[title] {\"title\":\"y\"}-->"
+            ),
+            "A\n\nB"
+        );
     }
 
     #[test]
@@ -14176,7 +14327,7 @@ mod tests {
             model.max_token_count = MIN_COMPACTION_CONTEXT_WINDOW - 1;
             model.max_input_tokens = MIN_COMPACTION_CONTEXT_WINDOW - 1;
             model.supports_thinking = true;
-            model.supports_disabling_thinking = false;
+            model.supports_disabling_thinking = true;
         });
         let user_message_id = ClientUserMessageId::new();
         let compact_message_id = ClientUserMessageId::new();
@@ -14210,8 +14361,8 @@ mod tests {
             Some(CompletionIntent::ThreadContextSummarization)
         );
         assert!(
-            compaction_request.thinking_allowed,
-            "reasoning-only compaction model must not receive an implicit disable"
+            !compaction_request.thinking_allowed,
+            "compaction must run with thinking disabled"
         );
         let compaction_texts = request_texts_after_system(&compaction_request.messages);
         assert_eq!(compaction_texts.len(), 3);
@@ -14307,7 +14458,7 @@ mod tests {
             m.max_token_count = MIN_COMPACTION_CONTEXT_WINDOW - 1;
             m.max_input_tokens = MIN_COMPACTION_CONTEXT_WINDOW - 1;
             m.supports_thinking = true;
-            m.supports_disabling_thinking = false;
+            m.supports_disabling_thinking = true;
         });
         let original = two_half_compaction_history();
         thread.update(cx, |thread, cx| {
@@ -14343,7 +14494,7 @@ mod tests {
             })
             .expect("later half");
         for (request, id) in [(earlier, "earlier"), (later, "later")] {
-            assert!(request.thinking_allowed);
+            assert!(!request.thinking_allowed);
             let parts: Vec<_> = request.messages.iter().flat_map(|m| &m.content).collect();
             assert!(
                 parts.iter().any(
@@ -14412,7 +14563,7 @@ mod tests {
             .pending_completions_for(&model)
             .pop()
             .expect("merge request");
-        assert!(merge.thinking_allowed);
+        assert!(!merge.thinking_allowed);
         let text = merge
             .messages
             .iter()
@@ -15398,27 +15549,13 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_prompt_compaction_keeps_lowest_effort_for_reasoning_only_model(
+    async fn test_compaction_request_disables_thinking_when_model_allows_it(
         cx: &mut TestAppContext,
     ) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
         let model = fake.update_model("fake", |model| {
             model.supports_thinking = true;
-            model.supports_disabling_thinking = false;
-            model.supported_effort_levels = Arc::from([
-                language_model::LanguageModelEffortLevel {
-                    name: "Low".into(),
-                    value: "low".into(),
-                    is_default: false,
-                    supports_disabling_thinking: None,
-                },
-                language_model::LanguageModelEffortLevel {
-                    name: "High".into(),
-                    value: "high".into(),
-                    is_default: true,
-                    supports_disabling_thinking: None,
-                },
-            ]);
+            model.supports_disabling_thinking = true;
         });
 
         let request = cx.update(|cx| {
@@ -15433,11 +15570,52 @@ mod tests {
             })
         });
 
-        // zed-kask: D37 — reasoning-only compaction models cannot disable
-        // thinking, so compaction keeps thinking enabled at the lowest
-        // supported effort level.
-        assert!(request.thinking_allowed);
-        assert_eq!(request.thinking_effort.as_deref(), Some("low"));
+        // Compaction requires a non-thinking request even when the thread's
+        // own model has thinking enabled.
+        assert!(!request.thinking_allowed);
+        assert_eq!(request.thinking_effort, None);
+    }
+
+    #[gpui::test]
+    async fn test_compaction_refuses_mandatory_reasoning_model(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let classifier_model = fake.update_model("compaction", |model| {
+            model.supports_thinking = true;
+            model.supports_disabling_thinking = false;
+        });
+        thread.update(cx, |thread, cx| {
+            thread.set_model(fake.model("fake"), cx);
+            thread
+                .messages
+                .push(user_text_message(ClientUserMessageId::new(), "old user"));
+            thread.messages.push(agent_text_message("old assistant"));
+        });
+        cx.update(|cx| set_classifier_model(cx, "fake/compaction"));
+
+        let mut events = thread
+            .update(cx, |thread, cx| {
+                thread.compact(ClientUserMessageId::new(), cx)
+            })
+            .expect("compact");
+        cx.run_until_parked();
+
+        assert!(
+            fake.pending_completions_for(&classifier_model).is_empty(),
+            "the guard must refuse before dispatching a doomed request"
+        );
+        let mut saw_error = false;
+        while let Some(event) = events.next().await {
+            if let Err(error) = event {
+                let message = error.to_string();
+                assert!(message.contains("non-thinking"), "{message}");
+                assert!(
+                    message.contains("kask.models.classifier_model"),
+                    "{message}"
+                );
+                saw_error = true;
+            }
+        }
+        assert!(saw_error, "the refusal must be surfaced");
     }
 
     #[gpui::test]
@@ -15454,6 +15632,7 @@ mod tests {
             enable_replay_image_tool(&thread, cx);
             thread.update(cx, |thread, cx| {
                 thread.set_model(model.clone(), cx);
+                thread.set_title("Existing thread".into(), cx);
                 thread.set_thinking_enabled(true, cx);
                 thread.set_thinking_effort(Some("high".to_string()), cx);
                 thread.set_speed(Some(Speed::Ultrafast), cx);
@@ -15494,14 +15673,11 @@ mod tests {
             compaction_request.tool_choice,
             Some(LanguageModelToolChoice::None)
         );
-        assert_eq!(
-            compaction_request.thinking_allowed,
-            completion_request.thinking_allowed
-        );
-        assert_eq!(
-            compaction_request.thinking_effort,
-            completion_request.thinking_effort
-        );
+        // Compaction requires a non-thinking request even when the preserved
+        // prefix carried thinking settings.
+        assert!(completion_request.thinking_allowed);
+        assert!(!compaction_request.thinking_allowed);
+        assert_eq!(compaction_request.thinking_effort, None);
         assert_eq!(completion_request.speed, Some(Speed::Ultrafast));
         assert_eq!(compaction_request.speed, completion_request.speed);
         // The compaction request extends the previous request with the
@@ -15605,13 +15781,13 @@ mod tests {
         assert_eq!(request.speed, None);
     }
 
-    /// When `agent.compaction_model` is configured, manual `/compact` streams
-    /// to the configured model rather than the thread's primary model.
+    /// Compaction uses the classifier model from Settings > Kask > Models,
+    /// never the thread's primary model.
     #[gpui::test]
-    async fn test_compaction_uses_configured_compaction_model(cx: &mut TestAppContext) {
+    async fn test_compaction_uses_classifier_model_from_kask_settings(cx: &mut TestAppContext) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
         let thread_model = fake.model("fake");
-        let compaction_model = fake.model("compaction");
+        let classifier_model = fake.model("compaction");
 
         cx.update(|cx| {
             thread.update(cx, |thread, cx| {
@@ -15621,8 +15797,7 @@ mod tests {
                     .push(user_text_message(ClientUserMessageId::new(), "old user"));
                 thread.messages.push(agent_text_message("old assistant"));
             });
-            let compaction_model = compaction_model.clone();
-            set_registry_compaction_model(cx, Some(compaction_model));
+            set_classifier_model(cx, "fake/compaction");
         });
 
         let _events = cx
@@ -15640,9 +15815,9 @@ mod tests {
             "thread's primary model should not have been used for compaction"
         );
         let request = fake
-            .pending_completions_for(&compaction_model)
+            .pending_completions_for(&classifier_model)
             .pop()
-            .expect("compaction model should have received the request");
+            .expect("classifier model should have received the request");
         assert_eq!(
             request.intent,
             Some(CompletionIntent::ThreadContextSummarization)
@@ -15653,20 +15828,18 @@ mod tests {
                 .pending_compaction_telemetry
                 .as_ref()
                 .expect("pending telemetry");
-            assert_eq!(telemetry.model, compaction_model.telemetry_id());
+            assert_eq!(telemetry.model, classifier_model.telemetry_id());
         });
 
-        fake.send_text(&compaction_model, &request, "summary");
-        fake.end_stream(&compaction_model, &request);
+        fake.send_text(&classifier_model, &request, "summary");
+        fake.end_stream(&classifier_model, &request);
         cx.run_until_parked();
     }
 
-    /// When `agent.compaction_model` is configured but doesn't resolve (e.g.
-    /// the provider isn't registered), manual `/compact` falls back to the
-    /// thread's primary model and the telemetry reflects the actual stream
-    /// model — not the one the user tried to configure.
+    /// When the classifier model cannot be resolved, compaction fails closed
+    /// instead of falling back to the thread model.
     #[gpui::test]
-    async fn test_compaction_falls_back_when_compaction_model_unavailable(cx: &mut TestAppContext) {
+    async fn test_compaction_fails_when_classifier_model_unavailable(cx: &mut TestAppContext) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
         let thread_model = fake.model("fake");
 
@@ -15678,52 +15851,28 @@ mod tests {
                     .push(user_text_message(ClientUserMessageId::new(), "old user"));
                 thread.messages.push(agent_text_message("old assistant"));
             });
-            // Settings say "configured"; registry says "couldn't resolve".
-            let mut settings = AgentSettings::get_global(cx).clone();
-            settings.compaction_model = Some(LanguageModelSelection {
-                provider: LanguageModelProviderSetting("missing".into()),
-                model: "missing-model".into(),
-                enable_thinking: false,
-                effort: None,
-                speed: None,
-            });
-            AgentSettings::override_global(settings, cx);
-            set_registry_compaction_model(cx, None);
+            set_classifier_model(cx, "missing/missing-model");
         });
 
-        let _events = cx
+        let error = cx
             .update(|cx| {
                 thread.update(cx, |thread, cx| {
                     thread.compact(ClientUserMessageId::new(), cx)
                 })
             })
-            .unwrap();
-        cx.run_until_parked();
-
-        let request = fake
-            .pending_completions_for(&thread_model)
-            .pop()
-            .expect("thread model should have received the fallback request");
-        assert_eq!(
-            request.intent,
-            Some(CompletionIntent::ThreadContextSummarization)
+            .err()
+            .expect("compaction must fail when the classifier model is unavailable");
+        let message = error.to_string();
+        assert!(message.contains("classifier model"), "{message}");
+        assert!(message.contains("missing/missing-model"), "{message}");
+        assert!(
+            fake.pending_completions_for(&thread_model).is_empty(),
+            "the thread model must not be used as a fallback"
         );
-
-        thread.read_with(cx, |thread, _cx| {
-            let telemetry = thread
-                .pending_compaction_telemetry
-                .as_ref()
-                .expect("pending telemetry");
-            assert_eq!(telemetry.model, thread_model.telemetry_id());
-        });
-
-        fake.send_text(&thread_model, &request, "summary");
-        fake.end_stream(&thread_model, &request);
-        cx.run_until_parked();
     }
 
-    /// Auto-compaction triggered by the threshold also honors
-    /// `agent.compaction_model`.
+    /// Auto-compaction triggered by the threshold also uses the classifier
+    /// model from Settings > Kask > Models.
     #[gpui::test]
     async fn test_auto_compaction_uses_compaction_model(cx: &mut TestAppContext) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
@@ -15754,8 +15903,7 @@ mod tests {
                     threshold: agent_settings::AutoCompactThreshold::Percentage(0.5),
                 },
             );
-            let compaction_model = compaction_model.clone();
-            set_registry_compaction_model(cx, Some(compaction_model));
+            set_classifier_model(cx, "fake/compaction");
         });
 
         // The auto-compact gate fires inside `run_turn` when we kick off a
@@ -17101,7 +17249,6 @@ mod tests {
                     watch::channel(false).1,
                     cx,
                     serde_json::Value::Null,
-                    None,
                 )
             })
             .await
@@ -19362,7 +19509,11 @@ mod tests {
         // WARN_THRESHOLD of 3).
         for i in 0..3 {
             let verdict = thread.read_with(cx, |thread, _| {
-                thread.kask.check_tool_retry(tool_name, &input)
+                thread
+                    .kask
+                    .retry_tracker_handle()
+                    .borrow()
+                    .check(tool_name, &input)
             });
             assert!(
                 matches!(verdict, crate::tool_retry_tracker::RetryVerdict::Allow),
@@ -19381,7 +19532,11 @@ mod tests {
 
         // 4th check — after 3 failures, should return AllowWithWarning.
         let verdict = thread.read_with(cx, |thread, _| {
-            thread.kask.check_tool_retry(tool_name, &input)
+            thread
+                .kask
+                .retry_tracker_handle()
+                .borrow()
+                .check(tool_name, &input)
         });
         match verdict {
             crate::tool_retry_tracker::RetryVerdict::AllowWithWarning {
@@ -19411,7 +19566,11 @@ mod tests {
 
         // 5th check — still allowed (4 < HARD_CAP of 5), but with warning.
         let verdict = thread.read_with(cx, |thread, _| {
-            thread.kask.check_tool_retry(tool_name, &input)
+            thread
+                .kask
+                .retry_tracker_handle()
+                .borrow()
+                .check(tool_name, &input)
         });
         assert!(
             matches!(
@@ -19433,7 +19592,11 @@ mod tests {
 
         // 6th check — after 5 failures, should return Refuse.
         let verdict = thread.read_with(cx, |thread, _| {
-            thread.kask.check_tool_retry(tool_name, &input)
+            thread
+                .kask
+                .retry_tracker_handle()
+                .borrow()
+                .check(tool_name, &input)
         });
         match verdict {
             crate::tool_retry_tracker::RetryVerdict::Refuse { attempt } => {
@@ -19452,7 +19615,11 @@ mod tests {
         });
 
         let verdict = thread.read_with(cx, |thread, _| {
-            thread.kask.check_tool_retry(tool_name, &input)
+            thread
+                .kask
+                .retry_tracker_handle()
+                .borrow()
+                .check(tool_name, &input)
         });
         assert!(
             matches!(verdict, crate::tool_retry_tracker::RetryVerdict::Allow),
@@ -19479,12 +19646,33 @@ mod tests {
         });
         let corrected = serde_json::json!({"query": "title 0", "strategy": "deep"});
         let verdict = thread.read_with(cx, |thread, _| {
-            thread.kask.check_tool_retry("web_search", &corrected)
+            thread
+                .kask
+                .retry_tracker_handle()
+                .borrow()
+                .check("web_search", &corrected)
         });
         assert!(matches!(
             verdict,
             crate::tool_retry_tracker::RetryVerdict::Allow
         ));
+
+        let hook_source = include_str!("turn_hooks/builtin.rs");
+        let retry_hook = hook_source
+            .split("struct RetryGuardHook")
+            .nth(1)
+            .expect("RetryGuardHook exists")
+            .split("pub(crate) struct SkillOutcomeHook")
+            .next()
+            .expect("RetryGuardHook body exists");
+        let record_call = retry_hook
+            .split(".record_failure_for_message(")
+            .nth(1)
+            .expect("production retry tracker records batch failures")
+            .split(')')
+            .next()
+            .expect("batch failure arguments");
+        assert!(record_call.contains("ctx.owning_message_ix"));
 
         let source = include_str!("thread.rs");
         let run_tool = source
@@ -19494,14 +19682,102 @@ mod tests {
             .split("fn handle_tool_use_json_parse_error_event(")
             .next()
             .expect("run_tool body exists");
-        let record_call = run_tool
-            .split(".record_failure_for_message(")
-            .nth(1)
-            .expect("production retry tracker records batch failures")
-            .split(')')
-            .next()
-            .expect("batch failure arguments");
-        assert!(record_call.contains("owning_message_ix,"));
+        assert!(run_tool.contains("HookCall::AfterTool"));
+    }
+
+    /// A model that keeps issuing distinct tool calls must still hit a
+    /// turn-level request budget. The retry/repetition guards intentionally
+    /// allow varying inputs, so they cannot be the only loop bound.
+    #[gpui::test]
+    async fn test_distinct_tool_calls_stop_at_turn_request_budget(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+        thread.update(cx, |thread, cx| {
+            thread.set_model(model.clone(), cx);
+            thread.title = Some("budget test".into());
+        });
+        enable_echo_tool(&thread, cx);
+
+        let mut events = thread
+            .update(cx, |thread, cx| {
+                thread.send(ClientUserMessageId::new(), vec!["keep going"], cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        for i in 0..MAX_MODEL_REQUESTS_PER_TURN {
+            let request = fake
+                .pending_completions_for(&model)
+                .pop()
+                .unwrap_or_else(|| panic!("request {} was not issued", i + 1));
+            fake.send_event(
+                &model,
+                &request,
+                LanguageModelCompletionEvent::ToolUse(LanguageModelToolUse {
+                    id: format!("echo-{i}").into(),
+                    name: EchoTool::NAME.into(),
+                    raw_input: json!({"text": format!("round {i}")}).to_string(),
+                    input: language_model::LanguageModelToolUseInput::Json(
+                        json!({"text": format!("round {i}")}),
+                    ),
+                    is_input_complete: true,
+                    thought_signature: None,
+                }),
+            );
+            fake.end_stream(&model, &request);
+            cx.run_until_parked();
+        }
+
+        let mut stop_reasons = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let Ok(ThreadEvent::Stop(reason)) = event {
+                stop_reasons.push(reason);
+            }
+        }
+        assert_eq!(
+            stop_reasons.first(),
+            Some(&acp_v2::StopReason::MaxTurnRequests),
+            "the turn must stop at the request budget instead of continuing"
+        );
+        assert!(
+            fake.pending_completions_for(&model).is_empty(),
+            "no request may be issued past the budget"
+        );
+        let message_count_at_stop = thread.read_with(cx, |thread, _| thread.messages.len());
+        cx.run_until_parked();
+        assert_eq!(
+            thread.read_with(cx, |thread, _| thread.messages.len()),
+            message_count_at_stop,
+            "history must stop growing once the budget stops the turn"
+        );
+        assert!(
+            fake.pending_completions_for(&model).is_empty(),
+            "no delayed request may appear after the budget stop"
+        );
+
+        let mut follow_up_events = thread
+            .update(cx, |thread, cx| {
+                thread.send(ClientUserMessageId::new(), vec!["continue"], cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let follow_up = fake
+            .pending_completions_for(&model)
+            .pop()
+            .expect("a follow-up user message starts a fresh request budget");
+        fake.send_text(&model, &follow_up, "done");
+        fake.end_stream(&model, &follow_up);
+        cx.run_until_parked();
+        let mut follow_up_stops = Vec::new();
+        while let Ok(event) = follow_up_events.try_recv() {
+            if let Ok(ThreadEvent::Stop(reason)) = event {
+                follow_up_stops.push(reason);
+            }
+        }
+        assert!(
+            follow_up_stops.contains(&acp_v2::StopReason::EndTurn),
+            "the same thread must remain usable without a restart"
+        );
     }
 
     #[test]

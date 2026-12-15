@@ -37,12 +37,18 @@ methodology instructs.
 
 ## Ontological anchors
 
-- **PKO** — the engagement is a Procedure (spec/execution split); Steps map
-  to `pko:Step` with `pko:StepVerification` (the `lisp_eval` tool gates).
+- **PKO / P-Plan** — the engagement is a Procedure (spec/execution split);
+  Steps map to `pplan:Step`, gates to `pko:StepVerification`, and executed
+  steps to `pko:StepExecution` where appropriate.
 - **OWASP LLM Top-10 (2025) / MITRE ATLAS v5.1 / NIST SSDF SP 800-218A** —
   the security-track ontology.
-- **de la Torre (2025, arXiv:2506.10021)** — symbolic-neural scaffolding via
-  stateless `lisp_eval` tool gates (count / completeness / exclusivity invariants).
+- **de la Torre (2025, arXiv:2506.10021)** — a deliberate contrast, not a
+  provenance claim: the paper's abstract describes a "persistent, interactive
+  Lisp environment", a "live REPL", and "stateful external memory" with
+  definitions and tools retained across turns. This skill's stateless
+  `lisp_eval` gates (count / completeness / exclusivity invariants) are a
+  project restriction chosen for deterministic re-evaluation, not a model the
+  paper endorses.
 - **Ousterhout** — the deep-module deletion test (essentialist G1/G2/G3).
 
 ## D/P labelling
@@ -77,7 +83,7 @@ Final: commit the ledger per completed batch; report remaining rows explicitly a
 6. **Rank (P scores, D ranking).** Render `kask-seam-audit/mcda` with `annotated_findings`, then run `KSA-2` with `operator_priority` and the returned `candidates`. The model scores; the gate sets the weights, excludes candidates the deletion test rules out, ranks the top 3 and tests ±20% stability. An `error` result means `operator_priority` is not one of `security`, `codebase`, `ui`: ask the operator.
 7. **Remediate (P, after ratification).** Render `kask-seam-audit/remediate` with the `KSA-2` `top3`, the `candidates`, and the seam map's `divergence_surface`.
 8. **Gate C (D).** Run Gate C over `applied_remediations`. It computes which touched files are inside the seam from the reported paths. `hard_stop_required: true` stops the engagement and surfaces to the operator. `passed: false` otherwise re-renders remediate with `gate_defects`.
-9. **Report (P).** Render `kask-seam-audit/final-report`. Its computed-facts block carries the counts, the top 3, stability and the unremediated blocking findings; the model writes the verdict, the deferred list and the narrative. Report the block beside the model's output.
+9. **Report (P + D gate).** Render `kask-seam-audit/final-report`. Its computed-facts block carries the counts, the top 3, stability and the unremediated blocking findings; the model writes the verdict, the deferred list and the narrative. Then run `KSA-3` over `blocking_findings_unremediated`, `hard_stop_triggered`, and the report's `verdict`; `false` or `invalid_report_inputs` rejects the report. Report the block beside the model's output.
 
 Each gate allows at most two repair re-runs; defects that remain after the
 second stop that phase and are recorded in the ledger with an owner, and the
@@ -138,8 +144,8 @@ container, or when a layout looks cramped — not for logic-only or test-only
 changes. Measurements are D when taken from the code (widths, gaps); the
 remedy choice is P, critiqued by the adversarial probes.
 
-1. **Measure** (`kask-seam-audit/layout-sense`, P reading of the code) — render with `target`, `container_width` (dock ~300–400px, center ~600px+), and optional `codebase_context`. It returns primitives only: `container_outer_width`, `padding_px`, `border_px`, `gap_px` (one entry per gap), `child_min_widths` (each `{element, min_width_px, kind, primary_action, is_label}`), `fitts_min_target` (32px mouse / 44px touch), `primary_action_visible`, `sibling_patterns` and `consistency_violation`. Report a `consistency_violation` as a UI finding.
-2. **Gate (`KSA-1`, D)** — run `KSA-1` over those primitives. It derives the available width, the totals, the action count (≤5 primary per Hick's Law) and the grid check, evaluates the five gates, and re-runs them for a 300px container and for labels 30% longer. The result binds `decide_result`. All gates and both probes passing with no remedy needed skips to step 4.
+1. **Measure** (`kask-seam-audit/layout-sense`, P reading of the code) — render with `target`, `container_width` (dock ~300–400px, center ~600px+), and optional `codebase_context`. It returns primitives only: `container_outer_width`, `padding_px`, `border_px`, `gap_px` (one entry per gap), `child_min_widths` (each `{element, min_width_px, kind, primary_action, is_label}`), `fitts_min_target` (project minimum-target heuristic: 32px mouse / 44px touch, not a Fitts's Law prescription), `primary_action_visible`, `sibling_patterns` and `consistency_violation`. Report a `consistency_violation` as a UI finding.
+2. **Gate (`KSA-1`, D)** — run `KSA-1` over those primitives. It derives the available width, the totals, the action count (≤5 primary actions — a project action budget informed by choice complexity, not a Hick's Law threshold) and the grid check, evaluates the six gates, and re-runs them for a 300px container and for labels 30% longer. The result binds `decide_result`. All gates and both probes passing with no remedy needed skips to step 4.
 3. **Remedy** (`kask-seam-audit/layout-act`, P) — render with `target` and `decide_result`; for each failing gate or failing probe, prescribe the canonical GPUI remedy: secondary actions behind `PopoverMenu` with an `IconName::Ellipsis` trigger, `.truncate()` on labels, `flex_shrink_0()` on fixed elements, `min_w_0()` on flexible text columns, or hide-secondary. Then re-measure the revised layout (step 1) and re-run `KSA-1` (step 2).
 4. **Probe** (`kask-seam-audit/layout-review`, P) — render with `target`, `act_result` and the latest `decide_result`: a 40-character button label, 7 actions, an empty description, and the squint test. Then run `KSA-4` over the latest `KSA-1` result and the review's output. `accepted: false` re-enters step 3 with `failing_gates`. Bound: max 2 remedy rounds; a third failing result rejects the change — hide the secondary actions or defer, and say so.
 
@@ -153,7 +159,7 @@ Patterns checked: `min_w_0()` on flexible text columns; `flex_shrink_0()` on fix
 | `audit-architecture.j2` | DO — find dead surface (trait-with-one-impl, helper-test-only, folded re-exports) and deepening candidates; apply the essentialist deletion test with grep-verified caller counts. |
 | `audit-ui.j2` | DO — measured-layout discipline + Zed interaction-language gaps across kask-owned GPUI widgets; Toggle-vs-ToggleFocus and deploy-and-focus traps. |
 | `layout-sense.j2` | Layout loop step 1: measure the container, its padding, border and gaps, and each child's minimum width; flag primary actions and labels. Primitives only — `KSA-1` derives the rest. |
-| `layout-act.j2` | Layout loop step 3: the canonical GPUI remedy per failing gate, failing probe and Fitts violation from the `KSA-1` result (`decide_result`). |
+| `layout-act.j2` | Layout loop step 3: the canonical GPUI remedy per failing gate, failing probe and minimum-target violation from the `KSA-1` result (`decide_result`). |
 | `layout-review.j2` | Layout loop step 4: the three judgment probes (long label, 7 actions, empty description) and the squint test. |
 | `adjudicate.j2` | CHECK — per finding: functional authority and `retire`, constraint force, the deletion test and the feedback-loop verdict. |
 | `mcda.j2` | CHECK — score each remediation candidate on four criteria and judge `deepens_module`. `KSA-2` computes everything else. |
@@ -204,7 +210,7 @@ Copyable `render_template` context blocks (variable names from each template's `
 ```json
 {
   "target": { "file": "...", "function": "render_card", "element_tree": "..." },
-  "act_result": { "remedies": [], "revised_layout": "...", "codebase_pattern_reference": "agent_panel.rs render_panel_options_menu" },
+  "act_result": { "remedies": [], "revised_layout": {"element": "row", "children": [], "notes": "remediated layout"}, "codebase_pattern_reference": "agent_panel.rs render_panel_options_menu" },
   "decide_result": { "<the whole KSA-1 result object for the revised layout>": "" }
 }
 ```
@@ -290,15 +296,18 @@ Every annotated finding has a non-empty `current_function` and an
 `authority_status` in `supported|revoked|deprecated|not_adjudicated`; a
 `revoked` or `deprecated` status has `retire: true` (a passing pin is never
 retention evidence for a revoked function). Every finding has an annotated
-entry. `defects` lists `[id, code]` pairs: `no_current_function`,
-`invalid_authority_status`, `revoked_function_not_retired`. `unadjudicated`
+entry with a non-blank `owner`. `not_adjudicated` is never a completed state:
+it requires a non-blank `operator_question` and still blocks convergence until
+the operator answers. `defects` lists `[id, code]` pairs: `no_current_function`,
+`invalid_authority_status`, `missing_owner`, `functional_authority_unresolved`,
+`missing_operator_question`, `revoked_function_not_retired`. `unadjudicated`
 lists finding ids with no annotated entry. `convergence_score` is the number
 of defects plus unadjudicated findings; 0 is clean. The authority verdict
 itself is the operator's judgment; this gate checks that each finding carries
 one and that its consequence was applied.
 
 ```lisp
-(begin (define has-text (lambda (v) (and (stringp v) (not (string= v ""))))) (define defects-of (lambda (fs) (if (is_null fs) (list) (let ((f (car fs))) (append (if (has-text (assoc "current_function" f)) (list) (list (list (assoc "id" f) "no_current_function"))) (append (if (member (assoc "authority_status" f) (list "supported" "revoked" "deprecated" "not_adjudicated")) (list) (list (list (assoc "id" f) "invalid_authority_status"))) (append (if (and (member (assoc "authority_status" f) (list "revoked" "deprecated")) (not (eq (assoc "retire" f) t))) (list (list (assoc "id" f) "revoked_function_not_retired")) (list)) (defects-of (cdr fs))))))))) (define ids-of (lambda (fs) (if (is_null fs) (list) (cons (assoc "id" (car fs)) (ids-of (cdr fs)))))) (define open-ids (lambda (fs adj) (if (is_null fs) (list) (if (member (assoc "id" (car fs)) adj) (open-ids (cdr fs) adj) (cons (assoc "id" (car fs)) (open-ids (cdr fs) adj)))))) (let ((defects (defects-of annotated_findings)) (open (open-ids findings (ids-of annotated_findings)))) (list (list "passed" (and (is_null defects) (is_null open))) (list "defects" defects) (list "unadjudicated" open) (list "convergence_score" (+ (length defects) (length open))))))
+(begin (define has-text (lambda (v) (and (stringp v) (not (string= v ""))))) (define valid-status (lambda (s) (member s (list "supported" "revoked" "deprecated" "not_adjudicated")))) (define defect-of (lambda (f) (let ((id (assoc "id" f)) (status (assoc "authority_status" f))) (cond ((not (has-text (assoc "current_function" f))) (list (list id "no_current_function"))) ((not (valid-status status)) (list (list id "invalid_authority_status"))) ((not (has-text (assoc "owner" f))) (list (list id "missing_owner"))) ((string= status "not_adjudicated") (if (has-text (assoc "operator_question" f)) (list (list id "functional_authority_unresolved")) (list (list id "missing_operator_question")))) ((and (member status (list "revoked" "deprecated")) (not (eq (assoc "retire" f) t))) (list (list id "revoked_function_not_retired"))) (t (list)))))) (define defects-of (lambda (fs) (if (is_null fs) (list) (append (defect-of (car fs)) (defects-of (cdr fs)))))) (define ids-of (lambda (fs) (if (is_null fs) (list) (cons (assoc "id" (car fs)) (ids-of (cdr fs)))))) (define open-ids (lambda (fs adj) (if (is_null fs) (list) (if (member (assoc "id" (car fs)) adj) (open-ids (cdr fs) adj) (cons (assoc "id" (car fs)) (open-ids (cdr fs) adj)))))) (let ((defects (defects-of annotated_findings)) (open (open-ids findings (ids-of annotated_findings)))) (list (list "passed" (and (is_null defects) (is_null open))) (list "defects" defects) (list "unadjudicated" open) (list "convergence_score" (+ (length defects) (length open))))))
 ```
 
 Receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
@@ -334,15 +343,24 @@ Receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env ov
 env: `{ "applied_remediations": <remediate's output, each {id, touched_files: [path], test_added: <bool>}>, "top3": <KSA-2 top3>, "divergence_surface": <seam-map.sh divergence_surface>, "seam_scope": "kask/", "hard_stop_triggered": <remediate's hard_stop.triggered> }`
 
 Every applied remediation is in `top3`, has `test_added: true`, and touches
-only allowed files. A path is allowed when it starts with `seam_scope`, equals
-a `divergence_surface` entry, or sits under a `divergence_surface` entry that
-ends with `/`. `defects` lists `[id, code]` pairs: `not_top_ranked`,
-`remediation_missing_test`, `touched_file_outside_seam`. `outside_seam` lists
-the offending paths; `hard_stop_required` is true when there is one. `passed`
-needs no defects and no declared hard stop.
+only allowed files. Populate `touched_files` from `git diff --name-only` (and
+`git diff --cached --name-only` for staged paths), not from hand-composed
+strings; git emits canonical repo-relative paths. Gate C re-checks the strings
+it receives: a path is allowed only when it is a non-empty repo-relative path
+with no traversal segment (`..`), absolute/home prefix (`/`, `~`), repeated
+slash, or interior `.` segment, and then it equals `seam_scope`, sits under
+`seam_scope`, equals a `divergence_surface` entry, or sits under a
+`divergence_surface` entry ending with `/`. A single leading `./` is
+normalized by comparing against the `./`-prefixed roots, so a canonical git
+path with that prefix is not falsely rejected; any other non-canonical path is
+rejected rather than resolved. `defects` lists `[id, code]` pairs:
+`not_top_ranked`, `remediation_missing_test`, `touched_file_outside_seam`.
+`outside_seam` lists the offending paths exactly as supplied;
+`hard_stop_required` is true when there is one. `passed` needs no defects and
+no declared hard stop.
 
 ```lisp
-(begin (define allowed (lambda (p surface) (if (starts-with seam_scope p) t (if (is_null surface) nil (let ((s (car surface))) (if (or (string= s p) (and (ends-with "/" s) (starts-with s p))) t (allowed p (cdr surface)))))))) (define outside (lambda (ps) (if (is_null ps) (list) (if (allowed (car ps) divergence_surface) (outside (cdr ps)) (cons (car ps) (outside (cdr ps))))))) (define defects-of (lambda (rs) (if (is_null rs) (list) (let ((r (car rs))) (append (if (member (assoc "id" r) top3) (list) (list (list (assoc "id" r) "not_top_ranked"))) (append (if (eq (assoc "test_added" r) t) (list) (list (list (assoc "id" r) "remediation_missing_test"))) (append (if (is_null (outside (assoc "touched_files" r))) (list) (list (list (assoc "id" r) "touched_file_outside_seam"))) (defects-of (cdr rs))))))))) (define all-outside (lambda (rs) (if (is_null rs) (list) (append (outside (assoc "touched_files" (car rs))) (all-outside (cdr rs)))))) (let ((defects (defects-of applied_remediations)) (out (all-outside applied_remediations))) (list (list "passed" (and (is_null defects) (not hard_stop_triggered))) (list "defects" defects) (list "outside_seam" out) (list "hard_stop_required" (not (is_null out))))))
+(begin (define nonblank-string (lambda (v) (and (stringp v) (not (string= v ""))))) (define traversal (lambda (p) (or (string= p "..") (starts-with "../" p) (string-contains "/../" p) (ends-with "/.." p)))) (define canonical-rel (lambda (p) (and (nonblank-string p) (not (starts-with "/" p)) (not (starts-with "~" p)) (not (string-contains "//" p)) (not (string= p ".")) (not (starts-with "././" p)) (not (string-contains "/./" p)) (not (ends-with "/." p)) (not (traversal p))))) (define scope-prefix (if (ends-with "/" seam_scope) seam_scope (concat seam_scope "/"))) (define under-dir (lambda (root p) (or (starts-with root p) (starts-with (concat "./" root) p)))) (define same-file (lambda (s p) (or (string= s p) (string= (concat "./" s) p)))) (define surface-allowed (lambda (p surface) (if (is_null surface) nil (let ((s (car surface))) (if (if (ends-with "/" s) (under-dir s p) (same-file s p)) t (surface-allowed p (cdr surface))))))) (define allowed (lambda (p) (and (canonical-rel p) (or (under-dir scope-prefix p) (string= seam_scope p) (surface-allowed p divergence_surface))))) (define outside (lambda (ps) (if (is_null ps) (list) (if (allowed (car ps)) (outside (cdr ps)) (cons (car ps) (outside (cdr ps))))))) (define defects-of (lambda (rs) (if (is_null rs) (list) (let ((r (car rs))) (append (if (member (assoc "id" r) top3) (list) (list (list (assoc "id" r) "not_top_ranked"))) (append (if (eq (assoc "test_added" r) t) (list) (list (list (assoc "id" r) "remediation_missing_test"))) (append (if (is_null (outside (assoc "touched_files" r))) (list) (list (list (assoc "id" r) "touched_file_outside_seam"))) (defects-of (cdr rs))))))))) (define all-outside (lambda (rs) (if (is_null rs) (list) (append (outside (assoc "touched_files" (car rs))) (all-outside (cdr rs)))))) (let ((defects (defects-of applied_remediations)) (out (all-outside applied_remediations))) (list (list "passed" (and (is_null defects) (not hard_stop_triggered))) (list "defects" defects) (list "outside_seam" out) (list "hard_stop_required" (not (is_null out))))))
 ```
 
 Receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
@@ -350,24 +368,26 @@ Receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env ov
 ```lisp-receipts gate-c-receipts.jsonl
 ```
 
-### KSA-1 — measured layout: derived quantities, five gates, two probes
+### KSA-1 — measured layout: derived quantities, six gates, two probes
 
-env: `{ "container_outer_width": <px>, "padding_px": [<each horizontal padding, px>], "border_px": <total horizontal border, px>, "gap_px": [<each gap between children, px>], "child_min_widths": [ { "element": <name>, "min_width_px": <px>, "kind": "fixed|text_column|flex", "primary_action": <bool>, "is_label": <bool> } ], "fitts_min_target": <32 mouse | 44 touch>, "primary_action_visible": <bool> }`
+env: `{ "container_outer_width": <px>, "padding_px": [<each horizontal padding, px>], "border_px": <total horizontal border, px>, "gap_px": [<each gap between children, px>], "child_min_widths": [ { "element": <name>, "min_width_px": <px>, "kind": "fixed|text_column|flex", "primary_action": <bool>, "is_label": <bool> } ], "fitts_min_target": <project minimum-target floor, px: 32 mouse | 44 touch>, "primary_action_visible": <bool> }`
 
 Derives `container_available_width` (outer − padding − border),
 `sum_min_widths`, `overflow_delta`, `text_column_residual` (available − fixed
 children − gaps), `action_count` (children with `primary_action: true`) and
-`fitts_violations` (fixed children below the floor). The five gates:
+`fitts_violations` (fixed children below the project minimum-target floor). The six gates:
 `no_overflow` (`overflow_delta <= 0`), `primary_action_visible`,
 `text_column_min_width` (`text_column_residual >= 160`), `on_grid_spacing`
 (every gap and padding in `0 2 4 6 8 12 16 20 24 32`), `action_count_budget`
-(`action_count <= 5`, Hick's Law). `failing_gates` names the failures.
+(`action_count <= 5`, a project action budget informed by choice complexity,
+not a Hick's Law threshold), `minimum_target` (no `fitts_violations`).
+`failing_gates` names the failures.
 `probe_narrow_300` re-runs the gates at a 300px outer width, and
 `probe_labels_plus_30pct` re-runs them with every fixed `is_label` child 30%
 wider; each is the list of gates that fail under that probe.
 
 ```lisp
-(begin (define width-of (lambda (c scale) (if (string= (assoc "kind" c) "fixed") (if (eq (assoc "is_label" c) t) (* (assoc "min_width_px" c) scale) (assoc "min_width_px" c)) (assoc "min_width_px" c)))) (define sum-all (lambda (cs scale) (if (is_null cs) 0 (+ (width-of (car cs) scale) (sum-all (cdr cs) scale))))) (define sum-fixed (lambda (cs scale) (if (is_null cs) 0 (+ (if (string= (assoc "kind" (car cs)) "fixed") (width-of (car cs) scale) 0) (sum-fixed (cdr cs) scale))))) (define fitts-bad (lambda (cs) (if (is_null cs) (list) (append (if (and (string= (assoc "kind" (car cs)) "fixed") (< (assoc "min_width_px" (car cs)) fitts_min_target)) (list (assoc "element" (car cs))) (list)) (fitts-bad (cdr cs)))))) (define count-primary (lambda (cs) (if (is_null cs) 0 (+ (if (eq (assoc "primary_action" (car cs)) t) 1 0) (count-primary (cdr cs)))))) (define count-off-grid (lambda (vs) (if (is_null vs) 0 (+ (if (member (car vs) (list 0 2 4 6 8 12 16 20 24 32)) 0 1) (count-off-grid (cdr vs)))))) (define sum-list (lambda (vs) (if (is_null vs) 0 (+ (car vs) (sum-list (cdr vs)))))) (define gates-at (lambda (available scale) (let ((gaps (sum-list gap_px))) (let ((overflow (- (+ (sum-all child_min_widths scale) gaps) available)) (residual (- (- available (sum-fixed child_min_widths scale)) gaps))) (append (if (<= overflow 0) (list) (list "no_overflow")) (append (if primary_action_visible (list) (list "primary_action_visible")) (append (if (>= residual 160) (list) (list "text_column_min_width")) (append (if (= (count-off-grid (append gap_px padding_px)) 0) (list) (list "on_grid_spacing")) (if (<= (count-primary child_min_widths) 5) (list) (list "action_count_budget")))))))))) (let ((available (- (- container_outer_width (sum-list padding_px)) border_px)) (gaps (sum-list gap_px))) (let ((failed (gates-at available 1))) (list (list "all_gates_passed" (is_null failed)) (list "failing_gates" failed) (list "container_available_width" available) (list "sum_min_widths" (+ (sum-all child_min_widths 1) gaps)) (list "overflow_delta" (- (+ (sum-all child_min_widths 1) gaps) available)) (list "text_column_residual" (- (- available (sum-fixed child_min_widths 1)) gaps)) (list "action_count" (count-primary child_min_widths)) (list "fitts_violations" (fitts-bad child_min_widths)) (list "probe_narrow_300" (gates-at (- (- 300 (sum-list padding_px)) border_px) 1)) (list "probe_labels_plus_30pct" (gates-at available 1.3))))))
+(begin (define width-of (lambda (c scale) (if (string= (assoc "kind" c) "fixed") (if (eq (assoc "is_label" c) t) (* (assoc "min_width_px" c) scale) (assoc "min_width_px" c)) (assoc "min_width_px" c)))) (define sum-all (lambda (cs scale) (if (is_null cs) 0 (+ (width-of (car cs) scale) (sum-all (cdr cs) scale))))) (define sum-fixed (lambda (cs scale) (if (is_null cs) 0 (+ (if (string= (assoc "kind" (car cs)) "fixed") (width-of (car cs) scale) 0) (sum-fixed (cdr cs) scale))))) (define fitts-bad (lambda (cs) (if (is_null cs) (list) (append (if (and (string= (assoc "kind" (car cs)) "fixed") (< (assoc "min_width_px" (car cs)) fitts_min_target)) (list (assoc "element" (car cs))) (list)) (fitts-bad (cdr cs)))))) (define count-primary (lambda (cs) (if (is_null cs) 0 (+ (if (eq (assoc "primary_action" (car cs)) t) 1 0) (count-primary (cdr cs)))))) (define count-off-grid (lambda (vs) (if (is_null vs) 0 (+ (if (member (car vs) (list 0 2 4 6 8 12 16 20 24 32)) 0 1) (count-off-grid (cdr vs)))))) (define sum-list (lambda (vs) (if (is_null vs) 0 (+ (car vs) (sum-list (cdr vs)))))) (define gates-at (lambda (available scale) (let ((gaps (sum-list gap_px))) (let ((overflow (- (+ (sum-all child_min_widths scale) gaps) available)) (residual (- (- available (sum-fixed child_min_widths scale)) gaps))) (append (if (<= overflow 0) (list) (list "no_overflow")) (append (if primary_action_visible (list) (list "primary_action_visible")) (append (if (>= residual 160) (list) (list "text_column_min_width")) (append (if (= (count-off-grid (append gap_px padding_px)) 0) (list) (list "on_grid_spacing")) (append (if (<= (count-primary child_min_widths) 5) (list) (list "action_count_budget")) (if (is_null (fitts-bad child_min_widths)) (list) (list "minimum_target"))))))))))) (let ((available (- (- container_outer_width (sum-list padding_px)) border_px)) (gaps (sum-list gap_px))) (let ((failed (gates-at available 1))) (list (list "all_gates_passed" (is_null failed)) (list "failing_gates" failed) (list "container_available_width" available) (list "sum_min_widths" (+ (sum-all child_min_widths 1) gaps)) (list "overflow_delta" (- (+ (sum-all child_min_widths 1) gaps) available)) (list "text_column_residual" (- (- available (sum-fixed child_min_widths 1)) gaps)) (list "action_count" (count-primary child_min_widths)) (list "fitts_violations" (fitts-bad child_min_widths)) (list "probe_narrow_300" (gates-at (- (- 300 (sum-list padding_px)) border_px) 1)) (list "probe_labels_plus_30pct" (gates-at available 1.3))))))
 ```
 
 Receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
@@ -393,6 +413,24 @@ failed or that a failing probe broke, without duplicates.
 Receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
 
 ```lisp-receipts ksa-4-receipts.jsonl
+```
+
+### KSA-3 — final report no-Pass consistency
+
+env: `{ "blocking_findings_unremediated": <annotated finding ids with no applied remediation>, "hard_stop_triggered": <remediate's hard_stop.triggered>, "verdict": <final-report verdict> }`
+
+A `Pass` is admissible only when `blocking_findings_unremediated` is empty and
+no hard stop was triggered. The gate validates the report's verdict against
+those computed facts; a Pass that contradicts them is rejected rather than
+repaired by narrative.
+
+```lisp
+(begin (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x)))))) (define valid-verdict (lambda (v) (and (stringp v) (member v (list "Pass" "Conditional" "Fail"))))) (if (not (and (is-array blocking_findings_unremediated) (or (eq hard_stop_triggered true) (eq hard_stop_triggered false)) (valid-verdict verdict))) "invalid_report_inputs" (if (or (not (is_null blocking_findings_unremediated)) (eq hard_stop_triggered true)) (not (string= verdict "Pass")) t)))
+```
+
+Receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
+
+```lisp-receipts ksa-3-receipts.jsonl
 ```
 
 ## Regression case

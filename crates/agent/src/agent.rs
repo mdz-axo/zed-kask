@@ -2,6 +2,8 @@ pub mod command_policy;
 mod curator_agent_server;
 mod db;
 mod delegation_authority;
+mod delegation_boundary;
+mod delegation_runtime;
 mod global_skills;
 pub mod harness_profile;
 #[cfg(test)]
@@ -24,6 +26,8 @@ pub(crate) mod tool_input_validation;
 pub mod tool_permissions;
 pub mod tool_retry_tracker;
 mod tools;
+pub mod turn_hooks;
+pub(crate) mod turn_loop;
 
 use context_server::ContextServerId;
 pub use curator_agent_server::{
@@ -31,6 +35,21 @@ pub use curator_agent_server::{
     PromptSection, ToolDeclarations,
 };
 pub use db::*;
+
+/// Offline maintenance entry point for the threads database. The caller must
+/// ensure the editor is not using the database; `vacuum` rewrites the file and
+/// needs an exclusive lock.
+pub fn compact_threads_database(
+    path: &std::path::Path,
+    vacuum: bool,
+) -> anyhow::Result<MessageCompactionStats> {
+    db::ThreadsDatabase::compact_path(path, vacuum)
+}
+
+/// Read every thread and message from an offline threads database.
+pub fn verify_threads_database(path: &std::path::Path) -> anyhow::Result<usize> {
+    db::ThreadsDatabase::verify_path(path)
+}
 pub use global_skills::*;
 use hkask_types::process_global::ProcessGlobal;
 use itertools::Itertools;
@@ -679,8 +698,6 @@ static SKILLS_PREFIX: LazyLock<Option<Arc<RelPath>>> = LazyLock::new(|| {
 struct ProjectSkillFile {
     relative_path: Arc<RelPath>,
     display_path: PathBuf,
-    #[allow(dead_code)]
-    size: u64,
 }
 
 async fn expand_worktree_directory(
@@ -754,7 +771,6 @@ fn project_skill_files_from_worktree(worktree: &Worktree) -> Vec<ProjectSkillFil
         skill_files.push(ProjectSkillFile {
             display_path: worktree.absolutize(&relative_path),
             relative_path: relative_path.into(),
-            size: skill_file.size,
         });
     }
 
@@ -764,23 +780,6 @@ fn project_skill_files_from_worktree(worktree: &Worktree) -> Vec<ProjectSkillFil
             .cmp(b.relative_path.as_unix_str())
     });
     skill_files
-}
-
-/// Whether a Curator session should keep waiting for the regulation
-/// loop's first real snapshot. A disabled mode is a complete answer, not a
-/// missing one; an enabled provider that returned only mode metadata has
-/// not ticked yet.
-fn curator_state_snapshot_pending(snapshot: &Option<serde_json::Value>) -> bool {
-    match snapshot {
-        None => true,
-        Some(value) => {
-            value
-                .get("regulation_enabled")
-                .and_then(|enabled| enabled.as_bool())
-                == Some(true)
-                && value.get("loop_reading").is_none()
-        }
-    }
 }
 
 impl NativeAgent {
@@ -1101,49 +1100,8 @@ impl NativeAgent {
             thread.add_tool(RecordSkillFeedbackTool::new());
         });
 
-        // zed-kask: D2/S6 — fetch the health snapshot per Curator session,
-        // not once per connection. A connect-time fetch baked the
-        // app-start state before the metacognition loop's first tick
-        // (~30s after launch — `MetacognitionLoop::run` skips the first
-        // immediate tick), and the cached connection served every
-        // Curator thread that empty block for the whole session. This
-        // breaks the naive-realist trap (Dunning, Self-Insight 2005):
-        // without live state, the static prompt says "monitor system
-        // health" but provides no state. The label tells the model this
-        // is a snapshot — pull `curator_status` for live updates.
-        if let Some(provider) = crate::metacognition_provider() {
-            let thread_for_state = thread.clone();
-            cx.spawn(async move |_agent, cx| {
-                let mut snapshot = provider.health_snapshot_json().await;
-                // A session created before the loop's first tick waits
-                // (bounded) for the first snapshot instead of baking the
-                // block empty for the thread's lifetime.
-                let mut remaining_waits = 12u32;
-                while curator_state_snapshot_pending(&snapshot) && remaining_waits > 0 {
-                    remaining_waits -= 1;
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_secs(5))
-                        .await;
-                    snapshot = provider.health_snapshot_json().await;
-                }
-                let Some(snapshot) = snapshot else {
-                    log::warn!(
-                        "Curator state block not delivered — the metacognition \
-                             loop has no snapshot; the session prompt renders \
-                             without it"
-                    );
-                    return;
-                };
-                let state_block = curator_agent_server::format_state_block(&snapshot);
-                if state_block.is_empty() {
-                    return;
-                }
-                thread_for_state.update(cx, |thread, cx| {
-                    thread.set_state_block(SharedString::from(state_block), cx);
-                });
-            })
-            .detach();
-        }
+        // The regulation state block is refreshed once per turn by
+        // `RegulationStateHook` (turn-start), not fetched once per session.
     }
 
     fn register_session(
@@ -3959,63 +3917,15 @@ pub trait ContextInjector: Send + Sync {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<InjectedContextMessage>> + Send + '_>>;
 }
 
-/// Global hook for the context injector (D8).
-///
-/// Set by the zed-kask composition root at startup. When set, prompts are
-/// enriched with retrieved memories before inference. When `None`
-/// (upstream zed, or before the composition root runs), no context injection.
-static CONTEXT_INJECTOR: std::sync::OnceLock<Option<Arc<dyn ContextInjector>>> =
-    std::sync::OnceLock::new();
-
-/// Global hook for the **Curator's** context injector (D8 — curator mirror).
-///
-/// Set by the zed-kask composition root alongside `set_context_injector`.
-/// When set, Curator threads get their prompts enriched with memories
-/// recalled from the curator's sovereign DB (`agents/curator/curator.db`),
-/// mirroring the user agent's recall loop. When `None`, Curator threads
-/// fall back to the user injector (if any) as a last resort; this does not
-/// provide Curator-scoped or federated recall.
-static CURATOR_CONTEXT_INJECTOR: std::sync::OnceLock<Option<Arc<dyn ContextInjector>>> =
-    std::sync::OnceLock::new();
-
-/// Set the global context injector (D8 composition root).
-///
-/// Uses `OnceLock` — a second call (e.g. deferred task re-firing after a
-/// model change) is silently dropped. The warn names the hook so operators
-/// reading the log can distinguish "not configured" from "configured but
-/// the second wiring was dropped".
+/// Set the context injector (D8 composition root). The injector is a
+/// dependency of the turn-hook pipeline's `MemoryInjectionHook`.
 pub fn set_context_injector(injector: Option<Arc<dyn ContextInjector>>) {
-    if let Err(prev) = CONTEXT_INJECTOR.set(injector) {
-        log::warn!(
-            "set_context_injector: hook already set — second wiring attempt dropped. \
-             This usually means the deferred post-login task re-ran (re-login, multi-window, \
-             or retry). The previously-wired injector remains active. \
-             Remediation: restart the app to re-wire from a clean process."
-        );
-        let _ = prev;
-    }
+    crate::turn_hooks::update_dependencies(|deps| deps.context_injector = injector);
 }
 
 /// Set the Curator's context injector (D8 composition root — curator mirror).
-///
-/// Called by the composition root alongside `set_context_injector`. The
-/// curator injector recalls from the curator's sovereign DB so the Curator
-/// builds its own semantic + episodic memory and recalls it automatically —
-/// a parallel of the user agent's memory loop.
 pub fn set_curator_context_injector(injector: Option<Arc<dyn ContextInjector>>) {
-    if let Err(prev) = CURATOR_CONTEXT_INJECTOR.set(injector) {
-        log::warn!(
-            "set_curator_context_injector: hook already set — second wiring attempt dropped. \
-             The previously-wired curator injector remains active. \
-             Remediation: restart the app to re-wire from a clean process."
-        );
-        let _ = prev;
-    }
-}
-
-/// Get the global context injector, if set.
-pub(crate) fn context_injector() -> Option<&'static Arc<dyn ContextInjector>> {
-    CONTEXT_INJECTOR.get().and_then(|opt| opt.as_ref())
+    crate::turn_hooks::update_dependencies(|deps| deps.curator_context_injector = injector);
 }
 
 /// Get the context injector for a given agent ID (D8 per-agent dispatch).
@@ -4026,12 +3936,10 @@ pub(crate) fn context_injector() -> Option<&'static Arc<dyn ContextInjector>> {
 /// private-context recall still reads `curator-private.db`. Curator-scoped
 /// and federated recall are unavailable on this path. Returns the user
 /// injector for any other agent ID (including `None` — the default Zed Agent).
-pub(crate) fn context_injector_for(
-    agent_id: Option<&AgentId>,
-) -> Option<&'static Arc<dyn ContextInjector>> {
+pub(crate) fn context_injector_for(agent_id: Option<&AgentId>) -> Option<Arc<dyn ContextInjector>> {
+    let deps = crate::turn_hooks::dependencies();
     if agent_id == Some(&CURATOR_AGENT_ID) {
-        if let Some(curator_injector) = CURATOR_CONTEXT_INJECTOR.get().and_then(|opt| opt.as_ref())
-        {
+        if let Some(curator_injector) = deps.curator_context_injector.clone() {
             return Some(curator_injector);
         }
         // Last-resort fallback: the production user injector skips public
@@ -4040,7 +3948,7 @@ pub(crate) fn context_injector_for(
         // unavailable until the Curator injector is wired. Warn once, and
         // only when a user injector actually exists, so the degradation is
         // visible without logging on every turn.
-        if context_injector().is_some() {
+        if deps.context_injector.is_some() {
             static WARNED: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
             if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -4053,7 +3961,7 @@ pub(crate) fn context_injector_for(
             }
         }
     }
-    context_injector()
+    deps.context_injector
 }
 
 /// Per-turn instrument-affordance injector (D94 — spec B).
@@ -4084,29 +3992,16 @@ pub trait AffordanceInjector: Send + Sync {
     >;
 }
 
-/// Global hook for the affordance injector (D94). OnceLock — the same
-/// set-once semantics as the context injector hooks.
-static AFFORDANCE_INJECTOR: std::sync::OnceLock<Option<Arc<dyn AffordanceInjector>>> =
-    std::sync::OnceLock::new();
-
-/// Set the global affordance injector (D94 composition root).
-///
-/// OnceLock — a second wiring attempt (deferred-task re-run) is dropped
-/// with a warn, matching `set_context_injector`.
+/// Set the affordance injector (D94 composition root). The injector is a
+/// dependency of the turn-hook pipeline's `AffordanceHook`.
 pub fn set_affordance_injector(injector: Option<Arc<dyn AffordanceInjector>>) {
-    if let Err(prev) = AFFORDANCE_INJECTOR.set(injector) {
-        log::warn!(
-            "set_affordance_injector: hook already set — second wiring attempt dropped. \
-             The previously-wired injector remains active. \
-             Remediation: restart the app to re-wire from a clean process."
-        );
-        let _ = prev;
-    }
+    crate::turn_hooks::update_dependencies(|deps| deps.affordance_injector = injector);
 }
 
-/// Get the global affordance injector, if set.
-pub(crate) fn affordance_injector() -> Option<&'static Arc<dyn AffordanceInjector>> {
-    AFFORDANCE_INJECTOR.get().and_then(|opt| opt.as_ref())
+/// Get the configured affordance injector, if any.
+#[cfg(test)]
+pub(crate) fn affordance_injector() -> Option<Arc<dyn AffordanceInjector>> {
+    crate::turn_hooks::dependencies().affordance_injector
 }
 
 /// The model-invocable skill catalog as fresh `(name, description)` pairs,
@@ -4156,19 +4051,13 @@ pub trait ThreadCondenser: Send + Sync {
     fn compress_tool_result(&self, tool_name: &str, output: &str) -> String;
 }
 
-/// Global hook for the thread condenser (D8).
-///
-/// Re-settable (`ProcessGlobal`) so the condenser can be replaced after
-/// startup — the composition root installs an early condenser before the
-/// model resolves, then the deferred post-login task may upgrade it.
-static THREAD_CONDENSER: ProcessGlobal<Arc<dyn ThreadCondenser>> = ProcessGlobal::new();
-
-/// Set the global thread condenser (D8 composition root).
+/// Set the thread condenser (D8 composition root). The condenser is a
+/// dependency of the turn-hook pipeline's `CondenserHook`.
 ///
 /// Re-settable — later calls replace the earlier condenser (e.g., upgrading
 /// from an early condenser to one constructed after the model resolves).
 pub fn set_thread_condenser(condenser: Option<Arc<dyn ThreadCondenser>>) {
-    THREAD_CONDENSER.set(condenser);
+    crate::turn_hooks::update_dependencies(|deps| deps.condenser = condenser);
 }
 
 #[cfg(test)]
@@ -4214,13 +4103,14 @@ pub(crate) fn scoped_thread_condenser_for_test(
 /// Tests first consult their thread-local scoped override. Production callers
 /// read the process-global composition-root hook. The returned `Arc` is owned,
 /// so callers do not hold either slot across an await point.
+#[cfg(test)]
 pub(crate) fn thread_condenser() -> Option<Arc<dyn ThreadCondenser>> {
     #[cfg(test)]
     if let Some(condenser) = TEST_THREAD_CONDENSER.with(|slot| slot.borrow().clone()) {
         return Some(condenser);
     }
 
-    THREAD_CONDENSER.get()
+    crate::turn_hooks::dependencies().condenser
 }
 
 #[cfg(test)]
@@ -4735,6 +4625,36 @@ pub struct NativeThreadEnvironment {
     acp_thread: WeakEntity<AcpThread>,
 }
 
+fn delegated_tool_identity(
+    tool: &hkask_kata_kanban::DelegationToolIdentity,
+) -> crate::DelegatedToolIdentity {
+    match tool {
+        hkask_kata_kanban::DelegationToolIdentity::Builtin { name } => {
+            crate::DelegatedToolIdentity::Builtin(name.clone())
+        }
+        hkask_kata_kanban::DelegationToolIdentity::Mcp { server, tool } => {
+            crate::DelegatedToolIdentity::Mcp {
+                server: server.clone(),
+                tool: tool.clone(),
+            }
+        }
+    }
+}
+
+pub(crate) fn ensure_delegation_within_parent_authority(
+    parent: &crate::DelegationAuthority,
+    contract: &hkask_kata_kanban::DelegationContract,
+) -> Result<()> {
+    for tool in &contract.authority.tools {
+        let identity = delegated_tool_identity(tool);
+        anyhow::ensure!(
+            parent.allows(&identity),
+            "delegation contract tool is outside parent authority: {identity:?}"
+        );
+    }
+    Ok(())
+}
+
 impl NativeThreadEnvironment {
     pub(crate) fn create_subagent_thread(
         &self,
@@ -4742,6 +4662,27 @@ impl NativeThreadEnvironment {
         model: Option<AgentModelId>,
         prompt_variant: crate::harness_profile::PromptVariant,
         memory_isolated: bool,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        self.create_subagent_thread_with_delegation(
+            label,
+            model,
+            prompt_variant,
+            memory_isolated,
+            None,
+            None,
+            cx,
+        )
+    }
+
+    pub(crate) fn create_subagent_thread_with_delegation(
+        &self,
+        label: String,
+        model: Option<AgentModelId>,
+        prompt_variant: crate::harness_profile::PromptVariant,
+        memory_isolated: bool,
+        delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
+        runtime: Option<crate::delegation_boundary::DelegationRuntime>,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         let model = if let Some(model_id) = model {
@@ -4770,6 +4711,23 @@ impl NativeThreadEnvironment {
                 MAX_SUBAGENT_DEPTH
             ));
         }
+        if delegation.is_none() && runtime.is_some() {
+            anyhow::bail!("durable delegation runtime supplied without an approved delegation");
+        }
+        if let Some(delegation) = &delegation {
+            let parent_authority = parent_thread.delegation_for_child(cx);
+            ensure_delegation_within_parent_authority(&parent_authority, &delegation.contract)?;
+            if let Some(runtime) = &runtime {
+                anyhow::ensure!(
+                    runtime.execution.contract_digest
+                        == delegation
+                            .contract
+                            .digest()
+                            .map_err(|e| anyhow!(e.to_string()))?,
+                    "durable runtime does not match the approved delegation"
+                );
+            }
+        }
 
         let subagent_thread: Entity<Thread> = cx.new(|cx| {
             let mut thread = Thread::new_subagent(
@@ -4782,6 +4740,31 @@ impl NativeThreadEnvironment {
             thread.set_title(label.into(), cx);
             thread
         });
+
+        if let Some(delegation) = delegation {
+            let authority = crate::DelegationAuthority::from_identities(
+                delegation
+                    .contract
+                    .authority
+                    .tools
+                    .iter()
+                    .map(delegated_tool_identity),
+            );
+            let persisted = subagent_thread.update(cx, |thread, cx| {
+                thread.restrict_delegation(authority, cx);
+                let persisted = thread.set_approved_delegation(delegation);
+                if let Some(runtime) = runtime {
+                    thread.set_delegation_runtime(runtime);
+                }
+                persisted
+            });
+            anyhow::ensure!(
+                persisted,
+                "new subagent has no context for approved delegation"
+            );
+        } else if runtime.is_some() {
+            anyhow::bail!("durable delegation runtime supplied without an approved delegation");
+        }
 
         let session_id = subagent_thread.read(cx).id().clone();
 
@@ -4814,21 +4797,20 @@ impl NativeThreadEnvironment {
         self.prompt_subagent(session_id, subagent_thread, acp_thread)
     }
 
-    pub(crate) fn resume_subagent_thread(
+    fn subagent_session_for_resume(
         &self,
-        session_id: acp_v2::SessionId,
+        session_id: &acp_v2::SessionId,
         cx: &mut App,
-    ) -> Result<Rc<dyn SubagentHandle>> {
+    ) -> Result<(Entity<Thread>, Entity<acp_thread::AcpThread>)> {
         let parent = self
             .thread
             .upgrade()
             .context("Parent thread no longer exists")?;
         let parent_id = parent.read(cx).id().clone();
-        let authority = parent.read(cx).delegation_for_child(cx);
-        let (subagent_thread, acp_thread) = self.agent.update(cx, |agent, cx| {
+        self.agent.update(cx, |agent, cx| {
             let session = agent
                 .sessions
-                .get(&session_id)
+                .get(session_id)
                 .ok_or_else(|| anyhow!("No subagent session found with id {session_id}"))?;
             anyhow::ensure!(
                 session.thread.read(cx).parent_thread_id().as_ref() == Some(&parent_id),
@@ -4839,7 +4821,20 @@ impl NativeThreadEnvironment {
                 .upgrade()
                 .ok_or_else(|| anyhow!("Subagent session {session_id} was released"))?;
             anyhow::Ok((session.thread.clone(), acp_thread))
-        })??;
+        })?
+    }
+
+    pub(crate) fn resume_subagent_thread(
+        &self,
+        session_id: acp_v2::SessionId,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        let parent = self
+            .thread
+            .upgrade()
+            .context("Parent thread no longer exists")?;
+        let authority = parent.read(cx).delegation_for_child(cx);
+        let (subagent_thread, acp_thread) = self.subagent_session_for_resume(&session_id, cx)?;
 
         subagent_thread.update(cx, |thread, cx| thread.restrict_delegation(authority, cx));
         let depth = subagent_thread.read(cx).depth();
@@ -4855,6 +4850,72 @@ impl NativeThreadEnvironment {
         }
 
         self.prompt_subagent(session_id, subagent_thread, acp_thread)
+    }
+
+    pub(crate) fn resume_subagent_thread_with_delegation(
+        &self,
+        session_id: acp_v2::SessionId,
+        delegation: hkask_kata_kanban::ApprovedDelegation,
+        runtime: crate::delegation_boundary::DelegationRuntime,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        let parent = self
+            .thread
+            .upgrade()
+            .context("Parent thread no longer exists")?;
+        let parent_authority = parent.read(cx).delegation_for_child(cx);
+        ensure_delegation_within_parent_authority(&parent_authority, &delegation.contract)?;
+        let authority = crate::DelegationAuthority::from_identities(
+            delegation
+                .contract
+                .authority
+                .tools
+                .iter()
+                .map(delegated_tool_identity),
+        );
+        let (subagent_thread, acp_thread) = self.subagent_session_for_resume(&session_id, cx)?;
+        anyhow::ensure!(
+            subagent_thread.read(cx).approved_delegation().is_some(),
+            "durable child has no approved delegation context"
+        );
+        anyhow::ensure!(
+            runtime.execution.contract_digest
+                == delegation
+                    .contract
+                    .digest()
+                    .map_err(|e| anyhow!(e.to_string()))?,
+            "durable runtime does not match the resumed delegation"
+        );
+        subagent_thread.update(cx, |thread, cx| {
+            thread.replace_delegation_authority(authority, cx);
+            thread.set_approved_delegation(delegation);
+            thread.set_delegation_runtime(runtime);
+        });
+        let depth = subagent_thread.read(cx).depth();
+
+        if let Some(parent_thread_entity) = self.thread.upgrade() {
+            telemetry::event!(
+                "Subagent Started",
+                session = parent_thread_entity.read(cx).id().to_string(),
+                subagent_session = session_id.to_string(),
+                depth,
+                is_resumed = true,
+            );
+        }
+
+        self.prompt_subagent(session_id, subagent_thread, acp_thread)
+    }
+
+    pub(crate) fn cancel_subagent_thread(
+        &self,
+        session_id: acp_v2::SessionId,
+        cx: &mut App,
+    ) -> Result<()> {
+        let (subagent_thread, _) = self.subagent_session_for_resume(&session_id, cx)?;
+        subagent_thread
+            .update(cx, |thread, cx| thread.request_cancel(cx))
+            .detach();
+        Ok(())
     }
 
     fn prompt_subagent(
@@ -4995,12 +5056,61 @@ impl ThreadEnvironment for NativeThreadEnvironment {
         self.create_subagent_thread(label, model, prompt_variant, memory_isolated, cx)
     }
 
+    fn create_subagent_with_delegation(
+        &self,
+        label: String,
+        model: Option<AgentModelId>,
+        prompt_variant: crate::harness_profile::PromptVariant,
+        memory_isolated: bool,
+        delegation: Option<hkask_kata_kanban::ApprovedDelegation>,
+        runtime: Option<crate::delegation_boundary::DelegationRuntime>,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        self.create_subagent_thread_with_delegation(
+            label,
+            model,
+            prompt_variant,
+            memory_isolated,
+            delegation,
+            runtime,
+            cx,
+        )
+    }
+
     fn resume_subagent(
         &self,
         session_id: acp_v2::SessionId,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         self.resume_subagent_thread(session_id, cx)
+    }
+
+    fn is_subagent_idle(&self, session_id: acp_v2::SessionId, cx: &mut App) -> Result<bool> {
+        let (thread, _) = self.subagent_session_for_resume(&session_id, cx)?;
+        Ok(thread.read(cx).is_turn_complete())
+    }
+
+    fn load_subagent_delegation(
+        &self,
+        session_id: acp_v2::SessionId,
+        cx: &mut App,
+    ) -> Result<Option<hkask_kata_kanban::ApprovedDelegation>> {
+        let (thread, _) = self.subagent_session_for_resume(&session_id, cx)?;
+        Ok(thread.read(cx).approved_delegation().cloned())
+    }
+
+    fn resume_subagent_with_delegation(
+        &self,
+        session_id: acp_v2::SessionId,
+        delegation: hkask_kata_kanban::ApprovedDelegation,
+        runtime: crate::delegation_boundary::DelegationRuntime,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        self.resume_subagent_thread_with_delegation(session_id, delegation, runtime, cx)
+    }
+
+    fn cancel_subagent(&self, session_id: acp_v2::SessionId, cx: &mut App) -> Result<()> {
+        self.cancel_subagent_thread(session_id, cx)
     }
 
     fn create_sibling_thread(
@@ -5087,6 +5197,13 @@ impl SubagentHandle for NativeSubagentHandle {
 
     fn cumulative_usage(&self, cx: &App) -> Option<language_model::TokenUsage> {
         Some(self.subagent_thread.read(cx).cumulative_token_usage())
+    }
+
+    fn delegation_runtime_snapshot(
+        &self,
+        cx: &App,
+    ) -> Option<crate::delegation_boundary::DelegationRuntime> {
+        self.subagent_thread.read(cx).delegation_runtime_snapshot()
     }
 
     fn send(&self, message: String, cx: &AsyncApp) -> Task<Result<String>> {
@@ -6612,7 +6729,7 @@ mod internal_tests {
         let injector: Arc<dyn AffordanceInjector> = Arc::new(InertAffordanceInjector);
         set_affordance_injector(Some(injector.clone()));
         let dispatched = affordance_injector().expect("wired hook must dispatch");
-        assert!(Arc::ptr_eq(dispatched, &injector));
+        assert!(Arc::ptr_eq(&dispatched, &injector));
     }
 
     /// D94 — the catalog read is fresh from the published `SkillIndex` and
@@ -6705,15 +6822,15 @@ mod internal_tests {
             "curator must fall back to the user injector while the curator injector is unwired",
         );
         assert!(
-            Arc::ptr_eq(dispatched, &user_injector),
+            Arc::ptr_eq(&dispatched, &user_injector),
             "unwired curator injector must degrade to the user injector, not to none"
         );
         let dispatched = context_injector_for(None)
             .expect("identity-unavailable (None) must get the user injector");
-        assert!(Arc::ptr_eq(dispatched, &user_injector));
+        assert!(Arc::ptr_eq(&dispatched, &user_injector));
         let dispatched = context_injector_for(Some(&AgentId::new("other")))
             .expect("non-curator agent must get the user injector");
-        assert!(Arc::ptr_eq(dispatched, &user_injector));
+        assert!(Arc::ptr_eq(&dispatched, &user_injector));
 
         // Wire the curator injector: the curator now gets its own recall;
         // every other thread still gets the user injector.
@@ -6722,12 +6839,12 @@ mod internal_tests {
         let dispatched = context_injector_for(Some(&CURATOR_AGENT_ID))
             .expect("curator thread must get the curator injector once wired");
         assert!(
-            Arc::ptr_eq(dispatched, &curator_injector),
+            Arc::ptr_eq(&dispatched, &curator_injector),
             "a wired curator thread must get curator-scoped recall, not user-scoped"
         );
         let dispatched = context_injector_for(None)
             .expect("identity-unavailable (None) must still get the user injector");
-        assert!(Arc::ptr_eq(dispatched, &user_injector));
+        assert!(Arc::ptr_eq(&dispatched, &user_injector));
     }
 
     #[test]
@@ -9433,6 +9550,182 @@ mod internal_tests {
         );
     }
 
+    struct TestDelegationHost;
+
+    impl crate::tools::NativeGoalHost for TestDelegationHost {
+        fn prepare_delegation(
+            &self,
+            _actor: hkask_types::WebID,
+            _native_thread_actor: bool,
+            contract: &hkask_kata_kanban::DelegationContract,
+        ) -> Result<crate::tools::delegation_approval::NativeDelegationPrompt, String> {
+            Ok(crate::tools::delegation_approval::NativeDelegationPrompt {
+                message: "Approve the exact synthetic delegation envelope".into(),
+                board_id: "board-1".into(),
+                goal_id: "goal-1".into(),
+                spec_digest: contract.task.specification_digest.clone(),
+            })
+        }
+
+        fn prepare(
+            &self,
+            _goal_id: &str,
+            _actor: hkask_types::WebID,
+            _evidence: &[crate::tools::NativeGoalEvidence],
+            _correction: bool,
+        ) -> Result<crate::tools::NativeGoalPrompt, String> {
+            Err("unused".into())
+        }
+
+        fn submit(
+            &self,
+            _submission: crate::tools::NativeGoalSubmission,
+        ) -> Result<serde_json::Value, String> {
+            Err("unused".into())
+        }
+    }
+
+    #[gpui::test]
+    async fn test_native_spawn_agent_durable_prompt_reaches_acp_thread(cx: &mut TestAppContext) {
+        use language_model::{LanguageModelToolUse, LanguageModelToolUseInput};
+
+        let fake = init_test(cx);
+        let (connection, agent, _project, acp_thread, _fs) = setup_native_agent_session(cx).await;
+        let session_id = acp_thread.read_with(cx, |thread, _| thread.session_id().clone());
+        let thread = cx.update(|cx| native_thread_for_session(&agent, &session_id, cx));
+        let model = fake.model("fake");
+        let environment = Rc::new(NativeThreadEnvironment {
+            agent: agent.downgrade(),
+            thread: thread.downgrade(),
+            acp_thread: acp_thread.downgrade(),
+        });
+        thread.update(cx, |thread, cx| {
+            thread.set_model(model.clone(), cx);
+            thread.remove_tool(crate::tools::SpawnAgentTool::NAME);
+            thread.add_tool(crate::tools::SpawnAgentTool::new_with_native_goal_host(
+                environment,
+                Arc::new(TestDelegationHost),
+            ));
+        });
+
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../kask/registry/evals/kanban-task-management/delegation/stage-a/base/contract.co-managed.json"
+    ))
+    .expect("contract fixture");
+        let input = json!({
+            "label": "Synthetic worker",
+            "message": "bounded work",
+            "prompt_variant": "full",
+            "isolate_memory": true,
+            "report_contract": true,
+            "delegation_contract": contract,
+        });
+        let (receipt, _completion) = cx.update(|cx| {
+            connection.submit_native(session_id.clone(), Some(vec!["delegate".into()]), cx)
+        });
+        receipt.await.expect("prompt accepted");
+        cx.run_until_parked();
+        let request = fake
+            .pending_completions_for(&model)
+            .pop()
+            .expect("model request");
+        fake.send_event(
+            &model,
+            &request,
+            LanguageModelCompletionEvent::ToolUse(LanguageModelToolUse {
+                id: "spawn-1".into(),
+                name: "spawn_agent".into(),
+                raw_input: input.to_string(),
+                input: LanguageModelToolUseInput::Json(input),
+                is_input_complete: true,
+                thought_signature: None,
+            }),
+        );
+        fake.end_stream(&model, &request);
+        cx.run_until_parked();
+
+        let requests = acp_thread.read_with(cx, |thread, _| {
+            thread
+                .pending_permission_requests()
+                .map(|request| (request.id, request.legacy_kind()))
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            requests
+                .iter()
+                .any(|(_, kind)| { *kind == Some(acp_thread::AuthorizationKind::ActionChoice) }),
+            "durable spawn_agent approval must reach the AcpThread: {requests:?}"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_handle_thread_events_installs_action_choice_authorization(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+        let (_connection, agent, _project, acp_thread, _fs) = setup_native_agent_session(cx).await;
+        let (events_tx, events_rx) = mpsc::unbounded::<Result<ThreadEvent>>();
+        let bridge_task = cx.update(|cx| {
+            NativeAgentConnection::handle_thread_events(
+                events_rx,
+                acp_thread.downgrade(),
+                Some(agent.downgrade()),
+                cx,
+            )
+        });
+        let (response_tx, _response_rx) = futures::channel::oneshot::channel();
+        events_tx
+            .unbounded_send(Ok(ThreadEvent::ToolCallAuthorization(
+                ToolCallAuthorization {
+                    tool_call: acp_v2::ToolCallUpdate::new(acp_v2::ToolCallId::new(
+                        "0:action-choice",
+                    ))
+                    .title("Delegation envelope approval")
+                    .content(vec![acp_v2::ToolCallContent::from(
+                        "Approve the exact synthetic delegation envelope",
+                    )]),
+                    options: acp_thread::PermissionOptions::Flat(vec![
+                        acp_v2::PermissionOption::new(
+                            "approve_envelope",
+                            "Approve envelope",
+                            acp_v2::PermissionOptionKind::AllowOnce,
+                        ),
+                        acp_v2::PermissionOption::new(
+                            "reject_envelope",
+                            "Reject envelope",
+                            acp_v2::PermissionOptionKind::RejectOnce,
+                        ),
+                    ]),
+                    response: response_tx,
+                    context: None,
+                    kind: acp_thread::AuthorizationKind::ActionChoice,
+                },
+            )))
+            .expect("authorization event");
+        cx.run_until_parked();
+
+        let request_id = acp_thread.read_with(cx, |thread, _| {
+            thread
+                .pending_permission_requests()
+                .find(|request| {
+                    request.legacy_kind() == Some(acp_thread::AuthorizationKind::ActionChoice)
+                })
+                .map(|request| request.id)
+        });
+        assert!(
+            request_id.is_some(),
+            "ActionChoice authorization must be installed on the AcpThread"
+        );
+
+        events_tx
+            .unbounded_send(Ok(ThreadEvent::Stop(acp_v2::StopReason::EndTurn)))
+            .expect("stop event");
+        assert_eq!(
+            bridge_task.await.expect("bridge completes cleanly"),
+            acp_v2::StopReason::EndTurn
+        );
+    }
+
     #[gpui::test]
     async fn test_threads_flushed_to_database_on_app_quit(cx: &mut TestAppContext) {
         init_test(cx);
@@ -9524,7 +9817,6 @@ mod internal_tests {
     /// Filter to only disk-loaded global skills (from the global skills dir).
     /// Tests that create skills on disk and assert counts use this to ignore
     /// built-in and project-local skills.
-    #[allow(dead_code)]
     fn disk_global_skills(skills: &[Skill]) -> Vec<&Skill> {
         skills
             .iter()
@@ -12537,10 +12829,8 @@ mod internal_tests {
 
         // Ensure empty threads are not saved, even if they get mutated.
         let model = fake.model("fake");
-        let summary_model = fake.model("summary");
         thread.update(cx, |thread, cx| {
             thread.set_model(model.clone(), cx);
-            thread.set_summarization_model(Some(summary_model.clone()), cx);
         });
         cx.run_until_parked();
         assert_eq!(thread_entries(&thread_store, cx), vec![]);
@@ -12575,7 +12865,11 @@ mod internal_tests {
         assert!(request_text.contains("What does "));
         assert!(request_text.contains("b.md"));
         assert!(request_text.contains(" mean?"));
-        fake.send_text(&model, &request, "Lorem.");
+        fake.send_text(
+            &model,
+            &request,
+            "Lorem.\n<!--pragma[title] {\"title\":\"Explaining /a/b.md\"}-->",
+        );
         fake.send_event(
             &model,
             &request,
@@ -12587,13 +12881,6 @@ mod internal_tests {
         );
         fake.end_stream(&model, &request);
         cx.run_until_parked();
-        let summary_request = fake.pending_completions_for(&summary_model).pop().unwrap();
-        fake.send_text(
-            &summary_model,
-            &summary_request,
-            format!("Explaining {}", path!("/a/b.md")),
-        );
-        fake.end_stream(&summary_model, &summary_request);
 
         send.await.unwrap();
         acp_thread.read_with(cx, |thread, _| {
@@ -14129,117 +14416,6 @@ mod internal_tests {
         );
     }
 
-    #[test]
-    fn curator_state_waits_only_for_an_enabled_missing_snapshot() {
-        assert!(curator_state_snapshot_pending(&None));
-        assert!(curator_state_snapshot_pending(&Some(
-            serde_json::json!({ "regulation_enabled": true })
-        )));
-        assert!(!curator_state_snapshot_pending(&Some(
-            serde_json::json!({ "regulation_enabled": false })
-        )));
-        assert!(!curator_state_snapshot_pending(&Some(
-            serde_json::json!({ "regulation_enabled": true, "loop_reading": "homeostatic" })
-        )));
-        // A provider that does not report the mode keeps the prior
-        // "Some means delivered" behavior.
-        assert!(!curator_state_snapshot_pending(&Some(
-            serde_json::json!({ "escalation_count": 1 })
-        )));
-    }
-
-    /// A Curator session fetches the Current System State block per session,
-    /// not once per connection. The connect-time fetch baked the app-start
-    /// state before the metacognition loop's first tick (~30s after launch —
-    /// `MetacognitionLoop::run` skips the first immediate tick), and the
-    /// cached connection served every Curator thread that empty block for
-    /// the whole session. The per-session fetch also waits (bounded) for the
-    /// loop's first snapshot when the session is created inside that window.
-    #[gpui::test]
-    async fn test_curator_session_fetches_the_state_block_per_session(cx: &mut TestAppContext) {
-        init_test(cx);
-
-        /// Models the loop's timeline: before the first tick there is no
-        /// snapshot (disarmed); after it, there is one (armed). The test
-        /// arms the provider between connect and session creation — the
-        /// window the connect-time fetch got wrong.
-        struct ArmedProvider {
-            armed: std::sync::atomic::AtomicBool,
-        }
-        impl crate::MetacognitionProvider for ArmedProvider {
-            fn health_snapshot_json(&self) -> Task<Option<serde_json::Value>> {
-                if self.armed.load(std::sync::atomic::Ordering::SeqCst) {
-                    Task::ready(Some(json!({
-                        "escalation_count": 1,
-                        "critical_alerts": 0,
-                    })))
-                } else {
-                    Task::ready(None)
-                }
-            }
-        }
-
-        // The provider hook is a process global shared by concurrently
-        // running tests; restore the previous value on exit, even on panic.
-        let previous_provider = crate::metacognition_provider();
-        struct RestoreProvider(Option<std::sync::Arc<dyn crate::MetacognitionProvider>>);
-        impl Drop for RestoreProvider {
-            fn drop(&mut self) {
-                crate::set_metacognition_provider(self.0.clone());
-            }
-        }
-        let _restore = RestoreProvider(previous_provider);
-        let provider = std::sync::Arc::new(ArmedProvider {
-            armed: std::sync::atomic::AtomicBool::new(false),
-        });
-        crate::set_metacognition_provider(Some(provider.clone()));
-
-        let fs = FakeFs::new(cx.executor());
-        fs.insert_tree("/", json!({ "a": {} })).await;
-        let project = Project::test(fs.clone(), [Path::new("/a")], cx).await;
-        let thread_store = cx.new(|cx| ThreadStore::new(cx));
-        let server = CuratorAgentServer::new(fs.clone(), thread_store);
-        let connection = cx
-            .update(|cx| server.connect(project.clone(), cx))
-            .await
-            .expect("connect");
-
-        // The loop ticks between connection establishment and session
-        // creation — the connect-time fetch already missed it.
-        provider
-            .armed
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-
-        let acp_thread = cx
-            .update(|cx| {
-                connection.clone().new_session(
-                    project.clone(),
-                    PathList::new(&[Path::new("/a")]),
-                    cx,
-                )
-            })
-            .await
-            .expect("new_session");
-        let session_id = cx.update(|cx| acp_thread.read(cx).session_id().clone());
-        let agent = connection
-            .downcast::<NativeAgentConnection>()
-            .expect("curator connection is NativeAgentConnection");
-        let thread = cx.update(|cx| native_thread_for_session(&agent.0, &session_id, cx));
-        cx.run_until_parked();
-
-        thread.read_with(cx, |thread, _| {
-            let static_context = thread
-                .agent_static_context()
-                .expect("curator static context set");
-            assert!(
-                static_context.contains("## Current System State"),
-                "the state block must be fetched per session, not baked at \
-                 connect time; got: {static_context}"
-            );
-            assert!(static_context.contains("Escalations (current cycle): 1"));
-        });
-    }
-
     /// Native sessions share the one read-only Curator status tool, while
     /// directive issuance and log mutation stay scoped to Curator sessions.
     #[gpui::test]
@@ -14454,6 +14630,7 @@ mod internal_tests {
         cx.update(|cx| {
             let settings_store = SettingsStore::test(cx);
             cx.set_global(settings_store);
+            crate::tests::set_classifier_model(cx, "fake/fake");
 
             LanguageModelRegistry::test(cx)
         })
@@ -14785,3 +14962,5 @@ fn mcp_annotations_to_acp(
             .priority(annotations.priority)
     })
 }
+
+mod delegation_ledger;

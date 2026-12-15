@@ -2276,7 +2276,6 @@ mod tests {
                 originating_project.entity_id(),
                 project.lsp_store().entity_id(),
                 project.environment().entity_id(),
-                project.agent_server_store().entity_id(),
                 project.dap_store().entity_id(),
             ]
         });

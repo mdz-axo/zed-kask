@@ -6,10 +6,7 @@ contract:
     change_model: object
     size_class: string
     rejected_findings: array
-    severity_counts: object
-    blocker_delta: integer
-    predicted_findings: integer
-    predicted_blockers: integer
+    cr2_result: object
     refutation:
       type: object
       required: false
@@ -39,13 +36,10 @@ is the separate, user-gated implement phase.
 ## Size Class
 {{ size_class | default('') }}
 
-## Severity Counts
+## CR-2 Gate Result (authoritative — copy gate-owned fields verbatim)
 ```json
-{{ severity_counts | default({}) | tojson }}
+{{ cr2_result | tojson }}
 ```
-
-## blocker_delta
-{{ blocker_delta | default(0) }} (Blockers this pass − prior pass blockers)
 
 ## Adjudicated Findings
 ```json
@@ -57,19 +51,33 @@ is the separate, user-gated implement phase.
 {{ rejected_findings | default([]) | tojson }}
 ```
 
-## Prediction (from perspectives step 0)
-predicted_findings: {{ predicted_findings | default(0) }}
-predicted_blockers: {{ predicted_blockers | default(0) }}
+## Prediction (from CR-2)
+predicted_findings: {{ cr2_result.predicted_findings }}
+predicted_blockers: {{ cr2_result.predicted_blockers }}
+found_findings: {{ cr2_result.found_findings }}
+found_blockers: {{ cr2_result.found_blockers }}
+prediction_gap: {{ cr2_result.prediction_gap | tojson }}
 
-## Step 0 — Reconcile the prediction and compute counts/verdict (`CR-2`, D)
+## Step 0 — Reconcile the prediction and use CR-2's gate-owned results
 
-Before rendering or finalizing the report, the agent runs `CR-2` `lisp_eval` (D) over `adjudicated_findings`, `rejected_findings`, `prior_blockers`, the perspectives render's `predicted_findings` and `predicted_blockers`, the operator-confirmed `fixed_ids`, and `health_assessment` (`"improves" | "regresses" | "neutral"`) to deterministically compute `severity_counts`, `blocker_delta`, the prediction gap, the `open_blockers` id list (Blockers neither waived nor fixed — from the rows, never counted by hand), and `verdict` (`Approve | Request changes | Comment`). When the refute phase ran, `adjudicated_findings` carries the post-refutation severities (a defective refutation row keeps its pre-refutation severity), and the `CR-3` summary is reported in `review.refutation`.
+The agent ran `CR-2` before rendering and supplied its whole result object as
+`cr2_result`. Copy `severity_counts`, `blocker_delta`, `prediction_gap`,
+`found_findings`, `found_blockers`, `predicted_findings`,
+`predicted_blockers`, `open_blockers`, `waived_blockers`, `verdict`, and
+`converged_clean` from that object verbatim. Never recompute or retype a
+gate-owned value. When the refute phase ran, `adjudicated_findings` carries the
+post-refutation severities (a defective refutation row keeps its pre-refutation
+severity), and `review.refutation` is the supplied `CR-3` result object with
+`rows`, `defects`, `retained`, and `downgraded`.
 
-Report all four prediction numbers plus the gap in `review.prediction_reconciliation`.
-A gap is not a defect; an unreported gap is — it is the only signal that the
-reviewer's model of the change was wrong.
+Report all four prediction numbers plus the gap in
+`review.prediction_reconciliation` using the CR-2 fields. A gap is not a
+defect; an unreported gap is — it is the only signal that the reviewer's model
+of the change was wrong.
 
 ## Step 1 — Verdict (driven by Blocker presence, not nit count)
+
+Copy `cr2_result.verdict` into `review.verdict`. The gate's conditions are:
 
 | condition | verdict |
 |---|---|
@@ -153,7 +161,9 @@ Emit:
   can see — shell composition, process ordering, semantic relations between
   commands. One-off lessons stay in prior_review_handoff only.
 - **next_review_focus**: what the next pass should concentrate on; EMPTY string
-  if the review converged clean (zero open Blockers).
+  iff `cr2_result.converged_clean` is true (zero open Blockers, stable
+  `blocker_delta`, and a non-regressing verdict). A regressed health
+  assessment or a non-stable open-Blocker set must leave a named focus.
 
 ## Output
 
@@ -162,9 +172,9 @@ Respond with a JSON object:
 ```json
 {
   "review": {
-    "verdict": "Approve | Request changes | Comment",
+    "verdict": "<cr2_result.verdict>",
     "decoupling": "in_thread | spawn_agent | fresh_session | unknown (+ author_model / verifier_model when the refute phase ran)",
-    "refutation": {"rows": 0, "defects": 0, "retained": 0, "downgraded": 0},
+    "refutation": "<the supplied CR-3 result object {rows, defects, retained, downgraded}, or zeros when refute did not run>",
     "summary": "one-line: N findings (B blockers, S should-fix, N nit, F fyi), verdict",
     "prediction_reconciliation": {"predicted_findings": 0, "found_findings": 0, "predicted_blockers": 0, "found_blockers": 0, "gap": [0, 0]},
     "findings_by_severity": {
@@ -188,8 +198,12 @@ Respond with a JSON object:
 ```
 
 `prior_review_handoff` is the exact object to pass as `prior_review` on the
-next pass — `blockers` is an INTEGER count (not the findings array), so
-adjudicate's `blocker_delta` baseline is typed and emitted, never inferred.
+next pass — `blockers` is the integer `cr2_result.found_blockers` (not the
+findings array), so adjudicate's `blocker_delta` baseline is typed and emitted,
+never inferred. `review.verdict`, `prediction_reconciliation`,
+`findings_by_severity.blockers`/`.waived`, and `prior_review_handoff.blockers`
+are copied from `cr2_result`; the model writes the narrative fields, not the
+gate-owned ones.
 
 ## Constraints
 
@@ -207,8 +221,8 @@ adjudicate's `blocker_delta` baseline is typed and emitted, never inferred.
   the code-first test — in the code → no proposal, belongs in the code →
   propose the code change, a bug → fix it; rules only for agent-side
   discipline no mechanical enforcement can see).
-- next_review_focus is empty when the review converged clean (zero open
-  Blockers).
+- next_review_focus is empty iff `cr2_result.converged_clean` (zero open
+  Blockers, stable `blocker_delta`, non-regressing verdict).
 - Emit prior_review_handoff: blockers as an integer count — the typed
   baseline adjudicate's blocker_delta consumes on the next pass.
 - Never record a waiver the operator did not give; a Prohibition is never waivable.

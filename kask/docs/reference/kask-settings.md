@@ -128,7 +128,7 @@ until per-invocation attribution/authority is implemented (repair plan P2).
 
 ## Data Services
 
-API keys for data services (Exa, Tavily, Brave, SerpAPI, Firecrawl, FRED, etc.) are stored in the system
+API keys for data services (Exa, Tavily, Brave, SerpAPI, FRED, etc.) are stored in the system
 keychain under `kask://credentials/<key>`. Inference-provider keys
 (OpenRouter, DeepInfra, RunPod) are the exception — each lives at its
 provider's `api_url` keychain slot (one key, one location), the same slot
@@ -144,7 +144,6 @@ and injects them as environment variables into the MCP server child process.
 | `kask://credentials/tavily` | `HKASK_TAVILY_API_KEY` |
 | `kask://credentials/brave` | `HKASK_BRAVE_API_KEY` |
 | `kask://credentials/serpapi` | `HKASK_SERPAPI_API_KEY` |
-| `kask://credentials/firecrawl` | `HKASK_FIRECRAWL_API_KEY` |
 | `https://api.runpod.io` (provider slot) | `RUNPOD_API_KEY` |
 
 **To configure**: Enter the API key via Settings → Kask → Data Services.
@@ -437,7 +436,7 @@ operator's configured models, verbatim.[^ousterhout-models-settings]
 |-------|------|---------|------------|
 | `default_model` | `String` | `"OpenRouter/z-ai/glm-5.3"` | Injected as `HKASK_DEFAULT_MODEL` (`mcp_env.rs`); the zed-side inference stack resolves it from the registry, falling back to the zed default when the provider is not configured |
 | `embedding_model` | `String` | `""` (see note) | `effective_embedding_model()` resolves `models.embedding_model` → `corpus.embedding_model` → empty; the **embedding default lives in `KaskCorpusSettings::default()`** (`"OpenRouter/qwen/qwen3-embedding-8b"` — MRL: every embed request carries `dimensions = embedding_dim`, default 1024, so width-bound vec0 stores keep receiving fitting vectors) so a models-layer default cannot shadow corpus overrides; injected as `HKASK_EMBEDDING_MODEL` |
-| `classifier_model` | `String` | `"OpenRouter/z-ai/glm-5.2"` | Injected as `HKASK_CLASSIFIER_MODEL` (`mcp_env.rs`); consumed by corpus tagging, assertion extraction, and the memory write path's chunk tagging. glm-5.2 because the classifier must be non-thinking (or thinking-disable-able) — glm-5.3-flash cannot disable thinking |
+| `classifier_model` | `String` | `"OpenRouter/z-ai/glm-5.2"` (const home: `settings_content::DEFAULT_CLASSIFIER_MODEL`) | Injected as `HKASK_CLASSIFIER_MODEL` (`mcp_env.rs`); consumed by corpus tagging, assertion extraction, the memory write path's chunk tagging, and **context compaction** (`Thread::compaction_model` resolves it from `SettingsStore`; the former `agent.compaction_model` setting and its registry path are removed). glm-5.2 because the classifier must be non-thinking (or thinking-disable-able) — glm-5.3-flash cannot disable thinking |
 | `qa_generation_model` | `String` | `""` | Explicit QA tool `model` > this setting (`HKASK_QA_GENERATION_MODEL`, corpus allowlist). Unset/invalid fails visibly; never the chat or classifier model |
 | `ocr_model` | `String` | `"RunPod/kask-ocr"` (`DEFAULT_OCR_MODEL`) | Shared constant in `hkask_inference::model_constants` — the corpus server's own settings layer references the same literal; injected as `HKASK_OCR_MODEL` |
 | `rerank_model` | `String` | `"OpenRouter/qwen/qwen3-reranker-8b"` | Shared `DEFAULT_RERANK_MODEL` (repaired 2026-11-06 — the previous `deepinfra/…` literal was unroutable by the native rerank path, so every default-configured deep search silently degraded to heuristic rerank; the default keeps the ruled Qwen3-Reranker-8B on the servable OpenRouter path, pinned by `default_rerank_model_is_routable_by_the_native_path`); injected as `HKASK_RERANK_MODEL`; an `ollama/`-prefixed value serves through the local judge-protocol arm |
@@ -477,7 +476,7 @@ installed automatically.
 `classifier_model()`, `embedding_model()`, `ocr_model()`, `rerank_model()` —
 each returning `Option<String>` (`None` = env var not injected; the settings
 layers carry the code defaults and inject these env vars for MCP server
-children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:706-756@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
+children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:776-800@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
 
 ## Private Inference (`KaskPrivateInferenceSettings`)
 
@@ -660,7 +659,6 @@ environment. Shell env vars take precedence over keychain values. `KaskSettings:
 | `HKASK_TAVILY_API_KEY` | Tavily |
 | `HKASK_BRAVE_API_KEY` | Brave Search |
 | `HKASK_SERPAPI_API_KEY` | SerpAPI |
-| `HKASK_FIRECRAWL_API_KEY` | Firecrawl |
 | `RUNPOD_API_KEY` | RunPod native provider (serverless OCR endpoint discovery) |
 
 ### Inference Providers

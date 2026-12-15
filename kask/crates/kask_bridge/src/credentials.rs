@@ -149,6 +149,53 @@ pub fn purge_removed_reduct_api_key(cx: &gpui::App) {
     .detach();
 }
 
+/// One-time startup purge of the removed Firecrawl API key
+/// (Firecrawl-removal plan, Decision 2; recorded in DIVERGENCE.md D5).
+///
+/// The Firecrawl provider was removed from the research MCP server; its
+/// keychain entry `kask://credentials/firecrawl` is a dormant third-party
+/// secret with no remaining read path or management surface — worse to keep
+/// than to delete once, loudly. Safe to run on every startup:
+/// `delete_by_url_async` on an absent entry is a no-op, so the steady state
+/// logs at debug and the actual purge logs at info. A failed delete of a
+/// live key warns naming manual remediation.
+pub fn purge_removed_firecrawl_api_key(cx: &gpui::App) {
+    use gpui::AppContext as _;
+
+    let url = format!("{KASK_CREDENTIAL_NAMESPACE}/firecrawl");
+    cx.background_spawn(async move {
+        let keychain = hkask_keystore::keychain::Keychain;
+        match keychain.retrieve_by_url_async(&url).await {
+            Ok(_) => match keychain.delete_by_url_async(&url).await {
+                Ok(()) => tracing::info!(
+                    target: "reg.keystore",
+                    "Purged the removed Firecrawl API key at {url} — the research \
+                     server's Firecrawl provider no longer exists; the orphaned \
+                     third-party secret is deleted (D5, Firecrawl-removal plan)"
+                ),
+                Err(e) => tracing::warn!(
+                    target: "reg.keystore",
+                    "Found the removed Firecrawl API key at {url} but the purge \
+                     delete failed: {e} — delete the keychain entry manually"
+                ),
+            },
+            Err(hkask_keystore::KeychainError::NotFound(_)) => {
+                tracing::debug!(
+                    target: "reg.keystore",
+                    "No Firecrawl API key at {url} — keychain already clean (the \
+                     Firecrawl provider is removed)"
+                );
+            }
+            Err(e) => tracing::warn!(
+                target: "reg.keystore",
+                "Could not check for the removed Firecrawl API key at {url}: {e} — \
+                 the key may still exist; delete it manually if present"
+            ),
+        }
+    })
+    .detach();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,5 +279,26 @@ mod tests {
                 "{url} must never appear in DATA_SERVICES"
             );
         }
+    }
+
+    /// expect: the removed Firecrawl purge target is a kask-namespaced slot
+    /// that no MCP child is given — the provider is gone, so the slot is
+    /// dormant and the purge cannot delete a live credential.
+    #[test]
+    fn removed_firecrawl_purge_target_is_dormant() {
+        let url = format!("{KASK_CREDENTIAL_NAMESPACE}/firecrawl");
+        assert!(url.starts_with(KASK_CREDENTIAL_NAMESPACE), "{url}");
+        assert!(
+            !crate::credential_urls_for_mcp()
+                .iter()
+                .any(|(_, slot)| *slot == url),
+            "{url} must not be delivered to an MCP child"
+        );
+        assert!(
+            !crate::data_service_credential_urls()
+                .iter()
+                .any(|(_, slot)| *slot == url),
+            "{url} must not appear in DATA_SERVICES"
+        );
     }
 }

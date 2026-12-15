@@ -113,11 +113,25 @@ pub(crate) struct PlannedCompaction {
     pub(crate) merge_budget_bytes: usize,
 }
 
+/// The provider-reported token count used to calibrate the byte budget,
+/// with the provenance that decides how far it is trusted.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CalibrationTokens {
+    /// The exact input-token count of this same history, parsed from a
+    /// PromptTooLarge rejection. A high bytes/token ratio is real content
+    /// density, not a stale denominator, so the trust window does not apply.
+    ExactRejection(u64),
+    /// The last completed request's reported input tokens (cache reads
+    /// included). It may predate the growth that triggered compaction, so
+    /// only a ratio inside the trusted window is used.
+    LastCompleted(u64),
+}
+
 /// Plan how to summarize `request`'s history under `input_capacity_tokens`
 /// (the compaction model's input capacity, output allowance already
-/// reserved), calibrated by `last_input_tokens` (the last completed
-/// request's reported input tokens, cache reads included — the provider's
-/// own count of roughly this same history).
+/// reserved), calibrated by the provider-reported token count and its
+/// provenance (the exact PromptTooLarge rejection count, or the last
+/// completed request's reported input tokens).
 ///
 /// When `preserve_request_prefix` is true and the unshrunk history already
 /// fits the calibrated budget, the request is returned untouched as a
@@ -129,7 +143,7 @@ pub(crate) struct PlannedCompaction {
 pub(crate) fn plan_compaction(
     request: &LanguageModelRequest,
     input_capacity_tokens: u64,
-    last_input_tokens: Option<u64>,
+    calibration: Option<CalibrationTokens>,
     preserve_request_prefix: bool,
 ) -> Result<PlannedCompaction> {
     let prefix_len = request
@@ -159,7 +173,7 @@ pub(crate) fn plan_compaction(
                 prefix_len,
                 instruction,
                 input_capacity_tokens,
-                calibrated_bytes_per_token(original_total, last_input_tokens),
+                calibrated_bytes_per_token(original_total, calibration),
             )
         })
         .transpose()?
@@ -515,17 +529,22 @@ fn pre_shrink(
 /// 80,119 input tokens); English prose runs ~4. The asymmetry that picks
 /// the dense end: an over-large budget produces a request the provider
 /// rejects (the failure this planner exists to prevent), while an
-/// over-small budget only adds concurrent segments — cheap wall time.
+/// over-small budget adds concurrent segments. Segments are only cheap
+/// when they can succeed; the non-thinking compaction model keeps them from
+/// spending the output budget on reasoning before the summary is written.
 const FALLBACK_BYTES_PER_TOKEN: f64 = 2.0;
 
-/// Trust window for the calibrated bytes-per-token ratio. Real content for
-/// this workload lives roughly in [1.5, 4.5] bytes/token; a ratio outside
-/// the window signals a stale denominator (the last completed request was
-/// much smaller than the current history, e.g. a thread rescued after
-/// growing past its window) rather than denser content, so it is discarded
-/// in favor of the fallback rather than clamped to a dangerous edge.
+/// Trust window for a last-completed-request bytes-per-token ratio. Real
+/// content for this workload lives roughly in [1.5, 4.5] bytes/token; a
+/// ratio above the window signals a stale denominator (the last completed
+/// request was much smaller than the current history, e.g. a thread rescued
+/// after growing past its window) rather than denser content, so it is
+/// discarded in favor of the fallback rather than clamped to a dangerous
+/// edge. The lower bound stays at 1.0: a denser ratio only shrinks the
+/// budget, which is the safe direction. An exact PromptTooLarge rejection
+/// count is not subject to this window — see `CalibrationTokens`.
 const MIN_TRUSTED_BYTES_PER_TOKEN: f64 = 1.0;
-const MAX_TRUSTED_BYTES_PER_TOKEN: f64 = 4.0;
+const MAX_TRUSTED_BYTES_PER_TOKEN: f64 = 4.5;
 
 /// Fraction of the estimated byte budget assigned to history content; the
 /// remainder absorbs estimation error and provider-side counting
@@ -536,27 +555,44 @@ const BUDGET_SAFETY_FACTOR: f64 = 0.85;
 /// computing the per-request overhead.
 const SEGMENT_CONTEXT_OVERHEAD_BYTES: usize = 256;
 
-/// Bytes-per-token for this thread's content, calibrated from the last
-/// completed request's reported input tokens: the same history that is
-/// about to be summarized, measured by the provider's own tokenizer. A
-/// fixed constant fails in both directions — too high and a planned segment
-/// exceeds the window and is rejected (token-dense content), too low and
-/// fitting histories are over-segmented into multi-call plans (byte-heavy
-/// content). Calibration removes both when the denominator is current:
-/// the ratio cancels out of the fit decision, so a history is segmented
-/// exactly when its token count exceeds ~85% of the input capacity. A
-/// ratio outside the trust window is a stale denominator, not denser
-/// content — it is discarded in favor of the fallback.
-fn calibrated_bytes_per_token(total_history_bytes: usize, last_input_tokens: Option<u64>) -> f64 {
-    last_input_tokens
-        .filter(|tokens| *tokens > 0)
-        .map(|tokens| total_history_bytes as f64 / tokens as f64)
-        .filter(|ratio| {
-            ratio.is_finite()
-                && *ratio >= MIN_TRUSTED_BYTES_PER_TOKEN
-                && *ratio <= MAX_TRUSTED_BYTES_PER_TOKEN
-        })
-        .unwrap_or(FALLBACK_BYTES_PER_TOKEN)
+/// Bytes-per-token for this thread's content, calibrated from the
+/// provider-reported token count: the same history that is about to be
+/// summarized, measured by the provider's own tokenizer. A fixed constant
+/// fails in both directions — too high and a planned segment exceeds the
+/// window and is rejected (token-dense content), too low and fitting
+/// histories are over-segmented into multi-call plans (byte-heavy content).
+/// Calibration removes both when the denominator is current: the ratio
+/// cancels out of the fit decision, so a history is segmented exactly when
+/// its token count exceeds ~85% of the input capacity.
+///
+/// An exact PromptTooLarge rejection count is trusted at any finite positive
+/// ratio: it counted this same history, so a high ratio is real density, not
+/// a stale denominator. A last-completed-request count is trusted only
+/// inside the window; outside it the denominator is stale and the fallback
+/// applies.
+fn calibrated_bytes_per_token(
+    total_history_bytes: usize,
+    calibration: Option<CalibrationTokens>,
+) -> f64 {
+    let Some(calibration) = calibration else {
+        return FALLBACK_BYTES_PER_TOKEN;
+    };
+    let (tokens, exact) = match calibration {
+        CalibrationTokens::ExactRejection(tokens) => (tokens, true),
+        CalibrationTokens::LastCompleted(tokens) => (tokens, false),
+    };
+    if tokens == 0 {
+        return FALLBACK_BYTES_PER_TOKEN;
+    }
+    let ratio = total_history_bytes as f64 / tokens as f64;
+    if !ratio.is_finite() || ratio <= 0.0 {
+        return FALLBACK_BYTES_PER_TOKEN;
+    }
+    if exact || (ratio >= MIN_TRUSTED_BYTES_PER_TOKEN && ratio <= MAX_TRUSTED_BYTES_PER_TOKEN) {
+        ratio
+    } else {
+        FALLBACK_BYTES_PER_TOKEN
+    }
 }
 
 /// Per-request byte budget for history content: the model's input capacity
@@ -1295,7 +1331,9 @@ mod tests {
             let plan = plan_compaction(
                 request,
                 80_000,
-                Some(((history_total_bytes(request)? as f64 / ratio).ceil()) as u64),
+                Some(CalibrationTokens::LastCompleted(
+                    ((history_total_bytes(request)? as f64 / ratio).ceil()) as u64,
+                )),
                 false,
             )?;
             match plan.plan {
@@ -1326,8 +1364,18 @@ mod tests {
         // current history) yields an out-of-window ratio, which must be
         // discarded in favor of the fallback rather than trusted: the
         // stuck-thread shape.
-        let stale = calibrated_bytes_per_token(history_total_bytes(&dense)?, Some(1));
+        let stale = calibrated_bytes_per_token(
+            history_total_bytes(&dense)?,
+            Some(CalibrationTokens::LastCompleted(1)),
+        );
         assert_eq!(stale, FALLBACK_BYTES_PER_TOKEN);
+        // The same ratio from the exact rejection count is trusted: it
+        // counted this history, so it is density, not a stale denominator.
+        let exact = calibrated_bytes_per_token(
+            history_total_bytes(&dense)?,
+            Some(CalibrationTokens::ExactRejection(1)),
+        );
+        assert!(exact > MAX_TRUSTED_BYTES_PER_TOKEN);
         Ok(())
     }
 
@@ -1351,8 +1399,8 @@ mod tests {
         let true_ratio = 1.2_f64;
         let reported_tokens = ((history_total_bytes(&request)? as f64 / true_ratio).ceil()) as u64;
 
-        let largest_segment_tokens = |last_input_tokens: Option<u64>| -> Result<f64> {
-            let planned = plan_compaction(&request, 80_000, last_input_tokens, false)?;
+        let largest_segment_tokens = |calibration: Option<CalibrationTokens>| -> Result<f64> {
+            let planned = plan_compaction(&request, 80_000, calibration, false)?;
             let CompactionPlan::Segments(segments) = planned.plan else {
                 anyhow::bail!("expected a segmented plan");
             };
@@ -1363,7 +1411,8 @@ mod tests {
             Ok(largest as f64 / true_ratio)
         };
 
-        let calibrated = largest_segment_tokens(Some(reported_tokens))?;
+        let calibrated =
+            largest_segment_tokens(Some(CalibrationTokens::LastCompleted(reported_tokens)))?;
         let fallback = largest_segment_tokens(None)?;
 
         assert!(
@@ -1374,6 +1423,79 @@ mod tests {
             fallback > 80_000.0,
             "the 2.0 fallback must over-plan dense content (estimated {fallback} tokens) — the reported count is load-bearing"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn exact_rejection_calibration_is_trusted_above_the_last_completed_window() -> Result<()> {
+        // The rescue's denominator is the provider's exact count of this same
+        // history, so a 5.0 bytes/token ratio is real density and plans a
+        // single pass. The same number as a last-completed-request count is
+        // outside the [1.0, 4.5] trust window and falls back to 2.0, which
+        // segments the same history.
+        let mut messages = vec![text_message(Role::System, "system")];
+        for index in 0..4 {
+            messages.push(text_message(Role::User, &format!("request {index}")));
+            messages.push(text_message(Role::Assistant, &"p".repeat(50_000)));
+        }
+        messages.push(text_message(Role::User, COMPACTION_PROMPT));
+        let request = request_with_messages(messages);
+        let history = history_total_bytes(&request)?;
+        let tokens = (history as f64 / 5.0).ceil() as u64;
+
+        let exact = plan_compaction(
+            &request,
+            80_000,
+            Some(CalibrationTokens::ExactRejection(tokens)),
+            false,
+        )?;
+        assert!(
+            matches!(exact.plan, CompactionPlan::Single(_)),
+            "the exact rejection count must be trusted at any finite ratio"
+        );
+
+        let last_completed = plan_compaction(
+            &request,
+            80_000,
+            Some(CalibrationTokens::LastCompleted(tokens)),
+            false,
+        )?;
+        assert!(
+            matches!(last_completed.plan, CompactionPlan::Segments(_)),
+            "a last-completed ratio above 4.5 must fall back to 2.0"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn last_completed_calibration_trusts_the_documented_range() -> Result<()> {
+        // The 2026-12-14 incident's measured ratio (4.249) was rejected by
+        // the former 4.0 ceiling even though the spec documents real content
+        // through 4.5. It is now trusted; 4.6 remains a stale-denominator
+        // signal and falls back.
+        let mut messages = vec![text_message(Role::System, "system")];
+        for index in 0..4 {
+            messages.push(text_message(Role::User, &format!("request {index}")));
+            messages.push(text_message(Role::Assistant, &"p".repeat(50_000)));
+        }
+        messages.push(text_message(Role::User, COMPACTION_PROMPT));
+        let request = request_with_messages(messages);
+        let history = history_total_bytes(&request)?;
+
+        for (ratio, expect_single) in [(4.249_f64, true), (4.4, true), (4.6, false)] {
+            let tokens = (history as f64 / ratio).ceil() as u64;
+            let planned = plan_compaction(
+                &request,
+                80_000,
+                Some(CalibrationTokens::LastCompleted(tokens)),
+                false,
+            )?;
+            assert_eq!(
+                matches!(planned.plan, CompactionPlan::Single(_)),
+                expect_single,
+                "ratio {ratio}"
+            );
+        }
         Ok(())
     }
 
@@ -1988,9 +2110,12 @@ mod tests {
                     // Sensitivity re-plan forcing the 4.0 bytes/token ratio
                     // in-window (the prose-density upper trust edge).
                     let dense = (planned.shrink.original_bytes / 4) as u64;
-                    if let Ok(dense_planned) =
-                        plan_compaction(&request, *capacity, Some(dense), false)
-                    {
+                    if let Ok(dense_planned) = plan_compaction(
+                        &request,
+                        *capacity,
+                        Some(CalibrationTokens::LastCompleted(dense)),
+                        false,
+                    ) {
                         let dense_calls = match &dense_planned.plan {
                             CompactionPlan::Single(_) => 1,
                             CompactionPlan::Segments(s) => s.len() + 1,

@@ -203,7 +203,6 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             "HKASK_TAVILY_API_KEY",
             "HKASK_BRAVE_API_KEY",
             "HKASK_SERPAPI_API_KEY",
-            "HKASK_FIRECRAWL_API_KEY",
             // Optional — the Semantic Scholar provider is registered
             // keyless (free tier); the free key lifts the shared
             // ~1 req/s limit (read via ctx.credentials.get in

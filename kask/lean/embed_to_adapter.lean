@@ -429,6 +429,20 @@ theorem indicator_edit_action (W : Nat → Nat → R) (u : Nat → R) (S : Nat �
   rw [indicator_dot S c x n] at hact
   exact hact
 
+
+-- Axiom audit (LP-1)
+#print axioms EmbedToAdapter.add_left_comm
+#print axioms EmbedToAdapter.mul_add
+#print axioms EmbedToAdapter.sumTo_congr
+#print axioms EmbedToAdapter.sumTo_zero
+#print axioms EmbedToAdapter.sumTo_add
+#print axioms EmbedToAdapter.sumTo_mul_left
+#print axioms EmbedToAdapter.sumTo_succ
+#print axioms EmbedToAdapter.sumTo_mul_right
+#print axioms EmbedToAdapter.mulEntry_eq
+#print axioms EmbedToAdapter.ind_true
+#print axioms EmbedToAdapter.ind_false
+#print axioms EmbedToAdapter.sumTo_zero_terms
 end EmbedToAdapter
 
 #print axioms EmbedToAdapter.bridge_linear

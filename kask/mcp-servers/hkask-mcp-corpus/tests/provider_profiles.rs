@@ -19,11 +19,15 @@
 //! `PROFILES_DIR` overrides the directory (same convention as the gate's
 //! override) so the selftest can point the test at synthetic trees.
 
-// The contract structs below are deserialization-only: their fields are
-// read by serde while parsing, and requiring each one at parse time IS
-// the check — they are intentionally never read by name in the
-// assertions.
-#![allow(dead_code)]
+// expectation-contract: provider-profile-document-contract
+// contract-source: kask/scripts/check-provider-profiles.sh
+// contract-sha256: a5e119c11c4b17783e4e29f2aa8fcf018fc05445060b22d9358bd777f33b923f
+// expectation: Every provider YAML parses and carries the required typed document fields; set reconciliation stays in the bash gate.
+// falsifier: A malformed or incomplete profile passes, or this test duplicates the gate's set reconciliation.
+// oracle: serde_yaml_ng deserialization into the document contract plus filesystem enumeration.
+// live-disturbance: Provider registry edits and profile-schema changes.
+// retirement-trigger: Provider profiles are replaced by another validated registry.
+// authority: Operator testing protocol in kask/docs/reference/testing-protocol.md.
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -87,6 +91,14 @@ fn profiles_dir() -> PathBuf {
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry/providers"))
 }
 
+fn assert_nonblank(value: &str, field: &str, path: &Path) {
+    assert!(
+        !value.trim().is_empty(),
+        "{}: {field} is empty",
+        path.display()
+    );
+}
+
 #[test]
 fn every_provider_profile_parses_with_the_document_contract() {
     let dir = profiles_dir();
@@ -133,6 +145,63 @@ fn every_provider_profile_parses_with_the_document_contract() {
             !profile.roles.is_empty(),
             "{}: roles is empty",
             path.display()
+        );
+        assert_nonblank(&profile.keychain.slot, "keychain.slot", &path);
+        if profile.keychain.slot == "none" {
+            assert!(
+                profile.keychain.env_var.is_empty(),
+                "{}: keychain.slot is 'none' but env_var is set",
+                path.display()
+            );
+        } else {
+            assert_nonblank(&profile.keychain.env_var, "keychain.env_var", &path);
+        }
+        for capability in &profile.consumed_capabilities {
+            assert_nonblank(
+                &capability.capability,
+                "consumed_capabilities.capability",
+                &path,
+            );
+            assert_nonblank(&capability.source, "consumed_capabilities.source", &path);
+        }
+        for non_consumption in &profile.deliberate_non_consumption {
+            assert_nonblank(
+                &non_consumption.capability,
+                "deliberate_non_consumption.capability",
+                &path,
+            );
+            assert_nonblank(
+                &non_consumption.reason,
+                "deliberate_non_consumption.reason",
+                &path,
+            );
+        }
+        if let Some(extracted_at) = &profile.data_terms.extracted_at {
+            assert_nonblank(extracted_at, "data_terms.extracted_at", &path);
+        }
+        assert_nonblank(
+            &profile.data_terms.trains_on_customer_data,
+            "data_terms.trains_on_customer_data",
+            &path,
+        );
+        assert_nonblank(
+            &profile.data_terms.retention_published,
+            "data_terms.retention_published",
+            &path,
+        );
+        if let Some(ruling) = &profile.data_terms.operator_ruling {
+            assert_nonblank(ruling, "data_terms.operator_ruling", &path);
+        }
+        assert_nonblank(
+            &profile.status_surface.status_page,
+            "status_surface.status_page",
+            &path,
+        );
+        assert_nonblank(&profile.status_surface.sla, "status_surface.sla", &path);
+        assert_nonblank(
+            &profile.pricing.machine_readable,
+            "pricing.machine_readable",
+            &path,
         );
         checked += 1;
     }

@@ -1,7 +1,7 @@
 ---
 title: "Kata Kanban MCP Server Reference"
 audience: [developers, architects]
-last_updated: 2026-12-11
+last_updated: 2026-12-14
 version: "0.40.2"
 status: "Active"
 domain: "Composition"
@@ -41,8 +41,34 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   the exact contract and decision. Its published anchor is PROV
   `prov:Delegation`, with `sumo:Cooperation` for the common-goal sense.
   The skill/eval surface and Stage A/B oracles live at
-  `kask/registry/evals/kanban-task-management/delegation/`; this is not a
-  new runtime delegation type or live-team efficacy claim.
+  `kask/registry/evals/kanban-task-management/delegation/`. Phase 2A adds
+  shared contract/approval types in `hkask-kata-kanban/src/delegation.rs`
+  and native pre-spawn approval through `spawn_agent.delegation_contract`:
+  verified task/goal binding, envelope approval plus assignment approval for
+  co-managed work, exact delegate-field matching, parent-bounded tool
+  ceilings, and an approved bundle persisted in `SubagentContext`. Phase 2B's
+  first two slices add optional approval/checkpoint validity fields, an additive
+  delegation execution/approval ledger in the agent `threads.db` (not this
+  server's SQLCipher database), and an execution-key claim so an idempotent
+  retry returns the existing child instead of creating a duplicate. Resume,
+  same-digest renewal/expiry, native revocation, and successor supersession are
+  implemented. S3 then turns the displayed authority into enforced policy:
+  only the introspectable file/fetch/`ask_user` builtins are admitted; terminal, MCP,
+  glob-search, and LSP/code-action tools are refused before child creation.
+  Read/write roots are canonicalized at the tool boundary (including symlink
+  and create-target checks), `fetch` is constrained to the approved host
+  allowlist at the initial URL and every redirect, and action/turn/output/
+  retry/wall-clock budgets are enforced against the durable execution row.
+  Before-tool and before-completion checkpoints require native human
+  decisions and persist suspend/terminate timeout outcomes. A manual
+  checkpoint is requested through `ask_user`, which the contract must grant,
+  so the native checkpoint decision precedes the question itself. The additive
+  `delegation_actions` table and serde-defaulted execution fields extend the
+  queryable ledger without a SQL migration. Native-thread calls verify
+  task/goal ownership against the trusted `GoalHost.execution_owner`, because
+  per-session native-thread WebIDs cannot own durable work; external/foreign
+  actors are checked directly and fail closed. Stage C and live-team efficacy
+  claims remain out of scope.
 
 ## Storage and credentials
 

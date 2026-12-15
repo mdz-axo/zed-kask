@@ -45,6 +45,22 @@ edit or a standing grant for named files or a session.
 - Unattended generation that bypasses author review entirely. The agent may
   write at any delegated scope, but a human accepts the result.
 
+## Reference models
+
+- **GOLEM Ontology for Narrative and Fiction v1.1** (`golem_v1-1.ttl`,
+  GOLEM-lab/golem-ontology@f666128a; `onto_anchor` → domain_supplement):
+  the `gc:` class and relation IRIs used as `golem_class` / `relation`
+  values in the graph. The builder's supported set is `gc:G1_Character`,
+  `gc:G7_Narrative_Sequence`, `gc:G9_Narrative_Unit`, `gc:G12_Setting`,
+  `gc:G13_Narrative_Location`, `gc:G16_Object`, and
+  `gc:G4_Social_Relationship` (`crates/composition_panel/src/builder.rs`
+  `class_prefix`). Any other class receives the generic `node` id prefix;
+  do not present it as a supported GOLEM mapping.
+- **The `version: 1` story/process envelope is the local `composition_panel`
+  graph model** (`crates/composition_panel/src/graph.rs`), not a published
+  ontology. GOLEM supplies the class/relation vocabulary; the envelope,
+  stable ids, `origin` semantics, and thread states are project machinery.
+
 ## Step types (D/P labelling)
 
 | Step | Type | Oracle / critique |
@@ -100,12 +116,20 @@ new interaction shapes.
      "mode": "fiction",
      "author_voice_goals": "<optional>",
      "prior_exchange": "<optional>",
-     "rejected_nudge": "<optional>"
+     "rejected_nudge": "<optional; include only after a rejected nudge>"
    }
    ```
-2. Run Gate `CP-1` over `used_sources` and the provided source identifiers.
-   For `nudge`, also run `CP-4`; for `options`, also run `CP-2`. If any gate
-   returns `false`, do not present the response; report the failure visibly.
+   An on-request `options` round omits `rejected_nudge`; a post-rejection
+   round includes the actual nudge.
+2. Run Gate `CP-1` over the full `response` object and the provided source
+   identifiers — it reads a top-level `used_sources` on nudge/partner output
+   and unions the three nested `used_sources` on options output. For `nudge`,
+   also run `CP-4`; for `options`, also run `CP-2` with the full `response`,
+   `post_rejection` (`true` after a rejected nudge, otherwise `false`), and
+   `rejected_nudge` (empty for an on-request round). Do not retype nested
+   option fields into a model-authored flat envelope; the gates consume the
+   response directly. If any gate returns `false`, do not present the
+   response; report the failure visibly.
 3. Present the response in the chosen form. The agent may write full passages
    or chapters when the author delegates `draft` or `revise` scope.
 4. Iterate as long as the author finds it useful. There is no round cap. The
@@ -133,10 +157,21 @@ new interaction shapes.
 2. Append one entry per author decision (`accepted`, `rejected`, `stopped`, or
    `redirected`) with the current UTC timestamp (never an invented one), kind
    (`nudge`, `options`, `draft`, `revise`, `review`, or `graph`), text, and
-   sources. Record decisions only — not every item displayed. Never record
+   sources. Capture the timestamp from the clock immediately before appending
+   and use that exact value:
+
+   ```bash
+   observed_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+   normalized=$(date -u -d "$observed_utc" +%Y-%m-%dT%H:%M:%SZ)
+   [ "$normalized" = "$observed_utc" ]; echo "rfc3339_exit=$?"
+   ```
+
+   Record decisions only — not every item displayed. Never record
    `human-private` content.
-3. Run Gate `CP-3` over the entry. Show the appended entry or diff. The file is
-   human-readable and human-editable; the author may correct or delete it.
+3. Run Gate `CP-3` over the entry, passing `observed_utc` and
+   `rfc3339_exit` from the clock command. Show the appended entry or diff. The
+   file is human-readable and human-editable; the author may correct or delete
+   it.
 
 Entry format:
 
@@ -151,14 +186,19 @@ Entry format:
 1. When the author asks to build or refresh the graph, assemble the input in
    one of three forms (the builder strips `<!-- human-private -->` blocks from
    AI-bound fields as defense in depth; never pass private text):
-   - `--extraction <extract.json>` — `co-composition` Stage 3 output
-     (`entity_updates`, `relationship_updates`, `timeline_entries`,
-     `fact_updates`, `thread_updates`, optional `decisions`, plus
-     `generated_at`, `sources`, and an optional default `source_path`).
-   - `--assertions <assertions.json>` — `corpus_extract_assertions` triples
-     (`{subject, predicate, object, source_path?}`). `gc:G4_Social_Relationship`
-     becomes an edge; node-class predicates become entities; unsupported
-     predicates are reported as warnings and skipped.
+   - `--extraction <extract.json>` — accepted `co-composition` Stage 3
+     output: `{generated_at, sources, chapter_or_section_id, source_path,
+     entity_updates, relationship_updates, timeline_entries, fact_updates,
+     thread_updates, optional decisions}`. Omit `continuity_debts` and `epistemic_references` —
+     they are advisory, not graph state. Private blocks must already be
+     removed by Stage 3; never pass private text.
+   - `--assertions <assertions.json>` — finished-episode
+     `corpus_extract_assertions` triples from `story-craft`: `{generated_at,
+     sources, assertions: [{subject, predicate, object, source_path?}]}`.
+     Preserve finished-episode provenance in `generated_at`, `sources` and
+     each available `source_path`. `gc:G4_Social_Relationship` becomes an
+     edge; node-class predicates become entities; unsupported predicates are
+     reported as warnings and skipped — never invent graph semantics.
    - `--input <build.json>` — the explicit builder input shape:
      ```json
      {
@@ -243,17 +283,35 @@ actually relied on them.
           (and (stringp (car used))
                (member (car used) provided)
                (all-known (cdr used) provided)))))
-    (and (is-array used_sources)
-         (is-array provided_sources)
-         (all-known used_sources provided_sources)))
+    (define option-sources
+      (lambda (r)
+        (let ((a (assoc "action_option" r))
+              (m (assoc "method_option" r))
+              (s (assoc "sample_option" r)))
+          (if (and (listp a) (listp m) (listp s)
+                   (is-array (assoc "used_sources" a))
+                   (is-array (assoc "used_sources" m))
+                   (is-array (assoc "used_sources" s)))
+              (append (assoc "used_sources" a)
+                      (append (assoc "used_sources" m)
+                              (assoc "used_sources" s)))
+              nil))))
+    (define direct (assoc "used_sources" response))
+    (define used (if (is-array direct) direct (option-sources response)))
+    (and (is-array provided_sources)
+         (is-array used)
+         (all-known used provided_sources)))
   ```
+- env: `{ "response": <the full nudge, options, or partner output object>, "provided_sources": <the provided source identifiers> }`
 - receipts:
   ```lisp-receipts
-{"gate":"CP-1","case":"no-sources-used","env":{"used_sources":[],"provided_sources":["request"]},"expected":true}
-{"gate":"CP-1","case":"known-sources","env":{"used_sources":["scene:ch-02","codex:characters"],"provided_sources":["scene:ch-02","codex:characters","request"]},"expected":true}
-{"gate":"CP-1","case":"invented-source","env":{"used_sources":["scene:ch-03"],"provided_sources":["scene:ch-02"]},"expected":false}
-{"gate":"CP-1","case":"null-used","env":{"used_sources":null,"provided_sources":["request"]},"expected":false}
-{"gate":"CP-1","case":"null-provided","env":{"used_sources":[],"provided_sources":null},"expected":false}
+{"gate":"CP-1","case":"no-sources-used","env":{"response":{"used_sources":[]},"provided_sources":["request"]},"expected":true}
+{"gate":"CP-1","case":"known-sources","env":{"response":{"used_sources":["scene:ch-02","codex:characters"]},"provided_sources":["scene:ch-02","codex:characters","request"]},"expected":true}
+{"gate":"CP-1","case":"invented-source","env":{"response":{"used_sources":["scene:ch-03"]},"provided_sources":["scene:ch-02"]},"expected":false}
+{"gate":"CP-1","case":"null-used","env":{"response":{"used_sources":null},"provided_sources":["request"]},"expected":false}
+{"gate":"CP-1","case":"null-provided","env":{"response":{"used_sources":[]},"provided_sources":null},"expected":false}
+{"gate":"CP-1","case":"options-nested-sources","env":{"response":{"action_option":{"text":"a","used_sources":["request"]},"method_option":{"text":"m","used_sources":["scene:ch-02"]},"sample_option":{"text":"s","used_sources":[]}},"provided_sources":["request","scene:ch-02"]},"expected":true}
+{"gate":"CP-1","case":"options-invented-source","env":{"response":{"action_option":{"text":"a","used_sources":["request"]},"method_option":{"text":"m","used_sources":[]},"sample_option":{"text":"s","used_sources":["scene:ch-03"]}},"provided_sources":["request","scene:ch-02"]},"expected":false}
   ```
 
 ### Gate `CP-4` (D — Nudge shape)
@@ -279,34 +337,58 @@ Verify via `lisp_eval` that the nudge has one valid form and non-empty text.
 ### Gate `CP-2` (D — Options shape)
 
 Verify via `lisp_eval` that the options round contains a non-empty action, a
-non-empty method, a non-empty sample, and the rejected nudge. Sample length
-(one to three sentences) is author-judged; CP-2 checks presence only.
+non-empty method, a non-empty sample, and a mode-consistent rejected nudge.
+`post_rejection` is caller-supplied: `true` requires a non-empty
+`rejected_nudge`; `false` (an on-request options round) requires it empty.
+Sample length (one to three sentences) is author-judged; CP-2 checks presence
+only.
 
 - form:
   ```lisp
-  (and (stringp action_text) (> (length action_text) 0)
-       (stringp method_text) (> (length method_text) 0)
-       (stringp sample_text) (> (length sample_text) 0)
-       (stringp rejected_nudge) (> (length rejected_nudge) 0))
+  (begin
+    (define text-of (lambda (o) (if (listp o) (assoc "text" o) nil)))
+    (define a (text-of (assoc "action_option" response)))
+    (define m (text-of (assoc "method_option" response)))
+    (define s (text-of (assoc "sample_option" response)))
+    (and (stringp a) (> (length a) 0)
+         (stringp m) (> (length m) 0)
+         (stringp s) (> (length s) 0)
+         (stringp rejected_nudge)
+         (or (eq post_rejection t) (eq post_rejection false))
+         (if (eq post_rejection t)
+             (> (length rejected_nudge) 0)
+             (= (length rejected_nudge) 0))))
   ```
+- env: `{ "response": <the full options output object>, "post_rejection": <true after a rejected nudge, false for an on-request round>, "rejected_nudge": <the rejected nudge, or "" for an on-request round> }`
 - receipts:
   ```lisp-receipts
-{"gate":"CP-2","case":"complete","env":{"action_text":"Write the harbor confrontation.","method_text":"Draft dialogue only for ten minutes.","sample_text":"The ledger lay open between them.","rejected_nudge":"What does Mara want?"},"expected":true}
-{"gate":"CP-2","case":"missing-sample","env":{"action_text":"Write the harbor confrontation.","method_text":"Draft dialogue only.","sample_text":"","rejected_nudge":"What does Mara want?"},"expected":false}
-{"gate":"CP-2","case":"empty-action","env":{"action_text":"","method_text":"Draft dialogue only.","sample_text":"The ledger lay open.","rejected_nudge":"What does Mara want?"},"expected":false}
-{"gate":"CP-2","case":"null-rejected","env":{"action_text":"Write.","method_text":"Draft.","sample_text":"The ledger lay open.","rejected_nudge":null},"expected":false}
+{"gate":"CP-2","case":"complete-post-rejection","env":{"response":{"action_option":{"text":"Write the harbor confrontation.","used_sources":[]},"method_option":{"text":"Draft dialogue only for ten minutes.","used_sources":[]},"sample_option":{"text":"The ledger lay open between them.","used_sources":[]}},"post_rejection":true,"rejected_nudge":"What does Mara want?"},"expected":true}
+{"gate":"CP-2","case":"on-request-empty-nudge","env":{"response":{"action_option":{"text":"Write.","used_sources":[]},"method_option":{"text":"Draft.","used_sources":[]},"sample_option":{"text":"The ledger lay open.","used_sources":[]}},"post_rejection":false,"rejected_nudge":""},"expected":true}
+{"gate":"CP-2","case":"missing-sample","env":{"response":{"action_option":{"text":"Write the harbor confrontation.","used_sources":[]},"method_option":{"text":"Draft dialogue only.","used_sources":[]},"sample_option":{"text":"","used_sources":[]}},"post_rejection":true,"rejected_nudge":"What does Mara want?"},"expected":false}
+{"gate":"CP-2","case":"empty-action","env":{"response":{"action_option":{"text":"","used_sources":[]},"method_option":{"text":"Draft.","used_sources":[]},"sample_option":{"text":"The ledger lay open.","used_sources":[]}},"post_rejection":true,"rejected_nudge":"What does Mara want?"},"expected":false}
+{"gate":"CP-2","case":"null-rejected","env":{"response":{"action_option":{"text":"Write.","used_sources":[]},"method_option":{"text":"Draft.","used_sources":[]},"sample_option":{"text":"The ledger lay open.","used_sources":[]}},"post_rejection":true,"rejected_nudge":null},"expected":false}
+{"gate":"CP-2","case":"post-rejection-missing-nudge","env":{"response":{"action_option":{"text":"Write.","used_sources":[]},"method_option":{"text":"Draft.","used_sources":[]},"sample_option":{"text":"The ledger lay open.","used_sources":[]}},"post_rejection":true,"rejected_nudge":""},"expected":false}
+{"gate":"CP-2","case":"on-request-with-nudge-rejected","env":{"response":{"action_option":{"text":"Write.","used_sources":[]},"method_option":{"text":"Draft.","used_sources":[]},"sample_option":{"text":"The ledger lay open.","used_sources":[]}},"post_rejection":false,"rejected_nudge":"What does Mara want?"},"expected":false}
   ```
 
 ### Gate `CP-3` (D — Decision entry)
 
-Verify via `lisp_eval` that a log entry has a timestamp, a valid decision and
-kind, non-empty text, and a source array.
+Verify via `lisp_eval` that a log entry has a timestamp equal to the caller's
+observed UTC clock reading, that the reading round-trips through strict
+RFC3339 (`rfc3339_exit` 0), a valid decision and kind, non-empty text, and a
+source array. CP-3 therefore rejects a stale or invented timestamp; the
+clock reading itself is a measured shell value, not a model-typed date.
 
 - form:
   ```lisp
   (begin
     (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x))))))
-    (and (stringp timestamp) (> (length timestamp) 0)
+    (and (stringp timestamp)
+         (stringp observed_utc)
+         (= (length observed_utc) 20)
+         (string= timestamp observed_utc)
+         (numberp rfc3339_exit)
+         (= rfc3339_exit 0)
          (stringp decision)
          (member decision (list "accepted" "rejected" "stopped" "redirected"))
          (stringp kind)
@@ -314,15 +396,20 @@ kind, non-empty text, and a source array.
          (stringp text) (> (length text) 0)
          (is-array sources)))
   ```
+- env: `{ "timestamp": <the entry timestamp>, "observed_utc": <the clock reading>, "rfc3339_exit": <the round-trip exit>, "decision": ..., "kind": ..., "text": ..., "sources": [...] }`
 - receipts:
   ```lisp-receipts
-{"gate":"CP-3","case":"valid-accepted","env":{"timestamp":"2026-12-07T19:00:00Z","decision":"accepted","kind":"draft","text":"Draft the harbor confrontation.","sources":["scene:ch-02"]},"expected":true}
-{"gate":"CP-3","case":"valid-nudge","env":{"timestamp":"2026-12-07T19:00:00Z","decision":"accepted","kind":"nudge","text":"What does Mara want?","sources":["scene:ch-02"]},"expected":true}
-{"gate":"CP-3","case":"valid-redirected","env":{"timestamp":"2026-12-07T19:00:00Z","decision":"redirected","kind":"revise","text":"Make it tenser.","sources":[]},"expected":true}
-{"gate":"CP-3","case":"invalid-decision","env":{"timestamp":"2026-12-07T19:00:00Z","decision":"auto-accepted","kind":"draft","text":"Write.","sources":[]},"expected":false}
-{"gate":"CP-3","case":"invalid-kind","env":{"timestamp":"2026-12-07T19:00:00Z","decision":"accepted","kind":"sample","text":"Write.","sources":[]},"expected":false}
-{"gate":"CP-3","case":"empty-text","env":{"timestamp":"2026-12-07T19:00:00Z","decision":"rejected","kind":"revise","text":"","sources":[]},"expected":false}
-{"gate":"CP-3","case":"null-sources","env":{"timestamp":"2026-12-07T19:00:00Z","decision":"stopped","kind":"ask","text":"Stop.","sources":null},"expected":false}
+{"gate":"CP-3","case":"valid-accepted","env":{"timestamp":"2026-12-07T19:00:00Z","observed_utc":"2026-12-07T19:00:00Z","rfc3339_exit":0,"decision":"accepted","kind":"draft","text":"Draft the harbor confrontation.","sources":["scene:ch-02"]},"expected":true}
+{"gate":"CP-3","case":"valid-nudge","env":{"timestamp":"2026-12-07T19:00:00Z","observed_utc":"2026-12-07T19:00:00Z","rfc3339_exit":0,"decision":"accepted","kind":"nudge","text":"What does Mara want?","sources":["scene:ch-02"]},"expected":true}
+{"gate":"CP-3","case":"valid-redirected","env":{"timestamp":"2026-12-07T19:00:00Z","observed_utc":"2026-12-07T19:00:00Z","rfc3339_exit":0,"decision":"redirected","kind":"revise","text":"Make it tenser.","sources":[]},"expected":true}
+{"gate":"CP-3","case":"stale-clock","env":{"timestamp":"2026-12-07T19:00:00Z","observed_utc":"2026-12-15T10:00:00Z","rfc3339_exit":0,"decision":"accepted","kind":"draft","text":"Write.","sources":[]},"expected":false}
+{"gate":"CP-3","case":"yesterday-not-a-timestamp","env":{"timestamp":"yesterday","observed_utc":"2026-12-15T10:00:00Z","rfc3339_exit":1,"decision":"accepted","kind":"draft","text":"Write.","sources":[]},"expected":false}
+{"gate":"CP-3","case":"unparseable-observed-clock","env":{"timestamp":"yesterday","observed_utc":"yesterday","rfc3339_exit":1,"decision":"accepted","kind":"draft","text":"Write.","sources":[]},"expected":false}
+{"gate":"CP-3","case":"null-clock-observation","env":{"timestamp":"2026-12-07T19:00:00Z","observed_utc":null,"rfc3339_exit":0,"decision":"accepted","kind":"draft","text":"Write.","sources":[]},"expected":false}
+{"gate":"CP-3","case":"invalid-decision","env":{"timestamp":"2026-12-07T19:00:00Z","observed_utc":"2026-12-07T19:00:00Z","rfc3339_exit":0,"decision":"auto-accepted","kind":"draft","text":"Write.","sources":[]},"expected":false}
+{"gate":"CP-3","case":"invalid-kind","env":{"timestamp":"2026-12-07T19:00:00Z","observed_utc":"2026-12-07T19:00:00Z","rfc3339_exit":0,"decision":"accepted","kind":"sample","text":"Write.","sources":[]},"expected":false}
+{"gate":"CP-3","case":"empty-text","env":{"timestamp":"2026-12-07T19:00:00Z","observed_utc":"2026-12-07T19:00:00Z","rfc3339_exit":0,"decision":"rejected","kind":"revise","text":"","sources":[]},"expected":false}
+{"gate":"CP-3","case":"null-sources","env":{"timestamp":"2026-12-07T19:00:00Z","observed_utc":"2026-12-07T19:00:00Z","rfc3339_exit":0,"decision":"stopped","kind":"ask","text":"Stop.","sources":null},"expected":false}
   ```
 
 ## Control Rules (blocking)
@@ -336,8 +423,7 @@ These protect the author's authority and privacy. They block writes.
 - **Private-context exclusion:** `human-private` blocks never enter templates,
   decision logs, or graph fields. The builder strips them at the write
   boundary as defense in depth.
-- **Grounding:** cited sources must be real (`CP-1`); review findings must
-  cite real locations.
+- **Grounding:** cited sources must be real (`CP-1`). Review findings should cite real locations as an agent discipline; this is advisory, not a gate-enforced control.
 
 ## Instruments (advisory, never blocking)
 
@@ -386,7 +472,7 @@ Gates: `CP-1`, `CP-2`, `CP-3`, and `CP-4` receipts above executed live via
 - Edits land only through the accepted-edit path (per edit or by grant); no
   silent overwrite of manuscript, codex, or human-origin graph elements.
 - Never send or record `human-private` content.
-- Cited sources must be real (`CP-1`); review findings cite real locations.
+- Cited sources must be real (`CP-1`); review findings should cite real locations (agent discipline, not gate-enforced).
 - The Composition panel is read-only; graph writes are author-approved edits.
 - Instruments are advisory; no anti-pattern score or automatic quality
   judgment is presented as the author's verdict.

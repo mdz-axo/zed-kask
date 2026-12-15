@@ -1,6 +1,7 @@
 {# goal: Run one red → green cycle at one confirmed seam: write one failing
    test, observe it fail for the expected reason, make the minimal change,
-   observe it pass, and return the cycle record the lisp_eval gate reads. #}
+   observe it pass, refactor while green, and return the cycle record the
+   lisp_eval gate reads. #}
 [inference]
 contract:
   input:
@@ -47,7 +48,10 @@ You are executing one TDD cycle. One seam, one test, one minimal change.
 3. **Green.** Make the smallest production change that passes this test. No
    speculative features, no changes the test does not require.
 4. Run the same command and observe it pass, then the crate's full suite.
-5. Stop. Refactoring belongs to review, not this cycle.
+5. **Refactor while green.** Clean up the code and tests this slice touched
+   without changing behavior; re-run the same test and the crate's full suite
+   after each refactor. Standalone refactoring with no behavior change belongs
+   to review, not this cycle.
 
 ## Output
 

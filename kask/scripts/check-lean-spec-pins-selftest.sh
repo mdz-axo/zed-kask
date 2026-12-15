@@ -10,11 +10,16 @@
 # Violation classes pinned:
 #   1. a positive pin that does not check        → FAIL, names the file
 #   2. a positive pin carrying a sorry            → FAIL, names the hole
-#   3. a negative control that checks clean      → FAIL, names the oracle
-#   4. a corpus with no negative controls         → FAIL, names the vacuity
-#   5. a corpus with no positive pins            → FAIL, names the vacuity
-#   6. an empty corpus                            → FAIL, names the emptiness
-#   7. a good corpus (clean positive + failing negative) → exit 0
+#   3. a positive pin with no per-theorem audit   → FAIL, names the theorem
+#   4. a positive pin with Lean.ofReduceBool      → FAIL, names the axiom
+#   5. a negative control that checks clean       → FAIL, names the oracle
+#   6. a negative control missing its .diag       → FAIL, names the sidecar
+#   7. a negative control with the wrong class    → FAIL, names the class
+#   8. a negative control with a declaration/DECL count mismatch → FAIL
+#   9. a corpus with no negative controls         → FAIL, names the vacuity
+#  10. a corpus with no positive pins            → FAIL, names the vacuity
+#  11. an empty corpus                            → FAIL, names the emptiness
+#  12. a good corpus (audited positive + declared-diagnostic negative) → exit 0
 set -euo pipefail
 
 KASK_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -53,22 +58,37 @@ ELAN
 chmod 700 "$fixture/elan/bin/elan"
 
 # Fake lean: classify fixture files by marker.
-#   GATE_FIXTURE_FAIL  → exit 1 (a positive carrying it must fail the gate)
-#   GATE_FIXTURE_SORRY → exit 0 with a sorry warning (must fail the gate)
-#   no marker          → exit 0 silently (a clean positive; a negative
-#                        control carrying it must fail the gate)
+#   GATE_FIXTURE_FAIL            → exit 1 with the generic decide diagnostic
+#   GATE_FIXTURE_SORRY           → exit 0 with a sorry warning
+#   GATE_FIXTURE_FORBIDDEN_AXIOM → exit 0 with a Lean.ofReduceBool audit
+#   otherwise                    → exit 0 and emit one axiom-free audit line
+#                                  per `#print axioms` in the file
 cat > "$fixture/fake/lean" <<'LEAN'
 #!/bin/bash
 file="${1:-}"
 [ -f "$file" ] || exit 1
-if grep -q GATE_FIXTURE_FAIL "$file"; then exit 1; fi
+if grep -q GATE_FIXTURE_FAIL "$file"; then
+    printf '%s\n' 'Tactic `decide` proved that the proposition' 'is false'
+    exit 1
+fi
 if grep -q GATE_FIXTURE_SORRY "$file"; then
     printf '%s\n' "-- warning: $file uses 'sorry'" >&2
 fi
+if grep -q GATE_FIXTURE_FORBIDDEN_AXIOM "$file"; then
+    printf '%s\n' "'t' depends on axioms: [Lean.ofReduceBool]"
+    exit 0
+fi
+sed -n 's/^#print axioms //p' "$file" | while IFS= read -r name; do
+    [ -n "$name" ] && printf "'%s' does not depend on any axioms\n" "$name"
+done
 exit 0
 LEAN
 chmod 700 "$fixture/fake/lean"
 export FAKE_LEAN="$fixture/fake/lean"
+
+write_neg_sidecar() { # <dir> <basename> <class> <decl literal>
+    printf 'CLASS=%s\nDECL=%s\n' "$3" "$4" > "$1/$(basename "$2" .lean).diag"
+}
 
 failures=0
 run_case() { # run_case <label> <dir> <expect_zero> <must_mention>
@@ -86,45 +106,79 @@ run_case() { # run_case <label> <dir> <expect_zero> <must_mention>
         echo "OK ($label)"
     else
         echo "FAIL ($label): rc=$rc expect_zero=$expect_zero mention='$must_mention'"
-        printf '%s\n' "$out" | tail -6
+        printf '%s\n' "$out" | tail -8
         failures=$((failures + 1))
     fi
 }
 
-# Case 7 first (the good corpus) — then every violation class.
-good="$fixture/lean-good";      mkdir -p "$good"
-printf 'clean positive\n' > "$good/pos.lean"
-printf 'GATE_FIXTURE_FAIL\n' > "$good/neg_negative_control.lean"
+# Case 12 first (the good corpus) — then every violation class.
+good="$fixture/lean-good"; mkdir -p "$good"
+printf 'theorem t : True := by trivial\n#print axioms t\n' > "$good/pos.lean"
+printf 'GATE_FIXTURE_FAIL\nexample : 1 = 2 := by decide\n' > "$good/neg_negative_control.lean"
+write_neg_sidecar "$good" neg_negative_control.lean 'Tactic `decide` proved that the proposition' 'is false'
 run_case "good corpus passes" "$good" yes
 
 bad_pos="$fixture/lean-bad-pos"; mkdir -p "$bad_pos"
-printf 'GATE_FIXTURE_FAIL\n' > "$bad_pos/pos.lean"
-printf 'GATE_FIXTURE_FAIL\n' > "$bad_pos/neg_negative_control.lean"
+printf 'GATE_FIXTURE_FAIL\nexample : 1 = 2 := by decide\n' > "$bad_pos/pos.lean"
+printf 'GATE_FIXTURE_FAIL\nexample : 1 = 2 := by decide\n' > "$bad_pos/neg_negative_control.lean"
+write_neg_sidecar "$bad_pos" neg_negative_control.lean 'Tactic `decide` proved that the proposition' 'is false'
 run_case "positive that does not check" "$bad_pos" no "does not check"
 
 sorry_pos="$fixture/lean-sorry"; mkdir -p "$sorry_pos"
 printf 'GATE_FIXTURE_SORRY\n' > "$sorry_pos/pos.lean"
-printf 'GATE_FIXTURE_FAIL\n' > "$sorry_pos/neg_negative_control.lean"
+printf 'GATE_FIXTURE_FAIL\nexample : 1 = 2 := by decide\n' > "$sorry_pos/neg_negative_control.lean"
+write_neg_sidecar "$sorry_pos" neg_negative_control.lean 'Tactic `decide` proved that the proposition' 'is false'
 run_case "positive carrying a sorry" "$sorry_pos" no "sorry"
 
+no_audit="$fixture/lean-no-audit"; mkdir -p "$no_audit"
+printf 'theorem t : True := by trivial\n' > "$no_audit/pos.lean"
+printf 'GATE_FIXTURE_FAIL\nexample : 1 = 2 := by decide\n' > "$no_audit/neg_negative_control.lean"
+write_neg_sidecar "$no_audit" neg_negative_control.lean 'Tactic `decide` proved that the proposition' 'is false'
+run_case "positive without per-theorem axiom audit" "$no_audit" no "no per-theorem axiom audit"
+
+forbidden="$fixture/lean-forbidden-axiom"; mkdir -p "$forbidden"
+printf 'GATE_FIXTURE_FORBIDDEN_AXIOM\ntheorem t : True := by trivial\n#print axioms t\n' > "$forbidden/pos.lean"
+printf 'GATE_FIXTURE_FAIL\nexample : 1 = 2 := by decide\n' > "$forbidden/neg_negative_control.lean"
+write_neg_sidecar "$forbidden" neg_negative_control.lean 'Tactic `decide` proved that the proposition' 'is false'
+run_case "positive carrying Lean.ofReduceBool" "$forbidden" no "forbidden axiom"
+
 passing_neg="$fixture/lean-passing-neg"; mkdir -p "$passing_neg"
-printf 'clean positive\n' > "$passing_neg/pos.lean"
+printf 'theorem t : True := by trivial\n#print axioms t\n' > "$passing_neg/pos.lean"
 printf 'clean negative control — must fail\n' > "$passing_neg/neg_negative_control.lean"
+write_neg_sidecar "$passing_neg" neg_negative_control.lean 'Tactic `decide` proved that the proposition' 'is false'
 run_case "negative control that checks clean" "$passing_neg" no "not an oracle"
 
+wrong_diag="$fixture/lean-wrong-diag"; mkdir -p "$wrong_diag"
+printf 'theorem t : True := by trivial\n#print axioms t\n' > "$wrong_diag/pos.lean"
+printf 'GATE_FIXTURE_FAIL\nexample : 1 = 2 := by decide\n' > "$wrong_diag/neg_negative_control.lean"
+write_neg_sidecar "$wrong_diag" neg_negative_control.lean 'omega could not prove the goal' 'is false'
+run_case "negative control with wrong diagnostic class" "$wrong_diag" no "declared diagnostic class"
+
+missing_diag="$fixture/lean-missing-diag"; mkdir -p "$missing_diag"
+printf 'theorem t : True := by trivial\n#print axioms t\n' > "$missing_diag/pos.lean"
+printf 'GATE_FIXTURE_FAIL\nexample : 1 = 2 := by decide\n' > "$missing_diag/neg_negative_control.lean"
+run_case "negative control missing its sidecar" "$missing_diag" no "no expected-diagnostics sidecar"
+
+count_mismatch="$fixture/lean-decl-count"; mkdir -p "$count_mismatch"
+printf 'theorem t : True := by trivial\n#print axioms t\n' > "$count_mismatch/pos.lean"
+printf 'GATE_FIXTURE_FAIL\nexample : 1 = 2 := by decide\n' > "$count_mismatch/neg_negative_control.lean"
+printf 'CLASS=Tactic `decide` proved that the proposition\nDECL=one\nDECL=two\n' > "$count_mismatch/neg_negative_control.diag"
+run_case "negative control declaration/DECL mismatch" "$count_mismatch" no "DECL line"
+
 no_neg="$fixture/lean-no-neg"; mkdir -p "$no_neg"
-printf 'clean positive\n' > "$no_neg/pos.lean"
+printf 'theorem t : True := by trivial\n#print axioms t\n' > "$no_neg/pos.lean"
 run_case "corpus with no negative controls" "$no_neg" no "no negative controls"
 
 no_pos="$fixture/lean-no-pos"; mkdir -p "$no_pos"
-printf 'GATE_FIXTURE_FAIL\n' > "$no_pos/neg_negative_control.lean"
+printf 'GATE_FIXTURE_FAIL\nexample : 1 = 2 := by decide\n' > "$no_pos/neg_negative_control.lean"
+write_neg_sidecar "$no_pos" neg_negative_control.lean 'Tactic `decide` proved that the proposition' 'is false'
 run_case "corpus with no positive pins" "$no_pos" no "no positive spec pins"
 
 empty="$fixture/lean-empty"; mkdir -p "$empty"
 run_case "empty corpus" "$empty" no "no .lean files"
 
 if [ "$failures" -eq 0 ]; then
-    echo "SELFTEST OK: lean spec-pins gate is alive (good corpus + all six violation classes pinned)"
+    echo "SELFTEST OK: lean spec-pins gate is alive (good corpus + all eleven violation classes pinned)"
     exit 0
 fi
 echo "SELFTEST FAIL: $failures case(s) did not behave as expected"

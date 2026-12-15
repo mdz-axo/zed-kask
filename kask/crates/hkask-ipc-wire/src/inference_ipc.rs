@@ -559,11 +559,19 @@ impl From<InferenceError> for InferenceErrorPayload {
             InferenceError::Connection(m) => ("Connection", m),
             InferenceError::Model(m) => ("Model", m),
             InferenceError::Generation(m) => ("Generation", m),
+            InferenceError::InvalidArgument(m) => ("InvalidArgument", m),
             InferenceError::Json(m) => ("Json", m),
             InferenceError::CircuitOpen(m) => ("CircuitOpen", m),
             InferenceError::VisionUnsupported(m) => ("VisionUnsupported", m),
             InferenceError::NotConfigured(m) => ("NotConfigured", m),
             InferenceError::Auth(m) => ("Auth", m),
+            InferenceError::Unknown { code, message } => {
+                return Self {
+                    code,
+                    message,
+                    status: None,
+                };
+            }
         };
         Self {
             code: code.to_string(),
@@ -581,12 +589,19 @@ impl From<InferenceErrorPayload> for InferenceError {
             "Connection" => InferenceError::Connection(e.message),
             "Model" => InferenceError::Model(e.message),
             "Generation" => InferenceError::Generation(e.message),
+            "InvalidArgument" | "invalid_argument" => InferenceError::InvalidArgument(e.message),
             "Json" => InferenceError::Json(e.message),
             "CircuitOpen" => InferenceError::CircuitOpen(e.message),
             "VisionUnsupported" => InferenceError::VisionUnsupported(e.message),
             "NotConfigured" => InferenceError::NotConfigured(e.message),
-            "Auth" => InferenceError::Auth(e.message),
-            _ => InferenceError::Generation(e.message),
+            "Auth" | "PermissionDenied" | "permission_denied" => InferenceError::Auth(e.message),
+            "Unavailable" | "unavailable" => InferenceError::Connection(e.message),
+            "RateLimited" | "rate_limited" => InferenceError::Overloaded(e.message),
+            "timeout" => InferenceError::Timeout(e.message),
+            code => InferenceError::Unknown {
+                code: code.to_string(),
+                message: e.message,
+            },
         }
     }
 }
@@ -597,6 +612,7 @@ mod tests {
         InferenceErrorPayload, InferenceMethod, InferenceOutcome, InferenceParams,
         InferenceRequest, InferenceResponse, NOSTR_SIGN_GRANT,
     };
+    use hkask_types::InferenceError;
 
     /// expect: the sign method and its outcome survive the wire, the method
     /// is spelled `sign_nostr_note`, and a request from a client that knows
@@ -678,5 +694,40 @@ mod tests {
         })
         .expect("serializes");
         assert_eq!(wire, r#"{"code":"Json","message":"malformed"}"#);
+    }
+
+    #[test]
+    fn recovery_significant_codes_and_unknown_codes_survive_the_wire() {
+        let invalid: InferenceError = InferenceErrorPayload {
+            code: "InvalidArgument".into(),
+            message: "bad request".into(),
+            status: None,
+        }
+        .into();
+        assert!(matches!(invalid, InferenceError::InvalidArgument(_)));
+        assert_eq!(InferenceErrorPayload::from(invalid).code, "InvalidArgument");
+
+        let denied: InferenceError = InferenceErrorPayload {
+            code: "PermissionDenied".into(),
+            message: "not authorized".into(),
+            status: None,
+        }
+        .into();
+        assert!(matches!(denied, InferenceError::Auth(_)));
+
+        let unknown: InferenceError = InferenceErrorPayload {
+            code: "FuturePolicy".into(),
+            message: "new refusal".into(),
+            status: None,
+        }
+        .into();
+        match &unknown {
+            InferenceError::Unknown { code, message } => {
+                assert_eq!(code, "FuturePolicy");
+                assert_eq!(message, "new refusal");
+            }
+            other => panic!("unknown code was collapsed: {other:?}"),
+        }
+        assert_eq!(InferenceErrorPayload::from(unknown).code, "FuturePolicy");
     }
 }

@@ -25,6 +25,32 @@ Beer, *Brain of the Firm* (1972) — the algedonic channel (`onto_anchor` → de
 - Proposal cards on the Algedonic review board await an operator verdict, or a `reg.skill` cluster needs disposition under the 2026-12-02 incident-record ruling.
 - A scheduled review window (default seven days) over skill execution and feedback is due.
 
+## Proposal intake (for proposing skills)
+
+All skill-change proposals enter the single **Algedonic review** board; there is
+no file fallback or second proposal queue. A proposing skill delegates the
+mechanics here and keeps its own evidence, measurement and verdict rules.
+
+1. Call `kanban_board_list` first. A failed lookup is a blocked filing, not an
+   absent board. Use the ID of the one board named `Algedonic review`; if none
+   matches, create it with `kanban_board_create` using that name, default
+   columns, and the shared `idempotency_key: "algedonic-review-board"` so
+   concurrent first use cannot create a second board. If more than one matches,
+   stop and request resolution rather than guessing.
+2. Call `kanban_task_create` with the board ID, a descriptive title, a
+   description carrying the target, full diff or complete prompt change,
+   evidence and its limits, missing evidence and verification criteria;
+   `criteria` listing the observable checks; `advances: []` unless citing a
+   known goal criterion; and a stable caller-supplied `idempotency_key` reused
+   unchanged on retries. Keep the returned card ID as the proposal reference.
+3. Attach existing output files or URLs with `kanban_task_add_deliverable`
+   when applicable. Never replace a failed board/card creation with a file, a
+   dated review note, or another board. An explicit operator direction may
+   re-target a filing; an agent-invented fallback may not.
+4. Intake is not acceptance. The card remains the durable review record; the
+   operator (or the Curator only under a recorded grant) decides it in the
+   gemba walk, and execution/verification follows step 10 below.
+
 ## Instructions
 
 ### SENSE — Read the worklist

@@ -33,6 +33,7 @@ bytes do not prove that a claim follows from them.
 | Step | Type | Oracle / critique |
 |------|------|-------------------|
 | Source discovery, quiesce, copy, seal, re-verify (§1) | D | `pgrep`/`lsof +D` process and handle checks, per-file SHA-256 comparison, manifest diff; the operator approval gate precedes all of it |
+| Preflight record read/write (§§1, 5) | D | `curator_memory_recall` / `memory_insert` (evidence-cited) |
 | Scan, reconcile, pointer resolution (§2) | D | the source reader's receipts, WL-1, the jq evidence validator |
 | Coverage measurement and windowing (§3) | D | WL-C, WL-0, byte-identical window concatenation |
 | Lens and perspective selection (§3) | P | operator checkpoint over the closed lens and perspective registries |
@@ -56,11 +57,13 @@ authorized for copying and where their data goes. A repeat run starts from the
 persistent preflight record, never from zero.
 
 Curator-resolved (state, don't ask):
-- Known inputs: read the persistent preflight record (memory entity
-  `listen:known-inputs`) for previously authorized offline copies
-  (path + manifest SHA-256), source profiles, conversation IDs, window
-  conventions and disclosure grants; reuse what still holds and re-ask only
-  what changed. Write new answers back at run end.
+- Known inputs: read the persistent preflight record with
+  `curator_memory_recall` (memory entity `listen:known-inputs`) for previously
+  authorized offline copies (path + manifest SHA-256), source profiles,
+  conversation IDs, window conventions and disclosure grants; reuse what
+  still holds and re-ask only what changed. Write new answers back at run end
+  with `memory_insert`, citing the h_mem of the run's approval turn as
+  evidence.
 - Window: interpret a relative window ("last N months") against the session
   date into fixed UTC bounds `[start, end)` and state the interpretation;
   undated rows are excluded from a date window.
@@ -290,7 +293,9 @@ and validation groups, added through skill maintenance.
 - Template: `listen/listen-map`.
 - Validation groups: `["themes","open_threads","learning_notes"]`.
 - Method: Braun & Clarke (2006) phases — familiarize, code, group recurring
-  signals, report. The default lens.
+  signals, report. This is a named adaptation: candidate-theme review and
+  theme definition/naming are folded into the operator's map review rather
+  than run as separate recursive passes. The default lens.
 
 ### Argument mapping
 
@@ -425,17 +430,33 @@ and preserve provisional status. No new unsupported claims. Keep measured covera
 and ledger alongside the map, not inside the model envelope. Count expected
 and validated windows from the ledger checked one-to-one against the actual
 window filenames (mismatched/missing/duplicate names are structural failures,
-not equal-count passes). For **WL-2**, `merged_valid` is the final validator
+not equal-count passes). Compute **`names_matched`** deterministically as an
+exact multiset comparison of the ledger's expected window filenames against
+the actual window directory — never from the map's narrative:
+
+```bash
+jq -en --argjson ledger "$ledger_window_names" --argjson actual "$actual_window_names" '
+  def names: type == "array" and length > 0 and all(.[]; type == "string" and test("\\S")) and ((unique | length) == length);
+  ($ledger | names) and ($actual | names) and (($ledger | sort) == ($actual | sort))
+'
+echo "jq_exit=$?"
+```
+
+`names_matched` is the printed JSON boolean; a nonzero `jq_exit` or `false`
+is a structural failure. For **WL-2**, `merged_valid` is the final validator
 exit/result, never an assertion from the map. Validator/ledger errors are
 false, not missing successes.
 
 ```lisp
-(if (and (> expected_windows 0) (= expected_windows validated_windows) merged_valid) (quote pass) (quote mismatch))
+(if (and (> expected_windows 0) (= expected_windows validated_windows) names_matched merged_valid) (quote pass) (quote mismatch))
 ```
 ```lisp-receipts
-{"gate":"WL-2","case":"verified-map","env":{"expected_windows":2,"validated_windows":2,"merged_valid":true},"expected":"pass"}
-{"gate":"WL-2","case":"missing-window","env":{"expected_windows":2,"validated_windows":1,"merged_valid":true},"expected":"mismatch"}
-{"gate":"WL-2","case":"counts-cannot-cancel-bad-pointers","env":{"expected_windows":2,"validated_windows":2,"merged_valid":false},"expected":"mismatch"}
+{"gate":"WL-2","case":"verified-map","env":{"expected_windows":2,"validated_windows":2,"names_matched":true,"merged_valid":true},"expected":"pass"}
+{"gate":"WL-2","case":"missing-window","env":{"expected_windows":2,"validated_windows":1,"names_matched":true,"merged_valid":true},"expected":"mismatch"}
+{"gate":"WL-2","case":"filename-mismatch-equal-counts","env":{"expected_windows":2,"validated_windows":2,"names_matched":false,"merged_valid":true},"expected":"mismatch"}
+{"gate":"WL-2","case":"duplicate-ledger-name","env":{"expected_windows":2,"validated_windows":2,"names_matched":false,"merged_valid":true},"expected":"mismatch"}
+{"gate":"WL-2","case":"null-names-matched","env":{"expected_windows":2,"validated_windows":2,"names_matched":null,"merged_valid":true},"expected":"mismatch"}
+{"gate":"WL-2","case":"counts-cannot-cancel-bad-pointers","env":{"expected_windows":2,"validated_windows":2,"names_matched":true,"merged_valid":false},"expected":"mismatch"}
 ```
 
 Use **WL-conv** with WL-2's `verdict` and 1-based `iteration` (from the local
@@ -534,9 +555,10 @@ copies, or approved downstream records. Do not promise or infer deletion there.
 
 Record the run's resolved inputs — conversation ID, source description,
 offline copy path + manifest SHA-256, window convention, and the disclosure
-grant with its date — to the persistent preflight record (memory entity
-`listen:known-inputs`) so the next run starts from knowledge. This record
-holds no message content.
+grant with its date — to the persistent preflight record with `memory_insert`
+(memory entity `listen:known-inputs`, citing the h_mem of the run's approval
+turn as evidence) so the next run starts from knowledge. This record holds no
+message content.
 
 ## 6. Compose reply — no dispatch
 

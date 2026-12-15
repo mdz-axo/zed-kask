@@ -34,11 +34,6 @@ wasmtime::component::bindgen!({
     },
 });
 
-mod settings {
-    #![allow(dead_code)]
-    include!(concat!(env!("OUT_DIR"), "/since_v0.5.0/settings.rs"));
-}
-
 pub type ExtensionWorktree = Arc<dyn WorktreeDelegate>;
 pub type ExtensionProject = Arc<dyn ProjectDelegate>;
 pub type ExtensionKeyValueStore = Arc<dyn KeyValueStoreDelegate>;

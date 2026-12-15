@@ -152,6 +152,30 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         authority: "operator approval 2026-09-15 of the Inference Regulation Loop Completion plan",
     },
     DerivedConcept {
+        term: "regulation_intervention",
+        aliases: &[],
+        identity: "one retained algedonic Escalate condition opened as a pending review obligation, keyed by condition and bound to at most one Algedonic review card",
+        definition: "The loop-owned record of one retained algedonic Escalate condition awaiting an observed terminal outcome. It is opened idempotently per condition, bound to the review card that carries it, and resolved exactly once; it is not a proposal, not merely a delivery receipt, and not a claim that the condition recovered. In zed-kask it is the OutcomeLedger open entry and the pending stock of outcome coverage.",
+        constituents: &[
+            "algedonic_signal",
+            "intervention_receipt",
+            "cybernetic_feedback_loop",
+        ],
+        authority: "operator ruling 2026-12-14 (F-04 outcome-producer follow-up); hkask-regulation OutcomeLedger (82dd81fa5c), F-04 (3411c37f0c, ac2fe77601); Beer, Brain of the Firm (1972) via algedonic_signal; Wiener/Ashby via cybernetic_feedback_loop",
+    },
+    DerivedConcept {
+        term: "regulation_outcome",
+        aliases: &[],
+        identity: "the terminal observed state of one regulation intervention — verified, failed, or unknown — recorded exactly once with cited evidence",
+        definition: "The loop-observed terminal outcome of a regulation intervention: verified when the correlated Algedonic review card reached the verification-gated Done column (a kanban_task_verify receipt exists by construction; its evidence is caller-supplied, not native human acceptance), failed reserved for an explicit negative verdict, or unknown when the bound card was absent from a successfully-read board. Unknown is terminal and excluded from the coverage denominator; no time-based expiry exists; a failed board read is no observation. It is not metric re-sensing, native human acceptance, or causal efficacy.",
+        constituents: &[
+            "regulation_intervention",
+            "observed_recovery",
+            "intervention_receipt",
+        ],
+        authority: "operator ruling 2026-12-14 (F-04 outcome-producer follow-up); hkask-regulation OutcomeLedger (82dd81fa5c), F-04 (3411c37f0c, ac2fe77601)",
+    },
+    DerivedConcept {
         term: "observed_recovery",
         aliases: &["inference observed recovery"],
         identity: "later fresh observation reports return from degraded control state to healthy control state",
@@ -2766,6 +2790,8 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "phase change",
             "phase boundary",
             "phase crossover",
+            "critical transition",
+            "first order transition",
         ],
         identity: "a qualitative change in a system's macroscopic state as a control parameter crosses a boundary: nonanalytic thermodynamic behavior (continuous) or phase coexistence with hysteresis (first-order)",
         definition: "Ehrenfest classification as sharpened by Onsager and Wilson: a continuous transition is marked by a vanishing order parameter and diverging susceptibility/correlation length; a first-order transition by discontinuous order parameter, coexistence, and hysteresis. In zed-kask it names the class of phenomenon the `patterns` skill diagnoses, never a license to call every regime shift a phase transition without an order parameter, a control parameter and a signature. The nameable violation: 'tipping point' used as an unanchored metaphor for any sudden change.",
@@ -2870,6 +2896,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "turing pattern formation",
             "turing instability",
             "reaction-diffusion pattern",
+            "reaction diffusion",
         ],
         identity: "stable spatial patterns arising when a homogeneous steady state of a reaction-diffusion system destabilizes under differential diffusion (activator-inhibitor), selecting a characteristic wavelength",
         definition: "Turing's 1952 mechanism: diffusion, normally homogenizing, destabilizes a well-mixed homogeneous state when the inhibitor diffuses sufficiently faster than the activator, yielding stationary periodic patterns (spots, stripes, labyrinths) with a selected wavelength. In zed-kask it is the reference for spot/stripe biological and chemical pattern claims: requires a candidate activator/inhibitor pair and a wavelength selection mechanism — a static pattern with no candidate kinetics is analogy, not diagnosis. The nameable violation: stripes 'look Turing' with no activator/inhibitor and no wavelength argument.",
@@ -3408,6 +3435,28 @@ mod tests {
             assert_eq!(concept.term, expected_term);
             assert!(concept.authority.contains("2026-11-20"));
             assert!(!concept.constituents.is_empty());
+        }
+    }
+
+    #[test]
+    fn regulation_outcome_ruling_resolves_with_authority() {
+        for (query, expected_term) in [
+            ("regulation intervention", "regulation_intervention"),
+            ("regulation_intervention", "regulation_intervention"),
+            ("regulation outcome", "regulation_outcome"),
+            ("regulation_outcome", "regulation_outcome"),
+        ] {
+            let concept = resolve_derived(query)
+                .unwrap_or_else(|| panic!("{query} must resolve in derived registry"));
+            assert_eq!(concept.term, expected_term);
+            assert!(concept.authority.contains("2026-12-14"));
+            for constituent in concept.constituents {
+                let resolved = crate::term_resolution::resolve_term(constituent);
+                assert_ne!(
+                    resolved.tier, "core",
+                    "constituent {constituent:?} fell to coarse core: {resolved:?}"
+                );
+            }
         }
     }
 
@@ -5383,7 +5432,17 @@ mod tests {
     #[test]
     fn patterns_ruling_2026_12_01_resolves_above_core_with_authority() {
         let cases: &[(&str, &[&str])] = &[
-            ("phase_transition", &["phase transition", "phase change"]),
+            (
+                "phase_transition",
+                &[
+                    "phase transition",
+                    "phase change",
+                    "critical transition",
+                    "critical_transition",
+                    "first order transition",
+                    "first_order_transition",
+                ],
+            ),
             ("order_parameter", &["order parameter"]),
             (
                 "renormalization_group",
@@ -5403,7 +5462,12 @@ mod tests {
             ("collective_motion", &["collective motion", "flocking"]),
             (
                 "reaction_diffusion_pattern",
-                &["turing pattern", "reaction-diffusion pattern"],
+                &[
+                    "turing pattern",
+                    "reaction-diffusion pattern",
+                    "reaction diffusion",
+                    "reaction_diffusion",
+                ],
             ),
             (
                 "kuramoto_synchronization",

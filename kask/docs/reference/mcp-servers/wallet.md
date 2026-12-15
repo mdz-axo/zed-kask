@@ -1,7 +1,7 @@
 ---
 title: "Wallet MCP Server (`hkask-mcp-wallet`) — Reference"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-11
+last_updated: 2026-12-14
 version: "0.42.2"
 status: "Active"
 domain: "Wallet / Payments"
@@ -54,3 +54,12 @@ Pinned by `tool_surface_pin!` against `hkask_types::wallet_wire::WALLET_TOOL_NAM
 | `wallet_won_settle` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | Verifies a WoN settlement transaction against its Condition and Commit and a caller-supplied chain snapshot, then requests mandatory native editor approval of the exact transaction. Does not sign or broadcast, and needs no wallet keys, so it works while the wallet DB is locked (`kask/mcp-servers/hkask-mcp-wallet/src/server.rs`, `src/won_settlement.rs`). |
 
 **Balance and mint resilience.** `wallet_balance` is per-mint fault-isolated: a mint that cannot be read appears in `mints` with an `error` field and zero balances, and the report totals exclude it rather than failing the whole read (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:850-927`). A configured NWC balance-query failure is surfaced as `nwc_error`, distinct from `nwc_configured: false` (`engine.rs:931-953`). Every Cashu mint call is bounded by `HKASK_WALLET_MINT_TIMEOUT_SECS` (default 30 s) through `TimeoutMintConnector` (`engine.rs:73-98`, `:104-230`), and mint DNS resolution has its own deadline; the CDK default transport has no request timeout of its own.
+
+**Error fidelity across IPC.** Remote wallet calls preserve `invalid_argument`,
+`permission_denied`, `failed_precondition`, `not_found`, and other typed MCP
+kinds instead of collapsing them into retryable `unavailable` responses.
+Approval-specific `Conflict`, `PolicyDenied`, and `InvalidArgument` codes use
+the same mapper as the local approval path. An unrecognized future code is
+reported as an explicit internal/unknown failure, not as a transient outage;
+legacy leading-`[CODE]` messages retain the same anti-spoofing and
+transport-vs-definite-refusal rules.

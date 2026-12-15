@@ -286,15 +286,23 @@ anchor class: one blog-documented case, no published mechanism, no benchmark).
   causal component are the established failure class — the anchor case's
   Gemma control (wrong arithmetic has *"no single component to switch off"*,
   per the source's own framing, **T3 blog-documented**).
-- **Scale axis — a threshold, not a gradient.** Cross-model steering transfer
-  shows *"a suggestive discontinuity near 1.7B parameters"*: at ≥1.7B, 47–49%
-  of cross-model feature pairs validate (Pearson r ≥ 0.60, Procrustes
-  cosines 0.895–0.956); *"alignment degrades sharply below 0.8B"*; a single
-  universal vector achieved 67.3% in 4 of 5 models; transfer also fails under
-  generation instability (Agarwal 2026, abstract extracted in run B; KB `P07`
-  in the extended KB). The domain's validated cross-model zone is ≥1.7B;
-  **the skill's anchor model (0.8B) sits below it** — small-model editing is
-  the least-supported region of the map.
+- **Scale axis — a reported conditional transition region, not an established
+  threshold.** Cross-model steering transfer shows *"a suggestive discontinuity
+  near 1.7B parameters"*: at ≥1.7B, 47–49% of cross-model feature pairs validate
+  (Pearson r ≥ 0.60, Procrustes cosines 0.895–0.956); *"alignment degrades
+  sharply below 0.8B"*; a single universal vector achieved 67.3% in 4 of 5
+  models; transfer also fails under generation instability (Agarwal 2026,
+  abstract extracted in run B; KB `P07` in the extended KB). Treat ≥1.7B as
+  Agarwal's reported validation region, not a domain-wide validated zone: this
+  is one source's abstract-extracted observation with generation-stability
+  conditions, not a tiered pattern claim with a rival, discriminator and
+  falsifier. **The skill's anchor model (0.8B) sits below that reported
+  region** — small-model editing is the least-supported region of the map.
+  Before upgrading the region to a threshold, require an independent
+  preregistered scale sweep across several model families and held-out sizes
+  bracketing 0.8B and 1.7B, with a fixed transfer method, generation-stability
+  controls, and out-of-sample tests that locate the transition and discriminate
+  it from smooth degradation and no-transition rivals.
 - **Family axis.** Transfer crosses Llama/Qwen/Gemma via learned mappings of
   *"shared activation spaces"* — backdoor removal and refusal steering both
   transfer, and smaller models can align larger ones (Oozeer et al., ICML
@@ -470,10 +478,11 @@ program, carried from the prior session's ranked agenda:
    belief-depth probes (scope conditions now verified, run D) and circuit
    analysis of looping-vs-progressing traces, with §7's loop-formation
    literature as the retrieval base.
-2. **Whether direction-transfer survives below the 1.7B threshold** —
+2. **Whether direction-transfer survives in the anchor's sub-1.7B region** —
    testable via donor→target direction-transfer with the skill's own
-   paired-answer verification; Agarwal's threshold numbers (run B) are the
-   standing negative caveat for the 0.8B anchor.
+   paired-answer verification; Agarwal's reported near-1.7B discontinuity
+   (run B) is the standing single-study caveat for the 0.8B anchor, not an
+   established cutoff.
 3. **Porting the fact-editing verification constructs** (ripple, multi-hop,
    belief depth) to capability edits, with the withdrawn EVK as the
    cautionary design review.

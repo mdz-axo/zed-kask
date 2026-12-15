@@ -11026,6 +11026,7 @@ impl ThreadView {
         else {
             return div();
         };
+        let authorization_kind = request.legacy_kind();
         match options {
             PermissionOptions::Flat(options) => self.render_permission_buttons_flat(
                 session_id,
@@ -11035,6 +11036,7 @@ impl ThreadView {
                 request.id,
                 focus_handle,
                 allow_disabled,
+                authorization_kind,
                 cx,
             ),
             PermissionOptions::Dropdown(choices) => self.render_permission_buttons_with_dropdown(
@@ -11047,6 +11049,7 @@ impl ThreadView {
                 tool_call_id.clone(),
                 focus_handle,
                 allow_disabled,
+                authorization_kind,
                 cx,
             ),
             PermissionOptions::DropdownWithPatterns {
@@ -11063,6 +11066,7 @@ impl ThreadView {
                 tool_call_id.clone(),
                 focus_handle,
                 allow_disabled,
+                authorization_kind,
                 cx,
             ),
         }
@@ -11079,8 +11083,11 @@ impl ThreadView {
         tool_call_id: acp_v2::ToolCallId,
         focus_handle: &FocusHandle,
         allow_disabled: bool,
+        authorization_kind: Option<acp_thread::AuthorizationKind>,
         cx: &Context<Self>,
     ) -> Div {
+        let keyboard_actions =
+            authorization_kind != Some(acp_thread::AuthorizationKind::ActionChoice);
         let selection = self
             .conversation
             .read(cx)
@@ -11153,7 +11160,7 @@ impl ThreadView {
                                     .color(Color::Success),
                             )
                             .label_size(LabelSize::Small)
-                            .when(is_first && !allow_disabled, |this| {
+                            .when(is_first && !allow_disabled && keyboard_actions, |this| {
                                 this.key_binding(
                                     KeyBinding::for_action_in(
                                         &AllowOnce as &dyn Action,
@@ -11184,7 +11191,7 @@ impl ThreadView {
                                     .color(Color::Error),
                             )
                             .label_size(LabelSize::Small)
-                            .when(is_first, |this| {
+                            .when(is_first && keyboard_actions, |this| {
                                 this.key_binding(
                                     KeyBinding::for_action_in(
                                         &RejectOnce as &dyn Action,
@@ -11463,6 +11470,29 @@ impl ThreadView {
             .into_any_element()
     }
 
+    pub(super) fn permission_option_action(
+        authorization_kind: Option<acp_thread::AuthorizationKind>,
+        option_id: &acp_v2::PermissionOptionId,
+        option_kind: &acp_v2::PermissionOptionKind,
+        is_retry: bool,
+    ) -> Option<&'static dyn Action> {
+        if is_retry || authorization_kind == Some(acp_thread::AuthorizationKind::ActionChoice) {
+            return None;
+        }
+        match option_kind {
+            acp_v2::PermissionOptionKind::AllowOnce => Some(&AllowOnce as &dyn Action),
+            acp_v2::PermissionOptionKind::AllowAlways => {
+                if option_id.0.as_ref() == acp_thread::SandboxPermission::AllowThread.as_id() {
+                    None
+                } else {
+                    Some(&AllowAlways as &dyn Action)
+                }
+            }
+            acp_v2::PermissionOptionKind::RejectOnce => Some(&RejectOnce as &dyn Action),
+            acp_v2::PermissionOptionKind::RejectAlways | _ => None,
+        }
+    }
+
     fn render_permission_buttons_flat(
         &self,
         session_id: acp_v2::SessionId,
@@ -11472,6 +11502,7 @@ impl ThreadView {
         request_id: PermissionRequestId,
         focus_handle: &FocusHandle,
         allow_disabled: bool,
+        authorization_kind: Option<acp_thread::AuthorizationKind>,
         cx: &Context<Self>,
     ) -> Div {
         let mut seen_kinds: ArrayVec<acp_v2::PermissionOptionKind, 3, u8> = ArrayVec::new();
@@ -11493,47 +11524,35 @@ impl ThreadView {
                         // keybinding.
                         let is_retry = option.option_id.0.as_ref()
                             == acp_thread::SANDBOX_FALLBACK_RETRY_OPTION_ID;
-                        let (icon, action) = if is_retry {
-                            (
-                                Icon::new(IconName::RotateCcw)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted),
-                                None,
-                            )
+                        let icon = if is_retry {
+                            Icon::new(IconName::RotateCcw)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted)
                         } else {
                             match &option.kind {
-                                acp_v2::PermissionOptionKind::AllowOnce => (
+                                acp_v2::PermissionOptionKind::AllowOnce => {
                                     Icon::new(IconName::Check)
                                         .size(IconSize::XSmall)
-                                        .color(Color::Success),
-                                    Some(&AllowOnce as &dyn Action),
-                                ),
-                                acp_v2::PermissionOptionKind::AllowAlways => (
+                                        .color(Color::Success)
+                                }
+                                acp_v2::PermissionOptionKind::AllowAlways => {
                                     Icon::new(IconName::CheckDouble)
                                         .size(IconSize::XSmall)
-                                        .color(Color::Success),
-                                    if option.option_id.0.as_ref()
-                                        == acp_thread::SandboxPermission::AllowThread.as_id()
-                                    {
-                                        None
-                                    } else {
-                                        Some(&AllowAlways as &dyn Action)
-                                    },
-                                ),
-                                acp_v2::PermissionOptionKind::RejectOnce => (
-                                    Icon::new(IconName::Close)
-                                        .size(IconSize::XSmall)
-                                        .color(Color::Error),
-                                    Some(&RejectOnce as &dyn Action),
-                                ),
-                                acp_v2::PermissionOptionKind::RejectAlways | _ => (
-                                    Icon::new(IconName::Close)
-                                        .size(IconSize::XSmall)
-                                        .color(Color::Error),
-                                    None,
-                                ),
+                                        .color(Color::Success)
+                                }
+                                acp_v2::PermissionOptionKind::RejectOnce
+                                | acp_v2::PermissionOptionKind::RejectAlways
+                                | _ => Icon::new(IconName::Close)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Error),
                             }
                         };
+                        let action = Self::permission_option_action(
+                            authorization_kind,
+                            &option.option_id,
+                            &option.kind,
+                            is_retry,
+                        );
 
                         // An "allow" choice is disabled while a surprising-Unicode
                         // warning is unacknowledged; "deny"/"retry" stay enabled.

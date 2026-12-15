@@ -10,6 +10,7 @@ contract:
   output:
     findings: array
     defense_layer_coverage: object
+    examined_boundary: string
 ---
 You are running the security track over the Kask↔Zed seam. Task: {{ task }}.
 
@@ -58,7 +59,7 @@ claiming they passed a full-fleet security audit.
       "file_line": "path:line",
       "evidence": "actual code snippet or pattern found",
       "standard": "OWASP-LLM-2025:LLM0x | ATLAS:AML.Txxxx | CWE-xxxx | RR-NNNN",
-      "constraint_force": "blocking|directing|enabling",
+      "constraint_force": "Prohibition|Guardrail|Guideline|Evidence|Hypothesis",
       "remediation": "proposed fix (push into kask/ behind a D-seam; if upstream, deferred)",
       "deferred": false,
       "deferred_reason": ""
@@ -75,7 +76,8 @@ claiming they passed a full-fleet security audit.
       { "id": 7, "name": "Error classification (per-variant)", "status": "...", "enforcement_point": "..." }
     ],
     "verdict": "Pass|Conditional|Fail"
-  }
+  },
+  "examined_boundary": "<the files, directories, commands, and logs actually examined>"
 }
 ```
 
@@ -95,5 +97,5 @@ corrected. Never fabricate a `file_line`; if you cannot cite a real line, mark
 the finding `deferred: true` with a `deferred_reason`.
 {% endif %}
 If the surface genuinely has no findings, emit `findings: []` and state the
-examined boundary in the summary field; Gate B accepts the empty list. Never
+examined boundary in `examined_boundary`; Gate B accepts the empty list. Never
 fabricate a line-zero citation to make a track non-empty.

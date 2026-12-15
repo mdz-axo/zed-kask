@@ -263,7 +263,18 @@ When improvement work has no single named target — the operator asked for self
 
 ### Proposal card handoff (all improvement pathways)
 
-Use only **Algedonic review** for proposals. `kanban_board_list` must succeed before treating the board as absent: use the unique matching board ID, create it with `kanban_board_create` (name `Algedonic review`, default columns, shared `idempotency_key: "algedonic-review-board"`) if none matches, or stop on ambiguous matches. For `kanban_task_create`, supply that board ID, a title identifying the target and change, a description with the full proposed diff (or the complete prompt change), evidence and its limits, and verification criteria; set `criteria` to observable checks, `advances: []` unless a known goal criterion is cited, and reuse the same `idempotency_key` on retries. Keep the returned card ID and attach existing artifacts with `kanban_task_add_deliverable` when relevant. A failed lookup or write blocks filing; never create a file proposal or dated review note. When the experiment registry is used, read `lineage_read` after `experiment_propose` and before `experiment_seal`, and record the returned `reliability` block (score, flags, rationale) in the card description. The assessment is advisory: it never blocks declaration or sealing, and its thresholds are operator-tunable settings.
+File through `algedonic-review` **Proposal intake**, which owns board
+lookup/creation, the shared board idempotency key, required card fields,
+attachments, the returned card ID, and blocked-filing behavior. Keep that card
+ID as `proposal_card_id` and as `algedonic_reference` for a later
+`selection_record`. Include the full diff or complete prompt change, evidence
+and its limits, goal ID, and verification criteria in the description, and
+attach existing artifacts when relevant. When the experiment registry is
+used, read `lineage_read` after `experiment_propose` and before
+`experiment_seal`, and record the returned `reliability` block (score, flags,
+rationale) in the card description. That assessment is advisory: it never
+blocks declaration or sealing, and its thresholds are operator-tunable
+settings.
 
 ### si-propose-or-discard (PDCA Act)
 

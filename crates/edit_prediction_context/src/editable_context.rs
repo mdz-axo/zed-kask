@@ -965,14 +965,6 @@ fn row_aligned_end(point: Point) -> Point {
     }
 }
 
-#[allow(dead_code)]
-fn push_context_source(context_sources: &mut Vec<ContextSource>, context_source: ContextSource) {
-    if !context_sources.contains(&context_source) {
-        context_sources.push(context_source);
-        context_sources.sort_by_key(|context_source| context_source_order(*context_source));
-    }
-}
-
 fn context_source_order(context_source: ContextSource) -> usize {
     match context_source {
         ContextSource::Lsp => 0,

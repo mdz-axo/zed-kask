@@ -168,11 +168,13 @@ and follow the ruling path; never invent a missing definition.
 | Translation — classify | P | Phase 4 checks; the operator |
 | Translation — reconcile | D | the `lisp_eval` step-count form in the translation entry; bound: two re-renders |
 
-This skill's own provenance: the Phase 0–5 loop copies Deming's PDCA; the
-artifact contract adapts `skill-maintenance`'s S1–S15/T1–T5 criteria;
-Phase 0's routing adapts `skill-discovery`'s route phase; the
-ontology-anchoring procedure and the teaching patterns are project
-machinery (unanchored).
+This skill's own provenance: the Phase 0–5 loop is a project PDCA adaptation,
+not Deming's PDSA cycle — the Deming Institute states that "Dr. Deming
+emphasized the PDSA Cycle, not the PDCA Cycle", with Study rather than Check
+(`https://deming.org/explore/pdsa/`); the artifact contract adapts
+`skill-maintenance`'s S1–S15/T1–T5 criteria; Phase 0's routing adapts
+`skill-discovery`'s route phase; the ontology-anchoring procedure and the
+teaching patterns are project machinery (unanchored).
 
 ## PDCA Loop
 
@@ -233,8 +235,7 @@ Run once, before any research or writing. A new skill that duplicates or belongs
 
 1. Capture the skill's purpose from the user's natural-language
    description, informed by the research phase.
-2. Choose a name: lowercase, hyphenated, 2-40 characters, verb-noun or
-   noun-noun, no reserved prefixes.
+2. Choose a name: ASCII lowercase letters/digits with single hyphen separators, 2-40 characters, verb-noun or noun-noun, no reserved prefixes.
 3. Specify the PDCA phases — these emerge from the research phase, not
    from a generic template. Each phase is grounded in an ontological anchor.
 4. Identify which skills this skill will compose (delegates via `skill` tool). If it runs 3+ peer skills on one task and needs their outputs merged, compose `skill-bundler` for the merge rather than writing a merge step.
@@ -294,14 +295,51 @@ Generate the skill artifacts:
      Phase 4.
    - The expected JSON output shape.
 3. **Pre-check before handing over:** verify naming rules and Registry Templates row parity in `lisp_eval` gate **`CS-1`**:
-   - form: `(and (stringp sk_name) (>= (length sk_name) 2) (<= (length sk_name) 40) (not (starts-with "hkask-" sk_name)) (not (starts-with "regulation-" sk_name)) (not (starts-with "mcp-" sk_name)) (numberp templates_count) (>= templates_count 0) (numberp registry_rows_count) (= templates_count registry_rows_count))`
-   - env: `{ "sk_name": <proposed skill name>, "templates_count": <written .j2 count>, "registry_rows_count": <Registry Templates table row count> }`
+   - form:
+     ```lisp
+     (begin
+       (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x))))))
+       (define all-strings (lambda (xs) (if (is_null xs) t (and (stringp (car xs)) (all-strings (cdr xs))))))
+       (define unique (lambda (xs) (if (is_null xs) t (and (not (member (car xs) (cdr xs))) (unique (cdr xs))))))
+       (define subset (lambda (a b) (if (is_null a) t (and (member (car a) b) (subset (cdr a) b)))))
+       (and (stringp sk_name)
+            (ascii-name-ok sk_name)
+            (>= (length sk_name) 2)
+            (<= (length sk_name) 40)
+            (not (starts-with "-" sk_name))
+            (not (ends-with "-" sk_name))
+            (not (string-contains "--" sk_name))
+            (not (starts-with "hkask-" sk_name))
+            (not (starts-with "regulation-" sk_name))
+            (not (starts-with "mcp-" sk_name))
+            (is-array installed_names)
+            (all-strings installed_names)
+            (not (member sk_name installed_names))
+            (is-array template_files)
+            (is-array registry_rows)
+            (all-strings template_files)
+            (all-strings registry_rows)
+            (unique template_files)
+            (unique registry_rows)
+            (= (length template_files) (length registry_rows))
+            (subset template_files registry_rows)))
+     ```
+   - env: `{ "sk_name": <proposed skill name>, "template_files": [<basenames from the written .j2 files>], "registry_rows": [<basenames from the Registry Templates table>], "installed_names": [<installed skill directory names>] }`. `template_files`, `registry_rows`, and `installed_names` come from the filesystem/directory listing and the table, not model-typed counts; equal lengths with different names fail. `ascii-name-ok` is the interpreter's non-empty ASCII lowercase/digit/hyphen allowlist; CS-1's own checks add shape, length, reserved prefixes, and uniqueness, so no shell producer is involved.
    - receipts:
      ```lisp-receipts
-     {"gate":"CS-1","case":"valid-name-and-parity","env":{"sk_name":"my-skill","templates_count":2,"registry_rows_count":2},"expected":true}
-     {"gate":"CS-1","case":"reserved-prefix-refused","env":{"sk_name":"hkask-foo","templates_count":2,"registry_rows_count":2},"expected":false}
-     {"gate":"CS-1","case":"short-name-refused","env":{"sk_name":"a","templates_count":2,"registry_rows_count":2},"expected":false}
-     {"gate":"CS-1","case":"row-mismatch-refused","env":{"sk_name":"my-skill","templates_count":2,"registry_rows_count":1},"expected":false}
+     {"gate":"CS-1","case":"valid-name-and-parity","env":{"sk_name":"my-skill","template_files":["foo.j2","bar.j2"],"registry_rows":["foo.j2","bar.j2"],"installed_names":["other-skill"]},"expected":true}
+     {"gate":"CS-1","case":"reserved-prefix-refused","env":{"sk_name":"hkask-foo","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"short-name-refused","env":{"sk_name":"a","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"row-mismatch-refused","env":{"sk_name":"my-skill","template_files":["foo.j2"],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"false-parity-same-count-different-names","env":{"sk_name":"my-skill","template_files":["foo.j2","bar.j2"],"registry_rows":["foo.j2","baz.j2"],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"uppercase-name-refused","env":{"sk_name":"My-skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"underscore-name-refused","env":{"sk_name":"my_skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"leading-hyphen-refused","env":{"sk_name":"-my-skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"double-hyphen-refused","env":{"sk_name":"my--skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"punctuation-name-refused","env":{"sk_name":"my@skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"non-ascii-name-refused","env":{"sk_name":"café","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"name-collision-refused","env":{"sk_name":"my-skill","template_files":[],"registry_rows":[],"installed_names":["my-skill"]},"expected":false}
+     {"gate":"CS-1","case":"non-list-installed-names-fails","env":{"sk_name":"my-skill","template_files":[],"registry_rows":[],"installed_names":"oops"},"expected":false}
      ```
    Write the templates, then run
    `bash kask/scripts/audit/skill-corpus-prescreen.sh` and
@@ -321,10 +359,46 @@ retrieval → the MCP tool, composition → `skill`, prompts →
 `render_template`, files → `read_file`/`write_file`/`edit_file`). Mark any
 source concept with no kask equivalent `[unresolved: no kask equivalent for
 <source_ref>]` instead of inventing one. Reconcile the returned
-`translation_summary` with `lisp_eval`: form
-`(= source_steps (+ steps_mapped (length unresolved_concepts)))`; a false
-result means a source step was silently dropped — re-render before Phase 4,
-at most twice; a third false result stops the translation and reports the
+`translation_summary` with `lisp_eval`:
+- env: `{ "source_step_ids": ["S1", ...], "step_ledger": [{"source_step_id": "S1", "status": "mapped|unresolved", "target": "<instruction anchor or unresolved marker>"}], "unresolved_concepts": [...] }`. `source_step_ids` is the caller's stable ID list for every source process step; the ledger must contain exactly one row per ID with one terminal status. `unresolved_concepts` is a separate concept-level annotation and never counts toward step coverage.
+- form:
+  ```lisp
+  (begin
+    (define is-array (lambda (x) (or (eq x (list)) (and (listp x) (not (is_null x))))))
+    (define nonblank (lambda (v) (and (stringp v) (not (string= v "")))))
+    (define all-ids (lambda (xs) (if (is_null xs) t (and (nonblank (car xs)) (all-ids (cdr xs))))))
+    (define unique (lambda (xs) (if (is_null xs) t (and (not (member (car xs) (cdr xs))) (unique (cdr xs))))))
+    (define subset (lambda (a b) (if (is_null a) t (and (member (car a) b) (subset (cdr a) b)))))
+    (define same-set (lambda (a b) (and (unique a) (unique b) (= (length a) (length b)) (subset a b))))
+    (define row-valid (lambda (r) (and (listp r) (not (is_null r)) (nonblank (assoc "source_step_id" r)) (member (assoc "status" r) (list "mapped" "unresolved")) (nonblank (assoc "target" r)))))
+    (define rows-valid (lambda (rs) (if (is_null rs) t (and (row-valid (car rs)) (rows-valid (cdr rs))))))
+    (define row-ids (lambda (rs) (if (is_null rs) (list) (cons (assoc "source_step_id" (car rs)) (row-ids (cdr rs))))))
+    (define mapped-count (lambda (rs) (if (is_null rs) 0 (+ (if (string= (assoc "status" (car rs)) "mapped") 1 0) (mapped-count (cdr rs))))))
+    (if (and (is-array source_step_ids) (all-ids source_step_ids) (unique source_step_ids)
+             (is-array step_ledger) (rows-valid step_ledger)
+             (same-set source_step_ids (row-ids step_ledger))
+             (is-array unresolved_concepts))
+        (list (list "ok" t)
+              (list "source_steps" (length source_step_ids))
+              (list "steps_mapped" (mapped-count step_ledger))
+              (list "unresolved_steps" (- (length source_step_ids) (mapped-count step_ledger)))
+              (list "unresolved_concepts" (length unresolved_concepts)))
+        "invalid_translation_ledger"))
+  ```
+- receipts:
+  ```lisp-receipts
+  {"gate":"CS-translate","case":"complete-ledger","env":{"source_step_ids":["S1","S2"],"step_ledger":[{"source_step_id":"S1","status":"mapped","target":"Phase 1"},{"source_step_id":"S2","status":"mapped","target":"Phase 2"}],"unresolved_concepts":[]},"expected":{"ok":true,"source_steps":2,"steps_mapped":2,"unresolved_steps":0,"unresolved_concepts":0}}
+  {"gate":"CS-translate","case":"unresolved-step-is-terminal","env":{"source_step_ids":["S1","S2"],"step_ledger":[{"source_step_id":"S1","status":"mapped","target":"Phase 1"},{"source_step_id":"S2","status":"unresolved","target":"[unresolved: no kask equivalent for source_ref]"}],"unresolved_concepts":["[unresolved: no kask equivalent for source_ref]"]},"expected":{"ok":true,"source_steps":2,"steps_mapped":1,"unresolved_steps":1,"unresolved_concepts":1}}
+  {"gate":"CS-translate","case":"dropped-step-fails","env":{"source_step_ids":["S1","S2"],"step_ledger":[{"source_step_id":"S1","status":"mapped","target":"Phase 1"}],"unresolved_concepts":[]},"expected":"invalid_translation_ledger"}
+  {"gate":"CS-translate","case":"extra-concepts-cannot-mask-dropped-step","env":{"source_step_ids":["S1","S2"],"step_ledger":[{"source_step_id":"S1","status":"mapped","target":"Phase 1"}],"unresolved_concepts":["[unresolved: A]","[unresolved: B]"]},"expected":"invalid_translation_ledger"}
+  {"gate":"CS-translate","case":"duplicate-ledger-id-fails","env":{"source_step_ids":["S1","S2"],"step_ledger":[{"source_step_id":"S1","status":"mapped","target":"Phase 1"},{"source_step_id":"S1","status":"unresolved","target":"[unresolved: B]"}],"unresolved_concepts":[]},"expected":"invalid_translation_ledger"}
+  {"gate":"CS-translate","case":"unknown-status-fails","env":{"source_step_ids":["S1"],"step_ledger":[{"source_step_id":"S1","status":"skipped","target":"Phase 1"}],"unresolved_concepts":[]},"expected":"invalid_translation_ledger"}
+  {"gate":"CS-translate","case":"missing-target-fails","env":{"source_step_ids":["S1"],"step_ledger":[{"source_step_id":"S1","status":"mapped"}],"unresolved_concepts":[]},"expected":"invalid_translation_ledger"}
+  {"gate":"CS-translate","case":"non-list-ledger-fails","env":{"source_step_ids":["S1"],"step_ledger":"oops","unresolved_concepts":[]},"expected":"invalid_translation_ledger"}
+  ```
+An `invalid_translation_ledger` result means a source step was dropped,
+duplicated, or left without a terminal status — re-render before Phase 4,
+at most twice; a third invalid result stops the translation and reports the
 counts and the unmapped source steps.
 The artifact contract and pre-check above apply unchanged; then continue at
 Phase 4.
@@ -449,10 +523,11 @@ is checkably wrong.
    validate phase. The `skill` tool returns instructions only: you perform
    the checks. Add each failed S/T check to `scaffold_findings`. A check you
    could not perform is reported `unverified`, never passed.
-3. **Functional trial (D).** Run the trial task fixed in Phase 1 step 6
-   through the new skill (follow its SKILL.md in-session), and check the
-   result against the expected result with the named evaluator.
-   Set
+3. **Functional trial (D when tool/test-checked, P when operator-judged).**
+   Run the trial task fixed in Phase 1 step 6 through the new skill (follow its
+   SKILL.md in-session), and check the result against the expected result with
+   the named evaluator. A tool/test-checked trial is D; an operator-judged
+   trial is P and names the operator as critic. Set
    `functional` to 1 if it met the expectation, else 0. If the trial cannot
    run (a required tool, key or spend is unavailable), set `functional` to 0
    and record the blocker; the skill is not done.

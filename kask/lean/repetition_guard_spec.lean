@@ -114,4 +114,11 @@ theorem verdict_refuse_implies_streak (st : State) (hintAt refuseAt : Nat)
     · rw [if_pos h'] at hv; simp at hv
     · rw [if_neg h'] at hv; simp at hv
 
+
+-- Axiom audit (LP-1)
+#print axioms RepetitionGuard.first_dispatch_streak_one
+#print axioms RepetitionGuard.nextStreak_distinct_resets
+#print axioms RepetitionGuard.nextStreak_shape
+#print axioms RepetitionGuard.nextStreak_distinct_below_cap
+#print axioms RepetitionGuard.verdict_refuse_implies_streak
 end RepetitionGuard

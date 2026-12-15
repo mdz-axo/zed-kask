@@ -544,6 +544,8 @@ impl OcrExecutor for LlmOcrExecutor {
                     InferenceError::Auth(_)
                         | InferenceError::NotConfigured(_)
                         | InferenceError::Model(_)
+                        | InferenceError::InvalidArgument(_)
+                        | InferenceError::Unknown { .. }
                         | InferenceError::VisionUnsupported(_)
                 );
                 if !matches!(source, InferenceError::CircuitOpen(_)) && !permanent {
@@ -768,6 +770,72 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    struct InvalidArgumentVisionPort;
+
+    impl hkask_types::InferencePort for InvalidArgumentVisionPort {
+        vision_port_generate!();
+
+        fn generate_vision(
+            &self,
+            _prompt: &str,
+            _images: &[String],
+            _parameters: &LLMParameters,
+            _model_override: Option<&str>,
+        ) -> OcrTestFuture<'_> {
+            Box::pin(async {
+                Err(hkask_types::InferenceError::InvalidArgument(
+                    "invalid OCR request".into(),
+                ))
+            })
+        }
+    }
+
+    struct UnknownErrorVisionPort;
+
+    impl hkask_types::InferencePort for UnknownErrorVisionPort {
+        vision_port_generate!();
+
+        fn generate_vision(
+            &self,
+            _prompt: &str,
+            _images: &[String],
+            _parameters: &LLMParameters,
+            _model_override: Option<&str>,
+        ) -> OcrTestFuture<'_> {
+            Box::pin(async {
+                Err(hkask_types::InferenceError::Unknown {
+                    code: "FuturePolicy".into(),
+                    message: "new refusal".into(),
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_and_unknown_errors_do_not_open_the_breaker() {
+        crate::helpers::seed_registry_template_root();
+        let image = crate::helpers::inked_page();
+        for port in [
+            Arc::new(InvalidArgumentVisionPort) as Arc<dyn hkask_types::InferencePort>,
+            Arc::new(UnknownErrorVisionPort) as Arc<dyn hkask_types::InferencePort>,
+        ] {
+            let executor = LlmOcrExecutor::new(port);
+            for _ in 0..5 {
+                assert!(
+                    executor
+                        .execute(0, "RunPod/kask-ocr", &image)
+                        .await
+                        .is_err(),
+                    "each vision call must fail"
+                );
+            }
+            assert!(
+                !executor.breaker_open(),
+                "definite input/unknown failures must not look like endpoint outages"
+            );
+        }
     }
 
     #[tokio::test]

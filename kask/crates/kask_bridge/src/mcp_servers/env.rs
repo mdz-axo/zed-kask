@@ -586,8 +586,8 @@ pub(super) fn warn_dedup_state_key(read: &KeychainCredentialRead) -> &'static st
 /// Trim surrounding whitespace from a keychain-read credential before env
 /// injection. Keychain values are pasted by hand; a trailing newline from a
 /// copy-paste is not part of any credential, and it breaks HTTP header
-/// construction downstream (observed live 2026-08-30: a 36-byte Firecrawl
-/// key whose last byte was `\n`, failing every request from the long-lived
+/// construction downstream (observed live 2026-08-30: a 36-byte API key
+/// whose last byte was `\n`, failing every request from the long-lived
 /// server instance with "failed to parse header value" while fresh spawns
 /// — whose `env -i $(...)` harness shell-word-split the newline away —
 /// succeeded). The DB passphrase is exempt: its exact bytes key the

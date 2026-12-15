@@ -175,14 +175,17 @@ Copyable `render_template` context blocks (field names and types verified agains
 
 ## Regression case
 
-All receipts executed live through `lisp_eval` (2026-10-01, backfill pass),
-over the convergence form:
+All receipts are file-backed in the `lisp-receipts` block below and were run
+through `check-skill-lisp-forms` on 2026-12-14, over the convergence form:
 
 - Clean: one prior location, one current location, one well-formed BUG
   finding → `[[], 0]` — no new locations, no malformed findings.
 - Defect: a new location ("cache") plus a BUG finding missing its
   location → `[["cache"], 1]` — both defect channels (new unexplored
   locations; findings missing contract or location) named in one pass.
+- Invalid inputs: null, absent, or non-array `current_locations` /
+  `findings` return `invalid_current_locations` / `invalid_findings`, never
+  `[[], 0]`; valid empty arrays still converge to `[[], 0]`.
 
 The skill's forms are executed at use time, never anchored in code.
 
@@ -193,13 +196,20 @@ The skill's forms are executed at use time, never anchored in code.
 - `bug-hunt-oracle.j2`: Every finding must carry IS/OUGHT, epistemic mode, provenance, reproducibility, `beizer_category`, `severity`, `pattern_signature`, AND `fix_suggestion` fields. Every finding has exactly one Beizer category; severity must be justified by evidence; pattern signatures must be concrete (grep-able or structural), not vague; do not fabricate fix suggestions (`"needs investigation"` is valid). Every finding must cite a concrete file:line and include a verbatim code snippet (≤5 lines); uncited findings are rejected into `rejected_findings` (`{id, reason}`), not silently dropped. Reproducibility does NOT downgrade confidence. If confidence < 0.60, the finding is an OBSERVATION. `BH-1` `lisp_eval` computes `oracle_summary`.
 - `bug-hunt-report.j2`: Each finding must include all required fields, including `contract` — the convergence gate's tier-consistency check reads it — and the IS/OUGHT, epistemic-mode, provenance, and grill-me fields. Summary counts come from `oracle_summary` (`BH-1`), including `rejected_findings`. `lessons_learned` must be concrete and actionable; `pattern_signatures` must be derived from actual findings, not fabricated. Write the report to `~/Documents/zk-data/skills/bug-hunt/{date}-{run}/bug-hunt-report.json`.
 - **Convergence (`BH-2`, D over P findings):** after each expedition, compute with `lisp_eval` (1) the new confirmed or potential findings, compared by `location` (file:line) against the prior expedition's — not by `pattern_signature`, which is free text and changes with rewording; and (2) the no-fiction and tier-consistency defects — a Tier 1 BUG without a non-blank cited contract, any finding without a non-blank location, or any malformed non-object finding entry:
-  - form: `(begin (define new-locs (lambda (cur prior) (if (or (not (listp cur)) (is_null cur)) (quote ()) (if (member (car cur) prior) (new-locs (cdr cur) prior) (cons (car cur) (new-locs (cdr cur) prior)))))) (define blank (lambda (v) (or (is_null v) (and (stringp v) (string= "" v))))) (define bad (lambda (fs) (if (not (listp fs)) 1 (if (is_null fs) 0 (+ (if (not (listp (car fs))) 1 (+ (if (and (stringp (assoc "verdict" (car fs))) (string= (assoc "verdict" (car fs)) "BUG") (blank (assoc "contract" (car fs)))) 1 0) (if (blank (assoc "location" (car fs))) 1 0))) (bad (cdr fs))))))) (list (new-locs current_locations (if (listp prior_locations) prior_locations (list))) (bad findings)))`
-  - env: `{ "current_locations": [<file:line of this expedition's CONFIRMED or POTENTIAL findings only — OBSERVATIONs are excluded from the convergence signal>], "prior_locations": [<file:line from prior_expedition>], "findings": [<oracle findings with verdict, contract, location>] }`
+  - form: `(begin (define is-array (lambda (v) (or (eq v (list)) (and (listp v) (not (is_null v)))))) (define field (lambda (k) (if (listp input) (assoc k input) nil))) (define cur (field "current_locations")) (define prior (field "prior_locations")) (define fs (field "findings")) (define new-locs (lambda (cur prior) (if (is_null cur) (quote ()) (if (member (car cur) prior) (new-locs (cdr cur) prior) (cons (car cur) (new-locs (cdr cur) prior)))))) (define blank (lambda (v) (or (is_null v) (and (stringp v) (string= "" v))))) (define bad (lambda (fs) (if (not (is-array fs)) 1 (if (is_null fs) 0 (+ (if (not (listp (car fs))) 1 (+ (if (and (stringp (assoc "verdict" (car fs))) (string= (assoc "verdict" (car fs)) "BUG") (blank (assoc "contract" (car fs)))) 1 0) (if (blank (assoc "location" (car fs))) 1 0))) (bad (cdr fs))))))) (cond ((not (is-array cur)) "invalid_current_locations") ((not (is-array fs)) "invalid_findings") (t (list (new-locs cur (if (is-array prior) prior (list))) (bad fs)))))`
+  - env: `{ "input": { "current_locations": [<file:line of this expedition's CONFIRMED or POTENTIAL findings only — OBSERVATIONs are excluded from the convergence signal>], "prior_locations": [<file:line from prior_expedition>], "findings": [<oracle findings with verdict, contract, location>] } }`. `current_locations` and `findings` are required arrays; the wrapping `input` object makes an absent key distinguishable from an empty array. A null, absent, or non-array value returns `invalid_current_locations` or `invalid_findings` — a named unmeasured result that cannot count as convergence. `prior_locations` remains optional (empty on the first expedition).
   - receipts:
     ```lisp-receipts
-    {"gate":"BH-converge","case":"clean-no-new-locations","env":{"current_locations":["a.rs:1"],"prior_locations":["a.rs:1"],"findings":[{"verdict":"BUG","contract":"c1","location":"a.rs:1"}]},"expected":[[],0]}
-    {"gate":"BH-converge","case":"new-location-and-missing-location","env":{"current_locations":["a.rs:1","cache"],"prior_locations":["a.rs:1"],"findings":[{"verdict":"BUG","contract":"c1","location":"a.rs:1"},{"verdict":"BUG","contract":"c2","location":null}]},"expected":[["cache"],1]}
-    {"gate":"BH-converge","case":"blank-contract-counted-defect","env":{"current_locations":["a.rs:1"],"prior_locations":["a.rs:1"],"findings":[{"verdict":"BUG","contract":"","location":"a.rs:1"}]},"expected":[[],1]}
-    {"gate":"BH-converge","case":"malformed-finding-entry-fail-closed","env":{"current_locations":["a.rs:1"],"prior_locations":["a.rs:1"],"findings":["not_a_finding_object"]},"expected":[[],1]}
+    {"gate":"BH-converge","case":"clean-no-new-locations","env":{"input":{"current_locations":["a.rs:1"],"prior_locations":["a.rs:1"],"findings":[{"verdict":"BUG","contract":"c1","location":"a.rs:1"}]}},"expected":[[],0]}
+    {"gate":"BH-converge","case":"new-location-and-missing-location","env":{"input":{"current_locations":["a.rs:1","cache"],"prior_locations":["a.rs:1"],"findings":[{"verdict":"BUG","contract":"c1","location":"a.rs:1"},{"verdict":"BUG","contract":"c2","location":null}]}},"expected":[["cache"],1]}
+    {"gate":"BH-converge","case":"blank-contract-counted-defect","env":{"input":{"current_locations":["a.rs:1"],"prior_locations":["a.rs:1"],"findings":[{"verdict":"BUG","contract":"","location":"a.rs:1"}]}},"expected":[[],1]}
+    {"gate":"BH-converge","case":"malformed-finding-entry-fail-closed","env":{"input":{"current_locations":["a.rs:1"],"prior_locations":["a.rs:1"],"findings":["not_a_finding_object"]}},"expected":[[],1]}
+    {"gate":"BH-converge","case":"null-current-locations","env":{"input":{"current_locations":null,"prior_locations":["a.rs:1"],"findings":[]}},"expected":"invalid_current_locations"}
+    {"gate":"BH-converge","case":"missing-current-locations","env":{"input":{"prior_locations":["a.rs:1"],"findings":[]}},"expected":"invalid_current_locations"}
+    {"gate":"BH-converge","case":"non-list-current-locations","env":{"input":{"current_locations":"a.rs:1","prior_locations":["a.rs:1"],"findings":[]}},"expected":"invalid_current_locations"}
+    {"gate":"BH-converge","case":"null-findings","env":{"input":{"current_locations":[],"prior_locations":[],"findings":null}},"expected":"invalid_findings"}
+    {"gate":"BH-converge","case":"missing-findings","env":{"input":{"current_locations":[],"prior_locations":[]}},"expected":"invalid_findings"}
+    {"gate":"BH-converge","case":"non-list-findings","env":{"input":{"current_locations":[],"prior_locations":[],"findings":"not_a_list"}},"expected":"invalid_findings"}
+    {"gate":"BH-converge","case":"valid-empty-arrays-converge","env":{"input":{"current_locations":[],"prior_locations":[],"findings":[]}},"expected":[[],0]}
     ```
   A defect count above 0 sends the offending findings back to the oracle, at most twice per expedition; findings still malformed after the second return are escalated and listed in the report, not sent back again. Converged when an expedition after the first adds no new locations. The process metrics once named here (`process_stabilization`, `coverage_estimate`) are not computed by any step; report `taxonomy_coverage` from the report instead. Bound: minimum 2 expeditions, maximum 10 (the operator can set a lower cost budget); escalate if not converged. The tier boundaries follow the oracle's categorical criteria (a cited contract for Tier 1); the confidence number is P and is not re-checked.

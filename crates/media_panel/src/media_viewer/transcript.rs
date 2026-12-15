@@ -3,6 +3,63 @@ mod render;
 
 use super::*;
 
+fn annotation_id_ack(value: serde_json::Value) -> Result<String, String> {
+    value
+        .get("annotation_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "educt_annotation_create returned no annotation_id.".to_string())
+}
+
+fn deletion_ack(value: serde_json::Value) -> Result<String, String> {
+    value
+        .get("deleted")
+        .and_then(serde_json::Value::as_bool)
+        .filter(|deleted| *deleted)
+        .map(|_| String::new())
+        .ok_or_else(|| "educt_annotation_delete returned no deletion acknowledgement.".to_string())
+}
+
+fn matching_annotation_id_ack(value: serde_json::Value, expected: &str) -> Result<String, String> {
+    value
+        .get("annotation_id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| *id == expected)
+        .map(|_| String::new())
+        .ok_or_else(|| "educt_annotation_update returned no matching annotation_id.".to_string())
+}
+
+#[cfg(test)]
+mod annotation_ack_tests {
+    use super::*;
+
+    #[test]
+    fn annotation_ack_parsers_pin_the_wire_contract() {
+        assert_eq!(
+            annotation_id_ack(serde_json::json!({"annotation_id": "ann-1"})).as_deref(),
+            Ok("ann-1")
+        );
+        assert_eq!(
+            annotation_id_ack(serde_json::json!({})).unwrap_err(),
+            "educt_annotation_create returned no annotation_id."
+        );
+        assert!(deletion_ack(serde_json::json!({"deleted": true})).is_ok());
+        assert_eq!(
+            deletion_ack(serde_json::json!({"deleted": false})).unwrap_err(),
+            "educt_annotation_delete returned no deletion acknowledgement."
+        );
+        assert!(
+            matching_annotation_id_ack(serde_json::json!({"annotation_id": "ann-1"}), "ann-1")
+                .is_ok()
+        );
+        assert_eq!(
+            matching_annotation_id_ack(serde_json::json!({"annotation_id": "ann-other"}), "ann-1")
+                .unwrap_err(),
+            "educt_annotation_update returned no matching annotation_id."
+        );
+    }
+}
+
 impl MediaViewer {
     /// Reset all transient transcript, visual-events, and redaction workspace
     /// state — shared by `open_transcript` and `close_transcript_workspace`.
@@ -581,12 +638,15 @@ impl MediaViewer {
         label: String,
         cx: &mut Context<Self>,
     ) {
-        self.create_workspace_annotation(
-            |transcript_id| highlight_create_params(transcript_id, start_word, end_word, &label),
-            "Creating highlight…",
-            "Tool invoker not wired — panel cannot create highlights.",
+        self.dispatch_workspace_annotation_edit(
+            "educt_annotation_create",
+            "Creating highlight…".into(),
+            "Tool invoker not wired — panel cannot create highlights.".into(),
             "Highlight",
             "created",
+            "creation",
+            |transcript_id| highlight_create_params(transcript_id, start_word, end_word, &label),
+            annotation_id_ack,
             cx,
         );
     }
@@ -856,26 +916,33 @@ impl MediaViewer {
         end_word: usize,
         cx: &mut Context<Self>,
     ) {
-        self.create_workspace_annotation(
-            |transcript_id| strike_create_params(transcript_id, start_word, end_word),
-            "Cutting selection…",
-            "Tool invoker not wired — panel cannot strike words.",
+        self.dispatch_workspace_annotation_edit(
+            "educt_annotation_create",
+            "Cutting selection…".into(),
+            "Tool invoker not wired — panel cannot strike words.".into(),
             "Strike",
             "struck",
+            "creation",
+            |transcript_id| strike_create_params(transcript_id, start_word, end_word),
+            annotation_id_ack,
             cx,
         );
     }
 
-    /// The shared `educt_annotation_create` protocol for highlights and
-    /// strikes: single-flight admission, invoke, response parsing, and result
-    /// application. `params` builds the operation-specific request.
-    fn create_workspace_annotation(
+    /// The shared annotation-edit protocol for create, delete, and rename:
+    /// single-flight admission, request construction, response parsing, and
+    /// result application. Operation-specific strings, request builders, and
+    /// acknowledgement parsers stay with the caller.
+    fn dispatch_workspace_annotation_edit(
         &mut self,
-        params: impl FnOnce(&str) -> serde_json::Value,
-        progress: &'static str,
-        invoker_missing: &'static str,
+        tool: &'static str,
+        progress: String,
+        invoker_missing: String,
         subject: &'static str,
         done: &'static str,
+        failed: &'static str,
+        params: impl FnOnce(&str) -> serde_json::Value,
+        acknowledge: impl FnOnce(serde_json::Value) -> Result<String, String> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         let Some(transcript_id) = self
@@ -885,7 +952,7 @@ impl MediaViewer {
         else {
             return;
         };
-        let epoch = match self.begin_edit("educt_annotation_create") {
+        let epoch = match self.begin_edit(tool) {
             Ok(epoch) => epoch,
             Err(error) => {
                 self.status = Some(error);
@@ -893,41 +960,28 @@ impl MediaViewer {
                 return;
             }
         };
-        self.edit_progress = Some(progress.into());
+        self.edit_progress = Some(progress);
         let Some(invoker) = hkask_tool_invoker::shared_tool_invoker() else {
             self.apply_workspace_annotation_result(
                 epoch,
                 transcript_id,
                 subject,
                 done,
-                "creation",
-                Err(invoker_missing.into()),
+                failed,
+                Err(invoker_missing),
                 cx,
             );
             return;
         };
         cx.notify();
-        let task = invoker.invoke_tool(
-            MEDIA_SERVER,
-            "educt_annotation_create",
-            params(&transcript_id),
-        );
+        let task = invoker.invoke_tool(MEDIA_SERVER, tool, params(&transcript_id));
         cx.spawn(async move |this, cx| {
             let result = match task.await {
                 Ok(text) => match hkask_types::tool_response::parse_tool_response(&text) {
-                    Some(value) => value
-                        .get("annotation_id")
-                        .and_then(serde_json::Value::as_str)
-                        .map(|id| id.to_string())
-                        .ok_or_else(|| {
-                            "educt_annotation_create returned no annotation_id.".to_string()
-                        }),
-                    None => Err("educt_annotation_create returned no parsable data.".to_string()),
+                    Some(value) => acknowledge(value),
+                    None => Err(format!("{tool} returned no parsable data.")),
                 },
-                Err(error) => Err(format!(
-                    "educt_annotation_create failed: {}",
-                    error.message()
-                )),
+                Err(error) => Err(format!("{tool} failed: {}", error.message())),
             };
             this.update(cx, |this, cx| {
                 this.apply_workspace_annotation_result(
@@ -935,7 +989,7 @@ impl MediaViewer {
                     transcript_id,
                     subject,
                     done,
-                    "creation",
+                    failed,
                     result,
                     cx,
                 )
@@ -1171,80 +1225,26 @@ impl MediaViewer {
         subject: &'static str,
         cx: &mut Context<Self>,
     ) {
-        let Some(transcript_id) = self
-            .transcript
-            .as_ref()
-            .map(|state| state.transcript_id.clone())
-        else {
-            return;
-        };
-        let epoch = match self.begin_edit("educt_annotation_delete") {
-            Ok(epoch) => epoch,
-            Err(error) => {
-                self.status = Some(error);
-                cx.notify();
-                return;
-            }
-        };
-        self.edit_progress = Some(format!("Deleting {}…", subject.to_lowercase()));
-        let Some(invoker) = hkask_tool_invoker::shared_tool_invoker() else {
-            self.apply_workspace_annotation_result(
-                epoch,
-                transcript_id,
-                subject,
-                "deleted",
-                "deletion",
-                Err(format!(
-                    "Tool invoker not wired — panel cannot delete {}s.",
-                    subject.to_lowercase()
-                )),
-                cx,
-            );
-            return;
-        };
-        cx.notify();
-        let task = invoker.invoke_tool(
-            MEDIA_SERVER,
+        self.dispatch_workspace_annotation_edit(
             "educt_annotation_delete",
-            serde_json::to_value(hkask_media::wire::EductAnnotationDeleteRequest {
-                transcript_id: transcript_id.clone(),
-                annotation_id,
-            })
-            .expect("EductAnnotationDeleteRequest serializes"),
+            format!("Deleting {}…", subject.to_lowercase()),
+            format!(
+                "Tool invoker not wired — panel cannot delete {}s.",
+                subject.to_lowercase()
+            ),
+            subject,
+            "deleted",
+            "deletion",
+            move |transcript_id| {
+                serde_json::to_value(hkask_media::wire::EductAnnotationDeleteRequest {
+                    transcript_id: transcript_id.to_string(),
+                    annotation_id,
+                })
+                .expect("EductAnnotationDeleteRequest serializes")
+            },
+            deletion_ack,
+            cx,
         );
-        cx.spawn(async move |this, cx| {
-            let result = match task.await {
-                Ok(text) => match hkask_types::tool_response::parse_tool_response(&text) {
-                    Some(value) => value
-                        .get("deleted")
-                        .and_then(serde_json::Value::as_bool)
-                        .filter(|deleted| *deleted)
-                        .map(|_| String::new())
-                        .ok_or_else(|| {
-                            "educt_annotation_delete returned no deletion acknowledgement."
-                                .to_string()
-                        }),
-                    None => Err("educt_annotation_delete returned no parsable data.".to_string()),
-                },
-                Err(error) => Err(format!(
-                    "educt_annotation_delete failed: {}",
-                    error.message()
-                )),
-            };
-            this.update(cx, |this, cx| {
-                this.apply_workspace_annotation_result(
-                    epoch,
-                    transcript_id,
-                    subject,
-                    "deleted",
-                    "deletion",
-                    result,
-                    cx,
-                )
-            })
-            .log_err();
-        })
-        .detach();
     }
 
     /// Rename a researcher highlight via `educt_annotation_update` — the
@@ -1261,80 +1261,28 @@ impl MediaViewer {
         note: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(transcript_id) = self
-            .transcript
-            .as_ref()
-            .map(|state| state.transcript_id.clone())
-        else {
-            return;
-        };
-        let epoch = match self.begin_edit("educt_annotation_update") {
-            Ok(epoch) => epoch,
-            Err(error) => {
-                self.status = Some(error);
-                cx.notify();
-                return;
-            }
-        };
-        self.edit_progress = Some("Renaming highlight…".into());
-        let Some(invoker) = hkask_tool_invoker::shared_tool_invoker() else {
-            self.apply_workspace_annotation_result(
-                epoch,
-                transcript_id,
-                "Highlight",
-                "renamed",
-                "rename",
-                Err("Tool invoker not wired — panel cannot rename highlights.".into()),
-                cx,
-            );
-            return;
-        };
-        cx.notify();
-        let task = invoker.invoke_tool(
-            MEDIA_SERVER,
+        let params_annotation_id = annotation_id.clone();
+        let ack_annotation_id = annotation_id;
+        self.dispatch_workspace_annotation_edit(
             "educt_annotation_update",
-            highlight_update_params(
-                &transcript_id,
-                &annotation_id,
-                start_word,
-                end_word,
-                &label,
-                &note,
-            ),
-        );
-        cx.spawn(async move |this, cx| {
-            let result = match task.await {
-                Ok(text) => match hkask_types::tool_response::parse_tool_response(&text) {
-                    Some(value) => value
-                        .get("annotation_id")
-                        .and_then(serde_json::Value::as_str)
-                        .filter(|id| *id == annotation_id)
-                        .map(|_| String::new())
-                        .ok_or_else(|| {
-                            "educt_annotation_update returned no matching annotation_id."
-                                .to_string()
-                        }),
-                    None => Err("educt_annotation_update returned no parsable data.".to_string()),
-                },
-                Err(error) => Err(format!(
-                    "educt_annotation_update failed: {}",
-                    error.message()
-                )),
-            };
-            this.update(cx, |this, cx| {
-                this.apply_workspace_annotation_result(
-                    epoch,
+            "Renaming highlight…".into(),
+            "Tool invoker not wired — panel cannot rename highlights.".into(),
+            "Highlight",
+            "renamed",
+            "rename",
+            move |transcript_id| {
+                highlight_update_params(
                     transcript_id,
-                    "Highlight",
-                    "renamed",
-                    "rename",
-                    result,
-                    cx,
+                    &params_annotation_id,
+                    start_word,
+                    end_word,
+                    &label,
+                    &note,
                 )
-            })
-            .log_err();
-        })
-        .detach();
+            },
+            move |value| matching_annotation_id_ack(value, &ack_annotation_id),
+            cx,
+        );
     }
 
     /// Open the label editor (S4-3) for a completed range (create) or an
@@ -2210,64 +2158,26 @@ impl MediaViewer {
         };
         let typed = edit.buffer.text();
         let cursor = edit.buffer.cursor();
-        let before: String = typed.chars().take(cursor).collect();
-        let after: String = typed.chars().skip(cursor).collect();
-        let mut input = div()
-            .id("media-transcript-label-input")
-            .track_focus(focus)
-            .flex()
-            .items_center()
-            .gap_0()
-            .min_w_0()
-            .w(px(160.))
-            .overflow_hidden()
-            .rounded_md()
-            .border_1()
-            .border_color(cx.theme().colors().border)
-            .px_1()
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                let keystroke = &event.keystroke;
-                if (keystroke.modifiers.control || keystroke.modifiers.platform)
-                    && keystroke.key == "v"
-                {
-                    this.paste_into_label_edit(cx);
-                } else {
-                    this.handle_label_key(&event.keystroke, cx);
-                }
-                cx.stop_propagation();
-            }))
-            .on_click({
-                let focus = focus.clone();
-                cx.listener(move |_, _, window, cx| {
-                    window.focus(&focus, cx);
-                })
-            });
-        if typed.is_empty() {
-            input = input.child(
-                Label::new(SharedString::from(placeholder))
-                    .size(LabelSize::XSmall)
-                    .color(ui::Color::Muted),
-            );
-        } else {
-            input = input
-                .child(
-                    Label::new(SharedString::from(before))
-                        .size(LabelSize::XSmall)
-                        .color(ui::Color::Default),
-                )
-                .child(
-                    div()
-                        .id("media-transcript-label-caret")
-                        .w(px(1.))
-                        .h(px(12.))
-                        .bg(cx.theme().colors().text),
-                )
-                .child(
-                    Label::new(SharedString::from(after))
-                        .size(LabelSize::XSmall)
-                        .color(ui::Color::Default),
-                );
-        }
+        let input = single_line_input_shell(
+            "media-transcript-label-input",
+            "media-transcript-label-caret",
+            placeholder,
+            &typed,
+            cursor,
+            focus,
+            cx,
+        )
+        .gap_0()
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+            let keystroke = &event.keystroke;
+            if (keystroke.modifiers.control || keystroke.modifiers.platform) && keystroke.key == "v"
+            {
+                this.paste_into_label_edit(cx);
+            } else {
+                this.handle_label_key(&event.keystroke, cx);
+            }
+            cx.stop_propagation();
+        }));
         let editor = div()
             .id("media-transcript-label-editor")
             .min_w_0()

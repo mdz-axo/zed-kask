@@ -193,9 +193,7 @@ fn map_wallet_err(err: WalletError) -> McpToolError {
         WalletError::Approval(crate::approval::ApprovalError::NotConfigured(msg)) => {
             McpToolError::failed_precondition(msg)
         }
-        WalletError::Approval(_) => {
-            McpToolError::new(hkask_types::McpErrorKind::Unavailable, err.to_string())
-        }
+        WalletError::Approval(error) => map_approval_err(error),
         WalletError::Cashu(msg) => McpToolError::internal(msg),
         WalletError::Ledger(e) => McpToolError::internal(e.to_string()),
     }
@@ -204,11 +202,14 @@ fn map_wallet_err(err: WalletError) -> McpToolError {
 fn map_approval_err(err: crate::approval::ApprovalError) -> McpToolError {
     use crate::approval::ApprovalError;
     match err {
-        ApprovalError::Declined(msg) | ApprovalError::PolicyDenied(msg) => {
-            McpToolError::permission_denied(msg)
+        ApprovalError::Declined(msg)
+        | ApprovalError::PolicyDenied(msg)
+        | ApprovalError::Auth(msg) => McpToolError::permission_denied(msg),
+        ApprovalError::NotConfigured(msg) | ApprovalError::Conflict(msg) => {
+            McpToolError::failed_precondition(msg)
         }
-        ApprovalError::NotConfigured(msg) => McpToolError::failed_precondition(msg),
         ApprovalError::InvalidArgument(msg) => McpToolError::invalid_argument(msg),
+        ApprovalError::InvalidResponse(msg) => McpToolError::internal(msg),
         other => McpToolError::new(hkask_types::McpErrorKind::Unavailable, other.to_string()),
     }
 }
@@ -240,16 +241,15 @@ impl WalletServer {
     }
 
     fn remote_call_error(error: hkask_types::InferenceError) -> McpToolError {
-        match error {
-            hkask_types::InferenceError::Auth(message) => McpToolError::permission_denied(message),
-            hkask_types::InferenceError::NotConfigured(message) => {
-                McpToolError::failed_precondition(message)
-            }
-            hkask_types::InferenceError::Timeout(message) => {
-                McpToolError::new(hkask_types::McpErrorKind::Unavailable, message)
-            }
-            other => McpToolError::new(hkask_types::McpErrorKind::Unavailable, other.to_string()),
+        // The editor's wallet runtime returns MCP-shaped snake_case kinds;
+        // preserve those directly. CamelCase approval codes use the same
+        // typed IPC/approval mapping as the local approval path.
+        if let hkask_types::InferenceError::Unknown { code, message } = &error
+            && let Some(kind) = hkask_types::McpErrorKind::from_kind_str(code)
+        {
+            return McpToolError::new(kind, message.clone());
         }
+        map_approval_err(crate::approval::map_ipc_err(error))
     }
 
     /// Proxy a custody-bearing tool to the editor-hosted wallet engine.
@@ -685,5 +685,42 @@ impl rmcp::ServerHandler for WalletServer {
         .with_instructions(
             "All spending operations (wallet_pay_invoice, wallet_send_ecash, wallet_restore_from_seed, wallet_won_settle) require mandatory native operator confirmation in Zed. Use wallet_decode_payment first to inspect invoices or tokens before proposing any spend.",
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_errors_preserve_argument_authorization_conflict_and_unknown_classes() {
+        let invalid = WalletServer::remote_call_error(
+            hkask_types::InferenceError::InvalidArgument("bad spend".into()),
+        );
+        assert_eq!(invalid.kind, hkask_types::McpErrorKind::InvalidArgument);
+
+        let denied = WalletServer::remote_call_error(hkask_types::InferenceError::Unknown {
+            code: "PolicyDenied".into(),
+            message: "policy refused".into(),
+        });
+        assert_eq!(denied.kind, hkask_types::McpErrorKind::PermissionDenied);
+
+        let conflict = WalletServer::remote_call_error(hkask_types::InferenceError::Unknown {
+            code: "Conflict".into(),
+            message: "existing intent".into(),
+        });
+        assert_eq!(conflict.kind, hkask_types::McpErrorKind::FailedPrecondition);
+
+        let snake_case = WalletServer::remote_call_error(hkask_types::InferenceError::Unknown {
+            code: "not_found".into(),
+            message: "missing ledger row".into(),
+        });
+        assert_eq!(snake_case.kind, hkask_types::McpErrorKind::NotFound);
+
+        let unknown = WalletServer::remote_call_error(hkask_types::InferenceError::Unknown {
+            code: "FuturePolicy".into(),
+            message: "new refusal".into(),
+        });
+        assert_eq!(unknown.kind, hkask_types::McpErrorKind::Internal);
     }
 }

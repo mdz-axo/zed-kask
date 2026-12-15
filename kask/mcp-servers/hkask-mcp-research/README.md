@@ -9,7 +9,7 @@ Web search, extraction, evidence scoring, paper identity, and the research-run l
 | `web_ping`               | Liveness and provider health check                                                                                                                       |
 | `web_search`             | Search the web with RRF fusion. Set `provider` for a single-provider call (no fusion), or `intent` to have the tool pick the top-scored provider. Strategy: quick (best-scored single), web (all), news, deep (all, twice the results, content from the top three, rerank) |
 | `web_find_similar`       | Find pages similar to a given URL using Exa findSimilar                                                                                                  |
-| `web_extract`            | Extract content from a URL into markdown or structured JSON                                                                                              |
+| `web_extract`            | Extract content from a URL into markdown                                                                                              |
 | `begin_research_run`     | Begin a research run: opens a server-side ledger recording what the research tools actually return under the run                                          |
 | `get_research_run`       | Get a run's manifest: sources, verification states, server-side recomputed confidence, and the validation block                                          |
 | `finish_research_run`    | Mark a run finished (completed, partial, blocked, failed); completed and partial require at least one server-recorded source                             |
@@ -22,7 +22,7 @@ The 15 `rss_` feed tools and `web_browse` were removed on 2026-11-12 by operator
 
 Every tool refuses an argument it does not define, naming it.
 
-`web_extract` accepts `markdown` or `json`. RawFetch, the keyless extractor, cannot produce structured JSON: a `json` request needs Firecrawl. For an HTML page it returns the page text as light Markdown (headings, lists, table rows, link targets, the title in `metadata.title`) and honours `main_content_only`. For a PDF it returns the text layer; a scanned PDF with no text layer is a typed error naming the corpus server's OCR route. Responses (including cache hits) must match the requested format.
+`web_extract` accepts `markdown`. RawFetch, the keyless extractor, is the server's one extraction provider. For an HTML page it returns the page text as light Markdown (headings, lists, table rows, link targets, the title in `metadata.title`) and honours `main_content_only`. For a PDF it returns the text layer; a scanned PDF with no text layer is a typed error naming the corpus server's OCR route. Responses (including cache hits) must match the requested format.
 
 The `web_search.strategy` input schema advertises `quick`, `web` (`semantic` alias), `news`, and `deep` (`research` alias). `evaluate_evidence.duplication` advertises `semantic` or omission. An unsupported value is a typed invalid-argument error naming the accepted values.
 
@@ -34,7 +34,6 @@ The `web_search.strategy` input schema advertises `quick`, `web` (`semantic` ali
 | `HKASK_TAVILY_API_KEY`           | Tavily search API key                             |
 | `HKASK_BRAVE_API_KEY`            | Brave search API key                              |
 | `HKASK_SERPAPI_API_KEY`          | SerpAPI key (Google search, YouTube transcripts, explicit-only `google_scholar` and `google_books`) |
-| `HKASK_FIRECRAWL_API_KEY`        | Firecrawl extraction API key                      |
 | `HKASK_SEMANTIC_SCHOLAR_API_KEY` | Optional. Semantic Scholar runs keyless on the shared free tier; a key lifts its rate limit |
 | `HKASK_RESEARCH_DB`              | Research SQLite DB path (optional — defaults to `<data-dir>/mcp/research/research.db`) |
 | `HKASK_DB_PASSPHRASE`            | DB encryption passphrase (required for the research-run tools) |

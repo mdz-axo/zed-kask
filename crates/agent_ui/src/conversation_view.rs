@@ -9760,6 +9760,124 @@ pub(crate) mod tests {
         assert!(!cx.delivered_system_notifications().is_empty());
     }
 
+    #[test]
+    fn action_choice_options_do_not_advertise_permission_keybindings() {
+        for kind in [
+            acp_v2::PermissionOptionKind::AllowOnce,
+            acp_v2::PermissionOptionKind::AllowAlways,
+            acp_v2::PermissionOptionKind::RejectOnce,
+            acp_v2::PermissionOptionKind::RejectAlways,
+        ] {
+            assert!(
+                thread_view::ThreadView::permission_option_action(
+                    Some(acp_thread::AuthorizationKind::ActionChoice),
+                    &acp_v2::PermissionOptionId::new("option"),
+                    &kind,
+                    false,
+                )
+                .is_none(),
+                "ActionChoice must not advertise a permission keybinding for {kind:?}"
+            );
+        }
+        assert!(
+            thread_view::ThreadView::permission_option_action(
+                Some(acp_thread::AuthorizationKind::PermissionGrant),
+                &acp_v2::PermissionOptionId::new("allow"),
+                &acp_v2::PermissionOptionKind::AllowOnce,
+                false,
+            )
+            .is_some(),
+            "ordinary permission grants keep their keybindings"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_action_choice_permission_request_is_visible_in_conversation(
+        cx: &mut TestAppContext,
+    ) {
+        let (conversation_view, _native_thread, _fake_provider, cx) = setup_native_thread(cx).await;
+        add_to_workspace(conversation_view.clone(), cx);
+        let thread_view = active_thread(&conversation_view, cx);
+        let (acp_thread, conversation, session_id) = thread_view.read_with(cx, |view, _| {
+            (
+                view.thread.clone(),
+                view.conversation.clone(),
+                view.session_id.clone(),
+            )
+        });
+        acp_thread.update(cx, |thread, cx| {
+            thread
+                .upsert_local_user_message(
+                    ClientUserMessageId::new(),
+                    vec![acp_v2::ContentBlock::Text(acp_v2::TextContent::new(
+                        "Earlier context",
+                    ))],
+                    cx,
+                )
+                .expect("user message");
+        });
+
+        let (request_id, _outcome_task) = acp_thread.update(cx, |thread, cx| {
+            thread
+                .request_tool_call_update_authorization_with_id(
+                    acp_v2::ToolCallUpdate::new("tool-1")
+                        .title("Delegation envelope approval")
+                        .content(vec![acp_v2::ToolCallContent::from(
+                            "Approve the exact synthetic delegation envelope",
+                        )]),
+                    PermissionOptions::Flat(vec![
+                        acp_v2::PermissionOption::new(
+                            "approve_envelope",
+                            "Approve envelope",
+                            acp_v2::PermissionOptionKind::AllowOnce,
+                        ),
+                        acp_v2::PermissionOption::new(
+                            "reject_envelope",
+                            "Reject envelope",
+                            acp_v2::PermissionOptionKind::RejectOnce,
+                        ),
+                    ]),
+                    acp_thread::AuthorizationKind::ActionChoice,
+                    cx,
+                )
+                .expect("authorization request")
+        });
+        cx.run_until_parked();
+
+        let pending = conversation.read_with(cx, |conversation, cx| {
+            conversation
+                .pending_permission_request_for_session(&session_id, cx)
+                .map(|request| request.id)
+        });
+        assert_eq!(pending, Some(request_id));
+        let kind = acp_thread.read_with(cx, |thread, _| {
+            thread
+                .permission_request(request_id)
+                .and_then(|request| request.legacy_kind())
+        });
+        assert_eq!(kind, Some(acp_thread::AuthorizationKind::ActionChoice));
+        let tool_call_id = conversation.read_with(cx, |conversation, cx| {
+            conversation.pending_tool_call_for_session(&session_id, cx)
+        });
+        assert_eq!(tool_call_id, Some(acp_v2::ToolCallId::new("tool-1")));
+
+        draw_thread_list_at(
+            &thread_view,
+            ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.0),
+            },
+            cx,
+        );
+        let floating = thread_view.update_in(cx, |view, window, cx| {
+            view.render_main_agent_awaiting_permission(window, cx)
+        });
+        assert!(
+            floating.is_some(),
+            "the ActionChoice request must surface in the floating permission row"
+        );
+    }
+
     #[gpui::test]
     async fn test_permission_notification_rearms_after_authorization(cx: &mut TestAppContext) {
         init_test(cx);

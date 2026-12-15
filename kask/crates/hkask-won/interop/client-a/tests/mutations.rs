@@ -1,6 +1,22 @@
-mod support;
+// expectation-contract: won-mutation-contract
+// contract-source: kask/crates/hkask-won/src/hkask_won.rs
+// contract-sha256: 8ff21cd9697be96a76cd58c0b35256669d54fcf562df3e983b6f41864f0e9bf6
+// expectation: Valid WoN scenarios verify and harmful mutations fail closed with the named check.
+// falsifier: A harmful mutation verifies, or a valid scenario is rejected.
+// oracle: The independent verifier report and its named checks over generated scenarios.
+// live-disturbance: Verification, settlement, schema, and mutation-fixture changes.
+// retirement-trigger: The WoN verifier or mutation suite is retired.
+// authority: Operator testing protocol in kask/docs/reference/testing-protocol.md.
 
-use support::mutations::*;
+#[path = "support/failure_detail.rs"]
+mod failure_detail;
+#[path = "support/mutations_support.rs"]
+mod mutations_support;
+#[path = "support/scenario_io.rs"]
+mod scenario_io;
+
+use failure_detail::*;
+use mutations_support::*;
 use won_interop_a::ScenarioOptions;
 
 #[test]

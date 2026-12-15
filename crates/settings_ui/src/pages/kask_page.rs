@@ -539,7 +539,6 @@ pub(crate) fn kask_page() -> SettingsPage {
                 "brave",
                 "data service",
                 "exa",
-                "firecrawl",
                 "fred",
                 "keychain",
                 "ocr",
@@ -674,7 +673,8 @@ pub(crate) fn kask_page() -> SettingsPage {
             description: Some(
                 "Configure kask-wide model defaults: default inference model, \
                  embedding model for corpus/memory, classifier model for \
-                 guard/regulation, OCR model for scanned document OCR, and \
+                 guard/regulation and context compaction, OCR model for \
+                 scanned document OCR, and \
                  the media role models (sound annotation, grounded tagging). \
                  These are provider-prefixed strings (e.g. \
                  \"openrouter/z-ai/glm-5.2\") that override the kask built-in defaults."
@@ -781,6 +781,38 @@ mod tests {
         assert!(prefetch.contains("retrieve_by_url_async(url)"));
         assert!(prefetch.contains(".await"));
         assert!(!prefetch.contains(".retrieve_by_url(url)"));
+    }
+
+    /// The Data Services sub-page's search surface is the live set: a
+    /// removed provider's alias must not linger as a dead search hit.
+    #[test]
+    fn data_services_search_aliases_are_the_live_set() {
+        let page = kask_page();
+        let aliases = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                SettingsPageItem::SubPageLink(link) if link.title == "Data Services" => {
+                    Some(link.search_aliases)
+                }
+                _ => None,
+            })
+            .expect("Data Services sub-page");
+        assert_eq!(
+            aliases,
+            [
+                "api key",
+                "brave",
+                "data service",
+                "exa",
+                "fred",
+                "keychain",
+                "ocr",
+                "runpod",
+                "serpapi",
+                "tavily",
+            ]
+        );
     }
 
     /// zed-kask: pinning test for the credential-write → MCP-restart wiring.

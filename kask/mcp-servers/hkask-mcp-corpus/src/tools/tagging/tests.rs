@@ -1,5 +1,6 @@
 //! Approved slice3: public-tool identity and failure accounting, with no live services.
 use super::*;
+use hkask_types::template::LLMParameters;
 use hkask_types::{ChatToolDefinition, InferenceError, InferencePort, InferenceResult};
 use serde_json::Value;
 use std::future::Future;

@@ -176,4 +176,23 @@ theorem brier_bounds (p o : F) (h0 : le zero p) (h1 : le p one)
   · exact brier_bounds_o0 p h0 h1
   · exact brier_bounds_o1 p h0 h1
 
+
+-- Axiom audit (LP-1)
+#print axioms ScoringAuditSpec.sub_unique
+#print axioms ScoringAuditSpec.add_swap
+#print axioms ScoringAuditSpec.right_distrib
+#print axioms ScoringAuditSpec.mul_sub_right
+#print axioms ScoringAuditSpec.mul_sub_left
+#print axioms ScoringAuditSpec.add_sub_sub
+#print axioms ScoringAuditSpec.add_sub_add_eq
+#print axioms ScoringAuditSpec.add_sub_right_eq
+#print axioms ScoringAuditSpec.sub_add_sub
+#print axioms ScoringAuditSpec.sub_eq_add
+#print axioms ScoringAuditSpec.sub_eq_iff
+#print axioms ScoringAuditSpec.sub_zero_sub_zero
+#print axioms ScoringAuditSpec.sub_add_eq_zero
+#print axioms ScoringAuditSpec.sq_neg_eq
+#print axioms ScoringAuditSpec.brier_bounds_o0
+#print axioms ScoringAuditSpec.brier_bounds_o1
+#print axioms ScoringAuditSpec.brier_bounds
 end ScoringAuditSpec

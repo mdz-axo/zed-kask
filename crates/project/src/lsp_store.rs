@@ -16664,7 +16664,7 @@ fn lsp_workspace_diagnostics_refresh(
         refresh_tx,
         progress_tx,
         current_request_token: None,
-        task: workspace_query_language_server,
+        _task: workspace_query_language_server,
     })
 }
 
@@ -17240,8 +17240,7 @@ pub struct WorkspaceRefreshTask {
     refresh_tx: mpsc::Sender<Option<oneshot::Sender<bool>>>,
     progress_tx: mpsc::Sender<()>,
     current_request_token: Option<String>,
-    #[allow(dead_code)]
-    task: Task<()>,
+    _task: Task<()>,
 }
 
 pub enum LanguageServerState {

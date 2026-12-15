@@ -330,11 +330,15 @@ empty list, while scalar non-list values fail closed.
 
 ```lisp
 (begin
-  (define ds (if (listp decisions) decisions (list)))
-  (define fs (if (listp open_findings) open_findings (list)))
+  (define is-array (lambda (v) (or (eq v (list)) (and (listp v) (not (is_null v))))))
+  (define ds (if (is-array decisions) decisions (list)))
+  (define fs (if (is-array open_findings) open_findings (list)))
+  (define severities (list "critical" "high" "medium" "low"))
   (define recorded (lambda (xs) (if (is_null xs) 0 (+ (if (eq (assoc "recorded" (car xs)) true) 1 0) (recorded (cdr xs))))))
   (define critical (lambda (xs) (if (is_null xs) 0 (+ (if (string= (assoc "severity" (car xs)) "critical") 1 0) (critical (cdr xs))))))
-  (and (listp decisions) (listp open_findings) (stringp isolation_level) (not (string= isolation_level "")) (= (recorded ds) (length ds)) (= (critical fs) 0)))
+  (define finding-valid (lambda (f) (and (listp f) (not (is_null f)) (let ((s (assoc "severity" f))) (and (stringp s) (member s severities))))))
+  (define findings-valid (lambda (xs) (if (is_null xs) t (and (finding-valid (car xs)) (findings-valid (cdr xs))))))
+  (and (is-array decisions) (is-array open_findings) (stringp isolation_level) (not (string= isolation_level "")) (= (recorded ds) (length ds)) (findings-valid fs) (= (critical fs) 0)))
 ```
 
 - env:
@@ -346,8 +350,10 @@ empty list, while scalar non-list values fail closed.
   }
   ```
   `isolation_level` is the measured level as a non-empty string; the gate
-  requires `decisions` and `open_findings` to be arrays and counts recorded
-  decisions and critical findings in-form.
+  requires `decisions` and `open_findings` to be arrays, every open finding to
+  be an object whose `severity` is one of `critical`, `high`, `medium`, `low`,
+  and no open finding at `critical`. A missing, unknown, differently cased, or
+  non-object finding fails closed.
 - receipts:
   ```lisp-receipts
   {"gate":"DS-2","case":"documented-and-decided","env":{"isolation_level":"serializable","decisions":[{"path_id":"P1","recorded":true},{"path_id":"P2","recorded":true}],"open_findings":[]},"expected":true}
@@ -356,6 +362,12 @@ empty list, while scalar non-list values fail closed.
   {"gate":"DS-2","case":"open-critical","env":{"isolation_level":"repeatable read","decisions":[{"path_id":"P1","recorded":true}],"open_findings":[{"severity":"critical"}]},"expected":false}
   {"gate":"DS-2","case":"non-list-decisions-fails","env":{"isolation_level":"serializable","decisions":"oops","open_findings":[]},"expected":false}
   {"gate":"DS-2","case":"non-list-open-findings-fails","env":{"isolation_level":"serializable","decisions":[],"open_findings":"oops"},"expected":false}
+  {"gate":"DS-2","case":"uppercase-severity-fails","env":{"isolation_level":"serializable","decisions":[],"open_findings":[{"severity":"Critical"}]},"expected":false}
+  {"gate":"DS-2","case":"unknown-severity-fails","env":{"isolation_level":"serializable","decisions":[],"open_findings":[{"severity":"catastrophic"}]},"expected":false}
+  {"gate":"DS-2","case":"missing-severity-fails","env":{"isolation_level":"serializable","decisions":[],"open_findings":[{}]},"expected":false}
+  {"gate":"DS-2","case":"non-object-finding-fails","env":{"isolation_level":"serializable","decisions":[],"open_findings":["critical"]},"expected":false}
+  {"gate":"DS-2","case":"null-open-findings-fails","env":{"isolation_level":"serializable","decisions":[],"open_findings":null},"expected":false}
+  {"gate":"DS-2","case":"documented-severities-pass","env":{"isolation_level":"serializable","decisions":[],"open_findings":[{"severity":"high"},{"severity":"medium"},{"severity":"low"}]},"expected":true}
   ```
 
 ### DS-3 — convergence (Act)

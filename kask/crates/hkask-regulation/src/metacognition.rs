@@ -127,13 +127,16 @@ pub struct HealthSnapshot {
     /// Latest cycle's retained-disposition fraction. `None` before the first
     /// cycle. Delivery only — not outcome.
     pub delivery_coverage: Option<f64>,
-    /// Latest cycle's verified-outcome fraction. `None` when no outcome has
-    /// been observed; never a fabricated 0.0 or 1.0.
+    /// Cumulative verified fraction of the intervention surface,
+    /// snapshotted at the latest cycle. `None` when no verified/failed
+    /// outcome has been observed; never a fabricated 0.0 or 1.0.
     pub outcome_coverage: Option<f64>,
     /// Retained interventions awaiting an outcome observation.
     pub outcome_pending: u64,
     /// Dispositions with no outcome path (Notify).
     pub outcome_not_applicable: u64,
+    /// Interventions whose outcome became unobservable.
+    pub outcome_unknown: u64,
     /// Trust/absence assembly verdict (Fermi `LoopView`). Composes liveness,
     /// loop_model, panel_absence, and outcome_trust into a single `Reading`
     /// that distinguishes wiring-closed from turning from working.
@@ -482,6 +485,7 @@ impl MetacognitionLoop {
         let outcome_coverage = regulation_health.last_cycle_outcome_coverage;
         let outcome_pending = regulation_health.last_cycle_outcome_pending;
         let outcome_not_applicable = regulation_health.last_cycle_outcome_not_applicable;
+        let outcome_unknown = regulation_health.last_cycle_outcome_unknown;
         let mut snapshot = HealthSnapshot {
             timestamp: chrono::Utc::now(),
             inference_forecast: self.inference_forecast.read().clone(),
@@ -495,6 +499,7 @@ impl MetacognitionLoop {
             outcome_coverage,
             outcome_pending,
             outcome_not_applicable,
+            outcome_unknown,
             // Filled in after `compare` produces the alerts below.
             escalation_count: 0,
             metacognition_delivery_failures: 0,
@@ -539,22 +544,24 @@ impl MetacognitionLoop {
             let spans = ledger
                 .query_skill_feedback(&skill_id, crate::runtime::SkillPhase::Outcome)
                 .await;
-            if spans.len() < self.config.feedback_drift_min_samples {
+            let observations = outcome_success_observations(&spans);
+            if observations.len() < self.config.feedback_drift_min_samples {
                 continue;
             }
 
             let window = self.config.feedback_drift_window;
-            if spans.len() < window * 2 {
+            if observations.len() < window * 2 {
                 continue;
             }
 
-            // Most recent `window` spans = current; the `window` before that = prior.
-            let split = spans.len() - window;
-            let prior_spans = &spans[split - window..split];
-            let current_spans = &spans[split..];
+            // Most recent `window` valid observations = current; the `window`
+            // before that = prior. Malformed payloads never form a window.
+            let split = observations.len() - window;
+            let prior_observations = &observations[split - window..split];
+            let current_observations = &observations[split..];
 
-            let prior_rate = success_rate(prior_spans);
-            let current_rate = success_rate(current_spans);
+            let prior_rate = observed_rate(prior_observations);
+            let current_rate = observed_rate(current_observations);
 
             // Alert when current rate drops below decline_ratio * prior rate.
             // Guard against prior_rate == 0 (all failures) — no decline to detect.
@@ -582,8 +589,8 @@ impl MetacognitionLoop {
                         "current_rate": current_rate,
                         "threshold": prior_rate * self.config.feedback_drift_decline_ratio,
                         "window": window,
-                        "prior_samples": prior_spans.len(),
-                        "current_samples": current_spans.len(),
+                        "prior_samples": prior_observations.len(),
+                        "current_samples": current_observations.len(),
                     }),
                 });
             }
@@ -608,8 +615,8 @@ impl MetacognitionLoop {
                 continue;
             }
             let split = observations.len() - window;
-            let prior_rate = acceptance_rate(&observations[split - window..split]);
-            let current_rate = acceptance_rate(&observations[split..]);
+            let prior_rate = observed_rate(&observations[split - window..split]);
+            let current_rate = observed_rate(&observations[split..]);
             if prior_rate > 0.0
                 && current_rate < prior_rate * self.config.feedback_drift_decline_ratio
             {
@@ -653,19 +660,20 @@ impl MetacognitionLoop {
                 .query_skill_feedback(skill_id, crate::runtime::SkillPhase::OperatorFeedback)
                 .await;
             let op_obs = operator_acceptance_observations(&op_spans);
+            let outcome_obs = outcome_success_observations(&outcome_spans);
             let min_out = self.config.label_validity_min_outcome_samples;
             let min_op = self.config.label_validity_min_operator_samples;
-            if outcome_spans.len() < min_out || op_obs.len() < min_op {
+            if outcome_obs.len() < min_out || op_obs.len() < min_op {
                 continue;
             }
-            let recent_out_start = outcome_spans
+            let recent_out_start = outcome_obs
                 .len()
                 .saturating_sub(self.config.feedback_drift_window.max(min_out));
             let recent_op_start = op_obs
                 .len()
                 .saturating_sub(self.config.feedback_drift_window.max(min_op));
-            let out_rate = success_rate(&outcome_spans[recent_out_start..]);
-            let op_rate = acceptance_rate(&op_obs[recent_op_start..]);
+            let out_rate = observed_rate(&outcome_obs[recent_out_start..]);
+            let op_rate = observed_rate(&op_obs[recent_op_start..]);
             if out_rate >= LABEL_VALIDITY_OUTCOME_RATE_FLOOR
                 && op_rate <= LABEL_VALIDITY_OPERATOR_RATE_CEILING
             {
@@ -691,7 +699,7 @@ impl MetacognitionLoop {
                             "skill_id": skill_id,
                             "outcome_rate": out_rate,
                             "operator_acceptance_rate": op_rate,
-                            "outcome_samples": outcome_spans.len(),
+                            "outcome_samples": outcome_obs.len(),
                             "operator_samples": op_obs.len(),
                             "outcome_window": self.config.feedback_drift_window.max(min_out),
                             "operator_window": self.config.feedback_drift_window.max(min_op),
@@ -911,23 +919,18 @@ impl MetacognitionLoop {
     }
 }
 
-/// Compute the success rate from a slice of outcome spans. Each span's
-/// payload is `{"success": bool, ...}` — the `success` field is the
-/// signal. Returns 0.0–1.0. Empty input returns 0.0.
-fn success_rate(spans: &[StoredSkillSpan]) -> f64 {
-    if spans.is_empty() {
-        return 0.0;
-    }
-    let successes = spans
+/// Extract valid automated outcome observations. The writer contract is
+/// `{"success": bool, ...}`; malformed or missing values are unavailable,
+/// never failed work, and do not enter windows or denominators.
+fn outcome_success_observations(spans: &[StoredSkillSpan]) -> Vec<bool> {
+    spans
         .iter()
-        .filter(|s| {
-            s.payload
+        .filter_map(|span| {
+            span.payload
                 .get("success")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
+                .and_then(|value| value.as_bool())
         })
-        .count();
-    successes as f64 / spans.len() as f64
+        .collect()
 }
 
 /// Compute the operator acceptance rate from valid operator-feedback spans.
@@ -942,9 +945,9 @@ fn operator_acceptance_observations(spans: &[StoredSkillSpan]) -> Vec<bool> {
         .collect()
 }
 
-fn acceptance_rate(observations: &[bool]) -> f64 {
-    let accepted = observations.iter().filter(|accepted| **accepted).count();
-    accepted as f64 / observations.len() as f64
+fn observed_rate(observations: &[bool]) -> f64 {
+    let observed = observations.iter().filter(|observed| **observed).count();
+    observed as f64 / observations.len() as f64
 }
 #[cfg(test)]
 mod tests;

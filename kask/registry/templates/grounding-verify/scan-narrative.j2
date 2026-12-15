@@ -13,27 +13,33 @@
 {# switched off, and the switching-off looks like cleanup. #}
 {# #}
 {# Output schema: #}
-{#   narrative_leaks: array of { #}
-{#     field_name: string, #}
-{#     block: string,  # the unsourced block whose keyword leaked #}
-{#     rule_type: "Word" | "Quantity", #}
-{#     pattern: string,  # the matched keyword or unit #}
-{#     matched_text: string,  # the actual text that triggered the leak #}
-{#     char_offset: integer #}
-{#   } #}
-{#   clean_fields: array of { field_name: string, rules_checked: integer } #}
+{#   rule_review: string  # P review of rule coverage and quality. The #}
+{#                        # caller attaches narrative_leaks and clean_fields #}
+{#                        # from the deterministic GV-NARRATIVE driver. #}
 [inference]
 contract:
   input:
+    narrative_scan: object
     narrative_fields: array
     sourced_blocks: array
     leak_rules: array
   output:
-    narrative_leaks: array
-    clean_fields: array
+    rule_review: string
 ---
 
-You are a narrative leak scanner. Your job is to scan prose fields for claims that exceed what the sourced blocks can support.
+You are a narrative leak scanner. Your job is to review the deterministic
+scan of prose fields for claims that exceed what the sourced blocks can
+support.
+
+## Mechanical scan (computed by the caller)
+
+{{ narrative_scan | tojson }}
+
+`narrative_scan` must come from a producer result whose `valid` was true and
+a `GV-NARRATIVE` run whose `verdict` is `scanned`. A false or unverified scan
+is not a clean result. The
+`matches`, `field_counts`, `narrative_leaks`, and `clean_fields` values are
+mechanical outputs; do not recompute them.
 
 ## Narrative fields to scan
 
@@ -57,15 +63,20 @@ Each leak rule pairs a source block with a pattern:
 
 ## Instructions
 
-1. For each narrative field, lowercase the text and scan it against every leak rule.
+1. Do not lowercase text, search substrings, inspect digit/unit adjacency,
+   compute character offsets, decide leak verdicts, or count clean fields.
+   The caller's jq producer and `GV-NARRATIVE` already did those steps
+   deterministically; the model re-deriving them is the defect this template
+   exists to prevent.
 
-2. For each `Word` rule: if the keyword is found in the narrative text, check whether the corresponding block is sourced. If the block IS sourced (has at least one `tool_verified` or `platform_derived` claim), the keyword is legitimately used — no leak. If the block is NOT sourced, record a narrative leak.
+2. Review rule interpretation (P): are the `Word` patterns distinctive enough
+   to avoid false positives? Are the `Quantity` units appropriate, and does
+   the separator policy match the prose? Is any sourced block missing a rule
+   it needs? Are the final `is_sourced` flags plausible given Step 3?
 
-3. For each `Quantity` rule: if the unit is found, walk backward over separators (space, hyphen, tilde, en-dash bytes) to see if a digit precedes it. If a digit precedes the unit, AND the corresponding block is NOT sourced, record a narrative leak. If no digit precedes the unit, the match is incidental (e.g., "gb" in "GBIF") — no leak.
-
-4. A narrative field is "clean" if no leak rule fires, or if every leak rule that fires is backed by a sourced block.
-
-5. Produce a JSON object with `narrative_leaks` and `clean_fields`.
+3. Emit a `rule_review` string naming those judgment findings and any
+   proposed rule changes. The caller attaches `narrative_leaks` and
+   `clean_fields` directly from `GV-NARRATIVE`; do not re-emit them.
 
 ## Output format
 
@@ -73,18 +84,6 @@ Produce a JSON object:
 
 ```json
 {
-  "narrative_leaks": [
-    {
-      "field_name": "methodology_review",
-      "block": "performance_profile",
-      "rule_type": "Quantity",
-      "pattern": "ms",
-      "matched_text": "latency fell 40ms",
-      "char_offset": 145
-    }
-  ],
-  "clean_fields": [
-    { "field_name": "methodology_notes", "rules_checked": 8 }
-  ]
+  "rule_review": "The Quantity rule for 'ms' is appropriate; the Word rule 'cache' is too broad for the methodology field and should be scoped to the performance block."
 }
 ```

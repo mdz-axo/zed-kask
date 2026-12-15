@@ -906,6 +906,45 @@ fn with_sources(mut body: Value, session: &Session, reading: &Reading) -> Value 
     body
 }
 
+/// Preserve the actionable class of an editor signing failure while keeping
+/// the operation's context in the caller-facing message. Unknown future wire
+/// codes stay explicit, non-retryable failures instead of becoming outages.
+pub(crate) fn map_editor_signing_error(
+    context: impl Into<String>,
+    error: hkask_types::InferenceError,
+) -> McpToolError {
+    use hkask_types::{InferenceError, McpErrorKind};
+
+    let message = format!("{}: {error}", context.into());
+    match error {
+        InferenceError::InvalidArgument(_) | InferenceError::Model(_) => {
+            McpToolError::invalid_argument(message)
+        }
+        InferenceError::Auth(_) => McpToolError::permission_denied(message),
+        InferenceError::NotConfigured(_) => McpToolError::failed_precondition(message),
+        InferenceError::Timeout(_)
+        | InferenceError::Connection(_)
+        | InferenceError::Overloaded(_)
+        | InferenceError::CircuitOpen(_)
+        | InferenceError::Generation(_)
+        | InferenceError::Json(_)
+        | InferenceError::VisionUnsupported(_) => McpToolError::unavailable(message),
+        InferenceError::Unknown { code, .. } => match code.as_str() {
+            "Conflict" => McpToolError::failed_precondition(message),
+            "PolicyDenied" | "Declined" | "Cancelled" => McpToolError::permission_denied(message),
+            "InvalidResponse" => McpToolError::internal(message),
+            "PaymentFailed" | "FeeCapExceeded" | "Transport" => McpToolError::unavailable(message),
+            _ => McpErrorKind::from_kind_str(&code)
+                .map(|kind| McpToolError::new(kind, message.clone()))
+                .unwrap_or_else(|| {
+                    McpToolError::internal(format!(
+                        "{message} (unrecognized editor error code: {code})"
+                    ))
+                }),
+        },
+    }
+}
+
 impl NostrClientServer {
     async fn editor_signing_client(&self) -> Result<InferenceIpcClient, McpToolError> {
         #[cfg(feature = "test-fixture")]
@@ -939,7 +978,7 @@ impl NostrClientServer {
     where
         F: FnOnce(InferenceIpcClient, u64, Vec<String>) -> Fut,
         Fut: std::future::Future<Output = Result<Value, E>>,
-        E: std::fmt::Display,
+        E: Into<hkask_types::InferenceError>,
     {
         let session = self.open_session().await?;
         self.publish_signed_event_in_session(session, label, sign)
@@ -955,7 +994,7 @@ impl NostrClientServer {
     where
         F: FnOnce(InferenceIpcClient, u64, Vec<String>) -> Fut,
         Fut: std::future::Future<Output = Result<Value, E>>,
-        E: std::fmt::Display,
+        E: Into<hkask_types::InferenceError>,
     {
         let targets = session.connected_target_addresses();
         if targets.is_empty() {
@@ -968,8 +1007,8 @@ impl NostrClientServer {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let signed = sign(ipc, now_secs, targets).await.map_err(|e| {
-            McpToolError::unavailable(format!("the editor refused or could not sign: {e}"))
+        let signed = sign(ipc, now_secs, targets).await.map_err(|error| {
+            map_editor_signing_error("the editor refused or could not sign", error.into())
         })?;
         let event: Event = serde_json::from_value(signed).map_err(|e| {
             McpToolError::unavailable(format!("the editor's signed event did not parse: {e}"))
@@ -1981,6 +2020,31 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
 #[cfg(test)]
 mod b2_b3_tests {
     use super::*;
+
+    #[test]
+    fn editor_signing_errors_keep_their_actionable_classes() {
+        let invalid = map_editor_signing_error(
+            "sign note",
+            hkask_types::InferenceError::InvalidArgument("bad note".into()),
+        );
+        assert_eq!(invalid.kind, hkask_types::McpErrorKind::InvalidArgument);
+
+        let denied = map_editor_signing_error(
+            "sign note",
+            hkask_types::InferenceError::Auth("not authorized".into()),
+        );
+        assert_eq!(denied.kind, hkask_types::McpErrorKind::PermissionDenied);
+
+        let unknown = map_editor_signing_error(
+            "sign note",
+            hkask_types::InferenceError::Unknown {
+                code: "FuturePolicy".into(),
+                message: "new refusal".into(),
+            },
+        );
+        assert_eq!(unknown.kind, hkask_types::McpErrorKind::Internal);
+        assert!(unknown.to_string().contains("FuturePolicy"));
+    }
 
     #[tokio::test]
     async fn verify_nip05_claim_blocks_ssrf_and_malformed_addresses() {

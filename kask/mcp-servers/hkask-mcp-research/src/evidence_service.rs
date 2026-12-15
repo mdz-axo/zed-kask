@@ -73,11 +73,6 @@ pub(crate) fn validate_extraction(
             actual_format
         )));
     }
-    if requested_format == "json" && serde_json::from_str::<serde_json::Value>(content).is_err() {
-        return Err(McpToolError::internal(
-            "Provider returned invalid JSON for structured extraction",
-        ));
-    }
     Ok(())
 }
 
