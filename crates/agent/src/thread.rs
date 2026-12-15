@@ -10850,13 +10850,23 @@ impl ToolCallEventStream {
                         },
                     )))
             {
-                log::error!("Failed to send tool call decision prompt: {error}");
+                log::error!("[delegation-debug] prompt_for_decision send failed: {error}");
                 return Err(anyhow!("Failed to send tool call decision prompt: {error}"));
             }
+            log::error!(
+                "[delegation-debug] prompt_for_decision sent tool_call_id={tool_call_id:?}"
+            );
 
-            let outcome = response_rx
-                .await
-                .map_err(|_| anyhow!("authorization channel closed"))?;
+            let outcome = response_rx.await.map_err(|_| {
+                log::error!(
+                    "[delegation-debug] prompt_for_decision response channel closed tool_call_id={tool_call_id:?}"
+                );
+                anyhow!("authorization channel closed")
+            })?;
+            log::error!(
+                "[delegation-debug] prompt_for_decision got outcome tool_call_id={tool_call_id:?} option={:?}",
+                outcome.option_id
+            );
             ensure_tool_call_authorization_not_interrupted(&outcome)?;
             Ok(outcome.option_id)
         })

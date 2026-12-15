@@ -60,7 +60,7 @@ mds_categories: [composition, trust, lifecycle]
 > 1. **zed-kask inherits the generic surface and infrastructure**: chat, editor UI, language-model routing, provider credentials, and thread storage. Some of those upstream files carry isolated D-seams; only files absent from `DIVERGENCE.md` are presumed unchanged.
 > 2. **Divergence #1 — skill execution:** `SkillTool::run` resolves the current project skill catalog, then reads the selected body through the injected project-aware resolver (`crates/agent/src/tools/skill_tool.rs:194-310`; implementation at `crates/agent/src/agent.rs:5656-5722@skill_body_resolver_for_project`; registration at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`). Project-local skills resolve through project buffers, including remote workspaces and unsaved edits; global skills resolve through the filesystem. Slash activation uses the same resolver (`crates/agent/src/agent.rs:2633-2728@NativeAgent::send_skill_invocation`). The model reads the resulting `render_skill_envelope` and coordinates any PDCA loop, using `lisp_eval` for deterministic checks and `render_template` for `kask/registry/templates/` scaffolding. The template base path is wired at `crates/zed/src/main.rs:711-729@main`.
 > 3. **Divergence #2 — Curator agent:** the Curator (VSM S4) is a native in-process zed-kask agent (`Agent::Curator` variant, D2), selectable in the Agent Panel. Curation→Cybernetics directives flow through the `CuratorDirective` channel (`kask/crates/hkask-types/src/curator.rs:46`, wired in `crates/zed/src/main.rs:780-788@main`, sink at `crates/zed/src/main.rs:1150-1164@main`). ACP is optional (only for external-agent interop).
-> 4. **Divergence #3 — hKask tool processing:** compile hKask's keep-crates into zed-kask; host the 11 on-disk MCP servers (§2.3) as **child processes over stdio** (D3), governed by the in-process `McpRuntime`. Child tool wrappers frame successful responses with duration and usage but do not emit a duplicate outcome event; governed completions persist `SpanKind::ToolCompleted`, with `reg.mcp` reserved for persistence diagnostics (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:71-89`; `kask/crates/hkask-mcp/src/runtime.rs`).
+> 4. **Divergence #3 — hKask tool processing:** compile hKask's keep-crates into zed-kask; host the 12 on-disk MCP servers (§2.3) as **child processes over stdio** (D3), governed by the in-process `McpRuntime`. Child tool wrappers frame successful responses with duration and usage but do not emit a duplicate outcome event; governed completions persist `SpanKind::ToolCompleted`, with `reg.mcp` reserved for persistence diagnostics (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:71-89`; `kask/crates/hkask-mcp/src/runtime.rs`).
 > 5. **Thread → memory:** zed-kask threads parsed into per-user / Curator memory (D6).
 > 6. **Remove everything redundant from hKask and unused low-coupling subsystems from zed-kask:** the former hKask inference router, daemon, ACP seam, standalone MCP launcher, REPL, chat service, Matrix transport, communication MCP, and backward-compatibility shims are removed. On the Zed side, unused subsystems whose deletion lowers ongoing merge, build, or audit cost (such as collab/LiveKit under D90, `repl`/`journal` under D114, `ai_onboarding`/`feedback` under D116, and `copilot*`/`codestral` under D117) are removed by explicit operator ruling and registered in `DIVERGENCE.md`.
 > 7. **Magna Carta P1–P4, P12 non-negotiable.** Provider-side safety and refusal fallbacks are the active defense.
@@ -330,13 +330,13 @@ Everything hKask lives under one top-level dir so "ours" is isolated from "upstr
 
 ```
 zed-kask/
-├── .agents/skills/    # 66 executable SKILL.md specifications
+├── .agents/skills/    # 68 executable SKILL.md specifications
 ├── crates/            # upstream zed + isolated D-seam edits
 ├── extensions/        # upstream
 └── kask/              # ── OURS (additive; upstream never touches here) ──
     ├── crates/        # 28 crates (26 hkask-* + dme-harness + kask_bridge)
-    ├── mcp-servers/   # the 11 on-disk servers (243 tools; curator may be unloaded via override)
-    ├── registry/      # 62 prompt-template directories (250 .j2 templates) under registry/templates/
+    ├── mcp-servers/   # the 12 on-disk servers (270 tools; curator may be unloaded via override)
+    ├── registry/      # 63 prompt-template directories (259 .j2 templates) under registry/templates/
     ├── scripts/       # check-hkask-no-zed-deps.sh + hKask admin/build scripts
     └── docs/          # ← documentation home (see 14.3)
 ```
@@ -410,7 +410,7 @@ thread-routing axis in v1 as ruled stated limits.
 
 [^anthropic-mcp]:
     Anthropic, PBC. (2024). _Model context protocol specification_. https://modelcontextprotocol.io/specification
-    Cited for the MCP protocol governing the 11 on-disk MCP servers in the load set.
+    Cited for the MCP protocol governing the 12 on-disk MCP servers in the load set.
 
 [^fowler-di]:
     Fowler, M. (2004). _Inversion of control containers and the dependency injection pattern_. https://martinfowler.com/articles/injection.html

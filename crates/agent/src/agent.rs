@@ -2213,6 +2213,9 @@ impl NativeAgent {
         draft_prompt: Option<Vec<acp_v2::ContentBlock>>,
         cx: &mut Context<Self>,
     ) {
+        log::error!(
+            "[delegation-debug] release_session session_id={session_id:?} acp_thread_id={acp_thread_id:?}"
+        );
         let Some(session) = self.sessions.get(session_id) else {
             return;
         };
@@ -3138,11 +3141,28 @@ impl NativeAgentConnection {
                                 context: _,
                                 kind,
                             }) => {
+                                log::error!(
+                                    "[delegation-debug] handle_thread_events received authorization tool_call_id={:?} kind={kind:?}",
+                                    tool_call.tool_call_id
+                                );
                                 let request_result = acp_thread.update(cx, |thread, cx| {
                                     thread.request_tool_call_update_authorization(
                                         tool_call, options, kind, cx,
                                     )
-                                })?;
+                                });
+                                let request_result = match request_result {
+                                    Ok(result) => result,
+                                    Err(error) => {
+                                        log::error!(
+                                            "[delegation-debug] acp_thread update failed: {error:?}"
+                                        );
+                                        return Err(error.into());
+                                    }
+                                };
+                                log::error!(
+                                    "[delegation-debug] request_tool_call_update_authorization is_ok={}",
+                                    request_result.is_ok()
+                                );
                                 match request_result {
                                     Ok(outcome_task) => {
                                         cx.background_spawn(async move {
@@ -3156,8 +3176,17 @@ impl NativeAgentConnection {
                                                         acp_v2::PermissionOptionKind::RejectOnce,
                                                     )
                                                 }
-                                                acp_thread::RequestPermissionOutcome::Cancelled => return,
+                                                acp_thread::RequestPermissionOutcome::Cancelled => {
+                                                    log::error!(
+                                                        "[delegation-debug] authorization outcome cancelled"
+                                                    );
+                                                    return;
+                                                }
                                             };
+                                            log::error!(
+                                                "[delegation-debug] authorization outcome selected option={:?}",
+                                                outcome.option_id
+                                            );
                                             response
                                                 .send(outcome)
                                                 .map_err(|_| anyhow!("authorization receiver was dropped"))
@@ -9659,6 +9688,98 @@ mod internal_tests {
                 .iter()
                 .any(|(_, kind)| { *kind == Some(acp_thread::AuthorizationKind::ActionChoice) }),
             "durable spawn_agent approval must reach the AcpThread: {requests:?}"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_curator_spawn_agent_durable_prompt_reaches_acp_thread(cx: &mut TestAppContext) {
+        use language_model::{LanguageModelToolUse, LanguageModelToolUseInput};
+
+        let fake = init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree("/", json!({ "a": {} })).await;
+        let project = Project::test(fs.clone(), [Path::new("/a")], cx).await;
+        let thread_store = cx.new(|cx| ThreadStore::new(cx));
+        let server = crate::CuratorAgentServer::new(fs, thread_store);
+        let connection = cx
+            .update(|cx| server.connect(project.clone(), cx))
+            .await
+            .expect("curator connection");
+        let connection = connection
+            .downcast::<NativeAgentConnection>()
+            .expect("native curator connection");
+        let acp_thread = cx
+            .update(|cx| {
+                connection
+                    .clone()
+                    .new_session(project, PathList::new(&[Path::new("/a")]), cx)
+            })
+            .await
+            .expect("curator session");
+        let session_id = acp_thread.read_with(cx, |thread, _| thread.session_id().clone());
+        let thread = cx.update(|cx| native_thread_for_session(&connection.0, &session_id, cx));
+        let model = fake.model("fake");
+        let environment = Rc::new(NativeThreadEnvironment {
+            agent: connection.0.downgrade(),
+            thread: thread.downgrade(),
+            acp_thread: acp_thread.downgrade(),
+        });
+        thread.update(cx, |thread, cx| {
+            thread.set_model(model.clone(), cx);
+            thread.remove_tool(crate::tools::SpawnAgentTool::NAME);
+            thread.add_tool(crate::tools::SpawnAgentTool::new_with_native_goal_host(
+                environment,
+                Arc::new(TestDelegationHost),
+            ));
+        });
+
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../kask/registry/evals/kanban-task-management/delegation/stage-a/base/contract.co-managed.json"
+        ))
+        .expect("contract fixture");
+        let input = json!({
+            "label": "Synthetic worker",
+            "message": "bounded work",
+            "prompt_variant": "full",
+            "isolate_memory": true,
+            "report_contract": true,
+            "delegation_contract": contract,
+        });
+        let (receipt, _completion) = cx.update(|cx| {
+            connection.submit_native(session_id.clone(), Some(vec!["delegate".into()]), cx)
+        });
+        receipt.await.expect("prompt accepted");
+        cx.run_until_parked();
+        let request = fake
+            .pending_completions_for(&model)
+            .pop()
+            .expect("model request");
+        fake.send_event(
+            &model,
+            &request,
+            LanguageModelCompletionEvent::ToolUse(LanguageModelToolUse {
+                id: "spawn-1".into(),
+                name: "spawn_agent".into(),
+                raw_input: input.to_string(),
+                input: LanguageModelToolUseInput::Json(input),
+                is_input_complete: true,
+                thought_signature: None,
+            }),
+        );
+        fake.end_stream(&model, &request);
+        cx.run_until_parked();
+
+        let requests = acp_thread.read_with(cx, |thread, _| {
+            thread
+                .pending_permission_requests()
+                .map(|request| (request.id, request.legacy_kind()))
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            requests
+                .iter()
+                .any(|(_, kind)| { *kind == Some(acp_thread::AuthorizationKind::ActionChoice) }),
+            "curator durable spawn_agent approval must reach the AcpThread: {requests:?}"
         );
     }
 
