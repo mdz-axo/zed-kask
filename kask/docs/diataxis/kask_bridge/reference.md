@@ -39,7 +39,7 @@ exports no skill executor (`kask/crates/kask_bridge/src/kask_bridge.rs:59-143`).
 `KaskSettings` contains the data and artifact roots plus 13 subsystem sections:
 `general`, `mcp`, `curator`, `memory`, `condenser`, `research`,
 `corpus`, `scenarios`, `media`, `models`,
-`private_inference`, `nostr`, and `wallet` (`kask/crates/kask_bridge/src/settings.rs:37-99@KaskSettings`).
+`private_inference`, `nostr`, and `wallet` (`kask/crates/kask_bridge/src/settings.rs:38-103@KaskSettings`).
 
 ```mermaid
 classDiagram
@@ -102,16 +102,16 @@ by `run_pending_db_passphrase_rotation` (`crates/zed/src/main.rs:373`) — see
 
 | Settings type | Current defaults | Evidence |
 | --- | --- | --- |
-| `KaskGeneralSettings` | concurrency 96; timeout 300s; circuit threshold 3; open interval 30s | `kask/crates/kask_bridge/src/settings.rs:131-146@KaskGeneralSettings` |
-| `KaskMcpSettings` | load defaults; empty overrides; empty delegated-tool grants | `kask/crates/kask_bridge/src/settings.rs:174-185@KaskMcpSettings` |
-| `KaskCuratorSettings` | always on; algedonic threshold 0.8; `collaboration` interaction mode | `kask/crates/kask_bridge/src/settings.rs:204-215@KaskCuratorSettings` |
-| `KaskMemorySettings` | consolidation 300s; confidence 0.3; recall 5 at 0.3; auto-inject; federated auto-inject off with empty `federated_source_ids`; distillation 600s/300s; memory life 90 from `MemoryStore::default_memory_life_days`; forgetting 7 | `kask/crates/kask_bridge/src/settings.rs:229-283@KaskMemorySettings`; `kask/crates/hkask-memory/src/memory_store.rs:325@MemoryStore::default_memory_life_days` |
-| `KaskCondenserSettings` | normal profile; incoming-result compression off | `kask/crates/kask_bridge/src/settings.rs:309-320@KaskCondenserSettings` |
-| `KaskCorpusSettings` | dimension 1024; embedding default `OpenRouter/qwen/qwen3-embedding-8b` (MRL — every embed request carries `dimensions = embedding_dim`); template root `kask/registry` | `kask/crates/kask_bridge/src/settings.rs:349-360@KaskCorpusSettings` |
-| `KaskNostrSettings` | empty `npub`, `seed_relays`, `blossom_servers`; `autopublish: false`; `relay` (`port: 0`, empty allowlist/sync relays); `blossom` (`port: 0`, `max_bytes: 10 GiB`, empty `public_base_url`) | `kask/crates/kask_bridge/src/settings.rs:384-427@KaskNostrSettings` |
-| `KaskMediaSettings` | STT, cross-check STT fleet, vision, and role models (sound annotation, grounded tagging) use shared constants; the former TTS/image/video fields are removed | `kask/crates/kask_bridge/src/settings.rs:633-656@KaskMediaSettings` |
-| `KaskModelsSettings` | default GLM 5.3; classifier GLM 5.2; QA generator empty; OCR from `DEFAULT_OCR_MODEL` (`RunPod/kask-ocr`); reranker from `DEFAULT_RERANK_MODEL`; decision from `DEFAULT_DECISION_MODEL` (`OpenRouter/typesafe/jev-1.14`) | `kask/crates/kask_bridge/src/settings.rs:706-756@KaskModelsSettings` |
-| `KaskPrivateInferenceSettings` | private-thread disabled servers `media`, `corpus`, `nostr-relay`, `nostr-client`, `nostr-blossom`; local private-memory models `ollama/qwen3-embedding:0.6b`, `ollama/qwen3.5:4b`, `ollama/qwen3-reranker-4b:latest` | `kask/crates/kask_bridge/src/settings.rs:839-864@KaskPrivateInferenceSettings` |
+| `KaskGeneralSettings` | concurrency 96; timeout 300s; circuit threshold 3; open interval 30s | `kask/crates/kask_bridge/src/settings.rs:132-150@KaskGeneralSettings` |
+| `KaskMcpSettings` | load defaults; empty overrides; empty delegated-tool grants | `kask/crates/kask_bridge/src/settings.rs:175-186@KaskMcpSettings` |
+| `KaskCuratorSettings` | always on; algedonic threshold 0.8; `collaboration` interaction mode | `kask/crates/kask_bridge/src/settings.rs:205-216@KaskCuratorSettings` |
+| `KaskMemorySettings` | consolidation 300s; confidence 0.3; recall 5 at 0.3; auto-inject; federated auto-inject off with empty `federated_source_ids`; distillation 600s/300s; memory life 90 from `MemoryStore::default_memory_life_days`; forgetting 7 | `kask/crates/kask_bridge/src/settings.rs:230-284@KaskMemorySettings`; `kask/crates/hkask-memory/src/memory_store.rs:325@MemoryStore::default_memory_life_days` |
+| `KaskCondenserSettings` | normal profile; incoming-result compression off | `kask/crates/kask_bridge/src/settings.rs:310-321@KaskCondenserSettings` |
+| `KaskCorpusSettings` | dimension 1024; embedding default `OpenRouter/qwen/qwen3-embedding-8b` (MRL — every embed request carries `dimensions = embedding_dim`); template root `kask/registry` | `kask/crates/kask_bridge/src/settings.rs:350-361@KaskCorpusSettings` |
+| `KaskNostrSettings` | empty `npub`, `seed_relays`, `blossom_servers`; `autopublish: false`; `relay` (`port: 0`, empty allowlist/sync relays); `blossom` (`port: 0`, `max_bytes: 10 GiB`, empty `public_base_url`) | `kask/crates/kask_bridge/src/settings.rs:385-428@KaskNostrSettings` |
+| `KaskMediaSettings` | STT, cross-check STT fleet, vision, and role models (sound annotation, grounded tagging) use shared constants; the former TTS/image/video fields are removed | `kask/crates/kask_bridge/src/settings.rs:634-657@KaskMediaSettings` |
+| `KaskModelsSettings` | default GLM 5.3; classifier GLM 5.2; QA generator empty; OCR from `DEFAULT_OCR_MODEL` (`RunPod/kask-ocr`); reranker from `DEFAULT_RERANK_MODEL`; decision from `DEFAULT_DECISION_MODEL` (`OpenRouter/typesafe/jev-1.14`) | `kask/crates/kask_bridge/src/settings.rs:707-757@KaskModelsSettings` |
+| `KaskPrivateInferenceSettings` | private-thread disabled servers `media`, `corpus`, `nostr-relay`, `nostr-client`, `nostr-blossom`; local private-memory models `ollama/qwen3-embedding:0.6b`, `ollama/qwen3.5:4b`, `ollama/qwen3-reranker-4b:latest` | `kask/crates/kask_bridge/src/settings.rs:840-865@KaskPrivateInferenceSettings` |
 
 ## Built-in MCP registry
 
@@ -256,7 +256,7 @@ Add an allowlist-alignment test beside the existing per-server tests, such as
 #### 3. Declare the non-secret configuration boundary
 
 Set `config_env` to `&[]` or an exact list of non-secret variables emitted
-by `KaskSettings::mcp_env` (`kask/crates/kask_bridge/src/settings.rs:1012@KaskSettings::mcp_env`). The
+by `KaskSettings::mcp_env` (`kask/crates/kask_bridge/src/settings.rs:1013@KaskSettings::mcp_env`). The
 config filter also fails closed for unknown IDs
 (`kask/crates/kask_bridge/src/mcp_servers/env.rs:661@filter_config_env_for_server`). Do not place database
 passphrases or API keys in this list.
@@ -279,7 +279,7 @@ pinned by `mcp_env_emits_nothing_for_default_settings`
 
 Do not invent a batch-size control or a second database-passphrase setting. The
 general settings expose concurrency, timeout, and circuit-breaker controls
-(`kask/crates/kask_bridge/src/settings.rs:131-146@KaskGeneralSettings`), and all SQLCipher consumers
+(`kask/crates/kask_bridge/src/settings.rs:132-150@KaskGeneralSettings`), and all SQLCipher consumers
 share `HKASK_DB_PASSPHRASE`. Rotation is
 startup-coordinated via the pending slot and is documented in
 [`kask-settings.md`](../../reference/kask-settings.md) under Passphrase rotation.

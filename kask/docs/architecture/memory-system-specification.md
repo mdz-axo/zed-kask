@@ -200,7 +200,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-ARCH
 verified_date: 2026-12-09
-verified_against: kask/crates/kask_bridge/src/memory.rs:86-119,219-275; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69,174-275,405-425; kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/hkask-memory/src/memory_store.rs:292; kask/crates/hkask-memory/src/curator_store.rs:171-341; kask/crates/kask_bridge/src/settings.rs:978@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/connection.rs:361-411,896-935; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8 — shared CuratorStoreHandle and process registry added 2026-12-07: one store set per canonical path, memory + regulation archive together
+verified_against: kask/crates/kask_bridge/src/memory.rs:86-119,219-275; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69,174-275,405-425; kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/hkask-memory/src/memory_store.rs:292; kask/crates/hkask-memory/src/curator_store.rs:171-341; kask/crates/kask_bridge/src/settings.rs:979@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/connection.rs:361-411,896-935; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8 — shared CuratorStoreHandle and process registry added 2026-12-07: one store set per canonical path, memory + regulation archive together
 status: VERIFIED
 -->
 
@@ -876,7 +876,7 @@ so lessons survive the session without anyone choosing to save them.
   with the same ruling that removed the consolidation cap).
 - **Configuration.** `kask.memory.distillation_cadence_secs` (default
   600, 0 = disabled) and `kask.memory.distillation_idle_secs` (default
-  300) — `kask/crates/kask_bridge/src/settings.rs:234-238@KaskMemorySettings`, defaults in `Default` (`kask/crates/kask_bridge/src/settings.rs:286-301@KaskMemorySettings::default`), emitted to
+  300) — `kask/crates/kask_bridge/src/settings.rs:234-238@KaskMemorySettings`, defaults in `Default` (`kask/crates/kask_bridge/src/settings.rs:287-302@KaskMemorySettings::default`), emitted to
   the curator server only via `emit_curator_distillation_env`
   (`kask/crates/kask_bridge/src/mcp_env.rs:62`), allowlisted at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:121-122`, read from
   `HKASK_MEMORY_DISTILLATION_CADENCE_SECS` /
@@ -1444,8 +1444,8 @@ share one passphrase architecture:
 
 ### Settings (`kask.memory` section in settings.json)
 
-Defined in `kask/crates/kask_bridge/src/settings.rs:229-283@KaskMemorySettings`; defaults at
-`kask/crates/kask_bridge/src/settings.rs:286-301@KaskMemorySettings::default`:
+Defined in `kask/crates/kask_bridge/src/settings.rs:230-284@KaskMemorySettings`; defaults at
+`kask/crates/kask_bridge/src/settings.rs:287-302@KaskMemorySettings::default`:
 
 | Setting                      | Default | Description                                           |
 | ---------------------------- | ------- | ----------------------------------------------------- |
@@ -1477,8 +1477,8 @@ already exposes this field; no UI omission is intended.
 | Variable                          | Default                               | Description                            |
 | --------------------------------- | ------------------------------------- | -------------------------------------- |
 | `HKASK_MEMORY_INGEST_CONCURRENCY`  | 1                                     | Ingestion semaphore permits (`kask/crates/kask_bridge/src/memory.rs:400-417@parse_ingest_concurrency`) |
-| `HKASK_EMBEDDING_MODEL`            | (none — must be configured) | Embedding model, injected from `kask.models.embedding_model` / `kask.corpus.embedding_model` (`kask/crates/kask_bridge/src/settings.rs:978@KaskSettings::effective_embedding_model`); empty = embedding-dependent calls fail visibly naming the setting — no constant fallback |
-| `HKASK_PRIVATE_EMBEDDING_MODEL`    | `ollama/qwen3-embedding:0.6b`         | Private-lane local Ollama embedding model (`kask.private_inference.embedding_model`, `kask/crates/kask_bridge/src/settings.rs:839-864@KaskPrivateInferenceSettings`) |
+| `HKASK_EMBEDDING_MODEL`            | (none — must be configured) | Embedding model, injected from `kask.models.embedding_model` / `kask.corpus.embedding_model` (`kask/crates/kask_bridge/src/settings.rs:979@KaskSettings::effective_embedding_model`); empty = embedding-dependent calls fail visibly naming the setting — no constant fallback |
+| `HKASK_PRIVATE_EMBEDDING_MODEL`    | `ollama/qwen3-embedding:0.6b`         | Private-lane local Ollama embedding model (`kask.private_inference.embedding_model`, `kask/crates/kask_bridge/src/settings.rs:840-865@KaskPrivateInferenceSettings`) |
 | `HKASK_EMBEDDING_DIM`             | 1024                                  | Embedding vector dimension — the width embed requests ask MRL models for (`kask/crates/hkask-storage/src/core/connection.rs:105-116`) |
 | `HKASK_CURATOR_DB`                | `agents/curator/curator.db` under data dir | Public Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:63-68`) |
 | `HKASK_CURATOR_PRIVATE_DB`        | `agents/curator/curator-private.db` under data dir | Private Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:70-76`) |

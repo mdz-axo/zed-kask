@@ -24,7 +24,9 @@ Elevated to **design authority** by operator ruling 2026-12-14 ("SakanaCode
 should be treated as a design authority and reference model"). This document is
 operator-authored (this project) and grounds every load-bearing claim in the
 origin work's `file:line`; it quotes the origin only in short attributed
-excerpts. This document supersedes the recorded reference-model gap
+excerpts. Origin citations are relative to the origin tree; `apply.rs`, whose
+basename has no local twin, is cited as a pinned permalink so the local
+docs-citation gate does not read it as a dead local path. This document supersedes the recorded reference-model gap
 (`unanchored_in_zk_ref_open` for agent-loop composition, 2026-12-14).
 
 ## 1. Authority status and scope
@@ -75,7 +77,7 @@ resolves coarse):
 | Leg | SakanaCode behavior | Anchor |
 |-----|---------------------|--------|
 | Turn-start sense | `turn_start` event to all middleware: input + history count | `middleware/types.rs:66`; fired `session.rs:998` |
-| Pre-request compare+act | `reduce_model_request`: middleware may rewrite messages/tools or short-circuit the model call; actions size-capped (`MAX_REWRITE_BYTES`), priority-ordered, audited | `session.rs:1230`; `middleware/apply.rs:26-135` |
+| Pre-request compare+act | `reduce_model_request`: middleware may rewrite messages/tools or short-circuit the model call; actions size-capped (`MAX_REWRITE_BYTES`), priority-ordered, audited | `session.rs:1230`; [apply.rs L26–L135](https://github.com/SakanaAI/SakanaCode/blob/f6c0b241f203d505901baf38079b37bab2cdf048/core/src/middleware/apply.rs#L26-L135) |
 | Model call | `client.stream`; usage recorded; `ContextWindowExceeded` marks the compact limit full | `session.rs:~1250-1270` |
 | Post-response sense | `reduce_model_response`: reply rewrite, audited | `session.rs:1278` |
 | Tool before/after | `reduce_tool_before` can block (gate audit); `reduce_tool_after` rewrites result+media with the host's own edits run inside the pass; per-edit actor log (`ToolResultEdit`) | `session.rs:1308`, `session.rs:1363`; `types.rs:141-180` |
@@ -123,7 +125,8 @@ Rejected **under the authority** (evidence-backed deviations):
 `core/src/engine.rs:37-171`; `core/src/engine/builtin.rs:12-122`;
 `core/src/session.rs:346,558,620,675,767,998,1012,1193,1221,1230,1278,1299,1308,1363`;
 `core/src/middleware/types.rs:66,75,91,107,116,124,141`;
-`core/src/middleware/apply.rs:26`; `core/src/middleware/runtime.rs:42-62,159,389`;
+[core/src/middleware/apply.rs L26](https://github.com/SakanaAI/SakanaCode/blob/f6c0b241f203d505901baf38079b37bab2cdf048/core/src/middleware/apply.rs#L26);
+`core/src/middleware/runtime.rs:42-62,159,389`;
 `std_modules/output_limit/src/lib.rs` (tool-result cap announced in-band);
 `docs/USER_GUIDE.md` (Steer vs Queue, permission modes, `--engine` flag,
 `[runtime.middleware_activation]`).
