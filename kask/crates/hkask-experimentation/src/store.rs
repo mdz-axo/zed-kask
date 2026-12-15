@@ -1478,21 +1478,6 @@ impl ExperimentationStore {
         row.map(|row| dispatch_from_row(&row)).transpose()
     }
 
-    /// The experiment's dispatch receipts, oldest first.
-    pub fn dispatch_receipts_for_experiment(
-        &self,
-        experiment_id: &str,
-    ) -> Result<Vec<DispatchReceipt>, ExperimentationError> {
-        let rows = self.driver.query(
-            &format!(
-                "SELECT {DISPATCH_COLUMNS} FROM dispatch_receipts \
-                 WHERE experiment_id = ?1 ORDER BY created_at"
-            ),
-            &[DbValue::Text(experiment_id.to_string())],
-        )?;
-        rows.iter().map(dispatch_from_row).collect()
-    }
-
     /// Runs already spent against the experiment's ceiling: fitness records,
     /// final evaluations, and dispatch receipts (a `reserved` receipt has
     /// already committed its budget, so a crash cannot unspend it).
