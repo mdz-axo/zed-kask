@@ -6,7 +6,9 @@ contract:
     context_scope: string
     context_artifacts: array
     mode: string
-    rejected_nudge: string
+    rejected_nudge:
+          type: string
+          required: false
     author_voice_goals:
       type: string
       required: false
@@ -31,10 +33,10 @@ action, one method, and one sample.
 ## Author Voice Goals
 {{ author_voice_goals | default("") }}
 
-## Rejected Nudge (do not repeat)
+{% if rejected_nudge | default("") %}## Rejected Nudge (do not repeat)
 {{ rejected_nudge }}
 
-## Context Artifacts
+{% endif %}## Context Artifacts
 ```json
 {{ context_artifacts | tojson }}
 ```

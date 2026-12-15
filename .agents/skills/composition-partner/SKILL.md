@@ -100,12 +100,20 @@ new interaction shapes.
      "mode": "fiction",
      "author_voice_goals": "<optional>",
      "prior_exchange": "<optional>",
-     "rejected_nudge": "<optional>"
+     "rejected_nudge": "<optional; include only after a rejected nudge>"
    }
    ```
-2. Run Gate `CP-1` over `used_sources` and the provided source identifiers.
-   For `nudge`, also run `CP-4`; for `options`, also run `CP-2`. If any gate
-   returns `false`, do not present the response; report the failure visibly.
+   An on-request `options` round omits `rejected_nudge`; a post-rejection
+   round includes the actual nudge.
+2. Run Gate `CP-1` over the full `response` object and the provided source
+   identifiers — it reads a top-level `used_sources` on nudge/partner output
+   and unions the three nested `used_sources` on options output. For `nudge`,
+   also run `CP-4`; for `options`, also run `CP-2` with the full `response`,
+   `post_rejection` (`true` after a rejected nudge, otherwise `false`), and
+   `rejected_nudge` (empty for an on-request round). Do not retype nested
+   option fields into a model-authored flat envelope; the gates consume the
+   response directly. If any gate returns `false`, do not present the
+   response; report the failure visibly.
 3. Present the response in the chosen form. The agent may write full passages
    or chapters when the author delegates `draft` or `revise` scope.
 4. Iterate as long as the author finds it useful. There is no round cap. The
@@ -248,17 +256,35 @@ actually relied on them.
           (and (stringp (car used))
                (member (car used) provided)
                (all-known (cdr used) provided)))))
-    (and (is-array used_sources)
-         (is-array provided_sources)
-         (all-known used_sources provided_sources)))
+    (define option-sources
+      (lambda (r)
+        (let ((a (assoc "action_option" r))
+              (m (assoc "method_option" r))
+              (s (assoc "sample_option" r)))
+          (if (and (listp a) (listp m) (listp s)
+                   (is-array (assoc "used_sources" a))
+                   (is-array (assoc "used_sources" m))
+                   (is-array (assoc "used_sources" s)))
+              (append (assoc "used_sources" a)
+                      (append (assoc "used_sources" m)
+                              (assoc "used_sources" s)))
+              nil))))
+    (define direct (assoc "used_sources" response))
+    (define used (if (is-array direct) direct (option-sources response)))
+    (and (is-array provided_sources)
+         (is-array used)
+         (all-known used provided_sources)))
   ```
+- env: `{ "response": <the full nudge, options, or partner output object>, "provided_sources": <the provided source identifiers> }`
 - receipts:
   ```lisp-receipts
-{"gate":"CP-1","case":"no-sources-used","env":{"used_sources":[],"provided_sources":["request"]},"expected":true}
-{"gate":"CP-1","case":"known-sources","env":{"used_sources":["scene:ch-02","codex:characters"],"provided_sources":["scene:ch-02","codex:characters","request"]},"expected":true}
-{"gate":"CP-1","case":"invented-source","env":{"used_sources":["scene:ch-03"],"provided_sources":["scene:ch-02"]},"expected":false}
-{"gate":"CP-1","case":"null-used","env":{"used_sources":null,"provided_sources":["request"]},"expected":false}
-{"gate":"CP-1","case":"null-provided","env":{"used_sources":[],"provided_sources":null},"expected":false}
+{"gate":"CP-1","case":"no-sources-used","env":{"response":{"used_sources":[]},"provided_sources":["request"]},"expected":true}
+{"gate":"CP-1","case":"known-sources","env":{"response":{"used_sources":["scene:ch-02","codex:characters"]},"provided_sources":["scene:ch-02","codex:characters","request"]},"expected":true}
+{"gate":"CP-1","case":"invented-source","env":{"response":{"used_sources":["scene:ch-03"]},"provided_sources":["scene:ch-02"]},"expected":false}
+{"gate":"CP-1","case":"null-used","env":{"response":{"used_sources":null},"provided_sources":["request"]},"expected":false}
+{"gate":"CP-1","case":"null-provided","env":{"response":{"used_sources":[]},"provided_sources":null},"expected":false}
+{"gate":"CP-1","case":"options-nested-sources","env":{"response":{"action_option":{"text":"a","used_sources":["request"]},"method_option":{"text":"m","used_sources":["scene:ch-02"]},"sample_option":{"text":"s","used_sources":[]}},"provided_sources":["request","scene:ch-02"]},"expected":true}
+{"gate":"CP-1","case":"options-invented-source","env":{"response":{"action_option":{"text":"a","used_sources":["request"]},"method_option":{"text":"m","used_sources":[]},"sample_option":{"text":"s","used_sources":["scene:ch-03"]}},"provided_sources":["request","scene:ch-02"]},"expected":false}
   ```
 
 ### Gate `CP-4` (D — Nudge shape)
@@ -284,22 +310,38 @@ Verify via `lisp_eval` that the nudge has one valid form and non-empty text.
 ### Gate `CP-2` (D — Options shape)
 
 Verify via `lisp_eval` that the options round contains a non-empty action, a
-non-empty method, a non-empty sample, and the rejected nudge. Sample length
-(one to three sentences) is author-judged; CP-2 checks presence only.
+non-empty method, a non-empty sample, and a mode-consistent rejected nudge.
+`post_rejection` is caller-supplied: `true` requires a non-empty
+`rejected_nudge`; `false` (an on-request options round) requires it empty.
+Sample length (one to three sentences) is author-judged; CP-2 checks presence
+only.
 
 - form:
   ```lisp
-  (and (stringp action_text) (> (length action_text) 0)
-       (stringp method_text) (> (length method_text) 0)
-       (stringp sample_text) (> (length sample_text) 0)
-       (stringp rejected_nudge) (> (length rejected_nudge) 0))
+  (begin
+    (define text-of (lambda (o) (if (listp o) (assoc "text" o) nil)))
+    (define a (text-of (assoc "action_option" response)))
+    (define m (text-of (assoc "method_option" response)))
+    (define s (text-of (assoc "sample_option" response)))
+    (and (stringp a) (> (length a) 0)
+         (stringp m) (> (length m) 0)
+         (stringp s) (> (length s) 0)
+         (stringp rejected_nudge)
+         (or (eq post_rejection t) (eq post_rejection false))
+         (if (eq post_rejection t)
+             (> (length rejected_nudge) 0)
+             (= (length rejected_nudge) 0))))
   ```
+- env: `{ "response": <the full options output object>, "post_rejection": <true after a rejected nudge, false for an on-request round>, "rejected_nudge": <the rejected nudge, or "" for an on-request round> }`
 - receipts:
   ```lisp-receipts
-{"gate":"CP-2","case":"complete","env":{"action_text":"Write the harbor confrontation.","method_text":"Draft dialogue only for ten minutes.","sample_text":"The ledger lay open between them.","rejected_nudge":"What does Mara want?"},"expected":true}
-{"gate":"CP-2","case":"missing-sample","env":{"action_text":"Write the harbor confrontation.","method_text":"Draft dialogue only.","sample_text":"","rejected_nudge":"What does Mara want?"},"expected":false}
-{"gate":"CP-2","case":"empty-action","env":{"action_text":"","method_text":"Draft dialogue only.","sample_text":"The ledger lay open.","rejected_nudge":"What does Mara want?"},"expected":false}
-{"gate":"CP-2","case":"null-rejected","env":{"action_text":"Write.","method_text":"Draft.","sample_text":"The ledger lay open.","rejected_nudge":null},"expected":false}
+{"gate":"CP-2","case":"complete-post-rejection","env":{"response":{"action_option":{"text":"Write the harbor confrontation.","used_sources":[]},"method_option":{"text":"Draft dialogue only for ten minutes.","used_sources":[]},"sample_option":{"text":"The ledger lay open between them.","used_sources":[]}},"post_rejection":true,"rejected_nudge":"What does Mara want?"},"expected":true}
+{"gate":"CP-2","case":"on-request-empty-nudge","env":{"response":{"action_option":{"text":"Write.","used_sources":[]},"method_option":{"text":"Draft.","used_sources":[]},"sample_option":{"text":"The ledger lay open.","used_sources":[]}},"post_rejection":false,"rejected_nudge":""},"expected":true}
+{"gate":"CP-2","case":"missing-sample","env":{"response":{"action_option":{"text":"Write the harbor confrontation.","used_sources":[]},"method_option":{"text":"Draft dialogue only.","used_sources":[]},"sample_option":{"text":"","used_sources":[]}},"post_rejection":true,"rejected_nudge":"What does Mara want?"},"expected":false}
+{"gate":"CP-2","case":"empty-action","env":{"response":{"action_option":{"text":"","used_sources":[]},"method_option":{"text":"Draft.","used_sources":[]},"sample_option":{"text":"The ledger lay open.","used_sources":[]}},"post_rejection":true,"rejected_nudge":"What does Mara want?"},"expected":false}
+{"gate":"CP-2","case":"null-rejected","env":{"response":{"action_option":{"text":"Write.","used_sources":[]},"method_option":{"text":"Draft.","used_sources":[]},"sample_option":{"text":"The ledger lay open.","used_sources":[]}},"post_rejection":true,"rejected_nudge":null},"expected":false}
+{"gate":"CP-2","case":"post-rejection-missing-nudge","env":{"response":{"action_option":{"text":"Write.","used_sources":[]},"method_option":{"text":"Draft.","used_sources":[]},"sample_option":{"text":"The ledger lay open.","used_sources":[]}},"post_rejection":true,"rejected_nudge":""},"expected":false}
+{"gate":"CP-2","case":"on-request-with-nudge-rejected","env":{"response":{"action_option":{"text":"Write.","used_sources":[]},"method_option":{"text":"Draft.","used_sources":[]},"sample_option":{"text":"The ledger lay open.","used_sources":[]}},"post_rejection":false,"rejected_nudge":"What does Mara want?"},"expected":false}
   ```
 
 ### Gate `CP-3` (D — Decision entry)
