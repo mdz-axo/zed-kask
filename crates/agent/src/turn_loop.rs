@@ -11,6 +11,7 @@
 //! extraction; the existing loop tests pass with unchanged assertions).
 
 use acp_thread::{ClientUserMessageId, RequestProvenance};
+use agent_client_protocol::v2::schema as acp_v2;
 use anyhow::{Result, anyhow};
 use chrono::Utc;
 use futures::stream::{self, FuturesUnordered};
@@ -27,8 +28,8 @@ use std::sync::Arc;
 use crate::Thread;
 use crate::thread::{
     CompletionError, NoModelConfiguredError, PrivateModelUnavailableError, PrivateRoutingError,
-    PromptId, PromptTooLargeRescue, ThreadEventStream, is_local_provider_endpoint,
-    is_private_leg_model, uses_compact_profile,
+    PromptId, PromptTooLargeRescue, ThreadEventStream, is_admitted_private_model,
+    is_local_provider_endpoint, is_private_leg_model, uses_compact_profile,
 };
 
 /// The pre-loop gates for a durable-delegation turn: the execution must be
@@ -977,4 +978,236 @@ pub(crate) async fn process_tool_results(
         }
     });
     Ok(())
+}
+
+/// The turn driver: the named skeleton of one agent-to-model turn — the
+/// loop-top gates (delegation liveness, cancellation, request cap, the D100
+/// private-model gate), then the legs in order (preflight, compaction,
+/// request build, injection, stream, refusal fallback, tool results, error
+/// path), with the end-decision (turn end / steering boundary / next tool
+/// round). Moved verbatim from Thread::run_turn_internal (step 4 final
+/// wiring; the SakanaCode builtin.rs shape — the driver lives in the
+/// turn-loop module over the concrete deep host).
+pub(crate) async fn run_turn(
+    this: &WeakEntity<Thread>,
+    event_stream: &ThreadEventStream,
+    prompt_id: &PromptId,
+    user_message_id: Option<&ClientUserMessageId>,
+    mut cancellation_rx: watch::Receiver<bool>,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let mut attempt = 0;
+    let mut intent = CompletionIntent::UserPrompt;
+    // zed-kask: D8 — a PromptTooLarge rejection is rescued by one forced
+    // compaction per turn at most (see `perform_prompt_too_large_rescue`).
+    let mut prompt_too_large_rescue_used = false;
+    // Set when a refusal fallback occurs so subsequent iterations use the fallback model.
+    let mut refusal_fallback_model: Option<LanguageModel> = None;
+    let mut explicit_memory_handled = false;
+    let mut turn_memory_status: Option<SharedString> = None;
+    let mut explicit_memory_system_note: Option<String> = None;
+    let mut model_requests = 0;
+
+    // Turn-start hooks: refresh the Curator's regulation state block once
+    // per turn, before the request is built.
+    Thread::run_turn_start_hooks(this, cx).await?;
+
+    // Pre-loop gates: durable-delegation liveness, per-turn request
+    // budget, wall-clock budget (moved to turn_loop::preflight_delegation).
+    crate::turn_loop::preflight_delegation(this, cx).await?;
+
+    loop {
+        if let Some(runtime) =
+            this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())?
+            && runtime.execution.state
+                != crate::delegation_ledger::DelegationExecutionState::Executing
+        {
+            return Err(anyhow!(
+                "durable delegation is {}; the turn was stopped",
+                runtime.execution.state.as_str()
+            ));
+        }
+        if *cancellation_rx.borrow() {
+            return Ok(());
+        }
+        if model_requests >= crate::thread::MAX_MODEL_REQUESTS_PER_TURN {
+            log::warn!(
+                target: "agent.thread",
+                "Turn stopped after {model_requests} model requests without an end turn"
+            );
+            event_stream.send_stop(acp_v2::StopReason::MaxTurnRequests);
+            return Ok(());
+        }
+        model_requests += 1;
+        // S111-F02: run the D100 request gate BEFORE `perform_compaction_if_needed`
+        // so a private thread with an invalid/non-local model or endpoint
+        // never dispatches a compaction request before failing closed.
+        this.update(cx, |this, cx| {
+            let candidate = refusal_fallback_model
+                .clone()
+                .or_else(|| this.model().cloned());
+            match (this.kask.is_private_inference(), candidate) {
+                (true, Some(model)) if !is_admitted_private_model(&model, cx) => {
+                    Err(anyhow!(PrivateRoutingError {
+                        provider_id: model.provider_id.0.into(),
+                        model_id: model.id.0.into(),
+                    }))
+                }
+                (true, None) => Err(anyhow!(PrivateModelUnavailableError)),
+                _ => Ok(()),
+            }
+        })??;
+        // Compaction leg (moved to turn_loop::compact_if_needed):
+        // threshold check with retry/telemetry choreography and cancel
+        // handling.
+        match crate::turn_loop::compact_if_needed(
+            this,
+            event_stream,
+            prompt_id,
+            &mut cancellation_rx,
+            &mut attempt,
+            cx,
+        )
+        .await?
+        {
+            crate::turn_loop::LoopFlow::Proceed => {}
+            crate::turn_loop::LoopFlow::ContinueIteration => continue,
+            crate::turn_loop::LoopFlow::EndTurn => return Ok(()),
+        }
+
+        if *cancellation_rx.borrow() {
+            return Ok(());
+        }
+
+        // Request-build leg (moved to
+        // turn_loop::resolve_model_and_request): model resolution with
+        // the refusal fallback, the D100 private request gate, tool
+        // refresh, and request build.
+        let (model, provider, mut request) =
+            crate::turn_loop::resolve_model_and_request(this, intent, &refusal_fallback_model, cx)?;
+
+        // Injection leg (moved to turn_loop::inject_request_context):
+        // explicit private-memory write, request provenance, and the
+        // turn-boundary context hooks with IFC marks.
+        crate::turn_loop::inject_request_context(
+            this,
+            event_stream,
+            user_message_id,
+            intent,
+            &model,
+            &mut request,
+            &mut explicit_memory_handled,
+            &mut turn_memory_status,
+            &mut explicit_memory_system_note,
+            cx,
+        )
+        .await?;
+
+        telemetry::event!(
+            "Agent Thread Completion",
+            thread_id = this.read_with(cx, |this, _| this.id.to_string())?,
+            parent_thread_id = this.read_with(cx, |this, _| this
+                .parent_thread_id()
+                .map(|id| id.to_string()))?,
+            prompt_id = this.read_with(cx, |this, _| this.prompt_id.to_string())?,
+            model = model.telemetry_id(),
+            model_provider = model.provider_id().to_string(),
+            attempt
+        );
+
+        log::debug!("Calling model.stream_completion, attempt {}", attempt);
+
+        // Stream leg (moved to turn_loop::stream_completion_events):
+        // the establishment race with timeout, the event/tool-result/
+        // cancellation/idle race, batch event processing, the stream
+        // drop (rate-limit permit release), and partial-input
+        // abandonment.
+        let crate::turn_loop::StreamOutcome {
+            tool_results,
+            early_tool_results,
+            error,
+            refusal_error,
+            cancelled,
+        } = crate::turn_loop::stream_completion_events(
+            this,
+            event_stream,
+            prompt_id,
+            &mut cancellation_rx,
+            &model,
+            provider,
+            request,
+            cx,
+        )
+        .await?;
+        if let Some(refusal_error) = refusal_error {
+            // Refusal-fallback leg (moved to
+            // turn_loop::handle_refusal_fallback): swap to the
+            // configured fallback model and retry, or fail the turn.
+            crate::turn_loop::handle_refusal_fallback(
+                this,
+                event_stream,
+                refusal_error,
+                &mut refusal_fallback_model,
+                cx,
+            )
+            .await?;
+            continue;
+        }
+
+        let end_turn = tool_results.is_empty() && early_tool_results.is_empty();
+
+        // Tool-result leg (moved to turn_loop::process_tool_results):
+        // drain the early and in-flight results, then flush the pending
+        // message with its cancellation or provider-failure marks.
+        crate::turn_loop::process_tool_results(
+            this,
+            event_stream,
+            prompt_id,
+            user_message_id,
+            tool_results,
+            early_tool_results,
+            cancelled,
+            error.as_ref(),
+            &mut cancellation_rx,
+            cx,
+        )
+        .await?;
+
+        if cancelled || *cancellation_rx.borrow() {
+            log::debug!("Turn cancelled by user, exiting");
+            return Ok(());
+        }
+
+        if let Some(error) = error {
+            // Error-path leg (moved to turn_loop::handle_request_error):
+            // the one-per-turn PromptTooLarge rescue, retry with backoff,
+            // and the Resume message for empty tool results.
+            match crate::turn_loop::handle_request_error(
+                this,
+                event_stream,
+                error,
+                &mut cancellation_rx,
+                &mut attempt,
+                &mut prompt_too_large_rescue_used,
+                &mut intent,
+                cx,
+            )
+            .await?
+            {
+                crate::turn_loop::LoopFlow::ContinueIteration => continue,
+                crate::turn_loop::LoopFlow::EndTurn => return Ok(()),
+                crate::turn_loop::LoopFlow::Proceed => {}
+            }
+        } else if end_turn {
+            return Ok(());
+        } else {
+            let end_at_boundary = this.update(cx, |this, _| this.end_turn_at_next_boundary())?;
+            if end_at_boundary {
+                log::debug!("Steering message queued, ending turn at message boundary");
+                return Ok(());
+            }
+            intent = CompletionIntent::ToolResults;
+            attempt = 0;
+        }
+    }
 }
