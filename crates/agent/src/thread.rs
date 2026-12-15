@@ -8404,7 +8404,8 @@ pub(crate) struct CompactionTelemetry {
     prompt_id: String,
     /// The thread's model — the context being compacted.
     model: String,
-    /// The classifier model that performs compaction.
+    /// The model that performs compaction: the classifier model, or the
+    /// thread's own local model for a privacy-marked thread.
     compaction_model: String,
     /// The compaction model's context window.
     max_tokens: u64,
