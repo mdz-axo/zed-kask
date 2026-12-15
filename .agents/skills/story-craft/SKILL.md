@@ -379,5 +379,6 @@ To render a template, call `render_template` with the ref (e.g., `story-craft/el
 - **No ungrounded critique:** Every editorial finding must pass `SC-2`
   (existing numeric `L<n>` line + quote matched within that exact line +
   non-blank `observation`).
-- **Author-declared convergence:** No review-pass cap; the author decides
-  when the episode is done.
+- **Author-declared convergence:** Autonomous review is bounded at three
+  passes per cycle; the author decides whether to continue beyond that
+  checkpoint and when the episode is done.
