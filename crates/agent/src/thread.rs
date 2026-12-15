@@ -1950,7 +1950,7 @@ pub struct Thread {
     /// running to completion. The UI sets this to deliver a "steering" queued
     /// message mid-task; by default queued messages wait for the turn to finish.
     end_turn_at_next_boundary: bool,
-    pending_message: Option<AgentMessage>,
+    pub(crate) pending_message: Option<AgentMessage>,
     pub(crate) tools: BTreeMap<SharedString, Arc<dyn AnyAgentTool>>,
     request_token_usage: HashMap<ClientUserMessageId, language_model::TokenUsage>,
     /// Usage reported since the last summary. `request_token_usage` can't tell
@@ -5081,62 +5081,18 @@ impl Thread {
             })?;
 
             if let Some(refusal_error) = refusal_error {
-                let maybe_fallback = this.update(cx, |this, cx| -> Option<LanguageModel> {
-                    let current_model = refusal_fallback_model
-                        .as_ref()
-                        .or(this.model())?;
-                    let fallback_id = match current_model.refusal_fallback_model_id() {
-                        Some(id) => id,
-                        None => {
-                            log::info!(
-                                "Refusal fallback: no fallback configured for model {} (provider {})",
-                                current_model.id().0,
-                                current_model.provider_id()
-                            );
-                            return None;
-                        }
-                    };
-                    let provider_id = current_model.provider_id();
-                    let found = LanguageModelRegistry::global(cx)
-                        .read(cx)
-                        .available_models(cx)
-                        .find(|m| {
-                            m.provider_id() == provider_id
-                                && m.id().0.as_ref() == fallback_id
-                                && (!this.kask.is_private_inference()
-                                    || (is_private_leg_model(m)
-                                        && is_local_provider_endpoint(&m.provider_id.0, cx)))
-                        });
-                    if found.is_none() {
-                        log::info!(
-                            "Refusal fallback: fallback model {}/{} not found in available models",
-                            provider_id,
-                            fallback_id
-                        );
-                    }
-                    found
-                })?;
-
-                if let Some(fallback) = maybe_fallback {
-                    log::info!("Refusal fallback: retrying with {}", fallback.id().0);
-                    let fallback_name = fallback.name().0;
-                    this.update(cx, |this, cx| {
-                        this.pending_message = None;
-                        this.set_model(fallback.clone(), cx);
-                    })?;
-                    event_stream.send_retry(acp_thread::RetryStatus {
-                        last_error: "Safety filter triggered".into(),
-                        attempt: 1,
-                        max_attempts: 1,
-                        started_at: Instant::now(),
-                        duration: Duration::MAX,
-                        meta: Some(acp_thread::meta_with_refusal_fallback(&fallback_name)),
-                    });
-                    refusal_fallback_model = Some(fallback);
-                    continue;
-                }
-                log::info!("Request refused with no fallback model available");
-                return Err(refusal_error);
+                // Refusal-fallback leg (moved to
+                // turn_loop::handle_refusal_fallback): swap to the
+                // configured fallback model and retry, or fail the turn.
+                crate::turn_loop::handle_refusal_fallback(
+                    this,
+                    event_stream,
+                    refusal_error,
+                    &mut refusal_fallback_model,
+                    cx,
+                )
+                .await?;
+                continue;
             }
 
             let end_turn = tool_results.is_empty() && early_tool_results.is_empty();
@@ -10093,7 +10049,7 @@ impl ThreadEventStream {
             .ok();
     }
 
-    fn send_retry(&self, status: acp_thread::RetryStatus) {
+    pub(crate) fn send_retry(&self, status: acp_thread::RetryStatus) {
         self.sender
             .unbounded_send(Ok(ThreadEvent::Retry(status)))
             .ok();

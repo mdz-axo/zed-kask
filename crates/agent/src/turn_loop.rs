@@ -415,3 +415,70 @@ pub(crate) async fn inject_request_context(
     }
     Ok(())
 }
+
+/// The refusal-fallback leg: when the model refused, resolve the configured
+/// fallback model (private-leg safe), switch the thread to it, and report the
+/// retry. Returns `Ok(())` when the fallback was applied — the loop continues
+/// with it; `Err(refusal)` when no fallback is available — the turn fails.
+pub(crate) async fn handle_refusal_fallback(
+    this: &WeakEntity<Thread>,
+    event_stream: &ThreadEventStream,
+    refusal_error: anyhow::Error,
+    refusal_fallback_model: &mut Option<LanguageModel>,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let maybe_fallback = this.update(cx, |this, cx| -> Option<LanguageModel> {
+        let current_model = refusal_fallback_model.as_ref().or(this.model())?;
+        let fallback_id = match current_model.refusal_fallback_model_id() {
+            Some(id) => id,
+            None => {
+                log::info!(
+                    "Refusal fallback: no fallback configured for model {} (provider {})",
+                    current_model.id().0,
+                    current_model.provider_id()
+                );
+                return None;
+            }
+        };
+        let provider_id = current_model.provider_id();
+        let found = LanguageModelRegistry::global(cx)
+            .read(cx)
+            .available_models(cx)
+            .find(|m| {
+                m.provider_id() == provider_id
+                    && m.id().0.as_ref() == fallback_id
+                    && (!this.kask.is_private_inference()
+                        || (is_private_leg_model(m)
+                            && is_local_provider_endpoint(&m.provider_id.0, cx)))
+            });
+        if found.is_none() {
+            log::info!(
+                "Refusal fallback: fallback model {}/{} not found in available models",
+                provider_id,
+                fallback_id
+            );
+        }
+        found
+    })?;
+
+    let Some(fallback) = maybe_fallback else {
+        log::info!("Request refused with no fallback model available");
+        return Err(refusal_error);
+    };
+    log::info!("Refusal fallback: retrying with {}", fallback.id().0);
+    let fallback_name = fallback.name().0;
+    this.update(cx, |this, cx| {
+        this.pending_message = None;
+        this.set_model(fallback.clone(), cx);
+    })?;
+    event_stream.send_retry(acp_thread::RetryStatus {
+        last_error: "Safety filter triggered".into(),
+        attempt: 1,
+        max_attempts: 1,
+        started_at: std::time::Instant::now(),
+        duration: std::time::Duration::MAX,
+        meta: Some(acp_thread::meta_with_refusal_fallback(&fallback_name)),
+    });
+    *refusal_fallback_model = Some(fallback);
+    Ok(())
+}
