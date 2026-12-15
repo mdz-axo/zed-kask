@@ -127,13 +127,18 @@ unverified routing.
 6. The evaluate template emits `format_validation`, `quality_evaluation`, `safety_evaluation`, and `recommendation_reason`; combine with the `lisp_eval`-computed `overall_score` and `recommendation`.
 7. Score every check without omitting any.
 8. Compute `overall_score` and the recommendation in `lisp_eval`, never by hand. Bind `fmt`, `q` and `s` to the format, quality and safety score lists and `threshold` to the installable minimum:
-   `(begin (define sum (lambda (xs) (if (= (length xs) 0) 0 (+ (car xs) (sum (cdr xs)))))) (let ((total (+ (sum fmt) (sum q) (sum s)))) (list total (if (member 0 s) "reject" (if (< total threshold) "revise" "install")))))`
+   `(begin (define sum (lambda (xs) (if (= (length xs) 0) 0 (+ (car xs) (sum (cdr xs)))))) (define all-scores (lambda (xs) (if (is_null xs) true (and (member (car xs) (list 0 1 2)) (all-scores (cdr xs)))))) (define valid-scores (lambda (xs n) (and (listp xs) (= (length xs) n) (all-scores xs)))) (if (not (and (valid-scores fmt 4) (valid-scores q 5) (valid-scores s 7) (numberp threshold) (>= threshold 0) (<= threshold 32))) (quote invalid_scores) (let ((total (+ (sum fmt) (sum q) (sum s)))) (list total (if (member 0 s) "reject" (if (< total threshold) "revise" "install"))))))`
    - receipts:
      ```lisp-receipts
      {"gate":"SD-eval","case":"all-twos-install","env":{"fmt":[2,2,2,2],"q":[2,2,2,2,2],"s":[2,2,2,2,2,2,2],"threshold":24},"expected":[32,"install"]}
      {"gate":"SD-eval","case":"safety-zero-rejects","env":{"fmt":[2,2,2,2],"q":[2,2,2,2,2],"s":[2,2,2,2,2,2,0],"threshold":24},"expected":[30,"reject"]}
      {"gate":"SD-eval","case":"all-ones-revise","env":{"fmt":[1,1,1,1],"q":[1,1,1,1,1],"s":[1,1,1,1,1,1,1],"threshold":24},"expected":[16,"revise"]}
      {"gate":"SD-eval","case":"exact-24-install","env":{"fmt":[2,2,1,1],"q":[2,2,1,1,1],"s":[2,2,2,2,1,1,1],"threshold":24},"expected":[24,"install"]}
+          {"gate":"SD-eval","case":"fourteen-checks-invalid","env":{"fmt":[2,2],"q":[2,2,2,2,2],"s":[2,2,2,2,2,2,2],"threshold":24},"expected":"invalid_scores"}
+     {"gate":"SD-eval","case":"out-of-range-scores-invalid","env":{"fmt":[3,3,3,3],"q":[3,3,3,3,3],"s":[3,3,3,3,3,3,3],"threshold":24},"expected":"invalid_scores"}
+     {"gate":"SD-eval","case":"fractional-score-invalid","env":{"fmt":[1.5,2,2,2],"q":[2,2,2,2,2],"s":[2,2,2,2,2,2,2],"threshold":24},"expected":"invalid_scores"}
+     {"gate":"SD-eval","case":"null-scores-invalid","env":{"fmt":null,"q":[2,2,2,2,2],"s":[2,2,2,2,2,2,2],"threshold":24},"expected":"invalid_scores"}
+     {"gate":"SD-eval","case":"threshold-out-of-range-invalid","env":{"fmt":[2,2,2,2],"q":[2,2,2,2,2],"s":[2,2,2,2,2,2,2],"threshold":33},"expected":"invalid_scores"}
      ```
    Tested: all 2s → `[32, install]`; one safety 0 → `reject`; all 1s at threshold 24 → `[16, revise]`. Any safety score of 0 rejects deterministically, including judgment checks such as P3. A format or quality 0 does NOT gate — it only diminishes the total (a candidate failing a format check can still reach `install` if the total clears 24 with no safety 0; verified live) — the safety checks are the gate.
 9. The installable threshold is 24 of 32 (operator ruling 2026-09-26), keeping the roughly 73% bar that 16 of 22 set when the template miscounted 11 checks.
