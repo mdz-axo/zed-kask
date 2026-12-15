@@ -460,14 +460,31 @@ pub struct AssistantMessage {
 
 impl AssistantMessage {
     pub fn to_markdown(&self, cx: &App) -> String {
-        format!(
-            "## Assistant\n\n{}\n\n",
-            self.chunks
-                .iter()
-                .map(|chunk| chunk.to_markdown(cx))
-                .join("\n\n")
-        )
+        let body = self
+            .chunks
+            .iter()
+            .map(|chunk| chunk.to_markdown(cx))
+            .join("\n\n");
+        format!("## Assistant\n\n{}\n\n", strip_hidden_title_pragmas(&body))
     }
+}
+
+/// Remove the agent's hidden title pragma from exported markdown. The
+/// pragma is a control comment for the title hook, not user-facing content.
+fn strip_hidden_title_pragmas(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<!--pragma[title]") {
+        out.push_str(&rest[..start]);
+        if let Some(end) = rest[start..].find("-->") {
+            rest = &rest[start + end + 3..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out.trim_end().to_string()
 }
 
 #[derive(Debug, PartialEq)]

@@ -343,7 +343,8 @@ the setting for each Curator thread, new or resumed, and applies an
   S4 renders that guidance through `interaction_mode_context_for_tools`, so
   its tool/skill claims are omitted when the request's `available_tools`
   cannot satisfy them; the Curator overlay's claims and state block follow
-  the same rule.
+  the same rule. The state block is refreshed once per turn by
+  `RegulationStateHook` (turn-start), not fetched once per session.
 - The native Z-K full prompt is unchanged, and the compact local template
   keeps its existing `is_curator` identity branch and compact context.
 

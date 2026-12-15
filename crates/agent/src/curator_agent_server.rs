@@ -591,7 +591,7 @@ pub enum PromptSection {
     /// The user's interaction-mode guidance. The mode is retained so its
     /// tool claims can be rendered against the live surface (S4).
     InteractionMode(settings::CuratorInteractionMode),
-    /// The per-session regulation state snapshot. It is dropped when
+    /// The per-turn regulation state snapshot. It is dropped when
     /// `curator_status` is not available, and always dropped on compact.
     StateBlock(SharedString),
     /// A pre-rendered context block (the `set_static_context` escape hatch).
@@ -644,7 +644,7 @@ impl PromptComposition {
         self.with_section(PromptSection::InteractionMode(mode))
     }
 
-    /// Append or replace the per-session state snapshot (S4).
+    /// Append or replace the per-turn state snapshot (S4).
     pub fn with_state_block(mut self, state_block: SharedString) -> Self {
         self.sections
             .retain(|section| !matches!(section, PromptSection::StateBlock(_)));
@@ -652,7 +652,7 @@ impl PromptComposition {
         self
     }
 
-    /// Copy the composition without per-session state snapshots. Subagent
+    /// Copy the composition without per-turn state snapshots. Subagent
     /// inheritance keeps identity/panel/mode context but starts its own
     /// session-state lifecycle.
     pub(crate) fn without_state_blocks(&self) -> Self {
@@ -877,7 +877,7 @@ pub(crate) fn format_state_block(snapshot: &serde_json::Value) -> String {
     };
 
     format!(
-        "## Current System State (snapshot at session start — pull curator_status for live updates)\n\
+        "## Current System State (snapshot at turn start — pull curator_status for live updates)\n\
         - Regulation enabled: {regulation_enabled}\n\
         - Escalations (current cycle): {escalations}\n\
         - Algedonic review cards not Done: {pending_escalations}\n\
@@ -983,13 +983,10 @@ impl AgentServer for CuratorAgentServer {
             let templates = crate::templates::Templates::new();
             let agent = cx.update(|cx| crate::NativeAgent::new(thread_store, templates, fs, cx));
 
-            // S6: the system-state snapshot is NOT baked here. A connect-time
-            // fetch captured the app-start state before the metacognition
-            // loop's first tick (~30s after launch), and the connection is
-            // cached for the whole session — so every Curator thread rendered
-            // without the block. The block is fetched per session in
-            // `NativeAgent::apply_session_surface`, which also keeps it fresh
-            // for each new or resumed thread.
+            // S6: the system-state snapshot is NOT baked here. It is refreshed
+            // once per turn by `RegulationStateHook` (turn-start), so a
+            // Curator thread sees the current regulation state rather than
+            // a connect-time or session-start snapshot.
             cx.update(|cx| {
                 agent.update(cx, |agent, _cx| {
                     agent.set_curator_contract(contract);

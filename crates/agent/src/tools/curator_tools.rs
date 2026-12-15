@@ -54,18 +54,17 @@ pub trait MetacognitionProvider: Send + Sync {
     }
 }
 
-/// Global hook for the metacognition provider.
-static METACOGNITION_PROVIDER: ProcessGlobal<Arc<dyn MetacognitionProvider>> = ProcessGlobal::new();
-
-/// Set the global metacognition provider (composition root).
+/// Set the metacognition provider (composition root). The provider is a
+/// dependency of the turn-hook pipeline's `RegulationStateHook` and of the
+/// `curator_status` tool.
 ///
 /// Re-settable — later calls replace the previous provider.
 pub fn set_metacognition_provider(provider: Option<Arc<dyn MetacognitionProvider>>) {
-    METACOGNITION_PROVIDER.set(provider);
+    crate::turn_hooks::update_dependencies(|deps| deps.metacognition_provider = provider);
 }
 
 pub(crate) fn metacognition_provider() -> Option<Arc<dyn MetacognitionProvider>> {
-    METACOGNITION_PROVIDER.get()
+    crate::turn_hooks::dependencies().metacognition_provider
 }
 
 // ── Curator Status Tool ─────────────────────────────────────────────────────

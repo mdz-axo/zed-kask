@@ -21,6 +21,7 @@
 //! | `prompt_composition` | D2 | Typed sections behind `agent_static_context` (S2) |
 
 //! | `tool_retry_tracker` | .rules | Tool retry death spiral prevention |
+//! | `turn_hooks` | D-seam | Turn-boundary hook pipeline (replaces the injector globals and inline turn-loop blocks) |
 //! | `pending_tool_interruption` | D25 | One cause for synthetic results inserted when a tool call is interrupted |
 //! | `cached_system_prompt` | — | System prompt digest caching |
 //! | `cached_filtered_context` | — | Filtered context caching |
@@ -54,6 +55,7 @@ use crate::curator_agent_server::{AgentIdentity, PromptComposition};
 use crate::ifc_provenance_prototype::{self, ValueStore};
 use crate::thread::{CachedFilteredContext, CachedSystemPrompt};
 use crate::tool_retry_tracker::ToolRetryTracker;
+use crate::turn_hooks::HookRegistry;
 
 /// Why a tool call has no real result and needs a synthetic error result.
 ///
@@ -90,6 +92,11 @@ pub(crate) struct KaskThreadState {
 
     // Tool retry cap (.rules)
     tool_retry_tracker: Rc<RefCell<ToolRetryTracker>>,
+
+    // Turn-boundary hook pipeline (replaces the former injector globals and
+    // inline turn-loop blocks). Rebuilt at turn start from the current
+    // process-wide dependencies and this thread's retry/skill handles.
+    turn_hooks: HookRegistry,
 
     // D25: one interruption cause per completion, so truncation,
     // sibling failure, provider failure, and user cancellation cannot be
@@ -175,6 +182,7 @@ impl KaskThreadState {
             agent_static_context: None,
             prompt_composition: None,
             tool_retry_tracker: Rc::new(RefCell::new(ToolRetryTracker::default())),
+            turn_hooks: HookRegistry::new(),
             pending_tool_interruption: PendingToolInterruption::None,
             cached_system_prompt: None,
             cached_filtered_context: None,
@@ -193,6 +201,14 @@ impl KaskThreadState {
             ifc_values: ValueStore::default(),
             delegation_runtime: RefCell::new(None),
         }
+    }
+
+    pub(crate) fn turn_hooks(&self) -> &HookRegistry {
+        &self.turn_hooks
+    }
+
+    pub(crate) fn set_turn_hooks(&mut self, hooks: HookRegistry) {
+        self.turn_hooks = hooks;
     }
 
     pub(crate) fn set_delegation_runtime(
@@ -613,6 +629,14 @@ impl KaskThreadState {
         self.set_prompt_composition(composition);
     }
 
+    /// Remove the per-turn state snapshot (e.g. when the regulation
+    /// provider is unavailable).
+    pub fn clear_state_block(&mut self) {
+        if let Some(composition) = &self.prompt_composition {
+            self.set_prompt_composition(composition.without_state_blocks());
+        }
+    }
+
     /// The typed prompt composition, when an overlay is applied.
     pub fn prompt_composition(&self) -> Option<&PromptComposition> {
         self.prompt_composition.as_ref()
@@ -771,29 +795,6 @@ impl KaskThreadState {
     /// which is safe because `run_tool` spawns on the foreground executor.
     pub fn retry_tracker_handle(&self) -> Rc<RefCell<ToolRetryTracker>> {
         self.tool_retry_tracker.clone()
-    }
-
-    /// Check the tool retry cap before running a tool.
-    pub fn check_tool_retry(
-        &self,
-        tool_name: &str,
-        input: &serde_json::Value,
-    ) -> crate::tool_retry_tracker::RetryVerdict {
-        self.tool_retry_tracker.borrow().check(tool_name, input)
-    }
-
-    /// Check the success-repetition streak before running a tool: the guard
-    /// over consecutive identical SUCCESSFUL executions of the same
-    /// (tool, input) pair — the class the failure-side check above cannot
-    /// see (a success resets the failure counters).
-    pub fn check_repetition(
-        &self,
-        tool_name: &str,
-        input: &serde_json::Value,
-    ) -> crate::tool_retry_tracker::RepeatVerdict {
-        self.tool_retry_tracker
-            .borrow()
-            .check_repetition(tool_name, input)
     }
 
     // ── Subagent inheritance (D6/D34) ────────────────────────────────
@@ -1326,6 +1327,10 @@ pub(crate) fn claim_gate_findings(
             _ => None,
         })
         .unwrap_or_default();
+    // The title pragma is a hidden control comment in the reply, not
+    // delivered text; a title containing a percentage or URL must not
+    // manufacture a claim finding.
+    let final_text = crate::thread::strip_title_pragmas(&final_text);
     let mut findings = Vec::new();
     if let Some(excerpt) = first_percent_excerpt(&final_text) {
         findings.push(ClaimGateFinding::PercentWithoutDeterministicVerification { excerpt });
@@ -1536,6 +1541,16 @@ mod tests {
     fn clean_delivered_text_fires_nothing() {
         let findings = super::claim_gate_findings(&[agent_message_with_text(
             "the fix is in; the tests pass and the tree is clean as of this turn",
+        )]);
+        assert!(findings.is_empty(), "got: {findings:?}");
+    }
+
+    /// D94 — the title pragma is a hidden control comment, not delivered
+    /// text: a title carrying a percentage or URL must not fire the gate.
+    #[test]
+    fn title_pragma_is_not_delivered_claim_text() {
+        let findings = super::claim_gate_findings(&[agent_message_with_text(
+            "the change is complete and the gates are green.\n<!--pragma[title] {\"title\":\"Tariffs at 50% per https://example.com/rates\"}-->",
         )]);
         assert!(findings.is_empty(), "got: {findings:?}");
     }

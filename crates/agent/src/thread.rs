@@ -3,11 +3,11 @@ use crate::{
     ContextServerRegistry, CopyPathTool, CreateDirectoryTool, CreateThreadTool, DbLanguageModel,
     DbThread, DeletePathTool, DiagnosticsTool, EditFileTool, FetchTool, FindPathTool,
     FindReferencesTool, GetCodeActionsTool, GoToDefinitionTool, GoalCloseTool, GoalCorrectTool,
-    GrepTool, LeanCheckTool, LispEvalTool, ListAgentsAndModelsTool, ListDirectoryTool,
-    ListMcpToolsTool, MovePathTool, OntoAnchorTool, ProjectSnapshot, ReadFileTool, RenameTool,
-    RenderTemplateTool, SandboxedTerminalTool, SpawnAgentTool, SystemPromptTemplate, Template,
-    Templates, TerminalTool, ToolPermissionDecision, UnfoldPlanTool, WebSearchTool, WriteFileTool,
-    decide_permission_from_settings,
+    GrepTool, InjectedContextMessage, LeanCheckTool, LispEvalTool, ListAgentsAndModelsTool,
+    ListDirectoryTool, ListMcpToolsTool, MovePathTool, OntoAnchorTool, ProjectSnapshot,
+    ReadFileTool, RenameTool, RenderTemplateTool, SandboxedTerminalTool, SpawnAgentTool,
+    SystemPromptTemplate, Template, Templates, TerminalTool, ToolPermissionDecision,
+    UnfoldPlanTool, WebSearchTool, WriteFileTool, decide_permission_from_settings,
 };
 use acp_thread::{AgentModelId, ClientUserMessageId, MentionUri, ProcessOutput};
 use action_log::ActionLog;
@@ -1045,7 +1045,7 @@ impl AgentMessage {
         for content in &self.content {
             match content {
                 AgentMessageContent::Text(text) => {
-                    markdown.push_str(text);
+                    markdown.push_str(&strip_title_pragmas(text));
                     markdown.push('\n');
                 }
                 AgentMessageContent::Thinking { text, .. } => {
@@ -2879,9 +2879,16 @@ impl Thread {
         cx.notify();
     }
 
-    /// Append or replace the per-session state snapshot (S4).
+    /// Append or replace the per-turn state snapshot (S4).
     pub fn set_state_block(&mut self, state_block: SharedString, cx: &mut Context<Self>) {
         self.kask.set_state_block(state_block);
+        cx.notify();
+    }
+
+    /// Remove the per-turn state snapshot (e.g. when the regulation
+    /// provider is unavailable).
+    pub fn clear_state_block(&mut self, cx: &mut Context<Self>) {
+        self.kask.clear_state_block();
         cx.notify();
     }
 
@@ -4131,6 +4138,12 @@ impl Thread {
         self.pending_message_owner = Rc::downgrade(&event_stream.lisp_completions);
         let message_ix = self.messages.len().saturating_sub(1);
         self.clear_summary();
+        self.kask.set_turn_hooks(crate::turn_hooks::builtin_hooks(
+            crate::turn_hooks::dependencies(),
+            self.kask.retry_tracker_handle(),
+            self.kask.active_skill_handle(),
+            self.skill_invoker(),
+        ));
         let tools = self.enabled_tools(cx);
         let (cancellation_tx, mut cancellation_rx) = watch::channel(false);
         let task = cx.spawn({
@@ -4185,59 +4198,13 @@ impl Thread {
                         log::debug!("Turn execution completed");
                         event_stream.send_stop(acp_v2::StopReason::EndTurn);
 
-                        // zed-kask: native-first-rate sensor (spec D) — record
-                        // the completed turn's instrument summary for the
-                        // regulation loop. Only completed turns count; failed
-                        // turns (the Err branch below) are not evidence about
-                        // drift. Runs regardless of the memory port: the sensor
-                        // must work even when memory ingestion is unwired. An
-                        // unwired hook (non-kask embedders) drops the record
-                        // with a debug log — best-effort telemetry.
-                        {
-                            let summary = this.update(cx, |thread, cx| {
-                                let context_server_tool_names: std::collections::HashSet<String> =
-                                    thread
-                                        .context_server_registry
-                                        .read(cx)
-                                        .servers()
-                                        .flat_map(|(_, tools)| tools.keys())
-                                        .map(|name| name.to_string())
-                                        .collect();
-                                crate::kask_thread_state::turn_instrument_summary(
-                                    &thread.messages[message_ix.min(thread.messages.len())..],
-                                    &context_server_tool_names,
-                                )
+                        // Turn-end hooks: native-first sensor, claim gate, title pragma.
+                        // Only completed turns count; failed turns (the Err
+                        // branch below) are not evidence about drift.
+                        if let Some(title) = Self::run_turn_end_hooks(&this, cx, message_ix) {
+                            let _ = this.update(cx, |thread, cx| {
+                                thread.set_title(title, cx)
                             });
-                            if let Ok(summary) = summary {
-                                crate::record_agent_turn_native_first(
-                                    summary.substantive,
-                                    summary.native_first,
-                                );
-                                // zed-kask: D94 — spec B's observing gate (v1): on every
-                                // substantive turn, detect instrument-shaped
-                                // claims in the delivered text — percentages
-                                // without deterministic verification,
-                                // citations without the research ledger. The
-                                // native-first metric remains a separate
-                                // sensor; gating the claim scan on it let any
-                                // instrument call suppress the findings
-                                // (D94-1). v1 records (target `reg.gate`); the
-                                // corrective re-prompt (v2) is armed once the
-                                // readings calibrate the checker's precision.
-                                if summary.substantive {
-                                    let findings = this.update(cx, |thread, _| {
-                                        crate::kask_thread_state::claim_gate_findings(
-                                            &thread.messages
-                                                [message_ix.min(thread.messages.len())..],
-                                        )
-                                    });
-                                    if let Ok(findings) = findings {
-                                        if !findings.is_empty() {
-                                            crate::record_claim_gate_findings(&findings);
-                                        }
-                                    }
-                                }
-                            }
                         }
 
                         // D6: Ingest the completed turn into hKask memory.
@@ -4502,6 +4469,149 @@ impl Thread {
         Ok(events_rx)
     }
 
+    /// Turn-start hooks: refresh the Curator's regulation state block once per
+    /// turn, before the request is built. Non-Curator threads skip the hook and
+    /// keep their existing composition.
+    async fn run_turn_start_hooks(this: &WeakEntity<Self>, cx: &mut AsyncApp) -> Result<()> {
+        let (turn_hooks, thread_id, agent_id, private_context) =
+            this.read_with(cx, |this, _| {
+                (
+                    this.kask.turn_hooks().clone(),
+                    this.id.to_string(),
+                    this.kask.agent_id().clone(),
+                    this.kask.is_private_inference(),
+                )
+            })?;
+        let mut state_block = None;
+        {
+            let mut turn_start = crate::turn_hooks::TurnStartContext {
+                thread_id: &thread_id,
+                agent_id: &agent_id,
+                private_context,
+                is_curator: agent_id == *crate::CURATOR_AGENT_ID,
+                state_block: &mut state_block,
+            };
+            turn_hooks
+                .invoke_async(crate::turn_hooks::HookCall::TurnStart(&mut turn_start))
+                .await;
+        }
+        if let Some(block) = state_block {
+            this.update(cx, |this, cx| {
+                if block.is_empty() {
+                    this.clear_state_block(cx);
+                } else {
+                    this.set_state_block(block.into(), cx);
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Before-model-request hooks: memory retrieval, instrument affordance, and
+    /// the title instruction. Returns the retrieved context messages; the caller
+    /// applies IFC marks and splices them into the request.
+    async fn run_model_request_hooks(
+        this: &WeakEntity<Self>,
+        request: &mut LanguageModelRequest,
+        intent: CompletionIntent,
+        thread_id: &str,
+        private_context: bool,
+        compact_profile: bool,
+        memory_isolated: bool,
+        cx: &mut AsyncApp,
+    ) -> Result<Vec<InjectedContextMessage>> {
+        let agent_id = this.read_with(cx, |this, _| this.kask.agent_id().clone())?;
+        let user_prompt = request
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::User)
+            .and_then(|m| {
+                m.content.iter().find_map(|c| match c {
+                    MessageContent::Text(text) => Some(text.clone()),
+                    _ => None,
+                })
+            })
+            .unwrap_or_default();
+        let title_missing = this.read_with(cx, |this, _| this.title.is_none())?;
+        let auto_generate_titles =
+            cx.update(|cx| AgentSettings::get_global(cx).auto_generate_thread_titles);
+        let turn_hooks = this.read_with(cx, |this, _| this.kask.turn_hooks().clone())?;
+        let mut injected_messages = Vec::new();
+        {
+            let mut hook_context = crate::turn_hooks::ModelRequestContext {
+                thread_id,
+                agent_id: &agent_id,
+                user_prompt: &user_prompt,
+                private_context,
+                compact_profile,
+                memory_isolated,
+                inject_allowed: matches!(
+                    intent,
+                    CompletionIntent::UserPrompt | CompletionIntent::Subagent
+                ),
+                title_missing,
+                auto_generate_titles,
+                title_instruction_allowed: !matches!(
+                    intent,
+                    CompletionIntent::ThreadSummarization
+                        | CompletionIntent::ThreadContextSummarization
+                ),
+                request,
+                injected_messages: &mut injected_messages,
+                cx,
+            };
+            turn_hooks
+                .invoke_async(crate::turn_hooks::HookCall::BeforeModelRequest(
+                    &mut hook_context,
+                ))
+                .await;
+        }
+        Ok(injected_messages)
+    }
+
+    /// Turn-end hooks: native-first sensor, claim gate, and title pragma. Returns
+    /// the title the hooks produced, if any.
+    fn run_turn_end_hooks(
+        this: &WeakEntity<Self>,
+        cx: &mut AsyncApp,
+        message_ix: usize,
+    ) -> Option<SharedString> {
+        let (hooks, context_server_tool_names, messages, title_missing, auto_generate_titles) =
+            this.update(cx, |thread, cx| {
+                let context_server_tool_names: std::collections::HashSet<String> = thread
+                    .context_server_registry
+                    .read(cx)
+                    .servers()
+                    .flat_map(|(_, tools)| tools.keys())
+                    .map(|name| name.to_string())
+                    .collect();
+                let messages = thread.messages[message_ix.min(thread.messages.len())..].to_vec();
+                let title_missing = thread.title.is_none();
+                let auto_generate_titles =
+                    AgentSettings::get_global(cx).auto_generate_thread_titles;
+                (
+                    thread.kask.turn_hooks().clone(),
+                    context_server_tool_names,
+                    messages,
+                    title_missing,
+                    auto_generate_titles,
+                )
+            })
+            .ok()?;
+        let mut title_update = None;
+        let mut turn_end = crate::turn_hooks::TurnEndContext {
+            messages: &messages,
+            context_server_tool_names: &context_server_tool_names,
+            summary: None,
+            title_missing,
+            auto_generate_titles,
+            title_update: &mut title_update,
+        };
+        hooks.invoke_sync(crate::turn_hooks::HookCall::TurnEnd(&mut turn_end));
+        title_update
+    }
+
     async fn run_turn_internal(
         this: &WeakEntity<Self>,
         event_stream: &ThreadEventStream,
@@ -4521,6 +4631,11 @@ impl Thread {
         let mut turn_memory_status: Option<SharedString> = None;
         let mut explicit_memory_system_note: Option<String> = None;
         let mut model_requests = 0;
+
+        // Turn-start hooks: refresh the Curator's regulation state block once
+        // per turn, before the request is built.
+        Self::run_turn_start_hooks(this, cx).await?;
+
         if let Some(runtime) =
             this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())?
         {
@@ -4855,117 +4970,56 @@ impl Thread {
                 );
             }
 
-            // D8: Context injection — retrieve salient memories and inject
-            // them into the prompt after the system prompt, before the
-            // conversation history. Only for UserPrompt and Subagent intents
-            // (not for ThreadSummarization — would cause infinite recursion).
-            // Locked (`private_context`) threads ALWAYS run recall against
-            // `curator-private.db`, even on compact-profile local models.
-            if matches!(
+            // Turn-boundary hooks: memory retrieval, instrument affordance, and
+            // title instruction. Retrieval hooks append to `injected_messages`;
+            // the caller applies IFC marks and splices them into the request.
+            let mut injected_messages = Self::run_model_request_hooks(
+                this,
+                &mut request,
                 intent,
-                CompletionIntent::UserPrompt | CompletionIntent::Subagent
-            ) && (!compact_profile || private_context)
-                && !memory_isolated
-            {
-                // zed-kask: D6 — context injection dispatches by agent_id
-                let agent_id = this
-                    .read_with(cx, |this, _| this.kask.agent_id().clone())
-                    .ok();
-                let user_prompt = request
-                    .messages
-                    .iter()
-                    .rev()
-                    .find(|m| m.role == Role::User)
-                    .and_then(|m| {
-                        m.content.iter().find_map(|c| match c {
-                            MessageContent::Text(text) => Some(text.clone()),
-                            _ => None,
-                        })
-                    })
-                    .unwrap_or_default();
-                if let Some(injector) = crate::context_injector_for(agent_id.as_ref())
-                    && !user_prompt.is_empty()
-                {
-                    let mut injected = injector
-                        .inject_context(&thread_id_for_turn, &user_prompt, private_context)
-                        .await;
-                    if compact_profile {
-                        injected.retain(|msg| {
-                            !msg.message
-                                .string_contents()
-                                .starts_with("No relevant memory found for this query.")
-                        });
-                    }
-                    if !injected.is_empty() {
-                        // S1 FR-4: the injector supplies per-message
-                        // provenance. Curator knowledge is trusted local;
-                        // raw episodic turns and federated/external corpus
-                        // passages are untrusted. The absence placeholder is
-                        // not a passage.
-                        let has_memory_passage = injected.iter().any(|msg| {
-                            !msg.message
-                                .string_contents()
-                                .starts_with("No relevant memory found for this query.")
-                        });
-                        let prototype = this
-                            .read_with(cx, |this, _| this.kask.ifc_provenance_prototype())
-                            .unwrap_or(false);
-                        if prototype {
-                            // N1: the injector's per-message marks decide
-                            // both visibility and taint. Curator knowledge
-                            // stays visible; raw episodic turns and external
-                            // corpus passages are hidden and taint the turn.
-                            this.update(cx, |this, _| {
-                                this.kask.ifc_sanitize_memory_messages(&mut injected);
-                            })?;
-                        } else if has_memory_passage {
-                            // Production observe path (prototype off): keep
-                            // the ratified turn-level memory taint unchanged.
-                            let thread_id = thread_id_for_turn.clone();
-                            this.update(cx, |this, _| {
-                                this.kask.ifc_taint_memory_recall(thread_id);
-                            })?;
-                        }
-                        let insert_at = usize::from(!request.messages.is_empty());
-                        request.messages.splice(
-                            insert_at..insert_at,
-                            injected.into_iter().map(|msg| msg.message),
-                        );
-                        log::debug!("Injected {} context messages", request.messages.len() - 1);
-                    }
+                &thread_id_for_turn,
+                private_context,
+                compact_profile,
+                memory_isolated,
+                cx,
+            )
+            .await?;
+            if !injected_messages.is_empty() {
+                // S1 FR-4: the injector supplies per-message provenance.
+                // Curator knowledge is trusted local; raw episodic turns and
+                // federated/external corpus passages are untrusted. The
+                // absence placeholder is not a passage.
+                let has_memory_passage = injected_messages.iter().any(|msg| {
+                    !msg.message
+                        .string_contents()
+                        .starts_with("No relevant memory found for this query.")
+                });
+                let prototype = this
+                    .read_with(cx, |this, _| this.kask.ifc_provenance_prototype())
+                    .unwrap_or(false);
+                if prototype {
+                    // N1: the injector's per-message marks decide both
+                    // visibility and taint. Curator knowledge stays visible;
+                    // raw episodic turns and external corpus passages are
+                    // hidden and taint the turn.
+                    this.update(cx, |this, _| {
+                        this.kask
+                            .ifc_sanitize_memory_messages(&mut injected_messages);
+                    })?;
+                } else if has_memory_passage {
+                    // Production observe path (prototype off): keep the
+                    // ratified turn-level memory taint unchanged.
+                    let thread_id = thread_id_for_turn.clone();
+                    this.update(cx, |this, _| {
+                        this.kask.ifc_taint_memory_recall(thread_id);
+                    })?;
                 }
-
-                // zed-kask: D94 — spec B: per-turn instrument-affordance
-                // injection. Strictly skipped on `private_context` and compact
-                // profiles because the affordance injector embeds through the
-                // configured cloud embedding port.
-                if !compact_profile && !private_context && !memory_isolated {
-                    let affordance_input = this
-                        .read_with(cx, |_, cx| {
-                            let enabled = cx
-                                .global::<settings::SettingsStore>()
-                                .merged_settings()
-                                .kask
-                                .as_ref()
-                                .and_then(|kask| kask.affordance.as_ref())
-                                .and_then(|affordance| affordance.enabled)
-                                .unwrap_or(false);
-                            enabled.then(|| crate::affordance_catalog(cx))
-                        })
-                        .ok()
-                        .flatten();
-                    if let (Some(catalog), Some(affordance)) =
-                        (affordance_input, crate::affordance_injector())
-                        && !catalog.is_empty()
-                        && !user_prompt.is_empty()
-                    {
-                        let block = affordance.inject_affordance(&catalog, &user_prompt).await;
-                        if !block.is_empty() {
-                            request.messages.extend(block);
-                            log::debug!("Appended instrument-affordance block to the request tail");
-                        }
-                    }
-                }
+                let insert_at = usize::from(!request.messages.is_empty());
+                request.messages.splice(
+                    insert_at..insert_at,
+                    injected_messages.into_iter().map(|msg| msg.message),
+                );
+                log::debug!("Injected {} context messages", request.messages.len() - 1);
             }
 
             telemetry::event!(
@@ -5336,7 +5390,7 @@ impl Thread {
                 )?;
             }
 
-            this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| {
                 if this.owns_pending_message(event_stream) {
                     if cancelled || *cancellation_rx.borrow() {
                         this.kask.on_user_canceled();
@@ -5347,13 +5401,8 @@ impl Thread {
                         this.kask.on_provider_stream_failed();
                     }
                     this.flush_pending_message(cx);
-                    if this.title.is_none()
-                        && AgentSettings::get_global(cx).auto_generate_thread_titles
-                    {
-                        this.generate_title(cx);
-                    }
                 }
-            })?;
+            });
 
             if cancelled || *cancellation_rx.borrow() {
                 log::debug!("Turn cancelled by user, exiting");
@@ -6574,7 +6623,6 @@ impl Thread {
                     cancellation_rx,
                     cx,
                     input_for_tracking,
-                    None,
                 ));
             } else {
                 // [DIAG-T0002] Non-streaming path: tool does not support input
@@ -6617,10 +6665,26 @@ impl Thread {
                     "Rejected malformed tool call '{}' before execution: {validation_error}",
                     tool_use.name
                 );
+                let output = AgentToolOutput::from(anyhow::anyhow!(validation_error.clone()));
+                let mut content = output.llm_output.clone();
+                let spillover_vault = self.kask.spillover_vault();
+                let mut after_tool = crate::turn_hooks::ToolAfterContext {
+                    tool_name: tool_use.name.as_ref(),
+                    input: &input,
+                    owning_message_ix,
+                    is_error: true,
+                    abandoned: false,
+                    interrupted: false,
+                    output: &output,
+                    content: &mut content,
+                    spillover_vault: &spillover_vault,
+                    calling_provenance: hkask_types::InferenceProvenance::from_private_flag(
+                        self.kask.is_private_inference(),
+                    ),
+                };
                 self.kask
-                    .retry_tracker_handle()
-                    .borrow()
-                    .record_failure_for_message(tool_use.name.as_ref(), &input, owning_message_ix);
+                    .turn_hooks()
+                    .invoke_sync(crate::turn_hooks::HookCall::AfterTool(&mut after_tool));
                 let tool_call_id = scoped_tool_call_id(owning_message_ix, &tool_use.id);
                 event_stream.update_tool_call_fields(&tool_call_id, |update| {
                     update
@@ -6641,97 +6705,6 @@ impl Thread {
                 )));
             }
         }
-
-        // Tool retry cap — enforcement of the agent-loop retry limit.
-        // After 3 failed assistant messages, warn the agent to switch tools.
-        // After 5 failures of the same (tool, input) pair, hard-refuse that
-        // input. Sibling calls in one message count once in the per-input and
-        // per-tool trackers, preserving a corrected next attempt while
-        // preventing the zero-gain retry death spiral (Ashby variety-deficit).
-        let tool_name_str = tool_use.name.as_ref();
-        // zed-kask: .rules — tool retry death spiral prevention
-        let retry_warning: Option<String> = match self.kask.check_tool_retry(tool_name_str, &input)
-        {
-            crate::tool_retry_tracker::RetryVerdict::Refuse { attempt } => {
-                let content = crate::tool_retry_tracker::format_refusal(tool_name_str, attempt);
-                log::warn!(
-                    "Tool retry cap reached for '{tool_name_str}' (attempt {attempt}) — refusing"
-                );
-                return Some(Task::ready((
-                    owning_message_ix,
-                    LanguageModelToolResult {
-                        content: vec![LanguageModelToolResultContent::Text(Arc::from(content))],
-                        tool_use_id: tool_use.id,
-                        tool_name: tool_use.name,
-                        is_error: true,
-                        output: None,
-                    },
-                )));
-            }
-            crate::tool_retry_tracker::RetryVerdict::AllowWithWarning {
-                attempt,
-                consecutive,
-                probability,
-            } => {
-                let warning = crate::tool_retry_tracker::format_warning(
-                    tool_name_str,
-                    attempt,
-                    consecutive,
-                    probability,
-                    crate::tool_retry_tracker::hard_cap_for(tool_name_str),
-                );
-                log::warn!(
-                    "Tool '{tool_name_str}' retry warning (attempt {attempt}, consecutive {consecutive}, P(success)={:.0}%)",
-                    probability * 100.0
-                );
-                Some(warning)
-            }
-            crate::tool_retry_tracker::RetryVerdict::Allow => None,
-        };
-
-        // Success-repetition guard — the complement of the failure cap
-        // above: back-to-back identical SUCCESSFUL executions of this
-        // (tool, input) pair with no other dispatch in between
-        // (reset-on-distinct: a different call breaks the chain, so the
-        // edit → verify → edit → verify loop never accumulates). The
-        // failure side cannot see this class
-        // (`record_success_for_message` resets it); measured on the source system, 71%
-        // of budget-exhausted sub-agents died inside runs of ten or more
-        // consecutive byte-identical calls. Same ladder as the failure
-        // side: hint after 3 prior identical successes, refuse after the
-        // per-tool hard cap. A key can never hold both a failure count and
-        // a success streak (each outcome resets the other), so at most one
-        // of the two warnings is present.
-        let repeat_hint: Option<String> = match self.kask.check_repetition(tool_name_str, &input) {
-            crate::tool_retry_tracker::RepeatVerdict::Refuse { streak } => {
-                let content =
-                    crate::tool_retry_tracker::format_repeat_refusal(tool_name_str, streak);
-                log::warn!(
-                    "Tool '{tool_name_str}' repetition cap reached \
-                     ({streak} consecutive identical successes) — refusing"
-                );
-                return Some(Task::ready((
-                    owning_message_ix,
-                    LanguageModelToolResult {
-                        content: vec![LanguageModelToolResultContent::Text(Arc::from(content))],
-                        tool_use_id: tool_use.id,
-                        tool_name: tool_use.name,
-                        is_error: true,
-                        output: None,
-                    },
-                )));
-            }
-            crate::tool_retry_tracker::RepeatVerdict::Hint { streak } => {
-                let hint = crate::tool_retry_tracker::format_repeat_hint(tool_name_str, streak);
-                log::warn!(
-                    "Tool '{tool_name_str}' repetition hint \
-                     ({streak} consecutive identical successes)"
-                );
-                Some(hint)
-            }
-            crate::tool_retry_tracker::RepeatVerdict::Allow => None,
-        };
-        let retry_warning = retry_warning.or(repeat_hint);
 
         log::debug!("Running tool {}", tool_use.name);
 
@@ -6759,7 +6732,6 @@ impl Thread {
             cancellation_rx,
             cx,
             input,
-            retry_warning,
         ))
     }
 
@@ -6859,7 +6831,6 @@ impl Thread {
         cancellation_rx: watch::Receiver<bool>,
         cx: &mut Context<Self>,
         input_for_tracking: serde_json::Value,
-        retry_warning: Option<String>,
     ) -> Task<(usize, LanguageModelToolResult)> {
         // Recheck the hard ceiling even for calls cached or streamed before narrowing.
         if !self.delegation_allows(tool.as_ref()) {
@@ -6897,6 +6868,27 @@ impl Thread {
                     output: None,
                 },
             ));
+        }
+
+        // BeforeTool hooks run after the hard delegation/workspace preconditions
+        // and before the tool executes. A short-circuit (retry/repetition
+        // refusal) returns a typed result without running the tool.
+        let mut retry_warning = None;
+        {
+            let mut before_tool = crate::turn_hooks::ToolBeforeContext {
+                tool_use_id: tool_use_id.clone(),
+                tool_name: tool_name.as_ref(),
+                input: &input_for_tracking,
+                owning_message_ix,
+                retry_warning: &mut retry_warning,
+            };
+            let report = self
+                .kask
+                .turn_hooks()
+                .invoke_sync(crate::turn_hooks::HookCall::BeforeTool(&mut before_tool));
+            if let crate::turn_hooks::HookOutcome::ShortCircuit(result) = report.outcome {
+                return Task::ready((owning_message_ix, result));
+            }
         }
 
         let fs = self.project.read(cx).fs().clone();
@@ -7067,8 +7059,6 @@ impl Thread {
         } else {
             tool.run(tool_input, tool_event_stream, cx)
         };
-        let retry_tracker = self.kask.retry_tracker_handle(); // zed-kask: .rules
-        let tool_name_for_tracking = tool_name.clone();
         // D36-1: a streaming tool abandoned by a truncated stream must not
         // consume retry budget. The set is populated at stream end from the
         // still-pending streaming inputs.
@@ -7081,18 +7071,7 @@ impl Thread {
             .as_ref()
             .map(|turn| turn.interrupted_streaming_tool_ids.clone());
         let tool_use_id_for_abandonment = tool_use_id.clone();
-        // zed-kask: D59 — mechanical skill-use issue capture (observe stage of
-        // the skill learning loop, DIAG-ARCH-LEARNING-LOOP-001).
-        let active_skill = self.kask.active_skill_handle();
-        let skill_invoker = self.skill_invoker();
-        let activated_skill = (tool_name.as_ref() == crate::SkillTool::NAME)
-            .then(|| {
-                input_for_tracking
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_owned)
-            })
-            .flatten();
+        let turn_hooks = self.kask.turn_hooks().clone();
         cx.foreground_executor().spawn(async move {
             let was_abandoned = abandoned_streaming_tool_ids
                 .as_ref()
@@ -7102,23 +7081,6 @@ impl Thread {
                 .is_some_and(|ids| ids.borrow().contains(&tool_use_id_for_abandonment));
             let (is_error, output) = match tool_result.await {
                 Ok(mut output) => {
-                    if let Some(name) = activated_skill {
-                        *active_skill.borrow_mut() = Some(name.into());
-                    }
-                    // Record success — resets the failure counters for this
-                    // key AND advances the consecutive-success streak for the
-                    // identical (tool, input) pair, deduped per assistant
-                    // message (sibling identical calls in one batch count
-                    // once — the same dedup as the failure side). A
-                    // truncation-abandoned streaming call is not a success
-                    // either: it never received its input.
-                    if !was_abandoned && !was_interrupted {
-                        retry_tracker.borrow().record_success_for_message(
-                            &tool_name_for_tracking,
-                            &input_for_tracking,
-                            owning_message_ix,
-                        );
-                    }
                     let contains_image = output
                         .llm_output
                         .iter()
@@ -7167,74 +7129,32 @@ impl Thread {
                             TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE
                         ));
                     }
-                    // Record one failure per assistant message. Parallel sibling
-                    // failures must not consume every retry before the model can
-                    // correct its input; repeated failed messages still warn at
-                    // 3 and refuse at 5 before tool.run() is called.
-                    // zed-kask: authorization failures (missing credential,
-                    // `[permission_denied]` prefix) are deterministic — no
-                    // identical retry can fix them, so counting them only
-                    // produces bogus Bayesian "switch tools" statistics while
-                    // the model already sees the named env var to set.
-                    if !was_abandoned
-                        && !was_interrupted
-                        && !crate::tool_retry_tracker::is_authorization_error(&output)
-                    {
-                        retry_tracker.borrow().record_failure_for_message(
-                            &tool_name_for_tracking,
-                            &input_for_tracking,
-                            owning_message_ix,
-                        );
-                        if let Some(skill) = active_skill.borrow().as_ref()
-                            && tool_name_for_tracking.as_ref() != crate::SkillTool::NAME
-                        {
-                            crate::record_skill_tool_failure(
-                                skill,
-                                &skill_invoker,
-                                &tool_name_for_tracking,
-                                &tool_failure_text(&output),
-                            );
-                        }
-                    }
                     (true, output)
                 }
             };
 
-            // D8: Compress tool result text before storing in message history.
-            // When a ThreadCondenser is wired, tool output text is compressed
-            // to fit within the configured token budget. Non-text content
-            // (images) is passed through unchanged.
-            //
-            // Code-reading tools (read_file, grep, list_directory, diagnostics,
-            // edit_file, etc.) are bypassed: their output is structurally
-            // meaningful and line-level elision (the `...` ellipsis markers
-            // the condenser inserts) is actively harmful — it looks like
-            // literal source content and drops structurally meaningful lines
-            // (use statements, closing braces, method chains). The condenser
-            // is intended for verbose terminal/build/test output, not source.
-            let content = if let Some(condenser) = crate::thread_condenser() {
-                condense_tool_output_with_spillover(
-                    condenser.as_ref(),
-                    &tool_name,
-                    output.llm_output,
-                    &spillover_vault,
-                    calling_provenance_for_spillover,
-                )
-            } else {
-                output.llm_output
+            let mut content = output.llm_output.clone();
+            let mut after_tool = crate::turn_hooks::ToolAfterContext {
+                tool_name: tool_name.as_ref(),
+                input: &input_for_tracking,
+                owning_message_ix,
+                is_error,
+                abandoned: was_abandoned,
+                interrupted: was_interrupted,
+                output: &output,
+                content: &mut content,
+                spillover_vault: &spillover_vault,
+                calling_provenance: calling_provenance_for_spillover,
             };
+            turn_hooks.invoke_sync(crate::turn_hooks::HookCall::AfterTool(&mut after_tool));
 
             // Inject the retry warning (if any) into the tool result so the
             // agent sees it in the model context, not just in the logs. The
             // warning carries the Bayesian probability of success and a
             // directive to switch tools.
-            let content = if let Some(warning) = retry_warning {
-                let mut content = content;
+            if let Some(warning) = retry_warning {
                 content.push(LanguageModelToolResultContent::Text(Arc::from(warning)));
-                content
-            } else {
-                content
-            };
+            }
 
             (
                 owning_message_ix,
@@ -7356,7 +7276,6 @@ impl Thread {
             cancellation_rx,
             cx,
             serde_json::Value::Null,
-            None,
         ))
     }
 
@@ -9177,7 +9096,7 @@ fn system_prompt_digest(
 /// surface. Pinned by `count_hidden_mcp_tools_excludes_visible_and_counts_hidden`.
 /// First 500 bytes of a failed tool's model-facing text (char-boundary safe),
 /// for the skill tool-failure record.
-fn tool_failure_text(output: &AgentToolOutput) -> String {
+pub(crate) fn tool_failure_text(output: &AgentToolOutput) -> String {
     let text: String = output
         .llm_output
         .iter()
@@ -9486,6 +9405,18 @@ impl RunningTurn {
             }
         }
     }
+}
+
+/// Remove the hidden title pragma from text that must reflect delivered
+/// content: rendered markdown and the claim gate's final-text scan. The
+/// pragma is a control comment for the title hook, not user-facing content.
+pub(crate) fn strip_title_pragmas(text: &str) -> String {
+    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let pattern = PATTERN.get_or_init(|| {
+        regex::Regex::new(r#"(?s)<!--pragma\[title\]\s*\{.*?\}\s*-->"#)
+            .expect("title pragma pattern")
+    });
+    pattern.replace_all(text, "").trim_end().to_string()
 }
 
 pub(crate) fn messages_to_markdown(messages: &[Arc<Message>]) -> String {
@@ -13593,6 +13524,20 @@ mod tests {
     }
 
     #[test]
+    fn test_strip_title_pragmas_removes_hidden_comment() {
+        assert_eq!(
+            strip_title_pragmas("Lorem.\n<!--pragma[title] {\"title\":\"x\"}-->"),
+            "Lorem."
+        );
+        assert_eq!(
+            strip_title_pragmas(
+                "A\n<!--pragma[title] {\"title\":\"x\"}-->\nB\n<!--pragma[title] {\"title\":\"y\"}-->"
+            ),
+            "A\n\nB"
+        );
+    }
+
+    #[test]
     fn test_summary_compaction_renders_for_request_and_markdown() {
         let message = Message::Compaction(CompactionInfo::Summary("Older context".into()));
 
@@ -15906,6 +15851,7 @@ mod tests {
             enable_replay_image_tool(&thread, cx);
             thread.update(cx, |thread, cx| {
                 thread.set_model(model.clone(), cx);
+                thread.set_title("Existing thread".into(), cx);
                 thread.set_thinking_enabled(true, cx);
                 thread.set_thinking_effort(Some("high".to_string()), cx);
                 thread.set_speed(Some(Speed::Ultrafast), cx);
@@ -17553,7 +17499,6 @@ mod tests {
                     watch::channel(false).1,
                     cx,
                     serde_json::Value::Null,
-                    None,
                 )
             })
             .await
@@ -19814,7 +19759,11 @@ mod tests {
         // WARN_THRESHOLD of 3).
         for i in 0..3 {
             let verdict = thread.read_with(cx, |thread, _| {
-                thread.kask.check_tool_retry(tool_name, &input)
+                thread
+                    .kask
+                    .retry_tracker_handle()
+                    .borrow()
+                    .check(tool_name, &input)
             });
             assert!(
                 matches!(verdict, crate::tool_retry_tracker::RetryVerdict::Allow),
@@ -19833,7 +19782,11 @@ mod tests {
 
         // 4th check — after 3 failures, should return AllowWithWarning.
         let verdict = thread.read_with(cx, |thread, _| {
-            thread.kask.check_tool_retry(tool_name, &input)
+            thread
+                .kask
+                .retry_tracker_handle()
+                .borrow()
+                .check(tool_name, &input)
         });
         match verdict {
             crate::tool_retry_tracker::RetryVerdict::AllowWithWarning {
@@ -19863,7 +19816,11 @@ mod tests {
 
         // 5th check — still allowed (4 < HARD_CAP of 5), but with warning.
         let verdict = thread.read_with(cx, |thread, _| {
-            thread.kask.check_tool_retry(tool_name, &input)
+            thread
+                .kask
+                .retry_tracker_handle()
+                .borrow()
+                .check(tool_name, &input)
         });
         assert!(
             matches!(
@@ -19885,7 +19842,11 @@ mod tests {
 
         // 6th check — after 5 failures, should return Refuse.
         let verdict = thread.read_with(cx, |thread, _| {
-            thread.kask.check_tool_retry(tool_name, &input)
+            thread
+                .kask
+                .retry_tracker_handle()
+                .borrow()
+                .check(tool_name, &input)
         });
         match verdict {
             crate::tool_retry_tracker::RetryVerdict::Refuse { attempt } => {
@@ -19904,7 +19865,11 @@ mod tests {
         });
 
         let verdict = thread.read_with(cx, |thread, _| {
-            thread.kask.check_tool_retry(tool_name, &input)
+            thread
+                .kask
+                .retry_tracker_handle()
+                .borrow()
+                .check(tool_name, &input)
         });
         assert!(
             matches!(verdict, crate::tool_retry_tracker::RetryVerdict::Allow),
@@ -19931,12 +19896,33 @@ mod tests {
         });
         let corrected = serde_json::json!({"query": "title 0", "strategy": "deep"});
         let verdict = thread.read_with(cx, |thread, _| {
-            thread.kask.check_tool_retry("web_search", &corrected)
+            thread
+                .kask
+                .retry_tracker_handle()
+                .borrow()
+                .check("web_search", &corrected)
         });
         assert!(matches!(
             verdict,
             crate::tool_retry_tracker::RetryVerdict::Allow
         ));
+
+        let hook_source = include_str!("turn_hooks/builtin.rs");
+        let retry_hook = hook_source
+            .split("struct RetryGuardHook")
+            .nth(1)
+            .expect("RetryGuardHook exists")
+            .split("pub(crate) struct SkillOutcomeHook")
+            .next()
+            .expect("RetryGuardHook body exists");
+        let record_call = retry_hook
+            .split(".record_failure_for_message(")
+            .nth(1)
+            .expect("production retry tracker records batch failures")
+            .split(')')
+            .next()
+            .expect("batch failure arguments");
+        assert!(record_call.contains("ctx.owning_message_ix"));
 
         let source = include_str!("thread.rs");
         let run_tool = source
@@ -19946,14 +19932,7 @@ mod tests {
             .split("fn handle_tool_use_json_parse_error_event(")
             .next()
             .expect("run_tool body exists");
-        let record_call = run_tool
-            .split(".record_failure_for_message(")
-            .nth(1)
-            .expect("production retry tracker records batch failures")
-            .split(')')
-            .next()
-            .expect("batch failure arguments");
-        assert!(record_call.contains("owning_message_ix,"));
+        assert!(run_tool.contains("HookCall::AfterTool"));
     }
 
     /// A model that keeps issuing distinct tool calls must still hit a

@@ -4305,11 +4305,6 @@ async fn test_title_generation(cx: &mut TestAppContext) {
         ..
     } = setup(cx, TestModel::Fake).await;
 
-    let summary_model = fake.model("summary");
-    thread.update(cx, |thread, cx| {
-        thread.set_summarization_model(Some(summary_model.clone()), cx)
-    });
-
     let send = thread
         .update(cx, |thread, cx| {
             thread.send(ClientUserMessageId::new(), ["Hello"], cx)
@@ -4317,17 +4312,20 @@ async fn test_title_generation(cx: &mut TestAppContext) {
         .unwrap();
     cx.run_until_parked();
 
-    fake.send_last_text(&model, "Hey!");
-    fake.end_last(&model);
-    cx.run_until_parked();
-    thread.read_with(cx, |thread, _| assert_eq!(thread.title(), None));
-
-    // Ensure the summary model has been invoked to generate a title.
-    let summary_request = fake.pending_completions_for(&summary_model).pop().unwrap();
-    fake.send_text(&summary_model, &summary_request, "Hello ");
-    fake.send_text(&summary_model, &summary_request, "world\nG");
-    fake.send_text(&summary_model, &summary_request, "oodnight Moon");
-    fake.end_stream(&summary_model, &summary_request);
+    let first_request = fake.pending_completions_for(&model).pop().unwrap();
+    assert!(
+        first_request.messages.iter().any(|msg| {
+            msg.role == language_model::Role::System
+                && msg.string_contents().contains("<!--pragma[title]")
+        }),
+        "untitled turn must inject the title pragma instruction via TitleHook"
+    );
+    fake.send_text(
+        &model,
+        &first_request,
+        "Hey!\n<!--pragma[title] {\"title\":\"Hello world\"}-->",
+    );
+    fake.end_stream(&model, &first_request);
     send.collect::<Vec<_>>().await;
     cx.run_until_parked();
     thread.read_with(cx, |thread, _| {
@@ -4341,11 +4339,18 @@ async fn test_title_generation(cx: &mut TestAppContext) {
         })
         .unwrap();
     cx.run_until_parked();
-    fake.send_last_text(&model, "Hey again!");
-    fake.end_last(&model);
-    cx.run_until_parked();
-    assert_eq!(fake.pending_completions_for(&summary_model), Vec::new());
+    let second_request = fake.pending_completions_for(&model).pop().unwrap();
+    assert!(
+        !second_request.messages.iter().any(|msg| {
+            msg.role == language_model::Role::System
+                && msg.string_contents().contains("<!--pragma[title]")
+        }),
+        "titled turn must not re-inject the title pragma instruction"
+    );
+    fake.send_text(&model, &second_request, "Hey again!");
+    fake.end_stream(&model, &second_request);
     send.collect::<Vec<_>>().await;
+    cx.run_until_parked();
     thread.read_with(cx, |thread, _| {
         assert_eq!(thread.title(), Some("Hello world".into()))
     });
@@ -4398,12 +4403,11 @@ async fn test_title_generation_disabled_by_settings(cx: &mut TestAppContext) {
         })
         .unwrap();
     cx.run_until_parked();
-    fake.send_last_text(&model, "Hey again!");
+    fake.send_last_text(
+        &model,
+        "Hey again!\n<!--pragma[title] {\"title\":\"Auto title\"}-->",
+    );
     fake.end_last(&model);
-    cx.run_until_parked();
-    let summary_request = fake.pending_completions_for(&summary_model).pop().unwrap();
-    fake.send_text(&summary_model, &summary_request, "Auto title\n");
-    fake.end_stream(&summary_model, &summary_request);
     send.collect::<Vec<_>>().await;
     cx.run_until_parked();
     thread.read_with(cx, |thread, _| {
@@ -4499,7 +4503,7 @@ async fn test_db_thread_markdown_matches_live_thread(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn test_title_generation_failure_allows_retry(cx: &mut TestAppContext) {
     let ThreadTest {
-        model,
+        model: _,
         fake,
         thread,
         ..
@@ -4510,15 +4514,7 @@ async fn test_title_generation_failure_allows_retry(cx: &mut TestAppContext) {
         thread.set_summarization_model(Some(summary_model.clone()), cx)
     });
 
-    let send = thread
-        .update(cx, |thread, cx| {
-            thread.send(ClientUserMessageId::new(), ["Hello"], cx)
-        })
-        .unwrap();
-    cx.run_until_parked();
-
-    fake.send_last_text(&model, "Hey!");
-    fake.end_last(&model);
+    thread.update(cx, |thread, cx| thread.generate_title(cx));
     cx.run_until_parked();
 
     let summary_request = fake.pending_completions_for(&summary_model).pop().unwrap();
@@ -4533,7 +4529,6 @@ async fn test_title_generation_failure_allows_retry(cx: &mut TestAppContext) {
         ),
     );
     fake.end_stream(&summary_model, &summary_request);
-    send.collect::<Vec<_>>().await;
     cx.run_until_parked();
 
     thread.read_with(cx, |thread, _| {

@@ -26,6 +26,7 @@ pub(crate) mod tool_input_validation;
 pub mod tool_permissions;
 pub mod tool_retry_tracker;
 mod tools;
+pub mod turn_hooks;
 
 use context_server::ContextServerId;
 pub use curator_agent_server::{
@@ -780,23 +781,6 @@ fn project_skill_files_from_worktree(worktree: &Worktree) -> Vec<ProjectSkillFil
     skill_files
 }
 
-/// Whether a Curator session should keep waiting for the regulation
-/// loop's first real snapshot. A disabled mode is a complete answer, not a
-/// missing one; an enabled provider that returned only mode metadata has
-/// not ticked yet.
-fn curator_state_snapshot_pending(snapshot: &Option<serde_json::Value>) -> bool {
-    match snapshot {
-        None => true,
-        Some(value) => {
-            value
-                .get("regulation_enabled")
-                .and_then(|enabled| enabled.as_bool())
-                == Some(true)
-                && value.get("loop_reading").is_none()
-        }
-    }
-}
-
 impl NativeAgent {
     pub fn new(
         thread_store: Entity<ThreadStore>,
@@ -1115,49 +1099,8 @@ impl NativeAgent {
             thread.add_tool(RecordSkillFeedbackTool::new());
         });
 
-        // zed-kask: D2/S6 — fetch the health snapshot per Curator session,
-        // not once per connection. A connect-time fetch baked the
-        // app-start state before the metacognition loop's first tick
-        // (~30s after launch — `MetacognitionLoop::run` skips the first
-        // immediate tick), and the cached connection served every
-        // Curator thread that empty block for the whole session. This
-        // breaks the naive-realist trap (Dunning, Self-Insight 2005):
-        // without live state, the static prompt says "monitor system
-        // health" but provides no state. The label tells the model this
-        // is a snapshot — pull `curator_status` for live updates.
-        if let Some(provider) = crate::metacognition_provider() {
-            let thread_for_state = thread.clone();
-            cx.spawn(async move |_agent, cx| {
-                let mut snapshot = provider.health_snapshot_json().await;
-                // A session created before the loop's first tick waits
-                // (bounded) for the first snapshot instead of baking the
-                // block empty for the thread's lifetime.
-                let mut remaining_waits = 12u32;
-                while curator_state_snapshot_pending(&snapshot) && remaining_waits > 0 {
-                    remaining_waits -= 1;
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_secs(5))
-                        .await;
-                    snapshot = provider.health_snapshot_json().await;
-                }
-                let Some(snapshot) = snapshot else {
-                    log::warn!(
-                        "Curator state block not delivered — the metacognition \
-                             loop has no snapshot; the session prompt renders \
-                             without it"
-                    );
-                    return;
-                };
-                let state_block = curator_agent_server::format_state_block(&snapshot);
-                if state_block.is_empty() {
-                    return;
-                }
-                thread_for_state.update(cx, |thread, cx| {
-                    thread.set_state_block(SharedString::from(state_block), cx);
-                });
-            })
-            .detach();
-        }
+        // The regulation state block is refreshed once per turn by
+        // `RegulationStateHook` (turn-start), not fetched once per session.
     }
 
     fn register_session(
@@ -3973,63 +3916,15 @@ pub trait ContextInjector: Send + Sync {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<InjectedContextMessage>> + Send + '_>>;
 }
 
-/// Global hook for the context injector (D8).
-///
-/// Set by the zed-kask composition root at startup. When set, prompts are
-/// enriched with retrieved memories before inference. When `None`
-/// (upstream zed, or before the composition root runs), no context injection.
-static CONTEXT_INJECTOR: std::sync::OnceLock<Option<Arc<dyn ContextInjector>>> =
-    std::sync::OnceLock::new();
-
-/// Global hook for the **Curator's** context injector (D8 — curator mirror).
-///
-/// Set by the zed-kask composition root alongside `set_context_injector`.
-/// When set, Curator threads get their prompts enriched with memories
-/// recalled from the curator's sovereign DB (`agents/curator/curator.db`),
-/// mirroring the user agent's recall loop. When `None`, Curator threads
-/// fall back to the user injector (if any) as a last resort; this does not
-/// provide Curator-scoped or federated recall.
-static CURATOR_CONTEXT_INJECTOR: std::sync::OnceLock<Option<Arc<dyn ContextInjector>>> =
-    std::sync::OnceLock::new();
-
-/// Set the global context injector (D8 composition root).
-///
-/// Uses `OnceLock` — a second call (e.g. deferred task re-firing after a
-/// model change) is silently dropped. The warn names the hook so operators
-/// reading the log can distinguish "not configured" from "configured but
-/// the second wiring was dropped".
+/// Set the context injector (D8 composition root). The injector is a
+/// dependency of the turn-hook pipeline's `MemoryInjectionHook`.
 pub fn set_context_injector(injector: Option<Arc<dyn ContextInjector>>) {
-    if let Err(prev) = CONTEXT_INJECTOR.set(injector) {
-        log::warn!(
-            "set_context_injector: hook already set — second wiring attempt dropped. \
-             This usually means the deferred post-login task re-ran (re-login, multi-window, \
-             or retry). The previously-wired injector remains active. \
-             Remediation: restart the app to re-wire from a clean process."
-        );
-        let _ = prev;
-    }
+    crate::turn_hooks::update_dependencies(|deps| deps.context_injector = injector);
 }
 
 /// Set the Curator's context injector (D8 composition root — curator mirror).
-///
-/// Called by the composition root alongside `set_context_injector`. The
-/// curator injector recalls from the curator's sovereign DB so the Curator
-/// builds its own semantic + episodic memory and recalls it automatically —
-/// a parallel of the user agent's memory loop.
 pub fn set_curator_context_injector(injector: Option<Arc<dyn ContextInjector>>) {
-    if let Err(prev) = CURATOR_CONTEXT_INJECTOR.set(injector) {
-        log::warn!(
-            "set_curator_context_injector: hook already set — second wiring attempt dropped. \
-             The previously-wired curator injector remains active. \
-             Remediation: restart the app to re-wire from a clean process."
-        );
-        let _ = prev;
-    }
-}
-
-/// Get the global context injector, if set.
-pub(crate) fn context_injector() -> Option<&'static Arc<dyn ContextInjector>> {
-    CONTEXT_INJECTOR.get().and_then(|opt| opt.as_ref())
+    crate::turn_hooks::update_dependencies(|deps| deps.curator_context_injector = injector);
 }
 
 /// Get the context injector for a given agent ID (D8 per-agent dispatch).
@@ -4040,12 +3935,10 @@ pub(crate) fn context_injector() -> Option<&'static Arc<dyn ContextInjector>> {
 /// private-context recall still reads `curator-private.db`. Curator-scoped
 /// and federated recall are unavailable on this path. Returns the user
 /// injector for any other agent ID (including `None` — the default Zed Agent).
-pub(crate) fn context_injector_for(
-    agent_id: Option<&AgentId>,
-) -> Option<&'static Arc<dyn ContextInjector>> {
+pub(crate) fn context_injector_for(agent_id: Option<&AgentId>) -> Option<Arc<dyn ContextInjector>> {
+    let deps = crate::turn_hooks::dependencies();
     if agent_id == Some(&CURATOR_AGENT_ID) {
-        if let Some(curator_injector) = CURATOR_CONTEXT_INJECTOR.get().and_then(|opt| opt.as_ref())
-        {
+        if let Some(curator_injector) = deps.curator_context_injector.clone() {
             return Some(curator_injector);
         }
         // Last-resort fallback: the production user injector skips public
@@ -4054,7 +3947,7 @@ pub(crate) fn context_injector_for(
         // unavailable until the Curator injector is wired. Warn once, and
         // only when a user injector actually exists, so the degradation is
         // visible without logging on every turn.
-        if context_injector().is_some() {
+        if deps.context_injector.is_some() {
             static WARNED: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
             if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -4067,7 +3960,7 @@ pub(crate) fn context_injector_for(
             }
         }
     }
-    context_injector()
+    deps.context_injector
 }
 
 /// Per-turn instrument-affordance injector (D94 — spec B).
@@ -4098,29 +3991,16 @@ pub trait AffordanceInjector: Send + Sync {
     >;
 }
 
-/// Global hook for the affordance injector (D94). OnceLock — the same
-/// set-once semantics as the context injector hooks.
-static AFFORDANCE_INJECTOR: std::sync::OnceLock<Option<Arc<dyn AffordanceInjector>>> =
-    std::sync::OnceLock::new();
-
-/// Set the global affordance injector (D94 composition root).
-///
-/// OnceLock — a second wiring attempt (deferred-task re-run) is dropped
-/// with a warn, matching `set_context_injector`.
+/// Set the affordance injector (D94 composition root). The injector is a
+/// dependency of the turn-hook pipeline's `AffordanceHook`.
 pub fn set_affordance_injector(injector: Option<Arc<dyn AffordanceInjector>>) {
-    if let Err(prev) = AFFORDANCE_INJECTOR.set(injector) {
-        log::warn!(
-            "set_affordance_injector: hook already set — second wiring attempt dropped. \
-             The previously-wired injector remains active. \
-             Remediation: restart the app to re-wire from a clean process."
-        );
-        let _ = prev;
-    }
+    crate::turn_hooks::update_dependencies(|deps| deps.affordance_injector = injector);
 }
 
-/// Get the global affordance injector, if set.
-pub(crate) fn affordance_injector() -> Option<&'static Arc<dyn AffordanceInjector>> {
-    AFFORDANCE_INJECTOR.get().and_then(|opt| opt.as_ref())
+/// Get the configured affordance injector, if any.
+#[cfg(test)]
+pub(crate) fn affordance_injector() -> Option<Arc<dyn AffordanceInjector>> {
+    crate::turn_hooks::dependencies().affordance_injector
 }
 
 /// The model-invocable skill catalog as fresh `(name, description)` pairs,
@@ -4170,19 +4050,13 @@ pub trait ThreadCondenser: Send + Sync {
     fn compress_tool_result(&self, tool_name: &str, output: &str) -> String;
 }
 
-/// Global hook for the thread condenser (D8).
-///
-/// Re-settable (`ProcessGlobal`) so the condenser can be replaced after
-/// startup — the composition root installs an early condenser before the
-/// model resolves, then the deferred post-login task may upgrade it.
-static THREAD_CONDENSER: ProcessGlobal<Arc<dyn ThreadCondenser>> = ProcessGlobal::new();
-
-/// Set the global thread condenser (D8 composition root).
+/// Set the thread condenser (D8 composition root). The condenser is a
+/// dependency of the turn-hook pipeline's `CondenserHook`.
 ///
 /// Re-settable — later calls replace the earlier condenser (e.g., upgrading
 /// from an early condenser to one constructed after the model resolves).
 pub fn set_thread_condenser(condenser: Option<Arc<dyn ThreadCondenser>>) {
-    THREAD_CONDENSER.set(condenser);
+    crate::turn_hooks::update_dependencies(|deps| deps.condenser = condenser);
 }
 
 #[cfg(test)]
@@ -4228,13 +4102,14 @@ pub(crate) fn scoped_thread_condenser_for_test(
 /// Tests first consult their thread-local scoped override. Production callers
 /// read the process-global composition-root hook. The returned `Arc` is owned,
 /// so callers do not hold either slot across an await point.
+#[cfg(test)]
 pub(crate) fn thread_condenser() -> Option<Arc<dyn ThreadCondenser>> {
     #[cfg(test)]
     if let Some(condenser) = TEST_THREAD_CONDENSER.with(|slot| slot.borrow().clone()) {
         return Some(condenser);
     }
 
-    THREAD_CONDENSER.get()
+    crate::turn_hooks::dependencies().condenser
 }
 
 #[cfg(test)]
@@ -6853,7 +6728,7 @@ mod internal_tests {
         let injector: Arc<dyn AffordanceInjector> = Arc::new(InertAffordanceInjector);
         set_affordance_injector(Some(injector.clone()));
         let dispatched = affordance_injector().expect("wired hook must dispatch");
-        assert!(Arc::ptr_eq(dispatched, &injector));
+        assert!(Arc::ptr_eq(&dispatched, &injector));
     }
 
     /// D94 — the catalog read is fresh from the published `SkillIndex` and
@@ -6946,15 +6821,15 @@ mod internal_tests {
             "curator must fall back to the user injector while the curator injector is unwired",
         );
         assert!(
-            Arc::ptr_eq(dispatched, &user_injector),
+            Arc::ptr_eq(&dispatched, &user_injector),
             "unwired curator injector must degrade to the user injector, not to none"
         );
         let dispatched = context_injector_for(None)
             .expect("identity-unavailable (None) must get the user injector");
-        assert!(Arc::ptr_eq(dispatched, &user_injector));
+        assert!(Arc::ptr_eq(&dispatched, &user_injector));
         let dispatched = context_injector_for(Some(&AgentId::new("other")))
             .expect("non-curator agent must get the user injector");
-        assert!(Arc::ptr_eq(dispatched, &user_injector));
+        assert!(Arc::ptr_eq(&dispatched, &user_injector));
 
         // Wire the curator injector: the curator now gets its own recall;
         // every other thread still gets the user injector.
@@ -6963,12 +6838,12 @@ mod internal_tests {
         let dispatched = context_injector_for(Some(&CURATOR_AGENT_ID))
             .expect("curator thread must get the curator injector once wired");
         assert!(
-            Arc::ptr_eq(dispatched, &curator_injector),
+            Arc::ptr_eq(&dispatched, &curator_injector),
             "a wired curator thread must get curator-scoped recall, not user-scoped"
         );
         let dispatched = context_injector_for(None)
             .expect("identity-unavailable (None) must still get the user injector");
-        assert!(Arc::ptr_eq(dispatched, &user_injector));
+        assert!(Arc::ptr_eq(&dispatched, &user_injector));
     }
 
     #[test]
@@ -12953,10 +12828,8 @@ mod internal_tests {
 
         // Ensure empty threads are not saved, even if they get mutated.
         let model = fake.model("fake");
-        let summary_model = fake.model("summary");
         thread.update(cx, |thread, cx| {
             thread.set_model(model.clone(), cx);
-            thread.set_summarization_model(Some(summary_model.clone()), cx);
         });
         cx.run_until_parked();
         assert_eq!(thread_entries(&thread_store, cx), vec![]);
@@ -12991,7 +12864,11 @@ mod internal_tests {
         assert!(request_text.contains("What does "));
         assert!(request_text.contains("b.md"));
         assert!(request_text.contains(" mean?"));
-        fake.send_text(&model, &request, "Lorem.");
+        fake.send_text(
+            &model,
+            &request,
+            "Lorem.\n<!--pragma[title] {\"title\":\"Explaining /a/b.md\"}-->",
+        );
         fake.send_event(
             &model,
             &request,
@@ -13003,13 +12880,6 @@ mod internal_tests {
         );
         fake.end_stream(&model, &request);
         cx.run_until_parked();
-        let summary_request = fake.pending_completions_for(&summary_model).pop().unwrap();
-        fake.send_text(
-            &summary_model,
-            &summary_request,
-            format!("Explaining {}", path!("/a/b.md")),
-        );
-        fake.end_stream(&summary_model, &summary_request);
 
         send.await.unwrap();
         acp_thread.read_with(cx, |thread, _| {
@@ -14543,117 +14413,6 @@ mod internal_tests {
             *CURATOR_AGENT_ID,
             "the session connection reports the restored Curator identity"
         );
-    }
-
-    #[test]
-    fn curator_state_waits_only_for_an_enabled_missing_snapshot() {
-        assert!(curator_state_snapshot_pending(&None));
-        assert!(curator_state_snapshot_pending(&Some(
-            serde_json::json!({ "regulation_enabled": true })
-        )));
-        assert!(!curator_state_snapshot_pending(&Some(
-            serde_json::json!({ "regulation_enabled": false })
-        )));
-        assert!(!curator_state_snapshot_pending(&Some(
-            serde_json::json!({ "regulation_enabled": true, "loop_reading": "homeostatic" })
-        )));
-        // A provider that does not report the mode keeps the prior
-        // "Some means delivered" behavior.
-        assert!(!curator_state_snapshot_pending(&Some(
-            serde_json::json!({ "escalation_count": 1 })
-        )));
-    }
-
-    /// A Curator session fetches the Current System State block per session,
-    /// not once per connection. The connect-time fetch baked the app-start
-    /// state before the metacognition loop's first tick (~30s after launch —
-    /// `MetacognitionLoop::run` skips the first immediate tick), and the
-    /// cached connection served every Curator thread that empty block for
-    /// the whole session. The per-session fetch also waits (bounded) for the
-    /// loop's first snapshot when the session is created inside that window.
-    #[gpui::test]
-    async fn test_curator_session_fetches_the_state_block_per_session(cx: &mut TestAppContext) {
-        init_test(cx);
-
-        /// Models the loop's timeline: before the first tick there is no
-        /// snapshot (disarmed); after it, there is one (armed). The test
-        /// arms the provider between connect and session creation — the
-        /// window the connect-time fetch got wrong.
-        struct ArmedProvider {
-            armed: std::sync::atomic::AtomicBool,
-        }
-        impl crate::MetacognitionProvider for ArmedProvider {
-            fn health_snapshot_json(&self) -> Task<Option<serde_json::Value>> {
-                if self.armed.load(std::sync::atomic::Ordering::SeqCst) {
-                    Task::ready(Some(json!({
-                        "escalation_count": 1,
-                        "critical_alerts": 0,
-                    })))
-                } else {
-                    Task::ready(None)
-                }
-            }
-        }
-
-        // The provider hook is a process global shared by concurrently
-        // running tests; restore the previous value on exit, even on panic.
-        let previous_provider = crate::metacognition_provider();
-        struct RestoreProvider(Option<std::sync::Arc<dyn crate::MetacognitionProvider>>);
-        impl Drop for RestoreProvider {
-            fn drop(&mut self) {
-                crate::set_metacognition_provider(self.0.clone());
-            }
-        }
-        let _restore = RestoreProvider(previous_provider);
-        let provider = std::sync::Arc::new(ArmedProvider {
-            armed: std::sync::atomic::AtomicBool::new(false),
-        });
-        crate::set_metacognition_provider(Some(provider.clone()));
-
-        let fs = FakeFs::new(cx.executor());
-        fs.insert_tree("/", json!({ "a": {} })).await;
-        let project = Project::test(fs.clone(), [Path::new("/a")], cx).await;
-        let thread_store = cx.new(|cx| ThreadStore::new(cx));
-        let server = CuratorAgentServer::new(fs.clone(), thread_store);
-        let connection = cx
-            .update(|cx| server.connect(project.clone(), cx))
-            .await
-            .expect("connect");
-
-        // The loop ticks between connection establishment and session
-        // creation — the connect-time fetch already missed it.
-        provider
-            .armed
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-
-        let acp_thread = cx
-            .update(|cx| {
-                connection.clone().new_session(
-                    project.clone(),
-                    PathList::new(&[Path::new("/a")]),
-                    cx,
-                )
-            })
-            .await
-            .expect("new_session");
-        let session_id = cx.update(|cx| acp_thread.read(cx).session_id().clone());
-        let agent = connection
-            .downcast::<NativeAgentConnection>()
-            .expect("curator connection is NativeAgentConnection");
-        let thread = cx.update(|cx| native_thread_for_session(&agent.0, &session_id, cx));
-        cx.run_until_parked();
-
-        thread.read_with(cx, |thread, _| {
-            let static_context = thread
-                .agent_static_context()
-                .expect("curator static context set");
-            assert!(
-                static_context.contains("## Current System State"),
-                "the state block must be fetched per session, not baked at \
-                 connect time; got: {static_context}"
-            );
-            assert!(static_context.contains("Escalations (current cycle): 1"));
-        });
     }
 
     /// Native sessions share the one read-only Curator status tool, while

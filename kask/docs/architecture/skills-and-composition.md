@@ -61,7 +61,9 @@ compact local template keeps its own `is_curator` branch. The overlay is also
 capability-aware (S4): `render_curator_static_context` and
 `interaction_mode_context_for_tools` omit tool/skill claims that the request's
 `available_tools` cannot satisfy, and the state block is a typed section that
-requires `curator_status`. `CuratorAgentServer` documents the opening split
+requires `curator_status`. `RegulationStateHook` refreshes that section once
+per turn (turn-start), replacing the former session-start fetch and its
+bounded wait. `CuratorAgentServer` documents the opening split
 (`curator_agent_server.rs:33-36`). Composing a specialisation onto a stable
 base, rather than forking a second full prompt, is
 the open/closed principle applied to instruction text — the base is extended

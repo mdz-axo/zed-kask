@@ -211,7 +211,7 @@ noted.
 | F17 | 1559 | kask extensions panel wiring | Guideline | (panel registered) | upstream panel infra | after panel infra init |
 | F18 | 1582 | Collab binary path resolution (dev) | Guideline | (path resolved) | — | early, before collab init |
 | F19 | 1919 | MCP re-sync (inference socket, deferred) | Prohibition | (re-sync call) | F13, `INFERENCE_SOCKET_PATH` | F13, in deferred task |
-| F20 | 2211 | Deferred task (model-dependent hooks: `set_memory_port`, `set_thread_condenser`, `set_tool_invoker`, `set_context_injector`, `set_curator_context_injector`) | Prohibition | (all model-dependent hooks) | `LanguageModelRegistry::default_model`, F2 | after user resolves, F2 |
+| F20 | 2211 | Deferred task (model-dependent hooks: `set_memory_port`, `set_thread_condenser`, `set_tool_invoker`, `set_context_injector`, `set_curator_context_injector`) | Prohibition | (all model-dependent hooks) | `LanguageModelRegistry::default_model`, F2 | after user resolves, F2. The injector setters now update `TurnHookDependencies` (`crates/agent/src/turn_hooks.rs`); the per-thread `HookRegistry` is rebuilt at turn start. |
 | F21 | 2496 | `sync_kask_mcp_servers` fn definition | Prohibition | (fn) | F22, F23, F24 | — (fn definition, hoisted) |
 | F22 | 2501 | `resolve_mcp_binary` fn definition | Prohibition | (fn) | `HKASK_MCP_*_BIN` env | — (fn definition, hoisted) |
 | F23 | 2563 | `kask_server_env` (env var resolution for MCP servers) | Prohibition | (fn) | `KaskSettings`, credentials | — (fn definition, hoisted) |
