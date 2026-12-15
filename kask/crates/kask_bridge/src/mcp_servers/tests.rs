@@ -657,20 +657,25 @@ fn curator_allowlist_matches_actual_reads() {
 #[test]
 fn research_allowlist_matches_actual_reads() {
     let s = server_by_id("research");
-    // ctx.credentials.get sites: EXA, TAVILY, BRAVE, SERPAPI, FIRECRAWL,
-    // and the optional SEMANTIC_SCHOLAR key. HKASK_DB_PASSPHRASE is read
-    // for the RSS store.
+    // ctx.credentials.get sites: EXA, TAVILY, BRAVE, SERPAPI, and the
+    // optional SEMANTIC_SCHOLAR key. HKASK_DB_PASSPHRASE is read for the
+    // research DB. The allowlist is exactly the live read set — a removed
+    // provider's key must not linger as a dead grant.
     let creds = s.credentials;
-    for key in [
-        "HKASK_EXA_API_KEY",
-        "HKASK_TAVILY_API_KEY",
-        "HKASK_BRAVE_API_KEY",
-        "HKASK_SERPAPI_API_KEY",
-        "HKASK_FIRECRAWL_API_KEY",
-        "HKASK_SEMANTIC_SCHOLAR_API_KEY",
-    ] {
+    assert_eq!(
+        creds,
+        [
+            "HKASK_EXA_API_KEY",
+            "HKASK_TAVILY_API_KEY",
+            "HKASK_BRAVE_API_KEY",
+            "HKASK_SERPAPI_API_KEY",
+            "HKASK_SEMANTIC_SCHOLAR_API_KEY",
+            "HKASK_DB_PASSPHRASE",
+        ]
+    );
+    for key in creds {
         assert!(
-            creds.contains(&key),
+            creds.contains(key),
             "research reads {key} via ctx.credentials.get but it is not \
              allowlisted — the provider would be silently unavailable"
         );
@@ -2004,23 +2009,23 @@ fn user_settings_serialization_preserves_context_servers_for_edit_diff() {
 }
 
 /// A pasted trailing newline must not survive keychain→env injection
-/// (the live Firecrawl failure), and the DB passphrase must never be
+/// (the live keychain-paste failure), and the DB passphrase must never be
 /// trimmed — its exact bytes key the SQLCipher databases.
 #[test]
 fn credential_trim_strips_whitespace_but_never_the_passphrase() {
     let dirty_key = trim_credential_for_injection(
         "research",
-        "HKASK_FIRECRAWL_API_KEY",
-        "fc-0123456789abcdef0123456789abcdef\n".to_string(),
+        "HKASK_EXA_API_KEY",
+        "exa-0123456789abcdef0123456789abcdef\n".to_string(),
     );
-    assert_eq!(dirty_key, "fc-0123456789abcdef0123456789abcdef");
+    assert_eq!(dirty_key, "exa-0123456789abcdef0123456789abcdef");
 
     let clean_key = trim_credential_for_injection(
         "research",
-        "HKASK_FIRECRAWL_API_KEY",
-        "fc-0123456789abcdef0123456789abcdef".to_string(),
+        "HKASK_EXA_API_KEY",
+        "exa-0123456789abcdef0123456789abcdef".to_string(),
     );
-    assert_eq!(clean_key, "fc-0123456789abcdef0123456789abcdef");
+    assert_eq!(clean_key, "exa-0123456789abcdef0123456789abcdef");
 
     let passphrase = trim_credential_for_injection(
         "curator",

@@ -15,7 +15,7 @@ mds_categories: [domain, composition, lifecycle]
 **Auto-start:** Yes with the default built-in set. Free providers work without provider credentials; encrypted research-run persistence requires `HKASK_DB_PASSPHRASE` (`kask/crates/kask_bridge/src/settings.rs:174-185@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:192-255@BUILT_IN_MCP_SERVERS`).
 
 The research server is the web-research surface: a provider pool
-(Exa/Tavily/Brave/SerpAPI/Firecrawl plus free Semantic Scholar/arXiv/OpenAlex/RawFetch)
+(Exa/Tavily/Brave/SerpAPI plus free Semantic Scholar/arXiv/OpenAlex/RawFetch)
 with RRF fusion. The SerpAPI key also registers two explicit-only engines,
 `google_scholar` and `google_books`, that run only when named with
 `web_search(provider=...)` and never join fused, `quick` or intent-routed
@@ -77,7 +77,7 @@ Redirect content is labeled with the final URL it actually came from.
 **Operator-visible proxy behavior:** raw fetches deliberately ignore
    `HTTP(S)_PROXY`/`ALL_PROXY` (warned at client build); a proxied destination
    cannot be validated, so it is not silently used. Provider-API clients
-   (Firecrawl/Tavily/Exa/Brave/SerpAPI) keep their own proxy support.
+   (Tavily/Exa/Brave/SerpAPI) keep their own proxy support.
 
 Verified regressions (`kask/mcp-servers/hkask-mcp-research/src/research/providers/raw_fetch.rs` inline tests +
 `kask/mcp-servers/hkask-mcp-research/tests/tool_behavior.rs`): a redirect to a loopback literal, the 169.254.169.254
@@ -151,7 +151,7 @@ leg's LOCAL model ONLY — the setting `kask.private_inference.rerank_model`
 (default `ollama/qwen3-reranker-4b:latest` per `DEFAULT_PRIVATE_RERANK_MODEL`,
 emitted unconditionally as `HKASK_PRIVATE_RERANK_MODEL`, admitted by the
 research server's allowlist), resolved at the construction seam
-(`kask/mcp-servers/hkask-mcp-research/src/hkask_mcp_research.rs:401-421`).
+(`kask/mcp-servers/hkask-mcp-research/src/hkask_mcp_research.rs:425-445`).
 Unset/empty is the operator's explicit opt-out → the surfaced skip: the
 heuristic RRF order stands, the reason naming the boundary, the refused
 cloud setting, and the private setting that routes locally. The configured
@@ -231,7 +231,6 @@ preserved on replay.
 | `HKASK_TAVILY_API_KEY` | Tavily search API key |
 | `HKASK_BRAVE_API_KEY` | Brave search API key |
 | `HKASK_SERPAPI_API_KEY` | SerpAPI key (Google search, YouTube transcripts, and the explicit-only `google_scholar` and `google_books` engines) |
-| `HKASK_FIRECRAWL_API_KEY` | Firecrawl extraction API key |
 | `HKASK_RESEARCH_DB` | Research SQLite DB path (the run ledger; defaults to `<data-dir>/mcp/research/research.db`) |
 | `HKASK_DB_PASSPHRASE` | DB encryption passphrase (required for the research-run tools) |
 | `HKASK_WEB_CACHE_TTL_SECS` | Response cache TTL (default 300) |
@@ -276,29 +275,20 @@ Tavily, Exa), on an isolated copy with the operator's keys: none read the
 `web_extract` for the same URL (byte-identical through Firecrawl). No skill,
 template or code named the tool. Use `web_extract` to read a page.
 
-## Structured extraction (2026-11-12)
+## Structured extraction removed (2026-12-14)
 
-`web_extract` with `format: "json"` is served by Firecrawl only; RawFetch
-refuses it. Until this date every such request failed: the provider sent
-Firecrawl's v1 body (`jsonOptions`), which the v2 `/scrape` endpoint refuses
-with HTTP 400 "Unrecognized key in body", and `json_schema` was accepted by
-the tool and never sent. The provider now sends the v2 form, one
-`formats` entry `{"type": "json", "schema": …, "prompt": …}`, carrying
-`json_schema` and `json_prompt` when given. Measured on an isolated copy
-with the operator's key against a public page: the request returned the
-structured object.
-
-A Firecrawl response that lacks the requested field (`data.json` for
-`json`, `data.markdown` for `markdown`) is an error. Before, a missing
-`data.json` was returned as the content `null` and a missing
-`data.markdown` as empty text, both as successes.
+`web_extract` no longer accepts `format: "json"`, and the `json_prompt` and
+`json_schema` arguments are removed. The `json` format was served by a
+single third-party extraction provider; with that provider removed, no
+remaining provider can produce structured JSON, so the affordance is
+deleted rather than left routing to nothing. `format` accepts `markdown`
+only, and RawFetch is the server's one extraction provider. A request
+naming `json` or either removed argument is a typed invalid-argument error.
 
 When every provider in the extract chain fails, the error lists what each
-one said, in chain order (`every extract provider failed — firecrawl: …;
-rawfetch: …`), under the error kind of the first provider that tried.
-Before, only the last provider's error was returned, so a Firecrawl refusal
-reached the caller as RawFetch declining JSON. A single failure is returned
-unchanged.
+one said, in chain order, under the error kind of the first provider that
+tried. A single failure is returned unchanged. RawFetch is the one
+registered extractor, so its failure is returned directly.
 
 ## Result order and publication date (2026-11-12)
 
@@ -388,13 +378,14 @@ gives), against the bare word.
 
 ## Page text from the keyless extractor (2026-11-12)
 
-RawFetch is the extractor that needs no key, and the fallback when
-Firecrawl fails. Until this date it returned an empty string for any page
-that begins with a doctype, which is nearly every page: its hand-written
-scanner read every `<!` as the start of a comment. It also lost all text
-after an inline script containing `<`, left character references
-undecoded, and dropped link targets. Measured on one public page before
-the change: 0 characters keyless, 937 through Firecrawl.
+RawFetch is the extractor that needs no key and the server's one
+extraction provider. Until this date it returned an empty string for any
+page that begins with a doctype, which is nearly every page: its
+hand-written scanner read every `<!` as the start of a comment. It also
+lost all text after an inline script containing `<`, left character
+references undecoded, and dropped link targets. Measured on one public
+page before the change: 0 characters keyless, 937 through the
+then-configured third-party extractor.
 
 It now reads the page with html5ever's tokenizer and writes:
 
@@ -409,15 +400,16 @@ It now reads the page with html5ever's tokenizer and writes:
 `main_content_only` (default true) now applies to RawFetch: when the page
 has a `<main>` or `role="main"` element, that element is the result;
 navigation, sidebars and footers are left out either way. With `false`
-the whole page is returned. Before, only Firecrawl read the argument.
+the whole page is returned. Before, only the third-party extractor read
+the argument.
 
 By content type: HTML is read as above; an image, audio, video or font is
 refused naming the type; anything else (plain text, JSON, XML) is returned
 as served, with its lines intact.
 
 Measured after the change, same page, keyless, isolated copy: 937
-characters in 128 ms; the text matches Firecrawl's apart from line
-wrapping and one date Firecrawl rewrote as relative ("last month").
+characters in 128 ms; the text matches the third-party extractor's apart
+from line wrapping and one date it rewrote as relative ("last month").
 
 A page is given 2 seconds to parse. Ordinary markup takes milliseconds
 per megabyte (5.2 MB in 72 ms, release build); markup built to be slow is
@@ -440,8 +432,6 @@ is not attached to the last two: they are complete however short. Before,
 a PDF whose whole text layer is "Dummy PDF file" came back with a note
 saying the extract chain "returned a page shell, not PDF text", and was
 left out of the cache. A short `html` extraction still carries the note.
-An extraction that came from Firecrawl carries Firecrawl's own metadata
-and no `extracted_from`.
 
 A fetched body larger than the read cap is refused with a typed error
 naming the cap (2026-11-12). The cap is the server-wide one, 32 MiB
@@ -680,11 +670,11 @@ Three changes from the zk-reference retrieval sweep's lessons:
   `web_browse` was removed.
 - `web_ping` now reports a `database` field (`ok`, `not_configured`, or
   `unavailable`) and degrades `status` only when the configured research
-  ledger DB is unreachable (`kask/mcp-servers/hkask-mcp-research/src/hkask_mcp_research.rs:196-236`).
+  ledger DB is unreachable (`kask/mcp-servers/hkask-mcp-research/src/hkask_mcp_research.rs:196-239`).
   `resolve_paper` shares the per-tool rate budget
-  (`hkask_mcp_research.rs:1189-1192`), and the Tavily, Brave, Exa, and arXiv
+  (`hkask_mcp_research.rs:1153-1155`), and the Tavily, Brave, Exa, and arXiv
   providers read response bodies through the same bounded reader as the
-  other providers (`research/providers.rs:68-84`).
+  other providers (`research/providers.rs:61-77`).
 
 ## Provider selection & closed-vocabulary boundary (2026-10-09)
 

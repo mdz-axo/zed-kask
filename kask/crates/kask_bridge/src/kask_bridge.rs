@@ -149,12 +149,14 @@ pub use algedonic_board::{ALGEDONIC_BOARD_NAME, BoardAlertEscalationSink};
 // The credential namespace constant lives in the `credentials` module;
 // re-exported here to preserve the historical public surface
 // (`kask_bridge::KASK_CREDENTIAL_NAMESPACE`).
-// `purge_removed_abw_api_key` and `purge_removed_reduct_api_key` are the
-// startup purges of the removed ABW and Reduct.cloud keys (D5) — called once
-// from zed's app init.
+// `purge_removed_abw_api_key`, `purge_removed_reduct_api_key`, and
+// `purge_removed_firecrawl_api_key` are the startup purges of the removed
+// ABW, Reduct.cloud, and Firecrawl keys (D5) — called once from zed's app
+// init.
 pub use credentials::{
     KASK_CREDENTIAL_NAMESPACE, NOSTR_BUNKER_URI_CREDENTIAL_URL, NOSTR_NCRYPTSEC_CREDENTIAL_URL,
     NOSTR_PASSWORD_CREDENTIAL_URL, WALLET_DB_PASSPHRASE_CREDENTIAL_URL,
     WALLET_MAINNET_CONSENT_CREDENTIAL_URL, WALLET_NWC_URI_CREDENTIAL_URL,
-    WALLET_SEED_MNEMONIC_CREDENTIAL_URL, purge_removed_abw_api_key, purge_removed_reduct_api_key,
+    WALLET_SEED_MNEMONIC_CREDENTIAL_URL, purge_removed_abw_api_key,
+    purge_removed_firecrawl_api_key, purge_removed_reduct_api_key,
 };

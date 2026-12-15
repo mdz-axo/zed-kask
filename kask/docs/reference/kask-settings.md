@@ -128,7 +128,7 @@ until per-invocation attribution/authority is implemented (repair plan P2).
 
 ## Data Services
 
-API keys for data services (Exa, Tavily, Brave, SerpAPI, Firecrawl, FRED, etc.) are stored in the system
+API keys for data services (Exa, Tavily, Brave, SerpAPI, FRED, etc.) are stored in the system
 keychain under `kask://credentials/<key>`. Inference-provider keys
 (OpenRouter, DeepInfra, RunPod) are the exception — each lives at its
 provider's `api_url` keychain slot (one key, one location), the same slot
@@ -144,7 +144,6 @@ and injects them as environment variables into the MCP server child process.
 | `kask://credentials/tavily` | `HKASK_TAVILY_API_KEY` |
 | `kask://credentials/brave` | `HKASK_BRAVE_API_KEY` |
 | `kask://credentials/serpapi` | `HKASK_SERPAPI_API_KEY` |
-| `kask://credentials/firecrawl` | `HKASK_FIRECRAWL_API_KEY` |
 | `https://api.runpod.io` (provider slot) | `RUNPOD_API_KEY` |
 
 **To configure**: Enter the API key via Settings → Kask → Data Services.
@@ -660,7 +659,6 @@ environment. Shell env vars take precedence over keychain values. `KaskSettings:
 | `HKASK_TAVILY_API_KEY` | Tavily |
 | `HKASK_BRAVE_API_KEY` | Brave Search |
 | `HKASK_SERPAPI_API_KEY` | SerpAPI |
-| `HKASK_FIRECRAWL_API_KEY` | Firecrawl |
 | `RUNPOD_API_KEY` | RunPod native provider (serverless OCR endpoint discovery) |
 
 ### Inference Providers

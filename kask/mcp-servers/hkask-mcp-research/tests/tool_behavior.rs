@@ -9,8 +9,8 @@
 //!   `NoProviderConfigured`, which maps to `permission_denied`. This pins the
 //!   `.rules` rule: a missing credential must surface as a structured error,
 //!   not a silent fallback or empty result.
-//! - `web_extract` invalid-argument paths (oversized URL, oversized
-//!   json_prompt) — checked before URL validation.
+//! - `web_extract` invalid-argument paths (oversized URL, unknown format) —
+//!   checked before URL validation.
 //! - Research-run tools without a DB → `permission_denied` (the
 //!   `require_research_db!` gate), and their ledger paths on an in-memory DB.
 //!
@@ -248,58 +248,6 @@ stub_web_search_port! {
     score(self, _query, _intent): { Vec::new() }
 }
 
-/// Stub whose extraction returns a short, valid structured answer in the
-/// format it was asked for — the shape of a Firecrawl JSON-mode response.
-struct ShortJsonPool;
-
-// Written out by hand: the stub macro's method parameters are not visible
-// to the bodies passed into it, and this stub must answer in the format
-// it was asked for.
-#[async_trait]
-impl WebSearchPort for ShortJsonPool {
-    async fn search(
-        &self,
-        _query: &SearchQuery,
-        _strategy: SearchStrategy,
-        _provider: Option<&str>,
-    ) -> Result<CompoundSearchResult, WebError> {
-        no_provider!("No search provider configured.")
-    }
-    async fn find_similar(
-        &self,
-        _url: &str,
-        _num_results: u32,
-    ) -> Result<ProviderSearchOutput, WebError> {
-        no_provider!("Exa provider not configured. Set HKASK_EXA_API_KEY.")
-    }
-    async fn extract(
-        &self,
-        _url: &str,
-        opts: &ExtractOptions,
-    ) -> Result<ExtractedContent, WebError> {
-        Ok(ExtractedContent {
-            url: "https://example.com/page".to_string(),
-            content:
-                r#"{"title":"Instructions and Guides","domains":["example.com","example.org"]}"#
-                    .to_string(),
-            format: opts.format.clone(),
-            metadata: Some(serde_json::json!({"statusCode": 200})),
-        })
-    }
-    async fn health_check(&self) -> Vec<ProviderHealthEntry> {
-        Vec::new()
-    }
-    fn provider_fingerprint(&self) -> String {
-        "stub-short-json".to_string()
-    }
-    fn provider_kinds(&self) -> Vec<String> {
-        Vec::new()
-    }
-    fn score_providers(&self, _query: &str, _intent: Option<&str>) -> Vec<ProviderRecommendation> {
-        Vec::new()
-    }
-}
-
 /// Stub whose fusion result carries one breaker skip record — pins that a
 /// skipped provider reaches the caller as its own metadata (skipped is NOT
 /// failed: no request was made; the agent sees why a configured provider
@@ -487,8 +435,6 @@ async fn web_extract_degraded_pdf_names_the_corpus_route() {
     let request = ExtractRequest {
         url: "https://example.com/papers/locke-latham.pdf".to_string(),
         format: None,
-        json_prompt: None,
-        json_schema: None,
         main_content_only: None,
         wait_for_ms: None,
         run_id: None,
@@ -1350,8 +1296,6 @@ async fn web_extract_rejects_oversized_url() {
         .web_extract(Parameters(ExtractRequest {
             url: oversized_url,
             format: None,
-            json_prompt: None,
-            json_schema: None,
             main_content_only: None,
             wait_for_ms: None,
             run_id: None,
@@ -1366,14 +1310,14 @@ async fn web_extract_rejects_oversized_url() {
 }
 
 #[tokio::test]
-async fn web_extract_rejects_oversized_json_prompt() {
+async fn web_extract_rejects_unknown_format() {
+    // The closed-set gate: an unknown format must reject up front (the
+    // format check precedes the pool call).
     let server = make_server_without_db();
     let error = err(server
         .web_extract(Parameters(ExtractRequest {
             url: LITERAL_IP_URL.to_string(),
-            format: None,
-            json_prompt: Some("x".repeat(5000)),
-            json_schema: None,
+            format: Some("bogus".to_string()),
             main_content_only: None,
             wait_for_ms: None,
             run_id: None,
@@ -1381,24 +1325,21 @@ async fn web_extract_rejects_oversized_json_prompt() {
         .await);
     assert_error_kind(&error, McpErrorKind::InvalidArgument);
     assert!(
-        error.message.contains("json_prompt"),
-        "error should mention json_prompt; got: {}",
+        error.message.contains("format"),
+        "error should mention format; got: {}",
         error.message
     );
 }
 
 #[tokio::test]
-async fn web_extract_rejects_unknown_format() {
-    // The closed-set gate: Firecrawl silently maps unknown formats to
-    // markdown while echoing the REQUESTED format, so an unknown value
-    // must reject up front (the format check precedes the pool call).
+async fn web_extract_rejects_json_format() {
+    // The structured-extraction affordance is removed: `json` is no longer
+    // an accepted format, so the closed-set gate rejects it before the pool.
     let server = make_server_without_db();
     let error = err(server
         .web_extract(Parameters(ExtractRequest {
             url: LITERAL_IP_URL.to_string(),
-            format: Some("bogus".to_string()),
-            json_prompt: None,
-            json_schema: None,
+            format: Some("json".to_string()),
             main_content_only: None,
             wait_for_ms: None,
             run_id: None,
@@ -1414,17 +1355,15 @@ async fn web_extract_rejects_unknown_format() {
 
 #[tokio::test]
 async fn web_extract_accepts_quoted_format() {
-    // `"json"` with literal quote characters normalizes to `json` and
-    // proceeds PAST the format gate — the stub pool then surfaces its
+    // `"markdown"` with literal quote characters normalizes to `markdown`
+    // and proceeds PAST the format gate — the stub pool then surfaces its
     // credential-missing arm (PermissionDenied), proving the format check
-    // passed rather than silently mapping to markdown.
+    // passed rather than silently mapping to another value.
     let server = make_server_without_db();
     let error = err(server
         .web_extract(Parameters(ExtractRequest {
             url: LITERAL_IP_URL.to_string(),
-            format: Some("\"json\"".to_string()),
-            json_prompt: None,
-            json_schema: None,
+            format: Some("\"markdown\"".to_string()),
             main_content_only: None,
             wait_for_ms: None,
             run_id: None,
@@ -1442,8 +1381,6 @@ async fn web_extract_surfaces_missing_credentials_as_permission_denied() {
         .web_extract(Parameters(ExtractRequest {
             url: LITERAL_IP_URL.to_string(),
             format: None,
-            json_prompt: None,
-            json_schema: None,
             main_content_only: None,
             wait_for_ms: None,
             run_id: None,
@@ -1478,8 +1415,6 @@ async fn web_extract_rejects_loopback_destination() {
         .web_extract(Parameters(ExtractRequest {
             url: "http://127.0.0.1:9/path".to_string(),
             format: None,
-            json_prompt: None,
-            json_schema: None,
             main_content_only: None,
             wait_for_ms: None,
             run_id: None,
@@ -1504,8 +1439,6 @@ async fn web_extract_rejects_unspecified_destination() {
         .web_extract(Parameters(ExtractRequest {
             url: "http://0.0.0.0:6379/".to_string(),
             format: None,
-            json_prompt: None,
-            json_schema: None,
             main_content_only: None,
             wait_for_ms: None,
             run_id: None,
@@ -1529,8 +1462,6 @@ async fn web_extract_rejects_nat64_loopback_destination() {
         .web_extract(Parameters(ExtractRequest {
             url: "http://[64:ff9b::7f00:1]:9/".to_string(),
             format: None,
-            json_prompt: None,
-            json_schema: None,
             main_content_only: None,
             wait_for_ms: None,
             run_id: None,
@@ -3152,45 +3083,6 @@ async fn cite_sources_refuses_a_relative_date_naming_the_source_and_the_forms() 
     assert!(error.message.contains("YYYY-MM-DD"), "{}", error.message);
 }
 
-/// expect: a structured (`json`) extraction is not judged by the length
-/// floor for page text. Measured 2026-11-12 against Firecrawl: a correct
-/// 75-character object came back with a note calling it a JS shell.
-/// The same short text requested as markdown still carries the note.
-#[tokio::test]
-async fn web_extract_json_answer_is_not_labelled_a_page_shell() {
-    let server = make_server_with_pool(Arc::new(ShortJsonPool));
-    let response = server
-        .web_extract(
-            decode(serde_json::json!({
-                "url": "https://example.com/page",
-                "format": "json",
-                "json_prompt": "title and domains",
-                "json_schema": "{\"type\":\"object\"}"
-            }))
-            .expect("arguments decode"),
-        )
-        .await
-        .expect("extracts");
-    let structured = parse_envelope(&response);
-    assert_eq!(structured["format"], "json", "{structured}");
-    assert!(
-        structured.get("note").is_none(),
-        "a valid structured answer carries no degradation note: {structured}"
-    );
-
-    let response = server
-        .web_extract(
-            decode(serde_json::json!({"url": "https://example.com/page"})).expect("decode"),
-        )
-        .await
-        .expect("extracts");
-    let markdown = parse_envelope(&response);
-    assert!(
-        markdown["note"].is_string(),
-        "75 characters of page text is still reported as thin: {markdown}"
-    );
-}
-
 /// expect: the fields of the tool this one replaced are refused by name,
 /// not ignored: `style`, and the old per-source `source`.
 #[tokio::test]
@@ -3748,8 +3640,6 @@ async fn web_extract_surfaces_near_empty_body_as_a_degradation_note() {
         ExtractRequest {
             url: "https://example.com/js-shell".to_string(),
             format: None,
-            json_prompt: None,
-            json_schema: None,
             main_content_only: None,
             wait_for_ms: None,
             run_id: None,
@@ -3770,8 +3660,6 @@ async fn web_extract_surfaces_near_empty_body_as_a_degradation_note() {
         ExtractRequest {
             url: "https://example.com/js-shell".to_string(),
             format: None,
-            json_prompt: None,
-            json_schema: None,
             main_content_only: None,
             wait_for_ms: None,
             run_id: None,
@@ -3798,8 +3686,6 @@ async fn web_extract_degradation_note_names_a_non_2xx_origin_status() {
         ExtractRequest {
             url: "https://example.com/gone".to_string(),
             format: None,
-            json_prompt: None,
-            json_schema: None,
             main_content_only: None,
             wait_for_ms: None,
             run_id: None,

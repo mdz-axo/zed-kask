@@ -121,13 +121,6 @@ pub static DATA_SERVICES: &[DataServiceDescriptor] = &[
         dashboard_url: "https://serpapi.com/dashboard",
         shows_in_ui: true,
     },
-    DataServiceDescriptor {
-        env_var: "HKASK_FIRECRAWL_API_KEY",
-        credential_key: "firecrawl",
-        label: "Firecrawl (web scraping)",
-        dashboard_url: "https://firecrawl.dev/",
-        shows_in_ui: true,
-    },
     // Semantic Scholar — optional key. The research server registers the
     // provider keyless (the free tier shares a ~1 req/s global pool — the
     // 2026-11-01 rate-limit storm); the free key from
@@ -614,6 +607,28 @@ mod tests {
         assert!(
             resolved.is_some_and(|r| r.api_key.is_empty()),
             "keyless local embedding provider must resolve with an empty key"
+        );
+    }
+
+    /// The data-service registry is the live set: a removed provider's
+    /// descriptor must not linger as a dead settings row or env injection.
+    #[test]
+    fn data_services_are_the_live_set() {
+        let keys: Vec<&str> = super::DATA_SERVICES
+            .iter()
+            .map(|d| d.credential_key)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "exa",
+                "tavily",
+                "brave",
+                "serpapi",
+                "semantic_scholar",
+                "hkask_db_passphrase",
+                "runpod",
+            ]
         );
     }
 }

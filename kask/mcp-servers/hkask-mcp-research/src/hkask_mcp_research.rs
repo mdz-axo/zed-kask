@@ -29,15 +29,14 @@ use crate::research::{
     DEFAULT_CACHE_MAX_ENTRIES, DEFAULT_CACHE_TTL_SECS, DEFAULT_PROFILE, EvaluateEvidenceRequest,
     ExtractOptions, ExtractOutput, ExtractRequest, FindSimilarOutput, FindSimilarRequest,
     FindSimilarResultOutput, FinishResearchRunRequest, GetResearchRunRequest,
-    MAX_CACHE_MAX_ENTRIES, MAX_CACHE_TTL_SECS, MAX_EXTRACT_CONTENT_BYTES, MAX_JSON_PROMPT_LENGTH,
-    MAX_JSON_SCHEMA_BYTES, MAX_QUERY_LENGTH, MAX_SEARCH_ANSWER_BOX_BYTES,
-    MAX_SEARCH_CONTENT_PREVIEW_BYTES, MAX_SEARCH_DESCRIPTION_BYTES, MAX_URL_LENGTH, NewResearchRun,
-    PingOutput, PingRequest, ProviderProfileOutput, ProviderRecommendation, RateLimiter,
-    RerankInfo, RerankOutcome, ResolvePaperRequest, ResponseCache, RunSourceRecord, SERVER_VERSION,
-    SearchMetadata, SearchOutput, SearchQuery, SearchRequest, SearchResultOutput, SearchStrategy,
-    WebSearchPort, build_provider_pool, cache_key, clamp_utf8_bytes, llm_rerank,
-    normalize_closed_vocab, parse_closed_vocab, parse_closed_vocab_const, provider_profile,
-    score_evidence_set,
+    MAX_CACHE_MAX_ENTRIES, MAX_CACHE_TTL_SECS, MAX_EXTRACT_CONTENT_BYTES, MAX_QUERY_LENGTH,
+    MAX_SEARCH_ANSWER_BOX_BYTES, MAX_SEARCH_CONTENT_PREVIEW_BYTES, MAX_SEARCH_DESCRIPTION_BYTES,
+    MAX_URL_LENGTH, NewResearchRun, PingOutput, PingRequest, ProviderProfileOutput,
+    ProviderRecommendation, RateLimiter, RerankInfo, RerankOutcome, ResolvePaperRequest,
+    ResponseCache, RunSourceRecord, SERVER_VERSION, SearchMetadata, SearchOutput, SearchQuery,
+    SearchRequest, SearchResultOutput, SearchStrategy, WebSearchPort, build_provider_pool,
+    cache_key, clamp_utf8_bytes, llm_rerank, normalize_closed_vocab, parse_closed_vocab,
+    parse_closed_vocab_const, provider_profile, score_evidence_set,
 };
 
 // ── Constants ──
@@ -249,7 +248,7 @@ impl ResearchServer {
 
     #[tool(description = "Search the web with RRF fusion across providers. \
          Set `provider` to query a single named provider (tavily, brave, exa, \
-         firecrawl, serpapi, or the free scholarly providers openalex, arxiv, \
+         serpapi, or the free scholarly providers openalex, arxiv, \
          semantic_scholar) — no fusion, no fallback. Or set `intent` (news, \
          academic, semantic, research, freshness, general, transcript) to have the tool \
          score the configured providers against the query and pick the top \
@@ -729,14 +728,12 @@ impl ResearchServer {
         .await
     }
 
-    #[tool(description = "Extract content from a URL into markdown or structured JSON")]
+    #[tool(description = "Extract content from a URL into markdown")]
     pub async fn web_extract(
         &self,
         Parameters(ExtractRequest {
             url,
             format,
-            json_prompt,
-            json_schema,
             main_content_only,
             wait_for_ms,
             run_id,
@@ -751,63 +748,31 @@ impl ResearchServer {
                     MAX_URL_LENGTH
                 )));
             }
-            if let Some(ref prompt) = json_prompt
-                && prompt.len() > MAX_JSON_PROMPT_LENGTH
-            {
-                return Err(McpToolError::invalid_argument(format!(
-                    "json_prompt exceeds maximum length of {} characters",
-                    MAX_JSON_PROMPT_LENGTH
-                )));
-            }
-            if let Some(ref schema) = json_schema
-                && let Ok(bytes) = serde_json::to_string(schema)
-                && bytes.len() > MAX_JSON_SCHEMA_BYTES
-            {
-                return Err(McpToolError::invalid_argument(format!(
-                    "json_schema exceeds maximum size of {} bytes",
-                    MAX_JSON_SCHEMA_BYTES
-                )));
-            }
 
             validate_tool_url_with_dns(&url).await?;
 
-            // Format is an enum, not a free string: Firecrawl silently maps
-            // unknown formats to markdown while echoing the REQUESTED format
-            // in its output — the caller would read markdown labelled as
-            // something else. parse_closed_vocab normalizes emission noise
-            // and rejects unknown values up front (the shared
-            // closed-vocabulary contract, C2).
+            // Format is an enum, not a free string: parse_closed_vocab
+            // normalizes emission noise and rejects unknown values up front
+            // (the shared closed-vocabulary contract, C2). Markdown is the
+            // one accepted value.
             let fmt: &str = match format.as_deref() {
                 None => "markdown",
-                Some(raw) => parse_closed_vocab(
-                    "format",
-                    raw,
-                    &[(&["markdown"], "markdown"), (&["json"], "json")],
-                )
-                .map_err(McpToolError::from)?,
+                Some(raw) => parse_closed_vocab("format", raw, &[(&["markdown"], "markdown")])
+                    .map_err(McpToolError::from)?,
             };
             let main_content_only = main_content_only.unwrap_or(true);
             let wait_for_ms_val = wait_for_ms.unwrap_or(0);
-            // Compute the cache key before moving json_schema into opts.
-            let json_schema_str = json_schema
-                .as_ref()
-                .and_then(|v| serde_json::to_string(v).ok());
-            let json_schema_inner = json_schema.map(serde_json::Value::from);
 
             let fingerprint = self.pool.provider_fingerprint();
             let cache_params = serde_json::json!({
                 "format": fmt,
                 "main_content_only": main_content_only,
-                "json_prompt": json_prompt,
-                "json_schema": json_schema_str,
                 "wait_for_ms": wait_for_ms_val,
             });
             let ckey = cache_key("extract", &url, &cache_params, &fingerprint);
 
             let opts = ExtractOptions {
                 format: fmt.to_string(),
-                json_prompt,
-                json_schema: json_schema_inner,
                 main_content_only,
                 wait_for_ms: wait_for_ms_val,
             };
@@ -849,19 +814,13 @@ impl ResearchServer {
             // extraction is NOT cached, so a retry re-fetches the origin
             // instead of replaying the shell.
             //
-            // The floor is a test for PAGE TEXT. A structured (`json`)
-            // extraction is as long as its answer: a correct 75-character
-            // object was labelled a JS shell and left uncached (measured
-            // 2026-11-12). Its validity is already checked by
-            // `validate_extraction` above.
+            // The floor is a test for PAGE TEXT. A PDF text layer or a body
+            // returned as served is complete however short: a PDF whose
+            // whole text is 14 characters was reported as "a page shell,
+            // not PDF text" (measured 2026-11-12).
             const MIN_SUBSTANTIVE_CONTENT_CHARS: usize = 500;
             let content_chars = extracted.content.trim().chars().count();
-            // Nor is it a test for a PDF text layer or a body returned as
-            // served: those are complete however short. A PDF whose whole
-            // text is 14 characters was reported as "a page shell, not PDF
-            // text" (measured 2026-11-12).
-            let degraded = fmt == "markdown"
-                && content_chars < MIN_SUBSTANTIVE_CONTENT_CHARS
+            let degraded = content_chars < MIN_SUBSTANTIVE_CONTENT_CHARS
                 && !crate::research::providers::extraction_is_complete(
                     extracted.metadata.as_ref(),
                 );
@@ -925,14 +884,6 @@ impl ResearchServer {
                 .unwrap_or(false);
             let (content, note) = if extracted.content.len() > MAX_EXTRACT_CONTENT_BYTES {
                 let original_bytes = extracted.content.len();
-                if extracted.format == "json" {
-                    return Err(McpToolError::from(crate::research::WebError::ProviderError(
-                        format!(
-                            "extracted JSON content is {original_bytes} bytes, exceeding the \
-                             {MAX_EXTRACT_CONTENT_BYTES}-byte response cap"
-                        ),
-                    )));
-                }
                 let (clamped, _) = clamp_utf8_bytes(extracted.content, MAX_EXTRACT_CONTENT_BYTES);
                 tracing::warn!(
                     target: "hkask.web",
@@ -1787,7 +1738,6 @@ pub(crate) fn credential_requirements() -> Vec<CredentialRequirement> {
     let opt = CredentialRequirement::optional;
     vec![
         opt("HKASK_BRAVE_API_KEY", "Brave Search API key"),
-        opt("HKASK_FIRECRAWL_API_KEY", "Firecrawl API key"),
         opt("HKASK_TAVILY_API_KEY", "Tavily API key"),
         opt("HKASK_SERPAPI_API_KEY", "SerpAPI key"),
         opt("HKASK_EXA_API_KEY", "Exa API key"),
@@ -1811,13 +1761,14 @@ pub(crate) fn credential_requirements() -> Vec<CredentialRequirement> {
 mod tool_surface_tests {
     use super::{ResearchServer, validate_extraction};
 
-    /// expect: "A JSON request cannot succeed with Markdown, raw PDF, or invalid JSON."
+    /// expect: "A markdown request cannot succeed with a different format or
+    /// raw PDF bytes."
     #[test]
     fn extraction_contract_rejects_wrong_format_and_binary() {
-        assert!(validate_extraction("json", Some("markdown"), Some("some text")).is_err());
-        assert!(validate_extraction("json", Some("json"), Some("%PDF-1.6 raw bytes")).is_err());
-        assert!(validate_extraction("json", Some("json"), Some("not JSON")).is_err());
-        assert!(validate_extraction("json", Some("json"), Some("{\"title\":\"ok\"}")).is_ok());
+        assert!(validate_extraction("markdown", Some("json"), Some("some text")).is_err());
+        assert!(
+            validate_extraction("markdown", Some("markdown"), Some("%PDF-1.6 raw bytes")).is_err()
+        );
         assert!(validate_extraction("markdown", Some("markdown"), Some("ordinary text")).is_ok());
     }
 
@@ -1855,11 +1806,7 @@ mod tool_surface_tests {
                 "freshness",
                 serde_json::json!(["day", "week", "month", "year"]),
             ),
-            (
-                "web_extract",
-                "format",
-                serde_json::json!(["markdown", "json"]),
-            ),
+            ("web_extract", "format", serde_json::json!(["markdown"])),
         ] {
             let tool = tools
                 .iter()
@@ -1894,6 +1841,34 @@ mod tool_surface_tests {
                 "{name}.{field}"
             );
         }
+    }
+
+    /// expect: the web tool descriptions advertise only live providers and
+    /// the markdown-only extraction contract.
+    #[test]
+    fn web_tool_descriptions_name_only_live_providers() {
+        let tools = ResearchServer::tool_router().list_all();
+        let search = tools
+            .iter()
+            .find(|tool| tool.name == "web_search")
+            .expect("web_search registered");
+        let description = search.description.as_deref().unwrap_or_default();
+        assert!(
+            description.contains(
+                "Set `provider` to query a single named provider (tavily, brave, exa, \
+                 serpapi, or the free scholarly providers openalex, arxiv, \
+                 semantic_scholar)"
+            ),
+            "{description}"
+        );
+        let extract = tools
+            .iter()
+            .find(|tool| tool.name == "web_extract")
+            .expect("web_extract registered");
+        assert_eq!(
+            extract.description.as_deref(),
+            Some("Extract content from a URL into markdown")
+        );
     }
 
     /// expect: every tool that takes arguments publishes a closed schema

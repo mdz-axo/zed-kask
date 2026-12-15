@@ -34,7 +34,7 @@ pub(crate) struct RawFetchProvider {
 ///
 /// Callers using this client for user-supplied URLs validate the initial URL
 /// upstream (tool layer + pool boundary); this client is the inner, per-hop
-/// and per-connection gate. Third-party provider APIs (Firecrawl/Tavily/Exa)
+/// and per-connection gate. Third-party provider APIs (Tavily/Exa/SerpAPI)
 /// fetch target URLs server-side from their own network position; that fetch
 /// is not this transport and is not gated here.
 pub(crate) fn validated_fetch_client() -> Result<reqwest::Client, WebError> {
@@ -265,12 +265,6 @@ impl WebExtractProvider for RawFetchProvider {
         url: &str,
         opts: &ExtractOptions,
     ) -> Result<ExtractedContent, WebError> {
-        if opts.format == "json" {
-            return Err(WebError::ProviderError(
-                "RawFetch cannot produce structured JSON; a structured extraction provider is required"
-                    .to_string(),
-            ));
-        }
         // SSRF validation is at the pool boundary (extract_with_fallback) for
         // the initial URL, and at this transport for every redirect hop and
         // every connect-time DNS resolution — see `raw_fetch_http_client`.
@@ -393,8 +387,6 @@ mod tests {
     fn extract_options() -> ExtractOptions {
         ExtractOptions {
             format: "markdown".to_string(),
-            json_prompt: None,
-            json_schema: None,
             main_content_only: true,
             wait_for_ms: 0,
         }
@@ -415,21 +407,6 @@ mod tests {
             )
             .into_bytes(),
         )
-    }
-
-    /// expect: "A JSON extraction request must not succeed with Markdown or binary data."
-    #[tokio::test]
-    async fn raw_fetch_rejects_structured_json_request() {
-        let (url, hits) = http_fixture(content_response("<p>not JSON</p>")).await;
-        let provider = RawFetchProvider::new().expect("provider");
-        let mut opts = extract_options();
-        opts.format = "json".to_string();
-        let error = provider
-            .extract(&url, &opts)
-            .await
-            .expect_err("JSON unsupported");
-        assert!(error.to_string().contains("cannot produce structured JSON"));
-        assert_eq!(hits.load(Ordering::SeqCst), 0);
     }
 
     fn typed_response(content_type: &str, body: &str) -> Arc<Vec<u8>> {

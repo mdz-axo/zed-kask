@@ -135,7 +135,7 @@ Keychain.store_new_by_key(KEY_DB_PASSPHRASE, passphrase.as_bytes())?;' 'provisio
             providers="$kask/mcp-servers/hkask-mcp-research/src/research/providers"
             file="$providers.rs"
             put "$file" 'read_response_bytes_bounded(response, max_bytes).await?;'
-            for provider in crossref firecrawl openalex semantic_scholar serapi; do
+            for provider in crossref openalex semantic_scholar serapi; do
                 put "$providers/$provider.rs" 'super::read_provider_response_text(resp, "provider").await?;'
             done
             media="$kask/crates/hkask-inference/src/media_providers.rs"
@@ -146,7 +146,7 @@ if bytes.len().saturating_add(chunk.len()) > max_bytes { return Err(error); }'
             put "$media" "$cap$stream$post"
             valid
             bad "$file" 'response.text().await?;' 'research reader must delegate the byte bound'
-            for provider in crossref firecrawl openalex semantic_scholar serapi; do
+            for provider in crossref openalex semantic_scholar serapi; do
                 bad "$providers/$provider.rs" 'resp.text().await?;' "$provider bounded-reader call is missing"
             done
             # A new provider still receives the inherited same-line exclusion.

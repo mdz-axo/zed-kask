@@ -17,13 +17,12 @@ pub(crate) struct CapturedRequest {
     /// The request target from the request line: path and query string,
     /// still percent-encoded.
     pub target: String,
-    pub body: String,
 }
 
 /// A loopback HTTP fixture that answers every connection with `response`
-/// and records each request's target and body. The counting fixtures
-/// cannot show what a provider sent; its request shape is exactly what
-/// the Firecrawl extract pin and the arXiv query pin have to see.
+/// and records each request's target. The counting fixtures cannot show
+/// what a provider sent; its request target is exactly what the arXiv
+/// query pin has to see.
 pub(crate) async fn http_fixture_capturing_requests(
     response: Vec<u8>,
 ) -> (String, Arc<std::sync::Mutex<Vec<CapturedRequest>>>) {
@@ -71,9 +70,8 @@ pub(crate) async fn http_fixture_capturing_requests(
                     .nth(1)
                     .unwrap_or_default()
                     .to_string();
-                let body = String::from_utf8_lossy(&buffer[head_end..]).into_owned();
                 if let Ok(mut requests) = recorded.lock() {
-                    requests.push(CapturedRequest { target, body });
+                    requests.push(CapturedRequest { target });
                 }
                 let _ = socket.write_all(&response).await;
             });

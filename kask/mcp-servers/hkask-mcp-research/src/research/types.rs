@@ -6,7 +6,6 @@ mod rate_limiter;
 mod validation;
 
 use hkask_mcp_server::server::McpToolError;
-use hkask_types::AnyJsonValue;
 use hkask_types::McpErrorKind;
 use hkask_types::tool_schema::optional_string_enum;
 use schemars::{JsonSchema, json_schema};
@@ -16,7 +15,6 @@ use serde::{Deserialize, Serialize};
 
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const BRAVE_API_BASE: &str = "https://api.search.brave.com/res/v1";
-pub(crate) const FIRECRAWL_API_BASE: &str = "https://api.firecrawl.dev/v2";
 pub(crate) const TAVILY_API_BASE: &str = "https://api.tavily.com";
 pub const SERPAPI_BASE: &str = "https://serpapi.com/search";
 pub(crate) const EXA_API_BASE: &str = "https://api.exa.ai";
@@ -34,8 +32,6 @@ pub(crate) const RRF_K: u64 = 60;
 pub(crate) const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 30;
 pub(crate) const MAX_QUERY_LENGTH: usize = 400;
 pub(crate) const MAX_URL_LENGTH: usize = 2048;
-pub(crate) const MAX_JSON_PROMPT_LENGTH: usize = 4000;
-pub(crate) const MAX_JSON_SCHEMA_BYTES: usize = 32_768;
 
 // ── Re-exports ──
 
@@ -130,14 +126,6 @@ pub static PROVIDER_PROFILES: &[ProviderProfile] = &[
         strengths: &["neural/semantic search", "content previews", "find-similar"],
         weaknesses: &["higher cost", "smaller index for generic queries"],
         best_for: &["semantic", "academic", "research"],
-    },
-    ProviderProfile {
-        kind: "firecrawl",
-        cost_per_call_usd: 0.005,
-        latency_tier: LatencyTier::Medium,
-        strengths: &["search + extract", "markdown output", "JS-heavy pages"],
-        weaknesses: &["smaller search index"],
-        best_for: &["general", "semantic"],
     },
     ProviderProfile {
         kind: "serpapi",
@@ -263,7 +251,7 @@ fn freshness_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 }
 
 fn extract_format_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_string_enum(&["markdown", "json"])
+    optional_string_enum(&["markdown"])
 }
 
 fn finish_status_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -310,8 +298,8 @@ pub struct SearchRequest {
     #[serde(default)]
     #[schemars(schema_with = "intent_schema")]
     pub intent: Option<String>,
-    /// Explicit provider override: "tavily", "brave", "exa", "firecrawl",
-    /// "serpapi", and the free scholarly providers "openalex", "arxiv",
+    /// Explicit provider override: "tavily", "brave", "exa", "serpapi",
+    /// and the free scholarly providers "openalex", "arxiv",
     /// "semantic_scholar". "google_scholar" (SerpAPI key)
     /// runs only when named here. When set, only that provider is queried — no fusion, no
     /// fallback. When `None` with an `intent`, the top-recommended provider
@@ -344,19 +332,13 @@ pub struct FindSimilarRequest {
 #[serde(deny_unknown_fields)]
 pub struct ExtractRequest {
     pub url: String,
-    /// Accepted values: `markdown` or `json`. PDF URLs extract their text
-    /// layer locally (pdf-extract); a scanned PDF with no text layer
-    /// surfaces an error naming the corpus OCR route — never successful
-    /// Markdown, and raw PDF bytes are never returned as content.
+    /// Accepted value: `markdown`. PDF URLs extract their text layer
+    /// locally (pdf-extract); a scanned PDF with no text layer surfaces an
+    /// error naming the corpus OCR route — never successful Markdown, and
+    /// raw PDF bytes are never returned as content.
     #[serde(default)]
     #[schemars(schema_with = "extract_format_schema")]
     pub format: Option<String>,
-    pub json_prompt: Option<String>,
-    /// Optional JSON Schema describing the structured output to extract.
-    ///
-    /// Supply the JSON Schema document as complete JSON text. It is decoded
-    /// before extraction; no provider-specific open-map schema is required.
-    pub json_schema: Option<AnyJsonValue>,
     pub main_content_only: Option<bool>,
     pub wait_for_ms: Option<u64>,
     /// Optional research-run identifier: when set, the extracted content
@@ -530,8 +512,6 @@ pub struct SearchQuery {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExtractOptions {
     pub format: String,
-    pub json_prompt: Option<String>,
-    pub json_schema: Option<serde_json::Value>,
     pub main_content_only: bool,
     pub wait_for_ms: u64,
 }
@@ -985,10 +965,9 @@ pub struct ProviderHealthEntry {
     pub kind: String,
     /// Which pool surface this registration serves (search / extract /
     /// find_similar). The same provider kind registers once per surface it
-    /// serves (firecrawl: search+extract; exa: search+find_similar; serpapi:
-    /// general+scholar+books engines) — without the label, the ping's
-    /// health list shows indistinguishable duplicate kinds
-    /// (mcp-tool-review R-03).
+    /// serves (exa: search+find_similar; serpapi: general+scholar+books
+    /// engines) — without the label, the ping's health list shows
+    /// indistinguishable duplicate kinds (mcp-tool-review R-03).
     pub surface: String,
     pub healthy: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

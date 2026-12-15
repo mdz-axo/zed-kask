@@ -539,7 +539,6 @@ pub(crate) fn kask_page() -> SettingsPage {
                 "brave",
                 "data service",
                 "exa",
-                "firecrawl",
                 "fred",
                 "keychain",
                 "ocr",
@@ -781,6 +780,38 @@ mod tests {
         assert!(prefetch.contains("retrieve_by_url_async(url)"));
         assert!(prefetch.contains(".await"));
         assert!(!prefetch.contains(".retrieve_by_url(url)"));
+    }
+
+    /// The Data Services sub-page's search surface is the live set: a
+    /// removed provider's alias must not linger as a dead search hit.
+    #[test]
+    fn data_services_search_aliases_are_the_live_set() {
+        let page = kask_page();
+        let aliases = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                SettingsPageItem::SubPageLink(link) if link.title == "Data Services" => {
+                    Some(link.search_aliases)
+                }
+                _ => None,
+            })
+            .expect("Data Services sub-page");
+        assert_eq!(
+            aliases,
+            [
+                "api key",
+                "brave",
+                "data service",
+                "exa",
+                "fred",
+                "keychain",
+                "ocr",
+                "runpod",
+                "serpapi",
+                "tavily",
+            ]
+        );
     }
 
     /// zed-kask: pinning test for the credential-write → MCP-restart wiring.
