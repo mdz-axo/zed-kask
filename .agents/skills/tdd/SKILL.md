@@ -35,7 +35,8 @@ Beck, *Test-Driven Development: By Example* (2002) — red, green, one small ste
 ## When NOT to Use
 
 - Exploratory spikes where the behavior cannot yet be named — spike first.
-- Refactoring with no behavior change — existing tests govern; review owns it.
+- Standalone refactoring with no behavior change — use `code-review`;
+  refactor-after-green within a slice is part of this loop.
 - Hunting for unknown bugs — use `bug-hunt`.
 
 ## Routing note (no process change)
@@ -135,7 +136,11 @@ failure. Inject boundaries through traits the code already takes
 1. **Red before green.** Run the new test and see it fail for the expected
    reason before writing code. Then write only enough code to pass it.
 2. **One slice at a time.** One seam, one test, one minimal implementation.
-3. **Refactoring is not in the loop.** It belongs to review (`code-review`).
+3. **Refactor while green.** After the smallest green implementation, refactor
+   the code and tests this slice touched without changing behavior, keeping
+   the tests green. Larger standalone restructuring uses
+   `refactor-architecture`; standalone refactoring with no behavior change
+   stays with review.
 4. **Close each cycle with evidence.** Call `lisp_eval` with the cycle record;
    the next slice starts only on `closed`:
 
@@ -230,7 +235,8 @@ Before this repair TDD-1 took four counts the agent tallied over the render (`se
 
 - `task-breakdown` produces the slices this skill executes one at a time.
 - `deep-module` supplies the interface vocabulary when a seam's shape is unclear.
-- `code-review` owns refactoring and the post-change review.
+- `code-review` owns standalone refactoring and the post-change review; this
+  skill owns the refactor-after-green step inside each slice.
 - `bug-hunt` explores for unknown defects; confirmed defects return here as
   new red tests.
 - `refactor-architecture` supplies the safety net (`ra-safety-net`) for
