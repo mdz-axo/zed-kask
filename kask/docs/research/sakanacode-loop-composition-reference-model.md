@@ -1,8 +1,8 @@
 ---
 title: "SakanaCode — Agent-to-Model Loop Composition Reference Model"
 audience: [architects, developers, agents]
-last_updated: 2026-12-14
-version: "0.1.0"
+last_updated: 2026-12-15
+version: "0.2.0"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, trust]
@@ -102,8 +102,19 @@ Adopted (steps 1-3 implemented in `7c45f74334`; step 4 planned):
 3. Turn-end sensing carries **usage + end state** and covers cancellations;
    the completed-only drift policy is an explicit hook-side rule (the reference
    has a distinct `turn_cancel`; its `turn_end` carries cumulative usage).
-4. (Planned) Extract the turn-loop driver over a `TurnHost` trait — the
-   tiny-driver-over-deep-host shape.
+4. (Implemented 2026-12-15, commits `d9d8886683`..`f5c52e95f6`)
+   Extract the turn-loop driver — the tiny-driver-over-deep-host shape —
+   into `crates/agent/src/turn_loop.rs`: the `run_turn` driver plus eight
+   named legs (`preflight_delegation`, `compact_if_needed`,
+   `resolve_model_and_request`, `inject_request_context`,
+   `stream_completion_events`, `handle_refusal_fallback`,
+   `process_tool_results`, `handle_request_error`). No trait: the
+   authority's own shape is a concrete host (`Arc<Session>`), and the
+   essentialist ESS-1 binding condition resolved the same way — per-leg
+   functions over `WeakEntity<Thread>` are directly testable without a
+   substitutable host. Every leg was a structure-only commit with the
+   full agent suite serial-green between commits and unchanged
+   assertions; the D36 source-structure pin moved with its arm.
 
 Rejected **under the authority** (evidence-backed deviations):
 

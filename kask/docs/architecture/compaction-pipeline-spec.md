@@ -93,7 +93,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-COMPACTION-001
 verified_date: 2026-12-15
-verified_against: crates/agent/src/thread.rs:3885@Thread::compact; crates/agent/src/thread.rs:4962@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:5033@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5149@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:143@plan_compaction; crates/agent/src/kask_compaction.rs:238@plan_two_half_compaction; crates/agent/src/kask_compaction.rs:341@merge_batches
+verified_against: crates/agent/src/thread.rs:3885@Thread::compact; crates/agent/src/thread.rs:4714@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:4785@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5149@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:143@plan_compaction; crates/agent/src/kask_compaction.rs:238@plan_two_half_compaction; crates/agent/src/kask_compaction.rs:341@merge_batches
 status: VERIFIED
 -->
 
@@ -478,7 +478,7 @@ compressor — a separate consumer with its own protected-tools policy,
   `test_two_half_compaction_failure_or_cancellation_saves_nothing`,
   `test_manual_compact_forces_summary` (now also proves compaction no
   longer consults the condenser).
-- `thread.rs` PromptTooLarge rescue (real `run_turn_internal` path):
+- `turn_loop.rs` PromptTooLarge rescue (real `turn_loop::handle_request_error` path — moved from `run_turn_internal` in the 2026-12-15 turn-loop recomposition):
   `test_prompt_too_large_rescue_compacts_and_retries` (the rescue fires, the
   turn retries against the compacted history, the turn's prompt stays
   verbatim), `test_prompt_too_large_rescue_is_bound_to_once_per_turn`,
