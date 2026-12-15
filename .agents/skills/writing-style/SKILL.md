@@ -97,9 +97,11 @@ flow-state request until the author re-engages.
 
 ## Instructions
 
-### Pre-router — Gate `WS-1` (D — `lisp_eval` 5-voice generation guard)
+### Pre-router — Gates `WS-1` (5-voice guard) and `WS-1F` (inventory filter)
 
-Before running Mode 1 or Mode 2 (or recommending a generation voice via `writing-style/style-recommend` with `document_brief` and `available_styles`), check with `lisp_eval` that the requested `style_name` is one of the 5 literary generation voices and not a non-generation technical corpus (`gentle-lovelace`, `david-dunning`):
+Before running Mode 1 or Mode 2, check with `lisp_eval` (`WS-1`) that the
+requested `style_name` is one of the 5 literary generation voices and not a
+non-generation technical corpus (`gentle-lovelace`, `david-dunning`):
 
 ```lisp
 (and (stringp style_name) (member style_name (list "hemingway" "woolf" "agatha-eliot" "jane-wilde" "ulysses-s-twain")))
@@ -109,6 +111,34 @@ Before running Mode 1 or Mode 2 (or recommending a generation voice via `writing
 {"gate":"WS-1","case":"hemingway","env":{"style_name":"hemingway"},"expected":true}
 {"gate":"WS-1","case":"gentle-lovelace","env":{"style_name":"gentle-lovelace"},"expected":false}
 {"gate":"WS-1","case":"null-style","env":{"style_name":null},"expected":false}
+```
+
+For `writing-style/style-recommend`, the guard is two-sided. First run
+`WS-1F` over `available_styles` and use its filtered result as the template's
+`available_styles`; a non-list/empty inventory returns
+`invalid-style-inventory`, and a filtered empty list means no generation voice
+is available — stop in either case rather than rendering a forced
+recommendation. After the render, run `WS-1` with `style_name` bound to the
+returned `recommended_style`; a false result stops before any Mode 1/Mode 2
+use. This binds the guard both before and after the recommendation.
+
+```lisp
+(begin
+  (define voices (list "hemingway" "woolf" "agatha-eliot" "jane-wilde" "ulysses-s-twain"))
+  (define keep (lambda (xs)
+    (if (is_null xs) (list)
+        (if (member (car xs) voices)
+            (cons (car xs) (keep (cdr xs)))
+            (keep (cdr xs))))))
+  (if (and (listp available_styles) (not (is_null available_styles)))
+      (keep available_styles)
+      (quote invalid-style-inventory)))
+```
+
+```lisp-receipts
+{"gate":"WS-1F","case":"filters-technical-corpora","env":{"available_styles":["hemingway","gentle-lovelace","woolf","david-dunning"]},"expected":["hemingway","woolf"]}
+{"gate":"WS-1F","case":"technical-only-yields-empty","env":{"available_styles":["gentle-lovelace","david-dunning"]},"expected":[]}
+{"gate":"WS-1F","case":"null-inventory-invalid","env":{"available_styles":null},"expected":"invalid-style-inventory"}
 ```
 
 If `WS-1` returns `false`, stop before calling `corpus_compose` or rendering `writing-style/conversational-turn` and explain that `gentle-lovelace` and `david-dunning` are evaluation/centroid corpora without generation configs (for dimension-specific documentation rewrites, use `corpus_rewrite` directly with `dimension`).
@@ -231,7 +261,7 @@ If `WS-1` returns `false`, stop before calling `corpus_compose` or rendering `wr
 | Mode 2 compose, Mode 3 rewrite | P | the tool-reported centroid distance against the config's `centroid_distance_max`; the operator on a miss |
 | Mode 3 structure parity | D | `grep -c` counts and the `lisp_eval` equality |
 | Mode 1 conversational turn + `WS-2` verbatim check | P + D gate | `WS-2` `lisp_eval` `string-contains` loop over `technical_content`; style is unvalidated unless a rewrite-validation pass is run |
-| style-recommend render | D render feeding P | `render_template` (D); the recommendation is P, critiqued by the operator and the corpus-shape heuristic |
+| style-recommend render | D render feeding P | `WS-1F` filters the inventory; `render_template` (D); the recommendation is P; `WS-1` runs on `recommended_style` before use; operator and corpus-shape heuristic critique the choice |
 
 ## Convergence
 
