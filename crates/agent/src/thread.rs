@@ -552,6 +552,12 @@ impl std::fmt::Display for PromptId {
 pub(crate) const MAX_RETRY_ATTEMPTS: u8 = 4;
 pub(crate) const BASE_RETRY_DELAY: Duration = Duration::from_secs(5);
 
+/// Safety bound on model requests within one user turn. A model can otherwise
+/// keep issuing distinct tool calls after the retry/repetition guards stop
+/// applying, growing thread history and per-round work until the UI stalls.
+/// A follow-up user message starts a fresh budget.
+pub(crate) const MAX_MODEL_REQUESTS_PER_TURN: u32 = 200;
+
 /// Bounded timeouts for completion stream establishment and chunk delivery.
 /// Local Ollama / llama.cpp models get wider budgets to accommodate cold model
 /// loads and large-context prompt prefill; cloud models (including Ollama
@@ -4514,6 +4520,7 @@ impl Thread {
         let mut explicit_memory_handled = false;
         let mut turn_memory_status: Option<SharedString> = None;
         let mut explicit_memory_system_note: Option<String> = None;
+        let mut model_requests = 0;
         if let Some(runtime) =
             this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())?
         {
@@ -4603,6 +4610,15 @@ impl Thread {
             if *cancellation_rx.borrow() {
                 return Ok(());
             }
+            if model_requests >= MAX_MODEL_REQUESTS_PER_TURN {
+                log::warn!(
+                    target: "agent.thread",
+                    "Turn stopped after {model_requests} model requests without an end turn"
+                );
+                event_stream.send_stop(acp_v2::StopReason::MaxTurnRequests);
+                return Ok(());
+            }
+            model_requests += 1;
             // S111-F02: run the D100 request gate BEFORE `perform_compaction_if_needed`
             // so a private thread with an invalid/non-local model or endpoint
             // never dispatches a compaction request before failing closed.
@@ -19938,6 +19954,101 @@ mod tests {
             .next()
             .expect("batch failure arguments");
         assert!(record_call.contains("owning_message_ix,"));
+    }
+
+    /// A model that keeps issuing distinct tool calls must still hit a
+    /// turn-level request budget. The retry/repetition guards intentionally
+    /// allow varying inputs, so they cannot be the only loop bound.
+    #[gpui::test]
+    async fn test_distinct_tool_calls_stop_at_turn_request_budget(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+        thread.update(cx, |thread, cx| {
+            thread.set_model(model.clone(), cx);
+            thread.title = Some("budget test".into());
+        });
+        enable_echo_tool(&thread, cx);
+
+        let mut events = thread
+            .update(cx, |thread, cx| {
+                thread.send(ClientUserMessageId::new(), vec!["keep going"], cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        for i in 0..MAX_MODEL_REQUESTS_PER_TURN {
+            let request = fake
+                .pending_completions_for(&model)
+                .pop()
+                .unwrap_or_else(|| panic!("request {} was not issued", i + 1));
+            fake.send_event(
+                &model,
+                &request,
+                LanguageModelCompletionEvent::ToolUse(LanguageModelToolUse {
+                    id: format!("echo-{i}").into(),
+                    name: EchoTool::NAME.into(),
+                    raw_input: json!({"text": format!("round {i}")}).to_string(),
+                    input: language_model::LanguageModelToolUseInput::Json(
+                        json!({"text": format!("round {i}")}),
+                    ),
+                    is_input_complete: true,
+                    thought_signature: None,
+                }),
+            );
+            fake.end_stream(&model, &request);
+            cx.run_until_parked();
+        }
+
+        let mut stop_reasons = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let Ok(ThreadEvent::Stop(reason)) = event {
+                stop_reasons.push(reason);
+            }
+        }
+        assert_eq!(
+            stop_reasons.first(),
+            Some(&acp_v2::StopReason::MaxTurnRequests),
+            "the turn must stop at the request budget instead of continuing"
+        );
+        assert!(
+            fake.pending_completions_for(&model).is_empty(),
+            "no request may be issued past the budget"
+        );
+        let message_count_at_stop = thread.read_with(cx, |thread, _| thread.messages.len());
+        cx.run_until_parked();
+        assert_eq!(
+            thread.read_with(cx, |thread, _| thread.messages.len()),
+            message_count_at_stop,
+            "history must stop growing once the budget stops the turn"
+        );
+        assert!(
+            fake.pending_completions_for(&model).is_empty(),
+            "no delayed request may appear after the budget stop"
+        );
+
+        let mut follow_up_events = thread
+            .update(cx, |thread, cx| {
+                thread.send(ClientUserMessageId::new(), vec!["continue"], cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let follow_up = fake
+            .pending_completions_for(&model)
+            .pop()
+            .expect("a follow-up user message starts a fresh request budget");
+        fake.send_text(&model, &follow_up, "done");
+        fake.end_stream(&model, &follow_up);
+        cx.run_until_parked();
+        let mut follow_up_stops = Vec::new();
+        while let Ok(event) = follow_up_events.try_recv() {
+            if let Ok(ThreadEvent::Stop(reason)) = event {
+                follow_up_stops.push(reason);
+            }
+        }
+        assert!(
+            follow_up_stops.contains(&acp_v2::StopReason::EndTurn),
+            "the same thread must remain usable without a restart"
+        );
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use crate::StringResult;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hkask_mcp_nostr_client::config::Config;
@@ -96,6 +97,19 @@ pub struct OperationRequest {
 impl OperationRequest {
     fn value(&self) -> Value {
         serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+
+    fn repo_path_for_status(&self) -> PathBuf {
+        self.repo_path
+            .as_deref()
+            .filter(|path| !path.trim().is_empty())
+            .or_else(|| {
+                self.directory
+                    .as_deref()
+                    .filter(|path| !path.trim().is_empty())
+            })
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
     }
 
     fn repo_key(&self) -> String {
@@ -443,11 +457,8 @@ impl GitNostrServer {
         Parameters(request): Parameters<OperationRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "git_nostr_repository_status", async {
-            let repo_path = request
-                .repo_path
-                .as_deref()
-                .ok_or_else(|| McpToolError::invalid_argument("repo_path is required"))?;
-            let git = crate::git::Git::new(repo_path);
+            let repo_path = request.repo_path_for_status();
+            let git = crate::git::Git::new(&repo_path);
             let remote_url = git.config_get("remote.origin.url").await.ok().flatten();
             let push_url = git.remote_url("origin", true).await.ok();
             let coordinate = remote_url.as_deref().and_then(|url| {
@@ -869,4 +880,54 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
         Vec::new(),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repository_status_path_prefers_explicit_repo_path() {
+        let request = OperationRequest {
+            repo_path: Some("/tmp/explicit-repo".to_string()),
+            directory: Some("/tmp/directory-repo".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            request.repo_path_for_status(),
+            PathBuf::from("/tmp/explicit-repo")
+        );
+    }
+
+    #[test]
+    fn repository_status_path_uses_directory_before_current_dir() {
+        let request = OperationRequest {
+            directory: Some("/tmp/directory-repo".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            request.repo_path_for_status(),
+            PathBuf::from("/tmp/directory-repo")
+        );
+    }
+
+    #[test]
+    fn repository_status_path_defaults_to_current_dir() {
+        let request = OperationRequest::default();
+        let expected = std::env::current_dir().expect("current directory");
+        assert_eq!(request.repo_path_for_status(), expected);
+    }
+
+    #[test]
+    fn repository_status_path_ignores_blank_explicit_path() {
+        let request = OperationRequest {
+            repo_path: Some("  ".to_string()),
+            directory: Some("/tmp/directory-repo".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            request.repo_path_for_status(),
+            PathBuf::from("/tmp/directory-repo")
+        );
+    }
 }

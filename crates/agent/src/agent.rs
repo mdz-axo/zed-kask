@@ -33,6 +33,21 @@ pub use curator_agent_server::{
     PromptSection, ToolDeclarations,
 };
 pub use db::*;
+
+/// Offline maintenance entry point for the threads database. The caller must
+/// ensure the editor is not using the database; `vacuum` rewrites the file and
+/// needs an exclusive lock.
+pub fn compact_threads_database(
+    path: &std::path::Path,
+    vacuum: bool,
+) -> anyhow::Result<MessageCompactionStats> {
+    db::ThreadsDatabase::compact_path(path, vacuum)
+}
+
+/// Read every thread and message from an offline threads database.
+pub fn verify_threads_database(path: &std::path::Path) -> anyhow::Result<usize> {
+    db::ThreadsDatabase::verify_path(path)
+}
 pub use global_skills::*;
 use hkask_types::process_global::ProcessGlobal;
 use itertools::Itertools;
