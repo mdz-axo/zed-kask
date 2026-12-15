@@ -16,7 +16,8 @@ use chrono::Utc;
 use gpui::{AsyncApp, SharedString, WeakEntity};
 use language_model::{
     CompletionIntent, LanguageModel, LanguageModelCompletionError, LanguageModelProvider,
-    LanguageModelRegistry, LanguageModelRequest, LanguageModelRequestMessage, MessageContent, Role,
+    LanguageModelRegistry, LanguageModelRequest, LanguageModelRequestMessage, MessageContent,
+    ProviderErrorCategory, Role,
 };
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -24,7 +25,8 @@ use std::sync::Arc;
 use crate::Thread;
 use crate::thread::{
     NoModelConfiguredError, PrivateModelUnavailableError, PrivateRoutingError, PromptId,
-    ThreadEventStream, is_local_provider_endpoint, is_private_leg_model, uses_compact_profile,
+    PromptTooLargeRescue, ThreadEventStream, is_local_provider_endpoint, is_private_leg_model,
+    uses_compact_profile,
 };
 
 /// The pre-loop gates for a durable-delegation turn: the execution must be
@@ -481,4 +483,85 @@ pub(crate) async fn handle_refusal_fallback(
     });
     *refusal_fallback_model = Some(fallback);
     Ok(())
+}
+
+/// The error-path leg: the one-per-turn PromptTooLarge rescue (a forced
+/// compaction changes the request), the shared retry-with-backoff, and the
+/// `Resume` message when the failed request left no tool results. A rescued
+/// compaction or a backed-off retry restarts the iteration
+/// (`ContinueIteration`); a cancellation during the retry ends the turn
+/// (`EndTurn`); a retry-exhausted error fails the turn (`Err`).
+pub(crate) async fn handle_request_error(
+    this: &WeakEntity<Thread>,
+    event_stream: &ThreadEventStream,
+    error: LanguageModelCompletionError,
+    cancellation_rx: &mut watch::Receiver<bool>,
+    attempt: &mut u8,
+    prompt_too_large_rescue_used: &mut bool,
+    intent: &mut CompletionIntent,
+    cx: &mut AsyncApp,
+) -> Result<LoopFlow> {
+    // zed-kask: D8 — a PromptTooLarge rejection is permanent for
+    // the request but recoverable for the thread: one forced
+    // compaction changes the request. Bounded to one rescue per
+    // turn; a second rejection after a rescue falls through to
+    // the normal (fatal) error path.
+    let prompt_too_large = matches!(
+        &error,
+        LanguageModelCompletionError::ProviderRejection {
+            category: ProviderErrorCategory::PromptTooLarge { .. },
+            ..
+        }
+    );
+    // The rejection's reported input-token count (when the
+    // provider parses it into the error) is the exact calibration
+    // datum for the rescue compaction's planning.
+    let reported_input_tokens = match &error {
+        LanguageModelCompletionError::ProviderRejection {
+            category: ProviderErrorCategory::PromptTooLarge { tokens },
+            ..
+        } => *tokens,
+        _ => None,
+    };
+    if prompt_too_large && !*prompt_too_large_rescue_used {
+        *prompt_too_large_rescue_used = true;
+        match Thread::perform_prompt_too_large_rescue(
+            this,
+            event_stream,
+            cancellation_rx.clone(),
+            reported_input_tokens,
+            cx,
+        )
+        .await
+        {
+            Ok(PromptTooLargeRescue::Compacted) => {
+                *attempt += 1;
+                return Ok(LoopFlow::ContinueIteration);
+            }
+            Ok(PromptTooLargeRescue::Cancelled) => return Ok(LoopFlow::EndTurn),
+            Ok(PromptTooLargeRescue::NotApplicable) => {}
+            Err(rescue_error) => {
+                log::error!("PromptTooLarge rescue compaction failed: {rescue_error}");
+            }
+        }
+    }
+    *attempt += 1;
+    match Thread::retry_completion_error(this, event_stream, cancellation_rx, error, *attempt, cx)
+        .await?
+    {
+        ControlFlow::Break(_) => return Ok(LoopFlow::EndTurn),
+        ControlFlow::Continue(_) => {}
+    }
+    if *cancellation_rx.borrow() {
+        return Ok(LoopFlow::EndTurn);
+    }
+    this.update(cx, |this, _cx| {
+        if let Some(crate::thread::Message::Agent(message)) = this.last_message() {
+            if message.tool_results.is_empty() {
+                *intent = CompletionIntent::UserPrompt;
+                this.messages.push(Arc::new(crate::thread::Message::Resume));
+            }
+        }
+    })?;
+    Ok(LoopFlow::Proceed)
 }

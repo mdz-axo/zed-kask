@@ -1934,7 +1934,7 @@ pub struct Thread {
     pending_summary_generation: Option<Shared<Task<Option<SharedString>>>>,
     summary: Option<SharedString>,
     /// Remove only via `remove_messages_from`, which keeps `context_usage` in sync.
-    messages: Vec<Arc<Message>>,
+    pub(crate) messages: Vec<Arc<Message>>,
     // Message count cannot detect replacements in frozen history while a successor streams.
     retained_history_revision: usize,
     user_store: Entity<UserStore>,
@@ -5142,75 +5142,25 @@ impl Thread {
             }
 
             if let Some(error) = error {
-                // zed-kask: D8 — a PromptTooLarge rejection is permanent for
-                // the request but recoverable for the thread: one forced
-                // compaction changes the request. Bounded to one rescue per
-                // turn; a second rejection after a rescue falls through to
-                // the normal (fatal) error path.
-                let prompt_too_large = matches!(
-                    &error,
-                    LanguageModelCompletionError::ProviderRejection {
-                        category: ProviderErrorCategory::PromptTooLarge { .. },
-                        ..
-                    }
-                );
-                // The rejection's reported input-token count (when the
-                // provider parses it into the error) is the exact calibration
-                // datum for the rescue compaction's planning.
-                let reported_input_tokens = match &error {
-                    LanguageModelCompletionError::ProviderRejection {
-                        category: ProviderErrorCategory::PromptTooLarge { tokens },
-                        ..
-                    } => *tokens,
-                    _ => None,
-                };
-                if prompt_too_large && !prompt_too_large_rescue_used {
-                    prompt_too_large_rescue_used = true;
-                    match Self::perform_prompt_too_large_rescue(
-                        this,
-                        event_stream,
-                        cancellation_rx.clone(),
-                        reported_input_tokens,
-                        cx,
-                    )
-                    .await
-                    {
-                        Ok(PromptTooLargeRescue::Compacted) => {
-                            attempt += 1;
-                            continue;
-                        }
-                        Ok(PromptTooLargeRescue::Cancelled) => return Ok(()),
-                        Ok(PromptTooLargeRescue::NotApplicable) => {}
-                        Err(rescue_error) => {
-                            log::error!("PromptTooLarge rescue compaction failed: {rescue_error}");
-                        }
-                    }
-                }
-                attempt += 1;
-                match Self::retry_completion_error(
+                // Error-path leg (moved to turn_loop::handle_request_error):
+                // the one-per-turn PromptTooLarge rescue, retry with backoff,
+                // and the Resume message for empty tool results.
+                match crate::turn_loop::handle_request_error(
                     this,
                     event_stream,
-                    &mut cancellation_rx,
                     error,
-                    attempt,
+                    &mut cancellation_rx,
+                    &mut attempt,
+                    &mut prompt_too_large_rescue_used,
+                    &mut intent,
                     cx,
                 )
                 .await?
                 {
-                    ControlFlow::Break(_) => return Ok(()),
-                    ControlFlow::Continue(_) => {}
+                    crate::turn_loop::LoopFlow::ContinueIteration => continue,
+                    crate::turn_loop::LoopFlow::EndTurn => return Ok(()),
+                    crate::turn_loop::LoopFlow::Proceed => {}
                 }
-                if *cancellation_rx.borrow() {
-                    return Ok(());
-                }
-                this.update(cx, |this, _cx| {
-                    if let Some(Message::Agent(message)) = this.last_message() {
-                        if message.tool_results.is_empty() {
-                            intent = CompletionIntent::UserPrompt;
-                            this.messages.push(Arc::new(Message::Resume));
-                        }
-                    }
-                })?;
             } else if end_turn {
                 return Ok(());
             } else {
@@ -5327,7 +5277,7 @@ impl Thread {
     /// every cycle. Permanent errors fail the rescue immediately. The whole
     /// episode — initial attempt plus transient retries — is the turn's one
     /// rescue.
-    async fn perform_prompt_too_large_rescue(
+    pub(crate) async fn perform_prompt_too_large_rescue(
         this: &WeakEntity<Self>,
         event_stream: &ThreadEventStream,
         cancellation_rx: watch::Receiver<bool>,
@@ -9123,7 +9073,7 @@ enum CompactionInsertion {
 
 /// zed-kask: D8 — the outcome of a PromptTooLarge rescue attempt
 /// ([`Thread::perform_prompt_too_large_rescue`]).
-enum PromptTooLargeRescue {
+pub(crate) enum PromptTooLargeRescue {
     /// The forced compaction inserted a summary; the turn loop retries with
     /// the compacted history.
     Compacted,
