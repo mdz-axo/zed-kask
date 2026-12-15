@@ -808,7 +808,8 @@ fn compiler_facts(
         "idiomatic-rust",
         "Compiler facts",
         serde_json::json!({"baseline": baseline, "proposed": proposed,
-            "unsafe_grep": unsafe_grep, "miri": miri, "record": record}),
+            "unsafe_grep": unsafe_grep, "miri_stacked": miri, "miri_tree": miri,
+            "record": record}),
     )
 }
 
