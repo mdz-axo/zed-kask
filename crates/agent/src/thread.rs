@@ -1960,7 +1960,7 @@ pub struct Thread {
     /// The per-field maximum usage snapshot already added to
     /// `cumulative_token_usage` for the in-flight completion request. Reset at
     /// the start of each request.
-    current_request_token_usage: TokenUsage,
+    pub(crate) current_request_token_usage: TokenUsage,
     pub(crate) pending_compaction_telemetry: Option<CompactionTelemetry>,
     initial_project_snapshot: Shared<Task<Option<Arc<ProjectSnapshot>>>>,
     pub(crate) context_server_registry: Entity<ContextServerRegistry>,
@@ -4770,50 +4770,16 @@ impl Thread {
                 return Ok(());
             }
 
-            // Re-read the model and refresh tools on each iteration so that
-            // mid-turn changes (e.g. the user switches model, toggles tools,
-            // or changes profile) take effect between tool-call rounds.
-            // If a refusal fallback is active, use that model instead.
-            let (model, provider, mut request) = this.update(cx, |this, cx| {
-                let candidate = refusal_fallback_model
-                    .clone()
-                    .or_else(|| this.model().cloned());
-                // zed-kask: D100 (Seam A) — the request gate: the last
-                // enforcement point before a provider request leaves the
-                // thread. A marked thread dispatches only to a local
-                // model; with none selected the turn fails typed
-                // (`PrivateModelUnavailableError`) — never a public
-                // default. The refused-model arm is defense-in-depth: the
-                // storage gates and the mark-time clear make a held public
-                // model unreachable through public API; it stays so a
-                // bypass (a future resolution path, a hand-edited blob)
-                // fails closed here instead of dispatching. Pinned by
-                // `private_thread_turn_fails_typed_with_no_public_dispatch`.
-                let model = match (this.kask.is_private_inference(), candidate) {
-                    (true, Some(model))
-                        if !is_private_leg_model(&model)
-                            || !is_local_provider_endpoint(&model.provider_id.0, cx) =>
-                    {
-                        return Err(anyhow!(PrivateRoutingError {
-                            provider_id: model.provider_id.0.into(),
-                            model_id: model.id.0.into(),
-                        }));
-                    }
-                    (true, None) => {
-                        return Err(anyhow!(PrivateModelUnavailableError));
-                    }
-                    (_, Some(model)) => model,
-                    (_, None) => return Err(anyhow!(NoModelConfiguredError)),
-                };
-                let provider = LanguageModelRegistry::read_global(cx).provider_for_model(&model);
-                this.refresh_turn_tools(cx);
-                let request = this.build_completion_request(intent, cx)?;
-                this.current_request_token_usage = TokenUsage::default();
-                this.kask.reset_truncation_flag(); // zed-kask: D25
-                // zed-kask: false-halt fix (card bd7dbf68)
-                this.kask.reset_batch_interruption_flag();
-                anyhow::Ok((model, provider, request))
-            })??;
+            // Request-build leg (moved to
+            // turn_loop::resolve_model_and_request): model resolution with
+            // the refusal fallback, the D100 private request gate, tool
+            // refresh, and request build.
+            let (model, provider, mut request) = crate::turn_loop::resolve_model_and_request(
+                this,
+                intent,
+                &refusal_fallback_model,
+                cx,
+            )?;
 
             let (private_context, thread_id_for_turn, memory_isolated) =
                 this.read_with(cx, |this, _| {
@@ -7926,7 +7892,7 @@ impl Thread {
         tools
     }
 
-    fn refresh_turn_tools(&mut self, cx: &App) {
+    pub(crate) fn refresh_turn_tools(&mut self, cx: &App) {
         let tools = self.enabled_tools(cx);
         if let Some(turn) = self.running_turn.as_mut() {
             turn.tools = tools;

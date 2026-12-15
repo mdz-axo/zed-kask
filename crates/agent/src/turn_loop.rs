@@ -13,11 +13,18 @@
 use anyhow::{Result, anyhow};
 use chrono::Utc;
 use gpui::{AsyncApp, WeakEntity};
-use language_model::LanguageModelCompletionError;
+use language_model::{
+    CompletionIntent, LanguageModel, LanguageModelCompletionError, LanguageModelProvider,
+    LanguageModelRegistry, LanguageModelRequest,
+};
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 use crate::Thread;
-use crate::thread::{PromptId, ThreadEventStream};
+use crate::thread::{
+    NoModelConfiguredError, PrivateModelUnavailableError, PrivateRoutingError, PromptId,
+    ThreadEventStream, is_local_provider_endpoint, is_private_leg_model,
+};
 
 /// The pre-loop gates for a durable-delegation turn: the execution must be
 /// live, the turn-request budget must admit this turn, and the wall-clock
@@ -192,4 +199,65 @@ pub(crate) async fn compact_if_needed(
             }
         }
     }
+}
+
+/// Resolve the iteration's model (the refusal fallback when set), enforce the
+/// D100 private-inference request gate, refresh the turn's tools, and build
+/// the completion request. Runs every iteration so mid-turn model/tool
+/// changes take effect between tool-call rounds.
+pub(crate) fn resolve_model_and_request(
+    this: &WeakEntity<Thread>,
+    intent: CompletionIntent,
+    refusal_fallback_model: &Option<LanguageModel>,
+    cx: &mut AsyncApp,
+) -> Result<(
+    LanguageModel,
+    Result<Arc<dyn LanguageModelProvider>, LanguageModelCompletionError>,
+    LanguageModelRequest,
+)> {
+    // Re-read the model and refresh tools on each iteration so that
+    // mid-turn changes (e.g. the user switches model, toggles tools,
+    // or changes profile) take effect between tool-call rounds.
+    // If a refusal fallback is active, use that model instead.
+    let (model, provider, request) = this.update(cx, |this, cx| {
+        let candidate = refusal_fallback_model
+            .clone()
+            .or_else(|| this.model().cloned());
+        // zed-kask: D100 (Seam A) — the request gate: the last
+        // enforcement point before a provider request leaves the
+        // thread. A marked thread dispatches only to a local
+        // model; with none selected the turn fails typed
+        // (`PrivateModelUnavailableError`) — never a public
+        // default. The refused-model arm is defense-in-depth: the
+        // storage gates and the mark-time clear make a held public
+        // model unreachable through public API; it stays so a
+        // bypass (a future resolution path, a hand-edited blob)
+        // fails closed here instead of dispatching. Pinned by
+        // `private_thread_turn_fails_typed_with_no_public_dispatch`.
+        let model = match (this.kask.is_private_inference(), candidate) {
+            (true, Some(model))
+                if !is_private_leg_model(&model)
+                    || !is_local_provider_endpoint(&model.provider_id.0, cx) =>
+            {
+                return Err(anyhow!(PrivateRoutingError {
+                    provider_id: model.provider_id.0.into(),
+                    model_id: model.id.0.into(),
+                }));
+            }
+            (true, None) => {
+                return Err(anyhow!(PrivateModelUnavailableError));
+            }
+            (_, Some(model)) => model,
+            (_, None) => return Err(anyhow!(NoModelConfiguredError)),
+        };
+        let provider = LanguageModelRegistry::read_global(cx).provider_for_model(&model);
+        this.refresh_turn_tools(cx);
+        let request = this.build_completion_request(intent, cx)?;
+        this.current_request_token_usage = language_model::TokenUsage::default();
+        this.kask.reset_truncation_flag(); // zed-kask: D25
+        // zed-kask: false-halt fix (card bd7dbf68)
+        this.kask.reset_batch_interruption_flag();
+        anyhow::Ok((model, provider, request))
+    })??;
+    Ok((model, provider, request))
 }
