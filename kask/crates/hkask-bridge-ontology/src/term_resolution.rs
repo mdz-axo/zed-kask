@@ -309,6 +309,15 @@ mod tests {
             ("Provenance", "domain_supplement", "OMC", "omc:Provenance"),
             ("State", "domain_supplement", "OMC", "omc:State"),
             ("net margin", "derived", "derived", "net_margin"),
+            // The derived rung accepts its own namespace-qualified form;
+            // the prefix must not fall through to the coarse core rung.
+            ("derived:net_margin", "derived", "derived", "net_margin"),
+            (
+                "derived:cybernetic_feedback_loop",
+                "derived",
+                "derived",
+                "cybernetic_feedback_loop",
+            ),
             (
                 "security vulnerability",
                 "derived",
