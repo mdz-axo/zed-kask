@@ -29,7 +29,6 @@ schemars = { workspace = true, features = ["chrono04"] }
 
 [dev-dependencies]
 anyhow.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 tempfile.workspace = true
 
 [features]

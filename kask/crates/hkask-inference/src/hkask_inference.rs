@@ -33,16 +33,16 @@
 //! (`KaskSettings::effective_embedding_model` → `HkaskSettings::default`),
 //! not a code constant in this crate.
 
-pub mod config;
+pub(crate) mod config;
 pub mod inference_ipc_client;
-pub mod media_providers;
+pub(crate) mod media_providers;
 pub mod media_router;
 pub mod model_constants;
 pub mod openai_compat;
 
 pub mod decisions;
 pub mod passage_tagging;
-pub mod provider;
+pub(crate) mod provider;
 pub mod rerank;
 
 #[cfg(test)]

@@ -89,7 +89,8 @@
 //! - RDF Data Cube: <https://www.w3.org/TR/vocab-data-cube/>
 
 pub mod axis;
-pub mod constituent_triage;
+#[cfg(test)]
+mod constituent_triage;
 pub mod data_cube;
 pub mod dc_bibo;
 pub mod derived;

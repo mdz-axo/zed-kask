@@ -12,8 +12,5 @@ path = "src/hkask_rubric.rs"
 serde = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
 
-[dev-dependencies]
-serde_json.workspace = true
-
 [lints]
 workspace = true

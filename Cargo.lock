@@ -7781,7 +7781,6 @@ name = "hkask-forecast"
 version = "0.42.2"
 dependencies = [
  "proptest",
- "serde_json",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -7903,7 +7902,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
- "tokio",
  "tracing",
  "url",
 ]
@@ -8012,7 +8010,6 @@ dependencies = [
  "schemars 1.0.4",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -8037,7 +8034,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tempfile",
  "tokio",
 ]
 
@@ -8106,7 +8102,6 @@ dependencies = [
  "hkask-bridge-ontology",
  "hkask-inference",
  "hkask-ipc-wire",
- "hkask-keystore",
  "hkask-mcp-server",
  "hkask-mcp-test-support",
  "hkask-media",
@@ -8532,7 +8527,6 @@ name = "hkask-rubric"
 version = "0.42.2"
 dependencies = [
  "serde",
- "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -8697,7 +8691,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -9935,7 +9928,6 @@ dependencies = [
  "hkask-kanban-nostr",
  "hkask-kata-kanban",
  "hkask-keystore",
- "hkask-mcp-curator",
  "hkask-mcp-kata-kanban",
  "hkask-mcp-server",
  "hkask-mcp-wallet",
@@ -22810,7 +22802,6 @@ dependencies = [
  "hkask-won",
  "jsonschema",
  "nostr",
- "proptest",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",

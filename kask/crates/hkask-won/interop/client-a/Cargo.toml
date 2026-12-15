@@ -29,7 +29,6 @@ bitcoin = "=0.32.102"
 
 [dev-dependencies]
 jsonschema.workspace = true
-proptest.workspace = true
 tempfile.workspace = true
 
 [lints]

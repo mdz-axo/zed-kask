@@ -157,14 +157,14 @@ There are two distinct delivery surfaces:
    (`kask/crates/hkask-nostr-signer/src/sign.rs:670-710`), and the shared
    publish pipeline verifies, broadcasts, and reads the event back by id
    (`kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:797-879`).
-2. **Signed assessment DM.** The editor-only adapter signs a validated WoN
-   event and delivers the Rubric Result to the submitter as a NIP-17 DM
-   (`kask/crates/kask_bridge/src/won.rs:15-39,56-65`). Before the mandatory
+2. **Signed assessment DM.** The editor's Nostr signing path signs a
+   validated WoN event (`kask/crates/kask_bridge/src/nostr_signing.rs`), and
+   the editor-only DM path delivers the Rubric Result to the submitter as a
+   NIP-17 DM (`kask/crates/kask_bridge/src/nostr_dm.rs`). Before the mandatory
    native approval prompt, the DM path verifies that the event is a Rubric
    Result, its signer is the named assessor, and the recipient is the named
-   submitter (`kask/crates/kask_bridge/src/nostr_dm.rs:606-652`). The DM
-   surface is not exposed to MCP or Steer
-   (`kask/crates/kask_bridge/src/won.rs:1-6`).
+   submitter. The DM surface is not exposed to MCP or Steer
+   (`kask/crates/kask_bridge/src/nostr_dm.rs`).
 
 The Rubric Result is therefore a signed assessment/evaluation record returned
 to the worker, not an automatic settlement trigger. Where custody requires

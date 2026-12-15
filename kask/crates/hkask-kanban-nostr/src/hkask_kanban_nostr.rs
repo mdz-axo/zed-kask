@@ -288,13 +288,6 @@ pub struct DecodedNip100Card {
     pub warnings: Vec<String>,
 }
 
-/// A NIP-100 card plus its validated read-only NIP-34 contribution link.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DecodedNip100TrackerCard {
-    pub card: DecodedNip100Card,
-    pub contribution: Nip34ContributionLink,
-}
-
 /// Unified error enum for `hkask-kanban-nostr`.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum KanbanNostrError {
@@ -473,24 +466,6 @@ pub fn encode_card_event(
     })
 }
 
-/// Encode a NIP-100 card with a read-only NIP-34 contribution link.
-///
-/// This deliberately reuses the ordinary card encoder, so local and protected
-/// boards (including Algedonic review) follow exactly the same refusal path.
-pub fn encode_tracker_card_event(
-    task: &Task,
-    board: &Board,
-    coord: &BoardCoordinate,
-    rank: i64,
-    policy: &NostrBoardPublishPolicy,
-    contribution: &Nip34ContributionLink,
-) -> Result<UnsignedNip100Event, KanbanNostrError> {
-    contribution.validate()?;
-    let mut event = encode_card_event(task, board, coord, rank, policy)?;
-    event.tags.extend(contribution.tags());
-    Ok(event)
-}
-
 /// Decode a cryptographically verified NIP-100 `kind: 30301` board event.
 pub fn decode_board_event(
     event: &Event,
@@ -529,25 +504,6 @@ pub fn decode_card_wire_event(
 ) -> Result<DecodedNip100Card, KanbanNostrError> {
     verify_wire_event_id(event)?;
     decode_card_parts(event.kind, &event.tags, board, expected_coord)
-}
-
-/// Decode a verified NIP-100 tracker card and its NIP-34 link.
-pub fn decode_tracker_card_event(
-    event: &Event,
-    board: &DecodedNip100Board,
-    expected_coord: &BoardCoordinate,
-) -> Result<DecodedNip100TrackerCard, KanbanNostrError> {
-    decode_tracker_card_parts(event.kind(), event.tags(), board, expected_coord)
-}
-
-/// Decode a server-verified wire tracker card, checking its NIP-01 id first.
-pub fn decode_tracker_card_wire_event(
-    event: &WireEvent,
-    board: &DecodedNip100Board,
-    expected_coord: &BoardCoordinate,
-) -> Result<DecodedNip100TrackerCard, KanbanNostrError> {
-    verify_wire_event_id(event)?;
-    decode_tracker_card_parts(event.kind, &event.tags, board, expected_coord)
 }
 
 fn verify_wire_event_id(event: &WireEvent) -> Result<(), KanbanNostrError> {
@@ -840,19 +796,6 @@ pub(crate) fn decode_card_parts(
         kata_state,
         warnings,
     })
-}
-
-/// Decode the ordinary card fields and require a valid NIP-34 tracker link.
-pub fn decode_tracker_card_parts(
-    kind: u16,
-    tags: &[Vec<String>],
-    board: &DecodedNip100Board,
-    expected_coord: &BoardCoordinate,
-) -> Result<DecodedNip100TrackerCard, KanbanNostrError> {
-    let card = decode_card_parts(kind, tags, board, expected_coord)?;
-    let contribution =
-        Nip34ContributionLink::from_tags(tags)?.ok_or(KanbanNostrError::MissingTag("k"))?;
-    Ok(DecodedNip100TrackerCard { card, contribution })
 }
 
 fn enforce_board_publish_gate(
@@ -1294,165 +1237,6 @@ mod tests {
     }
 
     #[test]
-    fn tracker_cards_link_nip34_contributions_without_authority() {
-        let board = sample_board("Contribution tracker");
-        let policy = sample_policy();
-        let board_coord = BoardCoordinate::new(
-            SAMPLE_PUBKEY,
-            board.id.to_string(),
-            Some("wss://nos.lol".to_string()),
-        )
-        .expect("board coordinate");
-        let repository =
-            RepositoryCoordinate::new(SAMPLE_PUBKEY, "zed-kask").expect("repository coordinate");
-        let owner = WebID::new();
-        let task = Task::new(
-            board.id,
-            TaskSpec::new("Review a NIP-34 contribution".into()),
-            owner,
-        );
-        let board_event = encode_board_event(&board, &policy).expect("board event");
-        let decoded_board = decode_board_parts(
-            board_event.kind,
-            &board_event.tags,
-            ForeignColumnPolicy::Strict,
-        )
-        .expect("decoded board");
-
-        for (kind, number) in [
-            (Nip34ContributionKind::Issue, 1621),
-            (Nip34ContributionKind::Patch, 1617),
-            (Nip34ContributionKind::PullRequest, 1618),
-        ] {
-            let link =
-                Nip34ContributionLink::new(kind, Some("ab".repeat(32)), Some(repository.clone()))
-                    .expect("valid contribution link");
-            let encoded = encode_tracker_card_event(&task, &board, &board_coord, 7, &policy, &link)
-                .expect("tracker card encodes");
-            assert!(encoded.tags.iter().any(|tag| {
-                tag.first().map(String::as_str) == Some("k")
-                    && tag.get(1).map(String::as_str) == Some(number.to_string().as_str())
-            }));
-            assert!(encoded.tags.iter().any(|tag| {
-                tag.first().map(String::as_str) == Some("e")
-                    && tag.get(1).map(String::as_str) == Some("ab".repeat(32).as_str())
-            }));
-            assert!(encoded.tags.iter().any(|tag| {
-                tag.first().map(String::as_str) == Some("a")
-                    && tag.get(1).map(String::as_str) == Some(repository.as_str())
-            }));
-            assert!(!encoded.tags.iter().any(|tag| {
-                matches!(
-                    tag.first().map(String::as_str),
-                    Some("permission" | "permissions" | "kask:permission" | "kask:grant")
-                )
-            }));
-            let decoded = decode_tracker_card_parts(
-                encoded.kind,
-                &encoded.tags,
-                &decoded_board,
-                &board_coord,
-            )
-            .expect("tracker card decodes");
-            assert_eq!(decoded.contribution, link);
-
-            let board_index = encoded
-                .tags
-                .iter()
-                .position(|tag| {
-                    tag.first().map(String::as_str) == Some("a")
-                        && tag.get(1).map(String::as_str) == Some(board_coord.to_a_tag().as_str())
-                })
-                .expect("board a tag");
-            let repository_index = encoded
-                .tags
-                .iter()
-                .position(|tag| {
-                    tag.first().map(String::as_str) == Some("a")
-                        && tag.get(1).map(String::as_str) == Some(repository.as_str())
-                })
-                .expect("repository a tag");
-            let mut reversed = encoded.tags.clone();
-            reversed.swap(board_index, repository_index);
-            assert!(
-                decode_tracker_card_parts(encoded.kind, &reversed, &decoded_board, &board_coord,)
-                    .is_ok(),
-                "repository and board a tags may arrive in either order"
-            );
-        }
-
-        let coordinate_only =
-            Nip34ContributionLink::new(Nip34ContributionKind::Patch, None, Some(repository))
-                .expect("a repository-only link is valid");
-        assert!(
-            !coordinate_only
-                .tags()
-                .iter()
-                .any(|tag| tag.first().map(String::as_str) == Some("e"))
-        );
-
-        let algedonic = sample_board("Algedonic review");
-        let link =
-            Nip34ContributionLink::new(Nip34ContributionKind::Issue, Some("cd".repeat(32)), None)
-                .expect("event-only link");
-        let mut permissioned =
-            encode_tracker_card_event(&task, &board, &board_coord, 7, &policy, &link)
-                .expect("ordinary tracker card before foreign authority tag");
-        permissioned
-            .tags
-            .push(vec!["permission".to_string(), "update-pr".to_string()]);
-        assert!(matches!(
-            decode_tracker_card_parts(
-                permissioned.kind,
-                &permissioned.tags,
-                &decoded_board,
-                &board_coord,
-            ),
-            Err(KanbanNostrError::InvalidContributionLink(_))
-        ));
-        assert!(matches!(
-            encode_tracker_card_event(&task, &algedonic, &board_coord, 7, &policy, &link),
-            Err(KanbanNostrError::ProtectedBoardRefused { .. })
-        ));
-    }
-
-    #[test]
-    fn tracker_card_encoder_rejects_invalid_public_field_links() {
-        let board = sample_board("Contribution tracker");
-        let policy = sample_policy();
-        let board_coord = BoardCoordinate::new(
-            SAMPLE_PUBKEY,
-            board.id.to_string(),
-            Some("wss://nos.lol".to_string()),
-        )
-        .expect("board coordinate");
-        let task = Task::new(
-            board.id,
-            TaskSpec::new("Review a NIP-34 contribution".into()),
-            WebID::new(),
-        );
-        let empty = Nip34ContributionLink {
-            kind: Nip34ContributionKind::Issue,
-            event_id: None,
-            repository: None,
-        };
-        assert!(matches!(
-            encode_tracker_card_event(&task, &board, &board_coord, 7, &policy, &empty),
-            Err(KanbanNostrError::MissingTag("e or a"))
-        ));
-
-        let invalid_id = Nip34ContributionLink {
-            kind: Nip34ContributionKind::PullRequest,
-            event_id: Some("not-an-event-id".to_string()),
-            repository: None,
-        };
-        assert!(matches!(
-            encode_tracker_card_event(&task, &board, &board_coord, 7, &policy, &invalid_id),
-            Err(KanbanNostrError::InvalidContributionLink(_))
-        ));
-    }
-
-    #[test]
     fn tracker_link_tag_round_trips_validate_event_ids() {
         let empty = vec![vec!["k".to_string(), "1621".to_string()]];
         assert!(matches!(
@@ -1466,6 +1250,16 @@ mod tests {
         ];
         assert!(matches!(
             Nip34ContributionLink::from_tags(&invalid),
+            Err(KanbanNostrError::InvalidContributionLink(_))
+        ));
+
+        let permissioned = vec![
+            vec!["k".to_string(), "1618".to_string()],
+            vec!["e".to_string(), "ab".repeat(32)],
+            vec!["permission".to_string(), "update-pr".to_string()],
+        ];
+        assert!(matches!(
+            Nip34ContributionLink::from_tags(&permissioned),
             Err(KanbanNostrError::InvalidContributionLink(_))
         ));
 

@@ -25,7 +25,6 @@ nostr.workspace = true
 hkask-nostr-signer.workspace = true
 jsonschema.workspace = true
 proptest.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

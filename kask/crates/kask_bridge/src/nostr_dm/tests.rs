@@ -1187,9 +1187,181 @@ fn filter_public_wss_seed_relays_blocks_loopback_private_and_ws() {
 
 // --- Signed assessment DM path -------------------------------------
 
-use crate::won::test_fixtures::{
-    pubkey_hex, rubric_result, signed_offer_event, signed_rubric_event, signer,
-};
+mod won_fixtures {
+    use hkask_nostr_signer::SecretKey;
+    use hkask_won::{
+        EventRef, Evidence, EvidenceKind, Offer, Outcome, RubricAuthority, RubricOutcome,
+        RubricResult, Verdict, encode_offer, encode_rubric_result,
+    };
+    use nostr_sdk::prelude::{Keys, ToBech32};
+
+    pub(super) fn signer() -> SecretKey {
+        let keys = Keys::generate();
+        let nsec = keys
+            .secret_key()
+            .to_bech32()
+            .expect("generated nsec bech32");
+        SecretKey::from_nsec(&nsec).expect("generated nsec parses")
+    }
+
+    pub(super) fn pubkey_hex(key: &SecretKey) -> String {
+        hex::encode(key.x_only_public_key())
+    }
+
+    fn rubric_assessment() -> hkask_rubric::RubricAssessment {
+        use hkask_rubric::{
+            Assignment, Authority, Criterion, CriterionClass, CriterionRationale,
+            DecisionRationale, ExecutionMode, ExecutionPlan, ExecutionStage, Finding, ProducedBy,
+            RubricAssessment, Scale, Verdict as RubricVerdict, compute_decision,
+        };
+
+        let criteria = vec![Criterion {
+            id: "r1".into(),
+            class: CriterionClass::Gate,
+            statement: "tests pass".into(),
+            authority: Authority::Deterministic,
+            weight: 0,
+            tier: None,
+            scale: Scale::Binary,
+            evidence_rule: "CI output".into(),
+        }];
+        let findings = vec![Finding {
+            criterion_id: "r1".into(),
+            verdict: RubricVerdict::Pass,
+            authority: Authority::Deterministic,
+            assessor: "evaluator".into(),
+            produced_by: ProducedBy::Human,
+            confirmed_by: Some("evaluator".into()),
+            evidence_refs: vec!["git-commit".into()],
+            note: "tests pass".into(),
+            rating: None,
+        }];
+        let decision = compute_decision(&criteria, &findings, None);
+        let rationale = DecisionRationale {
+            criterion_rationales: vec![CriterionRationale {
+                criterion_id: "r1".into(),
+                verdict: RubricVerdict::Pass,
+                authority: Authority::Deterministic,
+                assessor: "evaluator".into(),
+                evidence_refs: vec!["git-commit".into()],
+                explanation: "tests pass".into(),
+                revision_guidance: String::new(),
+                reinforcement_guidance: "keep the tests".into(),
+            }],
+            blocking_reasons: vec![],
+            revision_guidance: vec![],
+            future_work_guidance: vec!["keep the evidence".into()],
+            confidence_basis: "deterministic gate passed".into(),
+            residual_unknowns: vec![],
+            declared_assumptions: vec![],
+            advisory_flags: vec![],
+            dispute_path: "human review".into(),
+        };
+        RubricAssessment {
+            criteria,
+            execution: ExecutionPlan {
+                stage: ExecutionStage::HumanManaged,
+                reviewer: Some("evaluator".into()),
+                assignments: vec![Assignment {
+                    criterion_id: "r1".into(),
+                    authority: Authority::Deterministic,
+                    mode: ExecutionMode::HumanRecorded,
+                    assignee: "evaluator".into(),
+                }],
+                transitions: vec![],
+            },
+            findings,
+            decision,
+            rationale,
+            limitations: vec!["fixture only; no repository bytes read".into()],
+        }
+    }
+
+    pub(super) fn rubric_result(assessor: &str, submitter: &str) -> RubricResult {
+        RubricResult {
+            v: 1,
+            verdict: Verdict::Satisfied,
+            assessor: assessor.into(),
+            submitter: submitter.into(),
+            rubrics: vec![RubricOutcome {
+                id: "r1".into(),
+                outcome: Outcome::Pass,
+                authority: RubricAuthority::Deterministic,
+                evidence: vec![Evidence {
+                    kind: EvidenceKind::GitCommit,
+                    value: "01".repeat(20),
+                }],
+            }],
+            assessment: rubric_assessment(),
+            notes: Some("verified at the pinned commit".into()),
+        }
+    }
+
+    pub(super) fn signed_rubric_event(
+        signer: &SecretKey,
+        result: &RubricResult,
+        submitter_pubkey: &str,
+    ) -> String {
+        let submission_ref = EventRef {
+            event_id: "11".repeat(32),
+            coordinate: None,
+            relay_hint: None,
+            author_pubkey: Some(submitter_pubkey.into()),
+        };
+        let condition_ref = EventRef {
+            event_id: "22".repeat(32),
+            coordinate: Some(format!("39101:{}:condition-1", pubkey_hex(signer))),
+            relay_hint: None,
+            author_pubkey: Some(pubkey_hex(signer)),
+        };
+        let unsigned = encode_rubric_result(
+            result,
+            &submission_ref,
+            &condition_ref,
+            submitter_pubkey,
+            &"33".repeat(32),
+            &"44".repeat(32),
+        )
+        .expect("rubric result encodes");
+        hkask_nostr_signer::sign_won_event(
+            signer,
+            unsigned.kind,
+            1_700_000_000,
+            unsigned.tags,
+            &unsigned.content,
+        )
+        .expect("WoN event signs")
+        .to_json()
+    }
+
+    pub(super) fn signed_offer_event(signer: &SecretKey) -> String {
+        let signer_hex = pubkey_hex(signer);
+        let condition_ref = EventRef {
+            event_id: "ab".repeat(32),
+            coordinate: Some(format!("39101:{signer_hex}:condition-1")),
+            relay_hint: None,
+            author_pubkey: Some(signer_hex.clone()),
+        };
+        let offer = Offer {
+            v: 1,
+            summary: "test offer".into(),
+            expires_at: 1_767_225_600,
+        };
+        let unsigned =
+            encode_offer(&offer, "offer-1", &condition_ref, &signer_hex).expect("offer encodes");
+        hkask_nostr_signer::sign_won_event(
+            signer,
+            unsigned.kind,
+            1_700_000_000,
+            unsigned.tags,
+            &unsigned.content,
+        )
+        .expect("WoN event signs")
+        .to_json()
+    }
+}
+
+use won_fixtures::{pubkey_hex, rubric_result, signed_offer_event, signed_rubric_event, signer};
 
 #[test]
 fn signed_assessment_dm_accepts_assessor_signed_rubric_result_for_submitter() {
@@ -1282,16 +1454,16 @@ async fn send_signed_event_dm_rejects_wrong_recipient_before_approval(
 }
 
 #[gpui::test]
-async fn deliver_assessment_dm_rejects_non_rubric_result_before_approval(
+async fn send_signed_event_dm_rejects_non_rubric_result_before_approval(
     cx: &mut gpui::TestAppContext,
 ) {
     let signer = signer();
     let json = signed_offer_event(&signer);
     let mut async_cx = cx.to_async();
 
-    let err = crate::won::deliver_assessment_dm(
-        json,
+    let err = send_signed_event_dm(
         pubkey_hex(&signer),
+        json,
         "summary".to_string(),
         &mut async_cx,
     )
