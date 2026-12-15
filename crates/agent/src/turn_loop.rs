@@ -13,20 +13,22 @@
 use acp_thread::{ClientUserMessageId, RequestProvenance};
 use anyhow::{Result, anyhow};
 use chrono::Utc;
-use gpui::{AsyncApp, SharedString, WeakEntity};
+use futures::stream::{self, FuturesUnordered};
+use futures::{FutureExt, StreamExt};
+use gpui::{AsyncApp, SharedString, Task, WeakEntity};
 use language_model::{
     CompletionIntent, LanguageModel, LanguageModelCompletionError, LanguageModelProvider,
-    LanguageModelRegistry, LanguageModelRequest, LanguageModelRequestMessage, MessageContent,
-    ProviderErrorCategory, Role,
+    LanguageModelRegistry, LanguageModelRequest, LanguageModelRequestMessage,
+    LanguageModelToolResult, MessageContent, ProviderErrorCategory, Role,
 };
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use crate::Thread;
 use crate::thread::{
-    NoModelConfiguredError, PrivateModelUnavailableError, PrivateRoutingError, PromptId,
-    PromptTooLargeRescue, ThreadEventStream, is_local_provider_endpoint, is_private_leg_model,
-    uses_compact_profile,
+    CompletionError, NoModelConfiguredError, PrivateModelUnavailableError, PrivateRoutingError,
+    PromptId, PromptTooLargeRescue, ThreadEventStream, is_local_provider_endpoint,
+    is_private_leg_model, uses_compact_profile,
 };
 
 /// The pre-loop gates for a durable-delegation turn: the execution must be
@@ -564,4 +566,340 @@ pub(crate) async fn handle_request_error(
         }
     })?;
     Ok(LoopFlow::Proceed)
+}
+
+/// The outcome of the stream leg: the in-flight and completed tool results,
+/// the terminal stream error (if any), the refusal (routed to the fallback
+/// leg), and whether the turn was cancelled mid-stream.
+pub(crate) struct StreamOutcome {
+    pub(crate) tool_results: stream::FuturesUnordered<Task<(usize, LanguageModelToolResult)>>,
+    pub(crate) early_tool_results: Vec<(usize, LanguageModelToolResult)>,
+    pub(crate) error: Option<LanguageModelCompletionError>,
+    pub(crate) refusal_error: Option<anyhow::Error>,
+    pub(crate) cancelled: bool,
+}
+
+/// The stream leg: race the completion-stream establishment against its
+/// timeout, then race stream events against tool results, cancellation, and
+/// the idle timer, processing events in batches. Drops the stream (releasing
+/// the rate-limit permit) and abandons partial tool inputs when the stream
+/// ends early. Behavior unchanged from the inline block it replaces.
+pub(crate) async fn stream_completion_events(
+    this: &WeakEntity<Thread>,
+    event_stream: &ThreadEventStream,
+    prompt_id: &PromptId,
+    cancellation_rx: &mut watch::Receiver<bool>,
+    model: &LanguageModel,
+    provider: Result<Arc<dyn LanguageModelProvider>, LanguageModelCompletionError>,
+    request: LanguageModelRequest,
+    cx: &mut AsyncApp,
+) -> Result<StreamOutcome> {
+    let timeouts = crate::thread::completion_stream_timeouts(&model);
+    let mut cancelled = false;
+    let events = match provider {
+        Ok(provider) => {
+            let establish_fut = provider.stream_completion(&model, request, cx).fuse();
+            let establish_timer = cx.background_executor().timer(timeouts.establish).fuse();
+            futures::pin_mut!(establish_fut, establish_timer);
+            loop {
+                futures::select_biased! {
+                    _ = cancellation_rx.changed().fuse() => {
+                        if *cancellation_rx.borrow() {
+                            cancelled = true;
+                            break Err(LanguageModelCompletionError::Other(anyhow!(
+                                "cancelled"
+                            )));
+                        }
+                    }
+                    result = establish_fut => break result,
+                    _ = establish_timer => {
+                        log::warn!(
+                            target: "agent.thread",
+                            "Completion stream establishment timed out after {}s for {} ({})",
+                            timeouts.establish.as_secs(),
+                            model.provider_name().0,
+                            model.id().0,
+                        );
+                        break Err(LanguageModelCompletionError::ProviderRejection {
+                            provider: model.provider_name(),
+                            status: Some(http_client::StatusCode::GATEWAY_TIMEOUT),
+                            code: Some("completion_establish_timeout".to_string()),
+                            message: format!(
+                                "{} did not respond within {}s while starting completion for {}",
+                                model.provider_name().0,
+                                timeouts.establish.as_secs(),
+                                model.id().0,
+                            ),
+                            retry_after: None,
+                            category: ProviderErrorCategory::Timeout,
+                        });
+                    }
+                }
+            }
+        }
+        Err(error) => Err(error),
+    };
+    let (mut events, mut error) = if cancelled {
+        (stream::empty().boxed().fuse(), None)
+    } else {
+        match events {
+            Ok(events) => (events.fuse(), None),
+            Err(err) => (stream::empty().boxed().fuse(), Some(err)),
+        }
+    };
+    let mut tool_results: FuturesUnordered<Task<(usize, LanguageModelToolResult)>> =
+        FuturesUnordered::new();
+    let mut early_tool_results: Vec<(usize, LanguageModelToolResult)> = Vec::new();
+    let mut refusal_error = None;
+    let mut received_any_event = false;
+    let mut idle_timer = cx.background_executor().timer(timeouts.first_event).fuse();
+    if !cancelled && error.is_none() {
+        loop {
+            // Race between getting the first event, tool completion, cancellation, and stream idle timeout.
+            let first_event = futures::select_biased! {
+                _ = cancellation_rx.changed().fuse() => {
+                    if *cancellation_rx.borrow() {
+                        cancelled = true;
+                        break;
+                    }
+                    continue;
+                }
+                event = events.next().fuse() => event,
+                tool_result = futures::StreamExt::select_next_some(&mut tool_results) => {
+                    let (owning_message_ix, tool_result) = tool_result;
+                    let is_error = tool_result.is_error;
+                    let failing_tool_name = tool_result.tool_name.clone();
+                    let failing_tool_use_id = tool_result.tool_use_id.clone();
+                    let is_still_streaming = this
+                        .read_with(cx, |this, _cx| {
+                            this.running_turn
+                                .as_ref()
+                                .and_then(|turn| turn.streaming_tool_inputs.get(&tool_result.tool_use_id))
+                                .map_or(false, |inputs| !inputs.has_received_final())
+                        })
+                        .unwrap_or(false);
+
+                    early_tool_results.push((owning_message_ix, tool_result));
+
+                    // Only break if the tool errored and we are still
+                    // streaming the input of the tool. If the tool errored
+                    // but we are no longer streaming its input (i.e. there
+                    // are parallel tool calls) we want to continue
+                    // processing those tool inputs.
+                    //
+                    // zed-kask: false-halt fix (card bd7dbf68) — this break
+                    // abandons any tool calls the model was still emitting
+                    // (never-started siblings in the pending message). Mark
+                    // the batch interrupted so `flush_pending_message`
+                    // reports them as interrupted-by-sibling-failure
+                    // instead of falsely as canceled by the user. The turn
+                    // continues (drain-and-continue): the failing result and
+                    // the interruption message are delivered to the model in
+                    // a continuation request so it can re-issue the
+                    // abandoned call — this is not a turn end, so no stop
+                    // reason is sent; the warn is the operator-visible label
+                    // (the D43 `max_tokens_turn_end_warning` precedent: a
+                    // stop with no visible signal reads as a silent halt).
+                    if is_error && is_still_streaming {
+                        let thread_id = this
+                            .read_with(cx, |thread, _| thread.id().to_string())
+                            .unwrap_or_default();
+                        log::warn!(
+                            target: "agent.thread",
+                            "[thread {thread_id}] Parallel tool batch interrupted: tool '{}' failed while its (or a sibling's) input was still streaming; never-started sibling calls are reported as interrupted (not user-canceled) and the turn continues so the model can re-issue them",
+                            failing_tool_name
+                        );
+                        this.update(cx, |this, _| {
+                            this.kask.on_tool_failure_interrupted_batch();
+                            if let Some(running_turn) = this.running_turn.as_mut() {
+                                running_turn
+                                    .interrupt_streaming_siblings(&failing_tool_use_id);
+                            }
+                        })
+                        .ok();
+                        break;
+                    }
+                    continue;
+                }
+                _ = &mut idle_timer => {
+                    let (limit, phase) = if received_any_event {
+                        (timeouts.idle, "between stream chunks")
+                    } else {
+                        (timeouts.first_event, "waiting for first stream chunk")
+                    };
+                    log::warn!(
+                        target: "agent.thread",
+                        "Completion stream stalled after {}s {} for {} ({})",
+                        limit.as_secs(),
+                        phase,
+                        model.provider_name().0,
+                        model.id().0,
+                    );
+                    error = Some(LanguageModelCompletionError::ProviderRejection {
+                        provider: model.provider_name(),
+                        status: Some(http_client::StatusCode::GATEWAY_TIMEOUT),
+                        code: Some("completion_stream_timeout".to_string()),
+                        message: format!(
+                            "{} stream stalled ({}s {}) for {}",
+                            model.provider_name().0,
+                            limit.as_secs(),
+                            phase,
+                            model.id().0,
+                        ),
+                        retry_after: None,
+                        category: ProviderErrorCategory::Timeout,
+                    });
+                    break;
+                }
+            };
+            let Some(first_event) = first_event else {
+                break;
+            };
+            received_any_event = true;
+            idle_timer = cx.background_executor().timer(timeouts.idle).fuse();
+
+            // Collect all immediately available events to process as a batch
+            let mut batch = vec![first_event];
+            while let Some(event) = events.next().now_or_never().flatten() {
+                batch.push(event);
+            }
+
+            // Process the batch in a single update
+            let batch_result = this.update(cx, |this, cx| {
+                let mut batch_tool_results = Vec::new();
+                let mut batch_error = None;
+
+                for event in batch {
+                    log::trace!("Received completion event: {:?}", event);
+                    match event {
+                        Ok(event) => {
+                            match this.handle_completion_event(
+                                event,
+                                &model.provider_id.0,
+                                &model.id.0,
+                                event_stream,
+                                cancellation_rx.clone(),
+                                cx,
+                            ) {
+                                Ok(Some(task)) => batch_tool_results.push(task),
+                                Ok(None) => {}
+                                Err(err) => {
+                                    batch_error = Some(err);
+                                    break;
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            // zed-kask: D36 — a stream that ends
+                            // mid-tool-call is truncation, not
+                            // cancellation: mark the completion
+                            // truncated (D25) so pending partial tool
+                            // input is reported as truncated when the
+                            // turn is flushed.
+                            if crate::kask_thread_state::KaskThreadState::is_tool_call_truncation(
+                                &err,
+                            ) {
+                                log::warn!(
+                                    target: "agent.thread",
+                                    "tool-call stream truncated mid-JSON: {err}"
+                                );
+                                this.kask.on_completion_truncated();
+                            }
+                            batch_error = Some(err.into());
+                            break;
+                        }
+                    }
+                }
+
+                cx.notify();
+                (batch_tool_results, batch_error)
+            })?;
+
+            tool_results.extend(batch_result.0);
+            if let Some(err) = batch_result.1 {
+                let is_refusal = err
+                    .downcast_ref::<crate::thread::CompletionError>()
+                    .is_some_and(|e| matches!(e, CompletionError::Refusal(_)));
+                if is_refusal {
+                    log::info!("Model refused request; checking for fallback model");
+                    refusal_error = Some(err);
+                    break;
+                }
+                error = Some(err.downcast()?);
+                break;
+            }
+        }
+    }
+
+    // Drop the stream to release the rate limit permit before tool execution.
+    // The stream holds a semaphore guard that limits concurrent requests.
+    // Without this, the permit would be held during potentially long-running
+    // tool execution, which could cause deadlocks when tools spawn subagents
+    // that need their own permits.
+    drop(events);
+
+    // Drop streaming tool input senders that never received their final input.
+    // This prevents deadlock when the LLM stream ends (e.g. because of an error)
+    // before sending a tool use with `is_input_complete: true`.
+    let truncated = error
+        .as_ref()
+        .is_some_and(crate::kask_thread_state::KaskThreadState::is_tool_call_truncation);
+    this.update(cx, |this, _cx| {
+        if &this.prompt_id != prompt_id {
+            return;
+        }
+        if let Some(running_turn) = this.running_turn.as_mut() {
+            if running_turn.streaming_tool_inputs.is_empty() {
+                return;
+            }
+            if truncated {
+                // D36-1: these calls were started from partial input
+                // and the model never finished emitting them. Mark
+                // them so their error results do not consume retry
+                // budget or skill-failure statistics.
+                running_turn.abandon_pending_streaming_tools();
+            }
+            log::warn!("Dropping partial tool inputs because the stream ended");
+            running_turn.streaming_tool_inputs.drain();
+        }
+    })?;
+
+    Ok(StreamOutcome {
+        tool_results,
+        early_tool_results,
+        error,
+        refusal_error,
+        cancelled,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn stream_truncation_sets_the_d25_flag_at_the_stream_error_boundary() {
+        // zed-kask: D36 — source-structure pin (the D43
+        // turn_failure_surfaces_provider_rejection_detail precedent, with
+        // concat!-assembled needles so this test's own source cannot
+        // satisfy it): the batch loop's stream-error arm must classify
+        // ToolCallTruncated and set the truncation flag before the turn
+        // fails, so pending partial tool input reads as truncated, not
+        // canceled. Moved with the D36 arm from thread.rs (step 4 leg 7);
+        // assertions unchanged, the pinned source is now turn_loop.rs.
+        // Step 4 leg 7 moved the arm here from thread.rs; the classifier
+        // call is rustfmt-wrapped across lines, so the needle matches the
+        // call head (the assembled form cannot appear in this test's own
+        // source).
+        let arm_marker = concat!("Err(err)", " => {");
+        let truncation_call = concat!("is_tool_call_trunc", "ation(");
+        let flag_call = concat!("this.kask.on_", "completion_truncated()");
+        let fail_call = concat!("batch_error = Some(err", ".into());");
+        let source = include_str!("turn_loop.rs");
+        let arm = source
+            .split(arm_marker)
+            .find(|segment: &&str| segment.contains(truncation_call))
+            .expect("stream-error arm classifies ToolCallTruncated");
+        let arm = &arm[..arm.find("break;").expect("arm breaks the batch loop")];
+        assert!(arm.contains(flag_call));
+        assert!(arm.contains(fail_call));
+    }
 }
