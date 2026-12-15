@@ -152,10 +152,10 @@ any attempt at a fourth.
 Each design problem has one run directory,
 `~/Documents/zk-data/skills/idiomatic-rust/{date}-{run}/` (`{run}` a readable
 slug naming the problem). Create it with `create_directory` (or `terminal`)
-and initialize its five capture files empty:
+and initialize its six capture files empty:
 
 ```
-mkdir -p <run_dir> && touch <run_dir>/baseline.jsonl <run_dir>/proposed.jsonl <run_dir>/unsafe.txt <run_dir>/miri.txt <run_dir>/experiments.jsonl
+mkdir -p <run_dir> && touch <run_dir>/baseline.jsonl <run_dir>/proposed.jsonl <run_dir>/unsafe.txt <run_dir>/miri-stacked.txt <run_dir>/miri-tree.txt <run_dir>/experiments.jsonl
 ```
 
 | File | Holds | Written |
@@ -163,22 +163,25 @@ mkdir -p <run_dir> && touch <run_dir>/baseline.jsonl <run_dir>/proposed.jsonl <r
 | `baseline.jsonl` | the existing code's diagnostics | once, before any edit |
 | `proposed.jsonl` | the proposal's diagnostics | after each applied revision |
 | `unsafe.txt` | the proposal's `unsafe` lines | after each applied revision |
-| `miri.txt` | Miri's output | only when `unsafe.txt` is not empty |
+| `miri-stacked.txt` | Miri's Stacked Borrows output | only when `unsafe.txt` is not empty |
+| `miri-tree.txt` | Miri's Tree Borrows output | only when `unsafe.txt` is not empty |
 | `experiments.jsonl` | the loop's history | one line after each `IR-2` (see *Experiment record*) |
 
 ```
 ./script/clippy -p <crate> --message-format=json > <run_dir>/baseline.jsonl 2> <run_dir>/baseline.err
 ./script/clippy -p <crate> --message-format=json > <run_dir>/proposed.jsonl 2> <run_dir>/proposed.err
 grep -n -w unsafe <each file the proposal changed> > <run_dir>/unsafe.txt
-# Miri is opt-in; install it once with script/setup-miri.
-cargo +nightly miri test -p <crate> > <run_dir>/miri.txt 2>&1 && echo miri-exit=0 >> <run_dir>/miri.txt || echo miri-exit=nonzero >> <run_dir>/miri.txt
+# Miri is opt-in; install it once with script/setup-miri. Both memory models
+# are required for an unsafe design; neither one alone is sufficient.
+cargo +nightly miri test -p <crate> > <run_dir>/miri-stacked.txt 2>&1 && echo miri-exit=0 >> <run_dir>/miri-stacked.txt || echo miri-exit=nonzero >> <run_dir>/miri-stacked.txt
+MIRIFLAGS="-Zmiri-tree-borrows" cargo +nightly miri test -p <crate> > <run_dir>/miri-tree.txt 2>&1 && echo miri-exit=0 >> <run_dir>/miri-tree.txt || echo miri-exit=nonzero >> <run_dir>/miri-tree.txt
 ```
 
 The clippy command exits nonzero whenever it reports anything (it denies
 warnings), and `grep` exits 1 when it finds nothing; neither is a failure of
-the capture. An empty `baseline.jsonl`, `proposed.jsonl` or `miri.txt` means that
-tool did not run; an empty `unsafe.txt` means the grep found no `unsafe` line
-or was not run, so run it after every applied revision.
+the capture. An empty `baseline.jsonl`, `proposed.jsonl`, or either Miri
+capture means that tool did not run; an empty `unsafe.txt` means the grep found
+no `unsafe` line or was not run, so run it after every applied revision.
 
 ### Compiler facts
 
@@ -186,7 +189,7 @@ Save the filter below verbatim as `<run_dir>/compiler-facts.jq` when the run
 directory is created, and run it after every capture:
 
 ```
-jq -n --rawfile baseline <run_dir>/baseline.jsonl --rawfile proposed <run_dir>/proposed.jsonl --rawfile unsafe_grep <run_dir>/unsafe.txt --rawfile miri <run_dir>/miri.txt --rawfile record <run_dir>/experiments.jsonl '$ARGS.named' | jq -c -f <run_dir>/compiler-facts.jq > <run_dir>/facts.json
+jq -n --rawfile baseline <run_dir>/baseline.jsonl --rawfile proposed <run_dir>/proposed.jsonl --rawfile unsafe_grep <run_dir>/unsafe.txt --rawfile miri_stacked <run_dir>/miri-stacked.txt --rawfile miri_tree <run_dir>/miri-tree.txt --rawfile record <run_dir>/experiments.jsonl '$ARGS.named' | jq -c -f <run_dir>/compiler-facts.jq > <run_dir>/facts.json
 ```
 
 ```jq
@@ -206,13 +209,21 @@ def tally: reduce .[] as $d ({}; .[$d | key] += 1);
 def beyond($seen): group_by(key)
   | map((length - ($seen[.[0] | key] // 0)) as $n | select($n > 0) | .[0] + {count:$n});
 def miri_status: if test("^\\s*$") then "not_run" elif test("Undefined Behavior") then "ub"
+  elif test("miri-exit=nonzero") then "failed"
   elif test("miri-exit=0\\s*$") then "passed" else "failed" end;
+def miri_overall($a; $b):
+  if $a == "ub" or $b == "ub" then "ub"
+  elif $a == "passed" and $b == "passed" then "passed"
+  elif $a == "not_run" and $b == "not_run" then "not_run"
+  else "failed" end;
 (.baseline | records) as $b | (.proposed | records) as $p | (.record | records) as $r
 | if all($r | to_entries[]; .value.iteration == .key + 1 and (.value.confirmed | type) == "number")
   then . else error("experiment record out of sequence or without a confirmed count") end
 | ($b | status) as $bs | ($p | status) as $ps
 | ($b | diagnostics) as $bd | ($p | diagnostics) as $pd
 | (if $ps == "ran" then $pd else $bd end) as $current
+| (.miri_stacked | miri_status) as $ms
+| (.miri_tree | miri_status) as $mt
 | [$bd[] | select(hard | not)] as $bl | [$pd[] | select(hard | not)] as $pl
 | {baseline_status:$bs, proposed_status:$ps,
    open_codes:($current | map(.code) | unique),
@@ -222,7 +233,9 @@ def miri_status: if test("^\\s*$") then "not_run" elif test("Undefined Behavior"
    resolved_lints:(if $ps == "ran" then $bl | beyond($pl | tally) else [] end),
    unsafe_lines:(.unsafe_grep | split("\n")
      | map(select(length > 0 and (test("^([^:]+:)?[0-9]+:\\s*//") | not)))),
-   miri:(.miri | miri_status)}
+   miri_stacked:$ms,
+   miri_tree:$mt,
+   miri:(miri_overall($ms; $mt))}
 | . + {gate:{baseline_status, proposed_status, open_codes, miri,
    compile_errors:(.compile_errors | length), new_lints:(.new_lints | length),
    unsafe_lines:(.unsafe_lines | length),
@@ -234,7 +247,10 @@ def miri_status: if test("^\\s*$") then "not_run" elif test("Undefined Behavior"
 - `baseline_status`, `proposed_status` — `ran`, `not_run` (the capture is empty or holds no build result), or `unexplained_failure` (the build failed and reported no diagnostic: a toolchain or dependency failure, not a finding).
 - `diagnostics`, `open_codes` — what is reported on the code as it now stands: the proposal's diagnostics once it has run, the baseline's before. With warnings denied every lint arrives at level `error`, so the filter tells compile errors from lints by code (`E` plus four digits, or no code at all), never by level.
 - `compile_errors`, `new_lints` (reported on the proposal more times than on the baseline, matched by code, file and message so that a moved line is not a new lint), `resolved_lints`.
-- `unsafe_lines` (comment lines dropped), `miri` (`not_run`, `passed`, `ub`, or `failed` when Miri did not run to completion).
+- `unsafe_lines` (comment lines dropped), `miri_stacked` and `miri_tree`
+  (`not_run`, `passed`, `ub`, or `failed` per memory model), and `miri` (the
+  aggregate: `passed` only when both models pass; `ub` if either reports UB;
+  `not_run` only when neither ran; otherwise `failed`).
 - `gate` — the statuses, the codes, the counts of the lists above, and `history` and `iteration` read from the experiment record. This object is what the two gates take. The filter refuses a record whose lines are out of sequence or lack a `confirmed` count.
 
 ## Gates
@@ -266,7 +282,7 @@ Type no count, status or code into an env.
 ### IR-2 — convergence
 
 ```lisp
-(begin (define codes-of (lambda (rows) (if (is_null rows) (list) (append (assoc! "diagnostic_codes" (car rows)) (codes-of (cdr rows)))))) (define without (lambda (xs ys) (if (is_null xs) (list) (if (member (car xs) ys) (without (cdr xs) ys) (cons (car xs) (without (cdr xs) ys)))))) (define confirmed-in (lambda (rows codes) (if (is_null rows) 0 (+ (if (and (not (is_null (assoc! "diagnostic_codes" (car rows)))) (is_null (without (assoc! "diagnostic_codes" (car rows)) codes))) 1 0) (confirmed-in (cdr rows) codes))))) (define open-in (lambda (rows) (if (is_null rows) (list) (if (member (assoc! "status" (car rows)) (list "fixed" "justified")) (open-in (cdr rows)) (cons (assoc! "guideline" (car rows)) (open-in (cdr rows))))))) (let ((open (assoc! "open_codes" gate)) (findings (append gaps edge_cases)) (history (assoc! "history" gate)) (iteration (assoc! "iteration" gate)) (miri (assoc! "miri" gate)) (has-unsafe (> (assoc! "unsafe_lines" gate) 0))) (let ((confirmed (confirmed-in findings open)) (unsupported (without (codes-of findings) open)) (open-guidelines (open-in guideline_violations))) (let ((series (append history (list confirmed))) (reasons (append (if (> (assoc! "compile_errors" gate) 0) (list "compile_errors") (list)) (if (> (assoc! "new_lints" gate) 0) (list "new_lints") (list)) (if (= (length reference_results) 0) (list "references_not_examined") (list)) (if (is_null open-guidelines) (list) (list "guideline_open")) (if (and has-unsafe (string= miri "ub")) (list "miri_ub") (list))))) (let ((n (length series))) (list (list "verdict" (cond ((> iteration 3) "stop_bound") ((or (not (string= (assoc! "baseline_status" gate) "ran")) (not (string= (assoc! "proposed_status" gate) "ran"))) "undetermined") ((and (not (is_null reasons)) (>= iteration 3)) "stop_bound") ((not (is_null reasons)) "continue") ((and (>= n 3) (< (* (- (nth (- n 2) series) (nth (- n 3) series)) (- (nth (- n 1) series) (nth (- n 2) series))) 0)) "oscillating") (t "converged"))) (list "reasons" reasons) (list "iteration" iteration) (list "confirmed" confirmed) (list "unsupported_citations" unsupported) (list "open_guidelines" open-guidelines) (list "notes" (if (and has-unsafe (member miri (list "not_run" "failed"))) (list "unsafe_not_miri_checked") (list)))))))))
+(begin (define codes-of (lambda (rows) (if (is_null rows) (list) (append (assoc! "diagnostic_codes" (car rows)) (codes-of (cdr rows)))))) (define without (lambda (xs ys) (if (is_null xs) (list) (if (member (car xs) ys) (without (cdr xs) ys) (cons (car xs) (without (cdr xs) ys)))))) (define confirmed-in (lambda (rows codes) (if (is_null rows) 0 (+ (if (and (not (is_null (assoc! "diagnostic_codes" (car rows)))) (is_null (without (assoc! "diagnostic_codes" (car rows)) codes))) 1 0) (confirmed-in (cdr rows) codes))))) (define open-in (lambda (rows) (if (is_null rows) (list) (if (member (assoc! "status" (car rows)) (list "fixed" "justified")) (open-in (cdr rows)) (cons (assoc! "guideline" (car rows)) (open-in (cdr rows))))))) (let ((open (assoc! "open_codes" gate)) (findings (append gaps edge_cases)) (history (assoc! "history" gate)) (iteration (assoc! "iteration" gate)) (miri (assoc! "miri" gate)) (has-unsafe (> (assoc! "unsafe_lines" gate) 0))) (let ((confirmed (confirmed-in findings open)) (unsupported (without (codes-of findings) open)) (open-guidelines (open-in guideline_violations))) (let ((series (append history (list confirmed))) (reasons (append (if (> (assoc! "compile_errors" gate) 0) (list "compile_errors") (list)) (if (> (assoc! "new_lints" gate) 0) (list "new_lints") (list)) (if (= (length reference_results) 0) (list "references_not_examined") (list)) (if (is_null open-guidelines) (list) (list "guideline_open")) (if (and has-unsafe (string= miri "ub")) (list "miri_ub") (list)) (if (and has-unsafe (not (string= miri "passed")) (not (string= miri "ub"))) (list "miri_not_passed") (list))))) (let ((n (length series))) (list (list "verdict" (cond ((> iteration 3) "stop_bound") ((or (not (string= (assoc! "baseline_status" gate) "ran")) (not (string= (assoc! "proposed_status" gate) "ran"))) "undetermined") ((and (not (is_null reasons)) (>= iteration 3)) "stop_bound") ((not (is_null reasons)) "continue") ((and (>= n 3) (< (* (- (nth (- n 2) series) (nth (- n 3) series)) (- (nth (- n 1) series) (nth (- n 2) series))) 0)) "oscillating") (t "converged"))) (list "reasons" reasons) (list "iteration" iteration) (list "confirmed" confirmed) (list "unsupported_citations" unsupported) (list "open_guidelines" open-guidelines) (list "notes" (list))))))))
 ```
 
 - env: `{ "gate": <facts.json's gate>, "gaps": <challenge output>, "edge_cases": <challenge output>, "guideline_violations": <design output>, "reference_results": <the list passed to the challenge render> }`
@@ -294,18 +310,22 @@ Type no count, status or code into an env.
   {"gate":"IR-2","case":"oscillation-4-1","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":["clippy::ptr_arg"],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_lines":0,"history":[4,1],"iteration":3},"gaps":[{"gap":"a","diagnostic_codes":["clippy::ptr_arg"]},{"gap":"b","diagnostic_codes":["clippy::ptr_arg"]}],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"oscillating","reasons":[],"iteration":3,"confirmed":2,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
   {"gate":"IR-2","case":"oscillation-4-3","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":["clippy::ptr_arg"],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_lines":0,"history":[4,3],"iteration":3},"gaps":[{"gap":"a","diagnostic_codes":["clippy::ptr_arg"]},{"gap":"b","diagnostic_codes":["clippy::ptr_arg"]}],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"converged","reasons":[],"iteration":3,"confirmed":2,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
   {"gate":"IR-2","case":"oscillation-2-2","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":["clippy::ptr_arg"],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_lines":0,"history":[2,2],"iteration":3},"gaps":[{"gap":"a","diagnostic_codes":["clippy::ptr_arg"]},{"gap":"b","diagnostic_codes":["clippy::ptr_arg"]}],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"converged","reasons":[],"iteration":3,"confirmed":2,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
-  {"gate":"IR-2","case":"unsafe-not-run","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_lines":1,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"converged","reasons":[],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":["unsafe_not_miri_checked"]}}
-  {"gate":"IR-2","case":"unsafe-failed","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"failed","compile_errors":0,"new_lints":0,"unsafe_lines":1,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"converged","reasons":[],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":["unsafe_not_miri_checked"]}}
+  {"gate":"IR-2","case":"unsafe-not-run","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_lines":1,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"continue","reasons":["miri_not_passed"],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
+  {"gate":"IR-2","case":"unsafe-failed","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"failed","compile_errors":0,"new_lints":0,"unsafe_lines":1,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"continue","reasons":["miri_not_passed"],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
   {"gate":"IR-2","case":"unsafe-passed","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"passed","compile_errors":0,"new_lints":0,"unsafe_lines":1,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"converged","reasons":[],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
   ```
 - Run it after every challenge. `verdict`, in the form's clause order:
   - `stop_bound` — this would be a fourth iteration, or it is the third and `reasons` is not empty. Stop; report the reasons to the operator.
   - `undetermined` — the baseline or the proposal did not run (the proposal was not applied, or its build failed without a diagnostic). Never converged: report the design as unverified. If the cause is a failed capture, repeat the capture once and run the gate again.
-  - `continue` — `reasons` lists what is open: `compile_errors`, `new_lints`, `references_not_examined` (no `find_references` output was passed), `guideline_open` (`open_guidelines` names the rows neither `fixed` nor `justified`), `miri_ub`. Write the experiment record and re-enter inquiry.
+  - `continue` — `reasons` lists what is open: `compile_errors`, `new_lints`, `references_not_examined` (no `find_references` output was passed), `guideline_open` (`open_guidelines` names the rows neither `fixed` nor `justified`), `miri_ub` (either memory model reported undefined behavior), and `miri_not_passed` (an `unsafe` design does not have a clean pass from both memory models). Write the experiment record and re-enter inquiry.
   - `oscillating` — the confirmed-finding count went up then down, or down then up, across the last three iterations. Goes to the operator rather than looping.
   - `converged`.
 - `confirmed` counts the gaps and edge cases whose cited codes are all in `open_codes`; a finding with an empty citation list is unconfirmed. `unsupported_citations` lists cited codes the compiler did not report: those findings are unconfirmed, and the report says so.
-- `notes` carries `unsafe_not_miri_checked` when the proposal has `unsafe` lines and Miri did not pass or report: a `converged` verdict with that note is reported as converged with `unsafe` soundness unchecked.
+- `notes` is retained as an empty compatibility field. A converged verdict with
+  `unsafe` lines now requires `miri` to be `passed`, which the compiler-facts
+  filter emits only when both memory models pass. `miri_not_passed` and
+  `miri_ub` block convergence instead of producing an `unsafe_not_miri_checked`
+  note.
 - The gate checks that a `find_references` output was passed, not what it says, and that a guideline row is marked `fixed` or `justified`, not whether the justification is sound. Those remain judgment.
 
 ## Experiment record
