@@ -9662,6 +9662,182 @@ mod internal_tests {
         );
     }
 
+    struct TestDelegationHost;
+
+    impl crate::tools::NativeGoalHost for TestDelegationHost {
+        fn prepare_delegation(
+            &self,
+            _actor: hkask_types::WebID,
+            _native_thread_actor: bool,
+            contract: &hkask_kata_kanban::DelegationContract,
+        ) -> Result<crate::tools::delegation_approval::NativeDelegationPrompt, String> {
+            Ok(crate::tools::delegation_approval::NativeDelegationPrompt {
+                message: "Approve the exact synthetic delegation envelope".into(),
+                board_id: "board-1".into(),
+                goal_id: "goal-1".into(),
+                spec_digest: contract.task.specification_digest.clone(),
+            })
+        }
+
+        fn prepare(
+            &self,
+            _goal_id: &str,
+            _actor: hkask_types::WebID,
+            _evidence: &[crate::tools::NativeGoalEvidence],
+            _correction: bool,
+        ) -> Result<crate::tools::NativeGoalPrompt, String> {
+            Err("unused".into())
+        }
+
+        fn submit(
+            &self,
+            _submission: crate::tools::NativeGoalSubmission,
+        ) -> Result<serde_json::Value, String> {
+            Err("unused".into())
+        }
+    }
+
+    #[gpui::test]
+    async fn test_native_spawn_agent_durable_prompt_reaches_acp_thread(cx: &mut TestAppContext) {
+        use language_model::{LanguageModelToolUse, LanguageModelToolUseInput};
+
+        let fake = init_test(cx);
+        let (connection, agent, _project, acp_thread, _fs) = setup_native_agent_session(cx).await;
+        let session_id = acp_thread.read_with(cx, |thread, _| thread.session_id().clone());
+        let thread = cx.update(|cx| native_thread_for_session(&agent, &session_id, cx));
+        let model = fake.model("fake");
+        let environment = Rc::new(NativeThreadEnvironment {
+            agent: agent.downgrade(),
+            thread: thread.downgrade(),
+            acp_thread: acp_thread.downgrade(),
+        });
+        thread.update(cx, |thread, cx| {
+            thread.set_model(model.clone(), cx);
+            thread.remove_tool(crate::tools::SpawnAgentTool::NAME);
+            thread.add_tool(crate::tools::SpawnAgentTool::new_with_native_goal_host(
+                environment,
+                Arc::new(TestDelegationHost),
+            ));
+        });
+
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../kask/registry/evals/kanban-task-management/delegation/stage-a/base/contract.co-managed.json"
+    ))
+    .expect("contract fixture");
+        let input = json!({
+            "label": "Synthetic worker",
+            "message": "bounded work",
+            "prompt_variant": "full",
+            "isolate_memory": true,
+            "report_contract": true,
+            "delegation_contract": contract,
+        });
+        let (receipt, _completion) = cx.update(|cx| {
+            connection.submit_native(session_id.clone(), Some(vec!["delegate".into()]), cx)
+        });
+        receipt.await.expect("prompt accepted");
+        cx.run_until_parked();
+        let request = fake
+            .pending_completions_for(&model)
+            .pop()
+            .expect("model request");
+        fake.send_event(
+            &model,
+            &request,
+            LanguageModelCompletionEvent::ToolUse(LanguageModelToolUse {
+                id: "spawn-1".into(),
+                name: "spawn_agent".into(),
+                raw_input: input.to_string(),
+                input: LanguageModelToolUseInput::Json(input),
+                is_input_complete: true,
+                thought_signature: None,
+            }),
+        );
+        fake.end_stream(&model, &request);
+        cx.run_until_parked();
+
+        let requests = acp_thread.read_with(cx, |thread, _| {
+            thread
+                .pending_permission_requests()
+                .map(|request| (request.id, request.legacy_kind()))
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            requests
+                .iter()
+                .any(|(_, kind)| { *kind == Some(acp_thread::AuthorizationKind::ActionChoice) }),
+            "durable spawn_agent approval must reach the AcpThread: {requests:?}"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_handle_thread_events_installs_action_choice_authorization(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+        let (_connection, agent, _project, acp_thread, _fs) = setup_native_agent_session(cx).await;
+        let (events_tx, events_rx) = mpsc::unbounded::<Result<ThreadEvent>>();
+        let bridge_task = cx.update(|cx| {
+            NativeAgentConnection::handle_thread_events(
+                events_rx,
+                acp_thread.downgrade(),
+                Some(agent.downgrade()),
+                cx,
+            )
+        });
+        let (response_tx, _response_rx) = futures::channel::oneshot::channel();
+        events_tx
+            .unbounded_send(Ok(ThreadEvent::ToolCallAuthorization(
+                ToolCallAuthorization {
+                    tool_call: acp_v2::ToolCallUpdate::new(acp_v2::ToolCallId::new(
+                        "0:action-choice",
+                    ))
+                    .title("Delegation envelope approval")
+                    .content(vec![acp_v2::ToolCallContent::from(
+                        "Approve the exact synthetic delegation envelope",
+                    )]),
+                    options: acp_thread::PermissionOptions::Flat(vec![
+                        acp_v2::PermissionOption::new(
+                            "approve_envelope",
+                            "Approve envelope",
+                            acp_v2::PermissionOptionKind::AllowOnce,
+                        ),
+                        acp_v2::PermissionOption::new(
+                            "reject_envelope",
+                            "Reject envelope",
+                            acp_v2::PermissionOptionKind::RejectOnce,
+                        ),
+                    ]),
+                    response: response_tx,
+                    context: None,
+                    kind: acp_thread::AuthorizationKind::ActionChoice,
+                },
+            )))
+            .expect("authorization event");
+        cx.run_until_parked();
+
+        let request_id = acp_thread.read_with(cx, |thread, _| {
+            thread
+                .pending_permission_requests()
+                .find(|request| {
+                    request.legacy_kind() == Some(acp_thread::AuthorizationKind::ActionChoice)
+                })
+                .map(|request| request.id)
+        });
+        assert!(
+            request_id.is_some(),
+            "ActionChoice authorization must be installed on the AcpThread"
+        );
+
+        events_tx
+            .unbounded_send(Ok(ThreadEvent::Stop(acp_v2::StopReason::EndTurn)))
+            .expect("stop event");
+        assert_eq!(
+            bridge_task.await.expect("bridge completes cleanly"),
+            acp_v2::StopReason::EndTurn
+        );
+    }
+
     #[gpui::test]
     async fn test_threads_flushed_to_database_on_app_quit(cx: &mut TestAppContext) {
         init_test(cx);
