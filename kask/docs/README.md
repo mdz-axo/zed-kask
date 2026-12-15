@@ -1,8 +1,8 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-13
-version: "2.16.0"
+last_updated: 2026-12-14
+version: "2.16.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -10,7 +10,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 # zed-kask Documentation
 
-> **zed-kask** is a **minimal-cost divergence** fork of the [Zed editor](https://zed.dev) with the hKask agent platform compiled in-process: it minimizes ongoing upstream-merge, maintenance, and cognitive cost while keeping `kask/` additive and registering every Zed-side seam or elimination in [`DIVERGENCE.md`](../../DIVERGENCE.md). The agent runtime, skills, Regulation nervous system, and sovereign memory run inside the editor as native surfaces; 11 managed MCP servers are launched as child processes over stdio by the governed `McpRuntime` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).
+> **zed-kask** is a **minimal-cost divergence** fork of the [Zed editor](https://zed.dev) with the hKask agent platform compiled in-process: it minimizes ongoing upstream-merge, maintenance, and cognitive cost while keeping `kask/` additive and registering every Zed-side seam or elimination in [`DIVERGENCE.md`](../../DIVERGENCE.md). The agent runtime, skills, Regulation nervous system, and sovereign memory run inside the editor as native surfaces; 12 managed MCP servers are launched as child processes over stdio by the governed `McpRuntime` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).
 
 **Canonical reference:** [`architecture/zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) describes the composition root and current crate inventory. The authoritative integration surface is [`DIVERGENCE.md`](../../DIVERGENCE.md), which lists current and retired numbered seams (retired numbers are never reused).
 
@@ -18,7 +18,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 **Per-crate docs:** [`diataxis/INDEX.md`](diataxis/INDEX.md) lists 16 retained artifacts across 8 cross-cutting sets. Eight tutorials were folded on 2026-09-16; on 2026-09-28 the eight per-crate how-to documents were folded into their set references (each reference gained a Procedures section) and the hkask-tool-port explanation was folded into its reference (that set was later deleted with its crate on 2026-11-07, commit `9b6b648a20`); `diataxis/hkask-mcp-server/tutorial.md` is the one retained tutorial.
 
-**Corpus size (measured 2026-12-13):** 72 Markdown documents plus one live YAML inventory, 73 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number). Cap and target: **fewer than 80 files**, working target 70. The 2026-12-01 doc-update pass deleted the completed tree-sitter adoption proposal, relocated `prompt-enhance-regression.md` beside its skill, folded the two private-inference plans into one contract (now `architecture/zed-host-architecture-plan.md` §15), and relocated `fish-papers/` (the operator's own papers, previously gitignored in-tree) to `~/Documents/zk-data/fish-papers/`. The 2026-12-03 condensation folded the four-component refactor record into
+**Corpus size (measured 2026-12-14):** 73 Markdown documents plus one live YAML inventory, 74 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number). Cap and target: **fewer than 80 files**, working target 70. The 2026-12-01 doc-update pass deleted the completed tree-sitter adoption proposal, relocated `prompt-enhance-regression.md` beside its skill, folded the two private-inference plans into one contract (now `architecture/zed-host-architecture-plan.md` §15), and relocated `fish-papers/` (the operator's own papers, previously gitignored in-tree) to `~/Documents/zk-data/fish-papers/`. The 2026-12-03 condensation folded the four-component refactor record into
 the refactor-architecture audit and the patterns routing benchmark into
 the `patterns` skill's design record; the design record was retired into
 `.agents/skills/patterns/` on 2026-12-11. The compact Curator behavioral verification plan was added
@@ -87,7 +87,7 @@ The 2026-12-09 release-prep pass removed six implemented or point-in-time resear
 | [`reference/mcp-servers/research.md`](reference/mcp-servers/research.md) | Research server — web retrieval, evidence scoring, run ledger, and paper identity (11 tools). |
 | [`reference/mcp-servers/scenarios.md`](reference/mcp-servers/scenarios.md) | Scenarios server — Schwartz/Tetlock pipeline, equity forecast loop, EQM scoring, and MCDA weighting (28 tools). |
 | [`reference/mcp-servers/wallet.md`](reference/mcp-servers/wallet.md) | Wallet server — Cashu e-cash + Lightning NWC with mandatory native GPUI spend approval, including WoN settlement verification and approval (11 tools). |
-| [`reference/skills/README.md`](reference/skills/README.md) | Registry of 68 skills, 63 template namespaces, and 254 `.j2` resources. |
+| [`reference/skills/README.md`](reference/skills/README.md) | Registry of 68 skills, 63 template namespaces, and 259 `.j2` resources. |
 | [`loop-register.md`](loop-register.md) | Loop audit register — 25 system loops with audit verdicts, three-layer (A/B/C) classifications, INV1–INV6 alignment verdicts, and the change-log ledger. |
 | [`reference/kask-settings.md`](reference/kask-settings.md) | Kask settings and environment reference. |
 | [`reference/lisp-eval-dialect.md`](reference/lisp-eval-dialect.md) | Sandboxed `lisp_eval` dialect and `form`/`env` contract. |
@@ -127,7 +127,7 @@ The 2026-12-09 release-prep pass removed six implemented or point-in-time resear
 - [x] Internal links target retained documents — zero broken relative links across all Markdown files (re-swept 2026-12-05 after the WoN/rubric recomposition).
 - [x] Diagram metadata has unique-ID/location registry parity (77 records; `DIAG-BRIDGE-008` and `DIAG-NOSTR-GIT-001` verified 2026-12-13).
 - [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (re-checked 2026-12-09 for the release-prep recomposition and the 48-hour alert/regulation surface shifts; the full-corpus sweep records `0 rotted`, `0 @sym mismatches`, `0 anchor errors`).
-- [x] Document count is 73 in the tracked tree (measured 2026-12-13: 72 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
+- [x] Document count is 74 in the tracked tree (measured 2026-12-14: 73 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
 
 ## See also
 

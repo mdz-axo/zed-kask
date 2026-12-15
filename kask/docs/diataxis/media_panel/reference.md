@@ -1,8 +1,8 @@
 ---
 title: "media_panel — Reference: Media Viewer Interaction Model"
 audience: [developers extending the media panel or media widget]
-last_updated: 2026-12-11
-version: "3.5.1"
+last_updated: 2026-12-14
+version: "3.5.2"
 status: "Active"
 domain: "Media"
 mds_categories: [domain, composition, lifecycle]
@@ -377,7 +377,7 @@ screen share on open; the header toggle restores it in one click (:2488).
   `crates/media_panel/src/media_viewer/wire.rs:1542`), speaker
   labels, highlight overlays, and cut line-through marks. The sub-surface's
   media body is the RECORDING's (`workspace_media_body`,
-  `crates/media_panel/src/media_viewer/transcript.rs:2904`):
+  `crates/media_panel/src/media_viewer/transcript.rs:2880`):
   a transcript linked to a live gallery recording renders the recording's
   asset body — a video-keyed transcript plays the video; an unlinked
   transcript falls to its stored media path, keeping the transcript and

@@ -1,8 +1,8 @@
 ---
 title: "Skill Registry — Reference"
 audience: [developers, skill-authors, agents]
-last_updated: 2026-12-11
-version: "0.48.0"
+last_updated: 2026-12-14
+version: "0.48.2"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, composition]
@@ -19,7 +19,7 @@ mds_categories: [domain, composition]
 > - `lisp_eval` — sandboxed Lisp for skill-directed deterministic checks; no I/O/`eval`/network.
 >   Native background decode/evaluation uses `eval_sandboxed_with_cancellation`, one monotonic
 >   flag, mandatory teardown, cleanup join and publication/weak pending-owner guards; raw/pure
->   APIs are unchanged (`kask/crates/hkask-lisp/src/hkask_lisp.rs:2595@eval_sandboxed_with_cancellation`;
+>   APIs are unchanged (`kask/crates/hkask-lisp/src/hkask_lisp.rs:2634@eval_sandboxed_with_cancellation`;
 >   `crates/agent/src/tools/lisp_eval_tool.rs:384@LispEvalTool::run`). Defaults remain 100000 steps /
 >   depth 1024 (`crates/agent/src/tools/lisp_eval_tool.rs:301@default_max_steps`, `crates/agent/src/tools/lisp_eval_tool.rs:305@default_max_depth`). Titles read
 >   form only; copying/display stay foreground. [Bounds and nonpreemptible phases](../lisp-eval-dialect.md#numeric-admission-and-limits)
@@ -45,7 +45,7 @@ mds_categories: [domain, composition]
 > containing a `SKILL.md` file with YAML frontmatter (`name`, `description`, required `audience` in
 > `{user, platform, curator}`, optional `core: true`, optional `dependencies: [...]`, and optional
 > `disable-model-invocation: true`) plus a markdown body of process instructions. **68 skills** are
-> authored here and available in every zed-kask install. **254 Jinja2 templates across 63
+> authored here and available in every zed-kask install. **259 Jinja2 templates across 63
 > template namespaces** remain under `kask/registry/templates/` for use by `render_template`; these
 > are companion resources, not the source of truth for skill execution.
 
@@ -63,7 +63,7 @@ carrier of the loop itself.
 
 ---
 
-## Registry counts (re-verified 2026-12-11)
+## Registry counts (re-verified 2026-12-14)
 
 | Surface | Count | Notes |
 |---------|-------|-------|
@@ -71,8 +71,8 @@ carrier of the loop itself.
 | Core skills (`core: true` → `CORE_SKILL_NAMES`) | **9** | Derived at build time in `crates/agent_skills/build.rs`: `algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`. Runtime-locked (re-seeded on startup, unshadowable, pre-authorized, non-editable in UI) and closed under `dependencies:` (Rule 3). |
 | Audience breakdown (`audience:`) | **42 `user` · 19 `platform` · 7 `curator`** | Enforced on all 68 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
 | Declared composition edges (`dependencies:`) | **23 / 68 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
-| Template namespaces (`kask/registry/templates/*/`) | **63** (**254** `.j2` templates) | Companion Jinja2 resources for `render_template` (61 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
-| Executable Lisp gate receipts (`lisp-receipts`) | **66 / 68 skills** (**241** fenced blocks; checker parses **322** candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 323 files scanned). The 2 skills without a fenced Lisp gate are `grill-me` (4 authored `jq -ce` filters tested by `cargo test -p agent --lib grill_`) and `program-manager` (pure operating discipline). |
+| Template namespaces (`kask/registry/templates/*/`) | **63** (**259** `.j2` templates) | Companion Jinja2 resources for `render_template` (61 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
+| Executable Lisp gate receipts (`lisp-receipts`) | **65 / 68 skills** (**214** fenced blocks; checker parses **326** candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 328 files scanned). The 3 skills without a fenced receipt in `SKILL.md` are `elicit-rubric`, `grill-me`, and `program-manager`. |
 
 **The SKILL.md is the source of truth.** A skill is its `SKILL.md`. Template crates are
 read-only resources the skill body may reference via `render_template`.
@@ -90,9 +90,9 @@ discovery and Settings > Skills grouping without gating availability.
 
 ---
 
-## Skills (67)
+## Skills (68)
 
-### Capabilities you invoke (40)
+### Capabilities you invoke (42)
 
 The bench instruments — what a zed-kask user (the principal investigator) invokes for their research, coding, and creative work.
 
@@ -112,6 +112,7 @@ The bench instruments — what a zed-kask user (the principal investigator) invo
 | Skill | Purpose |
 |-------|---------|
 | `transcript-reel` | Source-linked research recordings: transcribe, correct, annotate, search lexically with citations, select highlights, render excerpts/reels, and export |
+| `listen` | Authorized offline conversation-source copies: create the immutable copy under an approval gate, map evidence, propose approved downstream intakes, and collaborate on context-aware reply drafts for manual copy/paste only; no live-client access, decryption, or sending |
 | `writing-style` | Compose or rewrite prose from curated style corpora and validate the result against measured style centroids |
 | `co-composition` | Author-directed co-composition for narrative fiction and expository prose: GOLEM v1.1 post-draft state extraction preserving human-authored codex lines, advisory epistemic-leak and continuity instruments (`CC-1`), blocking privacy/preservation/accepted-edit gates (`CC-2`/`CC-4`/`CC-5`), decoupled craft review, and optional delegation to `writing-style` |
 | `composition-partner` | Author-directed composition partner for planning, drafting, revision, review, and graph maintenance; the author sets scope and accepts or rejects edits while the agent may write prose, propose options, run revision passes, and maintain the graph at whatever scope the author delegates |

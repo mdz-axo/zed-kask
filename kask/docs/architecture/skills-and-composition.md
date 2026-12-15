@@ -1,8 +1,8 @@
 ---
 title: "Agent System and Skills — Prompt Surfaces, Skill Anatomy, and Composition"
 audience: [architects, developers, agents]
-last_updated: 2026-12-11
-version: "2.6.0"
+last_updated: 2026-12-14
+version: "2.6.1"
 status: "Active"
 domain: "architecture"
 mds_categories: [composition, trust, domain, curation]
@@ -497,7 +497,7 @@ A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kas
 - **`SKILL.md`** has YAML frontmatter and a markdown body. The body is the process instructions the model reads and follows when the skill is invoked. This is the source of truth — there is no derived manifest.
   - **Frontmatter contract (`crates/agent_skills/build.rs`, `crates/agent_skills/agent_skills.rs`):**
     - `name` (required, matches directory name) and `description` (required, ≤ 1024 bytes).
-    - `audience` (required on all shipped skills): `user` (40), `platform` (19), or `curator` (7). Labels purpose without gating availability; Settings > Skills groups skills into ordered non-empty sections (`User`, `Platform`, `Curator`, `Other`) via `crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`.
+    - `audience` (required on all shipped skills): `user` (42), `platform` (19), or `curator` (7). Labels purpose without gating availability; Settings > Skills groups skills into ordered non-empty sections (`User`, `Platform`, `Curator`, `Other`) via `crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`.
     - `core: true` (optional, bare boolean): marks the 9 system-critical Curator/infrastructure skills (`algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`), compiled into `CORE_SKILL_NAMES`. Core skills are re-seeded and content-verified on startup, unshadowable by project-local or user-global skills, pre-authorized in `SkillTool::run`, and locked in Settings > Skills.
     - `dependencies: [...]` (optional YAML list): skill names composed by this skill (currently declared on 23/68 skills). Validated at build time in `build.rs` for target existence, uniqueness, no self-dependencies, and **core delegation closure** (every dependency of a `core: true` skill must also be `core: true`), and checked fail-fast at invocation time by `SkillTool::run`.
     - `disable-model-invocation: true` (optional): prevents autonomous model invocation while keeping explicit user invocation available.
@@ -551,7 +551,7 @@ Invoke the skill-listing surface from the agent panel. The output shows the skil
 
 ### Skill Auditing
 
-Run the on-disk skill verification suite to check all **68 skills** and **254 `.j2` templates** (66/68 skills carry **241** executable `lisp-receipts` fences across the skill bodies; the on-disk checker parses **322** Lisp candidates with 0 defects; the 2 skills without a fenced Lisp gate are `grill-me` with 4 cargo-tested `jq -ce` filters and `program-manager`):
+Run the on-disk skill verification suite to check all **68 skills** and **259 `.j2` templates** (65/68 skills carry **214** executable `lisp-receipts` fences across the skill bodies; the on-disk checker parses **326** Lisp candidates with 0 defects; the 3 skills without a fenced Lisp gate in `SKILL.md` are `elicit-rubric`, `grill-me`, and `program-manager`):
 - `kask/scripts/check-skill-lisp-forms.sh` — parses every Lisp candidate and evaluates every `lisp-receipts` block against `hkask-lisp`
 - `kask/scripts/check-skill-crossrefs.sh` — verifies skill↔template and retired-skill cross-references
 - `kask/scripts/check-skill-crate-refs.sh` — verifies crate references against the workspace
@@ -686,9 +686,9 @@ A skill body may describe convergence criteria. The model self-iterates:
 
 The convergence signal is typically produced by a `lisp_eval` call that deterministically computes a gap score from the model's output. The model reads the score and decides whether to iterate.
 
-### Skill Inventory and Composition Topology (66 Skills)
+### Skill Inventory and Composition Topology (68 Skills)
 
-Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (23 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (254 `.j2` resources across 63 namespaces) and `lisp_eval` (66/68 skills with 241 executable `lisp-receipts` fences) as deterministic scaffolding:
+Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (23 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (259 `.j2` resources across 63 namespaces) and `lisp_eval` (65/68 skills with 214 executable `lisp-receipts` fences) as deterministic scaffolding:
 
 ```mermaid
 flowchart TD
