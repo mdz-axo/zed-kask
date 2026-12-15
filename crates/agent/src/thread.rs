@@ -4817,7 +4817,7 @@ impl Thread {
             // drop (rate-limit permit release), and partial-input
             // abandonment.
             let crate::turn_loop::StreamOutcome {
-                mut tool_results,
+                tool_results,
                 early_tool_results,
                 error,
                 refusal_error,
@@ -4850,44 +4850,22 @@ impl Thread {
 
             let end_turn = tool_results.is_empty() && early_tool_results.is_empty();
 
-            for (owning_message_ix, tool_result) in early_tool_results {
-                Self::process_tool_result(
-                    this,
-                    event_stream,
-                    prompt_id,
-                    user_message_id,
-                    cx,
-                    owning_message_ix,
-                    tool_result,
-                    &mut cancellation_rx,
-                )?;
-            }
-            while let Some((owning_message_ix, tool_result)) = tool_results.next().await {
-                Self::process_tool_result(
-                    this,
-                    event_stream,
-                    prompt_id,
-                    user_message_id,
-                    cx,
-                    owning_message_ix,
-                    tool_result,
-                    &mut cancellation_rx,
-                )?;
-            }
-
-            let _ = this.update(cx, |this, cx| {
-                if this.owns_pending_message(event_stream) {
-                    if cancelled || *cancellation_rx.borrow() {
-                        this.kask.on_user_canceled();
-                    } else if error.is_some() {
-                        // The provider failed after emitting a partial tool
-                        // call. Keep any more specific cause already recorded
-                        // (truncation or sibling failure).
-                        this.kask.on_provider_stream_failed();
-                    }
-                    this.flush_pending_message(cx);
-                }
-            });
+            // Tool-result leg (moved to turn_loop::process_tool_results):
+            // drain the early and in-flight results, then flush the pending
+            // message with its cancellation or provider-failure marks.
+            crate::turn_loop::process_tool_results(
+                this,
+                event_stream,
+                prompt_id,
+                user_message_id,
+                tool_results,
+                early_tool_results,
+                cancelled,
+                error.as_ref(),
+                &mut cancellation_rx,
+                cx,
+            )
+            .await?;
 
             if cancelled || *cancellation_rx.borrow() {
                 log::debug!("Turn cancelled by user, exiting");
@@ -5649,7 +5627,7 @@ impl Thread {
     /// Enqueue a tool result that will be delivered asynchronously. The task
     /// is polled on each outer-loop iteration; once it completes, the result is
     /// injected as a synthetic user message containing the tool result.
-    fn process_tool_result(
+    pub(crate) fn process_tool_result(
         this: &WeakEntity<Thread>,
         event_stream: &ThreadEventStream,
         // zed-kask: D1 (H6) — the fork gates on event-stream ownership, not
@@ -7075,7 +7053,7 @@ impl Thread {
             .unwrap_or_default()
     }
 
-    fn owns_pending_message(&self, event_stream: &ThreadEventStream) -> bool {
+    pub(crate) fn owns_pending_message(&self, event_stream: &ThreadEventStream) -> bool {
         self.pending_message_owner
             .ptr_eq(&Rc::downgrade(&event_stream.lisp_completions))
     }
@@ -7084,7 +7062,7 @@ impl Thread {
         self.pending_message.get_or_insert_default()
     }
 
-    fn flush_pending_message(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn flush_pending_message(&mut self, cx: &mut Context<Self>) {
         let Some(mut message) = self.pending_message.take() else {
             return;
         };

@@ -902,4 +902,79 @@ mod tests {
         assert!(arm.contains(flag_call));
         assert!(arm.contains(fail_call));
     }
+
+    #[test]
+    fn tool_result_leg_drains_and_flushes() {
+        // Source-structure pin for the tool-result leg: the drain calls
+        // process_tool_result for both early and in-flight results, and the
+        // flush block marks cancellation vs provider failure before
+        // flushing (concat-assembled needles; the assembled forms cannot
+        // appear in this test's own source).
+        let source = include_str!("turn_loop.rs");
+        assert!(source.contains(concat!("Thread::process_tool", "_result(")));
+        assert!(source.contains(concat!(
+            "while let Some((owning_message_ix",
+            ", tool_result))"
+        )));
+        assert!(source.contains(concat!("this.kask.on_user_", "canceled();")));
+        assert!(source.contains(concat!("this.kask.on_provider_stream_", "failed();")));
+        assert!(source.contains(concat!("this.flush_pending_", "message(cx);")));
+    }
+}
+
+/// The tool-result leg: drain the early (pre-stream-end) and in-flight tool
+/// results through `process_tool_result`, then flush the pending message with
+/// its cancellation or provider-failure marks. Behavior unchanged from the
+/// inline block it replaces.
+pub(crate) async fn process_tool_results(
+    this: &WeakEntity<Thread>,
+    event_stream: &ThreadEventStream,
+    prompt_id: &PromptId,
+    user_message_id: Option<&ClientUserMessageId>,
+    mut tool_results: stream::FuturesUnordered<Task<(usize, LanguageModelToolResult)>>,
+    early_tool_results: Vec<(usize, LanguageModelToolResult)>,
+    cancelled: bool,
+    error: Option<&LanguageModelCompletionError>,
+    cancellation_rx: &mut watch::Receiver<bool>,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    for (owning_message_ix, tool_result) in early_tool_results {
+        Thread::process_tool_result(
+            this,
+            event_stream,
+            prompt_id,
+            user_message_id,
+            cx,
+            owning_message_ix,
+            tool_result,
+            cancellation_rx,
+        )?;
+    }
+    while let Some((owning_message_ix, tool_result)) = tool_results.next().await {
+        Thread::process_tool_result(
+            this,
+            event_stream,
+            prompt_id,
+            user_message_id,
+            cx,
+            owning_message_ix,
+            tool_result,
+            cancellation_rx,
+        )?;
+    }
+
+    let _ = this.update(cx, |this, cx| {
+        if this.owns_pending_message(event_stream) {
+            if cancelled || *cancellation_rx.borrow() {
+                this.kask.on_user_canceled();
+            } else if error.is_some() {
+                // The provider failed after emitting a partial tool
+                // call. Keep any more specific cause already recorded
+                // (truncation or sibling failure).
+                this.kask.on_provider_stream_failed();
+            }
+            this.flush_pending_message(cx);
+        }
+    });
+    Ok(())
 }
