@@ -93,9 +93,18 @@ impl TurnHook for AffordanceHook {
         let HookCall::BeforeModelRequest(ctx) = call else {
             return Ok(HookOutcome::Continue);
         };
+        // Skipped on compact/private/isolated profiles (the affordance
+        // injector embeds through the configured cloud port) and on rounds
+        // where injection is not allowed (tool-results/summarization rounds)
+        // — matching MemoryInjectionHook: the affordance is delivered with
+        // the user's prompt, not re-appended to every tool round (adjudicated
+        // 2026-12-14: the pre-extraction D94 block had the same profile guards
+        // but also re-injected per round; the per-round repeat was design
+        // debt, not intent — no test pinned it).
         if ctx.compact_profile
             || ctx.private_context
             || ctx.memory_isolated
+            || !ctx.inject_allowed
             || ctx.user_prompt.is_empty()
         {
             return Ok(HookOutcome::Continue);
