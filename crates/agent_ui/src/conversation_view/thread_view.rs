@@ -11086,6 +11086,8 @@ impl ThreadView {
         authorization_kind: Option<acp_thread::AuthorizationKind>,
         cx: &Context<Self>,
     ) -> Div {
+        // ActionChoice requires an explicit offered option; a permission-kind
+        // shortcut would be a no-op, so do not advertise it.
         let keyboard_actions =
             authorization_kind != Some(acp_thread::AuthorizationKind::ActionChoice);
         let selection = self
@@ -11470,6 +11472,12 @@ impl ThreadView {
             .into_any_element()
     }
 
+    /// The permission action a button may advertise as its keybinding.
+    ///
+    /// ActionChoice options are explicit human decisions: a generic
+    /// AllowOnce/RejectOnce action would select an outcome the user did not
+    /// choose, so those buttons carry no keybinding hint. Ordinary permission
+    /// grants keep their shortcuts.
     pub(super) fn permission_option_action(
         authorization_kind: Option<acp_thread::AuthorizationKind>,
         option_id: &acp_v2::PermissionOptionId,

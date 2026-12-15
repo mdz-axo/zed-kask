@@ -67,8 +67,10 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   queryable ledger without a SQL migration. Native-thread calls verify
   task/goal ownership against the trusted `GoalHost.execution_owner`, because
   per-session native-thread WebIDs cannot own durable work; external/foreign
-  actors are checked directly and fail closed. Stage C and live-team efficacy
-  claims remain out of scope.
+  actors are checked directly and fail closed. ActionChoice prompts require
+  clicking an explicit offered option; permission keybindings are
+  intentionally not bound. Stage C and live-team efficacy claims remain out
+  of scope.
 
 ## Storage and credentials
 
