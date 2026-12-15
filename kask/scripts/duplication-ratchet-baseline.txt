@@ -1,4 +1,4 @@
-3958
+3961
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -71,3 +71,16 @@
 # production pairs surfaced no new structural clone class. Reproduced by
 # two consecutive gate scans (3958, 3958) and an independent jscpd 5.4.0
 # --absolute run at the same tree.
+#
+# 2026-12-15 (batch 11): 3958 -> 3961 across the 11 commits
+# 0067221c0f..78f821f369. Pair-level review: every clone fragment
+# overlapping the batch's added lines is test code — the native/curator
+# durable spawn_agent approval tests (agent.rs, one 59-line pair), the
+# curator session setup blocks (agent.rs, two 6-line pairs), and the
+# compaction classifier setup (thread.rs, 14- and 11-line pairs). The
+# production-side candidates in the changed-file scan
+# (hkask-mcp-git-nostr parse_ls_remote vs git_ui's parser; derived.rs
+# self-pairs) were verified present in the prior baseline scan — not
+# new. Two prior pairs disappeared, netting +3. Reproduced by two
+# consecutive gate scans (3961, 3961) and an independent jscpd 5.4.0
+# --absolute run with added-line overlap analysis.
