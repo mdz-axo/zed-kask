@@ -7,7 +7,7 @@ audience: user
 # Logic
 
 Multi-modal reasoning about inference itself: how a conclusion follows (or
-fails to follow) from what is given. Four modes, one router, three
+fails to follow) from what is given. Five modes, one router, four
 deterministic gates. This skill owns *framing and checking* of inferences;
 it delegates *artifacts* — Lean proofs to `lean-prover`, falsification
 experiments to `falsifiability`, study design to `hypothesis-framer`.
@@ -24,7 +24,7 @@ below exist to make those category errors mechanically visible.
 
 | Mode | Question it answers | Gold standard | Oracle |
 |---|---|---|---|
-| `deductive` | Does C follow from P? | proof, machine-checked when possible | `lean-prover` (Lean 4), truth tables, LOG-1/LOG-3 discipline |
+| `deductive` | Does C follow from P? | proof, machine-checked when possible | `lean-prover` (Lean 4), truth tables, LOG-1 discipline |
 | `inductive` | What does the evidence support, and how strongly? | calibrated probability over rivals | judgment + LOG-1 (never `certain`) |
 | `abductive` | Which rival explains this best? | named rivals + discriminating observation | judgment + LOG-1 |
 | `description-logic` | What is subsumed by what, in this TBox/ABox? | decidable fragment classification | LOG-2 (order) + LOG-4 (ABox clash); fragment named by the agent |

@@ -132,8 +132,11 @@ new interaction shapes.
    response; report the failure visibly.
 3. Present the response in the chosen form. The agent may write full passages
    or chapters when the author delegates `draft` or `revise` scope.
-4. Iterate as long as the author finds it useful. There is no round cap. The
-   author may redirect, narrow, widen, or stop at any point.
+4. Iterate as long as the author finds it useful. After 12 consecutive
+   assist rounds with no accepted edit, decision-log entry, or author
+   redirect, pause and ask whether to continue, narrow scope, or stop. The
+   checkpoint is a stall signal, not a quality verdict; the author may
+   continue, redirect, or stop at any point.
 
 ### Stage 2 — Apply Accepted Edits
 
@@ -435,7 +438,11 @@ declare failure on their own.
 ## Convergence and Bounds
 
 - The author declares done. There is no nudge budget, options budget, or
-  iteration cap.
+  iteration cap; the only bound is a stall checkpoint after 12 consecutive
+  assist rounds with no accepted edit, decision-log entry, or author
+  redirect. The agent pauses and asks whether to continue, narrow scope, or
+  stop; the author's answer governs, and the checkpoint never blocks a write
+  by itself.
 - Stop on request. Revoking a grant is immediate.
 - If any MCP tool or `render_template`/`lisp_eval` call fails, report it via
   `curator_report_skill_use_issue` with `skill_name: "composition-partner"`

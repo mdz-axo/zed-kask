@@ -1,6 +1,6 @@
 ---
 name: grounding-verify
-description: "Verify that factual claims in a text are grounded in provided source data, in the discipline of published verification practice: ISA 500 assertion-orientation and the evidence reliability hierarchy, vouching (claim → source) and tracing (source → text) direction of testing, ISA 320 materiality scoping, ISA 230 working-paper documentation. Extracts load-bearing claims, classifies provenance on a strength lattice (tool_verified > platform_derived > model_inference > unavailable), verifies citations and arithmetic via lisp_eval, traces sources for material omissions, detects cross-source conflicts with a precedence hierarchy, and emits findings with severity — never a verified label. Standalone or as a pipeline component."
+description: "Verify factual claims against provided source data in published verification practice: ISA 500 assertion orientation and evidence reliability, vouching and tracing, ISA 320 materiality, and ISA 230 documentation. Classifies provenance on a strength lattice, verifies citations and arithmetic via lisp_eval, traces material omissions, detects source conflicts, and emits severity findings — never a verified label."
 audience: user
 ---
 
@@ -542,6 +542,25 @@ returns.
      finding surfaces through the confidence band (Step 6) and the
      error log (Step 7) — never through a composite score.
 
+   **GV-CONFLICTS (shape gate)** — run before `GV-2` over the
+   `source_conflicts` list produced by this step. Every entry must be an
+   object with a nonblank `quantity` and a `resolution` of `open` or
+   `resolved`; a narrative-leak record has neither and cannot be consumed as
+   a conflict:
+   - form: `(if (not (listp source_conflicts)) "invalid_source_conflicts" (begin (define field (lambda (row key) (if (listp row) (if (stringp (assoc key row)) (assoc key row) "") ""))) (define valid (lambda (c) (and (listp c) (not (string= (field c "quantity") "")) (member (field c "resolution") (list "open" "resolved"))))) (define bad (lambda (cs) (if (is_null cs) 0 (+ (if (valid (car cs)) 0 1) (bad (cdr cs)))))) (bad source_conflicts)))`
+   - env: `{ "source_conflicts": <the Step 3 consistency-pass findings list> }`
+   - receipts:
+     ```lisp-receipts
+     {"gate":"GV-CONFLICTS","case":"empty","env":{"source_conflicts":[]},"expected":0}
+     {"gate":"GV-CONFLICTS","case":"open-and-resolved","env":{"source_conflicts":[{"quantity":"revenue","resolution":"open"},{"quantity":"margin","resolution":"resolved"}]},"expected":0}
+     {"gate":"GV-CONFLICTS","case":"narrative-leak-shape-rejected","env":{"source_conflicts":[{"field_name":"f","block":"b","rule_type":"Word","pattern":"x","matched_text":"x","char_offset":0}]},"expected":1}
+     {"gate":"GV-CONFLICTS","case":"missing-resolution","env":{"source_conflicts":[{"quantity":"revenue"}]},"expected":1}
+     {"gate":"GV-CONFLICTS","case":"non-list-invalid","env":{"source_conflicts":"bad"},"expected":"invalid_source_conflicts"}
+     ```
+   A nonzero count or `invalid_source_conflicts` blocks the confidence band
+   and the report; re-run the consistency pass rather than relabeling the
+   rows.
+
 6. Run the stage-binding check (`GV-STAGE-1`, D) over the run's claims. A
    `tool_verified` or `platform_derived` assignment requires `stage_match` —
    THIS stage's own mechanical match against the source outputs passed to it.
@@ -668,7 +687,7 @@ Every one of those counts is computed by `lisp_eval` gate **`GV-3`** over the
 run's own bound lists, never tallied by hand:
 
 - form: `(begin (define tier-count (lambda (cs t) (if (is_null cs) 0 (+ (if (string= t (assoc "provenance" (car cs))) 1 0) (tier-count (cdr cs) t))))) (list (length claims) (tier-count claims "tool_verified") (tier-count claims "platform_derived") (tier-count claims "model_inference") (tier-count claims "unavailable") (tier-count claims "tool_no_match") (tier-count claims "pending_check") (tier-count claims "rejected") (length rounding_notes) (length narrative_leaks) (length source_conflicts) (length material_omissions)))`
-- env: `{ "claims": [ {"provenance": "tool_verified"} ], "rounding_notes": [], "narrative_leaks": [], "source_conflicts": [], "material_omissions": [] }` — `claims` is the run's own claim list (each entry carrying its assigned `provenance`); the four remaining lists are the Step 4/4.5 finding lists. Returns `[claims_extracted, tool_verified, platform_derived, model_inference, unavailable, tool_no_match, pending_check, rejected, rounding_notes, narrative_leaks, source_conflicts, material_omissions]`. Report those twelve values; do not restate them from memory.
+- env: `{ "claims": [ {"provenance": "tool_verified"} ], "rounding_notes": [], "narrative_leaks": [], "source_conflicts": [], "material_omissions": [] }` — `claims` is the run's own claim list (each entry carrying its assigned `provenance`); the four remaining lists are the run's finding lists: `rounding_notes` and `source_conflicts` (Step 3), `narrative_leaks` (Step 4), and `material_omissions` (Step 4.5). Returns `[claims_extracted, tool_verified, platform_derived, model_inference, unavailable, tool_no_match, pending_check, rejected, rounding_notes, narrative_leaks, source_conflicts, material_omissions]`. Report those twelve values; do not restate them from memory.
 - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
   ```lisp-receipts
   {"gate":"GV-3","case":"empty-lists","env":{"claims":[],"rounding_notes":[],"narrative_leaks":[],"source_conflicts":[],"material_omissions":[]},"expected":[0,0,0,0,0,0,0,0,0,0,0,0]}
@@ -735,8 +754,8 @@ floor.
    `source_conflicts` findings, and the decoupling field (the Fermi `hud_contract.rs`
    `confidence_for` adaptation — derived from the provenance verdict,
    never accepted from the model):
-   - form: `(begin (define text-of (lambda (row key) (if (stringp (assoc key row)) (assoc key row) ""))) (define floor (assoc "floor" floor_result)) (define pending (if (numberp (assoc "pending_count" floor_result)) (assoc "pending_count" floor_result) 0)) (define conflicts (if (listp source_conflicts) source_conflicts (list))) (define unresolved (lambda (cs) (if (is_null cs) (list) (if (string= (text-of (car cs) "resolution") "resolved") (unresolved (cdr cs)) (cons (text-of (car cs) "quantity") (unresolved (cdr cs))))))) (define open (unresolved conflicts)) (define mode (if (stringp decoupling) decoupling "")) (list (list "band" (cond ((not (and (numberp floor) (or (= floor 0) (= floor 1) (= floor 2)))) "unknown") ((= floor 0) "low") ((or (not (string= mode "spawn_agent")) (not (is_null open)) (> pending 0) (= floor 1)) "medium") (t "high"))) (list "floor" floor) (list "pending_count" pending) (list "unresolved_conflicts" open) (list "decoupling" mode) (list "pending_caveat" (and (numberp floor) (or (= floor 1) (= floor 2)) (> pending 0)))))`
-   - env: `{ "floor_result": <item 1's lisp_eval result, unchanged>, "source_conflicts": <the Step 4 findings list>, "decoupling": "<spawn_agent|in_thread>" }`
+   - form: `(begin (define text-of (lambda (row key) (if (stringp (assoc key row)) (assoc key row) ""))) (define conflicts-valid (lambda (cs) (if (is_null cs) t (and (listp (car cs)) (not (string= (text-of (car cs) "quantity") "")) (member (text-of (car cs) "resolution") (list "open" "resolved")) (conflicts-valid (cdr cs)))))) (define valid-conflicts (or (is_null source_conflicts) (and (listp source_conflicts) (conflicts-valid source_conflicts)))) (define floor (assoc "floor" floor_result)) (define pending (if (numberp (assoc "pending_count" floor_result)) (assoc "pending_count" floor_result) 0)) (define conflicts (if (and (listp source_conflicts) (conflicts-valid source_conflicts)) source_conflicts (list))) (define unresolved (lambda (cs) (if (is_null cs) (list) (if (string= (text-of (car cs) "resolution") "resolved") (unresolved (cdr cs)) (cons (text-of (car cs) "quantity") (unresolved (cdr cs))))))) (define open (unresolved conflicts)) (define mode (if (stringp decoupling) decoupling "")) (if (not valid-conflicts) "invalid_source_conflicts" (list (list "band" (cond ((not (and (numberp floor) (or (= floor 0) (= floor 1) (= floor 2)))) "unknown") ((= floor 0) "low") ((or (not (string= mode "spawn_agent")) (not (is_null open)) (> pending 0) (= floor 1)) "medium") (t "high"))) (list "floor" floor) (list "pending_count" pending) (list "unresolved_conflicts" open) (list "decoupling" mode) (list "pending_caveat" (and (numberp floor) (or (= floor 1) (= floor 2)) (> pending 0))))))`
+   - env: `{ "floor_result": <item 1's lisp_eval result, unchanged>, "source_conflicts": <the Step 3 consistency-pass findings list>, "decoupling": "<spawn_agent|in_thread>" }`
    - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
      ```lisp-receipts
 {"gate":"GV-2","case":"band","env":{"floor_result":{"floor":2,"pending_count":0},"source_conflicts":[],"decoupling":"spawn_agent"},"expected":{"band":"high","floor":2,"pending_count":0,"unresolved_conflicts":[],"decoupling":"spawn_agent","pending_caveat":false}}
@@ -750,7 +769,10 @@ floor.
 {"gate":"GV-2","case":"band-8","env":{"floor_result":{"floor":null,"pending_count":5},"source_conflicts":[],"decoupling":"spawn_agent"},"expected":{"band":"unknown","floor":null,"pending_count":5,"unresolved_conflicts":[],"decoupling":"spawn_agent","pending_caveat":false}}
 {"gate":"GV-2","case":"out-of-range-floor-3-refused","env":{"floor_result":{"floor":3,"pending_count":0},"source_conflicts":[],"decoupling":"spawn_agent"},"expected":{"band":"unknown","floor":3,"pending_count":0,"unresolved_conflicts":[],"decoupling":"spawn_agent","pending_caveat":false}}
 {"gate":"GV-2","case":"negative-floor-refused","env":{"floor_result":{"floor":-1,"pending_count":0},"source_conflicts":[],"decoupling":"spawn_agent"},"expected":{"band":"unknown","floor":-1,"pending_count":0,"unresolved_conflicts":[],"decoupling":"spawn_agent","pending_caveat":false}}
+     {"gate":"GV-2","case":"narrative-leak-shape-blocked","env":{"floor_result":{"floor":2,"pending_count":0},"source_conflicts":[{"field_name":"f","block":"b","rule_type":"Word","pattern":"x","matched_text":"x","char_offset":0}],"decoupling":"spawn_agent"},"expected":"invalid_source_conflicts"}
      ```
+   `GV-2` re-checks the conflict shape and returns
+   `invalid_source_conflicts` rather than consuming narrative-leak records.
    - returns `band` (`low` | `medium` | `high`, or `unknown` when the floor is null — nothing graded), the floor and pending count it read, `unresolved_conflicts` (the quantities whose finding is not `resolved`) and `pending_caveat` (true when pending claims could still lower a floor above 0).
    The band caps at `medium` for an `in_thread` run (a self-check, no matter how strong the claims), at
    `medium` when unresolved material `source_conflicts` are present, and

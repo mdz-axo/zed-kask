@@ -1,6 +1,6 @@
 ---
 name: idiomatic-rust
-description: "Type-driven Rust design through eight design principles, grounded by rust-analyzer and clippy as extrinsic oracles. Use when writing or changing Rust, designing a Rust type or API, debugging borrow-checker, lifetime, trait, or clippy findings, or reviewing a Rust design (not a diff) — .rs files, cargo, crates, rustdoc, tests — even when the user does not ask for idiomatic code. Propose type-driven solutions informed by LSP code actions and refine through adversarial review verified against compiler feedback."
+description: "Type-driven Rust design through eight design principles, grounded by rust-analyzer and clippy as extrinsic oracles. Use when writing or changing Rust, designing a Rust type or API, debugging borrow-checker, lifetime, trait, or clippy findings, or reviewing a Rust design (not a diff) — .rs files, cargo, crates, rustdoc, tests. Propose type-driven solutions informed by LSP code actions and refine through adversarial review verified against compiler feedback."
 audience: user
 ---
 
@@ -62,7 +62,7 @@ Before inquiry, confirm that `go_to_definition`, `get_code_actions`,
 `apply_code_action`, and `find_references` are actually exposed to this
 session. They are gated by the `lsp-tool` feature flag, and that flag is not
 enabled for staff (`crates/feature_flags/src/flags.rs:57-67`,
-`crates/agent/src/tools.rs:424-430`). A `spawn_agent` child inherits the
+`crates/agent/src/tools.rs:427-434`). A `spawn_agent` child inherits the
 parent's `App` flags; there is no per-child override
 (the child is created through `create_subagent_with_delegation` with the parent's
 `cx: &mut App`, `crates/agent/src/tools/spawn_agent_tool.rs:554-559,803-809`;

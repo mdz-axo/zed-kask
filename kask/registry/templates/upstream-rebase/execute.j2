@@ -54,9 +54,13 @@ operator's strategy decision; a computed recommendation is not approval.
 
 ### If strategy is "full-reapplication":
 
-1. Save the fork's current version first (`git show HEAD:{{ target_file }} > <scratch path>`),
-   then take clean upstream with `git show {{ upstream_ref }}:{{ target_file }} >
-   {{ target_file }}`. Never overwrite an unsaved resolution.
+1. Save the fork's current version first to
+   `<run_dir>/fork-parent/{{ target_file }}` (`git show
+   HEAD:{{ target_file }} > <run_dir>/fork-parent/{{ target_file }}`), then
+   take clean upstream with `git show {{ upstream_ref }}:{{ target_file }} >
+   {{ target_file }}`. Never overwrite an unsaved resolution. After the merge
+   is verified and committed, delete `<run_dir>/fork-parent/`; if the merge
+   aborts, retain it for resume and report the path.
 2. For each functional unit in topological order (from step 2's
    `topological_order`), insert the unit at its mapped insertion point in
    clean upstream. Add a `// zed-kask: D<N>` marker for each.
