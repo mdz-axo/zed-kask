@@ -6,6 +6,7 @@ contract:
     cycle: object
     brier_readback: object
     evaluator_hardening: array
+    reconciliation: object
   output:
     report: object
 ---
@@ -25,6 +26,10 @@ findings.
 ## Brier readback
 
 {{ brier_readback | tojson }}
+
+## EUR-1 reconciliation
+
+{{ reconciliation | tojson }}
 
 ## Rules of aggregation
 
@@ -51,10 +56,12 @@ Render `report` as an object:
 - `evaluator_hardening` — {{ evaluator_hardening | tojson }}: gaming findings
   with the `Algedonic review` card / `escalate_domain` candidate each one warrants
   (as the search strengthens, the evaluator must strengthen too).
+- `reconciliation` — the EUR-1 result object verbatim from the input, including
+  `verdict`, `problems`, and the ids behind each problem. If it is
+  `unreconciled`, carry the problems and ids as a typed blocked/partial record;
+  never replace them with an inferred checklist or mark missing coverage as
+  complete.
 - `follow_up_questions` — questions this cycle spawned, for board filing.
-- `reconciliation_checklist` — the mechanical coverage checks: every funded
-  candidate has a section; every section's experiment id resolves in
-  `population_query`; every prediction's confidence was recorded pre-seal.
 
 The report is posted on the question's board card. No per-cycle doc file is
 created; a finding worth durable publication goes through `doc-update`.

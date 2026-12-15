@@ -216,8 +216,8 @@ itself; it routes to the owners and carries the cycle's memory.
 
     Render `eureka-cycle/eureka-study-report` with the copyable context below:
     per-candidate sections reference the delegated lifecycle's own report output,
-    plus the cross-candidate outcomes table, the EUR-2 Brier readback, and
-    evaluator-hardening candidates (filed on the `Algedonic review` board via
+    plus the cross-candidate outcomes table, the EUR-1 reconciliation result, the
+    EUR-2 Brier readback, and evaluator-hardening candidates (filed on the `Algedonic review` board via
     `kanban_task_create` or escalated via `curator_directive` `escalate_domain`
     when gaming was detected — as the search strengthens, the evaluator must
     strengthen too). Lessons from the cycle land in memory through the memory
@@ -235,7 +235,8 @@ itself; it routes to the owners and carries the cycle's memory.
       "question": "<the funded question verbatim>",
       "cycle": {"candidates": ["<id, resolution path, registry/experiment id, verdict, prediction (claim + confidence), outcome>"], "question_id": "<the board card id>", "routing": "<the routing summary>"},
       "brier_readback": {"predictions": ["<the EUR-2 env records, with each per_prediction value beside its record>"], "cycle_mean_brier": "<EUR-2's cycle_mean_brier as returned>"},
-      "evaluator_hardening": []
+      "evaluator_hardening": [],
+      "reconciliation": {"verdict": "<reconciled | unreconciled>", "problems": [], "funded_without_section": [], "section_without_funding": [], "unresolved_experiment_ids": [], "confidence_not_recorded": []}
     }
     ```
 
