@@ -27,6 +27,7 @@ pub mod tool_permissions;
 pub mod tool_retry_tracker;
 mod tools;
 pub mod turn_hooks;
+pub(crate) mod turn_loop;
 
 use context_server::ContextServerId;
 pub use curator_agent_server::{

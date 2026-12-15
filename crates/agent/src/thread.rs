@@ -1821,7 +1821,7 @@ struct CompactionOutputLimit;
 /// setting that fixes it.
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "Compaction requires a non-thinking model or a model with thinking turned off; classifier model {model} always thinks. Set kask.models.classifier_model (Settings > Kask > Models) to a model that can turn thinking off."
+    "Compaction requires a non-thinking model or a model with thinking turned off; {model} always thinks. Set kask.models.classifier_model (Settings > Kask > Models) to a model that can turn thinking off; private threads use their own local model."
 )]
 struct CompactionRequiresNonThinkingModel {
     model: String,
@@ -4703,81 +4703,10 @@ impl Thread {
         // per turn, before the request is built.
         Self::run_turn_start_hooks(this, cx).await?;
 
-        if let Some(runtime) =
-            this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())?
-        {
-            if runtime.execution.state
-                != crate::delegation_ledger::DelegationExecutionState::Executing
-            {
-                return Err(anyhow!(
-                    "durable delegation is {}; no turn was started",
-                    runtime.execution.state.as_str()
-                ));
-            }
-            let database = cx
-                .update(|cx| crate::db::ThreadsDatabase::connect(cx))
-                .await
-                .map_err(|error| anyhow!(error.to_string()))?;
-            match database
-                .begin_delegation_turn(
-                    runtime.execution.execution_key.clone(),
-                    runtime.limits().max_turn_requests,
-                    Utc::now(),
-                )
-                .await
-                .map_err(|error| anyhow!(error.to_string()))?
-            {
-                crate::delegation_ledger::DelegationTurnStart::Started { execution } => {
-                    this.update(cx, |this, _| {
-                        if let Some(runtime) = this.kask.delegation_runtime_mut().as_mut() {
-                            runtime.execution = execution;
-                        }
-                    })?;
-                }
-                crate::delegation_ledger::DelegationTurnStart::BudgetExhausted {
-                    execution,
-                    reason,
-                } => {
-                    this.update(cx, |this, _| {
-                        if let Some(runtime) = this.kask.delegation_runtime_mut().as_mut() {
-                            runtime.execution = execution;
-                        }
-                    })?;
-                    return Err(anyhow!(reason));
-                }
-                crate::delegation_ledger::DelegationTurnStart::Inactive { reason, .. } => {
-                    return Err(anyhow!(reason));
-                }
-            }
-        }
-        if let Some(runtime) =
-            this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())?
-            && runtime.wall_clock_remaining_ms(Utc::now()) == Some(0)
-        {
-            let reason = format!(
-                "wall-clock budget exhausted ({} ms)",
-                runtime.limits().max_wall_clock_ms
-            );
-            let mut runtime = runtime;
-            runtime.mark_terminal(
-                crate::delegation_ledger::DelegationExecutionState::BudgetExhausted,
-                reason.clone(),
-            );
-            let execution_key = runtime.execution.execution_key.clone();
-            this.update(cx, |this, _| {
-                this.kask.set_delegation_runtime(runtime);
-            })?;
-            let database = cx
-                .update(|cx| crate::db::ThreadsDatabase::connect(cx))
-                .await
-                .map_err(|error| anyhow!(error.to_string()))?;
-            let _ = database
-                .mark_delegation_budget_exhausted(execution_key, reason, Utc::now())
-                .await;
-            return Err(anyhow!(
-                "durable delegation wall-clock budget exhausted; no turn was started"
-            ));
-        }
+        // Pre-loop gates: durable-delegation liveness, per-turn request
+        // budget, wall-clock budget (moved to turn_loop::preflight_delegation).
+        crate::turn_loop::preflight_delegation(this, cx).await?;
+
         loop {
             if let Some(runtime) =
                 this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())?
@@ -8540,7 +8469,7 @@ impl Thread {
     ) -> Option<CompactionTelemetry> {
         let model = self.model()?;
         let auto_compact = AgentSettings::get_global(cx).auto_compact;
-        let max_tokens = model.max_token_count();
+        let max_tokens = compaction_model.max_token_count();
         let max_input_tokens = self.input_token_capacity()?;
         let tokens_before = self
             .latest_request_token_usage()
@@ -8552,7 +8481,6 @@ impl Thread {
             prompt_id: self.prompt_id.to_string(),
             model: model.telemetry_id.to_string(),
             compaction_model: compaction_model.telemetry_id.to_string(),
-            thinking_effort: self.thinking_effort.clone(),
             max_tokens,
             tokens_before,
             auto_compact_enabled: auto_compact.enabled,
@@ -9279,9 +9207,11 @@ struct CompactionTelemetry {
     thread_id: String,
     parent_thread_id: Option<String>,
     prompt_id: String,
+    /// The thread's model — the context being compacted.
     model: String,
+    /// The classifier model that performs compaction.
     compaction_model: String,
-    thinking_effort: Option<String>,
+    /// The compaction model's context window.
     max_tokens: u64,
     /// Tokens in the context window immediately before compaction.
     tokens_before: Option<u64>,
@@ -9309,7 +9239,7 @@ impl CompactionTelemetry {
         // diagnostic fields to the local log — the only durable surface for
         // output-limit analysis. Metadata only; never the summary text.
         log::info!(
-            "Compaction telemetry: trigger={} status={} error={:?} thread_id={} prompt_id={} model={} compaction_model={} thinking_effort={:?} max_tokens={} tokens_before={:?} tokens_after={:?} retries={} plan_kind={:?} budget_bytes={:?} summary_bytes={:?} output_tokens={:?} reasoning_bytes={:?}",
+            "Compaction telemetry: trigger={} status={} error={:?} thread_id={} prompt_id={} model={} compaction_model={} max_tokens={} tokens_before={:?} tokens_after={:?} retries={} plan_kind={:?} budget_bytes={:?} summary_bytes={:?} output_tokens={:?} reasoning_bytes={:?}",
             self.trigger,
             status,
             error,
@@ -9317,7 +9247,6 @@ impl CompactionTelemetry {
             self.prompt_id,
             self.model,
             self.compaction_model,
-            self.thinking_effort,
             self.max_tokens,
             self.tokens_before,
             tokens_after,
@@ -9338,7 +9267,6 @@ impl CompactionTelemetry {
             prompt_id = self.prompt_id,
             model = self.model,
             compaction_model = self.compaction_model,
-            thinking_effort = self.thinking_effort,
             max_tokens = self.max_tokens,
             tokens_before = self.tokens_before,
             tokens_after = tokens_after,
