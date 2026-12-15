@@ -13,6 +13,33 @@ use tokio::process::Command;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// Hardened base `git` child: non-interactive, no optional locks, no
+/// user-selected helper protocols, and scrubbed of Nostr signing variables.
+/// Every Git child in this crate starts here so the hardening and scrub
+/// invariants cannot drift between call sites.
+fn git_command() -> Command {
+    let mut command = Command::new("git");
+    command.env("GIT_TERMINAL_PROMPT", "0");
+    command.env("GIT_OPTIONAL_LOCKS", "0");
+    command.env("GIT_PROTOCOL_FROM_USER", "0");
+    // Explicit allowlist: network-derived URLs may not invoke `ext::` or
+    // other helper protocols, while local-path object stores (used by
+    // tests and custom providers) keep the file transport.
+    command.env("GIT_ALLOW_PROTOCOL", "https:ssh:git:file");
+    command.env("LC_ALL", "C");
+    scrub_signing_env(&mut command);
+    command
+}
+
+/// Remove Nostr signing variables from a Git child. Callers that apply
+/// caller-supplied environment must re-scrub afterwards so a hostile
+/// `with_env` cannot reintroduce a key.
+fn scrub_signing_env(command: &mut Command) {
+    for name in ["NOSTR_SECRET_KEY", "NOSTR_CLIENT_KEY"] {
+        command.env_remove(name);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct GitOutput {
     pub stdout: String,
@@ -66,16 +93,8 @@ impl Git {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::new("git");
+        let mut command = git_command();
         command.current_dir(&self.repo);
-        command.env("GIT_TERMINAL_PROMPT", "0");
-        command.env("GIT_OPTIONAL_LOCKS", "0");
-        command.env("GIT_PROTOCOL_FROM_USER", "0");
-        // Explicit allowlist: network-derived URLs may not invoke `ext::` or
-        // other helper protocols, while local-path object stores (used by
-        // tests and custom providers) keep the file transport.
-        command.env("GIT_ALLOW_PROTOCOL", "https:ssh:git:file");
-        command.env("LC_ALL", "C");
         let ssh = std::env::var("GIT_SSH_COMMAND")
             .ok()
             .filter(|value| !value.trim().is_empty())
@@ -84,9 +103,8 @@ impl Git {
             command.env("GIT_SSH_COMMAND", format!("{ssh} -o BatchMode=yes"));
         }
         command.envs(self.extra_env.iter().map(|(key, value)| (key, value)));
-        for name in ["NOSTR_SECRET_KEY", "NOSTR_CLIENT_KEY"] {
-            command.env_remove(name);
-        }
+        // Caller environment is applied after the base scrub, so re-scrub.
+        scrub_signing_env(&mut command);
         command
     }
 
@@ -423,24 +441,16 @@ impl Git {
         directory: &Path,
         timeout: Duration,
     ) -> StringResult<GitOutput> {
-        let mut command = Command::new("git");
+        let mut command = git_command();
         command
             .arg("clone")
             .arg("--progress")
             .arg("--")
             .arg(source)
             .arg(directory)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("GIT_PROTOCOL_FROM_USER", "0")
-            .env("GIT_ALLOW_PROTOCOL", "https:ssh:git:file")
-            .env("LC_ALL", "C")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        for name in ["NOSTR_SECRET_KEY", "NOSTR_CLIENT_KEY"] {
-            command.env_remove(name);
-        }
         let child = command
             .spawn()
             .map_err(|error| format!("could not run git clone: {error}"))?;
@@ -542,22 +552,15 @@ impl Git {
     }
 
     pub async fn mirror_clone(source: &str, destination: &Path) -> StringResult<()> {
-        let mut command = Command::new("git");
+        let mut command = git_command();
         command
             .arg("clone")
             .arg("--mirror")
             .arg(source)
             .arg(destination)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("GIT_ALLOW_PROTOCOL", "https:ssh:git:file")
-            .env("LC_ALL", "C")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        for name in ["NOSTR_SECRET_KEY", "NOSTR_CLIENT_KEY"] {
-            command.env_remove(name);
-        }
         let output = tokio::time::timeout(NETWORK_TIMEOUT, command.output())
             .await
             .map_err(|_| "git clone --mirror timed out".to_string())?
