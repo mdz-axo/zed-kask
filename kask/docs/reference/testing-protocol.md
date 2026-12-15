@@ -1,8 +1,8 @@
 ---
 title: "kask Testing Protocol: Expectation Contracts and Evidence"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-05
-version: "1.6.2"
+last_updated: 2026-12-15
+version: "1.7.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [composition, trust]
@@ -33,7 +33,11 @@ counts must not substitute for inspection of functional outcomes and evidence.
 ## Expectation contract and change authority
 
 For each migration, record these fields beside the tests or in the existing
-domain plan; no new manifest or framework is required:
+domain plan; no new manifest or framework is required. The concrete comment
+block and its freshness gate are documented in
+`test-expectation-contracts.md` (`kask/scripts/check-test-contract-freshness.sh`).
+`kask/scripts/test --summary-json <path>` records the runner, status, exit
+code, toolchain, source identity, and dirty-tree state for agent evidence:
 
 | Field | Required question |
 | --- | --- |

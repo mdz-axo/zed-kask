@@ -1,8 +1,11 @@
-#[path = "../../client-a/tests/support.rs"]
-mod support;
+#[path = "../../client-a/tests/support/scenario_io.rs"]
+mod scenario_io;
+#[path = "../../client-a/tests/support/schema_support.rs"]
+mod schema_support;
 
+use scenario_io::*;
+use schema_support::*;
 use serde_json::{Value, json};
-use support::scenario::*;
 
 #[test]
 fn generated_content_matches_the_six_schemas() {

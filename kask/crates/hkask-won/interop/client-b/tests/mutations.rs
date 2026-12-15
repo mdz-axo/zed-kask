@@ -1,7 +1,9 @@
-#[path = "../../client-a/tests/support.rs"]
-mod support;
+#[path = "../../client-a/tests/support/mutations_support.rs"]
+mod mutations_support;
+#[path = "../../client-a/tests/support/scenario_io.rs"]
+mod scenario_io;
 
-use support::mutations::*;
+use mutations_support::*;
 use won_interop_a::ScenarioOptions;
 
 #[test]

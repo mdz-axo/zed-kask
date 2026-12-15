@@ -5,34 +5,20 @@
 //! server sessions and skew `n`. Fresh files, existing 0-byte files, and
 //! explicit `--append` opt-in must succeed.
 
+// expectation-contract: dme-probe-out-guard
+// contract-source: kask/crates/dme-harness/src/probe.rs
+// contract-sha256: c15f74249e0bb98185c77cd4379a2da73d67feb6d2b588673b016ef897f17ffd
+// expectation: probe refuses a non-empty --out without --append and leaves its bytes untouched; fresh, empty, and explicit-append outputs succeed.
+// falsifier: A non-empty output is truncated or appended without opt-in, or the refusal omits the path, size, or --append guidance.
+// oracle: Real filesystem bytes and CLI exit status/stderr, independent of probe internals.
+// live-disturbance: Probe output opening, CLI argument handling, and append-policy changes.
+// retirement-trigger: The probe output contract is replaced by an equivalent contracted interface.
+// authority: Operator testing protocol in kask/docs/reference/testing-protocol.md.
+
 use dme_harness::probe::{self, ProbeArgs};
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-
-struct TempDir {
-    dir: PathBuf,
-}
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("dme-probe-out-guard-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create temp test dir");
-        Self { dir }
-    }
-
-    fn join(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
 
 fn assert_refusal_message(err_text: &str, path: &Path, expected_bytes: usize) {
     let path_str = path.display().to_string();
@@ -52,8 +38,8 @@ fn assert_refusal_message(err_text: &str, path: &Path, expected_bytes: usize) {
 
 #[test]
 fn non_empty_out_is_refused_by_default_and_left_untouched() {
-    let tmp = TempDir::new("refuse-helper");
-    let out_path = tmp.join("rows.jsonl");
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let out_path = tmp.path().join("rows.jsonl");
     let prior = "{\"problem_id\":\"p0\",\"label\":\"hit_limit\"}\n";
     std::fs::write(&out_path, prior).expect("seed partial rows file");
 
@@ -67,16 +53,16 @@ fn non_empty_out_is_refused_by_default_and_left_untouched() {
 
 #[test]
 fn probe_run_refuses_non_empty_out_before_connecting() {
-    let tmp = TempDir::new("refuse-run");
-    let out_path = tmp.join("rows.jsonl");
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let out_path = tmp.path().join("rows.jsonl");
     let prior = "{\"problem_id\":\"p0\"}\n";
     std::fs::write(&out_path, prior).expect("seed partial rows file");
 
     let args = ProbeArgs {
-        gguf: tmp.join("nonexistent.gguf"),
+        gguf: tmp.path().join("nonexistent.gguf"),
         endpoint: "http://127.0.0.1:1".into(),
-        config: tmp.join("nonexistent-config.json"),
-        problems: tmp.join("nonexistent-problems.jsonl"),
+        config: tmp.path().join("nonexistent-config.json"),
+        problems: tmp.path().join("nonexistent-problems.jsonl"),
         out_jsonl: out_path.clone(),
         out_summary: None,
         start: 0,
@@ -99,8 +85,8 @@ fn probe_run_refuses_non_empty_out_before_connecting() {
 // Synchronous CLI integration test; dme-harness has no async runtime.
 #[allow(clippy::disallowed_methods)]
 fn probe_cli_refuses_non_empty_out_without_append_flag() {
-    let tmp = TempDir::new("refuse-cli");
-    let out_path = tmp.join("rows.jsonl");
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let out_path = tmp.path().join("rows.jsonl");
     let prior = "{\"problem_id\":\"p0\"}\n";
     std::fs::write(&out_path, prior).expect("seed partial rows file");
 
@@ -108,11 +94,14 @@ fn probe_cli_refuses_non_empty_out_without_append_flag() {
         .args([
             "probe",
             "--gguf",
-            tmp.join("nonexistent.gguf").to_str().unwrap(),
+            tmp.path().join("nonexistent.gguf").to_str().unwrap(),
             "--config",
-            tmp.join("nonexistent-config.json").to_str().unwrap(),
+            tmp.path().join("nonexistent-config.json").to_str().unwrap(),
             "--problems",
-            tmp.join("nonexistent-problems.jsonl").to_str().unwrap(),
+            tmp.path()
+                .join("nonexistent-problems.jsonl")
+                .to_str()
+                .unwrap(),
             "--out",
             out_path.to_str().unwrap(),
         ])
@@ -133,10 +122,10 @@ fn probe_cli_refuses_non_empty_out_without_append_flag() {
 
 #[test]
 fn new_and_empty_out_files_succeed_by_default() {
-    let tmp = TempDir::new("new-and-empty");
+    let tmp = tempfile::tempdir().expect("temp dir");
 
     // Brand-new file
-    let fresh = tmp.join("fresh.jsonl");
+    let fresh = tmp.path().join("fresh.jsonl");
     {
         let mut f = probe::open_rows_file(&fresh, false)
             .expect("new --out file should succeed with append=false");
@@ -148,7 +137,7 @@ fn new_and_empty_out_files_succeed_by_default() {
     );
 
     // Existing 0-byte file
-    let empty = tmp.join("empty.jsonl");
+    let empty = tmp.path().join("empty.jsonl");
     std::fs::write(&empty, b"").expect("create 0-byte file");
     {
         let mut f = probe::open_rows_file(&empty, false)
@@ -163,8 +152,8 @@ fn new_and_empty_out_files_succeed_by_default() {
 
 #[test]
 fn non_empty_out_succeeds_with_explicit_append_opt_in() {
-    let tmp = TempDir::new("append-opt-in");
-    let out_path = tmp.join("rows.jsonl");
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let out_path = tmp.path().join("rows.jsonl");
     let prior = "{\"row\":1}\n";
     std::fs::write(&out_path, prior).expect("seed rows file");
 

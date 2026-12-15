@@ -13,6 +13,16 @@
 
 #![cfg(test)]
 
+// expectation-contract: curator-tool-behavior
+// contract-source: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs
+// contract-sha256: e3a00a631d208b39422252d4a7a8048dc852e5312c375758a7d50a8eb4df0f7d
+// expectation: Curator MCP tools preserve their public JSON envelopes, error kinds, and durable memory/regulation semantics through the Parameters<T> seam.
+// falsifier: A tool response, error kind, persisted memory row, or regulation record changes without an authorized contract update.
+// oracle: Real in-memory SqliteDriver and RegulationArchive state plus parsed tool envelopes, independent of handler internals.
+// live-disturbance: Tool registration, request/response types, memory consolidation, and regulation persistence changes.
+// retirement-trigger: The curator tool surface is retired or replaced by an equivalent contracted seam.
+// authority: Operator testing protocol in kask/docs/reference/testing-protocol.md.
+
 use hkask_mcp_curator::types::*;
 use hkask_mcp_curator::{CuratorDb, CuratorServer, CuratorStores};
 use hkask_mcp_test_support::{invoke_tool, parse_envelope};

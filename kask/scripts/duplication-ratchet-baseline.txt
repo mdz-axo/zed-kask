@@ -1,4 +1,4 @@
-3919
+3910
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -50,3 +50,8 @@
 # accepted on 2026-12-12; sampled pairs surfaced no new structural clone
 # class requiring consolidation. Verified by two consecutive gate scans
 # (3919, reproduced) plus an independent jscpd 5.4.0 run at the same tree.
+#
+# 2026-12-15: 3919 -> 3910 after the deletion-focused cleanup slices
+# (duplicate dme temp-dir fixture, WoN interop support split with two
+# unused helpers removed, and unused WIT settings modules). Reproduced by
+# two consecutive gate scans at 3910.

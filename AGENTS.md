@@ -119,6 +119,7 @@ Curator/regulation: `pragmatic-cybernetics`, `pragmatic-semantics`, `metacogniti
 | Regulation namespace invariant | `kask/scripts/check-reg-canonical.sh` |
 | Deleted upstream crates/surfaces stay absent | `check-banned-crates.sh`, `kask/scripts/build/check-zed-isolation.sh` |
 | No source-shipped DB passphrase | `kask/scripts/check-no-default-passphrase.sh` |
+| Test expectation contract freshness | `kask/scripts/check-test-contract-freshness.sh` |
 | Unused crate dependencies | `cargo machete` in `script/clippy` (local) |
 | No visual monitoring infra (Grafana/Prometheus) | Review-enforced |
 

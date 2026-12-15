@@ -79,6 +79,7 @@ jobs:
           run_gate "Citation gate — citation drift" bash kask/scripts/check-docs-citation-drift.sh
           run_gate "Citation gate — code->docs citations" bash kask/scripts/check-code-docs-citations.sh
           run_gate "Dead-code allows — baseline ratchet" bash kask/scripts/check-no-new-dead-code-allows.sh
+          run_gate "Test expectation contracts — freshness" bash kask/scripts/check-test-contract-freshness.sh
           run_gate "String errors — no Result<_, String> in hkask library code" bash kask/scripts/check-string-errors.sh
           run_gate "Zero Python — no interpreter surface under kask/ or workflows" bash kask/scripts/check-no-python.sh
           run_gate "Structural traps — no net-new unwrap() beyond baseline" bash kask/scripts/check-structural-traps.sh

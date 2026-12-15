@@ -40,13 +40,22 @@ BASELINE="$SCRIPT_DIR/dead-code-allow-baseline.txt"
 # single file (bare counts would corrupt the parse); -r skips the run
 # entirely on empty input (grep with no file argument would read stdin).
 current_counts() {
-  local tracked
+  local tracked listed
   tracked=$(mktemp)
-  if ! git ls-files '*.rs' > "$tracked"; then
-    rm -f "$tracked"
+  listed=$(mktemp)
+  if ! git ls-files '*.rs' > "$listed"; then
+    rm -f "$tracked" "$listed"
     echo "FAIL: git ls-files '*.rs' failed." >&2
     return 1
   fi
+  # A deleted-but-not-yet-staged path is still in the index. Skip it instead
+  # of letting grep fail on a missing file (cleanup slices delete files
+  # before the commit that records the deletion).
+  : > "$tracked"
+  while IFS= read -r file; do
+    [ -f "$file" ] && printf '%s\n' "$file" >> "$tracked"
+  done < "$listed"
+  rm -f "$listed"
   if [ ! -s "$tracked" ]; then
     rm -f "$tracked"
     echo "FAIL: git ls-files '*.rs' returned zero tracked Rust files — refusing to pass vacuously." >&2

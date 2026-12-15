@@ -22,6 +22,7 @@ thiserror = { workspace = true }
 # The F030 gate-acceptance test evaluates the dme-2c/dme-2d gate functions
 # over the real receipt's dme-measure.jq `like` measurement.
 hkask-lisp.workspace = true
+tempfile.workspace = true
 
 [[bin]]
 name = "dme-harness"
