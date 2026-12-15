@@ -354,7 +354,7 @@ the skill folder.
 1. Create the run directory, save the filter, and capture the baseline before any edit; on a later iteration, the captures already hold the current state. Run the **Compiler facts** filter.
 2. Use `go_to_definition` to trace the ownership graph through the codebase. Issue it together with the baseline capture: neither reads the other.
 3. Set `iteration_focus`: empty on the first iteration; afterwards, the previous challenge's `refinement_directives` and the last experiment record's `next_step`, `prediction` and `outcome`.
-4. Render `idiomatic-rust/idiomatic-rust-inquiry` with `facts.json` as `compiler_facts` and the code as it now stands as `existing_code`, and execute it: evaluate the design against each of the eight principles; list the invariants; identify the invalid states; map who creates, observes, mutates and destroys each value; define the error domain; rank the violations; order the improvement targets. Cite the diagnostic codes behind each compiler-confirmed entry.
+4. Render `idiomatic-rust/idiomatic-rust-inquiry` with `facts.json` as `compiler_facts` and the code as it now stands as `existing_code`, and execute it: evaluate the design against each of the eight principles; list the invariants; identify the invalid states; map who creates, observes, mutates and destroys each value; define the error domain; list the violations; list the improvement targets. Cite the diagnostic codes behind each compiler-confirmed entry. Do not assign `severity`, `impact`, `effort`, or `expected_improvement` labels: the contracts omit them, IR-2 is the adjudication oracle for convergence, and prioritization among confirmed findings is an operator decision.
 5. Run `IR-1`.
 
 ### idiomatic-rust-design
@@ -453,7 +453,7 @@ GPUI version recorded in the file; unverified entries are omitted, not guessed.
 
 | Template | Purpose |
 |----------|---------|
-| `idiomatic-rust-inquiry.j2` | Assess the design problem against the eight principles, starting from the measured diagnostics. Returns invariants, invalid states, the ownership graph, the error domain, ranked principle violations and improvement targets; each compiler-confirmed entry cites its diagnostic codes. |
+| `idiomatic-rust-inquiry.j2` | Assess the design problem against the eight principles, starting from the measured diagnostics. Returns invariants, invalid states, the ownership graph, the error domain, principle violations and improvement targets; each compiler-confirmed entry cites its diagnostic codes. Severity/impact/effort labels are intentionally absent — IR-2 adjudicates convergence and prioritization is the operator's. |
 | `idiomatic-rust-design.j2` | Propose type-driven solutions with code examples, informed by the `get_code_actions` output. Returns the design, its rationale, ecosystem references, the code actions used, and the API-guideline rows with a `status`. |
 | `idiomatic-rust-challenge.j2` | Adversarial review of the proposal against what the compiler, clippy, `find_references` and Miri measured on it. Returns gaps, edge cases, challenged assumptions, connections and refinement directives; each compiler-confirmed finding cites its diagnostic codes. |
 

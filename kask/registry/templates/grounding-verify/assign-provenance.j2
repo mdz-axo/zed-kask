@@ -11,6 +11,7 @@
 {#   provenance_assignments: array of { #}
 {#     claim_id: string, #}
 {#     provenance: "tool_verified" | "platform_derived" | "model_inference" | "unavailable" | "tool_no_match" | "pending_check", #}
+{#     unavailable_reason: "no_source_exists" | "source_not_consulted" | null,  # required when provenance is "unavailable"; null otherwise #}
 {#     strength: 0 | 1 | 2, #}
 {#     source_reference: string | null, #}
 {#     response_field: string | null,  # which field in the source output #}
@@ -117,7 +118,7 @@ Every claim is classified into one of these tiers:
 | 2 | `tool_verified` | 2 | Value found in source output via mechanical match (provisional — Step 3 verifies) |
 | 2 | `platform_derived` | 2 | Value computed by lisp_eval from sourced values |
 | 1 | `model_inference` | 1 | LLM synthesized from source outputs — the extraction ceiling |
-| 0 | `unavailable` | 0 | No source the pipeline called can supply this claim |
+| 0 | `unavailable` | 0 | No source the pipeline called can supply this claim — `unavailable_reason` names `no_source_exists` or `source_not_consulted` |
 | 0 | `tool_no_match` | 0 | Source was called but returned nothing for this subject |
 | 0 | `pending_check` | 0 | Check exists but has not run yet — not graded: counted in `pending_count`, excluded from the floor (Step 6) |
 
@@ -133,8 +134,19 @@ A claim that the LLM synthesizes from tool outputs is `model_inference`, NEVER `
      - For numbers: a `lisp_eval` form like `(member 142.0 source_p95_values)`
    - If the claim is arithmetic on sourced values (a total, a median, a percentage change, a scoring formula), classify as `platform_derived` and emit the derivation as a value-returning `cross_check` form, plus `claimed_value` (the number the report states), `unit` (the unit of the claim's last decimal place: 0.1 for 17.9, 0.0001 for 0.1196, 1 for an integer), and `inputs` — each input value's name and origin (`source:<tool>:<field>`, or `claim:<claim_id>` for the output of an EARLIER claim in this run; forward references are rejected by Step 3's origins check). Prefer a canonical form from the library above when one fits — select and bind instead of authoring, and record the selection in `library_form` (null when authored; library forms skip Step 3's empty-env check). Never embed the claimed result as a literal: a form that evaluates without its inputs fails Step 3's empty-env dependency check. Arithmetic without a falsifiable derivation is `model_inference`.
    - If the claim synthesizes or interprets source data (e.g., "the latency drop was driven by the new cache"), classify as `model_inference`.
-   - If no source the pipeline called can supply this claim (the model produced it from parametric knowledge), classify as `unavailable`.
-   - If a source was called but returned nothing for this subject, classify as `tool_no_match`.
+   - If no source the pipeline called can supply this claim, classify it as
+     `unavailable` and set `unavailable_reason` to the sub-case:
+     - `no_source_exists` — no available source can supply it; the claim is
+       parametric knowledge. `why` must say no source exists.
+     - `source_not_consulted` — a source exists in the available source set
+       but `pipeline_tool_log` shows it was never called. `source_reference`
+       must name that source and `why` must say the remedy is to run it.
+     These are different states with different remedies; never collapse a
+     never-consulted source into `tool_no_match` or leave the sub-case unnamed.
+   - If a source was called but returned nothing for this subject, classify
+     as `tool_no_match`, keep `unavailable_reason` null, and name the called
+     source in `source_reference`. A called-but-empty source is evidence
+     about that source, not proof that no source exists.
 
 2. For each `tool_verified` or `platform_derived` claim, the `cross_check` specification is MANDATORY. A strength-2 claim with no cross-check is a claim nobody can falsify. If you cannot construct a cross-check, reclassify as `model_inference` with a `why` explaining why it cannot be mechanically verified.
 
@@ -154,6 +166,7 @@ Produce a JSON object:
     {
       "claim_id": "claim_001",
       "provenance": "tool_verified",
+      "unavailable_reason": null,
       "strength": 2,
       "source_reference": "benchmark_run:p95_latency",
       "response_field": "p95_latency_ms",
@@ -166,6 +179,7 @@ Produce a JSON object:
     {
       "claim_id": "claim_002",
       "provenance": "model_inference",
+      "unavailable_reason": null,
       "strength": 1,
       "source_reference": null,
       "response_field": null,
@@ -178,6 +192,7 @@ Produce a JSON object:
     {
       "claim_id": "claim_003",
       "provenance": "platform_derived",
+      "unavailable_reason": null,
       "strength": 2,
       "source_reference": "benchmark_run:p95_latency + baseline_run:p95_latency",
       "response_field": null,
@@ -190,6 +205,19 @@ Produce a JSON object:
       ],
       "library_form": "change_pct",
       "why": "The reported percentage change is the change_pct derivation over the two benchmark runs; the canonical library form re-derives it so Step 3 can grade the difference.",
+      "stage_match": false,
+      "prior_stage_ref": null,
+      "rejected_evidence_ref": null
+    },
+    {
+      "claim_id": "claim_004",
+      "provenance": "unavailable",
+      "unavailable_reason": "source_not_consulted",
+      "strength": 0,
+      "source_reference": "latency_run:p95",
+      "response_field": null,
+      "cross_check": null,
+      "why": "The latency source exists in the available source set but pipeline_tool_log shows it was never called; the remedy is to run it, not to report an empty result.",
       "stage_match": false,
       "prior_stage_ref": null,
       "rejected_evidence_ref": null

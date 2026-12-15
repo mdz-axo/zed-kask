@@ -52,7 +52,9 @@ Render `report` as an object:
   open), prediction (claim + confidence), and outcome.
 - `candidate_sections` — per-candidate: the owning lifecycle's report reference,
   the one-line verdict, and the deviation notes.
-- `brier_readback` — the cycle's prediction record, verbatim from the input.
+- `brier_readback` — caller-attached from EUR-2's output. The template has
+  already rendered that object above with `tojson`; the model must not
+  recompute, summarize, or re-emit it in the generated JSON.
 - `evaluator_hardening` — {{ evaluator_hardening | tojson }}: gaming findings
   with the `Algedonic review` card / `escalate_domain` candidate each one warrants
   (as the search strengthens, the evaluator must strengthen too).

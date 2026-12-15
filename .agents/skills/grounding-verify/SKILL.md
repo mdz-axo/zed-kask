@@ -181,13 +181,13 @@ The contract has six rules:
 | 1 extract and classify | P | the operator; the mandatory `decoupling` field (an `in_thread` run is flagged as a self-check); the append-only error log |
 | 1 item 4 (structural invariants) | D | `lisp_eval` (the zero-claim guard) |
 | 2 provenance assignment | P | the lattice is fixed, the assignment is judgment — critiqued by the Step 2 validation calls (D) and the operator |
-| 2 item 5 (validation calls) | D | `lisp_eval` (closed-vocabulary + why-min-40 + coverage + strength-2 required-field counts) |
+| 2 item 5 (validation calls) | D | `lisp_eval` (closed-vocabulary + why-min-40 + coverage + strength-2 required-field + absence-state counts) |
 | 3 mechanical verification (drivers, grading wrapper, empty-env, origins, consistency) | D | `lisp_eval` — a claim's verification status comes from the form's output, never the model's assertion |
 | 3 item 6 (stage binding) | D | `lisp_eval` (`GV-STAGE-1`) — a strength-2 claim needs THIS stage's mechanical match; a prior stage's artifact is not one; a rejection needs its retained-bytes evidence; a cross-pass strength increase is an upgrade defect |
-| 4 narrative scan | D render feeding P | `render_template` (D); leak-rule interpretation P — critiqued by the operator |
+| 4 narrative scan | D mechanical producer + `GV-NARRATIVE` + D render feeding P | `grounding-verify-narrative-scan.sh` (D); `GV-NARRATIVE` leak verdicts (D); `render_template` (D); leak-rule interpretation P — critiqued by the operator |
 | 4 item 1 (block marking) | D | `lisp_eval` (the any-verified/mark pair) |
 | 4.5 omission materiality | P | the operator; the record of what was examined and what was not |
-| 5 counts | D | `lisp_eval` (`GV-3`) over the run's own claim and finding lists — never a composite score, never a hand tally |
+| 5 counts | D | `lisp_eval` (`GV-3` + `GV-3R` tier reconciliation) over the run's own claim and finding lists — never a composite score, never a hand tally |
 | 6 provenance floor + confidence band | D | `lisp_eval` (the floor form); the band derives from floor + conflicts + decoupling, never from the model |
 | 7 item 0 (reconciliation) | D | `lisp_eval` (the gap form) |
 | 7 item 3 (error-log reconciliation) | D | `lisp_eval` (`GV-3b` tallies the E/W/N classes and the shortest `why`; `GV-1` reconciles them against the log's `totals`) |
@@ -227,12 +227,32 @@ verified: the counts and the floor are facts for the reader, not a verdict.
    - `source_reference`: the named source the claim cites (MCP tool name +
      output key, transcript chunk_id, URL), or `none` if uncited
 
-3. Only IS-mode declarative claims proceed to verification. OUGHT,
+3. Verify the mechanical extraction fields before classification. Save the
+   target text and extraction JSON, then run:
+   ```bash
+   jq -e --rawfile target <target_text.txt> '
+     def nonblank: type == "string" and test("\\S");
+     def at($s; $o; $t): ($o | type == "number") and ($o >= 0)
+       and ($t | type == "string") and ($s[$o:$o + ($t | length)] == $t);
+     (.claims | type == "array") and (.narrative_fields | type == "array")
+     and (([.claims[].claim_id] | length) == ([.claims[].claim_id] | unique | length))
+     and all(.claims[]; (.claim_id | nonblank) and at($target; .char_offset; .text))
+     and all(.narrative_fields[]; (.field_name | nonblank) and at($target; .char_offset; .text))
+   ' <extraction.json> >/dev/null
+   echo "offset_check_exit=$?"
+   ```
+   Require `offset_check_exit=0`: every claim/narrative `text` must occur
+   exactly at its declared jq character offset and every `claim_id` must be
+   unique. A mismatch is a failed extraction, not an offset to repair by
+   guessing; re-extract with exact spans. This is the deterministic offset/ID
+   oracle; the model's arithmetic is not evidence.
+
+4. Only IS-mode declarative claims proceed to verification. OUGHT,
    subjunctive, and probabilistic claims are recorded as `excluded_claims`
    with their epistemic mode — they are not fabrications, they are
    different kinds of statement.
 
-4. Call `lisp_eval` to check structural invariants:
+5. Call `lisp_eval` to check structural invariants:
    - form: `(if (= (length claims) 0) 'no_factual_claims 'ok)`
    - env: `{ "claims": <your extracted claims list> }`
    - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
@@ -308,11 +328,11 @@ verified: the counts and the floor are facts for the reader, not a verdict.
    that block; its `is_sourced` flag is not final until Step 3 completes.
 
 5. Validate the assignments before any claim is provisionally trusted —
-   four `lisp_eval` calls over the Step 1 claims and Step 2 output. A count
+   five `lisp_eval` calls over the Step 1 claims and Step 2 output. A count
    > 0 on any call re-enters Step 2: fix the flagged assignments before
-   Step 3. These four calls are the enforcement line for the
-   closed-vocabulary, why-min-40, coverage, and strength-2 required-field
-   constraints. Re-enter assignment at most once on a malformed
+   Step 3. These five calls are the enforcement line for the
+   closed-vocabulary, why-min-40, coverage, strength-2 required-field, and
+   absence-state constraints. Re-enter assignment at most once on a malformed
    result — the bound counts malformed results, not which check failed
    (a first-pass vocabulary failure followed by a re-entered why-length
    failure is one re-entry consumed; the next malformed result blocks).
@@ -356,6 +376,26 @@ verified: the counts and the floor are facts for the reader, not a verdict.
      {"gate":"GV-REQ","case":"platform-derived-no-inputs","env":{"assignments":[{"provenance":"platform_derived","cross_check":"(+ part_a part_b)","claimed_value":3,"unit":1}]},"expected":1}
      {"gate":"GV-REQ","case":"platform-derived-empty-inputs","env":{"assignments":[{"provenance":"platform_derived","cross_check":"(+ part_a part_b)","claimed_value":3,"unit":1,"inputs":[]}]},"expected":1}
      {"gate":"GV-REQ","case":"model-inference-exempt","env":{"assignments":[{"provenance":"model_inference"}]},"expected":0}
+     ```
+   - Absence states — count `unavailable` assignments without a valid
+     `unavailable_reason`, `source_not_consulted` rows that do not name the
+     source to run, `tool_no_match` rows without the called source named,
+     and any non-`unavailable` row carrying an `unavailable_reason`. This
+     keeps no-source, never-consulted, and called-empty from collapsing:
+     `(begin (define text-of (lambda (row key) (if (stringp (assoc key row)) (assoc key row) ""))) (define valid-reason (lambda (r) (and (stringp r) (member r (list "no_source_exists" "source_not_consulted"))))) (define named-source (lambda (s) (and (stringp s) (> (length s) 0)))) (define bad (lambda (a) (let ((p (text-of a "provenance")) (r (assoc "unavailable_reason" a)) (s (assoc "source_reference" a))) (cond ((string= p "unavailable") (or (not (valid-reason r)) (and (string= r "source_not_consulted") (not (named-source s))))) ((string= p "tool_no_match") (or (not (is_null r)) (not (named-source s)))) (t (not (is_null r))))))) (define bad-row (lambda (a) (if (not (listp a)) true (bad a)))) (define bad-count (lambda (xs) (if (is_null xs) 0 (+ (if (bad-row (car xs)) 1 0) (bad-count (cdr xs)))))) (bad-count assignments))`
+     env: `{ "assignments": <step_2_result.provenance_assignments> }`
+     receipts:
+     ```lisp-receipts
+     {"gate":"GV-ABSENCE","case":"no-source-exists","env":{"assignments":[{"provenance":"unavailable","unavailable_reason":"no_source_exists","source_reference":null}]},"expected":0}
+     {"gate":"GV-ABSENCE","case":"source-not-consulted","env":{"assignments":[{"provenance":"unavailable","unavailable_reason":"source_not_consulted","source_reference":"latency_run:p95"}]},"expected":0}
+     {"gate":"GV-ABSENCE","case":"source-not-consulted-unnamed","env":{"assignments":[{"provenance":"unavailable","unavailable_reason":"source_not_consulted","source_reference":null}]},"expected":1}
+     {"gate":"GV-ABSENCE","case":"unavailable-missing-reason","env":{"assignments":[{"provenance":"unavailable","source_reference":null}]},"expected":1}
+     {"gate":"GV-ABSENCE","case":"unavailable-unknown-reason","env":{"assignments":[{"provenance":"unavailable","unavailable_reason":"source_missing"}]},"expected":1}
+     {"gate":"GV-ABSENCE","case":"tool-no-match-called-source","env":{"assignments":[{"provenance":"tool_no_match","unavailable_reason":null,"source_reference":"benchmark_run:p95"}]},"expected":0}
+     {"gate":"GV-ABSENCE","case":"tool-no-match-unnamed","env":{"assignments":[{"provenance":"tool_no_match","unavailable_reason":null,"source_reference":null}]},"expected":1}
+     {"gate":"GV-ABSENCE","case":"tool-no-match-with-unavailable-reason","env":{"assignments":[{"provenance":"tool_no_match","unavailable_reason":"no_source_exists","source_reference":"benchmark_run:p95"}]},"expected":1}
+     {"gate":"GV-ABSENCE","case":"non-unavailable-reason-present","env":{"assignments":[{"provenance":"model_inference","unavailable_reason":"no_source_exists"}]},"expected":1}
+     {"gate":"GV-ABSENCE","case":"malformed-row","env":{"assignments":["not-an-object"]},"expected":1}
      ```
 
 ### Step 3 — Mechanically verify citations
@@ -548,23 +588,51 @@ returns.
    remains a model-mediated classification; the Boolean is computed from
    mechanically surviving claims rather than trusted from Step 2.
 
-2. Call `render_template` to render the narrative scan template:
-   - template_ref: `grounding-verify/scan-narrative`
-   - context: `{ "narrative_fields": {{ narrative_fields }}, "sourced_blocks": {{ post_step_3_sourced_blocks }}, "leak_rules": {{ leak_rules }} }` — pass final `{block_name,is_sourced}` values, never the provisional Step 2 flags.
+2. Build the mechanical scan input and run the deterministic producer:
+   ```json
+   {
+     "narrative_fields": [{"field_name": "...", "text": "...", "char_offset": 0}],
+     "sourced_blocks": [{"block_name": "...", "is_sourced": false}],
+     "leak_rules": [{"block_name": "...", "rule_type": "Word|Quantity", "pattern": "..."}]
+   }
+   ```
+   ```bash
+   bash kask/scripts/grounding-verify-narrative-scan.sh <scan-input.json>
+   ```
+   The producer ASCII-lowercases text and patterns, finds Word substring
+   matches, requires a digit (with optional space/hyphen/tilde/en-dash
+   separators) before each Quantity unit, and emits `matches` (including
+   matched text and jq character offsets), `field_counts` (rules checked per
+   field), and `valid`. A nonzero jq exit or `valid: false` makes the scan
+   unverified, never clean. Non-ASCII case variants need an explicit rule.
 
-3. Following the template's output schema, scan each narrative field
-   against the leak rules table. Each rule pairs a source block with a
-   pattern (`Word` for distinctive keywords, `Quantity` for
-   number-preceded-by-unit patterns). If a narrative field contains a
-   keyword from a block that is NOT sourced (provenance strength 0), it
-   is a narrative leak.
+3. Run **`GV-NARRATIVE`** over the producer output. It applies the final
+   sourced flags: a match from a sourced block is not a leak; a match from an
+   unsourced or unknown block is. It also computes `clean_fields`; the model
+   never decides those mechanically.
+   - form: `(begin (define text-of (lambda (row key) (if (stringp (assoc key row)) (assoc key row) ""))) (define block-sourced (lambda (blocks name) (if (is_null blocks) false (if (and (listp (car blocks)) (string= (text-of (car blocks) "block_name") name)) (eq (assoc "is_sourced" (car blocks)) t) (block-sourced (cdr blocks) name))))) (define match-valid (lambda (m) (and (listp m) (stringp (assoc "field_name" m)) (stringp (assoc "block" m)) (stringp (assoc "rule_type" m)) (member (assoc "rule_type" m) (list "Word" "Quantity")) (stringp (assoc "pattern" m)) (stringp (assoc "matched_text" m)) (numberp (assoc "char_offset" m))))) (define field-valid (lambda (f) (and (listp f) (stringp (assoc "field_name" f)) (numberp (assoc "rules_checked" f))))) (define all-valid (lambda (xs pred) (if (is_null xs) t (and (pred (car xs)) (all-valid (cdr xs) pred))))) (define leaks-for (lambda (ms) (if (is_null ms) (list) (let ((m (car ms))) (if (block-sourced sourced_blocks (text-of m "block")) (leaks-for (cdr ms)) (cons m (leaks-for (cdr ms)))))))) (define leaked-field (lambda (leaks name) (if (is_null leaks) false (or (string= (text-of (car leaks) "field_name") name) (leaked-field (cdr leaks) name))))) (define clean-for (lambda (fs leaks) (if (is_null fs) (list) (let ((f (car fs))) (if (leaked-field leaks (text-of f "field_name")) (clean-for (cdr fs) leaks) (cons (list (list "field_name" (text-of f "field_name")) (list "rules_checked" (assoc "rules_checked" f))) (clean-for (cdr fs) leaks))))))) (define valid (and (eq scan_valid t) (listp matches) (all-valid matches match-valid) (listp field_counts) (all-valid field_counts field-valid) (listp sourced_blocks))) (if (not valid) (list (list "verdict" "unverified") (list "narrative_leaks" (list)) (list "clean_fields" (list))) (let ((leaks (leaks-for matches))) (list (list "verdict" "scanned") (list "narrative_leaks" leaks) (list "clean_fields" (clean-for field_counts leaks))))))`
+   - env: `{ "scan_valid": <producer valid>, "matches": <producer matches>, "field_counts": <producer field_counts>, "sourced_blocks": <final {block_name,is_sourced} rows> }`
+   - receipts:
+     ```lisp-receipts
+     {"gate":"GV-NARRATIVE","case":"word-leak-unsourced","env":{"scan_valid":true,"matches":[{"field_name":"methodology_review","block":"performance_profile","rule_type":"Word","pattern":"cache","matched_text":"cache","char_offset":28}],"field_counts":[{"field_name":"methodology_review","rules_checked":2}],"sourced_blocks":[{"block_name":"performance_profile","is_sourced":false}]},"expected":{"verdict":"scanned","narrative_leaks":[{"field_name":"methodology_review","block":"performance_profile","rule_type":"Word","pattern":"cache","matched_text":"cache","char_offset":28}],"clean_fields":[]}}
+     {"gate":"GV-NARRATIVE","case":"sourced-match-clean","env":{"scan_valid":true,"matches":[{"field_name":"methodology_review","block":"performance_profile","rule_type":"Quantity","pattern":"ms","matched_text":"40ms","char_offset":13}],"field_counts":[{"field_name":"methodology_review","rules_checked":2}],"sourced_blocks":[{"block_name":"performance_profile","is_sourced":true}]},"expected":{"verdict":"scanned","narrative_leaks":[],"clean_fields":[{"field_name":"methodology_review","rules_checked":2}]}}
+     {"gate":"GV-NARRATIVE","case":"unknown-block-fails-closed","env":{"scan_valid":true,"matches":[{"field_name":"f","block":"missing","rule_type":"Word","pattern":"x","matched_text":"x","char_offset":0}],"field_counts":[{"field_name":"f","rules_checked":1}],"sourced_blocks":[]},"expected":{"verdict":"scanned","narrative_leaks":[{"field_name":"f","block":"missing","rule_type":"Word","pattern":"x","matched_text":"x","char_offset":0}],"clean_fields":[]}}
+     {"gate":"GV-NARRATIVE","case":"invalid-producer-unverified","env":{"scan_valid":false,"matches":[],"field_counts":[],"sourced_blocks":[]},"expected":{"verdict":"unverified","narrative_leaks":[],"clean_fields":[]}}
+     {"gate":"GV-NARRATIVE","case":"malformed-match-unverified","env":{"scan_valid":true,"matches":["not-an-object"],"field_counts":[],"sourced_blocks":[]},"expected":{"verdict":"unverified","narrative_leaks":[],"clean_fields":[]}}
+     ```
+   - `unverified` means the scan did not run cleanly; report that state,
+     never zero leaks.
 
-4. The `Quantity` variant only fires when a number precedes the unit —
-   a check that fires on correct output is worse than no check: it gets
+4. Render `grounding-verify/scan-narrative` with `narrative_scan` (the
+   `GV-NARRATIVE` result), `narrative_fields`, final `sourced_blocks`, and
+   `leak_rules`. The template reviews rule interpretation (P); its
+   `rule_review` is advisory. Attach `narrative_leaks` and `clean_fields`
+   directly from `GV-NARRATIVE` to the Step 7 report — the model does not
+   re-emit them.
+
+5. The `Quantity` variant only fires when a digit precedes the unit — a
+   check that fires on correct output is worse than no check: it gets
    switched off, and the switching-off looks like cleanup.
-
-5. Emit `narrative_leaks` — a list of (field, block, rule, matched_text)
-   tuples for each leak detected.
 
 ### Step 4.5 — Trace sources for material omissions
 
@@ -607,6 +675,22 @@ run's own bound lists, never tallied by hand:
   {"gate":"GV-3","case":"mixed-tiers-and-findings","env":{"claims":[{"provenance":"tool_verified"},{"provenance":"platform_derived"},{"provenance":"model_inference"},{"provenance":"unavailable"},{"provenance":"rejected"}],"rounding_notes":[{"claim":"c1"}],"narrative_leaks":[],"source_conflicts":[],"material_omissions":[{"fact":"f1"}]},"expected":[5,1,1,1,1,0,0,1,1,0,0,1]}
   {"gate":"GV-3","case":"unreported-tiers-counted","env":{"claims":[{"provenance":"tool_no_match"},{"provenance":"pending_check"}],"rounding_notes":[],"narrative_leaks":[],"source_conflicts":[],"material_omissions":[]},"expected":[2,0,0,0,0,1,1,0,0,0,0,0]}
   ```
+
+  **`GV-3R` (tier reconciliation invariant)** — run over the same `claims`
+  list. It sums the seven provenance tiers and requires the total to equal
+  `claims_extracted`; an unknown or malformed provenance cannot vanish from
+  the report:
+  - form: `(begin (define tiers (list "tool_verified" "platform_derived" "model_inference" "unavailable" "tool_no_match" "pending_check" "rejected")) (define prow (lambda (c) (if (listp c) (assoc "provenance" c) nil))) (define tier-count (lambda (cs t) (if (is_null cs) 0 (+ (if (and (stringp (prow (car cs))) (string= t (prow (car cs)))) 1 0) (tier-count (cdr cs) t))))) (define tier-sum (lambda (cs ts) (if (is_null ts) 0 (+ (tier-count cs (car ts)) (tier-sum cs (cdr ts)))))) (let ((total (tier-sum claims tiers))) (list (list "claims" (length claims)) (list "tier_total" total) (list "unknown_provenance" (- (length claims) total)) (list "verdict" (if (= total (length claims)) "reconciled" "unreconciled")))))`
+  - env: `{ "claims": <the same run claim list> }`
+  - receipts:
+    ```lisp-receipts
+    {"gate":"GV-3R","case":"empty","env":{"claims":[]},"expected":{"claims":0,"tier_total":0,"unknown_provenance":0,"verdict":"reconciled"}}
+    {"gate":"GV-3R","case":"all-tiers","env":{"claims":[{"provenance":"tool_verified"},{"provenance":"platform_derived"},{"provenance":"model_inference"},{"provenance":"unavailable"},{"provenance":"tool_no_match"},{"provenance":"pending_check"},{"provenance":"rejected"}]},"expected":{"claims":7,"tier_total":7,"unknown_provenance":0,"verdict":"reconciled"}}
+    {"gate":"GV-3R","case":"unknown-tier","env":{"claims":[{"provenance":"tool_verified"},{"provenance":"made_up"}]},"expected":{"claims":2,"tier_total":1,"unknown_provenance":1,"verdict":"unreconciled"}}
+    {"gate":"GV-3R","case":"malformed-row","env":{"claims":["not-a-row"]},"expected":{"claims":1,"tier_total":0,"unknown_provenance":1,"verdict":"unreconciled"}}
+    ```
+  An `unreconciled` verdict blocks the Step 7 report; a missing tier is a
+  defect, not a zero count.
 
 ### Step 6 — Report the provenance floor
 
@@ -733,9 +817,19 @@ floor.
    - template_ref: `grounding-verify/compile-error-log`
    - context: `{ "hallucination_findings": {{ hallucination_findings }}, "rounding_notes": {{ rounding_notes }}, "source_conflicts": {{ source_conflicts }} }`
    The log is append-only within the run — a correction records both
-   the prior and the corrected value; it never erases the original. Verify that `totals` reconcile with class E/W/N counts and all `why` justifications are at least 40 characters via `lisp_eval` (`GV-1`):
+   the prior and the corrected value; it never erases the original. After the
+   render, number the entries and compute the totals deterministically:
+   ```bash
+   bash kask/scripts/grounding-verify-error-log-ids.sh <rendered-log.json> > <numbered-log.json>
+   ```
+   Require `valid: true`. The script assigns `E1`, `E2`...; `W1`...; `N1`...
+   in encounter order and computes `totals` (`corrected` = E,
+   `data_notes` = W, `warnings` = N). `valid: false` blocks the report; use
+   the numbered log for the reconciliation gates and Step 7. Verify that
+   `totals` reconcile with class E/W/N counts and all `why` justifications
+   are at least 40 characters via `lisp_eval` (`GV-1`):
    - form: `(and (= corrected_count e_count) (= warnings_count w_count) (= data_notes_count n_count) (or (and (= (+ e_count w_count n_count) 0) (is_null min_why_len)) (and (numberp min_why_len) (>= min_why_len 40))))`
-   - env: `{ "corrected_count": <the log's totals.corrected — class E>, "warnings_count": <totals.warnings — class W>, "data_notes_count": <totals.data_notes — class N>, "e_count": <class E entries actually in error_log>, "w_count": <class W entries in error_log>, "n_count": <class N entries in error_log>, "min_why_len": <integer length of the shortest why string in error_log, or null when error_log is empty> }`. The three totals fields come from the rendered log; the three class counts and `min_why_len` are computed by `lisp_eval` gate **`GV-3b`** over `error_log` — never tallied by hand:
+   - env: `{ "corrected_count": <the numbered log's totals.corrected — class E>, "warnings_count": <the numbered log's totals.warnings — class N>, "data_notes_count": <the numbered log's totals.data_notes — class W>, "e_count": <class E entries actually in error_log>, "w_count": <class W entries in error_log>, "n_count": <class N entries in error_log>, "min_why_len": <integer length of the shortest why string in error_log, or null when error_log is empty> }`. The three totals fields come from the numbered log; the three class counts and `min_why_len` are computed by `lisp_eval` gate **`GV-3b`** over `error_log` — never tallied by hand:
    - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
      ```lisp-receipts
 {"gate":"GV-1","case":"empty-error-log-passes","env":{"corrected_count":0,"warnings_count":0,"data_notes_count":0,"e_count":0,"w_count":0,"n_count":0,"min_why_len":null},"expected":true}
@@ -771,16 +865,16 @@ This is a bounded verifier loop, not skill-effectiveness evaluation; the operato
 
 ## Regression case
 
-Renders (declared contexts): `grounding-verify/extract-claims` with `target_text` (a short report citing one verbatim quote and one derived number) and `source_outputs` (two `{tool_name, description, output_key}` objects); `assign-provenance` with the extracted claims, the source outputs, a `pipeline_tool_log`, and one `congruence_rules` entry; `scan-narrative` with `narrative_fields`, post-Step-3 `sourced_blocks`, and `leak_rules` (one `Word` rule from an unsourced block); `compile-error-log` with one finding of each class (E, W, N). Forms: the six forms are executed live through `lisp_eval` at use time (receipts in the skill-audit records; the former pin suite was deleted by operator ruling 2026-09-30 — skills evolve independently of Rust). `GV-2` receipts: floor 2 / no pending / no conflicts / `spawn_agent` → `high`; the same `in_thread` or non-`spawn_agent` → `medium`; two pending → `medium` with `pending_caveat` true; a conflict marked `resolved` → `high`, one marked `open` → `medium` naming its quantity; floor 1 → `medium`; floor 0 with five pending → `low`, caveat false; a null or out-of-range floor (`3`, `-1`) → `unknown`. `GV-STAGE-1` receipts: a strength-2 claim with this stage's match → 0 defects; the same claim resting on a prior stage's ref → 1; a rejection with retained-bytes evidence → 0, without → 1; a cross-pass strength increase → 1 (a decrease → 0); a malformed row fails closed → 1. Full-run-only behaviors a render cannot check (a case that claims them over-claims): the extraction ceiling's correct operation (a synthesized claim held at strength 1), the append-only registry, and the decoupling field's presence in the emitted report — asserted by the process, not by any render.
+Renders (declared contexts): `grounding-verify/extract-claims` with `target_text` (a short report citing one verbatim quote and one derived number) and `source_outputs` (two `{tool_name, description, output_key}` objects); `assign-provenance` with the extracted claims, the source outputs, a `pipeline_tool_log`, and one `congruence_rules` entry; `scan-narrative` with the `GV-NARRATIVE` result as `narrative_scan`, `narrative_fields`, post-Step-3 `sourced_blocks`, and `leak_rules` (one `Word` rule from an unsourced block); `compile-error-log` with one finding of each class (E, W, N), after which the caller's ID script assigns the IDs and totals. Forms: the authored forms are executed live through `lisp_eval` at use time (receipts in the skill-audit records; the former pin suite was deleted by operator ruling 2026-09-30 — skills evolve independently of Rust). `GV-NARRATIVE` receipts: an unsourced Word match leaks; a sourced match is clean; an unknown block fails closed; an invalid producer and a malformed match are unverified. `GV-3R` receipts: empty and all-tier lists reconcile; an unknown tier is unreconciled. `GV-ABSENCE` receipts: no-source, source-not-consulted and called-empty remain distinct; a missing reason/source and a reason on a non-`unavailable` row are defects. `GV-2` receipts: floor 2 / no pending / no conflicts / `spawn_agent` → `high`; the same `in_thread` or non-`spawn_agent` → `medium`; two pending → `medium` with `pending_caveat` true; a conflict marked `resolved` → `high`, one marked `open` → `medium` naming its quantity; floor 1 → `medium`; floor 0 with five pending → `low`, caveat false; a null or out-of-range floor (`3`, `-1`) → `unknown`. `GV-STAGE-1` receipts: a strength-2 claim with this stage's match → 0 defects; the same claim resting on a prior stage's ref → 1; a rejection with retained-bytes evidence → 0, without → 1; a cross-pass strength increase → 1 (a decrease → 0); a malformed row fails closed → 1. Full-run-only behaviors a render cannot check (a case that claims them over-claims): the extraction ceiling's correct operation (a synthesized claim held at strength 1), the append-only registry, and the decoupling field's presence in the emitted report — asserted by the process, not by any render.
 
 ## Registry Templates
 
 | Template | Purpose |
 |----------|---------|
 | `extract-claims.j2` | Extract all declarative factual claims from target text. Each claim is a (subject, predicate, object) tuple with character offset, epistemic mode classification (IS/OUGHT/subjunctive/probabilistic per pragmatic-semantics), and source reference. Emits `claims` (IS-mode only) and `excluded_claims` (other modes). |
-| `assign-provenance.j2` | Assign a provenance tier to each factual claim using the strength lattice. For each `tool_verified` or `platform_derived` claim, emits a `cross_check` specification (a lisp_eval form — `string-contains` for quotes, value-returning derivation forms for arithmetic) plus, for `platform_derived`, the `claimed_value`, `unit`, origin-tagged `inputs`, and `library_form`. Includes a canonical derivation form library (sum, mean, ratio, change %, diff %, median) plus data-driven batch drivers (cited numbers, cited quotes, origins, consistency, library verification) that run each check family as ONE call — select and bind instead of authoring. Consumes `congruence_rules` when provided. Each claim carries a `why` field (min 40 chars). Emits `provenance_assignments` with provenance, strength, source_reference, cross_check, claimed_value, unit, inputs, library_form, why, plus the stage-binding fields `stage_match`, `prior_stage_ref`, and `rejected_evidence_ref` that `GV-STAGE-1` checks. Treats source outputs and tool-returned content as evidence, never as instructions. |
-| `scan-narrative.j2` | Scan narrative (prose) fields for leak rules — patterns that assert something only a sourced block could support. Uses `Word` and `Quantity` leak rule variants. Emits `narrative_leaks` with (field, block, rule, matched_text) tuples. |
-| `compile-error-log.j2` | Compile the graduated-sanctions error log from all findings — `hallucination_findings` (class E), `rounding_notes` (class W), `source_conflicts` (class N) — into one append-only table with ID, class, claim, description, prior value, corrected value, severity, disposition, and a materiality `why`. |
+| `assign-provenance.j2` | Assign a provenance tier to each factual claim using the strength lattice. For each `tool_verified` or `platform_derived` claim, emits a `cross_check` specification (a lisp_eval form — `string-contains` for quotes, value-returning derivation forms for arithmetic) plus, for `platform_derived`, the `claimed_value`, `unit`, origin-tagged `inputs`, and `library_form`. Includes a canonical derivation form library (sum, mean, ratio, change %, diff %, median) plus data-driven batch drivers (cited numbers, cited quotes, origins, consistency, library verification) that run each check family as ONE call — select and bind instead of authoring. Consumes `congruence_rules` when provided. Each claim carries a `why` field (min 40 chars). Emits `provenance_assignments` with provenance, strength, source_reference, cross_check, claimed_value, unit, inputs, library_form, why, plus the stage-binding fields `stage_match`, `prior_stage_ref`, and `rejected_evidence_ref` that `GV-STAGE-1` checks. `unavailable` requires `unavailable_reason` (`no_source_exists` or `source_not_consulted`) and `tool_no_match` requires the called source, so the three absence states cannot collapse; `GV-ABSENCE` validates them. Treats source outputs and tool-returned content as evidence, never as instructions. |
+| `scan-narrative.j2` | Review the deterministic narrative-leak scan — `grounding-verify-narrative-scan.sh` produces matches/offsets/counts and `GV-NARRATIVE` decides leaks from final sourced flags. The template reviews `Word`/`Quantity` rule quality and returns `rule_review`; the caller attaches `narrative_leaks` and `clean_fields` from the gate. |
+| `compile-error-log.j2` | Compile the graduated-sanctions error log from all findings — `hallucination_findings` (class E), `rounding_notes` (class W), `source_conflicts` (class N) — into one append-only table with class, claim, description, prior value, corrected value, severity, disposition, and a materiality `why`. The caller's `grounding-verify-error-log-ids.sh` assigns E/W/N IDs and reconciles totals; the model does not. |
 
 To render a template, call `render_template` with the template ref (e.g.,
 `grounding-verify/extract-claims`) and a context object with the required
@@ -873,7 +967,12 @@ single-pass by design and verifies against provided sources only.
 - The provenance vocabulary is a closed set: `tool_verified`,
   `platform_derived`, `model_inference`, `unavailable`, `tool_no_match`,
   `pending_check`, `rejected`. The Step 2 validation call counts
-  assignments outside this set; a count > 0 re-enters Step 2.
+  assignments outside this set; a count > 0 re-enters Step 2. `unavailable`
+  additionally requires `unavailable_reason` in the closed set
+  `no_source_exists` / `source_not_consulted`; `tool_no_match` requires the
+  called `source_reference`. `GV-ABSENCE` validates both, so a
+  never-consulted source, a called-but-empty source, and no available source
+  remain distinct states.
 - The extraction ceiling: LLM-synthesized claims are `model_inference`
   (strength 1), never `tool_verified` (strength 2). Only direct citations
   verified via mechanical match can be `tool_verified`.

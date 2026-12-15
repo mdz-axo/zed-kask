@@ -144,8 +144,8 @@ Then synthesize:
 - **Invalid states:** What states are currently possible that should never occur? Each one is a type design failure.
 - **Ownership graph:** Map who creates, observes, mutates, and destroys each value. Identify any unclear or circular ownership, and name the borrow-checker ladder step that resolves each contested borrow.
 - **Error domain:** What can fail? At what level should each failure be handled? Is any error silently swallowed? Is any expected failure currently a panic?
-- **Principle violations:** Which of the eight principles does the design violate? Rank by severity, including any compile-clean bug class found in step 0c.
-- **Improvement targets:** What specific type, ownership, or error changes would address the violations? Order by impact.
+- **Principle violations:** Which of the eight principles does the design violate? List each one, including any compile-clean bug class found in step 0c, with its principle number and supporting diagnostic codes. Do not assign a severity label.
+- **Improvement targets:** What specific type, ownership, or error changes would address the violations? List each target with the principle it addresses. Do not assign impact or effort labels.
 
 ## Output
 
@@ -153,7 +153,7 @@ Then synthesize:
 {
   "invariants": ["invariant_1: must always be true", "..."],
   "invalid_states": [
-    {"state": "description of possible-but-invalid state", "principle_violated": 1, "severity": "critical|high|medium", "diagnostic_codes": []}
+    {"state": "description of possible-but-invalid state", "principle_violated": 1, "diagnostic_codes": []}
   ],
   "ownership_graph": "textual description of the ownership DAG: who creates/observes/mutates/destroys each value",
   "error_domain": {
@@ -162,10 +162,10 @@ Then synthesize:
     "silently_swallowed": ["error paths that silently fail"]
   },
   "principle_violations": [
-    {"principle": 1, "name": "Make invalid states unrepresentable", "violation": "specific description", "severity": "critical|high|medium", "diagnostic_codes": []}
+    {"principle": 1, "name": "Make invalid states unrepresentable", "violation": "specific description", "diagnostic_codes": []}
   ],
   "improvement_targets": [
-    {"target": "specific change", "principle_addressed": 1, "impact": "high|medium|low", "effort": "small|medium|large"}
+    {"target": "specific change", "principle_addressed": 1}
   ],
   "reasoning": "Step-by-step reasoning through each principle and the synthesis, citing diagnostics where they confirmed or contradicted your assessment"
 }
@@ -175,3 +175,8 @@ Then synthesize:
 show this entry. An empty list means you identified it without the compiler —
 lower confidence. Never write a code that is not in the list above; type no
 count of diagnostics.
+
+`severity`, `impact`, `effort`, and `expected_improvement` are deliberately
+not part of this contract. IR-2 adjudicates convergence from measured
+compiler facts, guideline status, and Miri; prioritization among confirmed
+findings is an operator decision, not a model-assigned ordinal.

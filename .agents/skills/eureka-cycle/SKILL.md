@@ -140,13 +140,13 @@ itself; it routes to the owners and carries the cycle's memory.
    Budget-totals form (D):
    ```lisp
    (begin
-     (define rows (if (listp candidates) candidates (list)))
-     (define ask-of (lambda (c) (assoc "budget_ask" c)))
+     (define rows candidates)
+     (define ask-of (lambda (c) (if (listp c) (assoc "budget_ask" c) nil)))
      (define valid-ask (lambda (c) (let ((b (ask-of c))) (and (listp b) (stringp (assoc "unit" b)) (member (assoc "unit" b) (list "max_runs" "call_cap")) (numberp (assoc "amount" b)) (>= (assoc "amount" b) 0)))))
      (define all-valid (lambda (cs) (if (is_null cs) t (and (valid-ask (car cs)) (all-valid (cdr cs))))))
      (define amount-for (lambda (c u) (let ((b (ask-of c))) (if (and (listp b) (stringp (assoc "unit" b)) (string= (assoc "unit" b) u) (numberp (assoc "amount" b))) (assoc "amount" b) 0))))
      (define total-for (lambda (cs u) (if (is_null cs) 0 (+ (amount-for (car cs) u) (total-for (cdr cs) u)))))
-     (if (all-valid rows)
+     (if (and (listp candidates) (all-valid rows))
          (list (list "max_runs" (total-for rows "max_runs"))
                (list "call_cap" (total-for rows "call_cap")))
          "invalid_budget_ask"))
@@ -158,6 +158,7 @@ itself; it routes to the owners and carries the cycle's memory.
      {"gate":"budget-totals","case":"empty","env":{"candidates":[]},"expected":{"max_runs":0,"call_cap":0}}
      {"gate":"budget-totals","case":"string-ask-refused","env":{"candidates":[{"budget_ask":"max_runs: 10"}]},"expected":"invalid_budget_ask"}
      {"gate":"budget-totals","case":"missing-ask-refused","env":{"candidates":[{"hypothesis":"h1"}]},"expected":"invalid_budget_ask"}
+     {"gate":"budget-totals","case":"non-object-candidate-refused","env":{"candidates":["bad"]},"expected":"invalid_budget_ask"}
      ```
 
    `eureka-cycle/eureka-triage-brief`:
@@ -242,8 +243,9 @@ itself; it routes to the owners and carries the cycle's memory.
       ```
     Returns `per_prediction` (a Brier per record, null for an open or
     malformed one), `scored`, `unscored` and `cycle_mean_brier` (null when
-    nothing is scored). The report's `brier_readback` carries this output as
-    returned; the mean is never recomputed by hand.
+    nothing is scored). The report's `brier_readback` is caller-attached from
+    this output as returned; the mean is never recomputed by hand and the model
+    is not asked to re-emit the field.
 
     Render `eureka-cycle/eureka-study-report` with the copyable context below:
     per-candidate sections reference the delegated lifecycle's own report output,
@@ -270,6 +272,10 @@ itself; it routes to the owners and carries the cycle's memory.
       "reconciliation": {"verdict": "<reconciled | unreconciled>", "problems": [], "funded_without_section": [], "section_without_funding": [], "unresolved_experiment_ids": [], "confidence_not_recorded": []}
     }
     ```
+
+    After the render, attach the same `brier_readback` object to the report
+    directly from EUR-2's output; the template renders it with `tojson` and
+    the model's returned JSON must not re-emit it.
 
 
 Card conventions: title = the question; description = provenance (filed-by,

@@ -12,7 +12,6 @@
 {# #}
 {# Output schema: #}
 {#   error_log: array of { #}
-{#     id: string,               # E1, E2... / W1... / N1... in encounter order #}
 {#     class: "E" | "W" | "N", #}
 {#     claim_id: string | null, #}
 {#     description: string, #}
@@ -22,7 +21,9 @@
 {#     disposition: string,            # what the calling pipeline should do #}
 {#     why: string                     # the materiality judgment, min 40 chars #}
 {#   } #}
-{#   totals: { corrected: int, data_notes: int, warnings: int } #}
+{#   The caller's deterministic renumbering step assigns id (E1, E2... / #}
+{#   W1... / N1... in encounter order) and computes totals (corrected=E, #}
+{#   data_notes=W, warnings=N); the model supplies neither. #}
 [inference]
 contract:
   input:
@@ -31,7 +32,6 @@ contract:
     source_conflicts: array
   output:
     error_log: array
-    totals: object
 ---
 
 You are a verification log compiler. Merge the findings below into one graduated-sanctions error log.
@@ -64,11 +64,14 @@ Class defaults: W findings are trivial unless the quantity is load-bearing (then
 
 ## Instructions
 
-1. Assign IDs in encounter order within each class: E1, E2...; W1...; N1...
+1. Preserve encounter order within each class, but do NOT assign IDs. The
+   caller renumbers `E1`, `E2`...; `W1`...; `N1`... deterministically.
 2. Every entry carries `prior_value` (what the report stated). Class E entries also carry `corrected_value` (what the computation produced). Class N entries name both conflicting values with their sources and periods in the description — there is no single corrected value.
 3. Every entry carries a `why` of at least 40 characters stating the materiality judgment.
 4. The log is append-only: nothing is removed, reordered after assignment, or merged away.
-5. Emit the totals.
+5. Do NOT compute `totals`. Emit `error_log`; the caller computes
+   `corrected` (E), `data_notes` (W), and `warnings` (N) from the renumbered
+   entries and attaches them.
 
 ## Output format
 
@@ -78,7 +81,6 @@ Produce a JSON object:
 {
   "error_log": [
     {
-      "id": "E1",
       "class": "E",
       "claim_id": "claim_007",
       "description": "Bucket B P/S median averaged the wrong pair",
@@ -88,7 +90,6 @@ Produce a JSON object:
       "disposition": "correct inline with attribution",
       "why": "The median feeds the peer-comparison table; the wrong pair shifts the bucket multiple but not the discount conclusion."
     }
-  ],
-  "totals": { "corrected": 1, "data_notes": 0, "warnings": 0 }
+  ]
 }
 ```
