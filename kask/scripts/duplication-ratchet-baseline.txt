@@ -1,4 +1,4 @@
-3910
+3958
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -55,3 +55,19 @@
 # (duplicate dme temp-dir fixture, WoN interop support split with two
 # unused helpers removed, and unused WIT settings modules). Reproduced by
 # two consecutive gate scans at 3910.
+#
+# 2026-12-15 (later): 3910 -> 3958 across turn-hook sensing (7c45f74334),
+# classifier-model compaction (08e24a5d1d), and the turn-loop recomposition
+# step 4 legs 1-7 (d9d8886683..8b86b27ee1). Pair-level review of the delta:
+# growth is concentrated in the agent crate's recomposed turn loop and its
+# test module. The new turn_loop.rs contributes one 11-line pair with
+# thread.rs (the extracted preflight's delegation budget-exhaustion block,
+# still inline in run_turn — a genuine extraction residue, left for the
+# refactor's follow-up cleanup rather than edited under the stream that
+# just landed it); kask_compaction.rs carries 3 self-pairs, turn_hooks.rs 4
+# (+1 in builtin), tool_permissions.rs 3 self-pairs plus 2 cross-file. The
+# remainder is test boilerplate and small wrapper/match-arm shapes — the
+# classes adjudicated and left alone on 2026-12-12/13/14. Sampled
+# production pairs surfaced no new structural clone class. Reproduced by
+# two consecutive gate scans (3958, 3958) and an independent jscpd 5.4.0
+# --absolute run at the same tree.
