@@ -290,14 +290,21 @@ fn delegation_prepare_returns_verified_task_goal_binding() {
     let owner = host.execution_owner;
     let (goal, task, contract) = delegation_contract_fixture(&host, owner);
 
+    let native_thread = WebID::for_agent_name("native-thread:curator:session-1");
     let prompt = host
-        .prepare_delegation(owner, &contract)
+        .prepare_delegation(native_thread, true, &contract)
         .expect("verified delegation prompt");
 
     assert_eq!(prompt.board_id, task.board_id.to_string());
     assert_eq!(prompt.goal_id, goal.id.to_string());
     assert_eq!(prompt.spec_digest, goal.spec_digest);
     assert!(prompt.message.contains(&task.title));
+    assert!(
+        prompt.message.contains("Phase 2B S3 enforces"),
+        "the native prompt must describe the enforced runtime, not stale Phase 2A display-only text"
+    );
+    assert!(!prompt.message.contains("Phase 2A"));
+    assert!(!prompt.message.contains("display-only"));
 }
 
 #[test]
@@ -310,14 +317,20 @@ fn delegation_prepare_refuses_foreign_task_and_spec_mismatch() {
 
     let foreign = WebID::for_agent_name("foreign-delegation-actor");
     assert!(
-        host.prepare_delegation(foreign, &contract)
+        host.prepare_delegation(foreign, false, &contract)
             .expect_err("foreign task must be refused")
+            .contains("permission denied")
+    );
+    let native_thread = WebID::for_agent_name("native-thread:curator:session-1");
+    assert!(
+        host.prepare_delegation(native_thread, false, &contract)
+            .expect_err("a non-native caller cannot claim the trusted owner")
             .contains("permission denied")
     );
     let mut mismatched = contract;
     mismatched.task.specification_digest = "0".repeat(64);
     assert!(
-        host.prepare_delegation(owner, &mismatched)
+        host.prepare_delegation(owner, true, &mismatched)
             .expect_err("wrong specification digest must be refused")
             .contains("specification digest")
     );

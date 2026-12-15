@@ -61,7 +61,7 @@ pub async fn approve_delegation_with_execution(
         .calling_session_id()
         .ok_or_else(|| "Native delegation approval requires a captured session".to_string())?
         .to_string();
-    let prepared = host.prepare_delegation(actor, &contract)?;
+    let prepared = host.prepare_delegation(actor, true, &contract)?;
     if prepared.spec_digest != contract.task.specification_digest {
         return Err("native host returned a different specification digest".into());
     }

@@ -8539,6 +8539,7 @@ impl NativeGoalHost for DelegationPromptHost {
     fn prepare_delegation(
         &self,
         _actor: hkask_types::WebID,
+        _native_thread_actor: bool,
         contract: &hkask_kata_kanban::DelegationContract,
     ) -> std::result::Result<NativeDelegationPrompt, String> {
         Ok(NativeDelegationPrompt {
@@ -8833,6 +8834,14 @@ async fn durable_spawn_returns_and_persists_approved_delegation(cx: &mut TestApp
 
     for kind in ["envelope", "assignment"] {
         let authorization = receiver.expect_authorization().await;
+        assert_eq!(
+            authorization.kind,
+            acp_thread::AuthorizationKind::ActionChoice
+        );
+        assert_eq!(
+            authorization.tool_call.title,
+            MaybeUndefined::Value(format!("Delegation {kind} approval"))
+        );
         authorization
             .response
             .send(acp_thread::SelectedPermissionOutcome::new(
@@ -8855,6 +8864,25 @@ async fn durable_spawn_returns_and_persists_approved_delegation(cx: &mut TestApp
     assert_eq!(persisted.len(), 1);
     persisted[0].validate().expect("valid persisted bundle");
     assert_eq!(persisted[0], approved);
+
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .expect("database");
+    let replay = database
+        .verify_delegation_ledger(execution_key_for_contract(&tool_delegation_contract()))
+        .await
+        .expect("ledger replay");
+    let kinds: Vec<_> = replay.events.iter().map(|event| event.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            crate::delegation_ledger::DelegationEventKind::EnvelopeApproved,
+            crate::delegation_ledger::DelegationEventKind::AssignmentApproved,
+            crate::delegation_ledger::DelegationEventKind::Spawned,
+            crate::delegation_ledger::DelegationEventKind::ExecutionTerminated,
+        ]
+    );
 }
 
 #[gpui::test]
@@ -16400,6 +16428,399 @@ async fn durable_successor_revision_gap_is_rejected(cx: &mut TestAppContext) {
     };
     assert!(error.contains("immediately follow"), "{error}");
     assert_eq!(environment.subagent_models().len(), 1);
+}
+
+fn durable_runtime_contract(
+    allowed_dir: &Path,
+    max_actions: u64,
+    checkpoint: Option<hkask_kata_kanban::DelegationCheckpoint>,
+) -> hkask_kata_kanban::DelegationContract {
+    let mut contract = tool_delegation_contract();
+    contract.authority.tools = vec![
+        hkask_kata_kanban::DelegationToolIdentity::Builtin {
+            name: "read_file".into(),
+        },
+        hkask_kata_kanban::DelegationToolIdentity::Builtin {
+            name: "fetch".into(),
+        },
+    ];
+    contract.authority.read_paths = vec![allowed_dir.to_string_lossy().to_string()];
+    contract.authority.write_paths = Vec::new();
+    contract.authority.network = hkask_kata_kanban::NetworkPolicy::Disabled;
+    contract.authority.network_allowlist = Vec::new();
+    contract.resources.max_actions = max_actions;
+    contract.checkpoints = checkpoint.into_iter().collect();
+    contract
+}
+
+fn before_read_checkpoint(
+    timeout_seconds: Option<u64>,
+    on_timeout: &str,
+) -> hkask_kata_kanban::DelegationCheckpoint {
+    serde_json::from_value(json!({
+        "checkpoint_id": "cp-before-read",
+        "description": "Approve the read before it runs",
+        "consequential": true,
+        "required_approver": "human",
+        "evidence_required": [],
+        "on_timeout": on_timeout,
+        "trigger": {
+            "kind": "before_tool",
+            "tool": {"kind": "builtin", "name": "read_file"},
+            "once": true
+        },
+        "timeout_seconds": timeout_seconds,
+    }))
+    .expect("checkpoint fixture")
+}
+
+async fn spawn_durable_with_contract(
+    cx: &mut TestAppContext,
+    tool: Arc<SpawnAgentTool>,
+    contract: hkask_kata_kanban::DelegationContract,
+) -> SpawnAgentToolOutput {
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let mut input = durable_spawn_input();
+    input.delegation_contract = Some(contract);
+    let result = cx.update(|cx| tool.run(ToolInput::resolved(input), stream, cx));
+    for kind in ["envelope", "assignment"] {
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    result.await.expect("durable spawn task")
+}
+
+async fn runtime_after_approved_spawn(
+    cx: &mut TestAppContext,
+    environment: &Rc<FakeThreadEnvironment>,
+    contract: hkask_kata_kanban::DelegationContract,
+) -> crate::delegation_boundary::DelegationRuntime {
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let output = spawn_durable_with_contract(cx, tool, contract.clone()).await;
+    assert!(
+        matches!(output, SpawnAgentToolOutput::Success { .. }),
+        "durable spawn must succeed: {output:?}"
+    );
+    let execution = reset_execution_to_executing(cx, &contract).await;
+    let approved = environment
+        .approved_delegations()
+        .first()
+        .expect("approved delegation")
+        .clone();
+    crate::delegation_boundary::DelegationRuntime::new(execution, approved).expect("runtime")
+}
+
+#[gpui::test]
+async fn durable_spawn_before_tool_checkpoint_approval_executes_and_records_receipt(
+    cx: &mut TestAppContext,
+) {
+    init_test(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let allowed_dir = dir.path().join("allowed");
+    std::fs::create_dir_all(&allowed_dir).unwrap();
+    std::fs::write(allowed_dir.join("file.txt"), "ok").unwrap();
+    let contract = durable_runtime_contract(
+        &allowed_dir,
+        10,
+        Some(before_read_checkpoint(None, "suspend")),
+    );
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("checkpoint-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
+        }),
+    );
+    let runtime = runtime_after_approved_spawn(cx, &environment, contract.clone()).await;
+    let roots = vec![crate::delegation_boundary::DelegationProjectRoot {
+        name: "root".into(),
+        path: dir.path().to_path_buf(),
+    }];
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let authorize = cx.spawn({
+        let stream = stream.clone();
+        async move |mut cx| {
+            crate::delegation_runtime::authorize_tool_action(
+                WeakEntity::new_invalid(),
+                runtime,
+                "read_file".into(),
+                "tool-checkpoint-1".into(),
+                json!({"path": allowed_dir.join("file.txt").to_string_lossy()}),
+                roots,
+                stream,
+                &mut cx,
+            )
+            .await
+        }
+    });
+
+    let authorization = receiver.expect_authorization().await;
+    assert_eq!(
+        authorization.kind,
+        acp_thread::AuthorizationKind::ActionChoice
+    );
+    assert_eq!(
+        authorization.tool_call.title,
+        MaybeUndefined::Value("Delegation checkpoint approval".to_string())
+    );
+    authorization
+        .response
+        .send(acp_thread::SelectedPermissionOutcome::new(
+            acp_v2::PermissionOptionId::new("approve_checkpoint"),
+            acp_v2::PermissionOptionKind::AllowOnce,
+        ))
+        .expect("checkpoint approval response");
+
+    let permit = authorize
+        .await
+        .expect("checkpoint approval must permit the read");
+    assert_eq!(permit.runtime.execution.checkpoint_receipts.len(), 1);
+    assert_eq!(
+        permit.runtime.execution.checkpoint_receipts[0].decision,
+        "approved"
+    );
+    let mut async_cx = cx.to_async();
+    crate::delegation_runtime::complete_tool_action(
+        permit,
+        "read_file",
+        "tool-checkpoint-1",
+        false,
+        json!({"ok": true}),
+        &mut async_cx,
+    )
+    .await
+    .expect("complete action");
+
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .expect("database");
+    let replay = database
+        .verify_delegation_ledger(execution_key_for_contract(&contract))
+        .await
+        .expect("ledger replay");
+    for kind in [
+        crate::delegation_ledger::DelegationEventKind::CheckpointRequested,
+        crate::delegation_ledger::DelegationEventKind::CheckpointDecided,
+        crate::delegation_ledger::DelegationEventKind::ActionDispatched,
+        crate::delegation_ledger::DelegationEventKind::ActionCompleted,
+    ] {
+        assert!(
+            replay.events.iter().any(|event| event.kind == kind),
+            "ledger must record {kind:?}"
+        );
+    }
+}
+
+#[gpui::test]
+async fn durable_spawn_before_tool_checkpoint_timeout_suspends_without_tool_execution(
+    cx: &mut TestAppContext,
+) {
+    init_test(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let allowed_dir = dir.path().join("allowed");
+    std::fs::create_dir_all(&allowed_dir).unwrap();
+    std::fs::write(allowed_dir.join("file.txt"), "ok").unwrap();
+    let contract = durable_runtime_contract(
+        &allowed_dir,
+        10,
+        Some(before_read_checkpoint(Some(1), "suspend")),
+    );
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("checkpoint-timeout-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
+        }),
+    );
+    let runtime = runtime_after_approved_spawn(cx, &environment, contract.clone()).await;
+    let roots = vec![crate::delegation_boundary::DelegationProjectRoot {
+        name: "root".into(),
+        path: dir.path().to_path_buf(),
+    }];
+    let (stream, _receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let authorize = cx.spawn(async move |mut cx| {
+        crate::delegation_runtime::authorize_tool_action(
+            WeakEntity::new_invalid(),
+            runtime,
+            "read_file".into(),
+            "tool-checkpoint-timeout".into(),
+            json!({"path": allowed_dir.join("file.txt").to_string_lossy()}),
+            roots,
+            stream,
+            &mut cx,
+        )
+        .await
+    });
+    cx.run_until_parked();
+    let error = match authorize.await {
+        Ok(_) => panic!("a checkpoint timeout must not execute the tool"),
+        Err(error) => error,
+    };
+    assert!(error.contains("timed out"), "{error}");
+
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .expect("database");
+    let key = execution_key_for_contract(&contract);
+    let execution = database
+        .delegation_execution(key.clone())
+        .await
+        .expect("load execution")
+        .expect("execution exists");
+    assert_eq!(
+        execution.state,
+        crate::delegation_ledger::DelegationExecutionState::Suspended
+    );
+    assert_eq!(execution.checkpoint_receipts.len(), 1);
+    assert_eq!(execution.checkpoint_receipts[0].decision, "suspended");
+    let replay = database
+        .verify_delegation_ledger(key)
+        .await
+        .expect("ledger replay");
+    assert_eq!(
+        replay.state,
+        crate::delegation_ledger::DelegationExecutionState::Suspended
+    );
+}
+
+#[gpui::test]
+async fn durable_runtime_denials_and_action_budget_are_enforced_and_recorded(
+    cx: &mut TestAppContext,
+) {
+    init_test(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let allowed_dir = dir.path().join("allowed");
+    let outside_dir = dir.path().join("outside");
+    std::fs::create_dir_all(&allowed_dir).unwrap();
+    std::fs::create_dir_all(&outside_dir).unwrap();
+    std::fs::write(allowed_dir.join("file.txt"), "ok").unwrap();
+    std::fs::write(outside_dir.join("secret.txt"), "no").unwrap();
+    let contract = durable_runtime_contract(&allowed_dir, 1, None);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("budget-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
+        }),
+    );
+    let runtime = runtime_after_approved_spawn(cx, &environment, contract.clone()).await;
+    let roots = vec![crate::delegation_boundary::DelegationProjectRoot {
+        name: "root".into(),
+        path: dir.path().to_path_buf(),
+    }];
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let mut async_cx = cx.to_async();
+
+    let denied = crate::delegation_runtime::authorize_tool_action(
+        WeakEntity::new_invalid(),
+        runtime.clone(),
+        "read_file".into(),
+        "tool-denied".into(),
+        json!({"path": outside_dir.join("secret.txt").to_string_lossy()}),
+        roots.clone(),
+        stream.clone(),
+        &mut async_cx,
+    )
+    .await;
+    assert!(denied.is_err(), "a path outside the read roots must fail");
+    assert!(
+        receiver.try_recv().is_err(),
+        "a policy denial must not raise a native prompt"
+    );
+
+    let mut network_stream = stream.clone();
+    network_stream.set_delegation_network_policy(runtime.policy.clone());
+    let request = crate::sandboxing::SandboxRequest {
+        network: crate::sandboxing::NetworkRequest::AnyHost,
+        ..Default::default()
+    };
+    let network = cx.update(|cx| network_stream.authorize_sandbox(request, String::new(), cx));
+    assert!(
+        network
+            .now_or_never()
+            .expect("an arbitrary-host denial must be immediate")
+            .is_err()
+    );
+
+    let permit = crate::delegation_runtime::authorize_tool_action(
+        WeakEntity::new_invalid(),
+        runtime,
+        "read_file".into(),
+        "tool-allowed-1".into(),
+        json!({"path": allowed_dir.join("file.txt").to_string_lossy()}),
+        roots.clone(),
+        stream.clone(),
+        &mut async_cx,
+    )
+    .await
+    .expect("the first allowed action reserves the budget");
+    assert_eq!(permit.runtime.execution.actions, 1);
+
+    let exhausted = crate::delegation_runtime::authorize_tool_action(
+        WeakEntity::new_invalid(),
+        permit.runtime,
+        "read_file".into(),
+        "tool-allowed-2".into(),
+        json!({"path": allowed_dir.join("file.txt").to_string_lossy()}),
+        roots,
+        stream,
+        &mut async_cx,
+    )
+    .await;
+    assert!(exhausted.is_err(), "the second action exceeds max_actions");
+
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .expect("database");
+    let key = execution_key_for_contract(&contract);
+    let stored = database
+        .delegation_execution(key.clone())
+        .await
+        .expect("load execution")
+        .expect("execution exists");
+    assert_eq!(
+        stored.state,
+        crate::delegation_ledger::DelegationExecutionState::BudgetExhausted
+    );
+    assert_eq!(stored.actions, 1);
+    let replay = database
+        .verify_delegation_ledger(key)
+        .await
+        .expect("ledger replay");
+    assert_eq!(
+        replay.state,
+        crate::delegation_ledger::DelegationExecutionState::BudgetExhausted
+    );
+    assert!(
+        replay
+            .events
+            .iter()
+            .any(|event| event.kind == crate::delegation_ledger::DelegationEventKind::ToolDenied)
+    );
+    assert!(
+        replay
+            .events
+            .iter()
+            .any(|event| event.kind
+                == crate::delegation_ledger::DelegationEventKind::BudgetExhausted)
+    );
 }
 
 #[test]

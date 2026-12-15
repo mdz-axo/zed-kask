@@ -570,12 +570,22 @@ impl NativeGoalHost for GoalHost {
     fn prepare_delegation(
         &self,
         actor: WebID,
+        native_thread_actor: bool,
         contract: &DelegationContract,
     ) -> Result<NativeDelegationPrompt, String> {
         contract.validate().map_err(|error| error.to_string())?;
         if contract.task.kind != DelegationTaskKind::KanbanTask {
             return Err("durable native delegation requires a kanban_task contract".into());
         }
+        // Native-thread WebIDs are per-session and cannot own durable work.
+        // Curator-created tasks/goals belong to the trusted composition
+        // identity; an external/foreign actor is still checked directly and
+        // fails closed.
+        let ownership_actor = if native_thread_actor {
+            self.execution_owner
+        } else {
+            actor
+        };
         let task_id = contract
             .task
             .reference_id
@@ -583,7 +593,7 @@ impl NativeGoalHost for GoalHost {
             .map_err(|error| format!("invalid delegation task ID: {error}"))?;
         let task = self
             .service
-            .task_for_spawn(task_id, actor)
+            .task_for_spawn(task_id, ownership_actor)
             .map_err(|error| error.to_string())?;
         let goal_ids: HashSet<_> = task
             .advances
@@ -599,7 +609,7 @@ impl NativeGoalHost for GoalHost {
             .ok_or_else(|| "delegation task has no goal citation".to_string())?;
         let goal = self
             .service
-            .goal_get(citation.goal_id, actor)
+            .goal_get(citation.goal_id, ownership_actor)
             .map_err(|error| error.to_string())?
             .ok_or_else(|| "delegation goal not found".to_string())?;
         if goal.spec_digest != contract.task.specification_digest {

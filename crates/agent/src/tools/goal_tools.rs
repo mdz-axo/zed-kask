@@ -78,9 +78,10 @@ pub trait NativeGoalHost: Send + Sync {
     fn prepare_delegation(
         &self,
         actor: hkask_types::WebID,
+        native_thread_actor: bool,
         contract: &hkask_kata_kanban::DelegationContract,
     ) -> Result<NativeDelegationPrompt, String> {
-        let _ = (actor, contract);
+        let _ = (actor, native_thread_actor, contract);
         Err("Native delegation approval is not configured".into())
     }
 

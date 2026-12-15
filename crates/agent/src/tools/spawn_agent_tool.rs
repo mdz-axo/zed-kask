@@ -1521,7 +1521,7 @@ impl SpawnAgentTool {
         )
         .map_err(|error| fail(None, error.to_string()))?;
         let prepared = host
-            .prepare_delegation(actor, &contract)
+            .prepare_delegation(actor, true, &contract)
             .map_err(|message| fail(None, message))?;
         if prepared.spec_digest != contract.task.specification_digest {
             return Err(fail(
