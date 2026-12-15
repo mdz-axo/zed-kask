@@ -172,28 +172,31 @@ Form:
 
 ```
 (begin
-  (define ok-mode (lambda (m) (member m (list "deductive" "inductive" "abductive" "dl" "categorical"))))
+  (define ok-mode (lambda (m) (member m (list "deductive" "inductive" "abductive" "dl" "description-logic" "categorical"))))
   (define ok-cert (lambda (c) (member c (list "certain" "probable" "plausible"))))
   (define ok-claim (lambda (c)
     (and (listp c) (= (length c) 2)
          (ok-mode (car c))
          (ok-cert (car (cdr c)))
          (if (string= (car (cdr c)) "certain")
-             (or (string= (car c) "deductive") (string= (car c) "dl"))
+             (or (string= (car c) "deductive") (string= (car c) "dl") (string= (car c) "description-logic"))
              true))))
   (define all-ok (lambda (cs) (if (is_null cs) true (and (ok-claim (car cs)) (all-ok (cdr cs))))))
   (and (listp claims) (> (length claims) 0) (all-ok claims)))
 ```
 
 Env: `{ "claims": [ ["<mode>", "<certainty>"], ... ] }`. Rules enforced:
-mode ∈ {deductive, inductive, abductive, dl, categorical}; certainty ∈
-{certain, probable, plausible}; `certain` only for `deductive` and `dl`;
+mode ∈ {deductive, inductive, abductive, dl, description-logic, categorical}
+(`description-logic` is the route's spelling of `dl`; both are accepted);
+certainty ∈ {certain, probable, plausible}; `certain` only for `deductive`
+and `dl`/`description-logic`;
 `structural_diagnostic` and any unknown mode are refused; empty claim list
 is refused. Returns boolean.
 
 ```lisp-receipts
 {"gate":"LOG-1","case":"deductive-certain-and-inductive-probable-pass","env":{"claims":[["deductive","certain"],["inductive","probable"]]},"expected":true}
 {"gate":"LOG-1","case":"dl-certain-and-abductive-plausible-pass","env":{"claims":[["dl","certain"],["abductive","plausible"]]},"expected":true}
+{"gate":"LOG-1","case":"description-logic-alias-certain-pass","env":{"claims":[["description-logic","certain"]]},"expected":true}
 {"gate":"LOG-1","case":"inductive-certain-refused","env":{"claims":[["inductive","certain"]]},"expected":false}
 {"gate":"LOG-1","case":"structural-diagnostic-refused","env":{"claims":[["structural_diagnostic","certain"]]},"expected":false}
 {"gate":"LOG-1","case":"null-claims-refused","env":{"claims":null},"expected":false}
@@ -313,7 +316,8 @@ restrictions. **It answers "is there a clash?", never "why"** (justifications
 are a separate, harder problem) and never claims general satisfiability —
 absence of a clash under these axioms proves nothing about axioms outside
 them. Use it when a DL answer hinges on consistency of stated assertions —
-not as a DL reasoner.
+not as a DL reasoner. Malformed assertions or axiom pairs return `false`
+(fail closed) — treat that as an input defect, not a domain clash.
 
 Semantics: close the fact set to a fixpoint over (1) forward subsumption on
 positive memberships, (2) backward subsumption on negative memberships,
@@ -323,7 +327,10 @@ concept positively and negatively, or (ii) some individual holds both
 members of a disjoint pair. Returns boolean; `true` = clash-free under the
 stated axioms. Empty/absent inputs pass vacuously; JSON `null` and `[]` are
 indistinguishable to the evaluator and both pass. A `false` is a hard
-signal — incoherent TBox/ABox input, not a verdict on the domain.
+signal — incoherent TBox/ABox input or malformed input, not a verdict on the
+domain. Call `lisp_eval` with `max_steps: 2,000,000` for this gate: the
+closure is cubic, and the default 100k budget fails at roughly ten
+subsumption links (a 20-link chain completes at 2M).
 
 Form (asserts env keys `assertions` = `[["ind","+"|"-","Concept"], ...]`,
 `subsumed` = `[[A,B], ...]` meaning A ⊑ B, `disjoint` = `[[A,B], ...]`,
@@ -372,7 +379,14 @@ Form (asserts env keys `assertions` = `[["ind","+"|"-","Concept"], ...]`,
     (if (= n 0) facts
         (let ((next (step facts subs covers)))
           (if (= (length next) (length facts)) facts (grow next subs covers (- n 1)))))))
-  (define cl (grow (norm-all assertions) subsumed covers 64))
+  (define valid-assertion (lambda (a) (and (listp a) (= (length a) 3) (stringp (car a)) (stringp (car (cdr a))) (or (string= (car (cdr a)) "+") (string= (car (cdr a)) "-")) (stringp (car (cdr (cdr a)))))))
+  (define valid-pair (lambda (p) (and (listp p) (= (length p) 2) (stringp (car p)) (stringp (car (cdr p))))))
+  (define all-valid (lambda (pred xs) (if (is_null xs) true (and (pred (car xs)) (all-valid pred (cdr xs))))))
+  (define valid-inputs (and (listp assertions) (listp subsumed) (listp covers) (listp disjoint)
+                            (all-valid valid-assertion assertions)
+                            (all-valid valid-pair subsumed)
+                            (all-valid valid-pair covers)
+                            (all-valid valid-pair disjoint)))
   (define has-posneg-clash (lambda (fs)
     (if (is_null fs) false
         (let ((f (car fs)))
@@ -391,7 +405,8 @@ Form (asserts env keys `assertions` = `[["ind","+"|"-","Concept"], ...]`,
         (if (is_null inds) false
             (if (for-ind (car inds) disj) true (go (cdr inds))))))
       (go (individuals fs)))))
-  (and (listp assertions) (listp subsumed) (listp covers) (listp disjoint)
+  (define cl (if valid-inputs (grow (norm-all assertions) subsumed covers 64) (list)))
+  (and valid-inputs
        (not (has-posneg-clash cl))
        (not (has-disj-clash cl disjoint))))
 ```
@@ -407,6 +422,9 @@ Env: `{ "assertions": [["tweety","+","Bird"],["tweety","-","Rock"]], "subsumed":
 {"gate":"LOG-4","case":"three-link-transitivity-clash","env":{"assertions":[["x","+","C"],["x","-","E"]],"subsumed":[["C","D"],["D","E"]],"disjoint":[],"covers":[]},"expected":false}
 {"gate":"LOG-4","case":"no-clash-passes","env":{"assertions":[["tweety","+","Bird"]],"subsumed":[],"disjoint":[["Bird","Rock"]],"covers":[]},"expected":true}
 {"gate":"LOG-4","case":"empty-is-vacuous-pass","env":{"assertions":[],"subsumed":[["C","D"]],"disjoint":[["A","B"]],"covers":[["H","M"]]},"expected":true}
+{"gate":"LOG-4","case":"malformed-assertion-refused","env":{"assertions":[["x","+"]],"subsumed":[],"disjoint":[],"covers":[]},"expected":false}
+{"gate":"LOG-4","case":"malformed-subsumed-pair-refused","env":{"assertions":[["x","+","A"]],"subsumed":[["A"]],"disjoint":[],"covers":[]},"expected":false}
+{"gate":"LOG-4","case":"malformed-disjoint-pair-refused","env":{"assertions":[["x","+","A"]],"subsumed":[],"disjoint":[["A","B","C"]],"covers":[]},"expected":false}
 ```
 
 ## Registry Templates

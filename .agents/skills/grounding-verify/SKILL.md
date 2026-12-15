@@ -181,7 +181,7 @@ The contract has six rules:
 | 1 extract and classify | P | the operator; the mandatory `decoupling` field (an `in_thread` run is flagged as a self-check); the append-only error log |
 | 1 item 4 (structural invariants) | D | `lisp_eval` (the zero-claim guard) |
 | 2 provenance assignment | P | the lattice is fixed, the assignment is judgment — critiqued by the Step 2 validation calls (D) and the operator |
-| 2 item 5 (validation calls) | D | `lisp_eval` (closed-vocabulary + why-min-40 counts) |
+| 2 item 5 (validation calls) | D | `lisp_eval` (closed-vocabulary + why-min-40 + coverage + strength-2 required-field counts) |
 | 3 mechanical verification (drivers, grading wrapper, empty-env, origins, consistency) | D | `lisp_eval` — a claim's verification status comes from the form's output, never the model's assertion |
 | 3 item 6 (stage binding) | D | `lisp_eval` (`GV-STAGE-1`) — a strength-2 claim needs THIS stage's mechanical match; a prior stage's artifact is not one; a rejection needs its retained-bytes evidence; a cross-pass strength increase is an upgrade defect |
 | 4 narrative scan | D render feeding P | `render_template` (D); leak-rule interpretation P — critiqued by the operator |
@@ -308,10 +308,11 @@ verified: the counts and the floor are facts for the reader, not a verdict.
    that block; its `is_sourced` flag is not final until Step 3 completes.
 
 5. Validate the assignments before any claim is provisionally trusted —
-   two `lisp_eval` calls over the Step 2 output. A count > 0 on either
-   call re-enters Step 2: fix the flagged assignments before Step 3.
-   These two calls are the enforcement line for the closed-vocabulary and
-   why-min-40 constraints. Re-enter assignment at most once on a malformed
+   four `lisp_eval` calls over the Step 1 claims and Step 2 output. A count
+   > 0 on any call re-enters Step 2: fix the flagged assignments before
+   Step 3. These four calls are the enforcement line for the
+   closed-vocabulary, why-min-40, coverage, and strength-2 required-field
+   constraints. Re-enter assignment at most once on a malformed
    result — the bound counts malformed results, not which check failed
    (a first-pass vocabulary failure followed by a re-entered why-length
    failure is one re-entry consumed; the next malformed result blocks).
@@ -329,6 +330,33 @@ verified: the counts and the floor are facts for the reader, not a verdict.
      (a missing `why` counts as short — `length` of nil is 0):
      `(let ((short (lambda (lst) (cond ((is_null lst) 0) ((>= (length (assoc "why" (car lst))) 40) (short (cdr lst))) (t (+ 1 (short (cdr lst)))))))) (short assignments))`
      same env.
+   - Coverage — count Step 1 claim ids missing from the assignments plus
+     duplicate assignment ids (a dropped claim would otherwise vanish from
+     GV-3 counts and the floor):
+     `(begin (define ids (lambda (xs) (if (is_null xs) (list) (cons (assoc "claim_id" (car xs)) (ids (cdr xs)))))) (define missing (lambda (xs ys) (if (is_null xs) 0 (+ (if (member (car xs) ys) 0 1) (missing (cdr xs) ys))))) (define dups (lambda (xs) (if (is_null xs) 0 (+ (if (member (car xs) (cdr xs)) 1 0) (dups (cdr xs)))))) (let ((cids (ids claims)) (aids (ids assignments))) (+ (missing cids aids) (dups aids))))`
+     env: `{ "claims": <step_1_result.claims>, "assignments": <step_2_result.provenance_assignments> }`
+     receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
+     ```lisp-receipts
+     {"gate":"GV-COVER","case":"all-covered","env":{"claims":[{"claim_id":"c1"},{"claim_id":"c2"}],"assignments":[{"claim_id":"c1"},{"claim_id":"c2"}]},"expected":0}
+     {"gate":"GV-COVER","case":"dropped-claim","env":{"claims":[{"claim_id":"c1"},{"claim_id":"c2"}],"assignments":[{"claim_id":"c1"}]},"expected":1}
+     {"gate":"GV-COVER","case":"duplicate-assignment","env":{"claims":[{"claim_id":"c1"}],"assignments":[{"claim_id":"c1"},{"claim_id":"c1"}]},"expected":1}
+     {"gate":"GV-COVER","case":"empty","env":{"claims":[],"assignments":[]},"expected":0}
+     ```
+   - Strength-2 required fields — count `tool_verified`/`platform_derived`
+     assignments missing a non-empty `cross_check`, and `platform_derived`
+     assignments missing numeric `claimed_value`/`unit` or a non-empty
+     `inputs` array (an unanchored derivation must not reach strength 2):
+     `(begin (define strength2 (lambda (a) (let ((p (assoc "provenance" a))) (and (stringp p) (or (string= p "tool_verified") (string= p "platform_derived")))))) (define nonempty-string (lambda (v) (and (stringp v) (> (length v) 0)))) (define bad (lambda (a) (if (not (strength2 a)) false (let ((p (assoc "provenance" a)) (cc (assoc "cross_check" a))) (or (not (nonempty-string cc)) (and (string= p "platform_derived") (or (not (numberp (assoc "claimed_value" a))) (not (numberp (assoc "unit" a))) (not (listp (assoc "inputs" a))) (is_null (assoc "inputs" a))))))))) (define bad-count (lambda (xs) (if (is_null xs) 0 (+ (if (bad (car xs)) 1 0) (bad-count (cdr xs)))))) (bad-count assignments))`
+     env: `{ "assignments": <step_2_result.provenance_assignments> }`
+     receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
+     ```lisp-receipts
+     {"gate":"GV-REQ","case":"valid-tool-verified","env":{"assignments":[{"provenance":"tool_verified","cross_check":"(string-contains quote source_text)"}]},"expected":0}
+     {"gate":"GV-REQ","case":"tool-verified-no-cross-check","env":{"assignments":[{"provenance":"tool_verified"}]},"expected":1}
+     {"gate":"GV-REQ","case":"valid-platform-derived","env":{"assignments":[{"provenance":"platform_derived","cross_check":"(+ part_a part_b)","claimed_value":3,"unit":1,"inputs":[{"name":"part_a","origin":"source:t:f"}]}]},"expected":0}
+     {"gate":"GV-REQ","case":"platform-derived-no-inputs","env":{"assignments":[{"provenance":"platform_derived","cross_check":"(+ part_a part_b)","claimed_value":3,"unit":1}]},"expected":1}
+     {"gate":"GV-REQ","case":"platform-derived-empty-inputs","env":{"assignments":[{"provenance":"platform_derived","cross_check":"(+ part_a part_b)","claimed_value":3,"unit":1,"inputs":[]}]},"expected":1}
+     {"gate":"GV-REQ","case":"model-inference-exempt","env":{"assignments":[{"provenance":"model_inference"}]},"expected":0}
+     ```
 
 ### Step 3 — Mechanically verify citations
 
@@ -571,12 +599,13 @@ over zero rows is unknown, not clean.
 Every one of those counts is computed by `lisp_eval` gate **`GV-3`** over the
 run's own bound lists, never tallied by hand:
 
-- form: `(begin (define tier-count (lambda (cs t) (if (is_null cs) 0 (+ (if (string= t (assoc "provenance" (car cs))) 1 0) (tier-count (cdr cs) t))))) (list (length claims) (tier-count claims "tool_verified") (tier-count claims "platform_derived") (tier-count claims "model_inference") (tier-count claims "unavailable") (tier-count claims "rejected") (length rounding_notes) (length narrative_leaks) (length source_conflicts) (length material_omissions)))`
-- env: `{ "claims": [ {"provenance": "tool_verified"} ], "rounding_notes": [], "narrative_leaks": [], "source_conflicts": [], "material_omissions": [] }` — `claims` is the run's own claim list (each entry carrying its assigned `provenance`); the four remaining lists are the Step 4/4.5 finding lists. Returns `[claims_extracted, tool_verified, platform_derived, model_inference, unavailable, rejected, rounding_notes, narrative_leaks, source_conflicts, material_omissions]`. Report those ten values; do not restate them from memory.
+- form: `(begin (define tier-count (lambda (cs t) (if (is_null cs) 0 (+ (if (string= t (assoc "provenance" (car cs))) 1 0) (tier-count (cdr cs) t))))) (list (length claims) (tier-count claims "tool_verified") (tier-count claims "platform_derived") (tier-count claims "model_inference") (tier-count claims "unavailable") (tier-count claims "tool_no_match") (tier-count claims "pending_check") (tier-count claims "rejected") (length rounding_notes) (length narrative_leaks) (length source_conflicts) (length material_omissions)))`
+- env: `{ "claims": [ {"provenance": "tool_verified"} ], "rounding_notes": [], "narrative_leaks": [], "source_conflicts": [], "material_omissions": [] }` — `claims` is the run's own claim list (each entry carrying its assigned `provenance`); the four remaining lists are the Step 4/4.5 finding lists. Returns `[claims_extracted, tool_verified, platform_derived, model_inference, unavailable, tool_no_match, pending_check, rejected, rounding_notes, narrative_leaks, source_conflicts, material_omissions]`. Report those twelve values; do not restate them from memory.
 - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
   ```lisp-receipts
-  {"gate":"GV-3","case":"empty-lists","env":{"claims":[],"rounding_notes":[],"narrative_leaks":[],"source_conflicts":[],"material_omissions":[]},"expected":[0,0,0,0,0,0,0,0,0,0]}
-  {"gate":"GV-3","case":"mixed-tiers-and-findings","env":{"claims":[{"provenance":"tool_verified"},{"provenance":"platform_derived"},{"provenance":"model_inference"},{"provenance":"unavailable"},{"provenance":"rejected"}],"rounding_notes":[{"claim":"c1"}],"narrative_leaks":[],"source_conflicts":[],"material_omissions":[{"fact":"f1"}]},"expected":[5,1,1,1,1,1,1,0,0,1]}
+  {"gate":"GV-3","case":"empty-lists","env":{"claims":[],"rounding_notes":[],"narrative_leaks":[],"source_conflicts":[],"material_omissions":[]},"expected":[0,0,0,0,0,0,0,0,0,0,0,0]}
+  {"gate":"GV-3","case":"mixed-tiers-and-findings","env":{"claims":[{"provenance":"tool_verified"},{"provenance":"platform_derived"},{"provenance":"model_inference"},{"provenance":"unavailable"},{"provenance":"rejected"}],"rounding_notes":[{"claim":"c1"}],"narrative_leaks":[],"source_conflicts":[],"material_omissions":[{"fact":"f1"}]},"expected":[5,1,1,1,1,0,0,1,1,0,0,1]}
+  {"gate":"GV-3","case":"unreported-tiers-counted","env":{"claims":[{"provenance":"tool_no_match"},{"provenance":"pending_check"}],"rounding_notes":[],"narrative_leaks":[],"source_conflicts":[],"material_omissions":[]},"expected":[2,0,0,0,0,1,1,0,0,0,0,0]}
   ```
 
 ### Step 6 — Report the provenance floor

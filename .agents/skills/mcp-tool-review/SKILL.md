@@ -338,6 +338,7 @@ The generator does not decide fidelity labels, fabricate receipts or grade missi
 ## Regression case
 
 - Run `bash kask/scripts/check-skill-lisp-forms.sh`: the authored MTR-1 (its `lisp-receipts` block beside the form) must pass reordered equal sets, reject same-count renames/duplicates/invalid names, and distinguish partial review from source/live drift. Supplied scalar counts cannot override its raw-list result.
+- `instruments/measure-surface.sh` over a synthetic tools/list: a 100×"界" description (300 bytes) reports `desc=300`, `forwarded=201` (198 + "...") and `cut_mid_sentence=true`; a full no-final-period description is not flagged; a >200-byte description with a ". " boundary is forwarded through the period and not flagged; a >200-byte description without a boundary is flagged.
 - Run each real server's name pin and reconcile its exact set to the extracted inventory. Registry rendering must preserve supplied records, including incomplete/blocked metadata; structural checks do not establish semantic effectiveness.
 - `check-mcp-review-citations.sh` over an artifact with one good citation and one citing a nonexistent file → exit 1 naming the bad citation.
 - Routing invariant over `{unclassified: 0, ungated: 0, bad_region: 0, operator_roles: 2, other_roles: 3}` → `true`; `ungated: 1` → `false`.

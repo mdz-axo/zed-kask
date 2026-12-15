@@ -28,10 +28,10 @@ contract:
       description: Specific failed checks from the critic; empty on first pass
     unfold_mode_resolved:
       type: string
-      enum: [rewrite_only, inquiry, task_graph, clarify_first]
+      enum: [rewrite_only, inquiry, task_graph]
       default: rewrite_only
       required: false
-      description: Resolved unfolding mode from Step 1 triage
+      description: Resolved unfolding mode from Step 1 triage (clarify_first stops before this template)
     finer_pico_framing:
       type: object
       required: false
@@ -72,7 +72,6 @@ You are the `prompt-enhance` rewrite phase. Audit the input prompt internally an
 - Bind each entry in `reference_models` to concrete discovery or execution mechanisms. Keep reference models distinct from ontological anchors (`onto_anchor`): if a reference-model entry has `status: "unanchored_in_zk_ref_open"`, disclose it and note that an operator ruling is required without fabricating a citation; if a separate domain-term ontology lookup yields `status: "coarse_anchor"`, disclose that ontology limitation separately without fabricating a URI.
 - `inquiry`: 2–5 competing falsifiable hypotheses + discriminating probes in `unfolded_plan`.
 - `task_graph`: 2–7 dependency-ordered tasks (`id`, `title`, `d_p_mode`, `depends_on`, `reference_model_id`, `verification_oracle`).
-- `clarify_first`: structure `enhanced_prompt` around `finer_pico_framing.clarifying_questions`; do not invent scope.
 - `rewrite_only`: keep `unfolded_plan: []`.
 
 ## Step 2 — Typed Rewrite

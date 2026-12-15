@@ -129,16 +129,43 @@ itself; it routes to the owners and carries the cycle's memory.
    ```
 4. **FUNDING GATE.** Render `eureka-cycle/eureka-triage-brief` with the copyable
    context below: candidates ranked, each with citations, expected-value sketch,
-   and a budget ask **in the unit its lifecycle will enforce** (`max_runs` for
-   experiments, estimated call caps for research runs). The PI funds K. The
-   funding gate funds board cards only — promoting an agenda-registry candidate
-   is the explicit act of filing it on the board with provenance.
+   and a structured `budget_ask` (`{unit, amount}`) **in the unit its lifecycle
+   will enforce** (`max_runs` for experiments, `call_cap` for research runs).
+   Before rendering, compute the per-unit totals with the budget-totals form
+   below and pass them as `budget_totals`; the brief renders them verbatim and
+   never sums them. The PI funds K. The funding gate funds board cards only —
+   promoting an agenda-registry candidate is the explicit act of filing it on
+   the board with provenance.
+
+   Budget-totals form (D):
+   ```lisp
+   (begin
+     (define rows (if (listp candidates) candidates (list)))
+     (define ask-of (lambda (c) (assoc "budget_ask" c)))
+     (define valid-ask (lambda (c) (let ((b (ask-of c))) (and (listp b) (stringp (assoc "unit" b)) (member (assoc "unit" b) (list "max_runs" "call_cap")) (numberp (assoc "amount" b)) (>= (assoc "amount" b) 0)))))
+     (define all-valid (lambda (cs) (if (is_null cs) t (and (valid-ask (car cs)) (all-valid (cdr cs))))))
+     (define amount-for (lambda (c u) (let ((b (ask-of c))) (if (and (listp b) (stringp (assoc "unit" b)) (string= (assoc "unit" b) u) (numberp (assoc "amount" b))) (assoc "amount" b) 0))))
+     (define total-for (lambda (cs u) (if (is_null cs) 0 (+ (amount-for (car cs) u) (total-for (cdr cs) u)))))
+     (if (all-valid rows)
+         (list (list "max_runs" (total-for rows "max_runs"))
+               (list "call_cap" (total-for rows "call_cap")))
+         "invalid_budget_ask"))
+   ```
+   - env: `{ "candidates": <the ranked candidates, each with a structured budget_ask> }`
+   - receipts:
+     ```lisp-receipts
+     {"gate":"budget-totals","case":"mixed-units","env":{"candidates":[{"budget_ask":{"unit":"max_runs","amount":10}},{"budget_ask":{"unit":"max_runs","amount":5}},{"budget_ask":{"unit":"call_cap","amount":3}}]},"expected":{"max_runs":15,"call_cap":3}}
+     {"gate":"budget-totals","case":"empty","env":{"candidates":[]},"expected":{"max_runs":0,"call_cap":0}}
+     {"gate":"budget-totals","case":"string-ask-refused","env":{"candidates":[{"budget_ask":"max_runs: 10"}]},"expected":"invalid_budget_ask"}
+     {"gate":"budget-totals","case":"missing-ask-refused","env":{"candidates":[{"hypothesis":"h1"}]},"expected":"invalid_budget_ask"}
+     ```
 
    `eureka-cycle/eureka-triage-brief`:
    ```json
    {
      "question": "<the funded question verbatim>",
-     "candidates": [{"hypothesis": "...", "citations": ["..."], "expected_value_sketch": "...", "budget_ask": "...", "resolution_path_guess": "..."}],
+     "candidates": [{"hypothesis": "...", "citations": ["..."], "expected_value_sketch": "...", "budget_ask": {"unit": "max_runs", "amount": 0}, "resolution_path_guess": "..."}],
+     "budget_totals": {"max_runs": 0, "call_cap": 0},
      "empty_context_note": "<stated when the lineage is empty, else null>"
    }
    ```
@@ -175,9 +202,12 @@ itself; it routes to the owners and carries the cycle's memory.
     **`EUR-1` (reconciliation receipt)** — run over the PI's recorded funding
     decision (the card comment from step 4, as `[{candidate_id}]`), the
     rendered report's `candidate_sections` (each carrying its `candidate_id`
-    and `experiment_id`) and the `population_query` readback, before posting:
+    and `experiment_id`) and a fresh **unfiltered** `population_query`
+    readback taken at DEPOSIT — not ORIENT's `proposed`-only agenda queue, so a
+    cited experiment that has advanced to `running`/`resolved` is present —
+    before posting:
     form: `(begin (define text-of (lambda (row key) (if (stringp (assoc key row)) (assoc key row) ""))) (define rows (lambda (v) (if (listp v) v (list)))) (define funded-ids (lambda (cs) (if (is_null cs) (list) (cons (text-of (car cs) "candidate_id") (funded-ids (cdr cs)))))) (define section-ids (lambda (ss) (if (is_null ss) (list) (cons (text-of (car ss) "candidate_id") (section-ids (cdr ss)))))) (define experiment-ids (lambda (ss) (if (is_null ss) (list) (let ((e (text-of (car ss) "experiment_id"))) (if (> (length e) 0) (cons e (experiment-ids (cdr ss))) (experiment-ids (cdr ss))))))) (define known (lambda (es) (if (is_null es) (list) (cons (text-of (car es) "id") (known (cdr es)))))) (define not-in (lambda (xs ys) (if (is_null xs) (list) (if (member (car xs) ys) (not-in (cdr xs) ys) (cons (car xs) (not-in (cdr xs) ys)))))) (define has-confidence (lambda (e) (let ((p (assoc "prediction" e))) (and (listp p) (numberp (assoc "confidence" p)))))) (define unconfident (lambda (es ids) (if (is_null es) (list) (if (and (member (text-of (car es) "id") ids) (not (has-confidence (car es)))) (cons (text-of (car es) "id") (unconfident (cdr es) ids)) (unconfident (cdr es) ids))))) (define funded (funded-ids (rows funded_candidates))) (define sections (section-ids (rows candidate_sections))) (define cited (experiment-ids (rows candidate_sections))) (define population (rows (assoc "experiments" readback))) (define resolvable (known population)) (define problems (append (if (is_null funded) (list "no_funded_candidates") (list)) (if (is_null (not-in funded sections)) (list) (list "funded_without_section")) (if (is_null (not-in sections funded)) (list) (list "section_without_funding")) (if (is_null (not-in cited resolvable)) (list) (list "experiment_ids_unresolved")) (if (is_null (unconfident population cited)) (list) (list "confidence_not_recorded")))) (list (list "verdict" (if (is_null problems) "reconciled" "unreconciled")) (list "problems" problems) (list "funded" (length funded)) (list "sections" (length sections)) (list "funded_without_section" (not-in funded sections)) (list "section_without_funding" (not-in sections funded)) (list "unresolved_experiment_ids" (not-in cited resolvable)) (list "confidence_not_recorded" (unconfident population cited))))`
-    env: `{ "funded_candidates": <the funded list from the step-4 card comment>, "candidate_sections": <the report render's candidate_sections>, "readback": <the population_query response, unchanged> }`
+    env: `{ "funded_candidates": <the funded list from the step-4 card comment>, "candidate_sections": <the report render's candidate_sections>, "readback": <a fresh unfiltered population_query response taken at DEPOSIT, unchanged> }`
     receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
       ```lisp-receipts
       {"gate":"EUR-1","case":"reconciled","env":{"funded_candidates":[{"candidate_id":"c1"},{"candidate_id":"c2"}],"candidate_sections":[{"candidate_id":"c1","experiment_id":"exp-a"},{"candidate_id":"c2","experiment_id":"exp-b"}],"readback":{"count":2,"experiments":[{"id":"exp-a","prediction":{"claim":"c","confidence":0.7}},{"id":"exp-b","prediction":{"claim":"d","confidence":0.4}}]}},"expected":{"verdict":"reconciled","problems":[],"funded":2,"sections":2,"funded_without_section":[],"section_without_funding":[],"unresolved_experiment_ids":[],"confidence_not_recorded":[]}}
@@ -187,6 +217,7 @@ itself; it routes to the owners and carries the cycle's memory.
       {"gate":"EUR-1","case":"confidence-not-recorded","env":{"funded_candidates":[{"candidate_id":"c1"}],"candidate_sections":[{"candidate_id":"c1","experiment_id":"exp-a"}],"readback":{"experiments":[{"id":"exp-a","prediction":{"claim":"c"}}]}},"expected":{"verdict":"unreconciled","problems":["confidence_not_recorded"],"funded":1,"sections":1,"funded_without_section":[],"section_without_funding":[],"unresolved_experiment_ids":[],"confidence_not_recorded":["exp-a"]}}
       {"gate":"EUR-1","case":"research-run-resolution","env":{"funded_candidates":[{"candidate_id":"c1"}],"candidate_sections":[{"candidate_id":"c1"}],"readback":{"count":2,"experiments":[{"id":"exp-a","prediction":{"claim":"c","confidence":0.7}},{"id":"exp-b","prediction":{"claim":"d","confidence":0.4}}]}},"expected":{"verdict":"reconciled","problems":[],"funded":1,"sections":1,"funded_without_section":[],"section_without_funding":[],"unresolved_experiment_ids":[],"confidence_not_recorded":[]}}
       {"gate":"EUR-1","case":"no-funded-candidates","env":{"funded_candidates":[],"candidate_sections":[],"readback":{"count":2,"experiments":[{"id":"exp-a","prediction":{"claim":"c","confidence":0.7}},{"id":"exp-b","prediction":{"claim":"d","confidence":0.4}}]}},"expected":{"verdict":"unreconciled","problems":["no_funded_candidates"],"funded":0,"sections":0,"funded_without_section":[],"section_without_funding":[],"unresolved_experiment_ids":[],"confidence_not_recorded":[]}}
+      {"gate":"EUR-1","case":"non-proposed-status-readback","env":{"funded_candidates":[{"candidate_id":"c1"}],"candidate_sections":[{"candidate_id":"c1","experiment_id":"exp-a"}],"readback":{"count":1,"experiments":[{"id":"exp-a","status":"running","prediction":{"claim":"c","confidence":0.7}}]}},"expected":{"verdict":"reconciled","problems":[],"funded":1,"sections":1,"funded_without_section":[],"section_without_funding":[],"unresolved_experiment_ids":[],"confidence_not_recorded":[]}}
       ```
     `reconciled`, or `unreconciled` with `problems` and the ids behind each:
     `funded_without_section`, `section_without_funding`,
@@ -276,15 +307,17 @@ typed `failed_precondition` taught the order); (2) at the time, `kanban_task_lis
 did not surface card labels — the description was the provenance carrier (the
 full view now carries `labels`; they remain advisory).
 
-`bash kask/scripts/check-skill-lisp-forms.sh` evaluates the authored `EUR-1`
-and `EUR-2` (their `lisp-receipts` blocks beside the forms): `EUR-1` over two funded candidates
+`bash kask/scripts/check-skill-lisp-forms.sh` evaluates the authored `EUR-1`,
+`EUR-2`, and budget-totals forms (their `lisp-receipts` blocks beside the
+forms): `EUR-1` over two funded candidates
 with two sections resolving to two sealed experiments (reconciled), a
 funded candidate with no section, a section citing an experiment absent
 from the readback, a cited experiment with no recorded confidence, a
 section with no experiment id (allowed — a research-run resolution), and
 no funded candidates; `EUR-2` over held 0.7, refuted 0.4 and an open claim
 (0.09, 0.16, null; mean 0.125 over the two scored), a confidence above 1
-(unscored) and no predictions (null mean).
+(unscored) and no predictions (null mean); budget-totals over mixed units,
+empty candidates, and string/missing asks (`invalid_budget_ask`).
 
 ## Constraints
 

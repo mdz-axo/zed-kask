@@ -64,7 +64,9 @@ session. They are gated by the `lsp-tool` feature flag, and that flag is not
 enabled for staff (`crates/feature_flags/src/flags.rs:57-67`,
 `crates/agent/src/tools.rs:424-430`). A `spawn_agent` child inherits the
 parent's `App` flags; there is no per-child override
-(`crates/agent/src/tools/spawn_agent_tool.rs:222-264`).
+(the child is created through `create_subagent_with_delegation` with the parent's
+`cx: &mut App`, `crates/agent/src/tools/spawn_agent_tool.rs:554-559,803-809`;
+flags are App-global, `crates/agent/src/tools.rs:427-434`).
 
 - In an eval harness, enable the flag deliberately: `eval_cli` accepts
   `ZED_EVAL_ENABLE_FLAGS=lsp-tool` (`crates/eval_cli/src/main.rs:206-219`),

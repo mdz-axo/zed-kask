@@ -27,8 +27,10 @@ for Arbitrary Text Style Transfer with Large Language Models", ACL 2022).
 Mode 1 is outside that generation path; it applies the config's mechanics
 without retrieval. The validation is embedding-space stylometry: cosine
 distance between the composed prose's embedding and the author's corpus
-centroid (generation call `hkask-mcp-corpus/src/compose.rs:453`; centroid
-validation `compose.rs:487-493`; `cosine_distance` at `helpers.rs:369`), gated
+centroid (generation call `kask/mcp-servers/hkask-mcp-corpus/src/compose.rs:485-493`;
+centroid validation `compose.rs:528-534`; `cosine_distance` at
+`kask/crates/hkask-types/src/similarity.rs:31`, re-exported at
+`hkask_mcp_corpus.rs:65`), gated
 by the config's `centroid_distance_max`. This is the tool's own instrument, not a
 published authorship-attribution method — it is not Burrows's Delta (2002)
 nor the feature-based stylometry surveyed by Stamatatos (2009), and no
@@ -89,8 +91,9 @@ as entity `properties` in the graph extraction input (for example
 {"voice": "hemingway", "register": "terse"}}`). The builder merges these into
 AI-managed nodes only; human-owned nodes are preserved. Style choice never
 changes a node's `origin` semantics and never overrides a human-authored
-property. The Composition panel shows the properties in the selection
-details; the structured view remains the accessible fallback.
+property. The properties are stored on the AI-managed node and preserved
+across rebuilds; the Composition panel does not currently surface them in
+the selection details (the structured view remains the accessible fallback).
 
 ## Composition Assistance (Delegation)
 
@@ -212,7 +215,7 @@ If `WS-1` returns `false`, stop before calling `corpus_compose` or rendering `wr
    has no `no_validate` parameter. Confirm the target exists;
    `centroid_missing=true` with null distance/pass is unvalidated, not a
    successful check
-   (`kask/mcp-servers/hkask-mcp-corpus/src/tools/compose_tools.rs:275–322`).
+   (`kask/mcp-servers/hkask-mcp-corpus/src/tools/compose_tools.rs:335–341`).
 4. Reassemble the recomposed units, preserving the document's structure
    (headings, code blocks, tables stay verbatim — a style voice never
    rewrites code or identifiers).
