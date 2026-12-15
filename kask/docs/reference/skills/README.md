@@ -1,8 +1,8 @@
 ---
 title: "Skill Registry — Reference"
 audience: [developers, skill-authors, agents]
-last_updated: 2026-12-14
-version: "0.48.2"
+last_updated: 2026-12-15
+version: "0.48.3"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, composition]
@@ -72,7 +72,7 @@ carrier of the loop itself.
 | Audience breakdown (`audience:`) | **42 `user` · 19 `platform` · 7 `curator`** | Enforced on all 68 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
 | Declared composition edges (`dependencies:`) | **23 / 68 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
 | Template namespaces (`kask/registry/templates/*/`) | **63** (**259** `.j2` templates) | Companion Jinja2 resources for `render_template` (61 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
-| Executable Lisp gate receipts (`lisp-receipts`) | **65 / 68 skills** (**214** fenced blocks; checker parses **326** candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 328 files scanned). The 3 skills without a fenced receipt in `SKILL.md` are `elicit-rubric`, `grill-me`, and `program-manager`. |
+| Executable Lisp gate receipts (`lisp-receipts`) | **65 / 68 skills** (**214** fenced blocks; checker parses **327** candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 328 files scanned). The 3 skills without a fenced receipt in `SKILL.md` are `elicit-rubric`, `grill-me`, and `program-manager`. |
 
 **The SKILL.md is the source of truth.** A skill is its `SKILL.md`. Template crates are
 read-only resources the skill body may reference via `render_template`.

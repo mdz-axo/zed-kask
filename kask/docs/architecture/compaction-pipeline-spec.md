@@ -1,8 +1,8 @@
 ---
 title: "Compaction Pipeline Specification"
 audience: [developers, architects, agents]
-last_updated: 2026-12-11
-version: "1.2.4"
+last_updated: 2026-12-15
+version: "1.2.5"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, trust, lifecycle]
@@ -85,7 +85,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-COMPACTION-001
 verified_date: 2026-12-09
-verified_against: crates/agent/src/thread.rs:3841@Thread::compact; crates/agent/src/thread.rs:5462@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:5531@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5647@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:129@plan_compaction; crates/agent/src/kask_compaction.rs:224@plan_two_half_compaction; crates/agent/src/kask_compaction.rs:327@merge_batches
+verified_against: crates/agent/src/thread.rs:3847@Thread::compact; crates/agent/src/thread.rs:5478@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:5547@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5663@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:129@plan_compaction; crates/agent/src/kask_compaction.rs:224@plan_two_half_compaction; crates/agent/src/kask_compaction.rs:327@merge_batches
 status: VERIFIED
 -->
 
