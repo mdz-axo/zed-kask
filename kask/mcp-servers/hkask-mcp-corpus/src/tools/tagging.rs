@@ -6,8 +6,8 @@
 
 use crate::batch::{AdaptiveLimiter, BatchOutcome, MAX_RETRIES, retry_with_backoff};
 use crate::{
-    Arc, CorpusServer, LLMParameters, McpToolError, Parameters, execute_tool, json,
-    normalize_concept, read_jsonl_stream, tool, tool_router,
+    Arc, CorpusServer, McpToolError, Parameters, execute_tool, json, normalize_concept,
+    read_jsonl_stream, tool, tool_router,
 };
 use hkask_bridge_ontology::term_resolution::{
     CanonicalTerms, TERM_RESOLUTION_PROTOCOL, canonicalize_terms,
@@ -335,17 +335,7 @@ impl CorpusServer {
                     let tagging_request = tagging_request(&batch_chunks)?;
                     let prompt = render_deployed_tagging_prompt(&tagging_request)?;
 
-                    let params = LLMParameters {
-                        temperature: 0.1,
-                        top_p: 0.95,
-                        frequency_penalty: 0.0,
-                        presence_penalty: 0.0,
-                        top_k: 0,
-                        min_p: 0.0,
-                        typical_p: 0.0,
-                        thinking_allowed: false,
-                        ..Default::default()
-                    };
+                    let params = crate::helpers::structured_generation_parameters();
 
                     let outcome = retry_with_backoff(
                         MAX_RETRIES,

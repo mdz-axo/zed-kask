@@ -10,7 +10,6 @@ use hkask_mcp_server::server::McpToolError;
 use hkask_types::HMemOntology;
 use hkask_types::InferencePort;
 use hkask_types::Visibility;
-use hkask_types::template::LLMParameters;
 use serde_json::json;
 
 use crate::batch::{AdaptiveLimiter, MAX_RETRIES, retry_with_backoff};
@@ -200,17 +199,7 @@ impl AssertionsService {
             let handle = tokio::spawn(async move {
                 let slot = limiter.acquire().await;
 
-                let params = LLMParameters {
-                    temperature: 0.1,
-                    top_p: 0.95,
-                    frequency_penalty: 0.0,
-                    presence_penalty: 0.0,
-                    top_k: 0,
-                    min_p: 0.0,
-                    typical_p: 0.0,
-                    thinking_allowed: false,
-                    ..Default::default()
-                };
+                let params = crate::helpers::structured_generation_parameters();
 
                 let outcome = retry_with_backoff(
                     MAX_RETRIES,

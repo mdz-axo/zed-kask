@@ -1017,6 +1017,67 @@ pub struct MediaViewer {
     processed_tool_results: HashSet<ToolCallId>,
 }
 
+/// The shared visual shell for the media panel's single-line inputs. Event
+/// semantics, placeholders, caret identity, and caller-specific style stay
+/// with the caller; the shell owns only focus tracking and text/caret layout.
+fn single_line_input_shell(
+    id: &'static str,
+    caret_id: &'static str,
+    placeholder: &'static str,
+    text: &str,
+    cursor: usize,
+    focus: &gpui::FocusHandle,
+    cx: &mut Context<MediaViewer>,
+) -> gpui::Stateful<gpui::Div> {
+    let before: String = text.chars().take(cursor).collect();
+    let after: String = text.chars().skip(cursor).collect();
+    let mut input = div()
+        .id(id)
+        .track_focus(focus)
+        .flex()
+        .items_center()
+        .min_w_0()
+        .w(px(160.))
+        .overflow_hidden()
+        .rounded_md()
+        .border_1()
+        .border_color(cx.theme().colors().border)
+        .px_1()
+        .on_click({
+            let focus = focus.clone();
+            cx.listener(move |_, _, window, cx| {
+                window.focus(&focus, cx);
+            })
+        });
+    if text.is_empty() {
+        input = input.child(
+            Label::new(SharedString::from(placeholder))
+                .size(LabelSize::XSmall)
+                .color(ui::Color::Muted),
+        );
+    } else {
+        input = input
+            .child(
+                Label::new(SharedString::from(before))
+                    .size(LabelSize::XSmall)
+                    .color(ui::Color::Default),
+            )
+            .child(
+                div()
+                    .id(caret_id)
+                    .w(px(1.))
+                    .h(px(12.))
+                    .bg(cx.theme().colors().text),
+            )
+            .child(
+                Label::new(SharedString::from(after))
+                    .size(LabelSize::XSmall)
+                    .color(ui::Color::Default),
+            );
+    }
+    input
+}
+
 impl MediaViewer {
     pub fn new() -> Self {
         Self {

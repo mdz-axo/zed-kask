@@ -1,5 +1,38 @@
 use super::super::*;
 
+/// One transcript toggle chip. Labels, emphasis semantics, optional test
+/// selector, and the click action stay at the call site; the shell owns only
+/// the repeated layout, hover, label style, and listener plumbing.
+fn transcript_chip(
+    id: &'static str,
+    debug_selector: Option<&'static str>,
+    label: &'static str,
+    emphasized: bool,
+    on_click: impl Fn(&mut MediaViewer, &mut Context<MediaViewer>) + 'static,
+    cx: &mut Context<MediaViewer>,
+) -> gpui::Stateful<gpui::Div> {
+    let mut chip = div()
+        .id(id)
+        .cursor_pointer()
+        .flex()
+        .flex_wrap()
+        .gap_2()
+        .hover(|el| el.bg(cx.theme().colors().element_hover))
+        .child(
+            Label::new(SharedString::from(label))
+                .size(LabelSize::XSmall)
+                .color(if emphasized {
+                    ui::Color::Default
+                } else {
+                    ui::Color::Muted
+                }),
+        );
+    if let Some(selector) = debug_selector {
+        chip = chip.debug_selector(move || selector.into());
+    }
+    chip.on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+}
+
 impl MediaViewer {
     /// The transcript sub-surface of the asset workspace (T3, S3a): the
     /// open transcript's working view rendered as paragraph blocks with
@@ -570,73 +603,39 @@ impl MediaViewer {
         // 2026-10-30): word-transcript pane ⇄ visual-transcript
         // event log — parallel annotations over the same recording;
         // the active surface renders Default, the other Muted.
-        let words_chip = div()
-            .id("media-transcript-surface-words")
-            .cursor_pointer()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .hover(|el| el.bg(cx.theme().colors().element_hover))
-            .child(
-                Label::new(SharedString::from("Words"))
-                    .size(LabelSize::XSmall)
-                    .color(if surface == TranscriptSurface::Words {
-                        ui::Color::Default
-                    } else {
-                        ui::Color::Muted
-                    }),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_transcript_surface(TranscriptSurface::Words, cx);
-            }));
-        let events_chip = div()
-            .id("media-transcript-surface-events")
-            .debug_selector(|| "media-transcript-surface-events".into())
-            .cursor_pointer()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .hover(|el| el.bg(cx.theme().colors().element_hover))
-            .child(
-                Label::new(SharedString::from("Events"))
-                    .size(LabelSize::XSmall)
-                    .color(if surface == TranscriptSurface::Events {
-                        ui::Color::Default
-                    } else {
-                        ui::Color::Muted
-                    }),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_transcript_surface(TranscriptSurface::Events, cx);
-            }));
+        let words_chip = transcript_chip(
+            "media-transcript-surface-words",
+            None,
+            "Words",
+            surface == TranscriptSurface::Words,
+            |this, cx| this.toggle_transcript_surface(TranscriptSurface::Words, cx),
+            cx,
+        );
+        let events_chip = transcript_chip(
+            "media-transcript-surface-events",
+            Some("media-transcript-surface-events"),
+            "Events",
+            surface == TranscriptSurface::Events,
+            |this, cx| this.toggle_transcript_surface(TranscriptSurface::Events, cx),
+            cx,
+        );
         // S4 part-2: the select-range mode toggle — an explicit mode
         // beats every-click-seek plus accidental creation. The same
         // mode serves both surfaces: word ranges on the word surface,
         // event spans on the events surface.
-        let select_chip = div()
-            .id("media-transcript-select-mode")
-            .debug_selector(|| "media-transcript-select-mode".into())
-            .cursor_pointer()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .hover(|el| el.bg(cx.theme().colors().element_hover))
-            .child(
-                Label::new(SharedString::from(if selection_mode {
-                    "Finish selection"
-                } else if surface == TranscriptSurface::Events {
-                    "Select span"
-                } else {
-                    "Select text"
-                }))
-                .size(LabelSize::XSmall)
-                .color(if selection_mode {
-                    ui::Color::Default
-                } else {
-                    ui::Color::Muted
-                }),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
+        let select_label = if selection_mode {
+            "Finish selection"
+        } else if surface == TranscriptSurface::Events {
+            "Select span"
+        } else {
+            "Select text"
+        };
+        let select_chip = transcript_chip(
+            "media-transcript-select-mode",
+            Some("media-transcript-select-mode"),
+            select_label,
+            selection_mode,
+            move |this, cx| {
                 this.selection_mode = !this.selection_mode;
                 this.selection_anchor = None;
                 // Toggling the mode abandons any open label editor —
@@ -656,7 +655,9 @@ impl MediaViewer {
                     "Select mode off — clicks seek playback.".into()
                 });
                 cx.notify();
-            }));
+            },
+            cx,
+        );
         let mut chips = h_flex().items_center().flex_wrap().gap_2();
         chips = chips
             .child(words_chip)
@@ -667,30 +668,14 @@ impl MediaViewer {
         // re-enables it. A word-surface affordance — the mark and
         // reveal target word blocks.
         if surface == TranscriptSurface::Words {
-            let follow_chip = div()
-                .id("media-transcript-follow-toggle")
-                .debug_selector(|| "media-transcript-follow-toggle".into())
-                .cursor_pointer()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .hover(|el| el.bg(cx.theme().colors().element_hover))
-                .child(
-                    Label::new(SharedString::from(if following {
-                        "Following"
-                    } else {
-                        "Follow"
-                    }))
-                    .size(LabelSize::XSmall)
-                    .color(if following {
-                        ui::Color::Muted
-                    } else {
-                        ui::Color::Default
-                    }),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.toggle_follow_viewport(cx);
-                }));
+            let follow_chip = transcript_chip(
+                "media-transcript-follow-toggle",
+                Some("media-transcript-follow-toggle"),
+                if following { "Following" } else { "Follow" },
+                !following,
+                |this, cx| this.toggle_follow_viewport(cx),
+                cx,
+            );
             chips = chips.child(follow_chip);
         }
         chips.into_any_element()
@@ -712,64 +697,27 @@ impl MediaViewer {
             let search = &self.transcript_search;
             let typed = search.query.text();
             let cursor = search.query.cursor();
-            let before: String = typed.chars().take(cursor).collect();
-            let after: String = typed.chars().skip(cursor).collect();
-            let mut input = div()
-                .id("media-transcript-search-input")
-                .track_focus(&focus)
-                .flex()
-                .items_center()
-                .min_w_0()
-                .w(px(160.))
-                .overflow_hidden()
-                .rounded_md()
-                .border_1()
-                .border_color(cx.theme().colors().border)
-                .px_1()
-                .debug_selector(|| "media-transcript-search-input".into())
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                    let keystroke = &event.keystroke;
-                    if (keystroke.modifiers.control || keystroke.modifiers.platform)
-                        && keystroke.key == "v"
-                    {
-                        this.paste_into_transcript_search(cx);
-                    } else {
-                        this.handle_transcript_search_key(keystroke, cx);
-                    }
-                    cx.stop_propagation();
-                }))
-                .on_click({
-                    let focus = focus.clone();
-                    cx.listener(move |_, _, window, cx| {
-                        window.focus(&focus, cx);
-                    })
-                });
-            if typed.is_empty() {
-                input = input.child(
-                    Label::new(SharedString::from("Search transcript"))
-                        .size(LabelSize::XSmall)
-                        .color(ui::Color::Muted),
-                );
-            } else {
-                input = input
-                    .child(
-                        Label::new(SharedString::from(before))
-                            .size(LabelSize::XSmall)
-                            .color(ui::Color::Default),
-                    )
-                    .child(
-                        div()
-                            .id("media-transcript-search-caret")
-                            .w(px(1.))
-                            .h(px(12.))
-                            .bg(cx.theme().colors().text),
-                    )
-                    .child(
-                        Label::new(SharedString::from(after))
-                            .size(LabelSize::XSmall)
-                            .color(ui::Color::Default),
-                    );
-            }
+            let input = single_line_input_shell(
+                "media-transcript-search-input",
+                "media-transcript-search-caret",
+                "Search transcript",
+                &typed,
+                cursor,
+                &focus,
+                cx,
+            )
+            .debug_selector(|| "media-transcript-search-input".into())
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                let keystroke = &event.keystroke;
+                if (keystroke.modifiers.control || keystroke.modifiers.platform)
+                    && keystroke.key == "v"
+                {
+                    this.paste_into_transcript_search(cx);
+                } else {
+                    this.handle_transcript_search_key(keystroke, cx);
+                }
+                cx.stop_propagation();
+            }));
             let has_words = self
                 .transcript
                 .as_ref()

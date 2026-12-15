@@ -1,5 +1,30 @@
 use super::*;
 
+/// Commit one owned resource result. A stale epoch returns without changing
+/// the slot or notifying; an owned failure completes the request while
+/// preserving the last-good value.
+fn apply_owned_result<T>(
+    request: &mut RequestLifecycle,
+    slot: &mut Option<T>,
+    epoch: u64,
+    result: Result<T, String>,
+    cx: &mut Context<MediaViewer>,
+) {
+    if !request.owns(epoch) {
+        return;
+    }
+    match result {
+        Ok(value) => {
+            *slot = Some(value);
+            request.complete(epoch, Ok(()));
+        }
+        Err(error) => {
+            request.complete(epoch, Err(error));
+        }
+    }
+    cx.notify();
+}
+
 impl MediaViewer {
     /// Dispatch a media-server tool and merge its display-hint assets on
     /// success; surface failures in the status line. The governed invoker
@@ -237,19 +262,13 @@ impl MediaViewer {
         result: Result<Value, String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.detail_request.owns(epoch) {
-            return;
-        }
-        match result {
-            Ok(detail) => {
-                self.detail = Some(detail);
-                self.detail_request.complete(epoch, Ok(()));
-            }
-            Err(error) => {
-                self.detail_request.complete(epoch, Err(error));
-            }
-        }
-        cx.notify();
+        apply_owned_result(
+            &mut self.detail_request,
+            &mut self.detail,
+            epoch,
+            result,
+            cx,
+        );
     }
 
     /// Load the selected asset's transcript summaries for the inspector's
@@ -326,19 +345,13 @@ impl MediaViewer {
         result: Result<Vec<TranscriptSummaryRow>, String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.detail_transcripts_request.owns(epoch) {
-            return;
-        }
-        match result {
-            Ok(rows) => {
-                self.detail_transcripts = Some(rows);
-                self.detail_transcripts_request.complete(epoch, Ok(()));
-            }
-            Err(error) => {
-                self.detail_transcripts_request.complete(epoch, Err(error));
-            }
-        }
-        cx.notify();
+        apply_owned_result(
+            &mut self.detail_transcripts_request,
+            &mut self.detail_transcripts,
+            epoch,
+            result,
+            cx,
+        );
     }
 
     /// Load the selected asset's researcher tags/notes via
@@ -411,19 +424,13 @@ impl MediaViewer {
         result: Result<Vec<PaneAnnotation>, String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.detail_annotations_request.owns(epoch) {
-            return;
-        }
-        match result {
-            Ok(rows) => {
-                self.detail_annotations = Some(rows);
-                self.detail_annotations_request.complete(epoch, Ok(()));
-            }
-            Err(error) => {
-                self.detail_annotations_request.complete(epoch, Err(error));
-            }
-        }
-        cx.notify();
+        apply_owned_result(
+            &mut self.detail_annotations_request,
+            &mut self.detail_annotations,
+            epoch,
+            result,
+            cx,
+        );
     }
 
     /// Dispatch a researcher-annotation edit (create/update/delete) under
@@ -631,63 +638,25 @@ impl MediaViewer {
         };
         let typed = edit.buffer.text();
         let cursor = edit.buffer.cursor();
-        let before: String = typed.chars().take(cursor).collect();
-        let after: String = typed.chars().skip(cursor).collect();
-        let mut input = div()
-            .id("media-inspector-annotation-input")
-            .track_focus(focus)
-            .flex()
-            .items_center()
-            .min_w_0()
-            .w(px(160.))
-            .overflow_hidden()
-            .rounded_md()
-            .border_1()
-            .border_color(cx.theme().colors().border)
-            .px_1()
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                let keystroke = &event.keystroke;
-                if (keystroke.modifiers.control || keystroke.modifiers.platform)
-                    && keystroke.key == "v"
-                {
-                    this.paste_into_annotation_edit(cx);
-                } else {
-                    this.handle_annotation_key(&event.keystroke, cx);
-                }
-                cx.stop_propagation();
-            }))
-            .on_click({
-                let focus = focus.clone();
-                cx.listener(move |_, _, window, cx| {
-                    window.focus(&focus, cx);
-                })
-            });
-        if typed.is_empty() {
-            input = input.child(
-                Label::new(SharedString::from("(value)"))
-                    .size(LabelSize::XSmall)
-                    .color(ui::Color::Muted),
-            );
-        } else {
-            input = input
-                .child(
-                    Label::new(SharedString::from(before))
-                        .size(LabelSize::XSmall)
-                        .color(ui::Color::Default),
-                )
-                .child(
-                    div()
-                        .id("media-inspector-annotation-caret")
-                        .w(px(1.))
-                        .h(px(12.))
-                        .bg(cx.theme().colors().text),
-                )
-                .child(
-                    Label::new(SharedString::from(after))
-                        .size(LabelSize::XSmall)
-                        .color(ui::Color::Default),
-                );
-        }
+        let input = single_line_input_shell(
+            "media-inspector-annotation-input",
+            "media-inspector-annotation-caret",
+            "(value)",
+            &typed,
+            cursor,
+            focus,
+            cx,
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+            let keystroke = &event.keystroke;
+            if (keystroke.modifiers.control || keystroke.modifiers.platform) && keystroke.key == "v"
+            {
+                this.paste_into_annotation_edit(cx);
+            } else {
+                this.handle_annotation_key(&event.keystroke, cx);
+            }
+            cx.stop_propagation();
+        }));
         div()
             .id("media-inspector-annotation-editor")
             .min_w_0()

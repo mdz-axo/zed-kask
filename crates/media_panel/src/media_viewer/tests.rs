@@ -2637,6 +2637,62 @@ fn overlapping_detail_transcripts_requests_drop_stale_errors(cx: &mut gpui::Test
     });
 }
 
+/// dcterms:identifier: `MediaViewer::apply_detail_annotations_result`
+/// expect: A newer annotation request owns the rows even if an older outcome arrives later.
+/// [P1] Motivating: overlapping annotation loads cannot regress visible detail state.
+#[gpui::test]
+fn overlapping_detail_annotations_requests_drop_stale_errors(cx: &mut gpui::TestAppContext) {
+    fn row(id: &str) -> PaneAnnotation {
+        PaneAnnotation {
+            id: id.into(),
+            image_id: Some("asset-new".into()),
+            tag_type: "tag".into(),
+            value: "thesis".into(),
+            confidence: None,
+            model_used: None,
+            created_at: "2026-12-15T00:00:00Z".into(),
+        }
+    }
+
+    let viewer = cx.new(|_| MediaViewer::new());
+    viewer.update(cx, |viewer, cx| {
+        let old_request = viewer
+            .detail_annotations_request
+            .begin(RequestOwner::DetailAnnotations("asset-old".into()))
+            .expect("old annotation request starts");
+        let new_request = viewer
+            .detail_annotations_request
+            .begin(RequestOwner::DetailAnnotations("asset-new".into()))
+            .expect("new annotation request supersedes");
+        viewer.apply_detail_annotations_result(new_request, Ok(vec![row("ann-new")]), cx);
+        viewer.apply_detail_annotations_result(old_request, Err("stale listing error".into()), cx);
+        assert_eq!(
+            viewer.detail_annotations_request.state,
+            ResourceState::Ready
+        );
+        assert_eq!(viewer.detail_annotations, Some(vec![row("ann-new")]));
+
+        let failure = viewer
+            .detail_annotations_request
+            .begin(RequestOwner::DetailAnnotations("asset-new".into()))
+            .expect("failure request starts");
+        viewer.apply_detail_annotations_result(
+            failure,
+            Err("gallery_annotation_list failed: unreachable".into()),
+            cx,
+        );
+        assert_eq!(
+            viewer.detail_annotations_request.state,
+            ResourceState::Failed("gallery_annotation_list failed: unreachable".into())
+        );
+        assert_eq!(
+            viewer.detail_annotations,
+            Some(vec![row("ann-new")]),
+            "an owned failure preserves the last-good rows"
+        );
+    });
+}
+
 /// dcterms:identifier: `parse_transcript_payload`
 /// expect: A get_transcript payload parses strictly into the pane state
 /// or rejects — never a half view.
@@ -4916,6 +4972,125 @@ fn annotation_delete_refusals_name_the_subject(cx: &mut gpui::TestAppContext) {
             viewer.status
         );
     });
+}
+
+/// dcterms:identifier: `MediaViewer::dispatch_workspace_annotation_edit`
+/// expect: Create, delete, and rename route to their own tools and preserve
+/// their acknowledgement refusals; no reload fires on a rejected ack.
+#[gpui::test]
+fn annotation_dispatch_preserves_tool_and_ack_contracts(cx: &mut gpui::TestAppContext) {
+    let _invoker_guard = INVOKER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (calls, _restore) = install_scripted_invoker(vec![
+        serde_json::json!({"content": {}}).to_string(),
+        serde_json::json!({"content": {"deleted": false}}).to_string(),
+        serde_json::json!({"content": {"annotation_id": "ann-other"}}).to_string(),
+    ]);
+    let viewer = cx.new(|_| MediaViewer::new());
+
+    viewer.update(cx, |viewer, cx| {
+        viewer.transcript = Some(pane_state("t-1"));
+        viewer.create_workspace_highlight(0, 1, "climax".into(), cx);
+    });
+    cx.run_until_parked();
+    viewer.update(cx, |viewer, cx| {
+        assert_eq!(
+            viewer.status.as_deref(),
+            Some("educt_annotation_create returned no annotation_id.")
+        );
+        viewer.delete_workspace_annotation("ann-1".into(), "Highlight", cx);
+    });
+    cx.run_until_parked();
+    viewer.update(cx, |viewer, cx| {
+        assert_eq!(
+            viewer.status.as_deref(),
+            Some("educt_annotation_delete returned no deletion acknowledgement.")
+        );
+        viewer.rename_workspace_highlight(
+            "ann-1".into(),
+            0,
+            1,
+            "renamed".into(),
+            "kept note".into(),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    viewer.update(cx, |viewer, _cx| {
+        assert_eq!(
+            viewer.status.as_deref(),
+            Some("educt_annotation_update returned no matching annotation_id.")
+        );
+    });
+
+    let calls = calls.lock().expect("calls lock");
+    assert_eq!(
+        calls
+            .iter()
+            .map(|(tool, _)| tool.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "educt_annotation_create",
+            "educt_annotation_delete",
+            "educt_annotation_update",
+        ]
+    );
+}
+
+/// dcterms:identifier: `MediaViewer::dispatch_workspace_annotation_edit`
+/// expect: A valid create acknowledgement reloads the transcript through
+/// the same tool path and leaves the edit lifecycle Ready.
+#[gpui::test]
+fn annotation_create_success_reloads_transcript(cx: &mut gpui::TestAppContext) {
+    let _invoker_guard = INVOKER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (calls, _restore) = install_scripted_invoker(vec![
+        serde_json::json!({"content": {"annotation_id": "ann-new"}}).to_string(),
+        serde_json::json!({
+            "content": {
+                "summary": {"id": "t-1", "media_path": "/generated/reloaded.wav"},
+                "working_transcript": {"text": "", "alignment": "untimed"},
+                "layers": []
+            }
+        })
+        .to_string(),
+    ]);
+    let viewer = cx.new(|_| MediaViewer::new());
+    viewer.update(cx, |viewer, cx| {
+        viewer.transcript = Some(pane_state("t-1"));
+        viewer.create_workspace_highlight(0, 1, "climax".into(), cx);
+    });
+    cx.run_until_parked();
+
+    viewer.update(cx, |viewer, _cx| {
+        assert_eq!(viewer.edit_request.state, ResourceState::Ready);
+        assert_eq!(viewer.transcript_request.state, ResourceState::Ready);
+        assert_eq!(
+            viewer.status.as_deref(),
+            Some("Highlight created — the transcript reloads with it.")
+        );
+        assert_eq!(
+            viewer
+                .transcript
+                .as_ref()
+                .map(|state| state.transcript_id.as_str()),
+            Some("t-1")
+        );
+        assert_eq!(
+            viewer
+                .transcript
+                .as_ref()
+                .map(|state| state.media_path.as_str()),
+            Some("/generated/reloaded.wav")
+        );
+    });
+    assert_eq!(
+        calls
+            .lock()
+            .expect("calls lock")
+            .iter()
+            .map(|(tool, _)| tool.as_str())
+            .collect::<Vec<_>>(),
+        vec!["educt_annotation_create", "educt_get_transcript"]
+    );
 }
 
 /// dcterms:identifier: `MediaViewer::compose_workspace_reel`

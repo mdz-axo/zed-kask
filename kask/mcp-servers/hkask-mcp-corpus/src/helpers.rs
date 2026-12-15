@@ -2,7 +2,26 @@
 
 use crate::{HkaskSettings, json};
 use hkask_mcp_server::server::McpToolError;
+use hkask_types::template::LLMParameters;
 use serde::de::DeserializeOwned;
+
+/// Parameters for deterministic structured extraction and tagging.
+///
+/// The explicit fields are the shared assertion/tagging profile; `Default`
+/// supplies only the unset seed, system prompt, and timeout hint.
+pub(crate) fn structured_generation_parameters() -> LLMParameters {
+    LLMParameters {
+        temperature: 0.1,
+        top_p: 0.95,
+        frequency_penalty: 0.0,
+        presence_penalty: 0.0,
+        top_k: 0,
+        min_p: 0.0,
+        typical_p: 0.0,
+        thinking_allowed: false,
+        ..Default::default()
+    }
+}
 
 /// Classify a `MemoryStoreError` from a memory-DB operation into the
 /// appropriate `McpToolError` kind.
@@ -785,6 +804,28 @@ pub(crate) fn write_text_pdf(path: &std::path::Path, pages: &[&str]) -> std::io:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn structured_generation_parameters_preserve_extraction_profile() {
+        let params = structured_generation_parameters();
+        assert_eq!(
+            (
+                params.temperature,
+                params.top_p,
+                params.frequency_penalty,
+                params.presence_penalty,
+                params.top_k,
+                params.min_p,
+                params.typical_p,
+                params.thinking_allowed,
+            ),
+            (0.1, 0.95, 0.0, 0.0, 0, 0.0, 0.0, false)
+        );
+        assert_eq!(
+            (params.seed, params.system_prompt, params.timeout_hint_secs),
+            (None, None, None)
+        );
+    }
 
     /// F1 pin: an empty passphrase is refused with `permission_denied`
     /// BEFORE any SQLCipher open — no DB file may be created when the
