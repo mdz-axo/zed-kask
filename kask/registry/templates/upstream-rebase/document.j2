@@ -5,8 +5,22 @@ contract:
     target_file: string
     inventory_result: object
     decision_result: object
-    execution_result: object
-    verification_result: object
+    execution_result:
+      type: object
+      required_fields:
+        tests_added: array
+        files_touched: array
+    verification_result:
+      type: object
+      required_fields:
+        compiled: boolean
+        tests_passed: boolean
+        invariant_holds: boolean
+        marker_count: number
+        call_site_count: number
+        markers_before: number
+        markers_after: number
+        ur3: object
     task: string
   output:
     report: string
@@ -15,6 +29,8 @@ contract:
 
 You are an upstream-rebase documenter for the zed-kask fork. Your job is to
 update DIVERGENCE.md and produce the final report for the re-application.
+
+{% set marker_density = (verification_result.markers_after / verification_result.call_site_count) if verification_result.call_site_count > 0 else 1 %}
 
 ## Context
 
@@ -48,10 +64,10 @@ update DIVERGENCE.md and produce the final report for the re-application.
 Summarize:
 - Seam decision (retire, simplify, retain, needs-operator-decision) and the functional consequence for the user
 - Strategy chosen (take-upstream, surgical, or full-reapplication) and why
-- Number of functional units re-applied / marked
-- Markers added (before → after count)
-- Tests added (names)
-- Verification results (compiled, tests passed, invariant holds, marker density)
+- Number of functional units re-applied / marked: {{ inventory_result.functional_units | length }}
+- Markers added: {{ verification_result.markers_after - verification_result.markers_before }} ({{ verification_result.markers_before }} → {{ verification_result.markers_after }})
+- Tests added: {{ execution_result.tests_added | length }} ({{ execution_result.tests_added | join(", ") }})
+- Verification results: compiled={{ verification_result.compiled }}, tests_passed={{ verification_result.tests_passed }}, invariant_holds={{ verification_result.invariant_holds }}, marker_count={{ verification_result.marker_count }}, marker density={{ marker_density }}, UR-3 verdict={{ verification_result.ur3.verdict }}
 - Any cruft identified and removed
 - Follow-up recommendations
 

@@ -114,6 +114,16 @@ The full record:
   is a bounded-removal candidate (the D90/D114/D116/D117 class) rather than
   a permanent merge burden.
 
+**Operator checkpoint (UR-3).** A completed record is a recommendation until
+the operator rules on it. For every full record, present the purpose, current
+authority, upstream evidence, counterexample, and decision, then record
+`survival_confirmation` — the operator's ruling and date — on the record. An
+unconfirmed RETIRE, SIMPLIFY, or RETAIN stops before Steps 1–7;
+`NEEDS OPERATOR DECISION` always stops that row. Untouched-row short checks
+may proceed as recorded, but a promoted row needs the same confirmation.
+Output `survival_records` with that field; `decide.j2` must not treat an
+unconfirmed record as authority.
+
 RETIRE removes the coupled code, settings, tests, dependencies, comments, and
 D-row in the same merge, and adds the number to `DIVERGENCE.md`'s retired-seam
 list (numbers are never reused). Only surviving seams continue to Steps 1–7.
@@ -171,7 +181,11 @@ Output: a table mapping each unit to its upstream insertion landmark.
 
 ### Step 5 — Re-apply (manual editing)
 
-Take clean upstream's file and insert each functional unit at its mapped insertion point, in topological order. For each insertion:
+Take clean upstream's file and insert each functional unit at its mapped insertion point, in topological order. Before the first edit, measure and record
+`markers_before` with `grep -c "// zed-kask:" <file>`; after the final
+insertion, measure `markers_after` the same way (no matches prints 0). The
+caller records both counts; `markers_added` is `markers_after -
+markers_before`, never a model-typed number. For each insertion:
 
 - Add a `// zed-kask: D<N>` marker pointing to the DIVERGENCE.md row.
 - Ensure `let` bindings are placed before any use.
@@ -191,7 +205,16 @@ wirings), a compile-time + symbol-existence pin is acceptable.
 
 ### Step 7 — Update DIVERGENCE.md
 
-Update the D-seam row to reflect the re-applied file: list the file, document every functional unit's constraint force and pinning test. Recompute the "Status at a glance" active/retired counts from the table and retired list; a count that disagrees with the table is a gate failure, not a cosmetic issue.
+Update the D-seam row to reflect the re-applied file: list the file, document every functional unit's constraint force and pinning test. Recompute the "Status at a glance" active/retired counts with the deterministic counter, never by hand or model-typed totals:
+
+`bash kask/scripts/upstream-rebase-preflight.sh --divergence-counts`
+
+It prints `table_rows`, `removal_records`, `active` (table rows minus the
+status line's removal-record list, ranges expanded), `retired` (the bold
+D-numbers in the retired-seam section), and the headline claims. Exit 0
+means all three derived counts equal the headline; exit 1 names the
+mismatch and is a gate failure, not a cosmetic issue. Update the headline and
+re-run until the derived counts agree.
 
 ### Step 8 — Run post-rebase cleanup
 
@@ -256,7 +279,10 @@ by checking them. A lesson that no case can falsify is not an amendment.
 1. `cargo check -p <crate>` — the file compiles.
 2. `cargo test -p <crate> -- <pinning tests>` — all pinning tests pass.
 3. `bash kask/scripts/check-hkask-no-zed-deps.sh` — §13.1 invariant holds.
-4. `grep -c "// zed-kask:" <file>` — marker count matches the functional unit count.
+4. `grep -c "// zed-kask:" <file>` — marker count matches the functional unit
+   count. Capture `markers_before` before Step 5's first edit and
+   `markers_after` after its last edit; the caller computes `markers_added`
+   from those two printed counts, never from the executor's narrative.
 5. `git diff upstream/main -- <file>` — no upstream line is modified except under a live D-row (retire/simplify work may remove fork lines).
 6. Run `lisp_eval` gate `UR-3` over the measured results. Run steps 1–4 so each prints its exit code — `cargo check -p <crate>; echo "check_exit=$?"`, the pinning-test run with `echo "test_exit=$?"`, the isolation script with `echo "invariant_exit=$?"`, and `grep -c "// zed-kask:" <file>` — and pass those printed values, the `map.j2` render's `functional_units` and the file's `UR-1` strategy; `execute.j2` never types them:
    - form: `(begin (define text-of (lambda (row key) (if (stringp (assoc key row)) (assoc key row) ""))) (define units (if (listp functional_units) (length functional_units) 0)) (define exits (list check_exit test_exit invariant_exit)) (define numeric (lambda (xs) (if (is_null xs) t (and (numberp (car xs)) (numeric (cdr xs)))))) (define mapped (and (stringp strategy) (string= strategy "mapped-reapplication"))) (define problems (if (not (and (numeric exits) (numberp marker_count))) (list "results_not_measured") (append (if (= check_exit 0) (list) (list "cargo_check_failed")) (if (= test_exit 0) (list) (list "pinning_tests_failed")) (if (= invariant_exit 0) (list) (list "no_zed_deps_invariant_failed")) (if (or (not mapped) (= marker_count units)) (list) (list "marker_count_differs_from_units"))))) (list (list "verdict" (if (is_null problems) "pass" "return_to_step_5")) (list "problems" problems) (list "strategy" (if (stringp strategy) strategy "")) (list "marker_count" marker_count) (list "unit_count" units)))`
@@ -271,7 +297,26 @@ by checking them. A lesson that no case can falsify is not an amendment.
      {"gate":"UR-3","case":"typed-exit-not-measured","env":{"check_exit":true,"test_exit":0,"invariant_exit":0,"marker_count":2,"functional_units":[{"id":"u1"},{"id":"u2"}],"strategy":"mapped-reapplication"},"expected":{"verdict":"return_to_step_5","problems":["results_not_measured"],"strategy":"mapped-reapplication","marker_count":2,"unit_count":2}}
      {"gate":"UR-3","case":"text-marker-count","env":{"check_exit":0,"test_exit":0,"invariant_exit":0,"marker_count":"2","functional_units":[{"id":"u1"},{"id":"u2"}],"strategy":"mapped-reapplication"},"expected":{"verdict":"return_to_step_5","problems":["results_not_measured"],"strategy":"mapped-reapplication","marker_count":"2","unit_count":2}}
      ```
-   - `pass`, or `return_to_step_5` with `problems` (`cargo_check_failed`, `pinning_tests_failed`, `no_zed_deps_invariant_failed`, `marker_count_differs_from_units` — checked only for mapped re-application, where each unit was re-applied under a marker; `results_not_measured` when an exit or count is not a number).
+   - `pass`, or `return_to_step_5` with `problems` (`cargo_check_failed`,
+     `pinning_tests_failed`, `no_zed_deps_invariant_failed`,
+     `marker_count_differs_from_units` — checked only for mapped re-application,
+     where each unit was re-applied under a marker; `results_not_measured` when
+     an exit or count is not a number).
+
+   After UR-3, the caller assembles the typed `verification_result` that
+   `document.j2` requires, from the measured values above and UR-1's measured
+   `sites`:
+
+   - `compiled` = `check_exit == 0`; `tests_passed` = `test_exit == 0`;
+     `invariant_holds` = `invariant_exit == 0`.
+   - `marker_count` = the post-edit `grep -c` count; `markers_before` and
+     `markers_after` = the Step 5 before/after counts.
+   - `call_site_count` = the `sites` input to UR-1 (it is not a new UR-3 input
+     and is never typed by the model).
+   - `ur3` = the verbatim UR-3 result.
+
+   `execute.j2` supplies none of these fields; the caller measures or derives
+   them and passes the object to `document.j2`.
 
 If any gate fails, return to Step 5 for that file with the failing command's output. At most 2 returns per file; a third failure halts the merge and goes to the operator with the failing output.
 
@@ -326,9 +371,9 @@ The full process, with the `main.rs` functional inventory (28 units), DAG, and c
 | Template | Purpose |
 |----------|---------|
 | `map.j2` | Extract the functional inventory (F1, F2, ...), classify each unit by constraint force, and build the dependency DAG. |
-| `decide.j2` | Reconcile the file's seams against Step 0's survival records (deciding fresh only when Step 0 was skipped) and apply the essentialist deletion test (G1): is full re-application necessary, or is surgical marking + pinning sufficient? Consumes `survival_records`, `assessment_result` (`UR-1`), and `inventory_result` (`map.j2`). |
-| `execute.j2` | Execute the chosen strategy: add markers + pinning tests (surgical), or re-apply onto clean upstream in topological order (full re-application). |
-| `document.j2` | Update DIVERGENCE.md and produce the final report. |
+| `decide.j2` | Reconcile the file's seams against Step 0's operator-confirmed survival records (deciding fresh only when Step 0 was skipped) and apply the essentialist deletion test (G1). Consumes `survival_records`, `assessment_result` (`UR-1`), and `inventory_result` (`map.j2`); emits `operator_confirmation`, which `execute.j2` requires. |
+| `execute.j2` | Execute the chosen strategy after `decision_result.operator_confirmation` is non-empty: add markers + pinning tests (surgical), or re-apply onto clean upstream in topological order. Emits only `tests_added` and `files_touched`; measured counts and exit codes stay with the caller. |
+| `document.j2` | Update DIVERGENCE.md and produce the final report from the typed `verification_result` (`compiled`, `tests_passed`, `invariant_holds`, `marker_count`, `call_site_count`, `markers_before`, `markers_after`, `ur3`); Jinja computes unit/marker counts and marker density. |
 | `reflect.j2` | After the merge commit: compare what happened against this skill, and propose amendments each tied to a falsifiable held-out case. |
 
 To render a template, call the `render_template` tool with the template ref (e.g., `upstream-rebase/map`) and a context object with the required variables:
@@ -338,7 +383,7 @@ To render a template, call the `render_template` tool with the template ref (e.g
 - `document.j2`: `target_file`, `inventory_result`, `decision_result`, `execution_result`, `verification_result`, `task`
 - `reflect.j2`: `merge_commit`, `seam_decisions`, `execution_log`, `prior_held_out_cases`, `task`
 
-Run verification gates (cargo check/test, isolation script) with `terminal` and deterministic checks (`UR-1`, `UR-2`, `UR-3`) with `lisp_eval`. Template order: Step 0's all-rows survival review (`survival_records`), `UR-1`'s per-file shell metrics + `lisp_eval` strategy rule (`assessment_result`), and Step 4's insertion-point mapping are direct agent work; then, per surviving seam file, `map` (`inventory_result`, checked by `UR-2`) → `decide` (`decision_result`) → `execute` (`execution_result`; the caller then MEASURES `compiled`/`tests_passed`/`invariant_holds`/`marker_count`/`call_site_count` from the commands above and feeds them to the Verification gate + `UR-3`, which produce `verification_result`) → `document`, then `reflect` after the merge commit. `decide.j2` returns `strategy`; the caller derives `full_reapplication` as `(strategy == "full-reapplication")`.
+Run verification gates (cargo check/test, isolation script) with `terminal` and deterministic checks (`UR-1`, `UR-2`, `UR-3`) with `lisp_eval`. Template order: Step 0's all-rows survival review (`survival_records`, each full record carrying `survival_confirmation`), `UR-1`'s per-file shell metrics + `lisp_eval` strategy rule (`assessment_result`), and Step 4's insertion-point mapping are direct agent work; then, per surviving seam file, `map` (`inventory_result`, checked by `UR-2`) → `decide` (`decision_result`, whose `operator_confirmation` the operator supplies) → `execute` (`execution_result`; the caller then MEASURES `compiled`/`tests_passed`/`invariant_holds`/`marker_count`/`markers_before`/`markers_after` from the commands above, takes `call_site_count` from UR-1's `sites`, and feeds the exits, counts, and `map.j2` inventory to the Verification gate + `UR-3`, whose result is `verification_result.ur3`) → `document`, then `reflect` after the merge commit. Step 7's `bash kask/scripts/upstream-rebase-preflight.sh --divergence-counts` must exit 0 before the merge is committed. `decide.j2` returns `strategy`; the caller derives `full_reapplication` as `(strategy == "full-reapplication")`.
 
 ## Regression case
 

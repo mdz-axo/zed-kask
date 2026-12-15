@@ -8,7 +8,6 @@ contract:
     decision_result: object
     task: string
   output:
-    markers_added: integer
     tests_added: array
     files_touched: array
 ---
@@ -23,6 +22,12 @@ re-application) on the target D-seam file.
 **Functional inventory:** {{ inventory_result }}
 **Strategy decision:** {{ decision_result }}
 **User task:** {{ task }}
+
+## Precondition — operator confirmation
+
+Do not edit until `decision_result.operator_confirmation` is non-empty and
+confirms the strategy. If it is absent or blank, stop and request the
+operator's strategy decision; a computed recommendation is not approval.
 
 ## What to do
 
@@ -50,8 +55,8 @@ re-application) on the target D-seam file.
 ### If strategy is "full-reapplication":
 
 1. Save the fork's current version first (`git show HEAD:{{ target_file }} > <scratch path>`),
-   then take clean upstream with `git show {{ upstream_ref }}:{{ target_file }} > {{ target_file }}`.
-   Never overwrite an unsaved resolution.
+   then take clean upstream with `git show {{ upstream_ref }}:{{ target_file }} >
+   {{ target_file }}`. Never overwrite an unsaved resolution.
 2. For each functional unit in topological order (from step 2's
    `topological_order`), insert the unit at its mapped insertion point in
    clean upstream. Add a `// zed-kask: D<N>` marker for each.
@@ -80,16 +85,15 @@ From coding-guidelines (the four principles' surgical discipline):
 ## Output
 
 Produce a JSON object with:
-- `markers_added`: integer (count of new `// zed-kask:` markers you added)
 - `tests_added`: array of test function names
 - `files_touched`: array of file paths
 
 Do NOT emit exit codes or marker counts — those are measured execution
 states the CALLER observes (`cargo check`, the pinning-test run,
 `check-hkask-no-zed-deps.sh`, each printing its exit, and `grep -c` for the
-marker total). This template cannot know a command outcome at generation
-time; the caller passes the printed values and the `map.j2` inventory to the
-Verification gate's `UR-3`.
+marker total before and after). This template cannot know a command outcome
+at generation time; the caller passes the printed values and the `map.j2`
+inventory to the Verification gate's `UR-3`.
 
 ## Constraints
 
