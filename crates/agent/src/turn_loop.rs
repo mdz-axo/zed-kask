@@ -10,12 +10,13 @@
 //! legs in the same order with the same arguments (structure-only
 //! extraction; the existing loop tests pass with unchanged assertions).
 
+use acp_thread::{ClientUserMessageId, RequestProvenance};
 use anyhow::{Result, anyhow};
 use chrono::Utc;
-use gpui::{AsyncApp, WeakEntity};
+use gpui::{AsyncApp, SharedString, WeakEntity};
 use language_model::{
     CompletionIntent, LanguageModel, LanguageModelCompletionError, LanguageModelProvider,
-    LanguageModelRegistry, LanguageModelRequest,
+    LanguageModelRegistry, LanguageModelRequest, LanguageModelRequestMessage, MessageContent, Role,
 };
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use std::sync::Arc;
 use crate::Thread;
 use crate::thread::{
     NoModelConfiguredError, PrivateModelUnavailableError, PrivateRoutingError, PromptId,
-    ThreadEventStream, is_local_provider_endpoint, is_private_leg_model,
+    ThreadEventStream, is_local_provider_endpoint, is_private_leg_model, uses_compact_profile,
 };
 
 /// The pre-loop gates for a durable-delegation turn: the execution must be
@@ -260,4 +261,157 @@ pub(crate) fn resolve_model_and_request(
         anyhow::Ok((model, provider, request))
     })??;
     Ok((model, provider, request))
+}
+
+/// The injection leg: explicit private-memory persistence (before generation,
+/// with the verified outcome surfaced in provenance and the prompt), request
+/// provenance recording, and the turn-boundary context hooks (memory
+/// retrieval, instrument affordance, title instruction) with IFC marks.
+pub(crate) async fn inject_request_context(
+    this: &WeakEntity<Thread>,
+    event_stream: &ThreadEventStream,
+    user_message_id: Option<&ClientUserMessageId>,
+    intent: CompletionIntent,
+    model: &LanguageModel,
+    request: &mut LanguageModelRequest,
+    explicit_memory_handled: &mut bool,
+    turn_memory_status: &mut Option<SharedString>,
+    explicit_memory_system_note: &mut Option<String>,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let (private_context, thread_id_for_turn, memory_isolated) =
+        this.read_with(cx, |this, _| {
+            (
+                this.kask.is_private_inference(),
+                this.id.to_string(),
+                this.memory_isolated,
+            )
+        })?;
+
+    // Explicit private-memory persistence: when a locked thread's user
+    // prompt explicitly asks to remember a preference or note, write it
+    // synchronously into `curator-private.db` BEFORE generation and
+    // surface the verified success/failure outcome in both UI
+    // provenance and the prompt context.
+    if private_context && !*explicit_memory_handled && intent == CompletionIntent::UserPrompt {
+        *explicit_memory_handled = true;
+        let latest_user_text = request
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::User)
+            .map(|m| m.string_contents())
+            .unwrap_or_default();
+        if let Some(memory_note) =
+            crate::tool_input_validation::extract_explicit_memory_request(&latest_user_text)
+        {
+            let write_outcome = match crate::memory_port() {
+                Some(port) => {
+                    port.store_private_memory(&thread_id_for_turn, &memory_note)
+                        .await
+                }
+                None => Err(
+                    "memory port is not initialized — could not write to curator-private.db"
+                        .to_string(),
+                ),
+            };
+            match write_outcome {
+                Ok(()) => {
+                    *turn_memory_status = Some("private_memory=saved (curator-private.db)".into());
+                    *explicit_memory_system_note = Some(format!(
+                        "[Private memory write status: SUCCESS — saved to curator-private.db: {:?}. Confirm clearly to the user that this preference was saved to private memory.]",
+                        memory_note
+                    ));
+                }
+                Err(err) => {
+                    *turn_memory_status = Some(format!("private_memory=failed ({err})").into());
+                    *explicit_memory_system_note = Some(format!(
+                        "[Private memory write status: FAILED — could not write to curator-private.db: {err}. Inform the user clearly that saving to private memory failed; do not claim it was saved.]"
+                    ));
+                }
+            }
+        }
+    }
+
+    let provenance = RequestProvenance {
+        provider: model.provider_id().0,
+        model: model.id().0,
+        private: private_context,
+        memory_status: turn_memory_status.clone(),
+    };
+    this.update(cx, |this, _| {
+        this.kask
+            .record_request_provenance(user_message_id, provenance.clone());
+    })?;
+    event_stream.send_provenance(&provenance);
+
+    let compact_profile = this
+        .read_with(cx, |_, cx| uses_compact_profile(model, cx))
+        .unwrap_or(false);
+
+    if let Some(status_note) = explicit_memory_system_note.as_ref() {
+        let insert_at = usize::from(!request.messages.is_empty());
+        request.messages.insert(
+            insert_at,
+            LanguageModelRequestMessage {
+                role: Role::System,
+                content: vec![MessageContent::Text(status_note.clone())],
+                cache: false,
+                reasoning_details: None,
+            },
+        );
+    }
+
+    // Turn-boundary hooks: memory retrieval, instrument affordance, and
+    // title instruction. Retrieval hooks append to `injected_messages`;
+    // the caller applies IFC marks and splices them into the request.
+    let mut injected_messages = Thread::run_model_request_hooks(
+        this,
+        request,
+        intent,
+        &thread_id_for_turn,
+        private_context,
+        compact_profile,
+        memory_isolated,
+        cx,
+    )
+    .await?;
+    if !injected_messages.is_empty() {
+        // S1 FR-4: the injector supplies per-message provenance.
+        // Curator knowledge is trusted local; raw episodic turns and
+        // federated/external corpus passages are untrusted. The
+        // absence placeholder is not a passage.
+        let has_memory_passage = injected_messages.iter().any(|msg| {
+            !msg.message
+                .string_contents()
+                .starts_with("No relevant memory found for this query.")
+        });
+        let prototype = this
+            .read_with(cx, |this, _| this.kask.ifc_provenance_prototype())
+            .unwrap_or(false);
+        if prototype {
+            // N1: the injector's per-message marks decide both
+            // visibility and taint. Curator knowledge stays visible;
+            // raw episodic turns and external corpus passages are
+            // hidden and taint the turn.
+            this.update(cx, |this, _| {
+                this.kask
+                    .ifc_sanitize_memory_messages(&mut injected_messages);
+            })?;
+        } else if has_memory_passage {
+            // Production observe path (prototype off): keep the
+            // ratified turn-level memory taint unchanged.
+            let thread_id = thread_id_for_turn.clone();
+            this.update(cx, |this, _| {
+                this.kask.ifc_taint_memory_recall(thread_id);
+            })?;
+        }
+        let insert_at = usize::from(!request.messages.is_empty());
+        request.messages.splice(
+            insert_at..insert_at,
+            injected_messages.into_iter().map(|msg| msg.message),
+        );
+        log::debug!("Injected {} context messages", request.messages.len() - 1);
+    }
+    Ok(())
 }

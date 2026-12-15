@@ -1925,7 +1925,7 @@ pub(crate) struct StreamingSaveKey {
 }
 
 pub struct Thread {
-    id: acp_v2::SessionId,
+    pub(crate) id: acp_v2::SessionId,
     pub(crate) prompt_id: PromptId,
     updated_at: DateTime<Utc>,
     title: Option<SharedString>,
@@ -4564,7 +4564,7 @@ impl Thread {
     /// Before-model-request hooks: memory retrieval, instrument affordance, and
     /// the title instruction. Returns the retrieved context messages; the caller
     /// applies IFC marks and splices them into the request.
-    async fn run_model_request_hooks(
+    pub(crate) async fn run_model_request_hooks(
         this: &WeakEntity<Self>,
         request: &mut LanguageModelRequest,
         intent: CompletionIntent,
@@ -4781,143 +4781,22 @@ impl Thread {
                 cx,
             )?;
 
-            let (private_context, thread_id_for_turn, memory_isolated) =
-                this.read_with(cx, |this, _| {
-                    (
-                        this.kask.is_private_inference(),
-                        this.id.to_string(),
-                        this.memory_isolated,
-                    )
-                })?;
-
-            // Explicit private-memory persistence: when a locked thread's user
-            // prompt explicitly asks to remember a preference or note, write it
-            // synchronously into `curator-private.db` BEFORE generation and
-            // surface the verified success/failure outcome in both UI
-            // provenance and the prompt context.
-            if private_context && !explicit_memory_handled && intent == CompletionIntent::UserPrompt
-            {
-                explicit_memory_handled = true;
-                let latest_user_text = request
-                    .messages
-                    .iter()
-                    .rev()
-                    .find(|m| m.role == Role::User)
-                    .map(|m| m.string_contents())
-                    .unwrap_or_default();
-                if let Some(memory_note) =
-                    crate::tool_input_validation::extract_explicit_memory_request(&latest_user_text)
-                {
-                    let write_outcome = match crate::memory_port() {
-                        Some(port) => {
-                            port.store_private_memory(&thread_id_for_turn, &memory_note)
-                                .await
-                        }
-                        None => Err(
-                            "memory port is not initialized — could not write to curator-private.db"
-                                .to_string(),
-                        ),
-                    };
-                    match write_outcome {
-                        Ok(()) => {
-                            turn_memory_status =
-                                Some("private_memory=saved (curator-private.db)".into());
-                            explicit_memory_system_note = Some(format!(
-                                "[Private memory write status: SUCCESS — saved to curator-private.db: {:?}. Confirm clearly to the user that this preference was saved to private memory.]",
-                                memory_note
-                            ));
-                        }
-                        Err(err) => {
-                            turn_memory_status =
-                                Some(format!("private_memory=failed ({err})").into());
-                            explicit_memory_system_note = Some(format!(
-                                "[Private memory write status: FAILED — could not write to curator-private.db: {err}. Inform the user clearly that saving to private memory failed; do not claim it was saved.]"
-                            ));
-                        }
-                    }
-                }
-            }
-
-            let provenance = acp_thread::RequestProvenance {
-                provider: model.provider_id().0,
-                model: model.id().0,
-                private: private_context,
-                memory_status: turn_memory_status.clone(),
-            };
-            this.update(cx, |this, _| {
-                this.kask
-                    .record_request_provenance(user_message_id, provenance.clone());
-            })?;
-            event_stream.send_provenance(&provenance);
-
-            let compact_profile = this
-                .read_with(cx, |_, cx| uses_compact_profile(&model, cx))
-                .unwrap_or(false);
-
-            if let Some(status_note) = explicit_memory_system_note.as_ref() {
-                let insert_at = usize::from(!request.messages.is_empty());
-                request.messages.insert(
-                    insert_at,
-                    LanguageModelRequestMessage {
-                        role: Role::System,
-                        content: vec![MessageContent::Text(status_note.clone())],
-                        cache: false,
-                        reasoning_details: None,
-                    },
-                );
-            }
-
-            // Turn-boundary hooks: memory retrieval, instrument affordance, and
-            // title instruction. Retrieval hooks append to `injected_messages`;
-            // the caller applies IFC marks and splices them into the request.
-            let mut injected_messages = Self::run_model_request_hooks(
+            // Injection leg (moved to turn_loop::inject_request_context):
+            // explicit private-memory write, request provenance, and the
+            // turn-boundary context hooks with IFC marks.
+            crate::turn_loop::inject_request_context(
                 this,
-                &mut request,
+                event_stream,
+                user_message_id,
                 intent,
-                &thread_id_for_turn,
-                private_context,
-                compact_profile,
-                memory_isolated,
+                &model,
+                &mut request,
+                &mut explicit_memory_handled,
+                &mut turn_memory_status,
+                &mut explicit_memory_system_note,
                 cx,
             )
             .await?;
-            if !injected_messages.is_empty() {
-                // S1 FR-4: the injector supplies per-message provenance.
-                // Curator knowledge is trusted local; raw episodic turns and
-                // federated/external corpus passages are untrusted. The
-                // absence placeholder is not a passage.
-                let has_memory_passage = injected_messages.iter().any(|msg| {
-                    !msg.message
-                        .string_contents()
-                        .starts_with("No relevant memory found for this query.")
-                });
-                let prototype = this
-                    .read_with(cx, |this, _| this.kask.ifc_provenance_prototype())
-                    .unwrap_or(false);
-                if prototype {
-                    // N1: the injector's per-message marks decide both
-                    // visibility and taint. Curator knowledge stays visible;
-                    // raw episodic turns and external corpus passages are
-                    // hidden and taint the turn.
-                    this.update(cx, |this, _| {
-                        this.kask
-                            .ifc_sanitize_memory_messages(&mut injected_messages);
-                    })?;
-                } else if has_memory_passage {
-                    // Production observe path (prototype off): keep the
-                    // ratified turn-level memory taint unchanged.
-                    let thread_id = thread_id_for_turn.clone();
-                    this.update(cx, |this, _| {
-                        this.kask.ifc_taint_memory_recall(thread_id);
-                    })?;
-                }
-                let insert_at = usize::from(!request.messages.is_empty());
-                request.messages.splice(
-                    insert_at..insert_at,
-                    injected_messages.into_iter().map(|msg| msg.message),
-                );
-                log::debug!("Injected {} context messages", request.messages.len() - 1);
-            }
 
             telemetry::event!(
                 "Agent Thread Completion",
@@ -10153,7 +10032,7 @@ impl ThreadEventStream {
             .ok();
     }
 
-    fn send_provenance(&self, provenance: &acp_thread::RequestProvenance) {
+    pub(crate) fn send_provenance(&self, provenance: &acp_thread::RequestProvenance) {
         self.sender
             .unbounded_send(Ok(ThreadEvent::AgentProvenance(provenance.clone())))
             .ok();
