@@ -1926,7 +1926,7 @@ pub(crate) struct StreamingSaveKey {
 
 pub struct Thread {
     id: acp_v2::SessionId,
-    prompt_id: PromptId,
+    pub(crate) prompt_id: PromptId,
     updated_at: DateTime<Utc>,
     title: Option<SharedString>,
     pending_title_generation: Option<Task<()>>,
@@ -1961,7 +1961,7 @@ pub struct Thread {
     /// `cumulative_token_usage` for the in-flight completion request. Reset at
     /// the start of each request.
     current_request_token_usage: TokenUsage,
-    pending_compaction_telemetry: Option<CompactionTelemetry>,
+    pub(crate) pending_compaction_telemetry: Option<CompactionTelemetry>,
     initial_project_snapshot: Shared<Task<Option<Arc<ProjectSnapshot>>>>,
     pub(crate) context_server_registry: Entity<ContextServerRegistry>,
     profile_id: AgentProfileId,
@@ -4748,87 +4748,22 @@ impl Thread {
                     _ => Ok(()),
                 }
             })??;
-            match Self::perform_compaction_if_needed(
+            // Compaction leg (moved to turn_loop::compact_if_needed):
+            // threshold check with retry/telemetry choreography and cancel
+            // handling.
+            match crate::turn_loop::compact_if_needed(
                 this,
                 event_stream,
-                cancellation_rx.clone(),
+                prompt_id,
+                &mut cancellation_rx,
+                &mut attempt,
                 cx,
             )
-            .await
+            .await?
             {
-                // On success the telemetry event is deferred until the
-                // completion below reports usage, so we can record an
-                // accurate post-compaction context size (see
-                // `handle_completion_event`).
-                Ok(ControlFlow::Continue(())) => {}
-                Ok(ControlFlow::Break(())) => {
-                    this.update(cx, |this, _| {
-                        if &this.prompt_id == prompt_id {
-                            this.emit_compaction_telemetry_outcome("canceled", None);
-                        }
-                    })?;
-                    return Ok(());
-                }
-                Err(error) => {
-                    log::error!("Compaction failed: {}", error);
-                    let error_message = error.to_string();
-                    match error.downcast::<LanguageModelCompletionError>() {
-                        Ok(error) => {
-                            attempt += 1;
-                            match Self::retry_completion_error(
-                                this,
-                                event_stream,
-                                &mut cancellation_rx,
-                                error,
-                                attempt,
-                                cx,
-                            )
-                            .await
-                            {
-                                Ok(ControlFlow::Break(())) => {
-                                    this.update(cx, |this, _| {
-                                        if &this.prompt_id == prompt_id {
-                                            this.emit_compaction_telemetry_outcome(
-                                                "canceled", None,
-                                            );
-                                        }
-                                    })?;
-                                    return Ok(());
-                                }
-                                Ok(ControlFlow::Continue(())) => {
-                                    this.update(cx, |this, _| {
-                                        if let Some(telemetry) =
-                                            this.pending_compaction_telemetry.as_mut()
-                                        {
-                                            telemetry.retries += 1;
-                                        }
-                                    })?;
-                                    continue;
-                                }
-                                Err(retry_error) => {
-                                    this.update(cx, |this, _| {
-                                        this.emit_compaction_telemetry_outcome(
-                                            "failed",
-                                            Some(error_message),
-                                        )
-                                    })?;
-                                    return Err(
-                                        retry_error.context("Automatic context compaction failed")
-                                    );
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            this.update(cx, |this, _| {
-                                this.emit_compaction_telemetry_outcome(
-                                    "failed",
-                                    Some(error_message),
-                                )
-                            })?;
-                            return Err(error.context("Automatic context compaction failed"));
-                        }
-                    }
-                }
+                crate::turn_loop::LoopFlow::Proceed => {}
+                crate::turn_loop::LoopFlow::ContinueIteration => continue,
+                crate::turn_loop::LoopFlow::EndTurn => return Ok(()),
             }
 
             if *cancellation_rx.borrow() {
@@ -5494,7 +5429,7 @@ impl Thread {
     /// and waits out the backoff delay (or returns early if the turn is
     /// cancelled while waiting). Returns an error if the completion is not
     /// retryable or retries are exhausted.
-    async fn retry_completion_error(
+    pub(crate) async fn retry_completion_error(
         this: &WeakEntity<Self>,
         event_stream: &ThreadEventStream,
         cancellation_rx: &mut watch::Receiver<bool>,
@@ -5520,7 +5455,7 @@ impl Thread {
         Ok(ControlFlow::Continue(()))
     }
 
-    async fn perform_compaction_if_needed(
+    pub(crate) async fn perform_compaction_if_needed(
         this: &WeakEntity<Self>,
         event_stream: &ThreadEventStream,
         cancellation_rx: watch::Receiver<bool>,
@@ -8501,7 +8436,11 @@ impl Thread {
     /// Emits a pending compaction telemetry event for a non-success outcome
     /// (`"failed"` or `"canceled"`), with no post-compaction token count. A
     /// no-op if no compaction telemetry is pending.
-    fn emit_compaction_telemetry_outcome(&mut self, status: &'static str, error: Option<String>) {
+    pub(crate) fn emit_compaction_telemetry_outcome(
+        &mut self,
+        status: &'static str,
+        error: Option<String>,
+    ) {
         if let Some(telemetry) = self.pending_compaction_telemetry.take() {
             telemetry.emit(status, error, None);
         }
@@ -9201,7 +9140,7 @@ fn auto_compact_threshold_token_count(
 
 /// Snapshot of the data needed to report an `"Agent Compaction Completed"`
 /// telemetry event, captured when a compaction starts.
-struct CompactionTelemetry {
+pub(crate) struct CompactionTelemetry {
     /// `"auto"` for threshold-triggered compaction, `"manual"` for `/compact`.
     trigger: &'static str,
     thread_id: String,
@@ -9220,7 +9159,7 @@ struct CompactionTelemetry {
     auto_compact_threshold_tokens: u64,
     /// Number of times the compaction request was retried before the final
     /// outcome.
-    retries: u32,
+    pub(crate) retries: u32,
     /// `single`, `segments`, `segments_retry`, or `single_no_cut`.
     plan_kind: Option<&'static str>,
     /// Calibrated history budget for the plan.
@@ -10130,7 +10069,7 @@ pub(crate) fn scoped_tool_call_id(
 }
 
 #[derive(Clone)]
-struct ThreadEventStream {
+pub(crate) struct ThreadEventStream {
     sender: mpsc::UnboundedSender<Result<ThreadEvent>>,
     active_compaction: Rc<RefCell<Option<acp_thread::ContextCompactionId>>>,
     lisp_completions: Rc<RefCell<Vec<oneshot::Receiver<()>>>>,

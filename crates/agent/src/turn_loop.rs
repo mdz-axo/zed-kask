@@ -13,8 +13,11 @@
 use anyhow::{Result, anyhow};
 use chrono::Utc;
 use gpui::{AsyncApp, WeakEntity};
+use language_model::LanguageModelCompletionError;
+use std::ops::ControlFlow;
 
 use crate::Thread;
+use crate::thread::{PromptId, ThreadEventStream};
 
 /// The pre-loop gates for a durable-delegation turn: the execution must be
 /// live, the turn-request budget must admit this turn, and the wall-clock
@@ -96,4 +99,97 @@ pub(crate) async fn preflight_delegation(
         ));
     }
     Ok(())
+}
+
+/// How the loop proceeds after a leg returns.
+pub(crate) enum LoopFlow {
+    /// Proceed to the next stage of this iteration.
+    Proceed,
+    /// Restart the loop iteration (a retry backed off inside the leg).
+    ContinueIteration,
+    /// End the turn normally.
+    EndTurn,
+}
+
+/// The compaction leg: run auto-compaction when the context crosses the
+/// threshold, with the retry/telemetry choreography. A cancelled compaction
+/// ends the turn; a backoff-then-retry restarts the iteration; an
+/// unrecoverable failure fails the turn with the telemetry recorded.
+pub(crate) async fn compact_if_needed(
+    this: &WeakEntity<Thread>,
+    event_stream: &ThreadEventStream,
+    prompt_id: &PromptId,
+    cancellation_rx: &mut watch::Receiver<bool>,
+    attempt: &mut u8,
+    cx: &mut AsyncApp,
+) -> Result<LoopFlow> {
+    match Thread::perform_compaction_if_needed(this, event_stream, cancellation_rx.clone(), cx)
+        .await
+    {
+        // On success the telemetry event is deferred until the
+        // completion below reports usage, so we can record an
+        // accurate post-compaction context size (see
+        // `handle_completion_event`).
+        Ok(ControlFlow::Continue(())) => Ok(LoopFlow::Proceed),
+        Ok(ControlFlow::Break(())) => {
+            this.update(cx, |this, _| {
+                if &this.prompt_id == prompt_id {
+                    this.emit_compaction_telemetry_outcome("canceled", None);
+                }
+            })?;
+            Ok(LoopFlow::EndTurn)
+        }
+        Err(error) => {
+            log::error!("Compaction failed: {}", error);
+            let error_message = error.to_string();
+            match error.downcast::<LanguageModelCompletionError>() {
+                Ok(error) => {
+                    *attempt += 1;
+                    match Thread::retry_completion_error(
+                        this,
+                        event_stream,
+                        cancellation_rx,
+                        error,
+                        *attempt,
+                        cx,
+                    )
+                    .await
+                    {
+                        Ok(ControlFlow::Break(())) => {
+                            this.update(cx, |this, _| {
+                                if &this.prompt_id == prompt_id {
+                                    this.emit_compaction_telemetry_outcome("canceled", None);
+                                }
+                            })?;
+                            Ok(LoopFlow::EndTurn)
+                        }
+                        Ok(ControlFlow::Continue(())) => {
+                            this.update(cx, |this, _| {
+                                if let Some(telemetry) = this.pending_compaction_telemetry.as_mut()
+                                {
+                                    telemetry.retries += 1;
+                                }
+                            })?;
+                            Ok(LoopFlow::ContinueIteration)
+                        }
+                        Err(retry_error) => {
+                            this.update(cx, |this, _| {
+                                this.emit_compaction_telemetry_outcome(
+                                    "failed",
+                                    Some(error_message),
+                                )
+                            })?;
+                            Err(retry_error.context("Automatic context compaction failed"))
+                        }
+                    }
+                }
+                Err(error) => {
+                    this.update(cx, |this, _| {
+                        this.emit_compaction_telemetry_outcome("failed", Some(error_message))
+                    })?;
+                    Err(error.context("Automatic context compaction failed"))
+                }
+            }
+        }
+    }
 }
