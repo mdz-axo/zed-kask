@@ -348,7 +348,7 @@ fn count_ngrams_from_chars(chars: &[char], n: usize) -> Counts {
     counts
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn chr_f_ngram_counts(text: &str) -> Vec<Counts> {
     let text = match CHR_F_WHITESPACE {
         ChrfWhitespace::Unchanged => text.to_string(),
@@ -401,7 +401,7 @@ fn ngram_delta_to_counts(delta: &CountsDelta) -> Counts {
     counts
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn count_ngrams(text: &str, n: usize) -> Counts {
     let chars: Vec<char> = text.chars().collect();
     let mut counts = Counts::default();
@@ -605,7 +605,7 @@ pub fn count_patch_token_changes(patch: &str) -> TokenChangeCounts {
 
             for op in ops {
                 match op {
-                    DiffOp::Equal(..) => {}
+                    DiffOp::Equal => {}
                     DiffOp::Delete(start, end) => {
                         counts.deleted_tokens += end - start;
                     }
@@ -649,10 +649,9 @@ pub fn count_patch_token_changes(patch: &str) -> TokenChangeCounts {
     counts
 }
 
-#[allow(dead_code)]
 #[derive(Debug)]
 enum DiffOp {
-    Equal(usize, usize),
+    Equal,
     Delete(usize, usize),
     Insert(usize, usize),
     Replace {
@@ -672,7 +671,7 @@ fn diff_tokens<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<DiffOp> {
             let old_range = op.old_range();
             let new_range = op.new_range();
             match tag {
-                DiffTag::Equal => DiffOp::Equal(old_range.start, old_range.end),
+                DiffTag::Equal => DiffOp::Equal,
                 DiffTag::Delete => DiffOp::Delete(old_range.start, old_range.end),
                 DiffTag::Insert => DiffOp::Insert(new_range.start, new_range.end),
                 DiffTag::Replace => DiffOp::Replace {

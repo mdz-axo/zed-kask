@@ -42,8 +42,7 @@ pub struct TestApp {
     platform: Rc<TestPlatform>,
     background_executor: BackgroundExecutor,
     foreground_executor: ForegroundExecutor,
-    #[allow(dead_code)]
-    dispatcher: TestDispatcher,
+    _dispatcher: TestDispatcher,
     text_system: Arc<TextSystem>,
 }
 
@@ -101,7 +100,7 @@ impl TestApp {
             platform,
             background_executor,
             foreground_executor,
-            dispatcher,
+            _dispatcher: dispatcher,
             text_system,
         }
     }

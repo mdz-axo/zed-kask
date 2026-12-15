@@ -1417,17 +1417,6 @@ impl ThreadsDatabase {
         Ok(verified)
     }
 
-    /// Background compaction for an open database. This rewrites message rows
-    /// in place; file-size reclamation still requires an offline `VACUUM`.
-    #[allow(dead_code)]
-    pub fn compact_thread_storage(&self) -> Task<Result<MessageCompactionStats>> {
-        let connection = self.connection.clone();
-        self.executor.spawn(async move {
-            let connection = connection.lock();
-            Self::compact_message_storage_sync(&connection)
-        })
-    }
-
     pub fn save_thread(
         &self,
         id: acp_v2::SessionId,
@@ -2301,12 +2290,32 @@ mod tests {
             mark(thread_id.0.clone()).unwrap();
         }
 
-        let stats = database.compact_thread_storage().await.unwrap();
+        let temp = tempfile::Builder::new()
+            .prefix("zed-agent-threads-compact-")
+            .tempdir()
+            .unwrap();
+        let path = temp.path().join("threads.db");
+        {
+            let connection = database.connection.lock();
+            let destination = ThreadsDatabase::open_threads_file_connection(&path).unwrap();
+            connection.backup_main(&destination).unwrap();
+        }
+
+        let stats = ThreadsDatabase::compact_path(&path, false).unwrap();
         assert!(stats.threads >= 1);
         assert!(stats.compressed_messages >= 1);
         assert!(stats.bytes_after < stats.bytes_before);
-        assert_eq!(thread_format(&database, &thread_id), 2);
-        let reloaded = database
+
+        let file_database = ThreadsDatabase {
+            executor: cx.executor(),
+            connection: Arc::new(Mutex::new(
+                ThreadsDatabase::open_threads_file_connection(&path).unwrap(),
+            )),
+            write_gate: Mutex::new(None),
+            save_count: Default::default(),
+        };
+        assert_eq!(thread_format(&file_database, &thread_id), 2);
+        let reloaded = file_database
             .load_thread(thread_id.clone())
             .await
             .unwrap()

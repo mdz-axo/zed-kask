@@ -281,6 +281,7 @@ impl ThreadedDispatcher {
     ///
     /// Stepping tasks individually lets callers check completion between polls
     /// even when work continually re-queues itself.
+    #[cfg(any(test, feature = "bench-support"))]
     fn run_one_main_task(&self) -> bool {
         assert!(
             self.is_main_thread(),
@@ -304,12 +305,14 @@ impl ThreadedDispatcher {
     ///
     /// Returns whether any ran. This snapshots the count, not task identities:
     /// newly dispatched higher-priority tasks can overtake the original tasks.
+    #[cfg(any(test, feature = "bench-support"))]
     pub fn run_ready_main_tasks(&self) -> bool {
         self.run_ready_main_tasks_with(|| true, || {})
     }
 
     /// Runs a count-bounded ready turn, checking `should_continue` before every poll.
     /// Calls `after_poll` after each runnable returns, outside the queue lock.
+    #[cfg(any(test, feature = "bench-support"))]
     pub(crate) fn run_ready_main_tasks_with(
         &self,
         mut should_continue: impl FnMut() -> bool,

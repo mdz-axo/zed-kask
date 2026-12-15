@@ -24,10 +24,6 @@ static KEYMAP_LINUX: LazyLock<KeymapFile> = LazyLock::new(|| {
     load_keymap("keymaps/default-linux.json").expect("Failed to load Linux keymap")
 });
 
-static KEYMAP_WINDOWS: LazyLock<KeymapFile> = LazyLock::new(|| {
-    load_keymap("keymaps/default-windows.json").expect("Failed to load Windows keymap")
-});
-
 static KEYMAP_JETBRAINS_MACOS: LazyLock<KeymapFile> = LazyLock::new(|| {
     load_keymap("keymaps/macos/jetbrains.json").expect("Failed to load JetBrains macOS keymap")
 });
@@ -39,11 +35,9 @@ static KEYMAP_JETBRAINS_LINUX: LazyLock<KeymapFile> = LazyLock::new(|| {
 static ALL_ACTIONS: LazyLock<ActionManifest> = LazyLock::new(load_all_actions);
 
 #[derive(Clone, Copy)]
-#[allow(dead_code)]
 enum Os {
     MacOs,
     Linux,
-    Windows,
 }
 
 #[derive(Clone, Copy)]
@@ -62,7 +56,7 @@ impl KeymapOverlay {
     fn keymap(self, os: Os) -> &'static KeymapFile {
         match (self, os) {
             (Self::JetBrains, Os::MacOs) => &KEYMAP_JETBRAINS_MACOS,
-            (Self::JetBrains, Os::Linux | Os::Windows) => &KEYMAP_JETBRAINS_LINUX,
+            (Self::JetBrains, Os::Linux) => &KEYMAP_JETBRAINS_LINUX,
         }
     }
 }
@@ -370,7 +364,6 @@ fn find_binding(os: Os, action: &str) -> Option<String> {
     let keymap = match os {
         Os::MacOs => &KEYMAP_MACOS,
         Os::Linux => &KEYMAP_LINUX,
-        Os::Windows => &KEYMAP_WINDOWS,
     };
     find_binding_in_keymap(keymap, action)
 }

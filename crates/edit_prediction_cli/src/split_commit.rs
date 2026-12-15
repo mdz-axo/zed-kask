@@ -79,20 +79,13 @@ pub struct SplitCommitArgs {
 
 /// Input format for annotated commits (JSON Lines).
 #[derive(Debug, Clone, Deserialize)]
-#[allow(dead_code)]
 pub struct AnnotatedCommit {
-    /// Repository path (e.g., "repos/zed")
-    pub repo: String,
     /// Repository URL (e.g., "https://github.com/zed-industries/zed")
     pub repo_url: String,
     /// Commit SHA
     pub commit_sha: String,
     /// Chronologically reordered commit diff
     pub reordered_commit: String,
-    /// Original commit diff
-    pub original_commit: String,
-    /// Whether diff stats match between original and reordered
-    pub diff_stats_match: bool,
 }
 
 /// Cursor position in a file.

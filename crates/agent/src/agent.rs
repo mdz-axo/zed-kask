@@ -696,8 +696,6 @@ static SKILLS_PREFIX: LazyLock<Option<Arc<RelPath>>> = LazyLock::new(|| {
 struct ProjectSkillFile {
     relative_path: Arc<RelPath>,
     display_path: PathBuf,
-    #[allow(dead_code)]
-    size: u64,
 }
 
 async fn expand_worktree_directory(
@@ -771,7 +769,6 @@ fn project_skill_files_from_worktree(worktree: &Worktree) -> Vec<ProjectSkillFil
         skill_files.push(ProjectSkillFile {
             display_path: worktree.absolutize(&relative_path),
             relative_path: relative_path.into(),
-            size: skill_file.size,
         });
     }
 
@@ -9944,7 +9941,6 @@ mod internal_tests {
     /// Filter to only disk-loaded global skills (from the global skills dir).
     /// Tests that create skills on disk and assert counts use this to ignore
     /// built-in and project-local skills.
-    #[allow(dead_code)]
     fn disk_global_skills(skills: &[Skill]) -> Vec<&Skill> {
         skills
             .iter()

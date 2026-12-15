@@ -235,7 +235,6 @@ impl<T: fmt::Debug> fmt::Debug for SendError<T> {
 #[doc(hidden)]
 pub struct RecvError;
 
-#[allow(dead_code)]
 impl<T> PriorityQueueReceiver<T> {
     /// Creates an empty priority queue and returns its sender and receiver.
     ///
@@ -282,6 +281,7 @@ impl<T> PriorityQueueReceiver<T> {
     }
 
     /// Returns the number of queued elements across all priorities.
+    #[cfg(any(test, feature = "bench-support"))]
     pub(crate) fn len(&self) -> usize {
         let queues = self
             .state

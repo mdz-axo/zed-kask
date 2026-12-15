@@ -677,42 +677,6 @@ impl ThreadsDatabase {
         })
     }
 
-    /// Query by child thread — the durable ledger's read surface. No production
-    /// caller yet; retained so the delegation audit/resume paths can read the
-    /// ledger by child without re-deriving the row mapping (dead in non-test
-    /// builds).
-    #[allow(dead_code)]
-    pub(crate) fn delegation_execution_by_child(
-        &self,
-        child_thread_id: String,
-    ) -> gpui::Task<Result<Option<DelegationExecution>>> {
-        let connection = self.connection().clone();
-        self.executor().spawn(async move {
-            let connection = connection.lock();
-            let mut select = connection.select_bound::<String, (
-                String,
-                String,
-                String,
-                String,
-                Option<String>,
-                String,
-                String,
-                String,
-                String,
-                String,
-            )>(
-                "SELECT execution_key, contract_id, contract_digest, parent_thread_id,
-                        child_thread_id, task_id, state, created_at, updated_at, data_json
-                 FROM delegation_executions WHERE child_thread_id = ?1",
-            )?;
-            select(child_thread_id)?
-                .into_iter()
-                .next()
-                .map(execution_from_row)
-                .transpose()
-        })
-    }
-
     pub(crate) fn update_delegation_execution(
         &self,
         execution: DelegationExecution,
@@ -966,20 +930,6 @@ impl ThreadsDatabase {
                 Self::insert_delegation_event(&connection, completion_event)?;
                 Ok(())
             })
-        })
-    }
-
-    /// Action-dispatch audit read; exercised by the ledger round-trip test below,
-    /// not yet by a production consumer (dead in non-test builds).
-    #[allow(dead_code)]
-    pub(crate) fn delegation_actions(
-        &self,
-        execution_key: String,
-    ) -> gpui::Task<Result<Vec<DelegationActionRecord>>> {
-        let connection = self.connection().clone();
-        self.executor().spawn(async move {
-            let connection = connection.lock();
-            read_actions_on_connection(&connection, &execution_key)
         })
     }
 
@@ -1427,108 +1377,6 @@ impl ThreadsDatabase {
         })
     }
 
-    /// Full ledger read by contract — the durable ledger's read surface. No
-    /// production caller yet; retained so the delegation audit/resume paths can
-    /// replay a contract's events without re-deriving the query (dead in
-    /// non-test builds).
-    #[allow(dead_code)]
-    pub(crate) fn delegation_ledger(
-        &self,
-        contract_digest: String,
-    ) -> gpui::Task<Result<Vec<DelegationLedgerEvent>>> {
-        let connection = self.connection().clone();
-        self.executor().spawn(async move {
-            let connection = connection.lock();
-            read_ledger_events_by_contract(&connection, &contract_digest)
-        })
-    }
-
-    /// Ledger read by approval — the durable ledger's read surface. No production
-    /// caller yet; retained for the approval audit path (dead in non-test
-    /// builds).
-    #[allow(dead_code)]
-    pub(crate) fn delegation_events_by_approval(
-        &self,
-        approval_id: String,
-    ) -> gpui::Task<Result<Vec<DelegationLedgerEvent>>> {
-        let connection = self.connection().clone();
-        self.executor().spawn(async move {
-            let connection = connection.lock();
-            let mut select = connection.select_bound::<String, (
-                String,
-                i64,
-                String,
-                String,
-                String,
-                String,
-                String,
-                Option<String>,
-                Option<String>,
-                String,
-            )>(
-                "SELECT contract_digest, sequence, event_id, kind, recorded_at,
-                        actor_json, payload_json, approval_id, prev_event_digest, event_digest
-                 FROM delegation_ledger WHERE approval_id = ?1
-                 ORDER BY contract_digest ASC, sequence ASC",
-            )?;
-            select(approval_id)?
-                .into_iter()
-                .map(ledger_event_from_row)
-                .collect()
-        })
-    }
-
-    /// Ledger read by event kind; exercised by the ledger round-trip test below,
-    /// not yet by a production consumer (dead in non-test builds).
-    #[allow(dead_code)]
-    pub(crate) fn delegation_events_by_kind(
-        &self,
-        kind: DelegationEventKind,
-    ) -> gpui::Task<Result<Vec<DelegationLedgerEvent>>> {
-        let connection = self.connection().clone();
-        self.executor().spawn(async move {
-            let connection = connection.lock();
-            let mut select = connection.select_bound::<String, (
-                String,
-                i64,
-                String,
-                String,
-                String,
-                String,
-                String,
-                Option<String>,
-                Option<String>,
-                String,
-            )>(
-                "SELECT contract_digest, sequence, event_id, kind, recorded_at,
-                        actor_json, payload_json, approval_id, prev_event_digest, event_digest
-                 FROM delegation_ledger WHERE kind = ?1
-                 ORDER BY contract_digest ASC, sequence ASC",
-            )?;
-            select(kind.as_str().to_string())?
-                .into_iter()
-                .map(ledger_event_from_row)
-                .collect()
-        })
-    }
-
-    /// Ledger read by checkpoint; exercised by the ledger round-trip test below,
-    /// not yet by a production consumer (dead in non-test builds).
-    #[allow(dead_code)]
-    pub(crate) fn delegation_events_by_checkpoint(
-        &self,
-        checkpoint_id: String,
-    ) -> gpui::Task<Result<Vec<DelegationLedgerEvent>>> {
-        let connection = self.connection().clone();
-        self.executor().spawn(async move {
-            let connection = connection.lock();
-            Ok(read_all_ledger_events(&connection)?
-                .into_iter()
-                .filter(|event| event.checkpoint_id.as_deref() == Some(checkpoint_id.as_str()))
-                .collect())
-        })
-    }
-
     pub(crate) fn verify_delegation_ledger(
         &self,
         ledger_key: String,
@@ -1787,32 +1635,6 @@ fn read_action_on_connection(
         .transpose()
 }
 
-fn read_actions_on_connection(
-    connection: &Connection,
-    execution_key: &str,
-) -> Result<Vec<DelegationActionRecord>> {
-    let mut select = connection.select_bound::<String, (
-        String,
-        String,
-        i64,
-        String,
-        String,
-        String,
-        Option<String>,
-        String,
-        String,
-    )>(
-        "SELECT execution_key, action_id, run_index, tool_name, tool_use_id,
-                state, result_json, created_at, updated_at
-         FROM delegation_actions WHERE execution_key = ?1
-         ORDER BY run_index ASC, created_at ASC, action_id ASC",
-    )?;
-    select(execution_key.to_string())?
-        .into_iter()
-        .map(action_from_row)
-        .collect()
-}
-
 fn action_from_row(
     row: (
         String,
@@ -1855,53 +1677,6 @@ fn ledger_event_exists(connection: &Connection, event_id: &str) -> Result<bool> 
         "SELECT 1 FROM delegation_ledger WHERE event_id = ?1 LIMIT 1",
     )?;
     Ok(!select(event_id.to_string())?.is_empty())
-}
-
-fn read_ledger_events_by_contract(
-    connection: &Connection,
-    contract_digest: &str,
-) -> Result<Vec<DelegationLedgerEvent>> {
-    let mut select = connection.select_bound::<String, (
-        String,
-        i64,
-        String,
-        String,
-        String,
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        String,
-    )>(
-        "SELECT contract_digest, sequence, event_id, kind, recorded_at,
-                actor_json, payload_json, approval_id, prev_event_digest, event_digest
-         FROM delegation_ledger WHERE contract_digest = ?1
-         ORDER BY ledger_key ASC, sequence ASC",
-    )?;
-    select(contract_digest.to_string())?
-        .into_iter()
-        .map(ledger_event_from_row)
-        .collect()
-}
-
-fn read_all_ledger_events(connection: &Connection) -> Result<Vec<DelegationLedgerEvent>> {
-    let mut select = connection.select_bound::<(), (
-        String,
-        i64,
-        String,
-        String,
-        String,
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        String,
-    )>(
-        "SELECT contract_digest, sequence, event_id, kind, recorded_at,
-                actor_json, payload_json, approval_id, prev_event_digest, event_digest
-         FROM delegation_ledger ORDER BY ledger_key ASC, sequence ASC",
-    )?;
-    select(())?.into_iter().map(ledger_event_from_row).collect()
 }
 
 fn ledger_event_from_row(
@@ -2158,11 +1933,6 @@ mod tests {
             DelegationExecutionState::CompletedWorkerReport
         );
         assert_eq!(replay.events.len(), 2);
-        let by_kind = database
-            .delegation_events_by_kind(DelegationEventKind::Spawned)
-            .await
-            .expect("query by kind");
-        assert_eq!(by_kind.len(), 1);
 
         let checkpoint = DelegationLedgerEvent::new(
             "event-checkpoint".into(),
@@ -2183,11 +1953,6 @@ mod tests {
             .append_delegation_event(checkpoint)
             .await
             .expect("append checkpoint");
-        let by_checkpoint = database
-            .delegation_events_by_checkpoint("cp1".into())
-            .await
-            .expect("query by checkpoint");
-        assert_eq!(by_checkpoint.len(), 1);
 
         {
             let connection = database.connection().lock();
@@ -2360,11 +2125,16 @@ mod tests {
             exhausted,
             DelegationActionReservation::BudgetExhausted { .. }
         ));
-        let actions = database
-            .delegation_actions("exec-actions".into())
-            .await
-            .unwrap();
-        assert_eq!(actions.len(), 1, "a refused action must not be recorded");
+        let action_count = {
+            let connection = database.connection().lock();
+            let mut select = connection
+                .select_bound::<String, i64>(
+                    "SELECT COUNT(*) FROM delegation_actions WHERE execution_key = ?1",
+                )
+                .unwrap();
+            select("exec-actions".to_string()).unwrap()[0]
+        };
+        assert_eq!(action_count, 1, "a refused action must not be recorded");
         let stored = database
             .delegation_execution("exec-actions".into())
             .await
