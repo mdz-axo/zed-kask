@@ -56,7 +56,7 @@ fn h3_nonfinite_numbers_are_errors_not_null() {
             "car" | "cdr" | "cons" | "list" | "length" | "nth" | "reverse" | "is_null"
             | "numberp" | "listp" | "stringp" | "assoc" | "assoc!" | "append" | "string="
             | "concat" | "string-contains" | "starts-with" | "ends-with" | "eq" | "member"
-            | "boundary-ok" => continue,
+            | "boundary-ok" | "ascii-name-ok" => continue,
             _ => panic!("classify new registry builtin {name} for numeric coverage"),
         };
         let (finite_source, expected) = match name {
@@ -579,6 +579,12 @@ fn every_registry_builtin_has_a_passing_specimen() {
         (
             "stringp",
             "(stringp \"x\")".into(),
+            empty.clone(),
+            serde_json::json!(true),
+        ),
+        (
+            "ascii-name-ok",
+            "(ascii-name-ok \"my-skill\")".into(),
             empty.clone(),
             serde_json::json!(true),
         ),

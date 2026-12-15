@@ -90,8 +90,8 @@ Record the real diff line count (`lines_changed` = insertions + deletions) in `s
 |---|---|---|
 | empty | 0 | empty diff — stop |
 | trivial | < 20 AND no critical_paths | lightweight review; deep multi-axis pass optional |
-| good | <= 100 | reviewable in one sitting |
-| acceptable | <= 1000 (> 100, or < 20 with critical_paths) | acceptable if a single logical change |
+| good | 20-100, or < 20 with critical_paths | reviewable in one sitting |
+| acceptable | > 100 and <= 1000 | acceptable if a single logical change |
 | too_large | > 1000 | request a split BEFORE merging; give a concrete split plan |
 
 Also watch FILE size, not just diff size: a small diff can push an already-

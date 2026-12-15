@@ -14,7 +14,8 @@
 //!   Built-in functions: car, cdr, cons, list, length, nth, reverse,
 //!     +, -, *, /, =, !=, <, <=, >, >=, is_null, numberp, listp, stringp,
 //!     assoc, assoc!, append, string=, string-contains, starts-with,
-//!     ends-with, concat, boundary-ok, abs, sqrt, max, min, eq, member
+//!     ends-with, concat, boundary-ok, ascii-name-ok, abs, sqrt, max, min, eq,
+//!     member
 //!
 //! Integer arithmetic is checked (overflow is a typed `Runtime` error, never
 //! a silent wrap), and all-Int comparisons/extrema are exact i64. Float
@@ -1079,6 +1080,14 @@ fn default_builtins() -> Vec<(&'static str, NativeFn)> {
         // forms previously guarded string fields with (not (listp x)),
         // which also passes for numbers and booleans).
         ("stringp", stringp),
+        // ASCII name charset. (ascii-name-ok s) returns true iff s is
+        // non-empty and every character is an ASCII lowercase letter, digit,
+        // or hyphen. Shape (leading/trailing/repeated hyphens), length,
+        // reserved prefixes and uniqueness stay with the caller. This is an
+        // allowlist predicate for skill-name validation; it replaces the
+        // shell-interpolated blacklist producer that could execute a crafted
+        // name and could not distinguish locale-collated non-ASCII letters.
+        ("ascii-name-ok", ascii_name_ok_fn),
         ("assoc", assoc_fn),
         ("assoc!", assoc_strict_fn),
         // List concatenation. (append l1 l2 ...) joins multiple lists.
@@ -1598,6 +1607,36 @@ fn stringp(
         return Err(LispError::Arity("stringp expects 1 arg".into()));
     }
     Ok(LispValue::Bool(matches!(args[0], LispValue::String(_))))
+}
+/// ASCII name charset: `(ascii-name-ok s)` is true iff `s` is non-empty and
+/// every byte is `a-z`, `0-9`, or `-`. It deliberately does not decide name
+/// shape (leading/trailing/repeated hyphens), length, reserved prefixes, or
+/// uniqueness — those are the caller's contract. Non-string input is a
+/// `TypeError`; a byte traversal is charged like other string scans.
+fn ascii_name_ok_fn(
+    _env: &Rc<RefCell<Env>>,
+    args: &[LispValue],
+    budget: &mut EvalBudget,
+) -> Result<LispValue, LispError> {
+    if args.len() != 1 {
+        return Err(LispError::Arity("ascii-name-ok expects 1 arg".into()));
+    }
+    let value = match &args[0] {
+        LispValue::String(value) => value,
+        other => {
+            return Err(LispError::TypeError {
+                expected: "string".into(),
+                actual: type_of(other),
+            });
+        }
+    };
+    budget.charge(value.len())?;
+    Ok(LispValue::Bool(
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
+    ))
 }
 /// List predicate: `(listp x)` returns true if x is a List or Nil.
 /// Used to guard `assoc` against non-list inputs (e.g., when a prior step
@@ -4282,6 +4321,81 @@ mod tests {
             serde_json::json!(false),
             "the prefix is not at position 0, so there is no post-prefix char"
         );
+    }
+
+    #[test]
+    fn ascii_name_ok_accepts_lowercase_digits_and_hyphens() {
+        for name in ["my-skill", "skill2", "a", "a-b-c"] {
+            assert_eq!(
+                eval_sandboxed(
+                    r#"(ascii-name-ok name)"#,
+                    &serde_json::json!({ "name": name })
+                )
+                .unwrap(),
+                serde_json::json!(true),
+                "name: {name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ascii_name_ok_rejects_uppercase_punctuation_and_non_ascii() {
+        for name in [
+            "My-skill",
+            "my_skill",
+            "my@skill",
+            "my/skill",
+            "café",
+            "skill name",
+            "skill\ttab",
+        ] {
+            assert_eq!(
+                eval_sandboxed(
+                    r#"(ascii-name-ok name)"#,
+                    &serde_json::json!({ "name": name })
+                )
+                .unwrap(),
+                serde_json::json!(false),
+                "name: {name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ascii_name_ok_checks_charset_not_shape() {
+        // Leading, trailing and repeated hyphens are charset-valid; CS-1's
+        // existing shape checks own that part of the naming contract.
+        for name in ["-my-skill", "my-skill-", "my--skill"] {
+            assert_eq!(
+                eval_sandboxed(
+                    r#"(ascii-name-ok name)"#,
+                    &serde_json::json!({ "name": name })
+                )
+                .unwrap(),
+                serde_json::json!(true),
+                "name: {name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ascii_name_ok_rejects_empty_and_non_string() {
+        assert_eq!(
+            eval_sandboxed(r#"(ascii-name-ok "")"#, &serde_json::json!({})).unwrap(),
+            serde_json::json!(false)
+        );
+        assert!(matches!(
+            eval_sandboxed(r#"(ascii-name-ok 5)"#, &serde_json::json!({})).unwrap_err(),
+            LispError::TypeError { .. }
+        ));
+        assert!(matches!(
+            eval_sandboxed(r#"(ascii-name-ok nil)"#, &serde_json::json!({})).unwrap_err(),
+            LispError::TypeError { .. }
+        ));
+        assert!(matches!(
+            eval_sandboxed(r#"(ascii-name-ok)"#, &serde_json::json!({})).unwrap_err(),
+            LispError::Arity(_)
+        ));
     }
 
     #[test]

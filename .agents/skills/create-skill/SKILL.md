@@ -235,8 +235,7 @@ Run once, before any research or writing. A new skill that duplicates or belongs
 
 1. Capture the skill's purpose from the user's natural-language
    description, informed by the research phase.
-2. Choose a name: lowercase, hyphenated, 2-40 characters, verb-noun or
-   noun-noun, no reserved prefixes.
+2. Choose a name: ASCII lowercase letters/digits with single hyphen separators, 2-40 characters, verb-noun or noun-noun, no reserved prefixes.
 3. Specify the PDCA phases — these emerge from the research phase, not
    from a generic template. Each phase is grounded in an ontological anchor.
 4. Identify which skills this skill will compose (delegates via `skill` tool). If it runs 3+ peer skills on one task and needs their outputs merged, compose `skill-bundler` for the merge rather than writing a merge step.
@@ -303,15 +302,13 @@ Generate the skill artifacts:
        (define all-strings (lambda (xs) (if (is_null xs) t (and (stringp (car xs)) (all-strings (cdr xs))))))
        (define unique (lambda (xs) (if (is_null xs) t (and (not (member (car xs) (cdr xs))) (unique (cdr xs))))))
        (define subset (lambda (a b) (if (is_null a) t (and (member (car a) b) (subset (cdr a) b)))))
-       (define forbidden (list "A" "B" "C" "D" "E" "F" "G" "H" "I" "J" "K" "L" "M" "N" "O" "P" "Q" "R" "S" "T" "U" "V" "W" "X" "Y" "Z" " " "_" "/" "." ":"))
-       (define clean-chars (lambda (cs) (if (is_null cs) t (and (not (string-contains (car cs) sk_name)) (clean-chars (cdr cs))))))
        (and (stringp sk_name)
+            (ascii-name-ok sk_name)
             (>= (length sk_name) 2)
             (<= (length sk_name) 40)
             (not (starts-with "-" sk_name))
             (not (ends-with "-" sk_name))
             (not (string-contains "--" sk_name))
-            (clean-chars forbidden)
             (not (starts-with "hkask-" sk_name))
             (not (starts-with "regulation-" sk_name))
             (not (starts-with "mcp-" sk_name))
@@ -327,7 +324,7 @@ Generate the skill artifacts:
             (= (length template_files) (length registry_rows))
             (subset template_files registry_rows)))
      ```
-   - env: `{ "sk_name": <proposed skill name>, "template_files": [<basenames from the written .j2 files>], "registry_rows": [<basenames from the Registry Templates table>], "installed_names": [<installed skill directory names>] }`. `template_files` and `registry_rows` come from the filesystem and the table, not model-typed counts; equal lengths with different names fail.
+   - env: `{ "sk_name": <proposed skill name>, "template_files": [<basenames from the written .j2 files>], "registry_rows": [<basenames from the Registry Templates table>], "installed_names": [<installed skill directory names>] }`. `template_files`, `registry_rows`, and `installed_names` come from the filesystem/directory listing and the table, not model-typed counts; equal lengths with different names fail. `ascii-name-ok` is the interpreter's non-empty ASCII lowercase/digit/hyphen allowlist; CS-1's own checks add shape, length, reserved prefixes, and uniqueness, so no shell producer is involved.
    - receipts:
      ```lisp-receipts
      {"gate":"CS-1","case":"valid-name-and-parity","env":{"sk_name":"my-skill","template_files":["foo.j2","bar.j2"],"registry_rows":["foo.j2","bar.j2"],"installed_names":["other-skill"]},"expected":true}
@@ -339,6 +336,8 @@ Generate the skill artifacts:
      {"gate":"CS-1","case":"underscore-name-refused","env":{"sk_name":"my_skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
      {"gate":"CS-1","case":"leading-hyphen-refused","env":{"sk_name":"-my-skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
      {"gate":"CS-1","case":"double-hyphen-refused","env":{"sk_name":"my--skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"punctuation-name-refused","env":{"sk_name":"my@skill","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
+     {"gate":"CS-1","case":"non-ascii-name-refused","env":{"sk_name":"café","template_files":[],"registry_rows":[],"installed_names":[]},"expected":false}
      {"gate":"CS-1","case":"name-collision-refused","env":{"sk_name":"my-skill","template_files":[],"registry_rows":[],"installed_names":["my-skill"]},"expected":false}
      {"gate":"CS-1","case":"non-list-installed-names-fails","env":{"sk_name":"my-skill","template_files":[],"registry_rows":[],"installed_names":"oops"},"expected":false}
      ```
