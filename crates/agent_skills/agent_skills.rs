@@ -1059,7 +1059,7 @@ const RETIRED_SKILL_NAMES: &[&str] = &[
     "kata-starter",
     "lint-creator",
     "lisp-scaffold-reasoning",
-    "listening",
+    "listen",
     "local-research-swarm",
     "logo-builder",
     "lora-training",

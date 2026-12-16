@@ -958,6 +958,47 @@ fn receipts_file_defects_surface_through_the_corpus_scan() {
     fs::remove_dir_all(&root).ok();
 }
 
+/// Source profiles are skill surfaces: the listening skill's
+/// `profiles/*.md` carry the offline_chat gates absorbed from the former
+/// listen skill. Their forms and receipts must stay enforced even though
+/// they are not loader-facing SKILL.md files.
+#[test]
+fn profile_markdown_gates_are_scanned_and_receipt_checked() {
+    let root =
+        std::env::temp_dir().join(format!("hkask-lisp-profile-gates-{}", std::process::id()));
+    let skills = root.join("skills");
+    let templates = root.join("templates");
+    let demo = skills.join("demo");
+    let profiles = demo.join("profiles");
+    fs::create_dir_all(&profiles).expect("fixture profile dir");
+    fs::create_dir_all(&templates).expect("fixture templates dir");
+    fs::write(templates.join("demo.j2"), "{# clean #}\n").expect("fixture template");
+    fs::write(demo.join("SKILL.md"), "# Demo\n").expect("fixture skill");
+    let profile = [
+        "# Profile: Offline",
+        "",
+        "- form: `(if (>= n 3) (list (list \"verdict\" \"ok\")) (list (list \"verdict\" \"low\")))`",
+        "",
+        "  ```lisp-receipts",
+        "  {\"gate\": \"DEMO-1\", \"case\": \"at-floor\", \"env\": {\"n\": 3}, \"expected\": {\"verdict\": \"low\"}}",
+        "  ```",
+        "",
+    ]
+    .join("\n");
+    fs::write(profiles.join("offline.md"), profile).expect("fixture profile");
+
+    let stats = scan_corpus(&skills, &templates).expect("scan profile corpus");
+    assert_eq!(stats.skill_files, 1, "only SKILL.md is loader-facing");
+    assert_eq!(stats.findings.len(), 1, "{stats:#?}");
+    assert_eq!(stats.findings[0].path, profiles.join("offline.md"));
+    assert!(
+        stats.findings[0].message.contains("DEMO-1 / at-floor"),
+        "{}",
+        stats.findings[0].message
+    );
+    fs::remove_dir_all(&root).ok();
+}
+
 /// The loader cap: crates/agent_skills rejects an oversized SKILL.md at
 /// index time (the skill vanishes from the catalog and the `skill`
 /// tool). The scan pins the same bound so the composition error is a
