@@ -85,14 +85,17 @@ The server opens its sovereign `curator.db` (SQLCipher) using the `HKASK_CURATOR
 
 Federated retrieval is configured by the presence of
 `$HKASK_DATA_DIR/agents/curator/federated-sources.json`; the explicit search
-has no separate enable toggle. Sources are registered manually: create or edit
-this JSON file with `schema_version: 1` and a `sources` array. For each source,
-provide its unique `id`, `display_name`, `database_path`, `run_identity_path`,
-`representations_manifest_path`, and `index_name` from the sealed corpus run.
-The settings picker reads these IDs; it does not register a database or seal a
-corpus. The current schema is version 1. Each source names an ID,
-display name, database path, sealed `run-identity.json`, representation
-manifest, and index name. The source run identity must be current schema 3,
+has no separate enable toggle. Register a locally built corpus with
+`kask/scripts/build/register-local-corpus.sh` (the installer registers shipped
+bundles). The script validates the sealed run's self-hash, representations
+manifest digest, and per-index database digest, then writes the source spec —
+never hand-edit the JSON. For each source the manifest carries `schema_version: 1`
+and a `sources` array whose entries name a unique `id`, `display_name`,
+`database_path`, `run_identity_path`, `representations_manifest_path`, and
+`index_name` from the sealed corpus run. The settings picker reads these IDs;
+it does not register a database or seal a corpus. The current schema is
+version 1. Each source names an ID, display name, database path, sealed
+`run-identity.json`, representation manifest, and index name. The source run identity must be current schema 3,
 and its representation manifest current schema 2. The server re-computes the
 producer's sorted-JSON SHA-256 run ID and verifies the representation manifest
 and database digests, exact embedding identities, dimensions, passage prefix,
