@@ -12,6 +12,7 @@
 # Usage:
 #   register-local-corpus.sh --source-id ID --display-name NAME --run-dir DIR
 #                            [--index-name NAME] [--manifest PATH]
+#                            [--expect-query-model MODEL]
 #                            [--force] [--dry-run]
 #
 # Defaults: --index-name fine; --manifest
@@ -42,6 +43,12 @@ Register a locally sealed corpus run for federated curator recall.
   --index-name NAME    sealed index to register (default: fine)
   --manifest PATH      registration manifest (default: the runtime path
                        under HKASK_DATA_DIR/XDG_DATA_HOME)
+  --expect-query-model MODEL
+                       fail unless the curator's query model is compatible
+                       with the sealed source's embedding model. Provider
+                       routing prefixes (openrouter/, deepinfra/, runpod/,
+                       ollama/) are ignored and case is folded, matching the
+                       curator's compatibility check.
   --force              replace an entry that has release materialization
                        provenance (a shipped corpus)
   --dry-run            validate and print the source spec; write nothing
@@ -53,6 +60,7 @@ display_name=""
 run_dir=""
 index_name="fine"
 manifest=""
+expect_query_model=""
 force=0
 dry_run=0
 
@@ -76,6 +84,10 @@ while [ $# -gt 0 ]; do
             ;;
         --manifest)
             manifest="${2:-}"
+            shift 2
+            ;;
+        --expect-query-model)
+            expect_query_model="${2:-}"
             shift 2
             ;;
         --force)
@@ -142,6 +154,37 @@ if ! jq -e . "$representations" >/dev/null 2>&1; then
     exit 1
 fi
 
+# canonical_model — the curator's compatibility normalization
+# (federated_recall.rs): strip a recognized provider routing prefix and
+# fold case. Compatibility is not interchangeability: the sealed dimension
+# and row-level model gates still apply.
+canonical_model() {
+    local model
+    model="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    case "$model" in
+        openrouter/* | deepinfra/* | runpod/* | ollama/*) model="${model#*/}" ;;
+    esac
+    printf '%s\n' "$model"
+}
+requested_model="$(jq -r '.requested_embedding_model // empty' "$run_identity")"
+actual_model="$(jq -r '.actual_embedding_model // empty' "$run_identity")"
+if [ -n "$expect_query_model" ]; then
+    expected="$(canonical_model "$expect_query_model")"
+    if [ "$expected" != "$(canonical_model "$requested_model")" ] \
+        && [ "$expected" != "$(canonical_model "$actual_model")" ]; then
+        log_error "query model '$expect_query_model' is incompatible with this source (requested '$requested_model', actual '$actual_model')"
+        exit 1
+    fi
+fi
+if [ -n "${HKASK_EMBEDDING_MODEL:-}" ]; then
+    configured="$(canonical_model "$HKASK_EMBEDDING_MODEL")"
+    if [ "$configured" != "$(canonical_model "$requested_model")" ] \
+        && [ "$configured" != "$(canonical_model "$actual_model")" ]; then
+        log_warning "curator query model '$HKASK_EMBEDDING_MODEL' is incompatible with this source (requested '$requested_model', actual '$actual_model')"
+        log_warning "  curator_federated_search will report this source as incompatible until the models match"
+    fi
+fi
+
 schema_version="$(jq -r '.schema_version // empty' "$run_identity")"
 if [ "$schema_version" != "3" ]; then
     log_error "run identity schema_version is '$schema_version', expected 3"
@@ -166,6 +209,7 @@ fi
 actual_index_digest="$(sha256sum "$database" | cut -d' ' -f1)"
 if [ "$actual_index_digest" != "$expected_index_digest" ]; then
     log_error "database digest mismatch for '$index_name': run identity pins $expected_index_digest, found $actual_index_digest"
+    log_error "a local sealed source cannot be refreshed in place: re-run the pipeline to a new sealed run and re-register the same --source-id, or export a bundle to share it"
     exit 1
 fi
 if [ -f "$database-wal" ] && [ -s "$database-wal" ]; then
@@ -243,6 +287,7 @@ else
     log_success "registered local corpus '$source_id' ($index_name, run ${run_id:0:12}…)"
 fi
 log "  database: $database"
+log "  embedding model: requested '$requested_model', actual '$actual_model'"
 log "  manifest: $manifest"
 log "  next: restart the curator server if it is running, then query"
 log "        curator_federated_search; the Settings picker controls chat"

@@ -23,6 +23,7 @@ trap 'rm -rf "$sandbox"' EXIT
 export HOME="$sandbox/home"
 export XDG_DATA_HOME="$sandbox/home/.local/share"
 export HKASK_DATA_DIR="$sandbox/custom-data"
+unset HKASK_EMBEDDING_MODEL
 mkdir -p "$HOME" "$XDG_DATA_HOME" "$HKASK_DATA_DIR"
 
 manifest="$HKASK_DATA_DIR/agents/curator/federated-sources.json"
@@ -84,6 +85,35 @@ else
     [ "$index" = "fine" ] || fail "registered index_name mismatch ($index)"
     [ "$db" = "$run/fine.db" ] || fail "registered database path mismatch ($db)"
     [ "$provenance" = "none" ] || fail "local registration must not carry provenance"
+fi
+
+# --- 1b. Query-model prerequisite is visible and enforced ------------------
+run_register --source-id model-ok --display-name "Model OK" --run-dir "$run" \
+    --expect-query-model openrouter/test/model
+if [ "$rc" -ne 0 ]; then
+    fail "a provider-qualified compatible query model was rejected: $out"
+fi
+before="$(sha256sum "$manifest" | cut -d' ' -f1)"
+run_register --source-id model-bad --display-name "Model Bad" --run-dir "$run" \
+    --expect-query-model other/model
+after="$(sha256sum "$manifest" | cut -d' ' -f1)"
+if [ "$rc" -eq 0 ]; then
+    fail "an incompatible --expect-query-model was accepted"
+fi
+if ! grep -q "incompatible with this source" <<<"$out"; then
+    fail "incompatible query model did not produce its named error"
+fi
+if [ "$before" != "$after" ]; then
+    fail "an incompatible query model modified the manifest"
+fi
+export HKASK_EMBEDDING_MODEL="other/model"
+run_register --source-id model-warn --display-name "Model Warn" --run-dir "$run"
+unset HKASK_EMBEDDING_MODEL
+if [ "$rc" -ne 0 ]; then
+    fail "an environment model mismatch must warn, not refuse: $out"
+fi
+if ! grep -q "will report this source as incompatible" <<<"$out"; then
+    fail "environment model mismatch did not surface the incompatibility warning"
 fi
 
 # --- 2. A different source is preserved -----------------------------------
@@ -155,6 +185,9 @@ if [ "$rc" -eq 0 ]; then
 fi
 if ! grep -q "database digest mismatch" <<<"$out"; then
     fail "digest mismatch did not produce its named error"
+fi
+if ! grep -q "cannot be refreshed in place" <<<"$out"; then
+    fail "digest mismatch did not name the refresh remedy"
 fi
 if [ "$before" != "$after" ]; then
     fail "failed registration modified the manifest"
