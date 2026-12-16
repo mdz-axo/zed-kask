@@ -22,7 +22,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | --- | ---: | --- |
 | Documentation corpus | **70 files: 69 Markdown + 1 YAML** | `find kask/docs -type f` |
 | MCP fleet | **12 servers / 270 tools** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `tool_surface_pin!` |
-| Skills | **68 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
+| Skills | **69 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
 | Prompt templates | **259 `.j2` / 63 namespaces** | `kask/registry/templates/` |
 | Diataxis sets | **16 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
 | Diagram records | **77 current records / 77 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
@@ -61,7 +61,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) | **Canonical architecture** — composition root, current crate inventory, 12-server load set, and §15 private-inference/memory-privacy contract. |
 | [`standardized-artifact-storage.md`](architecture/standardized-artifact-storage.md) | **D28** — canonical path layout for persistent Kask databases (`data_dir`) and visible artifacts (`artifacts_dir`). |
 | [`memory-system-specification.md`](architecture/memory-system-specification.md) | Dual-lane `curator.db` + `curator-private.db`, INT8 vector schema, ingestion, recall, consolidation, decay, hygiene, and sovereignty. |
-| [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system and skill registry** — prompt surfaces, skill anatomy and injection, composition, the 68-skill registry, 259 templates, and compact-Curator verification. |
+| [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system and skill registry** — prompt surfaces, skill anatomy and injection, composition, the 69-skill registry, 259 templates, and compact-Curator verification. |
 | [`functional-interaction-spec.md`](architecture/functional-interaction-spec.md) | Functional interaction design record. The four-moves prompt implementation was retired on 2026-10-31; §9's user–Curator dyad levels remain live. |
 | [`compaction-pipeline-spec.md`](architecture/compaction-pipeline-spec.md) | Three entry points and the always-succeed, deterministic-stage-first compaction contract. |
 | [`longitudinal-agent-harness-bindings.md`](architecture/longitudinal-agent-harness-bindings.md) | Runtime authority, memory legibility, and non-delegable human PI closure mapped to Adoption Bar Conditions 2, 3, and 6. |

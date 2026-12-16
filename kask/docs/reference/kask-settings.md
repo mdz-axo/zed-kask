@@ -388,6 +388,26 @@ environment never supplies them. Entries are trimmed and de-duplicated here and
 validated by the relay and Blossom servers, which leave out anything they cannot use and
 report it in `nostr_relay_status` (`configuration_warnings`) and `nostr_blossom_status` (`refused`).
 
+## Listening Posts (`kask.listening_posts`)
+
+Operator-owned registry for the `listening` skill (`kask.listening_posts` in `settings.json`; Settings > Kask > Listening Posts). **Public policy only — zero secrets.** `auth.credential_ref` is a `kask://credentials/...` pointer into the OS keychain; the editor resolves it, and no MCP child receives it. Runtime state — cursors, `last_listened_at`, and per-post errors — lives in `{data_dir}/mcp/listening/state.json`, never in settings. No environment variable is injected for this section.
+
+| Field | Type | Default | Notes |
+|-------|------|---------|-------|
+| `version` | `u32` | `1` | Registry schema version |
+| `posts` | `Vec<KaskListeningPostContent>` | `[]` | Operator-authorized sources; empty means no listening posts |
+| `posts[].id` | `String` | — | Stable slug, unique within the registry |
+| `posts[].label` | `String` | — | Human-readable name |
+| `posts[].kind` | `KaskListeningPostKind` | `nostr_follow_set` | `nostr_follow_set`, `nostr_author`, `nostr_wot`, `substack_rss`, `newsletter_email`, `rss`, `web`, `offline_chat` |
+| `posts[].domain` | `String` | `""` | Subject area the source is trusted for |
+| `posts[].trust_scope` | `KaskListeningTrustScopeContent` | `{ topics: [], level: "evidence" }` | `topics`, `level` (`discovery` / `evidence` / `authoritative`), optional `note`; a scoped decision, not objective reliability |
+| `posts[].enabled` | `bool` | `false` | Whether rotation may select the post |
+| `posts[].rotation` | `KaskListeningRotationContent` | `{ cadence: "manual", weight: 0.0 }` | `cadence` (`manual` / `hourly` / `daily` / `weekly`) and `weight` in `[0,1]` |
+| `posts[].auth` | `KaskListeningAuthContent` | `{ mode: "none" }` | `mode` (`none` / `keychain` / `mailbox_oauth` / `nostr_signer`) and optional `credential_ref`; `none` must not carry a reference |
+| `posts[].config` | `KaskListeningPostConfigContent` | `{}` | Source-specific non-secret config: `population`, `relays`, `window_hours`, `feed_url`, `publication_url`, `api_base`, `scores_relay`, `observer`, `perspective`, `provider`, `label`, `senders`, `url`, `profile` |
+
+The registry and session archives are validated against `.agents/skills/listening/listening-posts.schema.json` and `session-archive.schema.json` with a named JSON Schema validator. `listening` is read-only; `speaking` alone owns publication.
+
 ## Wallet (`KaskWalletSettings`, D110)
 
 Public spending policy for `hkask-mcp-wallet` (`kask.wallet.*` in `settings.json`; configured on Settings → Kask → Wallet). **Zero secrets live in settings.json**: the BIP-39 seed mnemonic (`kask://credentials/wallet_seed_mnemonic`), SQLCipher DB passphrase (`kask://credentials/wallet_db_passphrase`), NIP-47 NWC connection URI (`kask://credentials/wallet_nwc_uri`), and mainnet consent belt (`kask://credentials/wallet_mainnet_consent`) live exclusively in dedicated OS keychain slots in `kask_bridge::credentials` and never enter `credential_urls_for_mcp()`.

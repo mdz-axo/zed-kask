@@ -502,7 +502,7 @@ A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kas
     - `name` (required, matches directory name) and `description` (required, ≤ 1024 bytes).
     - `audience` (required on all shipped skills): `user` (42), `platform` (19), or `curator` (7). Labels purpose without gating availability; Settings > Skills groups skills into ordered non-empty sections (`User`, `Platform`, `Curator`, `Other`) via `crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`.
     - `core: true` (optional, bare boolean): marks the 9 system-critical Curator/infrastructure skills (`algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`), compiled into `CORE_SKILL_NAMES`. Core skills are re-seeded and content-verified on startup, unshadowable by project-local or user-global skills, pre-authorized in `SkillTool::run`, and locked in Settings > Skills.
-    - `dependencies: [...]` (optional YAML list): skill names composed by this skill (currently declared on 23/68 skills). Validated at build time in `build.rs` for target existence, uniqueness, no self-dependencies, and **core delegation closure** (every dependency of a `core: true` skill must also be `core: true`), and checked fail-fast at invocation time by `SkillTool::run`.
+    - `dependencies: [...]` (optional YAML list): skill names composed by this skill (currently declared on 22/69 skills). Validated at build time in `build.rs` for target existence, uniqueness, no self-dependencies, and **core delegation closure** (every dependency of a `core: true` skill must also be `core: true`), and checked fail-fast at invocation time by `SkillTool::run`.
     - `disable-model-invocation: true` (optional): prevents autonomous model invocation while keeping explicit user invocation available.
 - **Template crates** under `kask/registry/templates/<name>/` are optional companion resources. A skill body may instruct the model to call the `render_template` tool to render a Jinja2 template from a template crate. The template crate is not required for skill execution — it is a resource the skill body may reference.
 - **Development skill identity:** when this checkout exists, discovery reads authored skills directly from `.agents/skills/<name>/` as global catalog entries and skips those files in project discovery. Redundant global copies of authored skills are removed, not linked or archived. The model and `skill` tool therefore see one body per authored skill name; global-only user skills remain separate. Installed binaries without a source checkout seed a disk body from the bundled payload.
@@ -554,13 +554,13 @@ Invoke the skill-listing surface from the agent panel. The output shows the skil
 
 ### Skill Auditing
 
-Run the on-disk skill verification suite to check all **68 skills** and **259 `.j2` templates** (65/68 skills carry **214** executable `lisp-receipts` fences across the skill bodies; the on-disk checker parses **337** Lisp candidates with 0 defects; the 3 skills without a fenced Lisp gate in `SKILL.md` are `elicit-rubric`, `grill-me`, and `program-manager`):
+Run the on-disk skill verification suite to check all **69 skills** and **259 `.j2` templates** (65/69 skills carry **214** executable `lisp-receipts` fences — 209 in `SKILL.md` bodies and 5 in the `listening` skill's `offline_chat` profile; the on-disk checker parses **337** Lisp candidates with 0 defects; the 4 skills without a fenced Lisp gate are `elicit-rubric`, `grill-me`, `program-manager`, and `speaking`):
 - `kask/scripts/check-skill-lisp-forms.sh` — parses every Lisp candidate and evaluates every `lisp-receipts` block against `hkask-lisp`
 - `kask/scripts/check-skill-crossrefs.sh` — verifies skill↔template and retired-skill cross-references
 - `kask/scripts/check-skill-crate-refs.sh` — verifies crate references against the workspace
 - `kask/scripts/audit/skill-corpus-contract-audit.sh` — validates `[inference]` headers on standalone `.j2` templates
 - `kask/scripts/audit/skill-corpus-prescreen.sh` — enforces D/P labelling, D regime markers, and initial/target condition statements
-- `kask/scripts/audit/skill-corpus-s9-s10-sweep.sh` — sweeps S9/S10 structural constraints across all 68 `SKILL.md` files
+- `kask/scripts/audit/skill-corpus-s9-s10-sweep.sh` — sweeps S9/S10 structural constraints across all 69 `SKILL.md` files
 
 ---
 
@@ -691,7 +691,7 @@ The convergence signal is typically produced by a `lisp_eval` call that determin
 
 ### Skill Inventory and Composition Topology (68 Skills)
 
-Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (23 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (259 `.j2` resources across 63 namespaces) and `lisp_eval` (65/68 skills with 214 executable `lisp-receipts` fences) as deterministic scaffolding:
+Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (22 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (259 `.j2` resources across 63 namespaces) and `lisp_eval` (65/69 skills with 214 executable `lisp-receipts` fences) as deterministic scaffolding:
 
 ```mermaid
 flowchart TD
@@ -1084,7 +1084,7 @@ builds and copies the child binary.
 > **Layout:** A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kask/`)
 > containing a `SKILL.md` file with YAML frontmatter (`name`, `description`, required `audience` in
 > `{user, platform, curator}`, optional `core: true`, optional `dependencies: [...]`, and optional
-> `disable-model-invocation: true`) plus a markdown body of process instructions. **68 skills** are
+> `disable-model-invocation: true`) plus a markdown body of process instructions. **69 skills** are
 > authored here and available in every zed-kask install. **259 Jinja2 templates across 63
 > template namespaces** remain under `kask/registry/templates/` for use by `render_template`; these
 > are companion resources, not the source of truth for skill execution.
@@ -1103,16 +1103,16 @@ carrier of the loop itself.
 
 ---
 
-## Registry counts (re-verified 2026-12-14)
+## Registry counts (re-verified 2026-12-16)
 
 | Surface | Count | Notes |
 |---------|-------|-------|
-| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **68** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
+| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **69** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
 | Core skills (`core: true` → `CORE_SKILL_NAMES`) | **9** | Derived at build time in `crates/agent_skills/build.rs`: `algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`. Runtime-locked (re-seeded on startup, unshadowable, pre-authorized, non-editable in UI) and closed under `dependencies:` (Rule 3). |
-| Audience breakdown (`audience:`) | **42 `user` · 19 `platform` · 7 `curator`** | Enforced on all 68 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
-| Declared composition edges (`dependencies:`) | **23 / 68 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
+| Audience breakdown (`audience:`) | **43 `user` · 19 `platform` · 7 `curator`** | Enforced on all 69 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
+| Declared composition edges (`dependencies:`) | **22 / 69 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
 | Template namespaces (`kask/registry/templates/*/`) | **63** (**259** `.j2` templates) | Companion Jinja2 resources for `render_template` (61 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
-| Executable Lisp gate receipts (`lisp-receipts`) | **65 / 68 skills** (**214** fenced blocks; checker parses **337** candidates) | Re-verified 2026-12-16 by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 328 files scanned) and `skill-corpus-s9-s10-sweep.sh` (68 SKILL.md files; 0 flagged). The 3 skills without a fenced receipt in `SKILL.md` are `elicit-rubric`, `grill-me`, and `program-manager`. |
+| Executable Lisp gate receipts (`lisp-receipts`) | **65 / 69 skills** (**214** fenced blocks: 209 in `SKILL.md` + 5 in the `listening` offline profile; checker parses **337** candidates) | Re-verified 2026-12-16 by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 333 files scanned) and `skill-corpus-s9-s10-sweep.sh` (69 SKILL.md files; 0 flagged). The 4 skills without a fenced gate are `elicit-rubric`, `grill-me`, `program-manager`, and `speaking`. |
 
 **The SKILL.md is the source of truth.** A skill is its `SKILL.md`. Template crates are
 read-only resources the skill body may reference via `render_template`.
@@ -1130,9 +1130,9 @@ discovery and Settings > Skills grouping without gating availability.
 
 ---
 
-## Skills (68)
+## Skills (69)
 
-### Capabilities you invoke (42)
+### Capabilities you invoke (43)
 
 The bench instruments — what a zed-kask user (the principal investigator) invokes for their research, coding, and creative work.
 
@@ -1152,7 +1152,8 @@ The bench instruments — what a zed-kask user (the principal investigator) invo
 | Skill | Purpose |
 |-------|---------|
 | `transcript-reel` | Source-linked research recordings: transcribe, correct, annotate, search lexically with citations, select highlights, render excerpts/reels, and export |
-| `listen` | Authorized offline conversation-source copies: create the immutable copy under an approval gate, map evidence, propose approved downstream intakes, and collaborate on context-aware reply drafts for manual copy/paste only; no live-client access, decryption, or sending |
+| `listening` | Rotate through operator-authorized listening posts (Nostr follow sets and authors, Substack RSS, gated Brainstorm/newsletter/RSS/web sources, and authorized offline chats) and produce an evidence-linked session archive. Read-only: no publishing, reactions, zaps, follow changes, payments, or configuration changes. The `offline_chat` profile preserves the former standalone listen skill's approval gate, immutable copy, evidence map, and manual reply drafts |
+| `speaking` | Compose destination-specific publications from selected listening-archive items or outputs, preserve evidence links, show the exact payload, and require native approval per destination. Nostr uses the existing editor-signed article/note/highlight/list tools; Substack starts as a manual draft handoff. Listening never publishes |
 | `writing-style` | Compose or rewrite prose from curated style corpora and validate the result against measured style centroids |
 | `co-composition` | Author-directed co-composition for narrative fiction and expository prose: GOLEM v1.1 post-draft state extraction preserving human-authored codex lines, advisory epistemic-leak and continuity instruments (`CC-1`), blocking privacy/preservation/accepted-edit gates (`CC-2`/`CC-4`/`CC-5`), decoupled craft review, and optional delegation to `writing-style` |
 | `composition-partner` | Author-directed composition partner for planning, drafting, revision, review, and graph maintenance; the author sets scope and accepts or rejects edits while the agent may write prose, propose options, run revision passes, and maintain the graph at whatever scope the author delegates |
