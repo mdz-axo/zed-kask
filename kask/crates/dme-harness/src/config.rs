@@ -24,6 +24,11 @@ pub struct RunConfig {
     pub repetition_penalty: f32,
     #[serde(default)]
     pub provenance: Option<String>,
+    /// Optional prompt suffix override. The default is the archived
+    /// math-prompt standard (`probe::PROMPT_SUFFIX`); an experiment may
+    /// pin a shorter instruction, but it must be identical across arms.
+    #[serde(default)]
+    pub prompt_suffix: Option<String>,
 }
 
 impl RunConfig {

@@ -22,7 +22,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// The environment variable carrying the server's API key, when the
@@ -49,6 +49,22 @@ pub struct Serving {
     client: reqwest::blocking::Client,
 }
 
+/// One per-request LoRA selection. The server applies
+/// `request_scale * B(Ax) * adapter_alpha / rank`; scale 0 is the sham.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LoraAdapterRef {
+    pub id: u32,
+    pub scale: f32,
+}
+
+/// One adapter as reported by `GET /lora-adapters`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct LoraAdapterInfo {
+    pub id: u32,
+    pub path: String,
+    pub scale: f32,
+}
+
 /// The pinned sampling contract for one completion (the field names are
 /// the server's own).
 #[derive(Debug, Clone, Serialize)]
@@ -65,6 +81,10 @@ pub struct CompletionRequest {
     /// The presence-penalty window, pinned to the whole context (the
     /// card semantics — `penalty_last_n = n_ctx`).
     pub repeat_last_n: i32,
+    /// Per-request LoRA selection. Omitted when no adapter is used, so the
+    /// request body is identical to the pre-adapter route.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora: Option<Vec<LoraAdapterRef>>,
 }
 
 /// One completion's outcome: the generated text, the token counts, and
@@ -198,6 +218,48 @@ impl Serving {
             .context("the apply-template response carries the rendered prompt")
     }
 
+    /// The adapters the server has loaded (`GET /lora-adapters`).
+    pub fn lora_adapters(&self) -> Result<Vec<LoraAdapterInfo>> {
+        let url = format!("{}/lora-adapters", self.endpoint);
+        let mut request = self.client.get(&url);
+        if let Some(token) = &self.token {
+            request = request.bearer_auth(token);
+        }
+        let resp = request.send().with_context(|| format!("GET {url}"))?;
+        let status = resp.status();
+        let body: Value = resp
+            .json()
+            .with_context(|| format!("read the {url} body"))?;
+        if !status.is_success() {
+            bail!("GET {url} -> HTTP {status}: {body}");
+        }
+        serde_json::from_value(body).context("parse the /lora-adapters response")
+    }
+
+    /// Resolve a loaded adapter's server id by its file path. The server
+    /// assigns ids in load order, so the probe binds the path it was given
+    /// to the id the server reports rather than guessing.
+    pub fn lora_adapter_id(&self, path: &Path) -> Result<u32> {
+        let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let want = canonical(path);
+        let adapters = self.lora_adapters()?;
+        adapters
+            .iter()
+            .find(|adapter| canonical(Path::new(&adapter.path)) == want)
+            .map(|adapter| adapter.id)
+            .with_context(|| {
+                let loaded = adapters
+                    .iter()
+                    .map(|adapter| adapter.path.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "the server has no LoRA adapter loaded from {} (loaded: {loaded})",
+                    path.display()
+                )
+            })
+    }
+
     /// One completion under the pinned sampling contract; the echo is
     /// verified before the outcome returns.
     pub fn complete(&self, req: &CompletionRequest) -> Result<CompletionResponse> {
@@ -214,8 +276,43 @@ impl Serving {
             generation_settings: out["generation_settings"].clone(),
         };
         verify_sampling_parity(req, &response.generation_settings)?;
+        verify_lora_echo(req, &response.generation_settings)?;
         Ok(response)
     }
+}
+
+/// Verify the per-request LoRA selection against the server's
+/// `generation_settings` echo. No adapter requested means no check.
+pub fn verify_lora_echo(req: &CompletionRequest, echo: &Value) -> Result<()> {
+    let Some(requested) = &req.lora else {
+        return Ok(());
+    };
+    let echoed = echo
+        .get("lora")
+        .and_then(|value| value.as_array())
+        .context("the server's generation_settings echo carries the lora selection")?;
+    for want in requested {
+        let found = echoed
+            .iter()
+            .find(|entry| {
+                entry.get("id").and_then(|value| value.as_u64()) == Some(u64::from(want.id))
+            })
+            .with_context(|| format!("the server's lora echo is missing adapter id {}", want.id))?;
+        let scale = found
+            .get("scale")
+            .and_then(|value| value.as_f64())
+            .with_context(|| {
+                format!("the server's lora echo for id {} carries a scale", want.id)
+            })?;
+        if (scale - f64::from(want.scale)).abs() >= 1e-6 {
+            bail!(
+                "lora parity FAILED — adapter id {} requested scale {}, echoed {scale}",
+                want.id,
+                want.scale
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Verify every sampling knob against the server's echo, per row. A
@@ -283,6 +380,7 @@ mod tests {
             repeat_penalty: 1.0,
             seed: 7,
             repeat_last_n: 8192,
+            lora: None,
         }
     }
 
@@ -314,6 +412,35 @@ mod tests {
             err.contains("missing knobs") && err.contains("min_p"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn lora_request_is_omitted_when_absent_and_verified_when_present() {
+        let plain = serde_json::to_value(request()).expect("serialize");
+        assert!(plain.get("lora").is_none(), "no adapter means no lora key");
+
+        let mut with_adapter = request();
+        with_adapter.lora = Some(vec![LoraAdapterRef { id: 2, scale: 0.5 }]);
+        let body = serde_json::to_value(&with_adapter).expect("serialize");
+        assert_eq!(body["lora"], json!([{"id": 2, "scale": 0.5}]));
+
+        let mut echoed = echo();
+        echoed["lora"] = json!([{"id": 2, "scale": 0.5}]);
+        verify_lora_echo(&with_adapter, &echoed).expect("a matching lora echo passes");
+
+        let mut wrong_scale = echoed.clone();
+        wrong_scale["lora"] = json!([{"id": 2, "scale": 1.0}]);
+        let err = verify_lora_echo(&with_adapter, &wrong_scale)
+            .expect_err("a diverged scale fails")
+            .to_string();
+        assert!(err.contains("requested scale 0.5"), "{err}");
+
+        let mut missing_id = echoed;
+        missing_id["lora"] = json!([]);
+        let err = verify_lora_echo(&with_adapter, &missing_id)
+            .expect_err("a missing adapter id fails")
+            .to_string();
+        assert!(err.contains("missing adapter id 2"), "{err}");
     }
 
     #[test]

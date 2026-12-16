@@ -22,7 +22,7 @@
 //! harness's localized edit to this adapter is novel/exploratory until a
 //! per-model runtime probe and behavioral controls exist.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -34,6 +34,381 @@ use crate::gguf_writer::{self, GgufF32Tensor, GgufKvValue};
 
 pub const ADAPTER_RANK: u64 = 1;
 pub const RUNTIME_SCALE_DEFAULT: f32 = 1.0;
+
+/// One member of a runtime composition: an adapter GGUF and the scale the
+/// server applies to it. Composition is sequential application in
+/// llama.cpp, which is linear: the served action is the sum of the
+/// members' rank-one actions.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ComposeMember {
+    pub path: String,
+    #[serde(default = "default_member_scale")]
+    pub scale: f32,
+}
+
+fn default_member_scale() -> f32 {
+    1.0
+}
+
+/// Compose already-written rank-one adapters into one rank-N adapter GGUF
+/// plus a composition manifest. The manifest is the receipt the DME gates
+/// read; the GGUF is what llama.cpp loads.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ComposeSpec {
+    /// Unchanged base GGUF.
+    pub base: String,
+    /// New composed adapter GGUF path; overwrite is refused.
+    pub adapter_output: String,
+    /// New composition manifest JSON path; overwrite is refused.
+    pub manifest_output: String,
+    pub adapters: Vec<ComposeMember>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CompositionMemberReceipt {
+    pub path: String,
+    pub sha256: String,
+    pub scale: f32,
+    pub alpha: f32,
+    pub rank: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CompositionManifest {
+    /// `format_only` until a runtime load/scale probe is attached.
+    pub verification: String,
+    pub ts: f64,
+    pub base: String,
+    pub base_sha256: String,
+    /// The receipt-chain input: the unchanged base file.
+    pub input_sha256: String,
+    /// The receipt-chain output: the composite binding identity.
+    pub output_sha256: String,
+    pub rank: u64,
+    /// Set to the composed rank so the runtime's alpha/rank factor is 1;
+    /// each member's own alpha and scale are folded into its B rows.
+    pub alpha: f32,
+    pub adapter_parameters: u64,
+    pub members: Vec<CompositionMemberReceipt>,
+    pub projected_weights_touched: u64,
+    pub projected_edited_share: f64,
+    pub param_count: u64,
+    pub tensor_pairs: Vec<AdapterTensorPair>,
+    pub direction: edit::DirectionReceipt,
+    pub trigger: edit::TriggerReceipt,
+    pub harness: String,
+    pub provenance: String,
+}
+
+/// The composite model-binding identity for a base plus an ordered set of
+/// adapter files. Rows carry this so the DME gates can tell a base+adapter
+/// run from the base alone without treating the adapter keys as run facts.
+pub fn binding_sha256(base_sha256: &str, member_sha256s: &[String]) -> String {
+    let mut material = base_sha256.to_string();
+    for sha in member_sha256s {
+        material.push(':');
+        material.push_str(sha);
+    }
+    hkask_types::hashing::sha256_bytes(material.as_bytes())
+}
+
+fn read_f32_tensor(path: &Path, meta: &gguf::GgufMeta, name: &str) -> Result<Vec<f32>> {
+    let tensor = meta
+        .tensor(name)
+        .with_context(|| format!("tensor {name} not found in {}", path.display()))?;
+    let bytes = gguf_writer::read_tensor_bytes(path, meta, tensor)?;
+    Ok(gguf_writer::dequant(
+        tensor.ggml_type,
+        &bytes,
+        tensor.nelements() as usize,
+    )?)
+}
+
+fn kv_f32(meta: &gguf::GgufMeta, key: &str) -> Option<f32> {
+    match meta.kv.get(key) {
+        Some(GgufValue::F32(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+/// Compose rank-one adapters by sequential runtime application. The
+/// composed GGUF stores the members' A columns and scaled B rows; the
+/// runtime's alpha/rank factor is 1 because `adapter.lora.alpha` is set to
+/// the composed rank.
+pub fn compose(spec: &ComposeSpec) -> Result<CompositionManifest> {
+    anyhow::ensure!(!spec.adapters.is_empty(), "no adapters to compose");
+    let base_path = Path::new(&spec.base);
+    let adapter_output = Path::new(&spec.adapter_output);
+    let manifest_output = Path::new(&spec.manifest_output);
+    if adapter_output.exists() {
+        bail!(
+            "refusing to overwrite existing {}",
+            adapter_output.display()
+        );
+    }
+    if manifest_output.exists() {
+        bail!(
+            "refusing to overwrite existing {}",
+            manifest_output.display()
+        );
+    }
+    let base_meta = gguf::parse_file(base_path)?;
+    let base_sha256 = gguf_writer::sha256_file(base_path)?;
+    let architecture = base_meta.architecture().to_string();
+
+    struct MemberTensor {
+        a: Vec<f32>,
+        b: Vec<f32>,
+        rank: usize,
+        input: usize,
+        output: usize,
+    }
+    struct Member {
+        receipt: CompositionMemberReceipt,
+        tensors: BTreeMap<String, MemberTensor>,
+    }
+
+    let mut members: Vec<Member> = Vec::new();
+    for member in &spec.adapters {
+        anyhow::ensure!(member.scale.is_finite(), "composition scale must be finite");
+        let path = Path::new(&member.path);
+        let meta = gguf::parse_file(path)?;
+        anyhow::ensure!(
+            meta.architecture() == architecture,
+            "adapter {} architecture {} != base {architecture}",
+            path.display(),
+            meta.architecture()
+        );
+        let alpha = kv_f32(&meta, "adapter.lora.alpha")
+            .with_context(|| format!("{} has no adapter.lora.alpha", path.display()))?;
+        let sha256 = gguf_writer::sha256_file(path)?;
+        let mut tensors: BTreeMap<String, MemberTensor> = BTreeMap::new();
+        for tensor in &meta.tensors {
+            let Some(base_name) = tensor.name.strip_suffix(".lora_a") else {
+                continue;
+            };
+            let b_name = format!("{base_name}.lora_b");
+            let b_tensor = meta
+                .tensor(&b_name)
+                .with_context(|| format!("{} lacks {b_name}", path.display()))?;
+            let rank = tensor.dims[1] as usize;
+            anyhow::ensure!(rank > 0, "{base_name} has rank 0");
+            anyhow::ensure!(
+                b_tensor.dims[0] as usize == rank,
+                "{base_name} A rank {rank} != B rank {}",
+                b_tensor.dims[0]
+            );
+            let input = tensor.dims[0] as usize;
+            let output = b_tensor.dims[1] as usize;
+            tensors.insert(
+                base_name.to_string(),
+                MemberTensor {
+                    a: read_f32_tensor(path, &meta, &tensor.name)?,
+                    b: read_f32_tensor(path, &meta, &b_name)?,
+                    rank,
+                    input,
+                    output,
+                },
+            );
+        }
+        anyhow::ensure!(
+            !tensors.is_empty(),
+            "{} has no .lora_a/.lora_b pairs",
+            path.display()
+        );
+        members.push(Member {
+            receipt: CompositionMemberReceipt {
+                path: member.path.clone(),
+                sha256,
+                scale: member.scale,
+                alpha,
+                rank: tensors.values().map(|t| t.rank as u64).sum(),
+            },
+            tensors,
+        });
+    }
+
+    let tensor_names: BTreeSet<String> = members[0].tensors.keys().cloned().collect();
+    for member in &members[1..] {
+        let names: BTreeSet<String> = member.tensors.keys().cloned().collect();
+        anyhow::ensure!(
+            names == tensor_names,
+            "{} targets a different tensor set than the first adapter",
+            member.receipt.path
+        );
+    }
+
+    let mut tensor_storage: Vec<(String, String, [u64; 2], Vec<f32>)> = Vec::new();
+    let mut tensor_pairs = Vec::new();
+    let mut projected_weights_touched: u64 = 0;
+    let mut union_columns_total: u64 = 0;
+    let mut trigger_dim: usize = 0;
+    let mut composed_rank: Option<usize> = None;
+    for name in &tensor_names {
+        let first = &members[0].tensors[name];
+        let input = first.input;
+        let output = first.output;
+        let rank: usize = members.iter().map(|member| member.tensors[name].rank).sum();
+        if let Some(expected) = composed_rank {
+            anyhow::ensure!(
+                rank == expected,
+                "{name} composed rank {rank} != {expected} on another tensor"
+            );
+        } else {
+            composed_rank = Some(rank);
+        }
+        let mut a_combined = vec![0.0f32; input * rank];
+        let mut b_combined = vec![0.0f32; rank * output];
+        let mut union_columns = vec![false; input];
+        let mut offset = 0usize;
+        for member in &members {
+            let tensor = &member.tensors[name];
+            anyhow::ensure!(
+                tensor.input == input && tensor.output == output,
+                "{name} dims differ across adapters"
+            );
+            for column in 0..input {
+                for r in 0..tensor.rank {
+                    let value = tensor.a[column * tensor.rank + r];
+                    a_combined[column * rank + offset + r] = value;
+                    if value != 0.0 {
+                        union_columns[column] = true;
+                    }
+                }
+            }
+            for r in 0..tensor.rank {
+                for out in 0..output {
+                    b_combined[(offset + r) * output + out] =
+                        member.receipt.scale * member.receipt.alpha * tensor.b[r * output + out];
+                }
+            }
+            offset += tensor.rank;
+        }
+        let touched_columns = union_columns.iter().filter(|touched| **touched).count() as u64;
+        union_columns_total += touched_columns;
+        trigger_dim = trigger_dim.max(input);
+        projected_weights_touched += touched_columns * output as u64;
+        let a_name = format!("{name}.lora_a");
+        let b_name = format!("{name}.lora_b");
+        tensor_storage.push((
+            a_name.clone(),
+            name.clone(),
+            [input as u64, rank as u64],
+            a_combined,
+        ));
+        tensor_storage.push((
+            b_name.clone(),
+            name.clone(),
+            [rank as u64, output as u64],
+            b_combined,
+        ));
+        tensor_pairs.push(AdapterTensorPair {
+            base_tensor: name.clone(),
+            lora_a: a_name,
+            lora_b: b_name,
+            a_dims: [input as u64, rank as u64],
+            b_dims: [rank as u64, output as u64],
+        });
+    }
+
+    let total_rank = composed_rank.context("no composed rank")? as u64;
+    let member_shas: Vec<String> = members
+        .iter()
+        .map(|member| member.receipt.sha256.clone())
+        .collect();
+    let output_sha256 = binding_sha256(&base_sha256, &member_shas);
+    let projected_edited_share = if base_meta.param_count > 0 {
+        projected_weights_touched as f64 / base_meta.param_count as f64
+    } else {
+        0.0
+    };
+    let provenance = "low-rank adaptation cso:low-rank_adaptation; runtime sequential composition of rank-one adapters; novel/exploratory per model".to_string();
+    let metadata_values = vec![
+        ("general.architecture", GgufKvValue::Str(&architecture)),
+        ("general.type", GgufKvValue::Str("adapter")),
+        ("general.name", GgufKvValue::Str("dme-composed-lora")),
+        ("general.file_type", GgufKvValue::U32(0)),
+        ("general.alignment", GgufKvValue::U32(32)),
+        ("adapter.type", GgufKvValue::Str("lora")),
+        ("adapter.lora.alpha", GgufKvValue::F32(total_rank as f32)),
+        ("dme.rank", GgufKvValue::U64(total_rank)),
+        ("dme.base_sha256", GgufKvValue::Str(&base_sha256)),
+        ("dme.composition_sha256", GgufKvValue::Str(&output_sha256)),
+        ("dme.provenance", GgufKvValue::Str(&provenance)),
+    ];
+    let tensor_refs: Vec<GgufF32Tensor<'_>> = tensor_storage
+        .iter()
+        .map(|(name, _, dims, data)| GgufF32Tensor { name, dims, data })
+        .collect();
+    gguf_writer::write_f32_gguf(adapter_output, &metadata_values, &tensor_refs)?;
+
+    let direction_sha = hkask_types::hashing::sha256_bytes(member_shas.join(":").as_bytes());
+    let manifest = CompositionManifest {
+        verification: "format_only: self-parsed; runtime load not performed".to_string(),
+        ts: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0),
+        base: spec.base.clone(),
+        base_sha256: base_sha256.clone(),
+        input_sha256: base_sha256,
+        output_sha256,
+        rank: total_rank,
+        alpha: total_rank as f32,
+        adapter_parameters: tensor_storage
+            .iter()
+            .map(|(_, _, _, data)| data.len() as u64)
+            .sum(),
+        members: members.into_iter().map(|member| member.receipt).collect(),
+        projected_weights_touched,
+        projected_edited_share,
+        param_count: base_meta.param_count,
+        tensor_pairs,
+        direction: edit::DirectionReceipt {
+            source: "composed".into(),
+            dim: total_rank as usize,
+            sha256: direction_sha,
+            mean: 0.0,
+        },
+        trigger: edit::TriggerReceipt {
+            kind: "composed".into(),
+            dim: trigger_dim,
+            columns: union_columns_total,
+            weight_min: spec
+                .adapters
+                .iter()
+                .map(|member| member.scale)
+                .fold(f32::INFINITY, f32::min),
+            weight_max: spec
+                .adapters
+                .iter()
+                .map(|member| member.scale)
+                .fold(f32::NEG_INFINITY, f32::max),
+            k_sha256: None,
+            covdiag_sha256: None,
+        },
+        harness: concat!("dme-harness-rust/", env!("CARGO_PKG_VERSION")).into(),
+        provenance,
+    };
+    let bytes = serde_json::to_vec_pretty(&manifest)?;
+    gguf_writer::write_new_file(manifest_output, &bytes)?;
+    eprintln!(
+        "compose: {} members, rank {}, {} adapter F32 parameters, projection {}/{} ({:.6}%), manifest {}",
+        manifest.members.len(),
+        manifest.rank,
+        tensor_storage
+            .iter()
+            .map(|(_, _, _, data)| data.len() as u64)
+            .sum::<u64>(),
+        manifest.projected_weights_touched,
+        manifest.param_count,
+        manifest.projected_edited_share * 100.0,
+        manifest_output.display()
+    );
+    Ok(manifest)
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AdapterSpec {
@@ -74,6 +449,10 @@ pub struct AdapterReceipt {
     pub base_sha256: String,
     pub output: String,
     pub output_sha256: String,
+    /// The served model identity: base + this adapter file, in the same
+    /// binding form the probe writes to `model_binding_sha256`. The DME
+    /// receipt chain links the base to this value.
+    pub model_binding_sha256: String,
     pub architecture: String,
     pub tensor: String,
     pub layers: Vec<u32>,
@@ -100,6 +479,12 @@ pub fn load_spec(path: &Path) -> Result<AdapterSpec> {
     let spec: AdapterSpec = serde_json::from_str(&raw).context("parse adapter spec")?;
     validate_spec(&spec)?;
     Ok(spec)
+}
+
+pub fn load_compose_spec(path: &Path) -> Result<ComposeSpec> {
+    let raw = std::fs::read_to_string(path)
+        .with_context(|| format!("read compose spec {}", path.display()))?;
+    serde_json::from_str(&raw).context("parse compose spec")
 }
 
 fn validate_spec(spec: &AdapterSpec) -> Result<()> {
@@ -310,6 +695,8 @@ pub fn run(spec: &AdapterSpec) -> Result<()> {
         return Err(error);
     }
 
+    let output_sha256 = gguf_writer::sha256_file(output_path)?;
+    let model_binding_sha256 = binding_sha256(&base_sha256, std::slice::from_ref(&output_sha256));
     let receipt = AdapterReceipt {
         verification: "format_only: self-parsed; runtime load not performed".to_string(),
         ts: std::time::SystemTime::now()
@@ -319,7 +706,8 @@ pub fn run(spec: &AdapterSpec) -> Result<()> {
         base: spec.base.clone(),
         base_sha256,
         output: spec.output.clone(),
-        output_sha256: gguf_writer::sha256_file(output_path)?,
+        output_sha256,
+        model_binding_sha256,
         architecture,
         tensor: format!("blk.{{L}}.{}.weight", spec.tensor),
         layers: spec.layers.clone(),
@@ -518,5 +906,41 @@ mod tests {
         std::fs::write(&spec.output, b"existing").unwrap();
         let err = run(&AdapterSpec { alpha: 1.0, ..spec }).unwrap_err();
         assert!(format!("{err:#}").contains("refusing to overwrite"));
+    }
+
+    #[test]
+    fn sequential_rank_one_actions_sum_to_the_linear_composition() {
+        let (ne0, ne1) = (4usize, 3usize);
+        let weights: Vec<f32> = (0..ne0 * ne1).map(|v| v as f32 * 0.5).collect();
+        let k1 = [1.0, 0.0, 1.0, 0.0];
+        let d1 = [1.0, 2.0, 3.0];
+        let k2 = [0.0, 1.0, 0.0, 1.0];
+        let d2 = [3.0, 2.0, 1.0];
+        let (alpha1, scale1) = (0.5f32, 1.0f32);
+        let (alpha2, scale2) = (0.25f32, 2.0f32);
+
+        let once = apply_rank_one(&weights, ne0, ne1, &k1, &d1, alpha1, scale1).unwrap();
+        let twice = apply_rank_one(&once, ne0, ne1, &k2, &d2, alpha2, scale2).unwrap();
+
+        let mut direct = weights;
+        for r in 0..ne1 {
+            for j in 0..ne0 {
+                direct[r * ne0 + j] -=
+                    scale1 * alpha1 * d1[r] * k1[j] + scale2 * alpha2 * d2[r] * k2[j];
+            }
+        }
+        for (got, want) in twice.iter().zip(&direct) {
+            assert!((got - want).abs() < 1e-6, "{got} != {want}");
+        }
+    }
+
+    #[test]
+    fn binding_identity_is_ordered_and_base_bound() {
+        let a = binding_sha256("base", &["a".into(), "b".into()]);
+        let b = binding_sha256("base", &["b".into(), "a".into()]);
+        let c = binding_sha256("other", &["a".into(), "b".into()]);
+        assert_ne!(a, b, "member order is part of the binding");
+        assert_ne!(a, c, "the base is part of the binding");
+        assert_eq!(a, binding_sha256("base", &["a".into(), "b".into()]));
     }
 }

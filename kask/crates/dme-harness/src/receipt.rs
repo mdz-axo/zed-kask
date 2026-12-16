@@ -64,6 +64,21 @@ pub struct RunRow {
     /// sampling-parity receipt: every knob was verified against it
     /// (a mismatch is a typed leg failure, never an approximation).
     pub server_generation_settings: serde_json::Value,
+    // --- optional adapter binding (absent when no adapter was used) ---
+    /// The server-assigned id of the LoRA adapter applied to this row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora_adapter_id: Option<u32>,
+    /// The per-request scale applied to that adapter (0 is the sham).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora_adapter_scale: Option<f32>,
+    /// SHA-256 of the adapter GGUF the row names (or the composition's
+    /// composite identity).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora_adapter_sha256: Option<String>,
+    /// The model identity the DME gates compare: base GGUF hash alone, or
+    /// the composite base+adapter binding when an adapter was applied.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_binding_sha256: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

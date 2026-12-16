@@ -71,6 +71,9 @@ fn probe_run_refuses_non_empty_out_before_connecting() {
         seed_base: 1,
         budget_secs: 10,
         append: false,
+        lora_adapter: None,
+        lora_scale: 1.0,
+        lora_composition: None,
     };
 
     let err = probe::run(args).expect_err("probe::run must refuse non-empty --out without append");

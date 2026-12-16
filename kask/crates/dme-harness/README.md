@@ -16,6 +16,7 @@ own measured receipts.
 | `convert` | embedding-to-edit bridge (pure math, engine-free): embedder vectors + capture manifests -> `u.f32` / `k.f32` / `covdiag.f32` + a sha256-bound manifest + the edit spec; the explicit column-list trigger (corrective phase S2) round-trips a ranked column list into the sha-bound `columns.txt` + the `columns` spec instead; the manifest states the DME-2 projection (`projected_weights_touched`, `projected_edited_share` from the config's `total_weights`); the pre-emit lisp gate (`gates/pre-emit.lisp`) runs over the manifest at decision time |
 | `edit` | direction-subtraction edit on a GGUF copy through the GGUF writer (Q8_0 minimal-collateral codec; F16/BF16 direct half arithmetic) + edit receipt |
 | `lora` | the same rank-one geometry as a runtime LoRA adapter GGUF + attribution receipt, leaving the base GGUF byte-identical; self-parsed, with runtime verification reported separately |
+| `compose` | sequential runtime composition of already-written rank-one adapters into one rank-N adapter GGUF + a composition manifest (composite base+member binding, DME-2 projection); same-base only, no training |
 | `gguf-info` | GGUF metadata/tensor dump + sha256 |
 | `summary` | recompute a stage summary from a JSONL |
 
@@ -42,6 +43,7 @@ measures; it decides nothing.
 | `pre-emit.lisp` | the gate over a `convert` manifest, run before an edit is emitted |
 | `dme-measure.jq` | reads probe rows, `summary` output and edit receipts and prints the env for one skill gate: class counts, the table of two runs paired by problem id and seed, the recorded facts that differ between runs, the receipt chain. No thresholds, no verdicts |
 | `dme-0.lisp`, `dme-2b.lisp`, `dme-2c.lisp`, `dme-2d.lisp`, `dme-3.lisp` | the direct-model-edit skill's measured gates; each is one complete `lisp_eval` form over the env `dme-measure.jq` prints |
+| `dme-2-adapter.lisp` | the DME-2 0.1% surface cap over an adapter receipt's projection (`gate_dme2_adapter`); a receipt without a projection is refused |
 | `dme-gate-cases.gen.jq`, `dme-gate-fixture.json` | the gates' declared cases: the generator builds each env with `dme-measure.jq` itself; the fixture holds verbatim excerpts of archived harness output |
 
 `cargo test -p hkask-lisp --test dme_gates` builds every case with `jq` (required)
@@ -93,7 +95,13 @@ server. The optional `dme-capture` binary is the one exception: it links
 - **LoRA** writes a new adapter GGUF; it does not modify the base. The
   adapter's self-parse and a llama-server load/scale probe are separate
   claims: verify `/lora-adapters`, the adapter path/hash and the
-  per-request scale before any behavioral comparison.
+  per-request scale before any behavioral comparison. `probe
+  --lora-adapter <path> --lora-scale <s>` binds the server id, per-request
+  scale, adapter hash and composite base+adapter binding into every row;
+  `probe --lora-composition <manifest>` applies every member in one
+  request. A scale-0 member is omitted from the request (an explicit
+  scale-0 entry is not a no-op on llama.cpp b12977). `compose --spec
+  <compose.json>` writes the rank-N adapter and its manifest.
 
 ## Build
 

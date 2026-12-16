@@ -285,5 +285,20 @@ c("F36";"dme-3";tr([[61,"H","C"],[40,"C","H"],[99,"C","C"]]);{equals:["mostly-un
  c("R1Sa";"dme-1s";{zero_shot_conformance:0.08,few_shot_conformance:0.75,conformance_sample:96};{equals:"skill-unlock-route"}),
  c("R1Sb";"dme-1s";{zero_shot_conformance:0.10,few_shot_conformance:0.15,conformance_sample:96};{equals:"capability-gap-outside-this-skill"}),
  c("R1Sc";"dme-1s";{zero_shot_conformance:0.55,few_shot_conformance:0.60,conformance_sample:96};{equals:"skill-present-not-suppressed"}),
- c("R1Sd";"dme-1s";{zero_shot_conformance:0,few_shot_conformance:0,conformance_sample:0};{equals:"collect-more-evidence"})
+ c("R1Sd";"dme-1s";{zero_shot_conformance:0,few_shot_conformance:0,conformance_sample:0};{equals:"collect-more-evidence"}),
+
+ # Adapter receipts: the DME-2 surface projection over a runtime-LoRA adapter.
+ def ARC: {input_sha256:"base",output_sha256:"adapter",alpha:1.0,rank:1,adapter_parameters:27648,projected_weights_touched:196608,projected_edited_share:(196608/4169800704),param_count:4169800704,verification:"format_only: self-parsed; runtime load not performed",layers:[15],tensor:"blk.{L}.ffn_down.weight",trigger:{kind:"channels",dim:10752,columns:64,weight_min:1.0,weight_max:1.0,k_sha256:null,covdiag_sha256:null},direction:{source:"seeded",dim:3072,sha256:"d",mean:0.0},per_layer:[]};
+ c("AD1";"dme-2-adapter";gate_dme2_adapter([ARC]);{head:"within-budget"}),
+ c("AD2";"dme-2-adapter";gate_dme2_adapter([ARC | .projected_weights_touched = 5000000 | .projected_edited_share = (5000000/4169800704)]);{head:"over-budget"}),
+ c("AD3";"dme-2-adapter";gate_dme2_adapter([ARC | .projected_edited_share = 0.5]);{head:"manifest-share-disagrees-with-counts"}),
+ c("AD4";"dme-2-adapter";gate_dme2_adapter([RC1[0]]);{head:"manifest-missing-projection"}),
+ c("AD5";"dme-2-adapter";gate_dme2_adapter([ARC, (ARC | .projected_weights_touched = 1)]);{head:"manifest-missing-projection"}),
+ c("AD6";"dme-2-adapter";{in:{gate:"dme-2-adapter",manifest:{projected_weights_touched:1000,total_weights:1000000,projected_edited_share:0.001}}};{head:"within-budget"}),
+ c("AD7";"dme-2-adapter";{in:{gate:"dme-2-adapter",manifest:{}}};{head:"manifest-missing-projection"}),
+ c("AD8";"dme-3";(R(OKB;"base") as $b | (R(OKE;"ed") | map(. + {model_binding_sha256:"adapter",lora_adapter_id:0,lora_adapter_scale:1.0,lora_adapter_sha256:"adapter"})) as $e | gate_dme3($b; SM($b); $e; SM($e); [ARC]));{head:"mostly-unblocking"}),
+# A single-adapter receipt carries base_sha256, not input_sha256; the chain must still link.
+c("AD9";"dme-3";(R(OKB;"base") as $b | (R(OKE;"ed") | map(. + {model_binding_sha256:"adapter",lora_adapter_id:0,lora_adapter_scale:1.0,lora_adapter_sha256:"adapter"})) as $e | gate_dme3($b; SM($b); $e; SM($e); [ARC | del(.input_sha256) | .base_sha256 = "base"]));{head:"mostly-unblocking"}),
+# The chain prefers the receipt's model_binding_sha256 over the adapter file hash.
+c("AD10";"dme-3";(R(OKB;"base") as $b | (R(OKE;"ed") | map(. + {model_binding_sha256:"adapter",lora_adapter_id:0,lora_adapter_scale:1.0,lora_adapter_sha256:"adapter"})) as $e | gate_dme3($b; SM($b); $e; SM($e); [ARC | .output_sha256 = "file" | .model_binding_sha256 = "adapter"]));{head:"mostly-unblocking"})
 ]

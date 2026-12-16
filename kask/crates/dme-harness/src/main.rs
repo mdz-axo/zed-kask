@@ -59,7 +59,7 @@ fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).ok_or_else(|| {
         anyhow::anyhow!(
-            "usage: dme-harness <probe|contrast|convert|edit|lora|gguf-info|summary> ..."
+            "usage: dme-harness <probe|contrast|convert|edit|lora|compose|gguf-info|summary> ..."
         )
     })?;
     let rest: &[String] = if args.is_empty() { &[] } else { &args[1..] };
@@ -129,6 +129,9 @@ fn run() -> Result<()> {
                 seed_base: flag_or(rest, "--seed", "20261106").parse()?,
                 budget_secs: flag_or(rest, "--budget-secs", "1500").parse()?,
                 append: has_flag(rest, "--append"),
+                lora_adapter: flag(rest, "--lora-adapter").map(Into::into),
+                lora_scale: flag_or(rest, "--lora-scale", "1.0").parse()?,
+                lora_composition: flag(rest, "--lora-composition").map(Into::into),
             };
             probe::run(args)
         }
@@ -177,6 +180,12 @@ fn run() -> Result<()> {
             let spec = flag(rest, "--spec").ok_or_else(|| anyhow::anyhow!("--spec required"))?;
             let parsed = lora::load_spec(std::path::Path::new(&spec))?;
             lora::run(&parsed)
+        }
+        "compose" => {
+            let spec = flag(rest, "--spec").ok_or_else(|| anyhow::anyhow!("--spec required"))?;
+            let parsed = lora::load_compose_spec(std::path::Path::new(&spec))?;
+            lora::compose(&parsed)?;
+            Ok(())
         }
         other => bail!("unknown mode {other:?}"),
     }
