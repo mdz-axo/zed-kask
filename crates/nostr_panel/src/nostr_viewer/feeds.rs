@@ -490,7 +490,10 @@ impl NostrViewer {
         if !self.following_request.finish(epoch, error) {
             return;
         }
-        if let Some(feed) = feed {
+        if let Some(mut feed) = feed {
+            // NIP-23: an addressable article is one logical document;
+            // show only its latest version in the reader feed.
+            feed.rows = crate::reader::latest_article_rows(feed.rows);
             let (mut attachments, mut previews) = media_index_of(&feed.rows);
             self.media_attachments.append(&mut attachments);
             self.media_previews.append(&mut previews);

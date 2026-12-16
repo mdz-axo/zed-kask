@@ -47,7 +47,43 @@ impl NostrViewer {
                 if need_mute || need_bookmarks {
                     this.load_nip51_lists_from_relays(mine, need_mute, need_bookmarks, cx);
                 }
+                this.load_curation_sets(cx);
                 cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
+    /// Read the operator's NIP-51 curation sets (kind 30000/30003). Public
+    /// entries are usable; private entries remain encrypted and are only
+    /// marked as present.
+    fn load_curation_sets(&mut self, cx: &mut Context<Self>) {
+        let Some(mine) = self.my_pubkey_hex(cx) else {
+            return;
+        };
+        let task = match invoke(
+            NOSTR_CLIENT_SERVER,
+            FETCH_TOOL,
+            json!({ "authors": [mine], "kinds": [30_000, 30_003], "limit": 50 }),
+        ) {
+            Ok(task) => task,
+            Err(_) => return,
+        };
+        cx.spawn(async move |this, cx| {
+            let result =
+                content_of(FETCH_TOOL, task.await).and_then(|content| {
+                    match parse_surfaced(&content, FeedOrigin::Conversation) {
+                        Some(Ok(Surfaced::Feed(feed))) => Ok(feed),
+                        Some(Err(error)) => Err(error),
+                        _ => Err(format!("{FETCH_TOOL} returned no curation sets")),
+                    }
+                });
+            this.update(cx, |this, _cx| {
+                if let Ok(feed) = result {
+                    let events: Vec<_> = feed.rows.iter().map(|row| row.event.clone()).collect();
+                    this.curation_sets = crate::reader::curation_sets(&events);
+                }
             })
             .log_err();
         })

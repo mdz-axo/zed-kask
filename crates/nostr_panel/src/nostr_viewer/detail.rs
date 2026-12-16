@@ -32,6 +32,12 @@ impl NostrViewer {
             });
         }
         let event_id = event.id.clone();
+        let deleted = self.reader_deletion_index().is_deleted(event);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        let expired = crate::reader::is_expired(event, now);
         let links = extract_links(&event.content);
         let nostr_refs = extract_nostr_refs(&event.content);
         let detail_media_items = media_all_of(event);
@@ -49,6 +55,17 @@ impl NostrViewer {
             .p_2()
             .pr_3()
             .gap_1()
+            .when(deleted || expired, |el| {
+                el.child(
+                    Label::new(match (deleted, expired) {
+                        (true, true) => "Deletion requested (NIP-09) · Expired (NIP-40)",
+                        (true, false) => "Deletion requested (NIP-09)",
+                        _ => "Expired (NIP-40)",
+                    })
+                    .size(LabelSize::Small)
+                    .color(Color::Warning),
+                )
+            })
             .child(
                 h_flex()
                     .w_full()
@@ -113,8 +130,23 @@ impl NostrViewer {
                                 .map(|n| format!("@{}", display_text(n)))
                                 .unwrap_or_else(|| short_hex(&event.author)),
                         };
-                        let highlight_excerpt: String =
-                            event.content.chars().take(500).collect();
+                        // NIP-84: highlight the operator's actual Markdown selection when
+                        // there is one; otherwise fall back to a bounded
+                        // excerpt of the event text.
+                        let highlight_excerpt: String = if event.kind == 30023 {
+                            self.article_markdowns
+                                .get(&event.id)
+                                .and_then(|markdown| {
+                                    markdown
+                                        .read(cx)
+                                        .selected_source()
+                                        .map(str::to_string)
+                                })
+                                .filter(|selection| !selection.trim().is_empty())
+                                .unwrap_or_else(|| event.content.chars().take(500).collect())
+                        } else {
+                            event.content.chars().take(500).collect()
+                        };
                         let quote_target = QuoteContext {
                             event_id: event.id.clone(),
                             target_pubkey: event.author.clone(),
@@ -129,6 +161,11 @@ impl NostrViewer {
                         let is_bookmarked = self.bookmarks_state.contains(&event.id);
                         let is_muted = self.mutes_state.contains(&event.author);
                         let bm_event_id = event.id.clone();
+                        let archive_event = event.clone();
+                        let publish_prompt = format!(
+                            "Use the `speaking` skill to compose a destination-specific publication from this reader item. Source event: {} (kind {}), author: {}, evidence_ref: nostr:event:{}. Show the exact per-destination payload and require native approval per destination. Do not publish without approval.",
+                            event.id, event.kind, event.author, event.id
+                        );
                         let mute_event_id = event.id.clone();
                         let mute_author_hex = event.author.clone();
                         let has_imeta = event
@@ -159,6 +196,8 @@ impl NostrViewer {
                                 let highlight_excerpt = highlight_excerpt.clone();
                                 let quote_target = quote_target.clone();
                                 let bm_event_id = bm_event_id.clone();
+                                let archive_event = archive_event.clone();
+                                let publish_prompt = publish_prompt.clone();
                                 let archive_ev_id = archive_ev_id.clone();
                                 let mute_event_id = mute_event_id.clone();
                                 let mute_author_hex = mute_author_hex.clone();
@@ -266,6 +305,47 @@ impl NostrViewer {
                                                 }
                                             },
                                         )
+                                        .entry("Save to listening archive", None, {
+                                            let viewer = viewer.clone();
+                                            let archive_event = archive_event.clone();
+                                            move |_, cx| {
+                                                viewer
+                                                    .update(cx, |this, cx| {
+                                                        this.save_to_listening_archive(
+                                                            archive_event.clone(),
+                                                            cx,
+                                                        );
+                                                    })
+                                                    .log_err();
+                                            }
+                                        })
+                                        .entry("Publish to… (speaking)", None, {
+                                            let viewer = viewer.clone();
+                                            let publish_prompt = publish_prompt.clone();
+                                            move |_, cx| {
+                                                viewer
+                                                    .update(cx, |_, cx| {
+                                                        cx.emit(SendToSteer {
+                                                            prompt: publish_prompt.clone(),
+                                                        });
+                                                    })
+                                                    .log_err();
+                                            }
+                                        })
+                                        .entry("Publish to Substack (manual draft)", None, {
+                                            let viewer = viewer.clone();
+                                            let archive_event = archive_event.clone();
+                                            move |_, cx| {
+                                                viewer
+                                                    .update(cx, |this, cx| {
+                                                        this.save_substack_draft(
+                                                            archive_event.clone(),
+                                                            cx,
+                                                        );
+                                                    })
+                                                    .log_err();
+                                            }
+                                        })
                                         .entry("Research in Steer", None, {
                                         let viewer = viewer.clone();
                                         let steer_prompt = steer_prompt.clone();
@@ -647,22 +727,40 @@ impl NostrViewer {
                     ))
                 },
             )
-            // Only a note or a comment has a conversation, and only the
-            // client server can read one.
-            .when(event.kind == 1 || event.kind == 1111, |el| {
-                el.child(
-                    div().child(
-                        ui::Button::new("nostr-read-conversation", "Read conversation")
-                            .label_size(LabelSize::XSmall)
-                            .tooltip(ui::Tooltip::text(
-                                "Asks the local relay and the seed relays for this note's conversation",
-                            ))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.read_conversation(event_id.clone(), cx);
-                            })),
-                    ),
-                )
-            })
+            // Notes and comments have a conversation; an article's conversation
+            // is its NIP-22 comment tree. Only the client server can read it.
+            .when(
+                event.kind == 1 || event.kind == 1111 || event.kind == 30023,
+                |el| {
+                    let (label, tooltip) = if event.kind == 30023 {
+                        let count = self.article_comment_count(&event.id);
+                        let label = if count > 0 {
+                            format!("Read comments (NIP-22, {count})")
+                        } else {
+                            "Read comments (NIP-22)".to_string()
+                        };
+                        (
+                            label,
+                            "Asks the local relay and the seed relays for this article's comments",
+                        )
+                    } else {
+                        (
+                            "Read conversation".to_string(),
+                            "Asks the local relay and the seed relays for this note's conversation",
+                        )
+                    };
+                    el.child(
+                        div().child(
+                            ui::Button::new("nostr-read-conversation", label)
+                                .label_size(LabelSize::XSmall)
+                                .tooltip(ui::Tooltip::text(tooltip))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.read_conversation(event_id.clone(), cx);
+                                })),
+                        ),
+                    )
+                },
+            )
             .when(!tag_lines.is_empty(), |el| {
                 el.child(Self::line("Tags (text the author wrote)", Color::Hint))
                     .children(

@@ -814,7 +814,13 @@ impl NostrViewer {
             filtered_rows = feed
                 .rows
                 .iter()
-                .filter(|r| self.bookmarks_state.contains(&r.event.id))
+                .filter(|r| {
+                    self.bookmarks_state.contains(&r.event.id)
+                        || self
+                            .curation_sets
+                            .iter()
+                            .any(|set| set.event_ids.iter().any(|id| id == &r.event.id))
+                })
                 .cloned()
                 .collect();
             &filtered_rows

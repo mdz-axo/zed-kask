@@ -216,6 +216,10 @@ pub struct NostrViewer {
     bookmarks_state: ReplaceableListState,
     /// Non-`e`/`p` tags and encrypted private `content` preserved from the operator's `kind: 10003`.
     bookmarks_preserved: (Vec<Vec<String>>, Option<String>),
+    /// NIP-51 curation sets (kind 30000/30003) read from the operator's
+    /// relays. Private entries stay encrypted; only their presence is
+    /// recorded.
+    curation_sets: Vec<crate::reader::CurationSet>,
     /// Operator's NIP-51 muted author pubkeys (`kind: 10000`, `p` tags).
     mutes_state: ReplaceableListState,
     /// Non-`e`/`p` tags and encrypted private `content` preserved from the operator's `kind: 10000`.
@@ -576,6 +580,7 @@ impl NostrViewer {
             follows_state: ReplaceableListState::Unloaded,
             bookmarks_state: ReplaceableListState::Unloaded,
             bookmarks_preserved: (Vec::new(), None),
+            curation_sets: Vec::new(),
             mutes_state: ReplaceableListState::Unloaded,
             mutes_preserved: (Vec::new(), None),
             alert_filter: AlertFilter::default(),
@@ -2272,6 +2277,91 @@ impl NostrViewer {
     fn render_messages(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.ensure_dm_view(cx).into_any_element()
     }
+    /// Top-level NIP-22 comments for an article, when its conversation is
+    /// the one on screen. The tree keeps missing parents visible.
+    fn article_comment_count(&self, root_id: &str) -> usize {
+        let Some(conversation) = &self.conversation else {
+            return 0;
+        };
+        if conversation.root != root_id {
+            return 0;
+        }
+        let events: Vec<hkask_ipc_wire::nostr_wire::WireEvent> = conversation
+            .rows
+            .iter()
+            .map(|row| row.event.clone())
+            .collect();
+        crate::reader::comment_tree(root_id, &events).len()
+    }
+
+    /// NIP-09 deletion requests observed across the feeds the panel holds.
+    fn reader_deletion_index(&self) -> crate::reader::DeletionIndex {
+        crate::reader::deletion_index(
+            self.feed
+                .iter()
+                .flat_map(|feed| &feed.rows)
+                .chain(self.following_feed.iter().flat_map(|feed| &feed.rows))
+                .chain(
+                    self.conversation
+                        .iter()
+                        .flat_map(|conversation| &conversation.rows),
+                )
+                .map(|row| &row.event),
+        )
+    }
+
+    /// Hand the selected event to the current listening archive. The
+    /// archive is a destination, never a source of protocol truth.
+    fn save_to_listening_archive(
+        &mut self,
+        event: hkask_ipc_wire::nostr_wire::WireEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = KaskSettings::get_global(cx);
+        let path = crate::reader::current_handoff_path(
+            &settings.resolved_data_dir(),
+            &settings.resolved_artifacts_dir(),
+        );
+        let item = crate::reader::ArchiveHandoff::from_event(&event, "reader");
+        self.reaction_feedback = Some(match crate::reader::append_handoff(&path, &item) {
+            Ok(()) => (
+                event.id.clone(),
+                true,
+                format!("Saved to listening archive: {}", path.display()),
+            ),
+            Err(error) => (event.id.clone(), false, error),
+        });
+        cx.notify();
+    }
+
+    /// Write a manual Substack draft beside the current listening archive.
+    /// No browser is automated and nothing is published.
+    fn save_substack_draft(
+        &mut self,
+        event: hkask_ipc_wire::nostr_wire::WireEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = KaskSettings::get_global(cx);
+        let handoff = crate::reader::current_handoff_path(
+            &settings.resolved_data_dir(),
+            &settings.resolved_artifacts_dir(),
+        );
+        let directory = handoff
+            .parent()
+            .map(|parent| parent.to_path_buf())
+            .unwrap_or_else(|| settings.resolved_artifacts_dir());
+        let path = directory.join("substack-draft.md");
+        self.reaction_feedback = Some(match crate::reader::write_substack_draft(&path, &event) {
+            Ok(()) => (
+                event.id.clone(),
+                true,
+                format!("Manual Substack draft written: {}", path.display()),
+            ),
+            Err(error) => (event.id.clone(), false, error),
+        });
+        cx.notify();
+    }
+
     fn selected_event(&self) -> Option<hkask_ipc_wire::nostr_wire::WireEvent> {
         let id = self.selected.as_deref()?;
         let rows: &[Row] = match self.tab {

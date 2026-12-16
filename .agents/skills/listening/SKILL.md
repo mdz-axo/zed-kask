@@ -117,6 +117,12 @@ tree:
 - `session-archive.json` — the record defined by
   `session-archive.schema.json`, including processing steps and output hashes.
 
+If the session directory contains `reader-handoff.jsonl` (reader items and
+highlights saved from the Nostr panel), merge its items into `items`,
+deduplicating by id, and record the file as an output of type
+`reader-handoff` with its SHA-256. A handoff is a pointer to protocol
+events, never a new source of protocol truth.
+
 Hash every artifact with SHA-256 (`sha256sum`). Validate the archive with the
 named JSON Schema validator before reporting it:
 
@@ -169,3 +175,6 @@ command.
   validator's errors; do not run a session from an invalid registry.
 - A session that cannot reach its source: record the failure and stop; never
   report an empty result as complete coverage.
+- A `reader-handoff.jsonl` item whose event id is not in the session's
+  evidence: keep it as a handoff pointer, label it unverified, and do not
+  present it as collected evidence.
