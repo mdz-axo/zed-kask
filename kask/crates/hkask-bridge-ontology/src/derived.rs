@@ -3411,6 +3411,30 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         constituents: &["decision", "human", "action"],
         authority: "operator ruling 2026-12-13; Bandura, Perspectives on Psychological Science 1(2):164-180 (2006); Leo XIV, Magnifica Humanitas (2026)",
     },
+    DerivedConcept {
+        term: "listening_post",
+        aliases: &["listening post", "listening posts"],
+        identity: "an operator-authorized source of items for a listening session, carrying a domain and a trust scope",
+        definition: "A source the operator has chosen to check for a listening session, with a named domain, a scoped trust decision, a rotation policy, and an auth reference. Trust is scoped: a post may be trusted for discovery or evidence within its domain, never as a blanket claim of reliability. In zed-kask it is the unit of the kask.listening_posts registry and the listening skill's rotation.",
+        constituents: &["source", "domain", "provenance"],
+        authority: "operator ruling 2026-12-16 (listening-posts design)",
+    },
+    DerivedConcept {
+        term: "trusted_source",
+        aliases: &["trusted source", "trusted sources"],
+        identity: "a source for which the operator has recorded a scoped trust decision",
+        definition: "The general relation behind a listening post: a source with a named domain and a scope of trust (discovery, evidence, or authoritative), recorded by the operator rather than inferred by the agent. It records a decision, not objective reliability.",
+        constituents: &["source", "domain", "provenance"],
+        authority: "operator ruling 2026-12-16 (listening-posts design)",
+    },
+    DerivedConcept {
+        term: "semantic_graph",
+        aliases: &["semantic graph", "semantic graphs"],
+        identity: "an evidence-linked graph of concepts and relations extracted from a corpus",
+        definition: "A graph whose nodes and edges carry resolvable evidence pointers and whose inferred edges are labeled separately from observed ones. In zed-kask it is the research artifact that maps people, projects, and ideas to zed-kask surfaces; it is not a claim that every relation is true.",
+        constituents: &["graph", "evidence", "provenance"],
+        authority: "operator ruling 2026-12-16 (listening-posts design)",
+    },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase Unicode
 /// alphanumerics only, separators and case folded away. The registry's own
@@ -4050,6 +4074,27 @@ mod tests {
                 "{} must cite its authority",
                 concept.term
             );
+        }
+    }
+
+    #[test]
+    fn listening_research_derived_concepts_resolve_above_core_with_authority() {
+        for (query, expected_term) in [
+            ("listening post", "listening_post"),
+            ("trusted source", "trusted_source"),
+            ("semantic graph", "semantic_graph"),
+        ] {
+            let concept = resolve_derived(query)
+                .unwrap_or_else(|| panic!("{query} must resolve in DERIVED_CONCEPTS"));
+            assert_eq!(concept.term, expected_term);
+            assert!(!concept.authority.is_empty());
+            for constituent in concept.constituents {
+                assert_ne!(
+                    crate::term_resolution::resolve_term(constituent).tier,
+                    "core",
+                    "{expected_term} constituent {constituent} must resolve above core"
+                );
+            }
         }
     }
 

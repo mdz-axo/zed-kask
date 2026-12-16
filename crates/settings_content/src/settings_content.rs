@@ -1849,6 +1849,12 @@ pub struct KaskSettingsContent {
     #[serde(default)]
     pub nostr: Option<KaskNostrSettingsContent>,
 
+    /// Listening-post registry (the `"kask.listening_posts"` section in
+    /// settings.json). Public policy only: credential references are
+    /// `kask://credentials/...` pointers, never secret values.
+    #[serde(default)]
+    pub listening_posts: Option<KaskListeningPostsSettingsContent>,
+
     /// Cashu + Lightning wallet policy (the `"kask.wallet"` section in settings.json, D110).
     /// Public policy only: no seed, DB passphrase, or NWC secret URI is ever stored here.
     #[serde(default)]
@@ -1937,6 +1943,191 @@ pub struct KaskNostrSettingsContent {
     /// Git-on-Nostr (NIP-34) configuration (`"kask.nostr.git"`).
     #[serde(default)]
     pub git: Option<KaskNostrGitSettingsContent>,
+}
+
+/// Listening-post registry (`"kask.listening_posts"`).
+///
+/// Public policy only. Each post names an operator-authorized source, its
+/// domain and trust scope, a rotation policy, and an auth reference. Secret
+/// values never appear here: `auth.credential_ref` is a
+/// `kask://credentials/...` pointer into the OS keychain.
+#[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct KaskListeningPostsSettingsContent {
+    /// Schema version. Absent: 1.
+    #[serde(default)]
+    pub version: Option<u32>,
+    /// Operator-authorized sources. Empty: no listening posts.
+    #[serde(default)]
+    pub posts: Vec<KaskListeningPostContent>,
+}
+
+/// One listening post in `kask.listening_posts`.
+#[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct KaskListeningPostContent {
+    /// Stable slug, unique within the registry.
+    pub id: String,
+    /// Human-readable name.
+    pub label: String,
+    /// Source kind.
+    #[serde(default)]
+    pub kind: KaskListeningPostKind,
+    /// Subject area the source is trusted for.
+    #[serde(default)]
+    pub domain: String,
+    /// Scoped trust decision.
+    #[serde(default)]
+    pub trust_scope: KaskListeningTrustScopeContent,
+    /// Whether rotation may select this post.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Rotation policy.
+    #[serde(default)]
+    pub rotation: KaskListeningRotationContent,
+    /// Auth reference. Never a secret value.
+    #[serde(default)]
+    pub auth: KaskListeningAuthContent,
+    /// Source-specific non-secret configuration.
+    #[serde(default)]
+    pub config: KaskListeningPostConfigContent,
+}
+
+/// Source kind for a listening post.
+#[derive(
+    Debug, PartialEq, Eq, Default, Clone, Copy, Serialize, Deserialize, JsonSchema, MergeFrom,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum KaskListeningPostKind {
+    #[default]
+    NostrFollowSet,
+    NostrAuthor,
+    NostrWot,
+    SubstackRss,
+    NewsletterEmail,
+    Rss,
+    Web,
+    OfflineChat,
+}
+
+/// Scoped trust decision for a listening post.
+#[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct KaskListeningTrustScopeContent {
+    /// Topics within the domain.
+    #[serde(default)]
+    pub topics: Vec<String>,
+    /// `discovery` (leads only), `evidence` (citable with provenance), or
+    /// `authoritative` (primary within the domain, still not truth).
+    #[serde(default)]
+    pub level: KaskListeningTrustLevel,
+    /// Optional operator note.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// Trust level for a listening post.
+#[derive(
+    Debug, PartialEq, Eq, Default, Clone, Copy, Serialize, Deserialize, JsonSchema, MergeFrom,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum KaskListeningTrustLevel {
+    Discovery,
+    #[default]
+    Evidence,
+    Authoritative,
+}
+
+/// Rotation policy for a listening post.
+#[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct KaskListeningRotationContent {
+    /// `manual`, `hourly`, `daily`, or `weekly`.
+    #[serde(default)]
+    pub cadence: KaskListeningCadence,
+    /// Relative selection weight in [0,1].
+    #[serde(default)]
+    pub weight: f64,
+}
+
+/// Rotation cadence for a listening post.
+#[derive(
+    Debug, PartialEq, Eq, Default, Clone, Copy, Serialize, Deserialize, JsonSchema, MergeFrom,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum KaskListeningCadence {
+    #[default]
+    Manual,
+    Hourly,
+    Daily,
+    Weekly,
+}
+
+/// Auth reference for a listening post. Never a secret value.
+#[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct KaskListeningAuthContent {
+    /// `none`, `keychain`, `mailbox_oauth`, or `nostr_signer`.
+    #[serde(default)]
+    pub mode: KaskListeningAuthMode,
+    /// `kask://credentials/...` pointer into the OS keychain.
+    #[serde(default)]
+    pub credential_ref: Option<String>,
+}
+
+/// Auth mode for a listening post.
+#[derive(
+    Debug, PartialEq, Eq, Default, Clone, Copy, Serialize, Deserialize, JsonSchema, MergeFrom,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum KaskListeningAuthMode {
+    #[default]
+    None,
+    Keychain,
+    MailboxOauth,
+    NostrSigner,
+}
+
+/// Source-specific non-secret configuration for a listening post.
+#[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct KaskListeningPostConfigContent {
+    /// Nostr follow-set population (`operator_follows` or an explicit list id).
+    #[serde(default)]
+    pub population: Option<String>,
+    /// Relays for Nostr sources.
+    #[serde(default)]
+    pub relays: Vec<String>,
+    /// Collection window for Nostr sources.
+    #[serde(default)]
+    pub window_hours: Option<u32>,
+    /// RSS/Atom feed URL.
+    #[serde(default)]
+    pub feed_url: Option<String>,
+    /// Publication URL for a Substack RSS source.
+    #[serde(default)]
+    pub publication_url: Option<String>,
+    /// Brainstorm API base URL.
+    #[serde(default)]
+    pub api_base: Option<String>,
+    /// Brainstorm scores relay.
+    #[serde(default)]
+    pub scores_relay: Option<String>,
+    /// Brainstorm observer (`house` or the local npub).
+    #[serde(default)]
+    pub observer: Option<String>,
+    /// Brainstorm perspective label.
+    #[serde(default)]
+    pub perspective: Option<String>,
+    /// Mailbox provider for newsletter email.
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// Mailbox label for newsletter email.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Trusted sender addresses for newsletter email.
+    #[serde(default)]
+    pub senders: Vec<String>,
+    /// Generic web source URL.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Offline source profile name.
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 /// Visibility mode for a Git-on-Nostr (NIP-34) repository connection.
@@ -2983,5 +3174,125 @@ mod nostr_settings_tests {
             "D9-1: research must be in the single-home default so an explicit \
              settings write of the displayed default preserves the perimeter"
         );
+    }
+}
+
+#[cfg(test)]
+mod listening_posts_settings_tests {
+    use super::*;
+
+    #[test]
+    fn listening_posts_round_trip() {
+        let parsed: KaskSettingsContent = serde_json::from_value(serde_json::json!({
+            "listening_posts": {
+                "version": 1,
+                "posts": [
+                    {
+                        "id": "nostr-core-follows",
+                        "label": "Nostr core follows",
+                        "kind": "nostr_follow_set",
+                        "domain": "Nostr protocol engineering",
+                        "trust_scope": {
+                            "topics": ["nostr", "nip-34"],
+                            "level": "evidence"
+                        },
+                        "enabled": true,
+                        "rotation": {"cadence": "daily", "weight": 0.4},
+                        "auth": {"mode": "none"},
+                        "config": {
+                            "population": "operator_follows",
+                            "relays": ["wss://relay.primal.net"],
+                            "window_hours": 24
+                        }
+                    },
+                    {
+                        "id": "newsletter-inbox",
+                        "label": "Newsletter inbox",
+                        "kind": "newsletter_email",
+                        "domain": "Subscribed newsletters",
+                        "trust_scope": {"topics": ["technology"], "level": "evidence"},
+                        "enabled": false,
+                        "rotation": {"cadence": "daily", "weight": 0.2},
+                        "auth": {
+                            "mode": "mailbox_oauth",
+                            "credential_ref": "kask://credentials/listening_mailbox"
+                        },
+                        "config": {"provider": "gmail", "label": "Newsletters"}
+                    }
+                ]
+            }
+        }))
+        .expect("kask.listening_posts parses");
+
+        let posts = &parsed
+            .listening_posts
+            .as_ref()
+            .expect("listening_posts present")
+            .posts;
+        assert_eq!(posts.len(), 2);
+        assert_eq!(posts[0].id, "nostr-core-follows");
+        assert_eq!(posts[0].kind, KaskListeningPostKind::NostrFollowSet);
+        assert_eq!(
+            posts[0].trust_scope.level,
+            KaskListeningTrustLevel::Evidence
+        );
+        assert_eq!(posts[0].rotation.cadence, KaskListeningCadence::Daily);
+        assert_eq!(posts[1].auth.mode, KaskListeningAuthMode::MailboxOauth);
+        assert_eq!(
+            posts[1].auth.credential_ref.as_deref(),
+            Some("kask://credentials/listening_mailbox")
+        );
+
+        let written = serde_json::to_value(&parsed).expect("kask.listening_posts serializes");
+        assert_eq!(written["listening_posts"]["version"], 1);
+        assert_eq!(
+            written["listening_posts"]["posts"][1]["kind"],
+            "newsletter_email"
+        );
+    }
+
+    #[test]
+    fn listening_posts_default_to_absent() {
+        let parsed: KaskSettingsContent =
+            serde_json::from_value(serde_json::json!({})).expect("empty kask parses");
+        assert!(parsed.listening_posts.is_none());
+    }
+
+    #[test]
+    fn listening_post_kind_serializes_snake_case() {
+        assert_eq!(
+            serde_json::to_value(KaskListeningPostKind::NostrWot).expect("kind serializes"),
+            "nostr_wot"
+        );
+        assert_eq!(
+            serde_json::to_value(KaskListeningPostKind::SubstackRss).expect("kind serializes"),
+            "substack_rss"
+        );
+    }
+
+    #[test]
+    fn listening_posts_schema_has_no_secret_fields() {
+        let schemas = [
+            serde_json::to_value(schemars::schema_for!(KaskListeningPostsSettingsContent))
+                .expect("schema serializes"),
+            serde_json::to_value(schemars::schema_for!(KaskListeningPostContent))
+                .expect("schema serializes"),
+            serde_json::to_value(schemars::schema_for!(KaskListeningAuthContent))
+                .expect("schema serializes"),
+        ];
+        for schema in schemas {
+            let properties = schema["properties"]
+                .as_object()
+                .expect("schema has properties");
+            for field in properties.keys() {
+                let field = field.to_lowercase();
+                for forbidden in ["password", "nsec", "secret"] {
+                    assert!(
+                        !field.contains(forbidden),
+                        "listening_posts schema must not expose a {forbidden} field"
+                    );
+                }
+            }
+        }
     }
 }
