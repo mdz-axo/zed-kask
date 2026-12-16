@@ -1422,8 +1422,9 @@ mod reference_model_tests {
 /// keeps on the D107 6-tool profile, with the role's limits stated honestly.
 ///
 /// The compact profile exposes only file and search tools: Curator action
-/// tools and MCP tools are unavailable, and the context injector does not run
-/// for it (`thread.rs` `run_turn_internal`). The full overlay would advertise
+/// tools and MCP tools are unavailable, and the context injector is skipped
+/// on compact profiles in the turn-loop request path
+/// (`turn_loop::run_turn`). The full overlay would advertise
 /// capabilities this profile cannot call, so the compact context carries the
 /// identity, the collaboration test, and the values charter, and names the
 /// limit instead of hiding it.

@@ -85,19 +85,46 @@ The server opens its sovereign `curator.db` (SQLCipher) using the `HKASK_CURATOR
 
 Federated retrieval is configured by the presence of
 `$HKASK_DATA_DIR/agents/curator/federated-sources.json`; the explicit search
-has no separate enable toggle. Sources are registered manually: create or edit
-this JSON file with `schema_version: 1` and a `sources` array. For each source,
-provide its unique `id`, `display_name`, `database_path`, `run_identity_path`,
-`representations_manifest_path`, and `index_name` from the sealed corpus run.
-The settings picker reads these IDs; it does not register a database or seal a
-corpus. The current schema is version 1. Each source names an ID,
-display name, database path, sealed `run-identity.json`, representation
-manifest, and index name. The source run identity must be current schema 3,
+has no separate enable toggle. Register a locally built corpus with
+`kask/scripts/build/register-local-corpus.sh` (the installer registers shipped
+bundles). The script validates the sealed run's self-hash, representations
+manifest digest, and per-index database digest, then writes the source spec —
+never hand-edit the JSON. For each source the manifest carries `schema_version: 1`
+and a `sources` array whose entries name a unique `id`, `display_name`,
+`database_path`, `run_identity_path`, `representations_manifest_path`, and
+`index_name` from the sealed corpus run. The settings picker reads these IDs;
+it does not register a database or seal a corpus. The current schema is
+version 1. Each source names an ID, display name, database path, sealed
+`run-identity.json`, representation manifest, and index name. The source run identity must be current schema 3,
 and its representation manifest current schema 2. The server re-computes the
 producer's sorted-JSON SHA-256 run ID and verifies the representation manifest
 and database digests, exact embedding identities, dimensions, passage prefix,
 current database schema, and passage count. Legacy manifests, schemas, model
 aliases, and database shapes are rejected rather than migrated or adapted.
+
+**Embedding-model prerequisite.** The curator's query model
+(`kask.models.embedding_model`, falling back to `kask.corpus.embedding_model`,
+injected as `HKASK_EMBEDDING_MODEL`) must be compatible with the source's
+sealed `requested_embedding_model` or `actual_embedding_model`. Compatibility
+strips a recognized provider routing prefix (`openrouter/`, `deepinfra/`,
+`runpod/`, `ollama/`) and folds case, but the sealed dimension and the
+row-level model identity gate still apply. The registration script surfaces a
+mismatch when `HKASK_EMBEDDING_MODEL` is set, and `--expect-query-model MODEL`
+makes it a hard failure. At query time a mismatch appears as that source's
+`incompatible` status in `curator_federated_search`; changing the curator's
+embedding model means re-embedding and re-sealing the source.
+
+**Refreshing and sharing a local corpus.** A local sealed source is bound to
+its exact database bytes and the machine passphrase: editing, checkpointing,
+or copying the database changes the digest and the source is rejected. There
+is no in-place refresh. To refresh, re-run the pipeline to a new sealed run
+and re-run `register-local-corpus.sh` with the same `--source-id`; the entry
+is replaced and the old run directory remains for deliberate cleanup. To
+share a corpus with another machine, export it with `corpus_export_bundle`
+(which rekeys a copy to a public bundle key), then install it through the
+installer from a `file://` release layout or a per-run GitHub release — a raw
+copy of the local database cannot be admitted. The registration script's
+digest-mismatch error names this same remedy.
 
 Configured external stores open through SQLite `mode=ro&immutable=1` only
 after confirming the `-wal` sidecar is absent or empty; a nonempty WAL makes the

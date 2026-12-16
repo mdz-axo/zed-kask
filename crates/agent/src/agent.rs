@@ -2213,6 +2213,7 @@ impl NativeAgent {
         draft_prompt: Option<Vec<acp_v2::ContentBlock>>,
         cx: &mut Context<Self>,
     ) {
+        log::debug!("release_session session_id={session_id:?} acp_thread_id={acp_thread_id:?}");
         let Some(session) = self.sessions.get(session_id) else {
             return;
         };
@@ -3138,11 +3139,25 @@ impl NativeAgentConnection {
                                 context: _,
                                 kind,
                             }) => {
+                                log::debug!(
+                                    "handle_thread_events received authorization acp_thread={:?} tool_call_id={:?} kind={kind:?}",
+                                    acp_thread.entity_id(),
+                                    tool_call.tool_call_id
+                                );
                                 let request_result = acp_thread.update(cx, |thread, cx| {
                                     thread.request_tool_call_update_authorization(
                                         tool_call, options, kind, cx,
                                     )
                                 })?;
+                                if let Err(error) = &request_result {
+                                    log::debug!(
+                                        "request_tool_call_update_authorization failed: {error:?}"
+                                    );
+                                }
+                                log::debug!(
+                                    "request_tool_call_update_authorization is_ok={}",
+                                    request_result.is_ok()
+                                );
                                 match request_result {
                                     Ok(outcome_task) => {
                                         cx.background_spawn(async move {
@@ -3156,8 +3171,17 @@ impl NativeAgentConnection {
                                                         acp_v2::PermissionOptionKind::RejectOnce,
                                                     )
                                                 }
-                                                acp_thread::RequestPermissionOutcome::Cancelled => return,
+                                                acp_thread::RequestPermissionOutcome::Cancelled => {
+                                                    log::debug!(
+                                                        "authorization outcome cancelled"
+                                                    );
+                                                    return;
+                                                }
                                             };
+                                            log::debug!(
+                                                "authorization outcome selected option={:?}",
+                                                outcome.option_id
+                                            );
                                             response
                                                 .send(outcome)
                                                 .map_err(|_| anyhow!("authorization receiver was dropped"))
@@ -3966,9 +3990,10 @@ pub(crate) fn context_injector_for(agent_id: Option<&AgentId>) -> Option<Arc<dyn
 
 /// Per-turn instrument-affordance injector (D94 — spec B).
 ///
-/// Called from `run_turn_internal` for `UserPrompt`/`Subagent` intents with
-/// the turn's user prompt and the model-invocable skill catalog (read fresh
-/// from the published `SkillIndex`). Returns a bounded block naming the
+/// Invoked by `AffordanceHook` at `BeforeModelRequest` for
+/// `UserPrompt`/`Subagent` intents with the turn's user prompt and the
+/// model-invocable skill catalog (read fresh from the published
+/// `SkillIndex`). Returns a bounded block naming the
 /// task-matched skill candidates and the exact instrument handles, appended
 /// at the END of the request — the highest-attention position, immediately
 /// before generation. This converts skill discovery from recall (the
@@ -4030,7 +4055,7 @@ pub fn affordance_catalog(cx: &gpui::App) -> Vec<(String, String)> {
 
 /// Thread condenser — compresses incoming tool results at ingestion time (D8).
 ///
-/// Called from the tool-result handling path in `run_turn_internal`.
+/// Applied by `CondenserHook` at `AfterTool`.
 /// When set, tool output text is compressed before being stored in the
 /// `AgentMessage.tool_results`. When `None`, tool results are stored verbatim.
 ///
@@ -6696,8 +6721,9 @@ mod internal_tests {
     }
 
     /// D94 — the affordance injector's process-global hook: unwired reads
-    /// None; wiring returns the exact instance. OnceLock, so all wiring
-    /// assertions stay in ONE test (the InertInjector precedent). The
+    /// None; wiring returns the exact instance. The wiring is re-settable
+    /// `TurnHookDependencies`, so all wiring assertions stay in ONE test
+    /// (the InertInjector precedent). The
     /// inert impl keeps the permanent wiring observationally inert for
     /// parallel tests — and the call site additionally gates on
     /// `kask.affordance.enabled` (default false), so no other test can
@@ -6767,9 +6793,10 @@ mod internal_tests {
 
     /// An injector that recalls nothing. Wiring it must be observationally
     /// inert for the turn loop — `inject_context` returns no messages, so the
-    /// `!injected.is_empty()` guard in `run_turn_internal` splices nothing.
-    /// This lets the dispatch test below wire the process-global OnceLock
-    /// hooks without perturbing parallel tests in this binary.
+    /// `!injected_messages.is_empty()` guard in `turn_loop.rs` splices
+    /// nothing. This lets the dispatch test below wire the re-settable
+    /// `TurnHookDependencies` hooks without perturbing parallel tests in
+    /// this binary.
     struct InertInjector;
 
     impl ContextInjector for InertInjector {
@@ -6791,14 +6818,15 @@ mod internal_tests {
     /// injector, and the curator falls back to the user injector while the
     /// curator injector is unwired (graceful degradation — curator-scoped
     /// recall degrades to user-scoped recall, not to none). The unwired
-    /// state reads `None` for every thread. The hooks are OnceLocks, so all
-    /// wiring assertions stay in ONE test; the injectors are inert so the
-    /// permanent wiring cannot change any other test's behavior.
+    /// state reads `None` for every thread. The wiring is re-settable
+    /// `TurnHookDependencies`, so all wiring assertions stay in ONE test;
+    /// the injectors are inert so the permanent wiring cannot change any
+    /// other test's behavior.
     ///
-    /// NOT covered: the turn-loop injection site (`thread.rs`
-    /// `run_turn_internal` — splicing the injected messages into the
-    /// request after the system prompt) is not pinned here; this pins the
-    /// dispatch function the site calls.
+    /// NOT covered: the turn-loop injection site (`turn_loop::run_turn` —
+    /// splicing the injected messages into the request after the system
+    /// prompt) is not pinned here; this pins the dispatch function the site
+    /// calls.
     #[test]
     fn context_injector_dispatches_by_agent_id() {
         // Unwired degradation: no injector for any thread.
@@ -9655,6 +9683,98 @@ mod internal_tests {
                 .iter()
                 .any(|(_, kind)| { *kind == Some(acp_thread::AuthorizationKind::ActionChoice) }),
             "durable spawn_agent approval must reach the AcpThread: {requests:?}"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_curator_spawn_agent_durable_prompt_reaches_acp_thread(cx: &mut TestAppContext) {
+        use language_model::{LanguageModelToolUse, LanguageModelToolUseInput};
+
+        let fake = init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree("/", json!({ "a": {} })).await;
+        let project = Project::test(fs.clone(), [Path::new("/a")], cx).await;
+        let thread_store = cx.new(|cx| ThreadStore::new(cx));
+        let server = crate::CuratorAgentServer::new(fs, thread_store);
+        let connection = cx
+            .update(|cx| server.connect(project.clone(), cx))
+            .await
+            .expect("curator connection");
+        let connection = connection
+            .downcast::<NativeAgentConnection>()
+            .expect("native curator connection");
+        let acp_thread = cx
+            .update(|cx| {
+                connection
+                    .clone()
+                    .new_session(project, PathList::new(&[Path::new("/a")]), cx)
+            })
+            .await
+            .expect("curator session");
+        let session_id = acp_thread.read_with(cx, |thread, _| thread.session_id().clone());
+        let thread = cx.update(|cx| native_thread_for_session(&connection.0, &session_id, cx));
+        let model = fake.model("fake");
+        let environment = Rc::new(NativeThreadEnvironment {
+            agent: connection.0.downgrade(),
+            thread: thread.downgrade(),
+            acp_thread: acp_thread.downgrade(),
+        });
+        thread.update(cx, |thread, cx| {
+            thread.set_model(model.clone(), cx);
+            thread.remove_tool(crate::tools::SpawnAgentTool::NAME);
+            thread.add_tool(crate::tools::SpawnAgentTool::new_with_native_goal_host(
+                environment,
+                Arc::new(TestDelegationHost),
+            ));
+        });
+
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../kask/registry/evals/kanban-task-management/delegation/stage-a/base/contract.co-managed.json"
+        ))
+        .expect("contract fixture");
+        let input = json!({
+            "label": "Synthetic worker",
+            "message": "bounded work",
+            "prompt_variant": "full",
+            "isolate_memory": true,
+            "report_contract": true,
+            "delegation_contract": contract,
+        });
+        let (receipt, _completion) = cx.update(|cx| {
+            connection.submit_native(session_id.clone(), Some(vec!["delegate".into()]), cx)
+        });
+        receipt.await.expect("prompt accepted");
+        cx.run_until_parked();
+        let request = fake
+            .pending_completions_for(&model)
+            .pop()
+            .expect("model request");
+        fake.send_event(
+            &model,
+            &request,
+            LanguageModelCompletionEvent::ToolUse(LanguageModelToolUse {
+                id: "spawn-1".into(),
+                name: "spawn_agent".into(),
+                raw_input: input.to_string(),
+                input: LanguageModelToolUseInput::Json(input),
+                is_input_complete: true,
+                thought_signature: None,
+            }),
+        );
+        fake.end_stream(&model, &request);
+        cx.run_until_parked();
+
+        let requests = acp_thread.read_with(cx, |thread, _| {
+            thread
+                .pending_permission_requests()
+                .map(|request| (request.id, request.legacy_kind()))
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            requests
+                .iter()
+                .any(|(_, kind)| { *kind == Some(acp_thread::AuthorizationKind::ActionChoice) }),
+            "curator durable spawn_agent approval must reach the AcpThread: {requests:?}"
         );
     }
 

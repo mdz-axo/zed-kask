@@ -153,10 +153,15 @@ such a setting is added only with the procedure that consumes it.
    every prior fitness record and final evaluation for the experiment (the
    GEPA feedback/selection split made mechanical) and must not repeat
    within the call; a later fitness record may not reuse one. The server
-   compares the ref strings only — whether two refs name disjoint data is
-   the caller's assertion. run_count joins the budget ceiling in the same
-   write transaction as the insert. The read model labels every final
-      evaluation `held_out`; that stage is derived, not caller-selectable.
+   compares the ref strings only — it does not open the reports or establish
+   that two refs name disjoint tasks; that is the caller's assertion.
+   run_count joins the budget ceiling in the same write transaction as the
+   insert. The read model labels every final evaluation `held_out`; that
+   stage is derived, not caller-selectable. It means the final run refs are
+   disjoint, **not** that the final tasks are independent of selection. Call
+   a final evaluation task-disjoint confirmation only when the sealed
+   `eval_set` separately declares the task identities and the final reports
+   map to them; otherwise it is run- or seed-disjoint selection evidence.
 6. **Select** — `selection_record`: **exactly one of** a legacy `verdict` —
    selected (naming the winning variant) or rejected (with at least one
    reason) — **or** a typed `scientific_outcome` for a scientific design:

@@ -75,6 +75,11 @@ pub struct NativeGoalSubmission {
 pub trait NativeGoalHost: Send + Sync {
     /// Verify a durable delegation before the native approval prompt. The
     /// default fails closed until the composition host implements it.
+    ///
+    /// `native_thread_actor` is true only for calls originating from a native
+    /// thread; the host maps those to its trusted execution owner because
+    /// per-session native-thread WebIDs cannot own durable work. External or
+    /// foreign actors are checked directly and fail closed.
     fn prepare_delegation(
         &self,
         actor: hkask_types::WebID,

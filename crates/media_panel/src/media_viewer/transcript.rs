@@ -1216,9 +1216,10 @@ impl MediaViewer {
     /// Delete a researcher-authored annotation (highlight or strike) via
     /// `educt_annotation_delete`, then reload the workspace so the row,
     /// overlay, and any reel selection reflect the removal (single-flight
-    /// via the edit admission; the completion reuses the create path's
-    /// reload semantics). The subject names the kind for the progress and
-    /// failure messages; the server dispatches on the stored layer kind.
+    /// via the shared annotation-edit dispatcher, which owns the reload
+    /// semantics for create, delete, and rename). The subject names the
+    /// kind for the progress and failure messages; the server dispatches
+    /// on the stored layer kind.
     pub(super) fn delete_workspace_annotation(
         &mut self,
         annotation_id: String,

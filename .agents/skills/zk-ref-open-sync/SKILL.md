@@ -293,9 +293,12 @@ re-enter per the gate — never silently bypass a failed tool.
    `corpus-zk-ref-open-<run_id>` GitHub release if absent and upload the
    exported assets plus the `bundle.json` convenience copy (retryable last
    step — never gates local state). Per-run tags are immutable: never clobber
-   a published run's assets, and leave the legacy rolling
-   `corpus-zk-ref-open` tag frozen at the last pre-versioning run for old
-   installers.
+   a published run's assets. Per-run tags are the only published form; the
+   legacy rolling `corpus-zk-ref-open` tag is retired and is not recreated.
+   Once the new release verifies, prune superseded per-run tags and local
+   DB copies, retaining the active calibration DB, the current release
+   export, and the run-record audit files (operator retention ruling
+   2026-12-15).
 4. If `release_in_scope` is false, materialize the new bundle into the
    curator's data directory before any recall probe. **The registry update
    alone is not enough:** the running curator serves the materialized copy
@@ -359,11 +362,14 @@ Act on the verdict:
   `attribute: "<revision_label>_completed"`, `evidence_h_mem_id`: the `h_mem_id`
   recalled in Step 0 or an episodic turn ID from `curator_memory_extract`).
   **Cleanup & retention disposition:** delete any transient staging files or
-  temporary `/tmp` logs created during this run; deliberately retain the
-  current revision's `.pre-<revision>-<YYYY-MM-DD>` snapshots and exported
-  `bundle-<revision>/` directory until the next revision supersedes them
-  (rollback & audit provenance — log any deletions under `~/Documents/zk-data/`
-  to `INDEX-moves-2026-09-24.log` per `standardized-artifact-storage.md`).
+  temporary `/tmp` logs created during this run. Retain the current
+  revision's `.pre-<revision>-<YYYY-MM-DD>` snapshots and exported
+  `bundle-<revision>/` directory until the next revision supersedes them;
+  at the next revision, prune superseded exports, per-run releases, and
+  tags, keeping the active calibration DB, the new release's export, and
+  the run-record audit files (rollback & audit provenance — log any
+  deletions under `~/Documents/zk-data/` to `INDEX-moves-2026-09-24.log`
+  per `standardized-artifact-storage.md`).
 - `reenter-step-2`, `reenter-step-4`, or `reenter-step-5`: repair the named
   failure at that exact step, increment `reentries`, and re-run Step 6.
 - `stop-and-report`: render `zk-ref-open-sync/sync-report` with

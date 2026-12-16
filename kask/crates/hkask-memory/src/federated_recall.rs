@@ -26,6 +26,12 @@ const MANIFEST_SCHEMA_VERSION: u32 = 1;
 const RUN_IDENTITY_SCHEMA_VERSION: u32 = 3;
 const REPRESENTATIONS_SCHEMA_VERSION: u32 = 2;
 const BUNDLE_SCHEMA_VERSION: u32 = 1;
+
+/// Bundles written before `index_name` was recorded shipped the exporter's
+/// only index, so an absent field means `"fine"` rather than a refusal.
+fn default_bundle_index_name() -> String {
+    "fine".to_string()
+}
 const RECEIPT_SCHEMA_VERSION: u32 = 1;
 
 const CURRENT_EMBEDDING_COLUMNS: &[&str] = &[
@@ -225,6 +231,11 @@ pub struct BundleManifest {
     pub release_tag: Option<String>,
     pub expected_dimensions: usize,
     pub expected_passage_count: usize,
+    /// The sealed index this bundle ships (e.g. `"fine"`). Absent on
+    /// manifests written before the field existed; those bundles carried
+    /// the exporter's only index, so the loader defaults to `"fine"`.
+    #[serde(default = "default_bundle_index_name")]
+    pub index_name: String,
     /// SHA-256 of the assembled, rekeyed database.
     ///
     /// The part hashes pin transport chunks, but a materialized database is
@@ -264,10 +275,11 @@ impl BundleManifest {
             || manifest.bundle_key.trim().is_empty()
             || manifest.expected_dimensions == 0
             || manifest.expected_passage_count == 0
+            || manifest.index_name.trim().is_empty()
             || manifest.assets.is_empty()
         {
             return Err(FederatedRecallError::InvalidManifest(
-                "bundle manifest requires a non-empty source id, display name, run id, bundle key, positive dimensions and passage count, and at least one asset"
+                "bundle manifest requires a non-empty source id, display name, run id, bundle key, index name, positive dimensions and passage count, and at least one asset"
                     .to_string(),
             ));
         }

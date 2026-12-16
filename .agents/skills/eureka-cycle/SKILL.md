@@ -277,6 +277,29 @@ itself; it routes to the owners and carries the cycle's memory.
     directly from EUR-2's output; the template renders it with `tojson` and
     the model's returned JSON must not re-emit it.
 
+    **DEPOSIT bound (one re-entry).** EUR-1, EUR-2 and the grounding audit
+    must pass before the cycle is complete. If EUR-1 is `unreconciled` or the
+    grounding audit fails, re-enter DEPOSIT at most once to correct the named
+    defect — refresh the unfiltered readback, repair `candidate_sections`, or
+    re-run the audit — and record `deposit_attempts` on the card (1 for the
+    first pass, 2 for the re-entry). A second failure stops the cycle with a
+    typed terminal on the card:
+
+    ```json
+    {
+      "terminal": "blocked | partial",
+      "failed_gate": "EUR-1 | grounding-verify",
+      "attempts": 2,
+      "problems": ["<the named unresolved defects>"]
+    }
+    ```
+
+    `blocked` means no complete report can be posted (structural
+    reconciliation failure). `partial` means some candidate outcomes are
+    usable; record them with `verification_scope_limitations` and the typed
+    terminal, never as complete. There is no third attempt and no silent
+    retry.
+
 
 Card conventions: title = the question; description = provenance (filed-by,
 signal source, context links) — the description is the readback-verifiable

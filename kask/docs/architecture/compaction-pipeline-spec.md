@@ -93,7 +93,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-COMPACTION-001
 verified_date: 2026-12-15
-verified_against: crates/agent/src/thread.rs:3883@Thread::compact; crates/agent/src/thread.rs:5592@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:5663@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5779@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:143@plan_compaction; crates/agent/src/kask_compaction.rs:238@plan_two_half_compaction; crates/agent/src/kask_compaction.rs:341@merge_batches
+verified_against: crates/agent/src/thread.rs:3885@Thread::compact; crates/agent/src/thread.rs:4720@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:4791@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5149@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:143@plan_compaction; crates/agent/src/kask_compaction.rs:238@plan_two_half_compaction; crates/agent/src/kask_compaction.rs:341@merge_batches
 status: VERIFIED
 -->
 
@@ -117,7 +117,9 @@ before the summary is written. A classifier model that cannot disable thinking
 (`supports_thinking && !supports_disabling_thinking`) is refused in
 `stream_compaction` before dispatch with `CompactionRequiresNonThinkingModel`,
 which names `kask.models.classifier_model` as the remedy. This supersedes the
-former D37 lowest-effort branch for reasoning-only compaction models.
+former D37 lowest-effort branch for reasoning-only compaction models; that
+branch is retired, not a fallback. D37's surviving title-generation and
+commit-message retry handling is unrelated to compaction.
 
 ### Stage 1 — Budget calibration (`kask_compaction` §2)
 
@@ -310,17 +312,32 @@ without new machinery (operator ruling 2026-10-18).
 A near-zero reduction on a large history is a policy smell an operator
 can see directly — the failure mode that hid the previous no-op stage.
 
-The `Agent Compaction Completed` telemetry event carries the plan and output
-facts needed to diagnose output-limit failures: `plan_kind` (`single`,
-`segments`, `segments_retry`, `single_no_cut`), `budget_bytes`,
-`summary_bytes`, `output_tokens`, and `reasoning_bytes`. History bytes remain
-in `ShrinkStats`; the fields are populated on the existing
+The `Agent Compaction Completed` telemetry event carries the model limits and
+plan/output facts needed to diagnose output-limit failures:
+
+- `max_tokens` is the compaction model's context window
+  (`max_token_count()`); `max_output_tokens` is the completion reserve
+  (`max_output_tokens()`), absent when the model publishes no separate output
+  cap. The two limits are distinct: the reserve is part of the window, not an
+  additional allowance.
+- `plan_kind` (`single`, `segments`, `segments_retry`, `single_no_cut`) and
+  `budget_bytes` describe the plan.
+- `summary_bytes`, `output_tokens`, and `reasoning_bytes` preserve the **first**
+  top-level Single/final-merge call. On an output-limit retry they therefore
+  keep the failed Single attempt's facts, including a possible
+  `summary_bytes=Some(0)`, for failure diagnosis.
+- `final_summary_bytes`, `final_output_tokens`, and `final_reasoning_bytes`
+  track the **last** top-level call. After a succeeded `segments_retry`, these
+  describe the successful final merge; on a direct success they equal the
+  first-call fields, and on failure they describe the last top-level attempt.
+
+History bytes remain in `ShrinkStats`; the fields are populated on the existing
 success/failure/cancel emission path, with `progress.is_some()` marking the
-top-level Single/final-merge call so concurrent segment calls do not race the
-telemetry. Because D122 makes the telemetry queue inert, `CompactionTelemetry::emit` also
-writes the same fields to the local log at info level (the `Compaction
-telemetry:` line in `Zed-Kask.log`); that line, not the telemetry event, is
-the durable diagnostic surface.
+top-level Single/final-merge calls so concurrent segment calls do not race the
+telemetry. Because D122 makes the telemetry queue inert,
+`CompactionTelemetry::emit` also writes the diagnostic fields to the local log
+at info level (the `Compaction telemetry:` line in `Zed-Kask.log`); that line,
+not the telemetry event, is the durable diagnostic surface.
 
 ## Failure modes
 
@@ -478,7 +495,7 @@ compressor — a separate consumer with its own protected-tools policy,
   `test_two_half_compaction_failure_or_cancellation_saves_nothing`,
   `test_manual_compact_forces_summary` (now also proves compaction no
   longer consults the condenser).
-- `thread.rs` PromptTooLarge rescue (real `run_turn_internal` path):
+- `turn_loop.rs` PromptTooLarge rescue (real `turn_loop::handle_request_error` path — moved from `run_turn_internal` in the 2026-12-15 turn-loop recomposition):
   `test_prompt_too_large_rescue_compacts_and_retries` (the rescue fires, the
   turn retries against the compacted history, the turn's prompt stays
   verbatim), `test_prompt_too_large_rescue_is_bound_to_once_per_turn`,

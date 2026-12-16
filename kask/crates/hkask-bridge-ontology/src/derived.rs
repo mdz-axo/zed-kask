@@ -3373,9 +3373,17 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
     },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase Unicode
-/// alphanumerics only, separators and case folded away.
+/// alphanumerics only, separators and case folded away. The registry's own
+/// namespace prefix is accepted, so a namespace-qualified query
+/// (`derived:net_margin`) resolves exactly like the bare term instead of
+/// falling through to the coarse core rung.
 pub fn resolve_derived(term: &str) -> Option<&'static DerivedConcept> {
-    let normalized = crate::published::normalize(term);
+    let trimmed = term.trim();
+    let local = trimmed
+        .get(.."derived:".len())
+        .filter(|prefix| prefix.eq_ignore_ascii_case("derived:"))
+        .map_or(trimmed, |_| trimmed["derived:".len()..].trim_start());
+    let normalized = crate::published::normalize(local);
     DERIVED_CONCEPTS.iter().find(|concept| {
         crate::published::normalize(concept.term) == normalized
             || concept
@@ -3541,6 +3549,28 @@ mod tests {
                 "{term} must resolve — nothing is undefined"
             );
         }
+    }
+
+    /// expect: [P5] The registry accepts its own namespace-qualified form.
+    /// A `derived:` prefix must not fall through to the coarse core rung.
+    #[test]
+    fn namespace_prefixed_terms_resolve() {
+        for prefixed in [
+            "derived:net_margin",
+            "Derived:Net Margin",
+            "DERIVED:net margin",
+            "derived:cybernetic_feedback_loop",
+        ] {
+            let concept = resolve_derived(prefixed)
+                .unwrap_or_else(|| panic!("{prefixed} must resolve on the derived rung"));
+            assert!(
+                concept.term == "net_margin" || concept.term == "cybernetic_feedback_loop",
+                "{prefixed} resolved to {}",
+                concept.term
+            );
+        }
+        assert!(resolve_derived("derived:").is_none());
+        assert!(resolve_derived("derived:zephyr coefficient").is_none());
     }
 
     #[test]

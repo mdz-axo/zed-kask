@@ -696,6 +696,7 @@ fn export_bundle_staged(
         release_tag: Some(release_tag.clone()),
         expected_dimensions: dimensions,
         expected_passage_count: passage_count,
+        index_name: request.index_name.clone(),
         database_sha256: Some(database_sha256),
         bundle_key: request.bundle_key.clone(),
         assets,
@@ -715,6 +716,7 @@ fn export_bundle_staged(
         || reloaded.release_tag.as_deref() != Some(release_tag.as_str())
         || reloaded.expected_dimensions != dimensions
         || reloaded.expected_passage_count != passage_count
+        || reloaded.index_name != request.index_name
         || reloaded.assets.len() != part_count + 2
     {
         return Err(McpToolError::internal(
@@ -741,6 +743,7 @@ fn export_bundle_staged(
         "assets": reloaded.assets.len(),
         "expected_dimensions": dimensions,
         "expected_passage_count": passage_count,
+        "index_name": request.index_name,
         "total_bytes": total_bytes,
     }))
 }
@@ -1915,6 +1918,30 @@ mod tests {
         }
     }
 
+    /// expect: A bundle written before `index_name` was recorded loads with
+    /// the exporter's only historical index, `"fine"`.
+    #[test]
+    fn legacy_bundle_without_index_name_defaults_to_fine() -> anyhow::Result<()> {
+        let directory = export_fixture()?;
+        let bundle_path = directory.path().join("legacy-bundle.json");
+        fs::write(
+            &bundle_path,
+            br#"{
+                "schema_version": 1,
+                "source_id": "legacy-corpus",
+                "display_name": "Legacy corpus",
+                "run_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "expected_dimensions": 1024,
+                "expected_passage_count": 1,
+                "bundle_key": "legacy-bundle-key",
+                "assets": [{"name": "legacy-corpus.db.part-000", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}]
+            }"#,
+        )?;
+        let bundle = BundleManifest::load(&bundle_path)?;
+        assert_eq!(bundle.index_name, "fine");
+        Ok(())
+    }
+
     /// expect: A sealed-run child that is a symlink out of the run directory
     /// is refused before it is hashed or read.
     #[cfg(unix)]
@@ -1960,10 +1987,12 @@ mod tests {
         );
         assert_eq!(result["expected_passage_count"], 1);
         assert_eq!(result["database_parts"], 1);
+        assert_eq!(result["index_name"], "fine");
 
         let bundle = BundleManifest::load(&output_dir.join("bundle.json"))?;
         assert_eq!(bundle.bundle_key, "test-bundle-key-1234");
         assert_eq!(bundle.source_id, "test-corpus");
+        assert_eq!(bundle.index_name, "fine");
         assert_eq!(
             bundle.release_tag.as_deref(),
             Some(format!("corpus-test-corpus-{}", "a".repeat(64)).as_str())

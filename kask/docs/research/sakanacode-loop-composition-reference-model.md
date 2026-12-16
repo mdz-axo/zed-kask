@@ -1,8 +1,8 @@
 ---
 title: "SakanaCode — Agent-to-Model Loop Composition Reference Model"
 audience: [architects, developers, agents]
-last_updated: 2026-12-14
-version: "0.1.0"
+last_updated: 2026-12-15
+version: "0.2.0"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, trust]
@@ -24,7 +24,9 @@ Elevated to **design authority** by operator ruling 2026-12-14 ("SakanaCode
 should be treated as a design authority and reference model"). This document is
 operator-authored (this project) and grounds every load-bearing claim in the
 origin work's `file:line`; it quotes the origin only in short attributed
-excerpts. This document supersedes the recorded reference-model gap
+excerpts. Origin citations are relative to the origin tree; `apply.rs`, whose
+basename has no local twin, is cited as a pinned permalink so the local
+docs-citation gate does not read it as a dead local path. This document supersedes the recorded reference-model gap
 (`unanchored_in_zk_ref_open` for agent-loop composition, 2026-12-14).
 
 ## 1. Authority status and scope
@@ -75,7 +77,7 @@ resolves coarse):
 | Leg | SakanaCode behavior | Anchor |
 |-----|---------------------|--------|
 | Turn-start sense | `turn_start` event to all middleware: input + history count | `middleware/types.rs:66`; fired `session.rs:998` |
-| Pre-request compare+act | `reduce_model_request`: middleware may rewrite messages/tools or short-circuit the model call; actions size-capped (`MAX_REWRITE_BYTES`), priority-ordered, audited | `session.rs:1230`; `middleware/apply.rs:26-135` |
+| Pre-request compare+act | `reduce_model_request`: middleware may rewrite messages/tools or short-circuit the model call; actions size-capped (`MAX_REWRITE_BYTES`), priority-ordered, audited | `session.rs:1230`; [apply.rs L26–L135](https://github.com/SakanaAI/SakanaCode/blob/f6c0b241f203d505901baf38079b37bab2cdf048/core/src/middleware/apply.rs#L26-L135) |
 | Model call | `client.stream`; usage recorded; `ContextWindowExceeded` marks the compact limit full | `session.rs:~1250-1270` |
 | Post-response sense | `reduce_model_response`: reply rewrite, audited | `session.rs:1278` |
 | Tool before/after | `reduce_tool_before` can block (gate audit); `reduce_tool_after` rewrites result+media with the host's own edits run inside the pass; per-edit actor log (`ToolResultEdit`) | `session.rs:1308`, `session.rs:1363`; `types.rs:141-180` |
@@ -100,8 +102,19 @@ Adopted (steps 1-3 implemented in `7c45f74334`; step 4 planned):
 3. Turn-end sensing carries **usage + end state** and covers cancellations;
    the completed-only drift policy is an explicit hook-side rule (the reference
    has a distinct `turn_cancel`; its `turn_end` carries cumulative usage).
-4. (Planned) Extract the turn-loop driver over a `TurnHost` trait — the
-   tiny-driver-over-deep-host shape.
+4. (Implemented 2026-12-15, commits `d9d8886683`..`f5c52e95f6`)
+   Extract the turn-loop driver — the tiny-driver-over-deep-host shape —
+   into `crates/agent/src/turn_loop.rs`: the `run_turn` driver plus eight
+   named legs (`preflight_delegation`, `compact_if_needed`,
+   `resolve_model_and_request`, `inject_request_context`,
+   `stream_completion_events`, `handle_refusal_fallback`,
+   `process_tool_results`, `handle_request_error`). No trait: the
+   authority's own shape is a concrete host (`Arc<Session>`), and the
+   essentialist ESS-1 binding condition resolved the same way — per-leg
+   functions over `WeakEntity<Thread>` are directly testable without a
+   substitutable host. Every leg was a structure-only commit with the
+   full agent suite serial-green between commits and unchanged
+   assertions; the D36 source-structure pin moved with its arm.
 
 Rejected **under the authority** (evidence-backed deviations):
 
@@ -123,7 +136,8 @@ Rejected **under the authority** (evidence-backed deviations):
 `core/src/engine.rs:37-171`; `core/src/engine/builtin.rs:12-122`;
 `core/src/session.rs:346,558,620,675,767,998,1012,1193,1221,1230,1278,1299,1308,1363`;
 `core/src/middleware/types.rs:66,75,91,107,116,124,141`;
-`core/src/middleware/apply.rs:26`; `core/src/middleware/runtime.rs:42-62,159,389`;
+[core/src/middleware/apply.rs L26](https://github.com/SakanaAI/SakanaCode/blob/f6c0b241f203d505901baf38079b37bab2cdf048/core/src/middleware/apply.rs#L26);
+`core/src/middleware/runtime.rs:42-62,159,389`;
 `std_modules/output_limit/src/lib.rs` (tool-result cap announced in-band);
 `docs/USER_GUIDE.md` (Steer vs Queue, permission modes, `--engine` flag,
 `[runtime.middleware_activation]`).

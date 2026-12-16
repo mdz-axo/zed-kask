@@ -21,16 +21,17 @@ unless a rewrite-validation pass is run.
 
 Generation in Modes 2 and 3 is retrieval-augmented few-shot style transfer:
 `corpus_compose` retrieves up to `k_max` salient exemplars from the author's
-embedded corpus and places them in the system prompt (`compose.rs`, retrieval
-section) — the in-context style-transfer family (e.g. Reif et al., "A Recipe
-for Arbitrary Text Style Transfer with Large Language Models", ACL 2022).
-Mode 1 is outside that generation path; it applies the config's mechanics
-without retrieval. The validation is embedding-space stylometry: cosine
-distance between the composed prose's embedding and the author's corpus
-centroid (generation call `kask/mcp-servers/hkask-mcp-corpus/src/compose.rs:485-493`;
-centroid validation `compose.rs:528-534`; `cosine_distance` at
-`kask/crates/hkask-types/src/similarity.rs:31`, re-exported at
-`hkask_mcp_corpus.rs:65`), gated
+embedded corpus and places them in the system prompt
+(`kask/mcp-servers/hkask-mcp-corpus/src/compose.rs`) — the in-context
+style-transfer family (e.g. Reif et al., "A Recipe for Arbitrary Text Style
+Transfer with Large Language Models", ACL 2022). Mode 1 is outside that
+generation path; it applies the config's mechanics without retrieval. The
+validation is embedding-space stylometry: cosine distance between the
+composed prose's embedding and the author's corpus centroid (the
+`generate_with_model` call and centroid validation in
+`kask/mcp-servers/hkask-mcp-corpus/src/compose.rs`; `cosine_distance` defined
+in `kask/crates/hkask-types/src/similarity.rs`, re-exported through
+`kask/mcp-servers/hkask-mcp-corpus/src/hkask_mcp_corpus.rs`), gated
 by the config's `centroid_distance_max`. This is the tool's own instrument, not a
 published authorship-attribution method — it is not Burrows's Delta (2002)
 nor the feature-based stylometry surveyed by Stamatatos (2009), and no
@@ -174,7 +175,7 @@ If `WS-1` returns `false`, stop before calling `corpus_compose` or rendering `wr
      {"gate":"WS-2","case":"short-ascii-reply","env":{"technical_content":["cargo test","src/lib.rs"],"styled_reply":"short"},"expected":false}
      {"gate":"WS-2","case":"non-string-reply","env":{"technical_content":["cargo test"],"styled_reply":null},"expected":false}
      ```
-   Known `hkask-lisp` boundary: `length` counts Unicode characters while `string-contains` compares UTF-8 byte lengths, so the length pre-check prevents short-reply crashes for ASCII tokens while a multi-byte UTF-8 token longer in bytes than `styled_reply` still surfaces a runtime error (blocking delivery visibly, never failing open). If `WS-2` returns `false`, restore the corrupted technical token from `draft_reply` and re-run `WS-2` before sending.
+   Known `hkask-lisp` boundary: `length` counts Unicode characters while `string-contains` compares UTF-8 byte lengths, so the length pre-check prevents short-reply crashes for ASCII tokens while a multi-byte UTF-8 token longer in bytes than `styled_reply` still surfaces a runtime error (blocking delivery visibly, never failing open). If `WS-2` returns `false`, restore the corrupted technical token from `draft_reply` and re-run `WS-2` once. If the second result is also `false`, withhold the styled delivery and report the unresolved token; never send a reply that failed the technical-token check.
 5. Style off: the operator says so, or the session ends. Like adhd-mode,
    the style applies to output shape, never to technical content —
    facts, code, file paths stay verbatim under any voice.

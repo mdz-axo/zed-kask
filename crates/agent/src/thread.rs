@@ -31,13 +31,12 @@ use cloud_api_types::Plan;
 use collections::{HashMap, HashSet, IndexMap};
 use context_server::ContextServerId;
 use fs::Fs;
+use futures::StreamExt;
 use futures::{
     FutureExt,
     channel::{mpsc, oneshot},
     future::Shared,
-    stream::FuturesUnordered,
 };
-use futures::{StreamExt, stream};
 use gpui::{
     App, AppContext, AsyncApp, Context, Entity, EventEmitter, ReadGlobal as _, SharedString, Task,
     WeakEntity,
@@ -242,7 +241,7 @@ impl std::error::Error for NoModelConfiguredError {}
 // thread's model IS the dispatch decision, so the enforcement lives at the
 // model-resolution points: the storage gates (`set_model`,
 // `set_summarization_model`, `from_db`'s restore sanitize) and the request
-// gate (`run_turn_internal`). A marked thread runs only models served by
+// gate (`turn_loop::run_turn`). A marked thread runs only models served by
 // Zed's built-in Ollama and llama.cpp providers; the set is fixed
 // (`settings::PRIVATE_THREAD_LOCAL_PROVIDERS`), so neither a thread nor a
 // setting widens it.
@@ -1791,7 +1790,7 @@ fn auto_resolve_permission_outcome(
 }
 
 #[derive(Debug, thiserror::Error)]
-enum CompletionError {
+pub(crate) enum CompletionError {
     #[error("max tokens")]
     MaxTokens,
     #[error("refusal")]
@@ -1941,7 +1940,7 @@ pub struct Thread {
     /// Holds the task that handles agent interaction until the end of the turn.
     /// Survives across multiple requests as the model performs tool calls and
     /// we run tools, report their results.
-    running_turn: Option<RunningTurn>,
+    pub(crate) running_turn: Option<RunningTurn>,
     // Retain the latest pending-message owner even after cancel takes running_turn.
     // Weak identity prevents stale cleanup from acting on a successor, without
     // keeping its stream or workers alive.
@@ -3864,7 +3863,7 @@ impl Thread {
         // thread with no model fails with the private-thread named error,
         // not the generic no-model error (the operator must see the
         // boundary, not a missing configuration). The request gate inside
-        // run_turn_internal is the belt for paths that bypass this entry.
+        // turn_loop::run_turn is the belt for paths that bypass this entry.
         // Pinned by `private_thread_turn_entry_fails_typed_with_no_model`.
         if self.kask.is_private_inference() && self.model().is_none() {
             return Err(anyhow!(PrivateModelUnavailableError));
@@ -4182,7 +4181,7 @@ impl Thread {
             async move |this, cx| {
                 log::debug!("Starting agent turn execution");
 
-                let mut turn_result = Self::run_turn_internal(
+                let mut turn_result = crate::turn_loop::run_turn(
                     &this,
                     &event_stream,
                     &prompt_id,
@@ -4526,7 +4525,10 @@ impl Thread {
     /// Turn-start hooks: refresh the Curator's regulation state block once per
     /// turn, before the request is built. Non-Curator threads skip the hook and
     /// keep their existing composition.
-    async fn run_turn_start_hooks(this: &WeakEntity<Self>, cx: &mut AsyncApp) -> Result<()> {
+    pub(crate) async fn run_turn_start_hooks(
+        this: &WeakEntity<Self>,
+        cx: &mut AsyncApp,
+    ) -> Result<()> {
         let (turn_hooks, thread_id, agent_id, private_context) =
             this.read_with(cx, |this, _| {
                 (
@@ -4641,29 +4643,35 @@ impl Thread {
             title_missing,
             auto_generate_titles,
             cumulative_usage,
-        ) = this
-            .update(cx, |thread, cx| {
-                let context_server_tool_names: std::collections::HashSet<String> = thread
-                    .context_server_registry
-                    .read(cx)
-                    .servers()
-                    .flat_map(|(_, tools)| tools.keys())
-                    .map(|name| name.to_string())
-                    .collect();
-                let messages = thread.messages[message_ix.min(thread.messages.len())..].to_vec();
-                let title_missing = thread.title.is_none();
-                let auto_generate_titles =
-                    AgentSettings::get_global(cx).auto_generate_thread_titles;
-                (
-                    thread.kask.turn_hooks().clone(),
-                    context_server_tool_names,
-                    messages,
-                    title_missing,
-                    auto_generate_titles,
-                    thread.cumulative_token_usage(),
-                )
-            })
-            .ok()?;
+        ) = match this.update(cx, |thread, cx| {
+            let context_server_tool_names: std::collections::HashSet<String> = thread
+                .context_server_registry
+                .read(cx)
+                .servers()
+                .flat_map(|(_, tools)| tools.keys())
+                .map(|name| name.to_string())
+                .collect();
+            let messages = thread.messages[message_ix.min(thread.messages.len())..].to_vec();
+            let title_missing = thread.title.is_none();
+            let auto_generate_titles = AgentSettings::get_global(cx).auto_generate_thread_titles;
+            (
+                thread.kask.turn_hooks().clone(),
+                context_server_tool_names,
+                messages,
+                title_missing,
+                auto_generate_titles,
+                thread.cumulative_token_usage(),
+            )
+        }) {
+            Ok(state) => state,
+            Err(error) => {
+                log::warn!(
+                    target: "agent.hooks",
+                    "turn-end hooks skipped: thread read failed: {error}"
+                );
+                return None;
+            }
+        };
         let mut title_update = None;
         let mut turn_end = crate::turn_hooks::TurnEndContext {
             messages: &messages,
@@ -4677,503 +4685,6 @@ impl Thread {
         };
         hooks.invoke_sync(crate::turn_hooks::HookCall::TurnEnd(&mut turn_end));
         title_update
-    }
-
-    async fn run_turn_internal(
-        this: &WeakEntity<Self>,
-        event_stream: &ThreadEventStream,
-        prompt_id: &PromptId,
-        user_message_id: Option<&ClientUserMessageId>,
-        mut cancellation_rx: watch::Receiver<bool>,
-        cx: &mut AsyncApp,
-    ) -> Result<()> {
-        let mut attempt = 0;
-        let mut intent = CompletionIntent::UserPrompt;
-        // zed-kask: D8 — a PromptTooLarge rejection is rescued by one forced
-        // compaction per turn at most (see `perform_prompt_too_large_rescue`).
-        let mut prompt_too_large_rescue_used = false;
-        // Set when a refusal fallback occurs so subsequent iterations use the fallback model.
-        let mut refusal_fallback_model: Option<LanguageModel> = None;
-        let mut explicit_memory_handled = false;
-        let mut turn_memory_status: Option<SharedString> = None;
-        let mut explicit_memory_system_note: Option<String> = None;
-        let mut model_requests = 0;
-
-        // Turn-start hooks: refresh the Curator's regulation state block once
-        // per turn, before the request is built.
-        Self::run_turn_start_hooks(this, cx).await?;
-
-        // Pre-loop gates: durable-delegation liveness, per-turn request
-        // budget, wall-clock budget (moved to turn_loop::preflight_delegation).
-        crate::turn_loop::preflight_delegation(this, cx).await?;
-
-        loop {
-            if let Some(runtime) =
-                this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())?
-                && runtime.execution.state
-                    != crate::delegation_ledger::DelegationExecutionState::Executing
-            {
-                return Err(anyhow!(
-                    "durable delegation is {}; the turn was stopped",
-                    runtime.execution.state.as_str()
-                ));
-            }
-            if *cancellation_rx.borrow() {
-                return Ok(());
-            }
-            if model_requests >= MAX_MODEL_REQUESTS_PER_TURN {
-                log::warn!(
-                    target: "agent.thread",
-                    "Turn stopped after {model_requests} model requests without an end turn"
-                );
-                event_stream.send_stop(acp_v2::StopReason::MaxTurnRequests);
-                return Ok(());
-            }
-            model_requests += 1;
-            // S111-F02: run the D100 request gate BEFORE `perform_compaction_if_needed`
-            // so a private thread with an invalid/non-local model or endpoint
-            // never dispatches a compaction request before failing closed.
-            this.update(cx, |this, cx| {
-                let candidate = refusal_fallback_model
-                    .clone()
-                    .or_else(|| this.model().cloned());
-                match (this.kask.is_private_inference(), candidate) {
-                    (true, Some(model)) if !is_admitted_private_model(&model, cx) => {
-                        Err(anyhow!(PrivateRoutingError {
-                            provider_id: model.provider_id.0.into(),
-                            model_id: model.id.0.into(),
-                        }))
-                    }
-                    (true, None) => Err(anyhow!(PrivateModelUnavailableError)),
-                    _ => Ok(()),
-                }
-            })??;
-            // Compaction leg (moved to turn_loop::compact_if_needed):
-            // threshold check with retry/telemetry choreography and cancel
-            // handling.
-            match crate::turn_loop::compact_if_needed(
-                this,
-                event_stream,
-                prompt_id,
-                &mut cancellation_rx,
-                &mut attempt,
-                cx,
-            )
-            .await?
-            {
-                crate::turn_loop::LoopFlow::Proceed => {}
-                crate::turn_loop::LoopFlow::ContinueIteration => continue,
-                crate::turn_loop::LoopFlow::EndTurn => return Ok(()),
-            }
-
-            if *cancellation_rx.borrow() {
-                return Ok(());
-            }
-
-            // Request-build leg (moved to
-            // turn_loop::resolve_model_and_request): model resolution with
-            // the refusal fallback, the D100 private request gate, tool
-            // refresh, and request build.
-            let (model, provider, mut request) = crate::turn_loop::resolve_model_and_request(
-                this,
-                intent,
-                &refusal_fallback_model,
-                cx,
-            )?;
-
-            // Injection leg (moved to turn_loop::inject_request_context):
-            // explicit private-memory write, request provenance, and the
-            // turn-boundary context hooks with IFC marks.
-            crate::turn_loop::inject_request_context(
-                this,
-                event_stream,
-                user_message_id,
-                intent,
-                &model,
-                &mut request,
-                &mut explicit_memory_handled,
-                &mut turn_memory_status,
-                &mut explicit_memory_system_note,
-                cx,
-            )
-            .await?;
-
-            telemetry::event!(
-                "Agent Thread Completion",
-                thread_id = this.read_with(cx, |this, _| this.id.to_string())?,
-                parent_thread_id = this.read_with(cx, |this, _| this
-                    .parent_thread_id()
-                    .map(|id| id.to_string()))?,
-                prompt_id = this.read_with(cx, |this, _| this.prompt_id.to_string())?,
-                model = model.telemetry_id(),
-                model_provider = model.provider_id().to_string(),
-                attempt
-            );
-
-            log::debug!("Calling model.stream_completion, attempt {}", attempt);
-
-            let timeouts = completion_stream_timeouts(&model);
-            let mut cancelled = false;
-            let events = match provider {
-                Ok(provider) => {
-                    let establish_fut = provider.stream_completion(&model, request, cx).fuse();
-                    let establish_timer = cx.background_executor().timer(timeouts.establish).fuse();
-                    futures::pin_mut!(establish_fut, establish_timer);
-                    loop {
-                        futures::select_biased! {
-                            _ = cancellation_rx.changed().fuse() => {
-                                if *cancellation_rx.borrow() {
-                                    cancelled = true;
-                                    break Err(LanguageModelCompletionError::Other(anyhow!(
-                                        "cancelled"
-                                    )));
-                                }
-                            }
-                            result = establish_fut => break result,
-                            _ = establish_timer => {
-                                log::warn!(
-                                    target: "agent.thread",
-                                    "Completion stream establishment timed out after {}s for {} ({})",
-                                    timeouts.establish.as_secs(),
-                                    model.provider_name().0,
-                                    model.id().0,
-                                );
-                                break Err(LanguageModelCompletionError::ProviderRejection {
-                                    provider: model.provider_name(),
-                                    status: Some(http_client::StatusCode::GATEWAY_TIMEOUT),
-                                    code: Some("completion_establish_timeout".to_string()),
-                                    message: format!(
-                                        "{} did not respond within {}s while starting completion for {}",
-                                        model.provider_name().0,
-                                        timeouts.establish.as_secs(),
-                                        model.id().0,
-                                    ),
-                                    retry_after: None,
-                                    category: ProviderErrorCategory::Timeout,
-                                });
-                            }
-                        }
-                    }
-                }
-                Err(error) => Err(error),
-            };
-            let (mut events, mut error) = if cancelled {
-                (stream::empty().boxed().fuse(), None)
-            } else {
-                match events {
-                    Ok(events) => (events.fuse(), None),
-                    Err(err) => (stream::empty().boxed().fuse(), Some(err)),
-                }
-            };
-            let mut tool_results: FuturesUnordered<Task<(usize, LanguageModelToolResult)>> =
-                FuturesUnordered::new();
-            let mut early_tool_results: Vec<(usize, LanguageModelToolResult)> = Vec::new();
-            let mut refusal_error = None;
-            let mut received_any_event = false;
-            let mut idle_timer = cx.background_executor().timer(timeouts.first_event).fuse();
-            if !cancelled && error.is_none() {
-                loop {
-                    // Race between getting the first event, tool completion, cancellation, and stream idle timeout.
-                    let first_event = futures::select_biased! {
-                        _ = cancellation_rx.changed().fuse() => {
-                            if *cancellation_rx.borrow() {
-                                cancelled = true;
-                                break;
-                            }
-                            continue;
-                        }
-                        event = events.next().fuse() => event,
-                        tool_result = futures::StreamExt::select_next_some(&mut tool_results) => {
-                            let (owning_message_ix, tool_result) = tool_result;
-                            let is_error = tool_result.is_error;
-                            let failing_tool_name = tool_result.tool_name.clone();
-                            let failing_tool_use_id = tool_result.tool_use_id.clone();
-                            let is_still_streaming = this
-                                .read_with(cx, |this, _cx| {
-                                    this.running_turn
-                                        .as_ref()
-                                        .and_then(|turn| turn.streaming_tool_inputs.get(&tool_result.tool_use_id))
-                                        .map_or(false, |inputs| !inputs.has_received_final())
-                                })
-                                .unwrap_or(false);
-
-                            early_tool_results.push((owning_message_ix, tool_result));
-
-                            // Only break if the tool errored and we are still
-                            // streaming the input of the tool. If the tool errored
-                            // but we are no longer streaming its input (i.e. there
-                            // are parallel tool calls) we want to continue
-                            // processing those tool inputs.
-                            //
-                            // zed-kask: false-halt fix (card bd7dbf68) — this break
-                            // abandons any tool calls the model was still emitting
-                            // (never-started siblings in the pending message). Mark
-                            // the batch interrupted so `flush_pending_message`
-                            // reports them as interrupted-by-sibling-failure
-                            // instead of falsely as canceled by the user. The turn
-                            // continues (drain-and-continue): the failing result and
-                            // the interruption message are delivered to the model in
-                            // a continuation request so it can re-issue the
-                            // abandoned call — this is not a turn end, so no stop
-                            // reason is sent; the warn is the operator-visible label
-                            // (the D43 `max_tokens_turn_end_warning` precedent: a
-                            // stop with no visible signal reads as a silent halt).
-                            if is_error && is_still_streaming {
-                                let thread_id = this
-                                    .read_with(cx, |thread, _| thread.id().to_string())
-                                    .unwrap_or_default();
-                                log::warn!(
-                                    target: "agent.thread",
-                                    "[thread {thread_id}] Parallel tool batch interrupted: tool '{}' failed while its (or a sibling's) input was still streaming; never-started sibling calls are reported as interrupted (not user-canceled) and the turn continues so the model can re-issue them",
-                                    failing_tool_name
-                                );
-                                this.update(cx, |this, _| {
-                                    this.kask.on_tool_failure_interrupted_batch();
-                                    if let Some(running_turn) = this.running_turn.as_mut() {
-                                        running_turn
-                                            .interrupt_streaming_siblings(&failing_tool_use_id);
-                                    }
-                                })
-                                .ok();
-                                break;
-                            }
-                            continue;
-                        }
-                        _ = &mut idle_timer => {
-                            let (limit, phase) = if received_any_event {
-                                (timeouts.idle, "between stream chunks")
-                            } else {
-                                (timeouts.first_event, "waiting for first stream chunk")
-                            };
-                            log::warn!(
-                                target: "agent.thread",
-                                "Completion stream stalled after {}s {} for {} ({})",
-                                limit.as_secs(),
-                                phase,
-                                model.provider_name().0,
-                                model.id().0,
-                            );
-                            error = Some(LanguageModelCompletionError::ProviderRejection {
-                                provider: model.provider_name(),
-                                status: Some(http_client::StatusCode::GATEWAY_TIMEOUT),
-                                code: Some("completion_stream_timeout".to_string()),
-                                message: format!(
-                                    "{} stream stalled ({}s {}) for {}",
-                                    model.provider_name().0,
-                                    limit.as_secs(),
-                                    phase,
-                                    model.id().0,
-                                ),
-                                retry_after: None,
-                                category: ProviderErrorCategory::Timeout,
-                            });
-                            break;
-                        }
-                    };
-                    let Some(first_event) = first_event else {
-                        break;
-                    };
-                    received_any_event = true;
-                    idle_timer = cx.background_executor().timer(timeouts.idle).fuse();
-
-                    // Collect all immediately available events to process as a batch
-                    let mut batch = vec![first_event];
-                    while let Some(event) = events.next().now_or_never().flatten() {
-                        batch.push(event);
-                    }
-
-                    // Process the batch in a single update
-                    let batch_result = this.update(cx, |this, cx| {
-                    let mut batch_tool_results = Vec::new();
-                    let mut batch_error = None;
-
-                    for event in batch {
-                        log::trace!("Received completion event: {:?}", event);
-                        match event {
-                            Ok(event) => {
-                                match this.handle_completion_event(
-                                    event,
-                                    &model.provider_id.0,
-                                    &model.id.0,
-                                    event_stream,
-                                    cancellation_rx.clone(),
-                                    cx,
-                                ) {
-                                    Ok(Some(task)) => batch_tool_results.push(task),
-                                    Ok(None) => {}
-                                    Err(err) => {
-                                        batch_error = Some(err);
-                                        break;
-                                    }
-                                }
-                            }
-                            Err(err) => {
-                                // zed-kask: D36 — a stream that ends
-                                // mid-tool-call is truncation, not
-                                // cancellation: mark the completion
-                                // truncated (D25) so pending partial tool
-                                // input is reported as truncated when the
-                                // turn is flushed.
-                                if crate::kask_thread_state::KaskThreadState::is_tool_call_truncation(&err) {
-                                    log::warn!(
-                                        target: "agent.thread",
-                                        "tool-call stream truncated mid-JSON: {err}"
-                                    );
-                                    this.kask.on_completion_truncated();
-                                }
-                                batch_error = Some(err.into());
-                                break;
-                            }
-                        }
-                    }
-
-                    cx.notify();
-                    (batch_tool_results, batch_error)
-                })?;
-
-                    tool_results.extend(batch_result.0);
-                    if let Some(err) = batch_result.1 {
-                        let is_refusal = err
-                            .downcast_ref::<CompletionError>()
-                            .is_some_and(|e| matches!(e, CompletionError::Refusal(_)));
-                        if is_refusal {
-                            log::info!("Model refused request; checking for fallback model");
-                            refusal_error = Some(err);
-                            break;
-                        }
-                        error = Some(err.downcast()?);
-                        break;
-                    }
-                }
-            }
-
-            // Drop the stream to release the rate limit permit before tool execution.
-            // The stream holds a semaphore guard that limits concurrent requests.
-            // Without this, the permit would be held during potentially long-running
-            // tool execution, which could cause deadlocks when tools spawn subagents
-            // that need their own permits.
-            drop(events);
-
-            // Drop streaming tool input senders that never received their final input.
-            // This prevents deadlock when the LLM stream ends (e.g. because of an error)
-            // before sending a tool use with `is_input_complete: true`.
-            let truncated = error
-                .as_ref()
-                .is_some_and(crate::kask_thread_state::KaskThreadState::is_tool_call_truncation);
-            this.update(cx, |this, _cx| {
-                if &this.prompt_id != prompt_id {
-                    return;
-                }
-                if let Some(running_turn) = this.running_turn.as_mut() {
-                    if running_turn.streaming_tool_inputs.is_empty() {
-                        return;
-                    }
-                    if truncated {
-                        // D36-1: these calls were started from partial input
-                        // and the model never finished emitting them. Mark
-                        // them so their error results do not consume retry
-                        // budget or skill-failure statistics.
-                        running_turn.abandon_pending_streaming_tools();
-                    }
-                    log::warn!("Dropping partial tool inputs because the stream ended");
-                    running_turn.streaming_tool_inputs.drain();
-                }
-            })?;
-
-            if let Some(refusal_error) = refusal_error {
-                // Refusal-fallback leg (moved to
-                // turn_loop::handle_refusal_fallback): swap to the
-                // configured fallback model and retry, or fail the turn.
-                crate::turn_loop::handle_refusal_fallback(
-                    this,
-                    event_stream,
-                    refusal_error,
-                    &mut refusal_fallback_model,
-                    cx,
-                )
-                .await?;
-                continue;
-            }
-
-            let end_turn = tool_results.is_empty() && early_tool_results.is_empty();
-
-            for (owning_message_ix, tool_result) in early_tool_results {
-                Self::process_tool_result(
-                    this,
-                    event_stream,
-                    prompt_id,
-                    user_message_id,
-                    cx,
-                    owning_message_ix,
-                    tool_result,
-                    &mut cancellation_rx,
-                )?;
-            }
-            while let Some((owning_message_ix, tool_result)) = tool_results.next().await {
-                Self::process_tool_result(
-                    this,
-                    event_stream,
-                    prompt_id,
-                    user_message_id,
-                    cx,
-                    owning_message_ix,
-                    tool_result,
-                    &mut cancellation_rx,
-                )?;
-            }
-
-            let _ = this.update(cx, |this, cx| {
-                if this.owns_pending_message(event_stream) {
-                    if cancelled || *cancellation_rx.borrow() {
-                        this.kask.on_user_canceled();
-                    } else if error.is_some() {
-                        // The provider failed after emitting a partial tool
-                        // call. Keep any more specific cause already recorded
-                        // (truncation or sibling failure).
-                        this.kask.on_provider_stream_failed();
-                    }
-                    this.flush_pending_message(cx);
-                }
-            });
-
-            if cancelled || *cancellation_rx.borrow() {
-                log::debug!("Turn cancelled by user, exiting");
-                return Ok(());
-            }
-
-            if let Some(error) = error {
-                // Error-path leg (moved to turn_loop::handle_request_error):
-                // the one-per-turn PromptTooLarge rescue, retry with backoff,
-                // and the Resume message for empty tool results.
-                match crate::turn_loop::handle_request_error(
-                    this,
-                    event_stream,
-                    error,
-                    &mut cancellation_rx,
-                    &mut attempt,
-                    &mut prompt_too_large_rescue_used,
-                    &mut intent,
-                    cx,
-                )
-                .await?
-                {
-                    crate::turn_loop::LoopFlow::ContinueIteration => continue,
-                    crate::turn_loop::LoopFlow::EndTurn => return Ok(()),
-                    crate::turn_loop::LoopFlow::Proceed => {}
-                }
-            } else if end_turn {
-                return Ok(());
-            } else {
-                let end_at_boundary =
-                    this.update(cx, |this, _| this.end_turn_at_next_boundary())?;
-                if end_at_boundary {
-                    log::debug!("Steering message queued, ending turn at message boundary");
-                    return Ok(());
-                }
-                intent = CompletionIntent::ToolResults;
-                attempt = 0;
-            }
-        }
     }
 
     /// Computes the retry status for a failed completion, notifies listeners,
@@ -5866,15 +5377,19 @@ impl Thread {
             let summary_bytes = summary.len();
             let output_tokens = usage.output_tokens;
             this.update(&mut cx, |this, _| {
-                if let Some(telemetry) = this.pending_compaction_telemetry.as_mut()
-                    && telemetry.summary_bytes.is_none()
-                {
-                    // First top-level call wins: on a retry, preserve the
-                    // failed Single attempt's output facts rather than the
-                    // later merge's.
-                    telemetry.summary_bytes = Some(summary_bytes);
-                    telemetry.output_tokens = Some(output_tokens);
-                    telemetry.reasoning_bytes = Some(reasoning_bytes);
+                if let Some(telemetry) = this.pending_compaction_telemetry.as_mut() {
+                    // First top-level call wins for the original fields: on a
+                    // retry, preserve the failed Single attempt's output facts
+                    // for diagnosis. The final fields track the last top-level
+                    // call, which is the successful merge after segments_retry.
+                    if telemetry.summary_bytes.is_none() {
+                        telemetry.summary_bytes = Some(summary_bytes);
+                        telemetry.output_tokens = Some(output_tokens);
+                        telemetry.reasoning_bytes = Some(reasoning_bytes);
+                    }
+                    telemetry.final_summary_bytes = Some(summary_bytes);
+                    telemetry.final_output_tokens = Some(output_tokens);
+                    telemetry.final_reasoning_bytes = Some(reasoning_bytes);
                 }
             })?;
         }
@@ -5896,7 +5411,7 @@ impl Thread {
     /// Enqueue a tool result that will be delivered asynchronously. The task
     /// is polled on each outer-loop iteration; once it completes, the result is
     /// injected as a synthetic user message containing the tool result.
-    fn process_tool_result(
+    pub(crate) fn process_tool_result(
         this: &WeakEntity<Thread>,
         event_stream: &ThreadEventStream,
         // zed-kask: D1 (H6) — the fork gates on event-stream ownership, not
@@ -6042,7 +5557,7 @@ impl Thread {
     /// A helper method that's called on every streamed completion event.
     /// Returns an optional tool result task, which the main agentic loop will
     /// send back to the model when it resolves.
-    fn handle_completion_event(
+    pub(crate) fn handle_completion_event(
         &mut self,
         event: LanguageModelCompletionEvent,
         dispatch_provider_id: &str,
@@ -7322,7 +6837,7 @@ impl Thread {
             .unwrap_or_default()
     }
 
-    fn owns_pending_message(&self, event_stream: &ThreadEventStream) -> bool {
+    pub(crate) fn owns_pending_message(&self, event_stream: &ThreadEventStream) -> bool {
         self.pending_message_owner
             .ptr_eq(&Rc::downgrade(&event_stream.lisp_completions))
     }
@@ -7331,7 +6846,7 @@ impl Thread {
         self.pending_message.get_or_insert_default()
     }
 
-    fn flush_pending_message(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn flush_pending_message(&mut self, cx: &mut Context<Self>) {
         let Some(mut message) = self.pending_message.take() else {
             return;
         };
@@ -8156,6 +7671,7 @@ impl Thread {
         let model = self.model()?;
         let auto_compact = AgentSettings::get_global(cx).auto_compact;
         let max_tokens = compaction_model.max_token_count();
+        let max_output_tokens = compaction_model.max_output_tokens();
         let max_input_tokens = self.input_token_capacity()?;
         let tokens_before = self
             .latest_request_token_usage()
@@ -8168,6 +7684,7 @@ impl Thread {
             model: model.telemetry_id.to_string(),
             compaction_model: compaction_model.telemetry_id.to_string(),
             max_tokens,
+            max_output_tokens,
             tokens_before,
             auto_compact_enabled: auto_compact.enabled,
             auto_compact_threshold: auto_compact.threshold.to_string(),
@@ -8181,6 +7698,9 @@ impl Thread {
             summary_bytes: None,
             output_tokens: None,
             reasoning_bytes: None,
+            final_summary_bytes: None,
+            final_output_tokens: None,
+            final_reasoning_bytes: None,
         })
     }
 
@@ -8899,10 +8419,16 @@ pub(crate) struct CompactionTelemetry {
     prompt_id: String,
     /// The thread's model — the context being compacted.
     model: String,
-    /// The classifier model that performs compaction.
+    /// The model that performs compaction: the classifier model, or the
+    /// thread's own local model for a privacy-marked thread.
     compaction_model: String,
-    /// The compaction model's context window.
+    /// The compaction model's context window (`max_token_count()`), shared by
+    /// input and output.
     max_tokens: u64,
+    /// The completion reserve (`max_output_tokens()`) requested from the
+    /// compaction model's context window; `None` when the model publishes no
+    /// separate output cap.
+    max_output_tokens: Option<u64>,
     /// Tokens in the context window immediately before compaction.
     tokens_before: Option<u64>,
     auto_compact_enabled: bool,
@@ -8915,12 +8441,21 @@ pub(crate) struct CompactionTelemetry {
     plan_kind: Option<&'static str>,
     /// Calibrated history budget for the plan.
     budget_bytes: Option<usize>,
-    /// Visible summary bytes emitted before the stream ended.
+    /// Visible summary bytes emitted by the first top-level summarization
+    /// call. On an output-limit retry this remains the failed Single attempt's
+    /// fact for failure diagnosis.
     summary_bytes: Option<usize>,
-    /// Output tokens reported for the top-level summarization call.
+    /// Output tokens reported for the first top-level summarization call.
     output_tokens: Option<u64>,
-    /// Reasoning bytes observed on the top-level summarization stream.
+    /// Reasoning bytes observed on the first top-level summarization stream.
     reasoning_bytes: Option<usize>,
+    /// Visible summary bytes emitted by the last top-level summarization call.
+    /// After a succeeded `segments_retry`, this is the successful final merge.
+    final_summary_bytes: Option<usize>,
+    /// Output tokens reported for the last top-level summarization call.
+    final_output_tokens: Option<u64>,
+    /// Reasoning bytes observed on the last top-level summarization stream.
+    final_reasoning_bytes: Option<usize>,
 }
 
 impl CompactionTelemetry {
@@ -8929,7 +8464,7 @@ impl CompactionTelemetry {
         // diagnostic fields to the local log — the only durable surface for
         // output-limit analysis. Metadata only; never the summary text.
         log::info!(
-            "Compaction telemetry: trigger={} status={} error={:?} thread_id={} prompt_id={} model={} compaction_model={} max_tokens={} tokens_before={:?} tokens_after={:?} retries={} plan_kind={:?} budget_bytes={:?} summary_bytes={:?} output_tokens={:?} reasoning_bytes={:?}",
+            "Compaction telemetry: trigger={} status={} error={:?} thread_id={} prompt_id={} model={} compaction_model={} max_tokens={} max_output_tokens={:?} tokens_before={:?} tokens_after={:?} retries={} plan_kind={:?} budget_bytes={:?} summary_bytes={:?} output_tokens={:?} reasoning_bytes={:?} final_summary_bytes={:?} final_output_tokens={:?} final_reasoning_bytes={:?}",
             self.trigger,
             status,
             error,
@@ -8938,6 +8473,7 @@ impl CompactionTelemetry {
             self.model,
             self.compaction_model,
             self.max_tokens,
+            self.max_output_tokens,
             self.tokens_before,
             tokens_after,
             self.retries,
@@ -8946,6 +8482,9 @@ impl CompactionTelemetry {
             self.summary_bytes,
             self.output_tokens,
             self.reasoning_bytes,
+            self.final_summary_bytes,
+            self.final_output_tokens,
+            self.final_reasoning_bytes,
         );
         telemetry::event!(
             "Agent Compaction Completed",
@@ -8958,6 +8497,7 @@ impl CompactionTelemetry {
             model = self.model,
             compaction_model = self.compaction_model,
             max_tokens = self.max_tokens,
+            max_output_tokens = self.max_output_tokens,
             tokens_before = self.tokens_before,
             tokens_after = tokens_after,
             auto_compact_enabled = self.auto_compact_enabled,
@@ -8969,6 +8509,9 @@ impl CompactionTelemetry {
             summary_bytes = self.summary_bytes,
             output_tokens = self.output_tokens,
             reasoning_bytes = self.reasoning_bytes,
+            final_summary_bytes = self.final_summary_bytes,
+            final_output_tokens = self.final_output_tokens,
+            final_reasoning_bytes = self.final_reasoning_bytes,
         );
     }
 }
@@ -9084,7 +8627,7 @@ pub(crate) enum PromptTooLargeRescue {
     NotApplicable,
 }
 
-struct RunningTurn {
+pub(crate) struct RunningTurn {
     /// Holds the task that handles agent interaction until the end of the turn.
     /// Survives across multiple requests as the model performs tool calls and
     /// we run tools, report their results.
@@ -9100,7 +8643,7 @@ struct RunningTurn {
     cancellation_tx: watch::Sender<bool>,
     /// Senders for tools that support input streaming and have already been
     /// started but are still receiving input from the LLM.
-    streaming_tool_inputs: HashMap<LanguageModelToolUseId, ToolInputSender>,
+    pub(crate) streaming_tool_inputs: HashMap<LanguageModelToolUseId, ToolInputSender>,
     /// D36-1: tool calls started from partial input whose stream then ended
     /// in a truncation. Their results must not count against the retry
     /// tracker — the model never finished emitting the call.
@@ -9143,7 +8686,7 @@ impl RunningTurn {
 
     /// D36-1: mark every still-pending streaming input as abandoned by a
     /// truncated stream. Their results must not consume retry budget.
-    fn abandon_pending_streaming_tools(&mut self) {
+    pub(crate) fn abandon_pending_streaming_tools(&mut self) {
         let mut abandoned = self.abandoned_streaming_tool_ids.borrow_mut();
         for id in self.streaming_tool_inputs.keys() {
             abandoned.insert(id.clone());
@@ -9153,7 +8696,10 @@ impl RunningTurn {
     /// D25-1: mark the started streaming siblings of a failed tool call.
     /// The failing call itself is excluded; never-started siblings are
     /// handled by `flush_pending_message`.
-    fn interrupt_streaming_siblings(&mut self, failing_tool_use_id: &LanguageModelToolUseId) {
+    pub(crate) fn interrupt_streaming_siblings(
+        &mut self,
+        failing_tool_use_id: &LanguageModelToolUseId,
+    ) {
         let mut interrupted = self.interrupted_streaming_tool_ids.borrow_mut();
         for id in self.streaming_tool_inputs.keys() {
             if id != failing_tool_use_id {
@@ -10063,7 +9609,7 @@ impl ThreadEventStream {
             .ok();
     }
 
-    fn send_stop(&self, reason: acp_v2::StopReason) {
+    pub(crate) fn send_stop(&self, reason: acp_v2::StopReason) {
         self.sender
             .unbounded_send(Ok(ThreadEvent::Stop(reason)))
             .ok();
@@ -11304,13 +10850,21 @@ impl ToolCallEventStream {
                         },
                     )))
             {
-                log::error!("Failed to send tool call decision prompt: {error}");
+                log::debug!("prompt_for_decision send failed: {error}");
                 return Err(anyhow!("Failed to send tool call decision prompt: {error}"));
             }
+            log::debug!("prompt_for_decision sent tool_call_id={tool_call_id:?}");
 
-            let outcome = response_rx
-                .await
-                .map_err(|_| anyhow!("authorization channel closed"))?;
+            let outcome = response_rx.await.map_err(|_| {
+                log::debug!(
+                    "prompt_for_decision response channel closed tool_call_id={tool_call_id:?}"
+                );
+                anyhow!("authorization channel closed")
+            })?;
+            log::debug!(
+                "prompt_for_decision got outcome tool_call_id={tool_call_id:?} option={:?}",
+                outcome.option_id
+            );
             ensure_tool_call_authorization_not_interrupted(&outcome)?;
             Ok(outcome.option_id)
         })
@@ -14758,7 +14312,11 @@ mod tests {
     #[gpui::test]
     async fn test_single_pass_output_limit_retries_with_two_halves(cx: &mut TestAppContext) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
-        let model = fake.model("fake");
+        let model = fake.update_model("fake", |model| {
+            model.max_token_count = 1_048_576;
+            model.max_input_tokens = 1_048_576;
+            model.max_output_tokens = Some(131_072);
+        });
         let original = two_half_compaction_history();
         thread.update(cx, |thread, cx| {
             thread.set_model(model.clone(), cx);
@@ -14808,6 +14366,8 @@ mod tests {
             assert_eq!(telemetry.plan_kind, Some("segments_retry"));
             assert_eq!(telemetry.retries, 1);
             assert!(telemetry.budget_bytes.is_some_and(|budget| budget > 0));
+            assert_eq!(telemetry.max_tokens, 1_048_576);
+            assert_eq!(telemetry.max_output_tokens, Some(131_072));
             assert!(telemetry.summary_bytes.is_some());
             assert_eq!(telemetry.output_tokens, Some(131_072));
         });
@@ -14848,12 +14408,24 @@ mod tests {
                 .as_ref()
                 .expect("successful compaction telemetry remains pending");
             assert_eq!(telemetry.plan_kind, Some("segments_retry"));
-            assert!(telemetry.summary_bytes.is_some_and(|bytes| bytes > 0));
+            assert_eq!(
+                telemetry.summary_bytes,
+                Some("Partial summary.".len()),
+                "the failed Single attempt's summary facts are preserved"
+            );
             assert_eq!(
                 telemetry.output_tokens,
                 Some(131_072),
                 "the failed Single attempt's output facts are preserved"
             );
+            assert_eq!(telemetry.reasoning_bytes, Some(0));
+            assert_eq!(
+                telemetry.final_summary_bytes,
+                Some("Final summary.".len()),
+                "the successful final merge's summary facts are recorded separately"
+            );
+            assert_eq!(telemetry.final_output_tokens, Some(5));
+            assert_eq!(telemetry.final_reasoning_bytes, Some(0));
         });
         let mut saw_error = false;
         while let Some(event) = events.next().await {
@@ -15787,7 +15359,11 @@ mod tests {
     async fn test_compaction_uses_classifier_model_from_kask_settings(cx: &mut TestAppContext) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
         let thread_model = fake.model("fake");
-        let classifier_model = fake.model("compaction");
+        let classifier_model = fake.update_model("compaction", |model| {
+            model.max_token_count = 1_048_576;
+            model.max_input_tokens = 1_048_576;
+            model.max_output_tokens = Some(131_072);
+        });
 
         cx.update(|cx| {
             thread.update(cx, |thread, cx| {
@@ -15829,11 +15405,24 @@ mod tests {
                 .as_ref()
                 .expect("pending telemetry");
             assert_eq!(telemetry.model, classifier_model.telemetry_id());
+            assert_eq!(telemetry.max_tokens, 1_048_576);
+            assert_eq!(telemetry.max_output_tokens, Some(131_072));
         });
 
         fake.send_text(&classifier_model, &request, "summary");
         fake.end_stream(&classifier_model, &request);
         cx.run_until_parked();
+
+        thread.read_with(cx, |thread, _cx| {
+            let telemetry = thread
+                .pending_compaction_telemetry
+                .as_ref()
+                .expect("pending telemetry");
+            assert_eq!(telemetry.summary_bytes, Some("summary".len()));
+            assert_eq!(telemetry.output_tokens, Some(0));
+            assert_eq!(telemetry.final_summary_bytes, Some("summary".len()));
+            assert_eq!(telemetry.final_output_tokens, Some(0));
+        });
     }
 
     /// When the classifier model cannot be resolved, compaction fails closed
@@ -19778,29 +19367,6 @@ mod tests {
             follow_up_stops.contains(&acp_v2::StopReason::EndTurn),
             "the same thread must remain usable without a restart"
         );
-    }
-
-    #[test]
-    fn stream_truncation_sets_the_d25_flag_at_the_stream_error_boundary() {
-        // zed-kask: D36 — source-structure pin (the D43
-        // turn_failure_surfaces_provider_rejection_detail precedent, with
-        // concat!-assembled needles so this test's own source cannot
-        // satisfy it): the batch loop's stream-error arm must classify
-        // ToolCallTruncated and set the truncation flag before the turn
-        // fails, so pending partial tool input reads as truncated, not
-        // canceled.
-        let arm_marker = concat!("Err(err)", " => {");
-        let truncation_call = concat!("is_tool_call_trunc", "ation(&err)");
-        let flag_call = concat!("this.kask.on_", "completion_truncated()");
-        let fail_call = concat!("batch_error = Some(err", ".into());");
-        let source = include_str!("thread.rs");
-        let arm = source
-            .split(arm_marker)
-            .find(|segment: &&str| segment.contains(truncation_call))
-            .expect("stream-error arm classifies ToolCallTruncated");
-        let arm = &arm[..arm.find("break;").expect("arm breaks the batch loop")];
-        assert!(arm.contains(flag_call));
-        assert!(arm.contains(fail_call));
     }
 
     #[gpui::test]

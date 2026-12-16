@@ -49,7 +49,13 @@ bytes do not prove that a claim follows from them.
   §6. Only the operator copies, pastes, and sends in the source app.
 - If the request does not establish the mode, ask; don't infer authority to scan.
 
-## 1. Preflight and private scratch
+## Instructions
+
+The six numbered sections below are the executable process; run them in order.
+The `Source profiles` and `Lenses` subsections supply the source-specific and
+analytic detail they reference.
+
+### 1. Preflight and private scratch
 
 Resolve before asking. The Curator resolves everything technical and states
 it; the operator decides only what is theirs — that a source profile is
@@ -142,7 +148,7 @@ source. Bound build and scan tool calls with explicit timeouts. On
 interruption, report remaining local state and resume cleanup, not a scan
 verdict.
 
-## Source profiles
+### Source profiles
 
 A profile binds one conversation source to the pipeline: discovery locations,
 quiesce process match, copy set, reader build/binary/selftest, wire-contract
@@ -150,7 +156,7 @@ doc, receipt tag, coverage label, evidence-ID pattern, and the discovery and
 thread commands. Adding a source means adding a profile; the pipeline and
 gates do not change.
 
-### WhatsApp Desktop (reference profile)
+#### WhatsApp Desktop (reference profile)
 
 - Discovery: probe for an
   `IndexedDB/https_web.whatsapp.com_0.indexeddb.leveldb` directory with its
@@ -179,7 +185,7 @@ gates do not change.
   absence. Heuristic text may differ from the original. There's no key or
   decryption path.
 
-## 2. Read and reconcile (D)
+### 2. Read and reconcile (D)
 
 Build the selected profile's reader and require its selftest (WhatsApp:
 `cargo build --locked --offline --release -p wa-read --target-dir "$RUN/build"`,
@@ -277,7 +283,7 @@ reader's consumed checksums are not a logical snapshot; old, superseded or
 deleted rows can surface. A no-match scan doesn't prove absence. Heuristic
 text may differ from the original. There's no key or decryption path.
 
-## Lenses
+### Lenses
 
 A lens binds one analytic perspective to the pipeline: its named group shape,
 its map template, and the validation groups the §3 validator enforces. Every
@@ -287,7 +293,7 @@ pointers) and the `routing_candidates` group, so the evidence discipline and
 and never invents one. A new lens is a registry entry with its own template
 and validation groups, added through skill maintenance.
 
-### Thematic analysis (reference lens)
+#### Thematic analysis (reference lens)
 
 - Groups: `themes`, `open_threads`, `learning_notes`.
 - Template: `listen/listen-map`.
@@ -297,7 +303,7 @@ and validation groups, added through skill maintenance.
   theme definition/naming are folded into the operator's map review rather
   than run as separate recursive passes. The default lens.
 
-### Argument mapping
+#### Argument mapping
 
 - Groups: `positions`, `decisions`, `open_questions`, `action_items`.
 - Template: `listen/listen-lens-argument`.
@@ -307,7 +313,7 @@ and validation groups, added through skill maintenance.
   them, decisions reached, open questions, and action items. Keep positions
   attributed; do not collapse disagreement into consensus.
 
-### Event reconstruction
+#### Event reconstruction
 
 - Groups: `timeline`, `causal_links`, `uncertainties`.
 - Template: `listen/listen-lens-events`.
@@ -316,7 +322,7 @@ and validation groups, added through skill maintenance.
   between events, and the uncertainties and gaps. Timestamps come from rows,
   not inference; undated events are flagged, not placed.
 
-### Perspectives
+#### Perspectives
 
 A run also selects one perspective (closed set), recorded with the map and
 passed to the lens template. It frames interpretation and later composition,
@@ -329,7 +335,7 @@ never the evidence rules:
 - `domain-advocate`: frame findings for a domain interest the operator names;
   advocacy is labeled, never passed off as the participants' view.
 
-## 3. Select, measure and map
+### 3. Select, measure and map
 
 Select the lens and perspective before mapping (P + operator checkpoint).
 Naming the target and window does not choose the lens: propose a lens and
@@ -473,7 +479,7 @@ permitted error summary. All paths proceed to cleanup.
 {"gate":"WL-conv","case":"bounded-failure","env":{"verdict":"mismatch","iteration":2},"expected":"stop-and-report"}
 ```
 
-## 4. Route into actual consumer intake (P + human gate)
+### 4. Route into actual consumer intake (P + human gate)
 
 After `done` only, assign unique candidate IDs deterministically (category +
 1-based position in the accepted map). Render
@@ -520,7 +526,7 @@ approval reference, actual receipt or error, and `completed`/`blocked`/
 is not completed intake. Do not broaden the action if the bound intake can't
 run. Keep the route brief and approval ledger private unless separately kept.
 
-## 5. Verified local keep/delete (D)
+### 5. Verified local keep/delete (D)
 
 Default to no keeps. Ask for exact eligible files, purpose, destination and
 manifest fields; a transcript/receipt/approval ledger may itself be sensitive.
@@ -560,7 +566,7 @@ grant with its date — to the persistent preflight record with `memory_insert`
 turn as evidence) so the next run starts from knowledge. This record holds no
 message content.
 
-## 6. Compose reply — no dispatch
+### 6. Compose reply — no dispatch
 
 1. **Plan (P):** Agree on one chat or exchange, the message to answer, who the
    reply is for, and what the operator wants it to accomplish. If they don't know

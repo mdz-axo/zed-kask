@@ -864,9 +864,11 @@ Shipping a bundle (operator steps, outside tool execution):
    convenience copy to it (override the download base with
    `HKASK_CORPUS_URL_BASE`). Per-run tags are immutable: never clobber a
    published run's assets — a re-export of the same sealed run derives the
-   same tag and the same hashes. The legacy rolling `corpus-<corpus-id>` tag
-   is frozen at the last pre-versioning run for installers that predate
-   `release_tag`; leave it in place.
+   same tag and the same hashes. Per-run tags are the only published form;
+   the legacy rolling `corpus-<corpus-id>` tag is retired and is not
+   recreated. Once a new release verifies, prune superseded per-run tags
+   and local DB copies, keeping the active calibration DB and the run-record
+   audit files (operator retention ruling 2026-12-15).
 3. The installer's corpus stage (`install_corpus_bundle` in
    `kask/scripts/build/install-common.sh`, driven by `install.sh`) downloads
    each asset from the manifest's `release_tag` (falling back to the legacy
@@ -884,6 +886,35 @@ the bundle's declared key — the same checks for every shipped corpus. Updating
 corpus flows through the same path: rebuild, re-seal, re-export, commit the new
 `bundle.json`, re-upload the release. Never hand-copy a sealed run to another
 machine or hand-edit `federated-sources.json`.
+
+**Local-only corpora (no release).** A corpus that stays on this machine does
+not need export or a release. Register the sealed run directly:
+`bash kask/scripts/build/register-local-corpus.sh --source-id <id>
+--display-name <name> --run-dir <sealed-run-dir> [--index-name fine]`.
+The script validates the run-identity self-hash, the representations manifest
+digest, the per-index database digest, and the WAL state, then writes the same
+source spec the curator admits (local sealed-source branch, opened under the
+machine passphrase). It replaces only its own id, preserves every other
+source, and refuses to overwrite a release-materialized source without
+`--force`. Verify with `curator_federated_search` after the next curator
+launch; the Settings picker controls chat auto-injection only.
+
+The sealed source's embedding model must be compatible with the curator's
+query model (`kask.models.embedding_model` → `kask.corpus.embedding_model`,
+injected as `HKASK_EMBEDDING_MODEL`). The script warns when that environment
+value is set and incompatible; pass `--expect-query-model <model>` to make
+the prerequisite a hard gate. Provider routing prefixes (`openrouter/`,
+`deepinfra/`, `runpod/`, `ollama/`) and case are normalized, but the sealed
+dimension and row-level model identity still apply. A mismatch surfaces as
+the source's `incompatible` status in `curator_federated_search`.
+
+A local sealed source is bound to its exact database bytes and the machine
+passphrase, so there is no in-place refresh: re-run the pipeline to a new
+sealed run and re-register the same `--source-id` (the old run directory
+remains for deliberate cleanup). Share a corpus by exporting a bundle with
+`corpus_export_bundle` and installing it from a `file://` layout or a
+per-run release — never by copying the local database, which cannot be
+admitted on another machine.
 
 The installer is idempotent by run identity: before downloading anything it
 checks the machine's existing federated registration — a registration naming

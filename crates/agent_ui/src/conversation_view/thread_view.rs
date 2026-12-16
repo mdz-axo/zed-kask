@@ -11086,6 +11086,8 @@ impl ThreadView {
         authorization_kind: Option<acp_thread::AuthorizationKind>,
         cx: &Context<Self>,
     ) -> Div {
+        // ActionChoice requires an explicit offered option; a permission-kind
+        // shortcut would be a no-op, so do not advertise it.
         let keyboard_actions =
             authorization_kind != Some(acp_thread::AuthorizationKind::ActionChoice);
         let selection = self
@@ -11470,6 +11472,12 @@ impl ThreadView {
             .into_any_element()
     }
 
+    /// The permission action a button may advertise as its keybinding.
+    ///
+    /// ActionChoice options are explicit human decisions: a generic
+    /// AllowOnce/RejectOnce action would select an outcome the user did not
+    /// choose, so those buttons carry no keybinding hint. Ordinary permission
+    /// grants keep their shortcuts.
     pub(super) fn permission_option_action(
         authorization_kind: Option<acp_thread::AuthorizationKind>,
         option_id: &acp_v2::PermissionOptionId,
@@ -12413,8 +12421,31 @@ impl ThreadView {
             window,
             cx,
         );
+        // A durable spawn_agent approval is a legacy tool-call authorization,
+        // not a generic permission. The subagent card must surface it; without
+        // these buttons the prompt is installed but invisible in the panel.
+        let permission_buttons = tool_call
+            .authorization_id()
+            .and_then(|id| self.thread.read(cx).permission_request(id))
+            .map(|request| {
+                self.render_permission_buttons(
+                    self.thread.read(cx).session_id().clone(),
+                    self.is_first_tool_call(active_session_id, &tool_call.id, cx),
+                    request,
+                    entry_ix,
+                    focus_handle,
+                    self.sandbox_confusables_block_allow(tool_call, cx),
+                    cx,
+                )
+                .debug_selector(|| format!("subagent-permission-buttons-{}", tool_call.id.0))
+            });
 
-        v_flex().mx_5().my_1p5().gap_3().child(content)
+        v_flex()
+            .mx_5()
+            .my_1p5()
+            .gap_3()
+            .child(content)
+            .children(permission_buttons)
     }
 
     fn render_subagent_card(

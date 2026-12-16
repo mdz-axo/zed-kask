@@ -5319,7 +5319,7 @@ async fn test_streaming_tool_completes_when_llm_stream_ends_without_final_input(
 
     // Send a stream error WITHOUT ever sending is_input_complete = true.
     // Before the fix, this would deadlock: the tool waits for more partials
-    // (or cancellation), run_turn_internal waits for the tool, and the sender
+    // (or cancellation), the turn loop waits for the tool, and the sender
     // keeping the channel open lives inside RunningTurn.
     fake.send_last_error(
         &model,
@@ -5332,7 +5332,7 @@ async fn test_streaming_tool_completes_when_llm_stream_ends_without_final_input(
     );
     fake.end_last(&model);
 
-    // Advance past the retry delay so run_turn_internal retries.
+    // Advance past the retry delay so the turn loop retries.
     cx.executor()
         .advance_clock(crate::maximum_retry_delay_with_jitter(Duration::from_secs(
             5,
@@ -5524,7 +5524,7 @@ async fn test_non_streaming_tool_partial_input_then_retryable_error_flushes_prov
     );
     fake.end_last(&model);
 
-    // Advance past the retry delay so run_turn_internal retries.
+    // Advance past the retry delay so the turn loop retries.
     // The retry uses exponential_backoff(1) = 5s + jitter (up to 10% = 0.5s).
     // Advance by 6s to clear the jitter window.
     cx.executor().advance_clock(Duration::from_secs(6));
@@ -6248,6 +6248,12 @@ async fn private_local_model_integration_persists_memory_reports_provenance_and_
     struct TestPrivateMemory {
         stored: std::sync::Mutex<Vec<String>>,
         fail_writes: std::sync::atomic::AtomicBool,
+        /// Thread ids this test owns; injection is scoped to them so a
+        /// concurrently running request-building test never receives this
+        /// test's stored notes through the process-global injector (the
+        /// InertInjector precedent — the `!injected.is_empty()` guard
+        /// splices nothing for foreign threads).
+        owned_thread_ids: std::sync::Mutex<Vec<String>>,
     }
 
     impl crate::ThreadMemoryPort for TestPrivateMemory {
@@ -6279,13 +6285,19 @@ async fn private_local_model_integration_persists_memory_reports_provenance_and_
     impl crate::ContextInjector for TestPrivateMemory {
         fn inject_context(
             &self,
-            _thread_id: &str,
+            thread_id: &str,
             _user_prompt: &str,
             private_context: bool,
         ) -> std::pin::Pin<
             Box<dyn std::future::Future<Output = Vec<crate::InjectedContextMessage>> + Send + '_>,
         > {
-            let notes = if private_context {
+            let owned = self
+                .owned_thread_ids
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id == thread_id);
+            let notes = if private_context && owned {
                 self.stored.lock().unwrap().clone()
             } else {
                 Vec::new()
@@ -6325,6 +6337,7 @@ async fn private_local_model_integration_persists_memory_reports_provenance_and_
     let memory = Arc::new(TestPrivateMemory {
         stored: std::sync::Mutex::new(Vec::new()),
         fail_writes: std::sync::atomic::AtomicBool::new(false),
+        owned_thread_ids: std::sync::Mutex::new(Vec::new()),
     });
     crate::set_memory_port(Some(memory.clone()));
     crate::set_context_injector(Some(memory.clone()));
@@ -6353,6 +6366,13 @@ async fn private_local_model_integration_persists_memory_reports_provenance_and_
         thread.set_private_inference(true, cx);
         thread
     });
+
+    // The injector serves only this test's threads (see TestPrivateMemory).
+    memory
+        .owned_thread_ids
+        .lock()
+        .unwrap()
+        .push(thread.read_with(cx, |thread, _| thread.id().to_string()));
 
     // (1) Explicit private-memory write + (2) verified provenance on locked qwen3:1.7b.
     let msg_id_1 = ClientUserMessageId::new();
@@ -6798,7 +6818,7 @@ async fn nostr_client_server_tools_are_absent_on_private_threads(cx: &mut TestAp
 
 /// zed-kask: D100 (review finding F2) — the mark-change-mid-turn
 /// interaction on the tool perimeter. The perimeter is re-evaluated per
-/// REQUEST ITERATION (`refresh_turn_tools` inside `run_turn_internal`),
+/// REQUEST ITERATION (`refresh_turn_tools` inside `turn_loop::run_turn`),
 /// tighter than the register's "per turn": a mark flipped while a turn
 /// runs still leaves the pre-flip tool map live for the rest of the
 /// current iteration (pinned here — `has_tool` stays true across the
