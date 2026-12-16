@@ -5472,10 +5472,9 @@ async fn test_non_streaming_tool_partial_input_then_max_tokens_gets_canceled_mes
 
 #[gpui::test]
 async fn test_empty_completion_ends_turn_without_agent_message(cx: &mut TestAppContext) {
-    // Characterization (BH-003): a provider stream that ends with no content
-    // and no tool calls currently ends the turn silently — no agent message,
-    // no warning, and a normal EndTurn stop. Pins current behavior; a fix
-    // must update this test.
+    // BH-003: a provider stream that ends with no content and no tool calls is
+    // a provider failure, not a normal end turn. The turn retries once, then
+    // fails with a visible error.
     init_test(cx);
 
     let ThreadTest {
@@ -5497,8 +5496,20 @@ async fn test_empty_completion_ends_turn_without_agent_message(cx: &mut TestAppC
 
     thread.read_with(cx, |thread, _cx| {
         assert!(
+            !thread.is_turn_complete(),
+            "the first empty completion schedules one retry"
+        );
+    });
+
+    cx.executor().advance_clock(Duration::from_secs(6));
+    cx.run_until_parked();
+    fake.end_last(&model);
+    cx.run_until_parked();
+
+    thread.read_with(cx, |thread, _cx| {
+        assert!(
             thread.is_turn_complete(),
-            "empty stream should end the turn"
+            "the retry's empty completion fails the turn"
         );
         assert_eq!(
             thread
@@ -5507,20 +5518,21 @@ async fn test_empty_completion_ends_turn_without_agent_message(cx: &mut TestAppC
                 .filter(|message| matches!(message.as_ref(), Message::Agent(_)))
                 .count(),
             0,
-            "empty completion currently produces no agent message"
+            "empty completions still produce no agent message"
         );
     });
 
-    let stop_reasons: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+    let errors: Vec<String> = std::iter::from_fn(|| events.try_recv().ok())
         .filter_map(|event| match event {
-            Ok(ThreadEvent::Stop(reason)) => Some(reason),
+            Err(error) => Some(error.to_string()),
             _ => None,
         })
         .collect();
-    assert_eq!(
-        stop_reasons,
-        vec![acp_v2::StopReason::EndTurn],
-        "empty completion currently ends with a normal EndTurn"
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("ended unexpectedly")),
+        "the empty completion must surface a visible error, got: {errors:?}"
     );
 }
 
@@ -5528,11 +5540,8 @@ async fn test_empty_completion_ends_turn_without_agent_message(cx: &mut TestAppC
 async fn test_non_streaming_tool_partial_input_then_clean_eof_gets_user_canceled_message(
     cx: &mut TestAppContext,
 ) {
-    // Characterization (BH-004): a provider stream that ends cleanly
-    // mid-tool-call (no error, no Stop event) currently leaves
-    // PendingToolInterruption::None, so the synthetic result says
-    // "Tool canceled by user" and the turn ends normally. Pins current
-    // behavior; a fix must update this test.
+    // BH-004: a provider stream that ends cleanly mid-tool-call (no error,
+    // no Stop event) must be attributed to the stream ending, not to the user.
     init_test(cx);
     always_allow_tools(cx);
 
@@ -5582,8 +5591,8 @@ async fn test_non_streaming_tool_partial_input_then_clean_eof_gets_user_canceled
         assert!(tool_result.is_error);
         assert_eq!(
             tool_result.text_contents(),
-            "Tool canceled by user",
-            "clean EOF mid-tool-call currently misattributes the interruption to the user"
+            "Tool call was interrupted because the provider's response stream ended before the tool input was complete; the call did not run. The user canceled nothing. Re-issue the tool call.",
+            "clean EOF mid-tool-call must be attributed to the stream ending, not the user"
         );
     });
 
@@ -5596,7 +5605,7 @@ async fn test_non_streaming_tool_partial_input_then_clean_eof_gets_user_canceled
     assert_eq!(
         stop_reasons,
         vec![acp_v2::StopReason::EndTurn],
-        "clean EOF mid-tool-call currently ends with a normal EndTurn"
+        "the stream-ended turn still terminates; the model-facing cause is the fix"
     );
 }
 

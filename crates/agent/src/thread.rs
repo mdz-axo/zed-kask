@@ -98,6 +98,12 @@ const TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE: &str = "Tool call was interru
 /// tool call but before the tool input completed. Distinct from user
 /// cancellation and output truncation so the model does not infer either.
 const TOOL_PROVIDER_STREAM_FAILED_MESSAGE: &str = "Tool call was interrupted because the provider's response stream failed before the tool input was complete; the call did not run. The user canceled nothing. Re-issue the tool call.";
+/// Used when the provider's stream ended cleanly (no error, no terminal Stop
+/// event) while a tool call's input was still incomplete. Distinct from user
+/// cancellation, output truncation, and a provider stream error: the call did
+/// not run because the stream stopped arriving, not because the user stopped
+/// it or the model hit a limit.
+const TOOL_STREAM_ENDED_MESSAGE: &str = "Tool call was interrupted because the provider's response stream ended before the tool input was complete; the call did not run. The user canceled nothing. Re-issue the tool call.";
 pub(crate) const FOLLOW_UP_PERMISSION_DENIED_OPTION_ID: &str = "follow_up_permission_denied";
 
 /// The error string `ToolInput::recv()` returns when the channel closes without
@@ -134,6 +140,7 @@ fn pending_tool_interruption_message(cause: PendingToolInterruption) -> &'static
         PendingToolInterruption::OutputTruncated => TOOL_TRUNCATED_MESSAGE,
         PendingToolInterruption::SiblingToolFailed => TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE,
         PendingToolInterruption::ProviderStreamFailed => TOOL_PROVIDER_STREAM_FAILED_MESSAGE,
+        PendingToolInterruption::StreamEnded => TOOL_STREAM_ENDED_MESSAGE,
     }
 }
 pub const MAX_TOOL_NAME_LENGTH: usize = 64;
@@ -2480,6 +2487,7 @@ impl Thread {
             || message == TOOL_TRUNCATED_MESSAGE
             || message == TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE
             || message == TOOL_PROVIDER_STREAM_FAILED_MESSAGE
+            || message == TOOL_STREAM_ENDED_MESSAGE
     }
 
     /// A synthetic interruption result is model-facing only: the tool never
@@ -6859,6 +6867,21 @@ impl Thread {
 
     fn pending_message(&mut self) -> &mut AgentMessage {
         self.pending_message.get_or_insert_default()
+    }
+
+    /// Whether the pending message carries a tool use whose input never
+    /// completed — the state a stream leaves behind when it ends mid-tool-call
+    /// (whether the tool streams input or not). A complete tool use awaiting
+    /// execution is not interrupted: its turn continues to the tool result.
+    pub(crate) fn has_incomplete_tool_use(&self) -> bool {
+        self.pending_message.as_ref().is_some_and(|message| {
+            message.content.iter().any(|content| match content {
+                AgentMessageContent::ToolUse(tool_use) => {
+                    !tool_use.is_input_complete && !message.tool_results.contains_key(&tool_use.id)
+                }
+                _ => false,
+            })
+        })
     }
 
     pub(crate) fn flush_pending_message(&mut self, cx: &mut Context<Self>) {
@@ -19004,6 +19027,7 @@ mod tests {
             TOOL_TRUNCATED_MESSAGE,
             TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE,
             TOOL_PROVIDER_STREAM_FAILED_MESSAGE,
+            TOOL_STREAM_ENDED_MESSAGE,
         ] {
             let result = LanguageModelToolResult {
                 tool_use_id: LanguageModelToolUseId::from("interrupted-tool-id"),

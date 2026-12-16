@@ -70,6 +70,7 @@ pub(crate) enum PendingToolInterruption {
     OutputTruncated,
     SiblingToolFailed,
     ProviderStreamFailed,
+    StreamEnded,
 }
 
 /// All kask-specific per-thread state. Created with `new()` for both
@@ -453,6 +454,16 @@ impl KaskThreadState {
     pub fn on_provider_stream_failed(&mut self) {
         if self.pending_tool_interruption == PendingToolInterruption::None {
             self.pending_tool_interruption = PendingToolInterruption::ProviderStreamFailed;
+        }
+    }
+
+    /// Record that the provider's stream ended cleanly (no error, no terminal
+    /// Stop event) while a tool call's input was still incomplete. The call did
+    /// not run; this is not user cancellation or output truncation. More
+    /// specific causes (truncation or sibling failure) win.
+    pub fn on_stream_ended(&mut self) {
+        if self.pending_tool_interruption == PendingToolInterruption::None {
+            self.pending_tool_interruption = PendingToolInterruption::StreamEnded;
         }
     }
 

@@ -18,9 +18,10 @@ use futures::stream::{self, FuturesUnordered};
 use futures::{FutureExt, StreamExt};
 use gpui::{AsyncApp, SharedString, Task, WeakEntity};
 use language_model::{
-    CompletionIntent, LanguageModel, LanguageModelCompletionError, LanguageModelProvider,
-    LanguageModelRegistry, LanguageModelRequest, LanguageModelRequestMessage,
-    LanguageModelToolResult, MessageContent, ProviderErrorCategory, Role,
+    CompletionIntent, LanguageModel, LanguageModelCompletionError, LanguageModelCompletionEvent,
+    LanguageModelProvider, LanguageModelRegistry, LanguageModelRequest,
+    LanguageModelRequestMessage, LanguageModelToolResult, MessageContent, ProviderErrorCategory,
+    Role,
 };
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -580,6 +581,20 @@ pub(crate) struct StreamOutcome {
     pub(crate) cancelled: bool,
 }
 
+/// Whether a completion event carries user-visible output (text, reasoning,
+/// or a tool call). Metadata events (Started/Queued/Stop/Usage/etc.) do not
+/// count: a stream that produces only metadata is an empty completion.
+fn is_output_event(event: &LanguageModelCompletionEvent) -> bool {
+    matches!(
+        event,
+        LanguageModelCompletionEvent::Text(_)
+            | LanguageModelCompletionEvent::Thinking { .. }
+            | LanguageModelCompletionEvent::RedactedThinking { .. }
+            | LanguageModelCompletionEvent::ToolUse(_)
+            | LanguageModelCompletionEvent::ToolUseJsonParseError { .. }
+    )
+}
+
 /// The stream leg: race the completion-stream establishment against its
 /// timeout, then race stream events against tool results, cancellation, and
 /// the idle timer, processing events in batches. Drops the stream (releasing
@@ -593,6 +608,7 @@ pub(crate) async fn stream_completion_events(
     model: &LanguageModel,
     provider: Result<Arc<dyn LanguageModelProvider>, LanguageModelCompletionError>,
     request: LanguageModelRequest,
+    is_tool_result_continuation: bool,
     cx: &mut AsyncApp,
 ) -> Result<StreamOutcome> {
     let timeouts = crate::thread::completion_stream_timeouts(&model);
@@ -653,6 +669,8 @@ pub(crate) async fn stream_completion_events(
     let mut early_tool_results: Vec<(usize, LanguageModelToolResult)> = Vec::new();
     let mut refusal_error = None;
     let mut received_any_event = false;
+    let mut received_terminal_stop = false;
+    let mut received_output = false;
     let mut idle_timer = cx.background_executor().timer(timeouts.first_event).fuse();
     if !cancelled && error.is_none() {
         loop {
@@ -756,12 +774,28 @@ pub(crate) async fn stream_completion_events(
             let Some(first_event) = first_event else {
                 break;
             };
+            if let Ok(event) = &first_event {
+                if matches!(event, LanguageModelCompletionEvent::Stop(_)) {
+                    received_terminal_stop = true;
+                }
+                if is_output_event(event) {
+                    received_output = true;
+                }
+            }
             received_any_event = true;
             idle_timer = cx.background_executor().timer(timeouts.idle).fuse();
 
             // Collect all immediately available events to process as a batch
             let mut batch = vec![first_event];
             while let Some(event) = events.next().now_or_never().flatten() {
+                if let Ok(inner) = &event {
+                    if matches!(inner, LanguageModelCompletionEvent::Stop(_)) {
+                        received_terminal_stop = true;
+                    }
+                    if is_output_event(inner) {
+                        received_output = true;
+                    }
+                }
                 batch.push(event);
             }
 
@@ -845,6 +879,14 @@ pub(crate) async fn stream_completion_events(
     let truncated = error
         .as_ref()
         .is_some_and(crate::kask_thread_state::KaskThreadState::is_tool_call_truncation);
+    // Whether the stream ended with tool input still incomplete. Captured
+    // before the drain below removes the senders. The pending message covers
+    // non-streaming tools, whose partial input is stored there directly;
+    // streaming tools also leave their unresolved tool use in it. Complete
+    // tool calls awaiting execution are not interrupted input.
+    let had_incomplete_tool_input = this
+        .read_with(cx, |this, _| this.has_incomplete_tool_use())
+        .unwrap_or(false);
     this.update(cx, |this, _cx| {
         if &this.prompt_id != prompt_id {
             return;
@@ -864,6 +906,32 @@ pub(crate) async fn stream_completion_events(
             running_turn.streaming_tool_inputs.drain();
         }
     })?;
+
+    // A clean end-of-stream that never delivered a terminal Stop event is not
+    // a normal completion: if a tool call's input is still pending, record
+    // that the stream ended so it is not misreported as user cancellation.
+    // More specific causes (truncation, sibling failure) keep precedence.
+    if !cancelled && error.is_none() && !received_terminal_stop && had_incomplete_tool_input {
+        this.update(cx, |this, _| this.kask.on_stream_ended())?;
+    }
+
+    // A user-prompt stream that completes without any user-visible output is
+    // a provider failure, not a normal end turn: surface it through the
+    // retry/error path (one bounded retry, then a visible error) instead of
+    // the silent prompt → silence → nothing signature. A tool-result
+    // continuation is exempt: after tools have run, an empty continuation is
+    // a legitimate end of the turn.
+    if !cancelled
+        && error.is_none()
+        && refusal_error.is_none()
+        && !received_terminal_stop
+        && !received_output
+        && !is_tool_result_continuation
+    {
+        error = Some(LanguageModelCompletionError::StreamEndedUnexpectedly {
+            provider: model.provider_name(),
+        });
+    }
 
     Ok(StreamOutcome {
         tool_results,
@@ -1139,6 +1207,7 @@ pub(crate) async fn run_turn(
             &model,
             provider,
             request,
+            intent == CompletionIntent::ToolResults,
             cx,
         )
         .await?;
