@@ -1,7 +1,7 @@
 ---
 title: "Compaction Pipeline Specification"
 audience: [developers, architects, agents]
-last_updated: 2026-12-15
+last_updated: 2026-12-16
 version: "1.3.0"
 status: "Active"
 domain: "Core"
@@ -93,7 +93,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-COMPACTION-001
 verified_date: 2026-12-15
-verified_against: crates/agent/src/thread.rs:3885@Thread::compact; crates/agent/src/thread.rs:4720@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:4791@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5149@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:143@plan_compaction; crates/agent/src/kask_compaction.rs:238@plan_two_half_compaction; crates/agent/src/kask_compaction.rs:341@merge_batches
+verified_against: crates/agent/src/thread.rs:3885@Thread::compact; crates/agent/src/thread.rs:4727@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:4798@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5149@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:143@plan_compaction; crates/agent/src/kask_compaction.rs:238@plan_two_half_compaction; crates/agent/src/kask_compaction.rs:341@merge_batches
 status: VERIFIED
 -->
 

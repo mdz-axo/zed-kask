@@ -147,7 +147,7 @@ clone_repo() {
 download_file() {
     local url="$1" destination="$2"
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --retry 2 -o "$destination" "$url"
+        curl "${CURL_BOUND_ARGS[@]}" -fsSL --retry 2 -o "$destination" "$url"
     elif command -v wget >/dev/null 2>&1; then
         wget -qO "$destination" "$url"
     else
@@ -326,7 +326,8 @@ install_rust() {
                 # Rustup is present but has no usable default toolchain.
                 rustup default stable
             else
-                curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+                curl "${CURL_BOUND_ARGS[@]}" --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+                            | sh -s -- -y --default-toolchain stable
                 if [ -f "$HOME/.cargo/env" ]; then
                     # shellcheck disable=SC1091
                     source "$HOME/.cargo/env"

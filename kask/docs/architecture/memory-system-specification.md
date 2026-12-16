@@ -1,7 +1,7 @@
 ---
 title: "Memory System Specification"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-09
+last_updated: 2026-12-16
 version: "5.4.1"
 status: "Active"
 domain: "Lifecycle"
@@ -794,7 +794,7 @@ write, so it is deleted on the next tick, not deferred by the gate.
 
 **Source:** `kask/mcp-servers/hkask-mcp-curator/src/distillation.rs`
 (spawn `:165`, core `distill_store` `:408`), started from the server
-factory (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1969@run`).
+factory (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1989@run`).
 
 The `curator_memory_extract` tool is on-demand ALWAYS-mode learning: an
 agent lists a thread's turns and inserts the lessons worth keeping. The

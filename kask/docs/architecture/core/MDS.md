@@ -1,7 +1,7 @@
 ---
 title: "MDS — Minimal Domain Specification"
 audience: [architects, developers, agents]
-last_updated: 2026-12-11
+last_updated: 2026-12-16
 version: "0.45.2"
 status: "Active"
 domain: "Cross-cutting"
@@ -286,7 +286,7 @@ threat_model:
 capability_separation:
   - "Tool authority is a list the calling party does not write: the parent-held delegation grant (minted from `kask.mcp.delegated_tools` at `kask_bridge/src/delegation_grants.rs:16`, revocable before unload) intersected with the request's tool narrowing at the inference IPC `create_worktree_thread` dispatch (fail-closed on a missing narrowing, `kask_bridge/src/inference_ipc_server.rs:954-961`), and the per-server MCP env/credential allowlists"
   - "`McpRuntime::invoke` performs NO per-call authorization — it meters the call against the agent's per-window runaway ceiling, dispatches, and emits the span. Its `agent: WebID` is an accounting identity, not a credential"
-  - "Information flow is NOT gated. Defense Layer 5 is absent by decision, as Layer 3 is — treat every tool path as taint-unaware"
+  - "Information flow is not enforced by default. S1 sensors are observe-only and the prototype sanitizer is default-off (kask/crates/kask_bridge/src/settings.rs:115-118,1565-1569); treat every tool path as unenforced"
   - "Removed 2026-08-12: the per-call DelegationToken capability match (it compared a caller-supplied value against itself). Do not re-add a per-call authorization argument to `McpRuntime::invoke`"
   - "Removed 2026-08-12: the FIDES Source→Sink taint check on `ToolInfo.taint` (both inputs were constants, so it could not deny). This is now an absence check; do not re-add the machinery without live inputs and a test proving a real block"
 
@@ -539,7 +539,7 @@ other than the caller being checked; the rows below satisfy that.
 | Delegated tool dispatch | The parent-held grant (`kask/crates/kask_bridge/src/delegation_grants.rs:16`) intersected with the request's tool narrowing at the inference IPC `create_worktree_thread` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:954-961`), fail-closed on a missing narrowing, enforced before the sibling thread is created | P4 |
 | Per-agent tool reach | The granted ceiling derived from the parent grant and the requested narrowing (`kask/crates/kask_bridge/src/delegation_grants.rs:67` `worktree_tools`) — an empty list deliberately creates an inference-only child, never grant-all | P4 |
 | Per-server credentials | Per-server MCP env / credential allowlists (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS` and `kask/crates/kask_bridge/src/mcp_servers/env.rs:295@build_mcp_server_env`) | P1 |
-| Information flow | **None — absent by decision.** Defense Layer 5 (information-flow control) is not implemented; treat every tool path as taint-unaware | P4 |
+| Information flow | **No enforcement — absent by decision.** Defense Layer 5 is not a production control: S1 sensors are observe-only (`kask/crates/hkask-mcp/src/runtime.rs:1951`, `crates/agent/src/tools/tool_permissions.rs:25`) and the prototype sanitizer is default-off (`kask/crates/kask_bridge/src/settings.rs:115-118,1565-1569`). Treat tool paths as unenforced | P4 |
 | MCP server isolation | Child processes over stdio, owned by `McpRuntime`; server crates do not link Zed crates (`kask/crates/hkask-mcp/src/runtime.rs`) | P1 |
 | Runaway-loop bounds | Per-window call ceiling charged in `McpRuntime::invoke` (`EnergyBudgetExceeded`, fail-open on an unseeded agent). Breakers and meters, **not** authorization. | P4 |
 | Sovereignty keys | `hkask-keystore` uses `oo7::Keyring` directly for its `kask://credentials/` entries (`kask/crates/hkask-keystore/Cargo.toml:12-16`; `kask/crates/hkask-keystore/src/keychain.rs:33-34,133-161`) | P1 |

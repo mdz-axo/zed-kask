@@ -122,12 +122,12 @@ The 2026-12-09 release-prep pass removed six implemented or point-in-time resear
 
 ## Verification gate
 
-- [x] Seven-field YAML frontmatter (`title`, `audience`, `last_updated`, `version`, `status`, `domain`, `mds_categories`) with normalized canonical `status` (`Active`, `Draft`, or `Proposed`) is present on every Markdown document (`check-docs-frontmatter.sh` green across all 70 Markdown files, 2026-12-13).
+- [x] Seven-field YAML frontmatter (`title`, `audience`, `last_updated`, `version`, `status`, `domain`, `mds_categories`) with normalized canonical `status` (`Active`, `Draft`, or `Proposed`) is present on every Markdown document (re-swept 2026-12-16 across all 75 Markdown files; the one non-canonical `Implemented; evaluation pending` plan status was normalized to `Active`).
 - [x] Current-state Mermaid alignment satisfies `DOCUMENTATION_STANDARDS.md` §4 (`77 fences = 77 records = 77 index rows`, zero `TOMBSTONED` table rows, zero inline HTML); the two Git-Nostr records were verified 2026-12-13, and every other record retains its own verification date.
 - [x] Internal links target retained documents — zero broken relative links across all Markdown files (re-swept 2026-12-05 after the WoN/rubric recomposition).
 - [x] Diagram metadata has unique-ID/location registry parity (77 records; `DIAG-BRIDGE-008` and `DIAG-NOSTR-GIT-001` verified 2026-12-13).
 - [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (re-checked 2026-12-09 for the release-prep recomposition and the 48-hour alert/regulation surface shifts; the full-corpus sweep records `0 rotted`, `0 @sym mismatches`, `0 anchor errors`).
-- [x] Document count is 76 in the tracked tree (measured 2026-12-15: 75 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
+- [x] Document count is 76 in the tracked tree (re-measured 2026-12-16: 75 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap lowered 2026-12-01 (working target 70). The 2026-12-16 release-prep pass kept the count flat while realigning the installer, git-nostr, curator `reg_query`, and IFC observe-only claims, and normalized the one non-canonical plan status.
 
 ## See also
 

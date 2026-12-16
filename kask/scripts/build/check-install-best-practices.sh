@@ -137,6 +137,28 @@ if ! grep -q 'sha256sum -c "$archive_name.sha256"' "$IBP_SCRIPTS_DIR/install.sh"
     fail "install.sh: the binary install path must verify the release SHA-256 before extraction"
 fi
 
+# A6c. Every outbound curl in the install path carries the bounded
+# connect/stall arguments (a stalled multi-hundred-MB download must not hang
+# the installer forever). The usage examples live in install.sh's help
+# heredoc, so the scan skips that block; every other line-start curl is code,
+# including the curl|bash bootstrap in script/install.sh. The exemption is
+# structural, not URL-based — a raw.githubusercontent.com URL is not evidence
+# that a line is documentation.
+install_curl_lines() {
+    awk '
+        /^[[:space:]]*cat <</ && /EOF/ { in_help = 1; next }
+        in_help { if ($0 ~ /^EOF[[:space:]]*$/) in_help = 0; next }
+        /^[[:space:]]*curl / { print FILENAME ":" FNR ":" $0 }
+    ' "$IBP_SCRIPTS_DIR/install.sh" "$IBP_SCRIPTS_DIR/install-common.sh" \
+        "$IBP_REPO_ROOT/script/install.sh"
+}
+while IFS= read -r hit; do
+    case "$hit" in
+        *CURL_BOUND_ARGS*) ;;
+        *) fail "install path has an unbounded curl (missing CURL_BOUND_ARGS): $hit" ;;
+    esac
+done < <(install_curl_lines)
+
 # A7. Registry integrity: every committed bundle.json is well-formed —
 # required fields, a safe per-run release_tag, safe asset names, 64-hex
 # sha256 pins, at least one database part, and exactly one of each metadata
@@ -563,6 +585,99 @@ if [ "$rc" -eq 0 ]; then
 fi
 if ! grep -q "index_name must be a non-empty safe index name" <<<"$out"; then
     fail "B11: the malformed index_name did not produce its named error"
+fi
+
+# --- B13. Bundle path components cannot traverse --------------------------
+# source_id reaches `$home/$source_id.db` and asset names reach
+# `staging/$name`; a `../` component must fail closed before any write.
+write_bundle_run "$RUN_A"
+jq '.source_id = "../../escaped"' "$bundle" > "$bundle.tmp" && mv "$bundle.tmp" "$bundle"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B13: a path-shaped source_id was accepted"
+fi
+if ! grep -q "source_id must be a single safe path component" <<<"$out"; then
+    fail "B13: the traversing source_id did not produce its named error"
+fi
+if [ -e "$XDG_DATA_HOME/zed-kask/agents/escaped.db" ]; then
+    fail "B13: a traversing source_id wrote outside the corpus home"
+fi
+
+write_bundle_run "$RUN_A"
+rm -f "$db"
+rm -rf "$staging"
+jq '.assets[0].name = "../../../escaped-asset"' "$bundle" > "$bundle.tmp" && mv "$bundle.tmp" "$bundle"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B13: a path-shaped asset name was accepted"
+fi
+if ! grep -q "asset name '../../../escaped-asset' must be a single safe path component" <<<"$out"; then
+    fail "B13: the traversing asset name did not produce its named error"
+fi
+if [ -e "$XDG_DATA_HOME/zed-kask/agents/escaped-asset" ]; then
+    fail "B13: a traversing asset name wrote outside the staging directory"
+fi
+
+set +e
+out="$(install_corpus_bundle "../.." "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B13: a path-shaped corpus id was accepted"
+fi
+if ! grep -q "corpus id must be a single safe path component" <<<"$out"; then
+    fail "B13: the traversing corpus id did not produce its named error"
+fi
+
+# A line-oriented validator would accept a traversal hidden on a second
+# line, so B13 also pins the whole-string matcher.
+multiline_id="$(printf 'x\n/../../../../escaped-corpus')"
+set +e
+out="$(install_corpus_bundle "$multiline_id" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B13: a multi-line corpus id was accepted"
+fi
+if ! grep -q "corpus id must be a single safe path component" <<<"$out"; then
+    fail "B13: the multi-line corpus id did not produce its named error"
+fi
+
+write_bundle_run "$RUN_A"
+rm -f "$db"
+rm -rf "$staging"
+multiline_name="$(printf 'x\n../../../escaped-asset')"
+jq --arg name "$multiline_name" '.assets[0].name = $name' "$bundle" > "$bundle.tmp" && mv "$bundle.tmp" "$bundle"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B13: a multi-line asset name was accepted"
+fi
+if ! grep -q "must be a single safe path component" <<<"$out"; then
+    fail "B13: the multi-line asset name did not produce its named error"
+fi
+
+write_bundle_run "$RUN_A"
+rm -f "$db"
+rm -rf "$staging"
+jq '.assets[0].name = ""' "$bundle" > "$bundle.tmp" && mv "$bundle.tmp" "$bundle"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B13: an empty asset name was accepted"
+fi
+if ! grep -q "asset name '<empty>' must be a single safe path component" <<<"$out"; then
+    fail "B13: the empty asset name did not produce its named error"
 fi
 
 # --- B12. HKASK_DATA_DIR is the install target, matching the runtime -------

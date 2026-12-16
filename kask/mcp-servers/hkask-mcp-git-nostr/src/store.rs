@@ -289,14 +289,41 @@ impl OperationStore {
         mutate: impl FnOnce(&mut OperationRecord),
     ) -> Result<OperationRecord, StoreError> {
         let mut data = self.lock();
-        let record = data
-            .operations
-            .get_mut(id)
-            .ok_or_else(|| StoreError::NotFound(id.to_string()))?;
-        mutate(record);
-        let snapshot = record.clone();
-        self.persist(&data)?;
+        let (previous, snapshot) = {
+            let record = data
+                .operations
+                .get_mut(id)
+                .ok_or_else(|| StoreError::NotFound(id.to_string()))?;
+            let previous = record.clone();
+            mutate(record);
+            (previous, record.clone())
+        };
+        if let Err(error) = self.persist(&data) {
+            // The mutation is not durable; restore the in-memory record so
+            // a caller that keeps going cannot read a state the disk never
+            // saw. `update_logged` reports the failure to the operator log.
+            if let Some(record) = data.operations.get_mut(id) {
+                *record = previous;
+            }
+            return Err(error);
+        }
         Ok(snapshot)
+    }
+
+    /// Fire-and-forget update for paths that must keep an operation moving
+    /// (progress, stage, terminal state). The durable record is the
+    /// operator's only view of what was published, so a failed update is
+    /// logged rather than dropped.
+    pub fn update_logged(&self, id: &str, mutate: impl FnOnce(&mut OperationRecord)) {
+        if let Err(error) = self.update(id, mutate) {
+            tracing::warn!(
+                target: "hkask.git_nostr",
+                operation = %id,
+                path = %self.path.display(),
+                %error,
+                "operation record update failed; in-memory state was rolled back"
+            );
+        }
     }
 
     /// Never auto-replay interrupted work. A human or the panel must inspect
@@ -387,19 +414,69 @@ pub fn redact_json(value: Value) -> Value {
 
 pub fn redact_url_userinfo(raw: &str) -> String {
     let Ok(mut url) = url::Url::parse(raw) else {
-        return raw.to_string();
+        return redact_url_userinfo_fallback(raw);
     };
     if url.username().is_empty() && url.password().is_none() {
         return raw.to_string();
     }
-    let _ = url.set_username("");
-    let _ = url.set_password(None);
+    // Some URLs cannot be parsed at all (a credentialed `file:` URL fails
+    // with `IdnaError`), and some schemes parse userinfo but reject
+    // stripping it. Both paths must fail closed to a placeholder rather
+    // than persist the credential.
+    let stripped = url.set_username("").is_ok()
+        && url.set_password(None).is_ok()
+        && url.username().is_empty()
+        && url.password().is_none();
+    if !stripped {
+        return "[redacted-url]".to_string();
+    }
     url.to_string()
+}
+
+/// String-level credential redaction for inputs `url::Url` rejects (a
+/// credentialed `file://` URL fails parsing with `IdnaError`, and the raw
+/// string would otherwise be persisted verbatim). Only the authority's
+/// userinfo is replaced; a string with no `scheme://userinfo@` shape is
+/// returned unchanged.
+fn redact_url_userinfo_fallback(raw: &str) -> String {
+    let Some(scheme_end) = raw.find("://") else {
+        return raw.to_string();
+    };
+    let authority_start = scheme_end + 3;
+    let authority_end = raw[authority_start..]
+        .find('/')
+        .map(|offset| authority_start + offset)
+        .unwrap_or(raw.len());
+    let authority = &raw[authority_start..authority_end];
+    let Some(at) = authority.rfind('@') else {
+        return raw.to_string();
+    };
+    if authority[..at].is_empty() {
+        return raw.to_string();
+    }
+    let mut redacted = String::with_capacity(raw.len());
+    redacted.push_str(&raw[..authority_start]);
+    redacted.push_str("[redacted]@");
+    redacted.push_str(&authority[at + 1..]);
+    redacted.push_str(&raw[authority_end..]);
+    redacted
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redacts_credentials_from_urls_the_parser_rejects() {
+        // A credentialed `file:` URL fails to parse (IdnaError), so the
+        // string fallback must keep the credential out of the record.
+        let value = json!({"clone": "file://user:pass@example.com/tmp/repo.git"});
+        let redacted = redact_json(value);
+        assert_eq!(
+            redacted["clone"].as_str().unwrap(),
+            "file://[redacted]@example.com/tmp/repo.git"
+        );
+    }
 
     #[test]
     fn redacts_secrets_and_credentialed_urls() {
@@ -415,6 +492,38 @@ mod tests {
         assert_eq!(redacted["nested"]["keep"], "yes");
         assert_eq!(redacted["clone"], "https://example.com/repo.git");
         assert_eq!(redacted["idempotency_key"], "idem");
+    }
+
+    #[test]
+    fn a_failed_persist_rolls_the_in_memory_record_back() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("operations.json");
+        let mut store = OperationStore::open(path).expect("store opens");
+        let record = OperationRecord::new(
+            "op-1".to_string(),
+            "push",
+            "/tmp/repo".to_string(),
+            json!({}),
+            None,
+        );
+        store.insert(record).expect("insert");
+        let before = store.get("op-1").expect("record present");
+
+        // A path whose parent is a regular file fails create_dir_all, so the
+        // next persist fails after the in-memory mutation.
+        let blocked = dir.path().join("not-a-directory");
+        std::fs::write(&blocked, b"x").expect("blocker file");
+        store.path = blocked.join("operations.json");
+
+        let result = store.update("op-1", |record| {
+            record.state = OperationState::Cancelled;
+        });
+        assert!(result.is_err(), "the persist failure must surface");
+        let after = store.get("op-1").expect("record still present");
+        assert_eq!(
+            after.state, before.state,
+            "a failed persist must not leave memory diverged from disk"
+        );
     }
 
     #[test]

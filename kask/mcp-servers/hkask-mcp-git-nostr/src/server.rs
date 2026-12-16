@@ -200,7 +200,7 @@ impl OperationRunner {
         tokio::spawn(async move {
             let permit = tokio::select! {
                 _ = token.cancelled() => {
-                    let _ = engine.store.update(&task_id, |record| {
+                    engine.store.update_logged(&task_id, |record| {
                         record.state = OperationState::Cancelled;
                         record.finished_at = Some(hkask_types::time::now_rfc3339());
                         record.push_progress("cancelled while queued");
@@ -218,7 +218,7 @@ impl OperationRunner {
             };
             tokio::select! {
                 _ = token.cancelled() => {
-                    let _ = engine.store.update(&task_id, |record| {
+                    engine.store.update_logged(&task_id, |record| {
                         record.state = OperationState::Cancelled;
                         record.finished_at = Some(hkask_types::time::now_rfc3339());
                         record.push_progress("cancelled");

@@ -4200,14 +4200,21 @@ impl Thread {
                 if let Ok(Some(runtime)) =
                     this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())
                 {
-                    if let Ok(merged) =
-                        crate::delegation_runtime::persist_runtime(&runtime, cx).await
-                    {
-                        let _ = this.update(cx, |this, _| {
-                            if let Some(runtime) = this.kask.delegation_runtime_mut().as_mut() {
-                                runtime.execution = merged;
-                            }
-                        });
+                    match crate::delegation_runtime::persist_runtime(&runtime, cx).await {
+                        Ok(merged) => {
+                            let _ = this.update(cx, |this, _| {
+                                if let Some(runtime) =
+                                    this.kask.delegation_runtime_mut().as_mut()
+                                {
+                                    runtime.execution = merged;
+                                }
+                            });
+                        }
+                        Err(error) => {
+                            log::warn!(
+                                "failed to persist delegation runtime teardown state: {error}"
+                            );
+                        }
                     }
                 }
 

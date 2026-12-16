@@ -1,7 +1,7 @@
 ---
 title: "Corpus MCP Server — Reference"
 audience: [developers, operators]
-last_updated: 2026-12-11
+last_updated: 2026-12-16
 version: "0.43.1"
 status: "Active"
 domain: "MCP Servers"
@@ -214,6 +214,19 @@ legacy rolling `corpus-<source_id>` tag, which is frozen at the last
 pre-versioning run for exactly those old installers. `verify-published-bundle.sh`
 checks the manifest's own tag; old per-run tags are retained deliberately and
 are not stale.
+
+**Installer admission hardening (2026-12-16).** `install_corpus_bundle`
+treats a bundle as release material: `corpus_id`, `source_id`, and every
+asset `name` must be a single safe path component before they reach
+`$home/$source_id.db` or `staging/$name`, and a traversing value is refused
+(`kask/scripts/build/install-common.sh:936-1049`). Every install-path curl
+now carries `CURL_BOUND_ARGS` — a 20 s connect deadline and a 60 s
+below-1-KiB/s stall bound — so a dead or stalled transfer is retried from
+the staged bytes rather than hanging (`install-common.sh:42,106,1060,1078`;
+`install.sh:150,329`). The static gate in
+`kask/scripts/build/check-install-best-practices.sh` fails any install-path
+curl without the bounds, and B13 proves source/asset/corpus-id traversal is
+refused with nothing written outside the corpus home.
 
 **Federated model-identity compatibility.** The admission gate compares a
 query's model with the source's requested and provider-confirmed actual model

@@ -1,9 +1,9 @@
 ---
 title: "Experimentation MCP Capability Recomposition — Refactor Architecture Plan"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-12-11
+last_updated: 2026-12-16
 version: "0.1.0"
-status: "Implemented; evaluation pending"
+status: "Active"
 domain: "Experimentation"
 mds_categories: [domain, composition, trust, lifecycle]
 ---

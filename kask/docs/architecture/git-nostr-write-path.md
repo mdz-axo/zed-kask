@@ -1,7 +1,7 @@
 ---
 title: "Git-Nostr Write Path and Signing/Receipt Contract"
 audience: [developers, architects, agents]
-last_updated: 2026-12-13
+last_updated: 2026-12-16
 version: "0.1.0"
 status: "Active"
 domain: "Architecture"
@@ -66,8 +66,8 @@ required, but it is not on the product path.
 | `id`, `kind`, `state` | Identity and `queued` / `running` / `succeeded` / `failed` / `cancelled` / `reconciling` |
 | `repo_key`, `repo_path`, `repository`, `object_store` | Serialization key, local path, Nostr coordinate, and backing object store |
 | `idempotency_key`, `retry_of`, `attempts` | Replay identity and retry lineage |
-| `request` | Redacted request; tokens, passwords, credential fields, and URL userinfo are removed before persistence |
-| `progress`, `stages` | Timestamped progress and per-stage `pending` / `running` / `succeeded` / `failed` / `skipped` outcomes |
+| `request` | Redacted request; tokens, passwords, credential fields, and URL userinfo are removed before persistence. A parser-rejected URL keeps its scheme/host with `[redacted]@` in place of userinfo; a parsed URL whose credentials cannot be stripped becomes `[redacted-url]` (`kask/mcp-servers/hkask-mcp-git-nostr/src/store.rs:415-461`) |
+| `progress`, `stages` | Timestamped progress and per-stage `pending` / `running` / `succeeded` / `failed` / `skipped` outcomes. Writes go through `update_logged`; a failed persist logs and rolls the in-memory record back (`store.rs:286-327`) |
 | `event_ids`, `relay_outcomes`, `read_back` | Signed event ids, per-relay accept/refusal, and read-back evidence |
 | `result`, `error` | Redacted structured result or failure text |
 | `created_at`, `started_at`, `finished_at` | Lifecycle timestamps |

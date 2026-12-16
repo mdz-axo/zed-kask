@@ -30,6 +30,10 @@ HKASK_REPO_URL="${HKASK_REPO_URL:-https://github.com/mdz-axo/zed-kask.git}"
 HKASK_RAW_URL_BASE="${HKASK_RAW_URL_BASE:-https://raw.githubusercontent.com/mdz-axo/zed-kask}"
 HKASK_ALLOW_FALLBACK="${HKASK_ALLOW_FALLBACK:-false}"
 
+# Bounded outbound transfer: fail a dead connection in 20s and abort a
+# transfer that delivers under 1 KiB/s for 60s.
+CURL_BOUND_ARGS=(--connect-timeout 20 --speed-time 60 --speed-limit 1024)
+
 case "$HKASK_VERSION" in
     *[!A-Za-z0-9.-]*)
         echo "Invalid HKASK_VERSION: $HKASK_VERSION" >&2
@@ -65,7 +69,7 @@ if [ "$binary_mode" = true ]; then
     for script in install.sh install-common.sh mcp-servers.txt build-monitor.sh; do
         url="$HKASK_RAW_URL_BASE/v${HKASK_VERSION}/kask/scripts/build/$script"
         if command -v curl >/dev/null 2>&1; then
-            curl -fsSL --retry 2 -o "$temp/kask/scripts/build/$script" "$url"
+            curl "${CURL_BOUND_ARGS[@]}" -fsSL --retry 2 -o "$temp/kask/scripts/build/$script" "$url"
         elif command -v wget >/dev/null 2>&1; then
             wget -qO "$temp/kask/scripts/build/$script" "$url"
         else

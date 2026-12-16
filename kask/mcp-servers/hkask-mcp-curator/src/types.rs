@@ -93,6 +93,12 @@ pub struct RegQueryRequest {
     /// oldest events in the window are returned first; `limit_reached` in
     /// the response is true when more may exist.
     pub limit: Option<usize>,
+    /// Byte budget for the serialized `events` array (default 64 KiB; must
+    /// be positive). When the next event would exceed it, the response
+    /// stops early with `response_truncated: true` and
+    /// `limit_reached: true`. A large `limit` alone cannot bound the
+    /// response: observations carry arbitrary payloads.
+    pub max_bytes: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

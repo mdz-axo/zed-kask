@@ -1,7 +1,7 @@
 ---
 title: "hKask Architecture Principles"
 audience: [architects, developers, agents]
-last_updated: 2026-12-13
+last_updated: 2026-12-16
 version: "1.0.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -44,7 +44,7 @@ P1–P3 are enforced through explicit capability boundaries: capability *separat
 
 **P4.1 — Per-User Data Directory as Capability Enforcement Perimeter:** The per-user data directory is the structural isolation perimeter. A caller without a connection handle to another user's store cannot reach that user's data through the per-user dispatch path.
 
-**P4.2 — Separated Tool Authority:** A child's requested narrowing may only attenuate its parent-held grant; an empty narrowing creates an inference-only child, never grant-all. Per-server environment and credential allowlists fail closed on an unknown server id. `McpRuntime::invoke` meters and dispatches; it does not authorize. The instruction-hierarchy and information-flow layers are absent by operator decision: every tool path is taint-unaware, and that accepted risk is owned in [`primitives.yaml`](../../../registry/primitives.yaml) and [`composition.yaml`](../../../registry/composition.yaml). Current enforcement surfaces and their limits are tracked in [`magna-carta.md`](magna-carta.md#is-vs-ought-status).
+**P4.2 — Separated Tool Authority:** A child's requested narrowing may only attenuate its parent-held grant; an empty narrowing creates an inference-only child, never grant-all. Per-server environment and credential allowlists fail closed on an unknown server id. `McpRuntime::invoke` meters and dispatches; it does not authorize. Instruction-hierarchy and information-flow **enforcement** are absent by operator decision. Observe-only S1 sensors record tainted dispatches (`kask/crates/hkask-mcp/src/runtime.rs:1951`, `crates/agent/src/tools/tool_permissions.rs:25`), and an independent default-off prototype can sanitize memory passages (`kask/crates/kask_bridge/src/settings.rs:115-118,1565-1569`), but neither is a production boundary; that accepted risk is owned in [`primitives.yaml`](../../../registry/primitives.yaml) and [`composition.yaml`](../../../registry/composition.yaml). Current enforcement surfaces and their limits are tracked in [`magna-carta.md`](magna-carta.md#is-vs-ought-status).
 
 ### 1.2 Operational Principles (How We Build)
 

@@ -1,7 +1,7 @@
 ---
 title: "Longitudinal Agent Harness Bindings (Adoption Bar Conditions 2, 3, 6)"
 audience: [architects, developers, agents]
-last_updated: 2026-12-13
+last_updated: 2026-12-16
 version: "0.2.1"
 status: "Active"
 domain: "Cross-cutting"
@@ -30,7 +30,7 @@ This specification maps `zed-kask`'s live, verified Rust and MCP seams onto the 
 | **Mandatory spend & publish approval (D110 / P2)** | `hkask-mcp-wallet` routes every spend through `ApprovalPort::request_spend_approval` (native GPUI approval + `per_tx_cap_sats`, `daily_cap_sats`, `allowed_mints`); `hkask-mcp-nostr-client` holds no secret key and cannot sign locally | `kask/mcp-servers/hkask-mcp-wallet/src/approval.rs:36-48,99-158`; `kask/mcp-servers/hkask-mcp-wallet/src/config.rs:32-42`; `kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs:11-12,177-182` |
 | **WoN canonical signing & role binding** | Editor admission requires the `host/sign_nostr_note` grant, an allowed WoN kind, and the canonical encoding of the validated record; a Rubric Result signer must be its assessor and the assessment DM recipient must be its submitter | `kask/crates/kask_bridge/src/nostr_signing.rs:698-709,756-769,883-889`; `kask/crates/kask_bridge/src/nostr_dm.rs:606-626` |
 
-**Honest limit:** Information flow control (taint tracking, Defense Layer 5) is absent by decision (`PRINCIPLES.md:47`); treat tool paths as taint-unaware.
+**Honest limit:** Information flow control (taint tracking, Defense Layer 5) is not a production enforcement layer (`PRINCIPLES.md:47`). S1 sensors are observe-only and the prototype sanitizer is default-off (`kask/crates/kask_bridge/src/settings.rs:115-118,1565-1569`); treat tool paths as unenforced.
 
 ---
 

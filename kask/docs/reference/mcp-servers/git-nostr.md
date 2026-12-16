@@ -1,7 +1,7 @@
 ---
 title: "Git Nostr MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-13
+last_updated: 2026-12-16
 version: "0.1.0"
 status: "Active"
 domain: "Composition"
@@ -39,6 +39,15 @@ idempotency keys return the existing operation; cancellation kills the
 supervised Git child; restart marks interrupted work `reconciling` rather than
 replaying a side effect. Retries create a linked operation and re-check remote
 state first.
+
+Progress, stage, and terminal-state writes go through `update_logged`, which
+logs a failed update instead of discarding it; a failed persist rolls the
+in-memory record back so a caller cannot read a state the disk never saw
+(`kask/mcp-servers/hkask-mcp-git-nostr/src/store.rs:286-327`). URL userinfo
+redaction fails closed: a URL the parser rejects keeps its scheme/host with
+`[redacted]@` in place of userinfo, and a parsed URL whose credentials cannot
+be stripped becomes `[redacted-url]` — neither persists the secret
+(`store.rs:415-461`).
 
 ## Hosting
 

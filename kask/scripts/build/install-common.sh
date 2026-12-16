@@ -35,6 +35,12 @@ log_success() { echo -e "${GREEN}[SUCCESS]${NC} $1"; }
 log_warning() { echo -e "${YELLOW}[WARNING]${NC} $1"; }
 log_error()   { echo -e "${RED}[ERROR]${NC} $1" >&2; }
 
+# Bounded outbound transfer: fail a dead connection in 20s and abort a
+# transfer that delivers under 1 KiB/s for 60s. Large corpus parts resume
+# from the staged bytes on the next run, so a stall is retried rather than
+# hanging the installer forever.
+CURL_BOUND_ARGS=(--connect-timeout 20 --speed-time 60 --speed-limit 1024)
+
 # Load MCP server binary names from the canonical list file.
 # Resolves the list path relative to this script (kask/scripts/build/).
 _HKASK_COMMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
@@ -97,7 +103,8 @@ install_lean_toolchain() {
         archive="$scratch/elan.tar.gz"
         local url="https://github.com/leanprover/elan/releases/download/${ELAN_RELEASE_VERSION}/elan-${target}.tar.gz"
         if command -v curl >/dev/null 2>&1; then
-            curl -fsSL --retry 2 -o "$archive" "$url" || { rm -rf "$scratch"; return 1; }
+            curl "${CURL_BOUND_ARGS[@]}" -fsSL --retry 2 -o "$archive" "$url" \
+                || { rm -rf "$scratch"; return 1; }
         elif command -v wget >/dev/null 2>&1; then
             wget -qO "$archive" "$url" || { rm -rf "$scratch"; return 1; }
         else
@@ -926,10 +933,28 @@ corpus_registered_field() {
         "$manifest" 2>/dev/null || true
 }
 
+# is_safe_corpus_component <value> — one path component for a corpus id,
+# source id, or bundle asset name. A bundle is release material (possibly
+# third-party mirrored), so these names must never traverse: source_id and
+# asset names reach `staging/$name`, `$home/$source_id.db`, and the
+# assembled-part loop. A slash, `.`/`..`, or a leading dot is refused.
+is_safe_corpus_component() {
+    local value="$1"
+    # `[[ =~ ]]` anchors the whole string; a line-oriented `grep` would
+    # accept a value whose second line is a traversal.
+    [ -n "$value" ] && [ "${#value}" -le 128 ] \
+        && [[ "$value" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] \
+        && [ "$value" != "." ] && [ "$value" != ".." ]
+}
+
 # install_corpus_bundle <corpus-id> <bundle-json-path>
 install_corpus_bundle() {
     local corpus_id="$1"
     local bundle_json="$2"
+    if ! is_safe_corpus_component "$corpus_id"; then
+        log_error "corpus id must be a single safe path component"
+        return 1
+    fi
     command -v curl >/dev/null 2>&1 || {
         log_error "corpus '$corpus_id': download requires curl (not found on PATH)"
         return 1
@@ -954,6 +979,12 @@ install_corpus_bundle() {
         || [ -z "$bundle_key" ] || [ "$bundle_key" = "null" ] \
         || [ -z "$bundle_run_id" ] || [ "$bundle_run_id" = "null" ]; then
         log_error "corpus '$corpus_id': bundle.json is missing source_id, display_name, bundle_key, or run_id"
+        return 1
+    fi
+    # source_id becomes `$home/$source_id.db` and the part-name prefix; a
+    # traversing value escapes the corpus home on `mv` below.
+    if ! is_safe_corpus_component "$source_id"; then
+        log_error "corpus '$corpus_id': bundle.json source_id must be a single safe path component"
         return 1
     fi
     if [ -z "$index_name" ] || [ "${#index_name}" -gt 128 ] \
@@ -1005,9 +1036,31 @@ install_corpus_bundle() {
     mkdir -p "$staging"
 
     local url_base="${HKASK_CORPUS_URL_BASE:-$CORPUS_URL_BASE_DEFAULT}/$release_tag"
+    # Validate every asset name before the tab-delimited loop below: a
+    # newline in a name would otherwise split it into two rows, and the
+    # first (safe-looking) row would reach the download before the
+    # traversal row is read.
+    local invalid_asset_name
+    if ! jq -e 'all(.assets[]?; (.name // "") | tostring
+        | test("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+            and (contains("\n") | not) and (contains("\r") | not))' \
+        "$bundle_json" >/dev/null; then
+        invalid_asset_name="$(jq -r 'first(.assets[]? | (.name // "") | tostring
+            | select((test("^[A-Za-z0-9_][A-Za-z0-9_.-]*$") | not)
+                or contains("\n") or contains("\r")))
+            | if . == "" then "<empty>" else . end' "$bundle_json")"
+        log_error "corpus '$corpus_id': bundle asset name '$invalid_asset_name' must be a single safe path component"
+        return 1
+    fi
     local name hash actual curl_rc
     while IFS=$'\t' read -r name hash; do
         [ -n "$name" ] || continue
+        # `name` reaches `staging/$name` (a curl -o target) and the
+        # assembly loop; a `../` component writes outside the staging dir.
+        if ! is_safe_corpus_component "$name"; then
+            log_error "corpus '$corpus_id': bundle asset name '$name' must be a single safe path component"
+            return 1
+        fi
         if [ -f "$staging/$name" ] \
             && [ "$(sha256sum "$staging/$name" | cut -d' ' -f1)" = "$hash" ]; then
             log "corpus '$corpus_id': asset already verified: $name"
@@ -1022,8 +1075,8 @@ install_corpus_bundle() {
         # already-complete file) — those fall through to the hash check,
         # which is the arbiter.
         curl_rc=0
-        curl -fL -C - --retry 3 --progress-bar -o "$staging/$name" "$url_base/$name" \
-            || curl_rc=$?
+        curl "${CURL_BOUND_ARGS[@]}" -fL -C - --retry 3 --progress-bar \
+            -o "$staging/$name" "$url_base/$name" || curl_rc=$?
         if [ "$curl_rc" -ne 0 ] && [ "$curl_rc" -ne 33 ] && [ "$curl_rc" -ne 22 ]; then
             # Transport interrupted mid-transfer: keep the partial in
             # staging so the next run resumes; the working install (if any)
@@ -1040,7 +1093,8 @@ install_corpus_bundle() {
             # and re-download once, cleanly, from zero.
             rm -f "$staging/$name"
             log_warning "corpus '$corpus_id': staged $name failed verification — re-downloading from scratch"
-            curl -fL --retry 3 --progress-bar -o "$staging/$name" "$url_base/$name" \
+            curl "${CURL_BOUND_ARGS[@]}" -fL --retry 3 --progress-bar \
+                -o "$staging/$name" "$url_base/$name" \
                 || { log_error "corpus '$corpus_id': download failed: $url_base/$name"; return 1; }
             actual="$(sha256sum "$staging/$name" | cut -d' ' -f1)"
             if [ "$actual" != "$hash" ]; then
