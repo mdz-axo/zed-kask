@@ -1,8 +1,8 @@
 ---
 title: "Ontology Bridge — API Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
-version: "0.45.1"
+last_updated: 2026-12-16
+version: "0.46.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, curation]
@@ -283,7 +283,7 @@ The core of the system: maps a domain hint to its axis anchoring.
 | Type | Description |
 |------|-------------|
 | `OntologyAxis` | `Pko` or `DcBibo` — which axis of the dual-axis framework (`kask/crates/hkask-bridge-ontology/src/axis.rs:32-40`) |
-| `OntologyNamespace` | `Fibo`, `Sepio`, `Golem`, `MlSchema`, `DataCube`, `Omc`, `Sumo` — which domain supplement (`kask/crates/hkask-bridge-ontology/src/axis.rs:49-68`) |
+| `OntologyNamespace` | `Sepio`, `Golem`, `MlSchema`, `DataCube`, `Omc`, `Sumo` — which domain supplement (`kask/crates/hkask-bridge-ontology/src/axis.rs:50-67`). `Fibo` was removed with the FIBO rung |
 | `OntologyAnchor` | `Core`, `DualAxis { axis, concept }`, or `DomainSupplement { namespace, concept }` — the 3-tier anchoring (`kask/crates/hkask-bridge-ontology/src/axis.rs:107-123`) |
 
 **Functions:**
@@ -299,7 +299,7 @@ Keyword matching is token-aware (`kask/crates/hkask-bridge-ontology/src/axis.rs`
 
 ### `derived` and `term_resolution` — exact term anchoring
 
-`derived::DERIVED_CONCEPTS` stores 321 reviewed compositions with a canonical term, identity, and authority (`kask/crates/hkask-bridge-ontology/src/derived.rs:46@DERIVED_CONCEPTS`). `term_resolution::resolve_term` returns `TermResolution { tier, term, namespace, concept, identity, authority, note, definition, status, source, alternatives }`: `identity`/`authority` are present on the derived rung, `definition` on derived resolutions and only when supplied by a published source, `status` on published deprecation/supersession, `source` on published ones, and `alternatives` lists every other sense found (`TermSense { tier, namespace, concept, definition, status, source }`).
+`derived::DERIVED_CONCEPTS` stores 330 reviewed compositions with a canonical term, identity, and authority on current `HEAD` (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-3414@DERIVED_CONCEPTS`). The `v0.42.3` tag has 326; the corpus must be re-synced before the release is re-cut. `term_resolution::resolve_term` returns `TermResolution { tier, term, namespace, concept, identity, authority, note, definition, status, source, alternatives }`: `identity`/`authority` are present on the derived rung, `definition` on derived resolutions and only when supplied by a published source, `status` on published deprecation/supersession, `source` on published ones, and `alternatives` lists every other sense found (`TermSense { tier, namespace, concept, definition, status, source }`).
 
 The sealed reference-model corpus is now run
 `9dcda277e6758724da218da273f2413cfb1581eb0e1db9671e1a2f3f89ba0a1c`
@@ -434,7 +434,7 @@ it, or contain it preceded by `_` or space — `"company_profile"` matches
 ```rust
 use hkask_bridge_ontology::axis::select_ontology_anchor;
 
-select_ontology_anchor("company_profile")  // → DomainSupplement { Fibo, "dcmitype:Dataset" }
+select_ontology_anchor("company_profile")  // → DomainSupplement { Sumo, "sumo:Entity" }
 select_ontology_anchor("kanban_board")      // → DualAxis { Pko, "pko:Procedure" }
 select_ontology_anchor("some-unknown-domain") // → DomainSupplement { Sumo, "sumo:Entity" }
 select_ontology_anchor("")                  // → Core (5W1H ground)

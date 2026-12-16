@@ -1,8 +1,8 @@
 ---
 title: "hkask-types — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
-version: "2.2.1"
+last_updated: 2026-12-16
+version: "2.3.0"
 status: "Active"
 domain: "Foundation"
 mds_categories: [trust, curation]
@@ -17,17 +17,18 @@ and adapters pattern: consumers depend on stable contracts, while the compositio
 root supplies implementations.[^cockburn]
 
 The crate forbids unsafe code and declares its complete module surface at
-`kask/crates/hkask-types/src/hkask_types.rs:1-52`. Common cross-crate items and all
-ports are re-exported at `kask/crates/hkask-types/src/hkask_types.rs:34-78`.
+`kask/crates/hkask-types/src/hkask_types.rs:1-60`. Common cross-crate items and all
+ports are re-exported at `kask/crates/hkask-types/src/hkask_types.rs:35-80`.
 
 ## Why boundaries are split by failure domain
 
 The crate does not place every shared value in one undifferentiated module. Each
 boundary has a contract shaped by how drift or failure would appear:
 
-- `ports` defines object-safe inference, tool-dispatch, worktree-spawn, memory,
+- `ports` defines object-safe inference, worktree-spawn, memory,
   embedding-error, and consolidation contracts
-  (`kask/crates/hkask-types/src/ports.rs:7-23`).
+  (`kask/crates/hkask-types/src/ports.rs:7-26`). Tool dispatch is
+  `hkask-mcp`'s concern, not a port in this crate.
 - `event` and `regulation` define the typed observability substrate
   (`kask/crates/hkask-types/src/event.rs:15-28,258-330,359-515`;
   `kask/crates/hkask-types/src/regulation.rs:25-155`).
@@ -41,7 +42,7 @@ boundary has a contract shaped by how drift or failure would appear:
   `kask/crates/hkask-types/src/ocr_health.rs:1-71`;
   `kask/crates/hkask-types/src/server_env.rs:1-52`;
   `kask/crates/hkask-types/src/process_global.rs:1-77`).
-- `kanban_wire`, `media_wire`, and `nostr_wire` carry server/tool name constants so UI panels can invoke built-in MCP tools without linking the server crates (`kask/crates/hkask-types/src/hkask_types.rs:23-27`).
+- `kanban_wire`, `media_wire`, and `nostr_wire` carry server/tool name constants so UI panels can invoke built-in MCP tools without linking the server crates. They live in `hkask-ipc-wire` (`kask/crates/hkask-ipc-wire/src/kanban_wire.rs`, `media_wire.rs`, and `nostr_wire.rs`), not in `hkask-types`.
 
 A boundary type belongs here when several crates must agree on its wire shape or
 invariant without importing one another's implementation; domain-specific media admission caps (`media_limits`) and `ytdlp` helper types live in `hkask-media` (`kask/crates/hkask-media/src/hkask_media.rs:13,21`).

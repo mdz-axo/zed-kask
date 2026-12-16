@@ -353,7 +353,7 @@ let destination = contain_for_write(&output_path)?;
 let input = read_capped(&input_path, MAX_READ_BYTES)?;
 ```
 
-`contain_for_read` and `contain_for_write` accept paths only under the process working directory, hKask data directory, or artifact directory after canonicalization (`kask/crates/hkask-mcp-server/src/server/validation.rs:550`, `:622`). Reads may use the whole artifacts tree; writes are confined to the running server's own `{server}-mcp/` folder through the artifact owner recorded at bootstrap. Writes may target a not-yet-created path; reads require an existing path. `read_capped` checks metadata length before reading (`kask/crates/hkask-mcp-server/src/server/validation.rs:986-1007`). The default cap is 32 MiB (`kask/crates/hkask-mcp-server/src/server/validation.rs:309`).[^cwe22]
+`contain_for_read` and `contain_for_write` accept paths only under the process working directory, hKask data directory, or artifact directory after canonicalization (`kask/crates/hkask-mcp-server/src/server/validation.rs:550`, `:606`). Reads may use the whole artifacts tree; writes are confined to the running server's own `{server}-mcp/` folder through the artifact owner recorded at bootstrap. Writes may target a not-yet-created path; reads require an existing path. `read_capped` checks metadata length before reading (`kask/crates/hkask-mcp-server/src/server/validation.rs:986-1007`). The default cap is 32 MiB (`kask/crates/hkask-mcp-server/src/server/validation.rs:309`).[^cwe22]
 
 If the tool needs the environment-configurable cap, use `hkask_mcp_server::server::resolve_max_read_bytes()` (`kask/crates/hkask-mcp-server/src/server/validation.rs:317-342`). It warns on zero or malformed values and falls back to `MAX_READ_BYTES`.
 
@@ -369,15 +369,7 @@ validate_tool_url_with_dns(&url).await?;
 
 This root-exported helper checks scheme, embedded credentials, literal destination addresses, and all DNS-resolved addresses (`kask/crates/hkask-mcp-server/src/security.rs:185-275`, `kask/crates/hkask-mcp-server/src/security.rs:339-353`).[^cwe918]
 
-For a user-curated local URL, opt into the permissive helper:
-
-```rust
-use hkask_mcp_server::validate_tool_url_with_dns;
-
-validate_tool_url_with_dns(&target_url).await?;
-```
-
-It permits private and loopback addresses and must not gate arbitrary untrusted input (`kask/crates/hkask-mcp-server/src/security.rs:49-62`, `kask/crates/hkask-mcp-server/src/security.rs:356-366`).
+Both public helpers remain strict. There is no public permissive URL helper for user-curated local targets. The internal `UrlPolicy` has `allow_private_ips` and `allow_loopback` switches (`kask/crates/hkask-mcp-server/src/security.rs:40-42,329-344`), but those switches are not a public tool-input API. Do not describe or use them as permission to gate arbitrary untrusted input.
 
 A redirect policy or connect-time validating resolver can use the public `server` module:
 

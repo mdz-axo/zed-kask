@@ -1,4 +1,4 @@
-3962
+3956
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -93,3 +93,11 @@
 # class adjudicated and left alone since 2026-12-12. No production clone
 # added. Reproduced by two consecutive gate scans (3962, 3962) and an
 # independent jscpd 5.4.0 --absolute added-line overlap run.
+#
+# 2026-12-16 (release 0.42.3): 3962 -> 3956. The post-baseline DME commits
+# added mirror GGUF/HF name-mapping and derived-ruling test-loop clones.
+# `dme-harness/src/hf_map.rs` now uses one shared mapping implementation for
+# direct and per-architecture block names, and the ontology tests share
+# `assert_derived_cases_resolve`; the same pass also removed the duplicated
+# tensor-payload decoder and pre-existing derived test-loop copies. The
+# 3956 reading reproduced on the ratchet's symmetric re-scan.

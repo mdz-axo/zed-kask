@@ -29,9 +29,9 @@ mds_categories: [lifecycle, domain, curation, trust]
 > "expired" state — memories age and are forgotten or deleted, and
 > forgotten means the row is deleted from the database. There is no
 > validity window or backward-compatibility shape. The `valid_to` column
-> is removed; the on-open migration
-> (`core/connection.rs`, `migrate_hmems_forgetting_spec`) deletes previously
-> soft-deleted rows and drops the column. Every removal path hard-deletes:
+> was removed by a historical one-time on-open migration that deleted
+> previously soft-deleted rows and dropped the column. That migration is
+> not part of the current tree; do not cite it as a live startup path. Every removal path hard-deletes:
 > contradiction resolution (`forget`), normalized-value dedup, age prune,
 > the distillation-gated forgetting pass, value/confidence
 > update-replacement, and kanban task/board deletes. Decay (§7) remains a
@@ -1403,7 +1403,7 @@ knowledge or consent.
 
 ## 12. Passphrases and provisioning
 
-All managed SQLCipher DBs (curator, kata-kanban, research)
+All managed SQLCipher DBs (curator, kata-kanban, research, and baseline_snapshots)
 share one passphrase architecture:
 
 - **First run:** a random 32-byte passphrase is generated from the OS CSPRNG
@@ -1430,8 +1430,8 @@ share one passphrase architecture:
   (`kask/crates/hkask-mcp-server/src/server/credentials.rs:80-90`,
   `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:894-903@resolve_db_passphrase`).
 - **Rotation ordering invariant:** `run_pending_db_passphrase_rotation`
-  (`kask/crates/kask_bridge/src/passphrase_rotation.rs:167`, called at
-  startup from `crates/zed/src/main.rs:366@main`) must complete — every
+  (`kask/crates/kask_bridge/src/passphrase_rotation.rs:303`, called at
+  startup from `crates/zed/src/main.rs:374@main`) must complete — every
   shared-passphrase DB rotated, with rollback of already-rotated DBs on
   failure — before the new passphrase is written to the main keychain slot;
   the keychain write is always last (a partial rotation plus an updated
@@ -1477,7 +1477,7 @@ already exposes this field; no UI omission is intended.
 | Variable                          | Default                               | Description                            |
 | --------------------------------- | ------------------------------------- | -------------------------------------- |
 | `HKASK_MEMORY_INGEST_CONCURRENCY`  | 1                                     | Ingestion semaphore permits (`kask/crates/kask_bridge/src/memory.rs:400-417@parse_ingest_concurrency`) |
-| `HKASK_EMBEDDING_MODEL`            | (none — must be configured) | Embedding model, injected from `kask.models.embedding_model` / `kask.corpus.embedding_model` (`kask/crates/kask_bridge/src/settings.rs:979@KaskSettings::effective_embedding_model`); empty = embedding-dependent calls fail visibly naming the setting — no constant fallback |
+| `HKASK_EMBEDDING_MODEL`            | `OpenRouter/qwen/qwen3-embedding-8b` | Effective embedding model, resolved from `kask.models.embedding_model` → `kask.corpus.embedding_model` → `DEFAULT_EMBEDDING_MODEL` (`kask/crates/kask_bridge/src/settings.rs:367-380`; `kask/crates/hkask-inference/src/model_constants.rs:435`). An explicitly empty models-layer value does not shadow the corpus default |
 | `HKASK_PRIVATE_EMBEDDING_MODEL`    | `ollama/qwen3-embedding:0.6b`         | Private-lane local Ollama embedding model (`kask.private_inference.embedding_model`, `kask/crates/kask_bridge/src/settings.rs:840-865@KaskPrivateInferenceSettings`) |
 | `HKASK_EMBEDDING_DIM`             | 1024                                  | Embedding vector dimension — the width embed requests ask MRL models for (`kask/crates/hkask-storage/src/core/connection.rs:105-116`) |
 | `HKASK_CURATOR_DB`                | `agents/curator/curator.db` under data dir | Public Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:63-68`) |

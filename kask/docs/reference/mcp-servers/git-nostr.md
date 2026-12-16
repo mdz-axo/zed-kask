@@ -27,6 +27,48 @@ repository-local `url.<base>.insteadOf` / `pushInsteadOf` entries so the
 `nostr://` URL remains the identity. No Go toolchain, external helper, or
 `GIT_NOSTR_SIGNER_SOCKET` is involved.
 
+## Write path and receipt contract
+
+A panel action or MCP caller invokes a `git_nostr_*` tool with an optional
+idempotency key. `hkask-mcp-git-nostr` persists a queued operation, serializes
+it per repository, and returns its id. The runner then:
+
+1. resolves the verified announcement through `nostr-client`;
+2. runs ordinary Git against the advertised object store with signing secrets
+   removed, prompts disabled, and an explicit protocol allowlist;
+3. publishes NIP-34 events through `nostr-client`, which crosses to the editor
+   over `SignNostrGitNip34` for the existing approval and privacy gates;
+4. records object push, ref-state, PR revision, announcement, and patch stages
+   independently; and
+5. stores signed event ids, per-relay outcomes, read-back evidence, and a
+   redacted result.
+
+The Nostr key never enters the MCP server or a Git child. A stage failure
+after a successful object push leaves the operation `reconciling`, never a
+generic success. Retry is permitted only for `failed`, `cancelled`, or
+`reconciling` operations and creates a linked operation after re-checking
+remote state. A future Rust `git-remote-nostr` binary may reuse the same
+library for terminal-level `git clone nostr://`; it is not on the current
+product path.
+
+`mcp/git-nostr/operations/operations.json` stores one record per operation:
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `kind`, `state` | Identity and `queued` / `running` / `succeeded` / `failed` / `cancelled` / `reconciling` |
+| `repo_key`, `repo_path`, `repository`, `object_store` | Serialization key, local path, Nostr coordinate, and backing object store |
+| `idempotency_key`, `retry_of`, `attempts` | Replay identity and retry lineage |
+| `request` | Redacted request; URL userinfo and credential fields are removed before persistence |
+| `progress`, `stages` | Timestamped progress and per-stage `pending` / `running` / `succeeded` / `failed` / `skipped` outcomes |
+| `event_ids`, `relay_outcomes`, `read_back` | Signed event ids, per-relay accept/refusal, and read-back evidence |
+| `result`, `error` | Redacted structured result or failure text |
+| `created_at`, `started_at`, `finished_at` | Lifecycle timestamps |
+
+Restart marks any `queued` or `running` record `reconciling` and never replays
+it automatically. Replaceable events (`30617`, `30618`) are safe to republish;
+PR and patch operations additionally deduplicate against existing author/repo
+events before publishing.
+
 ## Durable lifecycle
 
 Operations persist at `mcp/git-nostr/operations/operations.json` under the
@@ -84,8 +126,17 @@ branch/PR associations. Neither operation contacts GitHub.
 
 ## Validation
 
-- `cargo test -p hkask-mcp-git-nostr`
-- `kask/scripts/check-mcp-registration.sh`
-- `kask/scripts/check-mcp-config-env.sh`
-- `kask/scripts/check-mcp-readme-counts.sh`
-- `kask/scripts/check-mcp-tool-tests.sh`
+- `cargo test -p hkask-mcp-git-nostr` — tool contracts, real-Git
+  backup/restore and freshness, loopback-relay clone/init/push/PR/patch
+  workflows, partial publication `reconciling`, retry recovery, and custom
+  provisioning.
+- `cargo test -p git_ui nostr_remote_ui::tests` — local `insteadOf` /
+  `pushInsteadOf` transport and secret scrubbing.
+- `cargo test -p fs git_clone_scrubs_signing_secrets` and
+  `cargo test -p git test_remote_command_scrubs_nostr_signing_env` — hostile
+  environment coverage.
+- `kask/scripts/check-mcp-registration.sh`,
+  `check-mcp-config-env.sh`, `check-mcp-readme-counts.sh`,
+  `check-mcp-tool-tests.sh`, `check-string-errors.sh`,
+  `check-docs-frontmatter.sh`, `check-docs-count-gate.sh`, and
+  `check-diagram-registry-parity.sh`.

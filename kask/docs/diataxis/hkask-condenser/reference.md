@@ -1,8 +1,8 @@
 ---
 title: "hkask-condenser — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
-version: "1.6.0"
+last_updated: 2026-12-16
+version: "1.6.1"
 status: "Active"
 domain: "Condensation"
 mds_categories: [domain, lifecycle]
@@ -169,7 +169,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-COND-002
 verified_date: 2026-12-09
-verified_against: kask/crates/hkask-condenser/src/types.rs:27-82; kask/crates/hkask-condenser/src/engine.rs (CondenserEngine::{new, compress, set_profile, profile}); kask/crates/kask_bridge/src/condenser_bridge.rs:42-125; crates/agent/src/thread.rs:8875-8947
+verified_against: kask/crates/hkask-condenser/src/types.rs:27-82; kask/crates/hkask-condenser/src/engine.rs (CondenserEngine::{new, compress, set_profile, profile}); kask/crates/kask_bridge/src/condenser_bridge.rs:42-125; crates/agent/src/thread.rs:9710-9756
 status: VERIFIED
 -->
 

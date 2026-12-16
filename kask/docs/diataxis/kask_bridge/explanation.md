@@ -1,8 +1,8 @@
 ---
 title: "kask_bridge — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-12-13
-version: "1.6.0"
+last_updated: 2026-12-16
+version: "1.7.0"
 status: "Active"
 domain: "Integration"
 mds_categories: [trust, curation]
@@ -18,13 +18,16 @@ ports; the bridge implements those ports over the editor runtime.
 ## Why the bridge is one seam
 
 The bridge keeps integration policy reviewable in one place. Its current
-29 top-level production modules (plus 2 `#[cfg(test)]` modules) cover instrument affordances, condensation, context injection, credentials and credential recovery,
-database maintenance, delegation grants, goal host orchestration, identity,
-inference chat/embedding/resilience adapters, inference IPC/provider/socket support, Nostr IPC signing, scheduled passphrase
-rotation, MCP environment and registry wiring, memory, model resolution, settings,
-metacognition, directives, algedonic log and board sinks, and context-server, experimentation, and OCR
-health sources
-(`kask/crates/kask_bridge/src/kask_bridge.rs:26-132`).
+36 top-level production modules (plus 2 `#[cfg(test)]` modules) cover instrument
+affordances, baseline snapshots, condensation, context injection, credentials
+and credential recovery, regulation-archive recovery, database maintenance,
+delegation grants, goal host orchestration, identity, inference
+chat/embedding/resilience adapters, inference IPC/provider/socket support,
+Nostr bunker/DM/signing, NWC, wallet approval/runtime, scheduled passphrase
+rotation, MCP environment and registry wiring, memory, model resolution,
+settings, metacognition, directives, algedonic log and board sinks, and
+context-server, experimentation, and OCR health sources
+(`kask/crates/kask_bridge/src/kask_bridge.rs:26-145`).
 
 That width is deliberate: moving any of those adapters into a portable hKask
 crate would reverse the dependency direction. Skill body execution remains in

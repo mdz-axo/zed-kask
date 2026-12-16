@@ -1,8 +1,8 @@
 ---
 title: "Loop Register — zed-kask canonical loops"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-15
-version: "0.26.2"
+last_updated: 2026-12-16
+version: "0.27.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -28,6 +28,38 @@ snapshots, not instructions to invoke retired APIs or current deployment claims.
 In particular L8/L9's 2026-09-27 graphs and their later historical follow-ups are
 superseded where they describe score/prune, raw-loss demotion or automatic bias
 correction. Keep those records as evidence of what was inspected at the time.
+
+## Current register (2026-12-16)
+
+The current tree has **21 detailed loop records: 20 live loops and L20, retained
+as a retired record**. Four further IDs appear only in the historical audit
+tables: L13 is closed, L18 is retired, and L19 and L22 survive as historical
+review-only audit rows without a current mechanism record. Thus the audit
+history uses 25 numbered IDs; “25 current loops” would be false.
+
+| ID | Current loop record | State |
+| --- | --- | --- |
+| L1 | Agent turn loop | live |
+| L2 | Regulation/curator cybernetic cycle | live |
+| L3 | MCP client runtime: spawn / health-supervise / request | live |
+| L4 | MCP server request cycle (shared framework, 12 servers) | live |
+| L5 | Inference bridge (zed ↔ hkask IPC) | live |
+| L6 | Corpus pipeline cycle | live |
+| L7 | Agent panel and Kask widget update/render loops | live |
+| L8 | Forecast/calibration loop | live |
+| L9 | Kanban/goal loop | live |
+| L10 | Memory recall/ingest cycle | live |
+| L11 | Media job queue cycle | live |
+| L12 | Research run ledger cycle | live |
+| L14 | Settings → MCP server sync/restart cycle | live |
+| L15 | Passphrase rotation cycle | live |
+| L16 | Skill activation → outcome → algedonic review cycle | live |
+| L17 | Scenario quantification/Brier loop | live |
+| L20 | RSS subscription / conditional feed sync cycle | **retired 2026-11-12** |
+| L21 | Gallery scan / metadata reconciliation cycle | live |
+| L23 | Research-provider selection / observed-performance cycle | live |
+| L24 | Experimentation experiment-registry cycle | live |
+| L25 | Experimentation registry health sensing | live |
 
 ## Citation re-map record — Pass 4 (2026-10-24, post-drift wave)
 
@@ -101,7 +133,7 @@ below is retained: the admitted reference model (Pass 3) cites it.
 
 | Row | Anchor | Record |
 | --- | --- | --- |
-| L1 | GAP | no recorded model for the turn loop |
+| L1 | ANCHOR | `research/sakanacode-loop-composition-reference-model.md` — the operator-elevated agent-to-model loop design authority (2026-12-14), implemented by `crates/agent/src/turn_loop.rs` |
 | L2 | ANCHOR | `pragmatic-cybernetics` skill `## Reference models` section; Diataxis `hkask-regulation` docs |
 | L3 | GAP | `.rules` traps only |
 | L4 | PARTIAL | repair plan (plan-form: findings + execution program) + `.rules` MCP patterns; no prior-art model |
@@ -109,7 +141,7 @@ below is retained: the admitted reference model (Pass 3) cites it.
 | L6 | PARTIAL | chunking-for-rag research (completed 2026-10-11, reified in the corpus pipeline; doc deleted 2026-11-01); `build-corpus-pipeline` skill lacks a `## Reference models` section |
 | L7 | GAP | no recorded model |
 | L8 | ANCHOR | superforecasting methodology — `## Reference model` section (Tetlock & Gardner 2015, onto_anchor derived superforecasting; the commandment map in kask/registry/templates/superforecasting/README.md Theoretical Foundation) |
-| L9 | ANCHOR | kanban-board reference models (completed 2026-09-28, reified in board-shaping tests; doc deleted 2026-11-01) |
+| L9 | ANCHOR | `research/kanban-board-reference-models.md` — restored and live; R1/R6/R8 shape the board tests |
 | L10 | PARTIAL | `kask/docs/architecture/memory-system-specification.md` (internal spec-form) |
 | L11 | GAP | no recorded model |
 | L12 | GAP | no recorded model |
@@ -120,7 +152,7 @@ below is retained: the admitted reference model (Pass 3) cites it.
 | L20 | GAP | HTTP conditional GET (RFC 9110) is the implicit, unrecorded model |
 | L21 | GAP | no recorded model |
 | L23 | GAP | no recorded model |
-| L24 | PARTIAL | the experimentation protocol (reference-model form, `kask/docs/research/experimentation-reference-model.md` — promoted from the repair plan §P8 on 2026-10-05, carrying the research anchors; the plan retains the execution records) |
+| L24 | PARTIAL | the experimentation protocol and P8 execution records (`kask/docs/research/experimentation-reference-model.md`); open repair work is in `kask/docs/architecture/repair-program.md` |
 | L25 | PARTIAL | the admitted CNS reference model — the afferent-pathway structure is this row's own shape; no domain prior-art model recorded |
 
 (L24/L25 ledger rows added 2026-10-01, post-Pass-3, completing the
@@ -234,7 +266,7 @@ as:
 | R2 `.log_err()` | diagnostics (zed-side Result idiom) | keeps — one idiom, 250 sites; deleting re-spawns the boilerplate |
 | R3 kask `tracing` macros | diagnostics (child stderr + the recorded in-host fallback, S2) | keeps — recorded as designed in `regulation-spans.md` §1 |
 | R4 child stderr → host forward | diagnostics carrier (feeds R3's in-host arm) | keeps — the child-diagnostics bridge |
-| R9 tool traces | diagnostics (per-session tool-call traces, artifacts `agent-traces`) | keeps — eval/debug consumer |
+| R9 tool traces | **retired 2026-10-31 (D70):** `/trace` and `agent-traces/` are removed; no current diagnostics path | historical record only |
 
 **No-candidate finding, with evidence:** no pathway is a duplicate of
 another — the one true duplication (R10's raw per-tick copy of the
@@ -371,12 +403,12 @@ named invariants from the Phase 2 model, file:line, verdict):
 No expected family was absent; the tree shows additional loop families beyond
 the spec's minimum list, recorded below rather than narrowed away.
 
-## Register
+## Detailed register
 
 ### L1 — Agent turn loop
 - **Crate/path:** `crates/agent` (zed-side, D-seamed), participants in `crates/agent/src/`
 - **Entry point:** `crates/agent/src/turn_loop.rs:991@run_turn` `run_turn` (the turn driver; `crates/agent/src/thread.rs` `Thread::run_turn` spawns it); spawned via `crates/agent/src/agent.rs:3071@NativeAgentConnection::run_turn` `run_turn`; submissions at `crates/agent/src/agent.rs:4434@NativeAgentConnection::execute_retry_action`, `crates/agent/src/agent.rs:4475@NativeAgentConnection::execute_prompt`
-- **Participants:** `agent.rs` (10,419 ln), `thread.rs` (12,970 ln), `tools.rs`, `tool_retry_tracker.rs`, `tool_permissions.rs`, `sandboxing.rs`, `kask_compaction.rs`, `kask_thread_state.rs`, `templates.rs`; `crates/hkask-conversation-injector`, `crates/hkask-tool-invoker`; condensation via `kask_bridge::condenser_bridge` → `kask/crates/hkask-condenser/src/engine.rs`
+- **Participants:** `agent.rs`, `thread.rs`, `turn_loop.rs`, `turn_hooks/`, `tools.rs`, `tool_retry_tracker.rs`, `tool_permissions.rs`, `sandboxing.rs`, `kask_compaction.rs`, `kask_thread_state.rs`, `templates.rs`; `crates/hkask-tool-invoker`; tool-result compression via `kask_bridge::condenser_bridge` → `kask/crates/hkask-condenser/src/engine.rs`
 - **Trigger:** user prompt submit from the agent panel; tool-result continuation within a turn
 - **Hands off to:** L3 (tool dispatch), L5 (model streaming), L2 (skill spans/outcomes), L10 (turn-end memory ingest), L7 (thread events → panel), L12 (research-run sources from web tools)
 - **Prediction:** 3 / 2 / 0.50
@@ -407,12 +439,12 @@ the spec's minimum list, recorded below rather than narrowed away.
 
 ### L3 — MCP client runtime: spawn / health-supervise / request cycle — audited snapshots
 - **Crate/path:** `kask/crates/hkask-mcp/src/runtime.rs` (21 library tests + 16 serialized `tests/reconnect_integration.rs` tests observed at `ff3bae88e6`)
-- **Current entry points:** `ToolPort::invoke`, `McpRuntime::{call_tool_inner, dispatch, try_reconnect, start_server_with_env, start_recorded, spawn_health_supervisor, stop_server}` in `kask/crates/hkask-mcp/src/runtime.rs`. Numeric references in the historical audit entries below belong to their named snapshots, not the current tree.
+- **Current entry points:** inherent `McpRuntime::{invoke, call_tool_inner, dispatch, try_reconnect, start_server_with_env, start_recorded, spawn_health_supervisor, stop_server}` in `kask/crates/hkask-mcp/src/runtime.rs`. The single-implementor `ToolPort` trait was removed on 2026-11-24; `tool_port.rs` now holds the error type. Numeric references in the historical audit entries below belong to their named snapshots, not the current tree.
 - **Participants:** `McpRuntime` per-server `ServerEntry` under one `entries` map (`kask/crates/hkask-mcp/src/runtime.rs`), generation-stamped keeper task, zed-side registry `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26@BUILT_IN_MCP_SERVERS` (L14 boundary), configured MCP children
-- **Trigger:** agent tool invocation (`ToolPort::invoke`), periodic health tick (`spawn_health_supervisor`), and explicit `start_server_with_env` / `stop_server` (`kask/crates/hkask-mcp/src/runtime.rs`)
-- **Functional graph (Phase 1, IS-cited per node):** invoke (`:1477`) → governance charge + runaway-loop breaker (`:1498-1536`, the one pre-dispatch refusal; auto-registration instead of denial `:1509-1517`) → `call_tool_inner` (`:1615`): live-peer check → `try_reconnect` (cooldown check + stamp under one write lock, `:1273-1288`) → `dispatch` (`:1674`): three-way failure classification — `NotDelivered` (provably not run; reconnect and retry once `:1641-1657`), `Interrupted` (effect unknown, never auto-retried `:1708-1722`; `DispatchError` `:1779-1805`), `Failed` (`:1723`); call timeout inside `TokioContext` (`:1698-1705`); post-call span emit (`:1542-1554`), per-server reliability `record_outcome` + variety `record_variety` (`:1574-1585`). Parallel supervision cycle (`:1041-1209`): interval tick → classify Healthy/TransportClosed/Missing (`:1063-1070`) → reset or increment failures, saturating (`:1116-1121`) → remove a dead entry only if still closed (`:1092-1101`) → restart via recorded spec, concurrent-safe with the call path (`:1126-1128`) → circuit breaker stops the respawn loop with an operator-actionable error (`:1155-1177`, the 2026-08-29 crash-loop fix); deliberately stopped servers are never resurrected (`:1133-1142`).
+- **Trigger:** agent tool invocation (`McpRuntime::invoke`), periodic health tick (`spawn_health_supervisor`), and explicit `start_server_with_env` / `stop_server` (`kask/crates/hkask-mcp/src/runtime.rs`)
+- **Functional graph (Phase 1, IS-cited per node; historical line numbers belong to the audited snapshot):** invoke → input-schema binding validation → governance charge + runaway-loop breaker (the only authorization-related pre-dispatch refusal; schema-invalid input is a separate `invalid_argument` refusal) → `call_tool_inner` (`:1615`): live-peer check → `try_reconnect` (cooldown check + stamp under one write lock, `:1273-1288`) → `dispatch` (`:1674`): three-way failure classification — `NotDelivered` (provably not run; reconnect and retry once `:1641-1657`), `Interrupted` (effect unknown, never auto-retried `:1708-1722`; `DispatchError` `:1779-1805`), `Failed` (`:1723`); call timeout inside `TokioContext` (`:1698-1705`); post-call span emit (`:1542-1554`), per-server reliability `record_outcome` + variety `record_variety` (`:1574-1585`). Parallel supervision cycle (`:1041-1209`): interval tick → classify Healthy/TransportClosed/Missing (`:1063-1070`) → reset or increment failures, saturating (`:1116-1121`) → remove a dead entry only if still closed (`:1092-1101`) → restart via recorded spec, concurrent-safe with the call path (`:1126-1128`) → circuit breaker stops the respawn loop with an operator-actionable error (`:1155-1177`, the 2026-08-29 crash-loop fix); deliberately stopped servers are never resurrected (`:1133-1142`).
 - **Findings (Phase 2, adjudicated):** **F1 impedance, DEFERRED** — the typed error kind crosses the L4→L3 seam string-marshalled: `dispatch` formats `[kind] text` (`:1732-1738`) and governance re-parses it (`:1572`) via shared `error_kind_from_display` (`hkask-types/src/tool_response.rs:123`); both ends single-copy and tested. Typed carry through `ToolPortError` would add a field plus construction and matches against a pinned display contract — net-positive lines — so deferred. **F2 IS, no action** — dual reapers (keeper `:860-881`, supervisor removal `:1092-1101`) are both load-bearing (event-driven reap vs poll-window closer) and cannot race destructively (generation stamp `:861-864`, liveness re-check `:1095-1098`). **F3 IS, no action** — dual rate-limiters (call-path cooldown `:1276-1288`, supervisor interval + circuit breaker) bound different triggers. **F4 OUGHT, out of scope** — no ping-based health check; a hung-but-alive server reads Healthy (`:1029-1030`, documented future enhancement; adding it is a new feature and fails the admission test).
-- **Five properties:** closed — IS (spawn → supervise → reap → reconnect → circuit-break; transitions pinned by the 22 in-file tests and `reconnect_integration.rs`); timely — IS (call timeout, cooldown, interval, breaker all bounded); accurate — IS (three-way delivery classification, unknown-effect never retried, typed-kind ledger breakdown); complete — IS (13 servers; tool-surface membership is event-driven, `:574-585`); actionable — IS (the breaker's error names the operator action `:1167-1175`; `unavailable_error` distinguishes an unknown tool from an unavailable server).
+- **Five properties:** closed — IS (spawn → supervise → reap → reconnect → circuit-break; transitions pinned by the 22 in-file tests and `reconnect_integration.rs`); timely — IS (call timeout, cooldown, interval, breaker all bounded); accurate — IS (three-way delivery classification, unknown-effect never retried, typed-kind ledger breakdown); complete — IS (12 servers; tool-surface membership is event-driven, `:574-585`); actionable — IS (the breaker's error names the operator action `:1167-1175`; `unavailable_error` distinguishes an unknown tool from an unavailable server).
 - **Prediction vs actual:** predicted 2 defects / 1 impedance / conf 0.50 → actual: 0 defects, 1 impedance deferred with reason (F1). Brier-scored at Phase 4.
 - **Hands off to:** L4 (server side of each call), L2 (record_outcome/record_variety + spans), L14 (zed-side registry and env).
 - **Current-tree supersession of the historical line numbers above:** commit `16271e3c60` replaced the six per-server maps with `ServerEntry` (`kask/crates/hkask-mcp/src/runtime.rs`), adding 264 and removing 226 production lines (**net +38**, contrary to the Phase 0 estimate of −150–250). The old graph and F1–F4 citations above describe the pre-consolidation tree. In the current tree: invoke meters then emits settled span and ledger outcome (`:1505-1624`); call path checks live peer, reconnects with cooldown, and retries only `NotDelivered` (`:1642-1686`); dispatch classifies unknown-effect `Interrupted` without replay (`:1701-1750`); supervisor senses closed/missing transport, increments failure count, attempts restart or circuit-breaks (`:1050-1217`); stop clears entry and cancels supervisor/children (`:1428-1456`). These nodes form the return path from tool-call outcome and next health tick to renewed dispatch. **Verified in the current worktree at `ff3bae88e6`:** `bash kask/scripts/cargo-test-nonzero.sh -p hkask-mcp --lib` (21 passed), `bash kask/scripts/cargo-test-nonzero.sh -p hkask-mcp --features test-fixture --test reconnect_integration -- --test-threads=1` (16 passed), `./script/clippy` (completed including kask-scoped machete and buf checks), `cargo check -p zed` (passed). An earlier integration invocation without serialized threads failed; it did not follow the test file's required protocol (`tests/reconnect_integration.rs:20-33`) and is not counted as a regression. The deferred L4→L3 typed-error impedance still requires a current-line recheck; no further L3 deletion admitted.
@@ -421,14 +453,14 @@ the spec's minimum list, recorded below rather than narrowed away.
 
 - **Pass 3 layer classification (2026-09-30):** primary **A**; secondary B (the breaker's operator-actionable error surfaces in-thread). Sense→report→actuate: sense health tick (`kask/crates/hkask-mcp/src/runtime.rs`) → report reliability `record_outcome`/`record_variety` + spans (`kask/crates/hkask-mcp/src/runtime.rs`) → actuate reconnect/breaker/restart (`kask/crates/hkask-mcp/src/runtime.rs`, `:1155-1177`). Five properties stand. Impedance: the child-stderr forward (`kask/crates/hkask-mcp/src/runtime.rs`) reaches the log only through the incidental tracing→log fallback (L2's corrected finding) — endpoints child stderr × zed log file — dimension: provenance (the forward WORKS — empirically confirmed in the live log — but its `server_id` wrapper field does not survive the fallback rendering; the child lines self-identify). Grill: primary-B fails — the surfaced breaker error is one arm; the loop's responses are autonomous. Reclassification falsifier: operator-approved reconnection. Alignment: INV4 held (the breaker names the operator action); INV2 absent (outcomes recorded without expected-reliability carriage — the comparison lives in L2).
 
-### L4 — MCP server request cycle (shared framework, 13 servers) — AUDITED & CLOSED 2026-09-27
+### L4 — MCP server request cycle (shared framework, 12 servers) — AUDITED & CLOSED 2026-09-27; fleet count re-grounded 2026-12-16
 - **Crate/path:** `kask/crates/hkask-mcp-server/src/server/` (transport, error, context; validation 611, credentials 144, tool_span 170) + `kask/mcp-servers/*`
 - **Entry point:** `run_stdio_server` in `kask/crates/hkask-mcp-server/src/server/transport.rs` — the single shared bootstrap: tracing init → DB catalog (startup refused on inventory failure) → credential resolution (required and optional each surfaced) → WebID → factory-gated construction (no ambient env authority) → rmcp stdio serve
-- **Participants:** shared `execute_tool` (ONE definition, `server/tool_execution.rs:78` — this entry's then-site was `server/tool_span.rs` line 162, renamed in `7e7e5e2081`; used by all 9 servers); shared envelope `hkask_types::tool_response` (`unwrap_tool_envelope`, `parse_tool_error_value` `:100`); typed error taxonomy (`server/error.rs:16` `McpError` per-variant; `McpToolError` carrying `kind: McpErrorKind`); shared input validation (`validation.rs`: identifier/path validation, per-source error mapping `:82-139`, path containment `:302-375`, capped reads `:590`); 9 thin binary mains (9 lines each, e.g. `hkask-mcp-corpus/src/main.rs` — library servers for fuzz testability)
+- **Participants:** shared `execute_tool` (ONE definition, `server/tool_execution.rs:78` — this entry's then-site was `server/tool_span.rs` line 162, renamed in `7e7e5e2081`; used by all 12 servers); shared envelope `hkask_types::tool_response` (`unwrap_tool_envelope`, `parse_tool_error_value` `:100`); typed error taxonomy (`server/error.rs:16` `McpError` per-variant; `McpToolError` carrying `kind: McpErrorKind`); shared input validation (`validation.rs`: identifier/path validation, per-source error mapping `:82-139`, path containment `:302-375`, capped reads `:590`); 12 thin binary mains (each wraps a library `run()`, e.g. `hkask-mcp-corpus/src/main.rs`)
 - **Trigger:** stdio JSON-RPC request from the zed host
 - **Functional graph (Phase 1, IS-cited per node):** host spawn (L3 `start_server_with_env`, env built by `build_mcp_server_env` `kask/crates/kask_bridge/src/mcp_servers/env.rs:295@build_mcp_server_env`) → bootstrap (`kask/crates/hkask-mcp-server/src/server/transport.rs:35@run_stdio_server`) → rmcp dispatch → `execute_tool` (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:71`) → tool fn → `{"content": ...}` envelope or typed `McpToolError` with `structured_content` kind (consumed by L3's `dispatch`).
 - **Findings (Phase 2, adjudicated):** framework single-copy verified — envelope, error taxonomy, span emission, validation, and bootstrap each have ONE implementation; no per-server duplication found. **Considered and rejected:** merging the 12 binary mains into one multi-server binary would delete ~99 lines but breaks per-server process isolation — per-server credential env allowlists and crash domains are functional requirements (`.rules` MCP server patterns), so behavior preservation rejects it.
-- **Five properties:** closed — IS (request → validate → execute → envelope → span; L3's `record_outcome` closes the loop at the governance layer); timely — IS (stdio, no polling); accurate — IS (typed per-variant errors; startup refuses on inventory failure rather than degrading); complete — IS (13 servers, one framework); actionable — IS (named missing credentials `:87-91`; per-variant `McpError` context).
+- **Five properties:** closed — IS (request → validate → execute → envelope → span; L3's `record_outcome` closes the loop at the governance layer); timely — IS (stdio, no polling); accurate — IS (typed per-variant errors; startup refuses on inventory failure rather than degrading); complete — IS (12 servers, one framework); actionable — IS (named missing credentials `:87-91`; per-variant `McpError` context).
 - **Prediction vs actual:** predicted 2 defects / 1 impedance / conf 0.50 → actual: 0 defects, 0 impedances (the F1 seam impedance is recorded on L3, its formatting side). Brier-scored at Phase 4.
 - **Hands off to:** per-domain loops L6, L8–L13, L17–L19; L2 (tool spans/outcomes); L3 (the client side of every call).
 
@@ -472,8 +504,8 @@ the spec's minimum list, recorded below rather than narrowed away.
 - **Trigger:** GPUI entity events from threads/tasks; user interaction
 - **Hands off to:** L1 (prompt submit), L9 (kanban widget ↔ server)
 - **Prediction:** 2 / 2 / 0.45
-- **Phase 1 graph (IS, citations re-verified 2026-09-27):** panel event→render cycle — `observe_new` `agent_panel.rs:374` (panel registration) and subscriptions wiring external entities to state mutation + `cx.notify()` (extension store `:1490`, project worktrees `:1500`, thread metadata `:1512`, terminal items `:2194`, draft editor `:3092`, conversation root-thread `:4685`; `render_title_view` `:5435` — the row's older cites drifted by ≤23 lines and one recorded site (`:2780`) no longer matches a subscription in the current tree). Widget render path — ONE block renderer: `hkask_viz_core::block_renderer()` composes all seven widgets behind the unchanged D18 callback (`render_agent_markdown`, `conversation_view.rs`), each widget recording render provenance via the shared `hkask_tool_invoker::record_render` (kanban `crates/hkask-kanban-widget/src/view.rs:139@KanbanWidget::new`, media `:269`). Widget action paths — widget→MCP through the ONE `shared_tool_invoker` seam (a missing invoker surfaces as a visible error, pinned); widget→agent through the ONE `compose_back_via_injector` helper (D21 — its doc records the per-widget `compose_back` copies it already replaced), with draft-surfacing on inject error, never a silent no-op. Panel substrate — all four panels share the `hkask-steer` lifecycle (`SteerSurface`/`ensure_steer`/`ThreadPicker`/`VerticalSplitState`; D2 records the 2026-08-27 deletion of the per-panel hand-rolls and the hand-mirrored tool lists), and every Steer prompt renders its tool advertisement from the server's generated `TOOL_NAMES` with `verify_tool_advertisement` plus per-panel prompt-token tests as CI enforcement.
-- **Phase 2 adjudication (closed 2026-09-27):** the duplication this row's prediction anticipated is already consolidated — by history, not by this pass: the per-panel Steer lifecycle (D2, 2026-08-27), the per-widget compose-back copies (D21 helper), the per-widget renderers (D18 viz-core registry), and the hand-mirrored tool lists (generated `TOOL_NAMES`) each landed with pins. The remaining per-panel code is legitimately specific (prompt grouping labels, viewer surfaces). No deletion candidate survives; the ideal-method verdict is that the graph is already the small graph — one renderer, two action seams, one panel lifecycle. **Reconciliation (v0.20.1):** this structural closure does not close the row's prior Phase 2 bounded observations — the two INFERRED findings there (a concurrent authoritative update possibly unseen after move completion; optimistic mutation possibly delaying visible repaint) remain OPEN with their falsifiers, deferred behind the measured panel seam test, which is itself deferred behind the concurrent in-flight widget subtraction (v0.19.1 hazard note — the row's citations name lines being rewritten). The L1-shared memory deferral (panel stop handler has no memory receipt, `conversation_view.rs:1802-1815`) stands with L1's row. Four of the seven widget crates were under live concurrent edit during this pass (kanban, graph, portfolio, scenarios); this slice is doc-only and touched none of them.
+- **Phase 1 graph (IS, citations re-verified 2026-09-27):** panel event→render cycle — `observe_new` `agent_panel.rs:374` (panel registration) and subscriptions wiring external entities to state mutation + `cx.notify()` (extension store `:1490`, project worktrees `:1500`, thread metadata `:1512`, terminal items `:2194`, draft editor `:3092`, conversation root-thread `:4685`; `render_title_view` `:5435` — the row's older cites drifted by ≤23 lines and one recorded site (`:2780`) no longer matches a subscription in the current tree). Widget render path — ONE block renderer: `hkask_viz_core::block_renderer()` composes all seven widgets behind the unchanged D18 callback (`render_agent_markdown`, `conversation_view.rs`), each widget recording render provenance via the shared `hkask_tool_invoker::record_render` (kanban `crates/hkask-kanban-widget/src/view.rs:139@KanbanWidget::new`, media `:269`). Widget action paths — widget→MCP through the ONE `shared_tool_invoker` seam (a missing invoker surfaces as a visible error, pinned); widget→agent through the surviving direct `hkask_tool_invoker::ToolInvoker` dispatch path. The D21 conversation-injector crate and its `compose_back_via_injector` helper were retired with `fa95c2b8c7`; no compose-back path exists. Panel substrate — all four panels share the `hkask-steer` lifecycle (`SteerSurface`/`ensure_steer`/`ThreadPicker`/`VerticalSplitState`; D2 records the 2026-08-27 deletion of the per-panel hand-rolls and the hand-mirrored tool lists), and every Steer prompt renders its tool advertisement from the server's generated `TOOL_NAMES` with `verify_tool_advertisement` plus per-panel prompt-token tests as CI enforcement.
+- **Phase 2 adjudication (closed 2026-09-27):** the duplication this row's prediction anticipated is already consolidated — by history, not by this pass: the per-panel Steer lifecycle (D2, 2026-08-27), the per-widget renderers (D18 viz-core registry), and the hand-mirrored tool lists (generated `TOOL_NAMES`) each landed with pins. The remaining per-panel code is legitimately specific (prompt grouping labels, viewer surfaces). No deletion candidate survives; the ideal-method verdict is that the graph is already the small graph — one renderer, one governed dispatch seam, one panel lifecycle. The retired D21 compose-back path is not a live action seam. **Reconciliation (v0.20.1):** this structural closure does not close the row's prior Phase 2 bounded observations — the two INFERRED findings there (a concurrent authoritative update possibly unseen after move completion; optimistic mutation possibly delaying visible repaint) remain OPEN with their falsifiers, deferred behind the measured panel seam test, which is itself deferred behind the concurrent in-flight widget subtraction (v0.19.1 hazard note — the row's citations name lines being rewritten). The L1-shared memory deferral (panel stop handler has no memory receipt, `conversation_view.rs:1802-1815`) stands with L1's row. Four of the seven widget crates were under live concurrent edit during this pass (kanban, graph, portfolio, scenarios); this slice is doc-only and touched none of them.
 - **Five properties:** closed — IS (action → state → notify → re-render through the GPUI frame loop; widget actions close through the invoker/injector seams and the server display-hint path); timely — IS for notify-batched paths (D14 pins the 50ms streaming-reveal interval bounding event amplification), UNMEASURED for the optimistic-mutation path (the prior pass's inferred repaint-delay finding stands; falsifier: a GPUI rendered-frame check); accurate — IS (render reads entity state; advertisement verification prevents prompt drift; render provenance spanned); complete — IS for the inspected paths (one renderer composes all seven widgets; all four panels on the shared lifecycle); actionable — IS (missing invoker is a visible error; compose-back surfaces a draft on failure). **Prediction vs actual:** predicted 2 defects / 2 impedances / conf 0.45 → actual so far: 0 confirmed defects, 2 inferred findings open (deferred behind the widget rework, falsifiers recorded), 0 impedances — the anticipated duplication was already consolidated by the D2/D18/D21 refactors, each with cited pins. Finalized when the measured seam test lands. Brier-scored at Phase 4.
 - **Phase 1 scoped graph (IS):** `AcpThreadEvent::NewEntry` reaches `conversation_view.rs:1475-1477,1736-1738` → entry/view sync (`:1742-1755`) → active-view change notifies `agent_panel.rs:4662-4677` → render consumes view (`:6641-6648`). For a kanban task move: click stages intent (`crates/hkask-kanban-widget/src/view.rs:662-692`), confirmation dispatches (`:279-289`), `move_controller.rs:194-229` applies optimistic state and invokes L9 tool, then clears/rolls back and notifies (`:230-253`). L1 compose-back is a separate editor prefill (`crates/hkask-kanban-widget/src/view.rs:925@build_move_dispatch_args`). Five properties in these two paths: closed conditional on authoritative update; timely unmeasured; accurate conditional on server readback; complete not established for other panels/widgets; actionable via dispatch status/error.
 - **Pass-2 re-map + measured seam test (2026-09-28, landed `9142f4f03e`):** citations re-mapped against the landed widget state — `NewEntry` handling now at `conversation_view.rs:1690-1704` (entry/view sync via `sync_entry`), the confirm click at `crates/hkask-kanban-widget/src/view.rs:253-261@KanbanWidget::render_dispatch_status`, `set_body`'s in-flight guard at `:170-196`, `dispatch_move` at `move_controller.rs:174-246`, `apply_optimistic_move` `:305-318`. **Finding 2 (optimistic repaint) CONFIRMED and FIXED:** `dispatch_move`'s success path applied the optimistic move and took the pending banner down without `cx.notify()` — only the error paths and the completion callback notified, so the moved card and the banner's removal stayed stale until the tool call resolved, defeating the comment's stated intent ("the UI reflects the move while the dispatch is in flight"). Diagnosed red-first: an observer on the widget entity with a never-resolving dispatch isolates the synchronous path (`confirm_move_notifies_before_the_dispatch_resolves` failed red, green after the one-line notify, symmetric with the error paths). **Finding 1 (authoritative refresh) widget-half PINNED HEALTHY:** `authoritative_body_lands_after_dispatch_completes` proves a post-completion `set_body` is accepted (the guard declines only while in flight). Residual design note (not a defect): the widget itself never fetches — the authoritative refresh arrives via the conversation's next block render; if the agent turn ends without re-emitting the block, the optimistic state stands. Both tests live in the widget's suite (62/62 green). The L1-shared memory deferral stands.
@@ -537,7 +569,7 @@ the spec's minimum list, recorded below rather than narrowed away.
 - **Crate/path:** `kask/mcp-servers/hkask-mcp-research/src`
 - **Entry point:** `hkask_mcp_research.rs:1604` `begin_research_run`, `:1658` `annotate_research_run`; run state in `research/runs.rs`
 - **Trigger:** research question → run opened → run-scoped search/extract recorded → evidence evaluation → annotation
-- **Hands off to:** L4 (tool surface), L1 (agent-driven research), corpus/companies consumers of run ledgers
+- **Hands off to:** L4 (tool surface), L1 (agent-driven research), and corpus/research consumers of run ledgers; the companies server is retired
 - **Prediction:** 1 / 1 / 0.45
 - **Phase 1 scoped graph (IS):** caller begins an identified question (`hkask_mcp_research.rs:1604-1624`; `research/runs.rs:32-46`) → run-scoped search/extract records server-returned URLs with first observation retained (`hkask_mcp_research.rs:484-503,564-583,710-722`; `runs.rs:60-99`) → annotation checks an observed URL before granting `verified` and updates the declared state/basis (`runs.rs:362-427`; `hkask_mcp_research.rs:1658-1700`) → manifest readback recomputes validation and source evidence (`runs.rs:106-239`; `hkask_mcp_research.rs:1629-1653`). The L4 tool response includes a `run_ledger` append receipt/error (`hkask_mcp_research.rs:1714-1763`); L1 agent supplies the run ID and consumes that receipt. Five properties: source provenance closed by readback, timely per request, accurate for recorded-by distinction, complete conditional on checked append receipts, actionable for agent annotation; **run lifecycle completion is not evidenced**.
 - **Phase 2 open finding (IS + INFERRED):** begin stores `status='planned'` (`runs.rs:32-46`); the inspected source has no `UPDATE research_runs`, while the validator accepts six statuses (`runs.rs:254-302`). INFERRED: a run with sources and annotations can still report `planned` in `get_research_run` (`:231-239`), so the status field may mislead a caller about completion. Falsifier: locate and exercise a production status-transition writer; the repository-wide `UPDATE research_runs` search found none. No automated finish operation is in the tool surface; adding one or removing lifecycle claims changes functional behavior. Defer for operator decision on whether runs should be explicitly closable or remain append-only; do not invent a completion event. No net-negative candidate admitted yet.
@@ -560,7 +592,7 @@ the spec's minimum list, recorded below rather than narrowed away.
 - **Crate/path:** `kask/crates/kask_bridge/src/passphrase_rotation.rs`
 - **Entry point:** `:94` `schedule_db_passphrase_rotation`, `:167` `run_pending_db_passphrase_rotation`, `:212` `apply_db_rotation`; startup hook `crates/zed/src/main.rs:373`
 - **Trigger:** operator rotation request → pending state on disk → applied at next launch (keychain slot written last)
-- **Hands off to:** all SQLCipher DBs (`hkask-storage`, every MCP server DB), `hkask-keystore`
+- **Hands off to:** the host-managed rotation inventory (`hkask-storage`; curator, kata-kanban, research, baseline_snapshots via `managed_database_layout`) and `hkask-keystore`. Other server-owned stores follow their own storage contracts and are not in that inventory
 - **Prediction:** 1 / 1 / 0.50
 - **Phase 1 scoped graph (IS):** operator schedules a pending record and keychain intent without touching the active key (`passphrase_rotation.rs:90-118`); at startup the runner senses pending state (`:167-172`), classifies old/new/neither-opening DBs (`:212-245`), rotates with rollback on failure (`:246-275`), and only after all DBs agree writes the main keychain slot (`:193-197`). The next startup re-reads pending state and DB keys, providing the return path; failure records the last error for operator recovery (`:173-190`). Five properties from code: closed across restart, timely at next launch rather than immediate, accurate through explicit key classification, complete only for confirmed inventory, actionable via surfaced error/pending record; none of these is a live rotation claim.
 - **Phase 2/4 result:** no duplicate implementation or net-negative removal candidate was established: the keychain-last ordering and rollback are distinct load-bearing paths. After the unrelated type edit became buildable, `bash kask/scripts/cargo-test-nonzero.sh -p kask_bridge passphrase_rotation --lib` ran **6/6 tests passing** (pending record, same-key, neither-key, crashed partial, full rotation, rollback). Earlier E0599 compilation failure ran zero tests and is superseded by this targeted result. This is an offline test verdict, not a live rotation claim; close L15 as minimal-by-design after the current-tree full gates.
@@ -585,7 +617,7 @@ the spec's minimum list, recorded below rather than narrowed away.
 - **Crate/path:** `kask/mcp-servers/hkask-mcp-scenarios/src`
 - **Entry point:** `scenario_quantify`, `scenario_update`, `scenario_score`, and `scenario_calibrate` in `kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs`; Tetlock calculations in `superforecast/`
 - **Trigger:** scenario project events → quantification → Bayesian updates → outcome scoring
-- **Hands off to:** L8 (shares calibration discipline), companies impact valuation
+- **Hands off to:** L8 (shares calibration discipline). The retired companies valuation surface is not a live consumer
 - **Prediction:** 1 / 1 / 0.45
 - **Phase 1 scoped graph (IS):** events are quantified into marginal/joint probabilities and cached (`ScenariosServer::scenario_quantify`); caller-supplied evidence revises a prior to a posterior (`scenario_update`); resolved outcomes receive Brier scoring and are journaled to the forecast store (`scenario_score`); the later `scenario_calibrate` reads resolved forecasts and applies bias/isotonic calibration when available (all in `kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs`). The L8 shared Brier functions supply the scoring primitive; the caller must pass updated event state between requests. Five properties in this scope: closed through journal→calibrate readback, timely per explicit call, accurate conditional on supplied outcomes, complete for recorded events not unsubmitted histories, actionable through calibrated output; no live forecast resolution checked.
 - **Phase 2 boundary (IS, deferred):** `ScenariosServer::scenario_update` returns a posterior in a response, not a persisted change to the cached tree; `scenario_score` takes its own events array (`kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs`). INFERRED: a caller that fails to pass the new posterior forward can score an older prior. Falsifier: a test showing the revised event is carried by the same request path to scoring without caller intervention. Automatically mutating cached events would change the caller-controlled scenario contract, not a behavior-preserving deletion; defer any automation until that functional choice is confirmed.
@@ -650,7 +682,7 @@ the spec's minimum list, recorded below rather than narrowed away.
 
 ## Boundary notes (sub-cycles folded into rows above, not separate rows)
 
-- Conversation/context injection — leg inside L1 (`hkask-conversation-injector`, `kask_bridge/context_injector.rs`).
+- Conversation/context injection — leg inside L1 (`kask_bridge/context_injector.rs`); the retired `hkask-conversation-injector` crate is not a live participant.
 - Thread condensation — leg inside L1 (`hkask-condenser` via `condenser_bridge`).
 - Polymarket resolution subscription — former leg inside L8 (`market_subscribe_resolutions`, paired with `market_record_resolution`; retired 2026-11-28 with `hkask-mcp-prediction-markets`).
 - Ordinary spreadsheet cell calculation is request-driven; interrupted-operation reconciliation and persistent revision identity form L22.
@@ -756,7 +788,7 @@ exactly that lag), not evidence of absence.)
 | D5 | Recall failure-signal | **A** | **DONE:** the keyword leg warns naming the failure (partial results stand); the thread leg propagates — a failed read is an error, not "no memories"; kask_bridge 253/253 green |
 | D6 | Closable research runs | **A — IMPLEMENTED** (`220ef6e394`) | `finish_research_run` landed: terminal statuses completed\|partial\|blocked\|failed; the sources ledger never mutates — transitions append to `research_run_status_history` (the audit trail) and update the run's latest status; completed/partial enforce the server-recorded-source rule as `failed_precondition`; surface pin 26→27; two contract tests; 143 green |
 | D7 | Nebius status contract | **A, implementation deferred** to a later follow-up (not a current worry) | Ruling recorded; no code yet |
-| D8 | F4 TOCTOU | **A — IMPLEMENTED** (`971185a553`) | The shared `write_contained` primitive landed in `hkask-mcp-server`: containment check then an `O_NOFOLLOW` final-component open (libc, unix) — a symlink planted between check and open is refused as ELOOP, classified `invalid_argument` naming the refusal; non-symlink IO classifies through `map_io_error`; the residual intermediate-directory window documented at the primitive. Seven call sites swapped (corpus helpers/document×3, training rollout-bridge×2/dataset); **media had no caller-supplied write paths** — the priced gallery site was wrong on inspection (gallery writes are server-computed). Pinned by the symlink-swap rejection test (outside target never created) + the plain-write test; 274 tests green, scoped clippy clean; the full-repo gate was blocked by a concurrent actor's uncommitted agent-crate work at landing (not this change) |
+| D8 | F4 TOCTOU | **A — IMPLEMENTED** (`971185a553`) | The shared `write_contained` primitive landed in `hkask-mcp-server`: containment check, final-component symlink refusal, same-directory temporary write, and atomic rename. The final-component symlink/hardlink case is closed; the residual intermediate-directory swap window is documented at the primitive (`kask/crates/hkask-mcp-server/src/server/validation.rs:610-650`). Seven call sites swapped (corpus helpers/document×3, training rollout-bridge×2/dataset); **media had no caller-supplied write paths** — the priced gallery site was wrong on inspection (gallery writes are server-computed). Pinned by the symlink-swap rejection test (outside target never created) + the plain-write test; 274 tests green, scoped clippy clean; the full-repo gate was blocked by a concurrent actor's uncommitted agent-crate work at landing (not this change) |
 | D9 | Invocation-identity | **B** | Stands (the block is deliberate and documented) |
 | D10 | Spreadsheet crash-durability | **B** | Stands |
 | D11 | Passphrase onboarding | **B, wontfix-by-design** — the current behavior is the design: default provisioned on install, the user rotates when they want; R1 CLOSED (the audit's option A was over-engineering) | Stands |
@@ -790,966 +822,16 @@ exactly that lag), not evidence of absence.)
 
 ## Change log
 
-- 2026-10-01 — v0.25.5 closed the per-server doc gap (the operator's
-  proceed ruling; the last open finding from the pricing pass).
-  `reference/mcp-servers/curator.md` (15 tools — the sovereign-memory
-  and regulation-readback surface; the shared-store design; the
-  passphrase required) and `reference/mcp-servers/training.md` (9 tools
-  — the consent-gated training job surface; the passphrase optional
-  with the WARNED in-memory fallback, documented as the deliberate
-  contrast with the start-refusing durable stores) created per the
-  fleet's per-server discipline. Both credential declarations
-  verified honest against the startup code before writing (the F-K1
-  audit rode the survey): the curator's `required` matches its
-  refusing startup; the training server's `optional` matches its
-  surfaced degradation. Corpus 72 → **74** (under the 75 cap; the
-  60-file target's floor moves with it — the discipline requires the
-  docs). The plan's sixth-slice deferral note closed.
 
-- 2026-10-01 — v0.25.4 closed O3 as designed (operator ruling "close it
-  out"; records-only, zero code). Expectation carriage is scoped to
-  actuation against a stored reference: the scored loops hold it (L2's
-  set-points, the L8/L9/L17 Brier priors, L22's digest, L24's
-  pre-registered predictions) and the board cards already carry the
-  expectation pair (deficit vs threshold in every escalated alert's
-  context). The event-record pathways (R1–R4, R9, R12) stay
-  expectation-free by design — fields there would be ceremony with no
-  scoring consumer, failing the deletion test. The INV2 gap-table
-  verdict gains the scope (its citations re-measured after the
-  v0.25.1/v0.25.3 deletions); the reference model's INV2 gains the
-  scope note (paper v1.0.2); the plan's parking lot is now **fully
-  dispositioned** — O1/O2/O5 landed, O3 closed-as-designed, O4/O6
-  ruled design.
+Current-state loop definitions, evidence, and open obstacles live in the rows
+above. The detailed per-pass change log through 2026-12-15 is preserved in git
+history rather than duplicated here.
 
-- 2026-10-01 — v0.25.3 deleted the strategy evaluator — self-tracking
-  dead surface since its birth (the operator-approved consumption
-  sweep). **Finding (IS):** `StrategyEvaluator` advertised
-  "multi-model strategy selection" with a ladder table, but
-  `RegulationStrategy` carried only a name — no ladder content, no
-  behavior difference between "default" and "aggressive"; the active
-  strategy was a private field with **no read path** (no getter, no
-  consumer — the promotion's only observables were an info log and
-  an `ActionSubstituted` span); and that span kind's only emitter was
-  the promotion site itself. Added with the original regulation
-  crate (`72a37d9507`), never wired. **Deleted:** the module
-  (173 lines), the loop field + import + initializer, the tick
-  integration block (~47 lines), the `SpanKind::ActionSubstituted`
-  variant + mapping (decode-safe: `Span` persists as plain strings
-  with no reverse mapping — old archive records unaffected), and
-  the two doc rows (`regulation-spans.md`'s span-kind table, the
-  diataxis hkask-regulation module table). Net **−209 lines**
-  (+25/−234). The L2 row's tick graph
-  drops the node and its citations are re-measured (the drift rode
-  the v0.25.0 enrichment block and this deletion). Receipts:
-  hkask-regulation --lib 104/104, hkask-types --lib 87/87, rustfmt
-  clean, scoped clippy clean, `cargo check -p zed` passed.
-
-- 2026-10-01 — v0.25.2 made the L25 bridge/server registry-path parity
-  structural (the recommended pin, executed as the deeper fix). The
-  experimentation crate gains `registry_path()` / `registry_path_from()`
-  (the pure core, testable without process-global env mutation); the
-  server's `run()` and the in-host bridge both resolve through it —
-  the bridge's copied resolution deleted, the server's inline block
-  replaced. Pinned by `registry_path_override_and_default` (a
-  non-empty override honored; empty/whitespace/absent all fall to the
-  same per-agent default — the two sides cannot resolve different
-  registries). One deliberate startup delta, unpinned by any test:
-  the parent-directory creation now also applies to an overridden
-  path (previously only the default branch created it — an override
-  whose parent was absent failed at open; it now succeeds). Net
-  ~+30 lines (a structure-and-pin slice, not condensation). Receipts:
-  hkask-mcp-experimentation --lib 14/14, kask_bridge --lib 258/258, rustfmt
-  clean, scoped clippy clean, `cargo check -p zed` passed.
-
-- 2026-10-01 — v0.25.1 deleted the legacy Loop-6 metric vocabulary (the
-  operator's proceed ruling; the v0.25.0 closure test's allowlist was
-  the finding instrument). **Evidence first:** the four metrics
-  (`EnergyRemaining`, `ErrorRate`, `ConnectorLatency`,
-  `CommunicationQueueDepth`) had zero production emission sites (the
-  2026-10-01 producer sweep), no policy rule, no set-point, and zero
-  doc mentions; both `from_str_name` production callers degrade
-  unknown names to a visible warn-and-skip, so no persisted or
-  submitted record can crash on the deletion. **Deleted:** the four
-  variants and their `as_str`/`from_str_name`/`impact_direction`/
-  `from_signal` arms; the strategy evaluator's four inert seed
-  entries; the rollout bridge's two unreachable string arms (one a
-  naming lie — "energy_remaining" extracted token usage); the stale
-  `RegulationRule` doc example naming the long-deleted
-  `Throttle`/`AdjustEnergyBudget` action types; fixtures repointed to
-  live metrics. The round-trip name list and the closure test's
-  allowlist shrank with them (the allowlist is now the three
-  deliberate no-producer entries: PassRate event-driven,
-  TestCoverage/MutationScore decode-only). Net **−356 lines** across
-  six files (+38/−394). **Landing provenance:** the concurrent stream
-  absorbed the working-tree deletion into `301c5a29d5` ("prune dead
-  signal metrics") together with its selection-race transaction —
-  the `49b5f1518a` pattern; the deletion set verified intact at HEAD
-  (zero variant/bridge-arm matches). Receipts re-run at HEAD:
-  hkask-regulation --lib 104/104, kask_bridge --lib 258/258,
-  hkask-mcp-experimentation --lib 13/13 (the stream's race tests), rustfmt
-  clean, scoped clippy clean, `cargo check -p zed` passed. **Rode
-  along:** the L25 `health_snapshot` citation re-measured in
-  `kask/crates/hkask-experimentation/src/store.rs` (line 709 at that commit; now `kask/crates/hkask-experimentation/src/store.rs:2064@ExperimentationStore::health_snapshot`); the L24 row notes the selection gate is race-safe since
-  the same commit.
-
-- 2026-10-01 — v0.25.0 completed the D87 pathway's efferent half (the
-  operator's code-work direction; L25's classification correction
-  rides in the row). **Finding (IS):** D87 landed the experimentation
-  sensor and metric but no policy rule — `RegulationPolicy::decide`
-  returned empty for `ExperimentationStuckExperiments`, so the stuck-experiment
-  deviation was sensed and then silently dropped (no advisory, no
-  escalation, no board card); the policy's advertised "covers all
-  variants" Ashby claim (ADR-056) had no enforcement, and the
-  L25 row's original graph had overclaimed the actuation accordingly.
-  **Fix:** the `ExperimentationStuckExperimentsExceeded` rule (Escalate to
-  Curation, mirroring the OCR precedent), the `RegulationData`
-  variant carrying count+threshold, the `build_regulation_action` arm,
-  and the delivery-boundary identity enrichment — the board card's
-  `error_context["stuck_experiments"]` carries the stuck ids re-read
-  from the retained source (the outcome-breakdown precedent; a failed
-  re-read warns and delivers the count — visible degradation, never
-  silent). **Closure pinned:**
-  `every_signal_metric_has_a_rule_or_documented_allowlist_entry` — an
-  exhaustive or-pattern (a new variant breaks the build until the test
-  carries it, rule or allowlisted-with-reason; the seven no-producer
-  variants allowlisted with their verified reasons). Red-first: the
-  closure test, the alert-ids test, and the all-reasons case list all
-  observed RED before the implementation. Net **~+100 production
-  lines** (measured: 254 crate insertions, ~150 of them tests; a pathway
-  completion closing a broken feedback loop, not a
-  condensation candidate — the subtractive constraint governs
-  condensation; this slice replaces silent-drop behavior, which has no
-  lines to delete). Receipts: rustfmt clean; hkask-regulation --lib
-  **104/104** via cargo-test-nonzero; scoped `./script/clippy` clean
-  (machete + buf); `cargo check -p zed` passed.
-
-- 2026-10-01 — v0.24.9 classified the D87 experimentation-health pathway as
-  **L25** (landed in the stream's `b43a704c9c`; classified per the
-  operator's ruling on the deferred decision item, after verifying the
-  stream's in-flight selection-race diff is orthogonal to the pathway —
-  zero `health` hunks; the one at-risk citation in `kask/crates/hkask-experimentation/src/store.rs`, line 707 at `c57e1706db`). Primary A, secondary B; the C-tier
-  consumption is a hands-off (L2/L16-mediated). INV1 held by
-  construction — a new loop adding zero report pathways (an afferent
-  sensor feeding L2's canonical arms; R1–R12 unchanged); INV4 held
-  (broken-source warn-and-None, pinned by test). One impedance
-  recorded (IS): ids dropped at the sensor boundary — the signal
-  carries the count, the actuation needs the identity; bridged today
-  by L24's `population_query`. The fold-into-L2 alternative was
-  grilled and rejected with the discriminator recorded in the row.
-  **Table completion repair (this pass):** v0.24.7's L24 addition left
-  the layer-coverage, anchor-ledger, and family-coverage tables
-  un-extended (the session review did not catch it); L24 and L25 rows
-  now complete the per-row claims, and the INV1/INV4 gap-table
-  exemplars gain L25. The reference-model paper's §1 scope statement
-  refreshed L1–L23 → L1–L25 (paper v1.0.1) — L25 is a direct instance
-  of the paper's own afferent-pathway structure.
-
-- 2026-10-01 — v0.24.8 closed the v0.24.7 S4 re-run deferral. The
-  concurrent stream's provider refactor landed (Crossref title
-  resolution `b7c0b15f6f`; retrieval-honesty pins `4e265ba2f8`) and the
-  full re-run executed against the current tree: hkask-mcp-research
-  --lib **88/88** via cargo-test-nonzero — both S4 contract tests green
-  (`live_stats_degraded_distinguishes_poisoned_channel_from_thin_samples`,
-  `poisoned_performance_channel_surfaces_the_degradation_in_every_recommendation`);
-  the stream's tool-count pin grew to 27 registered tools (their
-  update, green). The same pass re-verified S3 in the evolved tree:
-  hkask-regulation --lib **102/102** (grown from 99 by the stream's D87
-  experimentation-health sensor tests), rustfmt clean on both touched crates,
-  scoped clippy clean (machete + buf), `cargo check -p zed` passed.
-  Provenance: the battery ran on the working tree including the
-  stream's uncommitted-but-compiling storage/experimentation edits (a
-  mid-flight storage half-edit briefly blocked the battery and settled
-  before the run). Register note: the stream's `22544f9fa8` flipped
-  L8 GAP → ANCHOR (the superforecasting reference model) directly in
-  the anchor ledger.
-
-- 2026-09-30 — v0.24.7 closed the experimentation server's recorded gaps (the
-  session review's next focus). **L24 added** (the experimentation
-  experiment-registry cycle — the server landed in the concurrent
-  stream's `184d828c25`): primary B, secondary C, **INV2 held by
-  design** (the pre-registered `Prediction` scored via the linked
-  kanban goal — the fleet's second INV2-exemplary loop after L2).
-  **The per-server doc created**
-  (`reference/mcp-servers/experimentation.md`), and the docs README gained
-  its row plus the previously missing kata-kanban row (a D2 loose end
-  the review's grounding surfaced). **One repair in the stream's new
-  code, per the fleet's adjudicated pattern:** the server declared
-  `vec![]` credentials while consuming `HKASK_DB_PASSPHRASE` and
-  refusing to start without it — the F-K1 class; fixed to the
-  kata-kanban `required` declaration (the honest form for a
-  startup-refusing durable-storage server) with a source-pin test
-  mirroring the corpus/kata-kanban pins. The S4 re-verification: the
-  concurrent stream's provider refactor is still in flight; its diff
-  does not touch the S4 regions (verified), and the full test re-run
-  waits for their landing.
-
-
-- 2026-09-30 — v0.24.5 executed the alignment plan §8 CU-5's first
-  condensation pass over this register (the named first candidate).
-  The superseded pass-1/pass-2 process narrative is condensed with
-  successors named: the pass-2 checkpoint's process subsections
-  (premise verification, prior-findings reconciliation, tree staleness,
-  loose-ends ledger, MCP tool inventory, the S1–S12 per-server
-  tool-review ledger, predictions, INVEST decomposition) → the
-  register rows, the per-server reference docs, and the change log's
-  v0.23.x entries; the Phase 4 partial ledger → the change log's
-  per-commit ledgers; the closure's scored-predictions/AC6/gap-ledger/
-  acceptance subsections → the change log and Pass 3's INV gap table;
-  the executed pass-1 INVEST worklist → the rows. **Retained:** the
-  reference-model anchor ledger (the admitted model cites it), the
-  lessons with the operator's recording-note correction, the D1–D12
-  dispositions, and the F1–F6 follow-up records. Net **−373 lines**
-  (1,882 → 1,509); git history is the archive. The corpus count is
-  unchanged (in-file condensation); the whole-file candidates are
-  priced separately (the LogiSheets plan — Active with open phases
-  6–7, kept).
-
-- 2026-09-30 — v0.24.4 executed the alignment plan §8's second cleanup
-  slice (CU-3/CU-4, the advertised-invariant sweep), verified against
-  the current tree throughout — past audits are context, not verdict.
-  One deletion: the `tool_schema` backward-compat re-export in
-  `hkask-mcp-server` (the shim + its comment) with 16 import sites
-  across 8 servers repointed to the canonical `hkask_types::` root
-  re-export and the module doc repaired — net **−10 production lines**
-  (+21/−31). The seven load-bearing advertised invariants all verified
-  with cited enforcement lines (`write_turn`, `validate_board_name`,
-  the >=8 passphrase minimum, the legacy-threshold rejection gate, the
-  never-untagged ladder, the `busy_timeout` ordering, the migration
-  drop-safety transaction); `#[deprecated]` zero in kask. Receipts:
-  cargo check on all 10 affected crates, **1340 tests green**, rustfmt
-  clean, scoped clippy clean, `cargo check -p zed` passed. Running §8
-  production ledger: **−18**.
-
-- 2026-09-30 — v0.24.3 executed the alignment plan §8's first cleanup
-  slice (CU-1 + CU-2 + CU-7's named candidates). One deletion:
-  `hkask-storage` `Database::in_memory_with_extensions`
-  (`kask/crates/hkask-storage/src/core/connection.rs`, line 349 before deletion, zero references repo-wide including tests and
-  docs) plus the `in_memory_impl` helper its deletion orphaned (inlined
-  into `in_memory()`) — net **−8 production lines** (+2/−10). All other
-  instruments clean with evidence: the dead-code-allow baseline's one
-  kask site is a documented test fixture (rejected); 32 traits, 1,479
-  pub fns, and 1,426 pub types swept with zero further candidates;
-  `cargo machete` clean in kask scope; CU-7's named candidates all
-  alive with cited consumers (the standalone subscriber is a test
-  fixture in a live module; `HKASK_USE_FAL_DOCRES` is a removal guard,
-  not an opt-in; no dead settings knobs). Receipts: hkask-storage
-  --lib 72/72, rustfmt clean, scoped clippy clean, `cargo check -p
-  zed` passed; full-repo symbol sweep over code AND docs clean.
-  Running §8 production ledger: **−8**.
-
-- 2026-09-30 — v0.24.2 executed the remaining open items under the
-  operator's proceed instruction and recorded the cleanup program.
-  **S4 landed** (L23's degraded-status contract): red-first, two tdd
-  cycles — `score_providers` no longer drops zero-penalty rationales
-  and `ProviderRecommendation.live_stats_degraded` (serialized only
-  when true) distinguishes a broken channel from thin samples; 145/145
-  crate tests, rustfmt clean, scoped clippy clean; source in the
-  concurrent stream's `49b5f1518a`, the test-file half in `dfc2f292d0`
-  (repairing `49b5f1518a`'s uncompilable `tool_behavior` target at
-  HEAD). **S6 recorded** (pathway scoping): the R1–R12 role table —
-  three canonical pathways (A: the R5 archive with R10's producer and
-  R6's escalation arm; B: the envelope + R7 toasts on R11's substrate;
-  C: R8 memory with R12 work-state), eight diagnostics pathways with
-  explicit roles, one substrate; the no-candidate finding stands (the
-  one true duplication was S3). **C decided** (standards diagram):
-  the self-illustration exemption added to DOCUMENTATION_STANDARDS
-  §4.2 and the registry note updated to cite the rule. **§8 added to
-  the alignment plan** (operator direction): the legacy/orphan cleanup
-  and strangler-fig removal program (CU-1–CU-8) under the
-  no-backward-compatibility rule — deletions are outright; no compat
-  shims, no deprecated attributes, no kept-for-compatibility states.
-
-- 2026-09-30 — v0.24.1 executed the operator's checkpoint rulings ("proceed
-  as proposed — confirmed"). **Reference model ADMITTED** —
-  `research/cybernetic-nervous-system-reference-model.md` (status Active,
-  v1.0.0; deleted 2026-11-01 after its structure was reified in the
-  loop-register's per-row maps — git history retains it) is now the structural anchor for the layer taxonomy; the pass-2
-  anchor ledger's GAP rows gain this shared anchor alongside their
-  row-specific records. **S2 landed:** the in-host tracing→log bridge
-  recorded as a designed pathway in `reference/regulation-spans.md` §1
-  (v0.42.0, +21/−2 doc lines) — the undocumented-coupling finding closed
-  by record. **S3 landed:** the per-tick `tracing::debug!` raw-activity
-  duplicate of the coalesced `LoopMetricsTelemetry` span deleted from
-  `hkask-regulation/src/cybernetics_loop.rs` — **net −14 production
-  lines** (0 insertions), the INV3 direction (delete raw activity, keep
-  the surprise-gated form). Falsifier pre-check: zero consumers of the
-  debug format (only the `SpanKind` doc comment remains, documenting the
-  span); 0 live-log occurrences (zlog filters debug — the emission was
-  inert output; the Tracy-build destination is the only behavior delta,
-  as priced). Receipts: rustfmt --check clean; hkask-regulation --lib
-  99/99 via cargo-test-nonzero; scoped `./script/clippy` clean (machete
-  + buf included); `cargo check -p zed` passed. The coalescer region's
-  citations re-measured in `kask/crates/hkask-regulation/src/cybernetics_loop.rs` (lines 895–968 at that commit; now `kask/crates/hkask-regulation/src/cybernetics_loop.rs:789-944@CyberneticsLoop::tick`).
-  The gap table's INV3 verdict stays GAP (one coalesced pathway of
-  twelve) with the S3 direction note recorded; S6 (pathway scoping)
-  remains the named direction. Goal ground truth confirmed by the
-  operator — the 0.75 intake prediction Brier-scored at 0.0625.
-- 2026-09-30 — v0.24.0 OPENED the three-layer cybernetic nervous system
-  review (operator spec 2026-09-30). Phase 1 prediction recorded at open,
-  per the spec's D5: (a) expected unclassified rows **23/23** — the A/B/C
-  layer vocabulary does not exist in this register (no row carries a layer
-  classification), confidence 0.85; (b) expected cross-layer impedances
-  **~3–5**, specifically: no expectation signal in any logging path outside
-  L2's set-point comparison (logs record events, not prediction-error
-  deltas); plural reporting pathways per layer (log/tracing macros,
-  regulation spans, algedonic board, curator memory, panel surfaces) with
-  no canonical one per layer; Layer C (periodic reflection) mediated
-  entirely by skills with no machine-readable expectation record,
-  confidence 0.55; (c) expected citation-resolution failures **0–2**
-  (Clark 2023 and Hawkins 2021 are well-known; Thousand Brains Project
-  publications and interoception literature may present ambiguous
-  resolutions), confidence 0.60. Overall phase confidence 0.60. Scored at
-  close-out in this same entry.
-- 2026-09-30 — v0.24.0 CLOSED the three-layer cybernetic nervous system
-  review. **Prediction scored at close-out:** (a) 23/23 unclassified —
-  CONFIRMED exactly (conf 0.85 was right). (b) impedances — CONFIRMED on
-  the logging-path reading (twelve report pathways, no canonical one per
-  layer; expectation signal absent from R1–R4/R9/R12) and PARTIALLY
-  REFUTED on the broader reading (machine-readable expectation records DO
-  exist outside L2: the Brier priors in L8/L9/L17 and L22's base digest);
-  the in-pass discovery — the in-host tracing drop — was itself REFUTED by
-  the Pass 4 live-log experiment and corrected to the undocumented
-  log-feature bridge (`crates/rpc/Cargo.toml:35`); ~3–5 held as a class
-  count (1 new corrected finding + the standing cross-layer deferrals
-  re-confirmed). (c) 0 citation-resolution failures — in range at the
-  favorable end. **Deliverables:** D1 (Pass 3 instrumentation section:
-  naming survey, mechanism inventory R1–R12, premise verdict, layer
-  coverage), D2 (`research/cybernetic-nervous-system-reference-model.md`,
-  admission pending; the model was later admitted 2026-09-30 and its
-  doc deleted 2026-11-01 — git history retains it), D3 (23/23 per-row
-  classifications + saturation
-  report + alignment gap table), D4
-  (`plans/cybernetic-nervous-system-alignment.md`, deleted 2026-11-01
-  — git history retains it), D5 (this entry).
-  **Net production lines: 0** (doc-only pass; the S3 deletion candidate is
-  priced and gated on the checkpoint ruling). Calibration: the phase
-  confidence 0.60 was about right; the lesson banked — an INFERRED
-  consequence is not an IS finding until the running system confirms it —
-  is recorded in the alignment plan §2.
-- 2026-09-29 — v0.23.24 closed F5 and F6. The two proposed `.rules`
-  passed the essentialist 3-gate test in reduced forms and were admitted
-  by operator ruling: the behavior-restricting-fix boundary pin (test
-  protocol traps) and the under-matching-sweep false-absence trap
-  (agent loop traps). The repair-plan §8 walk-through executed: three
-  items resolved by prior rulings/inspection, four ruled — #2 B (no
-  destructive-deletion override), #3 B (attribution folds into P2), #7
-  A-as-follow-up (project-root normalization scheduled; dual-root
-  stands until then), #8 A **implemented**: the `Interrupted` report now
-  names the effect consequence and the inspection step through one
-  canonical helper at both construction sites; hkask-mcp lib 21/21,
-  reconnect suite 17/17 green. **The repair plan's §8 decision queue is
-  empty; every follow-up plan item (F1–F6) is closed.**
-- 2026-09-29 — v0.23.23 executed the approved follow-up plan in order.
-  F3 (`cfb89021f8`): six drifted pin citations refreshed. F2
-  (`8f60b45efa`): the corpus credential declaration pinned; the
-  legitimate boundaries verified; the D5 propagation arm recorded
-  source-verified. F1 (`83c5f27b95`): **D7 landed** — `RunningUnknown`
-  + the surfaced reason; the short-circuit boundary pinned; the
-  failed-check path source-verified. F4 (`bbac2563f9`): the manifest
-  surfaces the status history; the PK edge needs no code (sub-second
-  timestamps). F5 packaged: two proposed `.rules` additions awaiting
-  the operator's ruling. F6 pending on request. Full gate green at
-  every landing.
-- 2026-09-29 — v0.23.22 the four-lens post-landing review (refactor-
-  architecture, essentialist, hypothesis-framer, grill-me) over the
-  pass's 14 code commits. Findings fixed: the register's tool inventory
-  was stale after `finish_research_run` (research 26→27, total 402→403,
-  pin citation refreshed); the corpus helpers doc comment still
-  described the pre-D8 `fs::write` pattern its body no longer uses;
-  the primitive's doc now states the non-Unix arm's weaker guarantee
-  explicitly; the dataset writer's identity `Err(e) => Err(e)` arm
-  collapsed to `?`. New pin: the legitimate-symlink boundary test — an
-  inside-root symlink resolves at check time and the write lands on its
-  target (only the check-to-open race refuses), the strongest
-  hypothesis-framer finding, previously reasoned but unpinned. Noted,
-  not acted: the write path's double-containment (idempotent, cold
-  paths, one extra canonicalize — a Speculative deepening candidate at
-  best); `finish_research_run`'s history PK edge (two finishes in one
-  second collide as an honest internal error); the kanban double-notify
-  on fast completions (GPUI coalesces). Full gate green — the
-  concurrent actor's agent-crate work landed, unblocking the repo gate.
-- 2026-09-29 — v0.23.21 **D8 IMPLEMENTED** (`971185a553`): the shared
-  `O_NOFOLLOW` write primitive closed the F4 check-to-open symlink race —
-  seven call sites swapped across corpus and training; the pinned
-  symlink-swap rejection test proves the outside target is never created.
-  Media's priced site was wrong on inspection (no caller-supplied write
-  paths) — recorded. **All twelve operator decisions now carry EXECUTED
-  dispositions; the pass-2 decision queue is empty.** The full-repo gate
-  was blocked at landing by a concurrent actor's uncommitted agent-crate
-  work (documented, not this change's breakage); the three touched crates
-  are scoped-clippy clean with 274 tests green.
-- 2026-09-29 — v0.23.20 executed the operator's final rulings. **D6
-  IMPLEMENTED** (`220ef6e394`): `finish_research_run` — terminal statuses,
-  journaled transitions (`research_run_status_history`), the sources
-  ledger untouched, completed/partial gated on server-recorded sources,
-  pin 26→27, 143 tests green. **D2 executed honestly-narrowed:** 8 of the
-  9 recorded skill gaps were false — recorded reference models exist in
-  other forms the plural-heading grep missed (the probe-instrument-validity
-  lesson applied to the audit's own ledger); the true gaps fixed: the
-  lora-training `## Reference models` section and the kata-kanban
-  per-server doc; SKILL.md pin suite green (28/28). **D8 priced:** one
-  `O_NOFOLLOW`-class primitive + ~7-10 call-site swaps, ~+120-160
-  production / ~+80 test, one session — ready to build on go. All twelve
-  decisions now carry executed dispositions.
-- 2026-09-29 — v0.23.19 recorded the operator's D1–D12 rulings and executed
-  the decidable ones. **D1 RESOLVED — the split is the design:**
-  encryption on core-crate activities; MCP-server data stays plaintext so
-  servers run in an independent MCP-server pattern — rationale recorded at
-  the three sites, F-P1 closed. **D5 DONE:** the recall failure-signal
-  legs fixed (keyword leg warns with partial results standing; thread leg
-  propagates — a failed read is an error, not "no memories"; kask_bridge
-  253/253). **D11 B, wontfix-by-design** — the current passphrase
-  bootstrap is the design; R1 closed. D3/D4/D9/D10 stand as deliberate
-  contracts with the resilience rationale recorded. D7 ruled A,
-  implementation deferred. D8 ruled A by the operator's stated principle
-  (no races; shared canonical paths) — pricing next. D6 pending the
-  operator's ruling after the delivered explanation. D2 (the reference
-  records) is the remaining work item.
-- 2026-09-29 — v0.23.18 packaged the operator decision queue as a durable
-  register artifact: twelve evidence-backed option pairs (D1–D12) with
-  consequences and recommendations, so each ruling is a one-word decision.
-  The thread's executable work is complete; what remains is the operator's:
-  the D1–D12 rulings and the goal's ground-truth scoring.
-- 2026-09-29 — v0.23.17 corrected the Phase 4 lesson-recording note per
-  operator: this audit ran in a curator thread — the turns are the
-  episodic record, the chunking path owns them, and distillation
-  extracts the lessons; no separate promotion step exists (the
-  algedonic-review framing was wrong). Pass 2 otherwise stands complete
-  as recorded at v0.23.16.
-- 2026-09-28 — v0.23.16 closed Phase 4 (pass-2 closure): prediction
-  scoring (the family reading is the honest one — the class was
-  anticipated, the count was mildly overconfident, the net-lines
-  prediction missed that the remaining defects were additive-by-nature);
-  the AC6 no-candidate finding stated with evidence (+100 net production
-  = the price of 14 truths previously silent or false; no consolidation
-  candidate beyond L13/S6 survived the deletion test); the final gap
-  ledger; three lessons written down (promotion to curator memory via
-  algedonic review — the episodic-citation path is the L1 deferral, live);
-  the 10 acceptance criteria checked. **Pass 2 is complete.**
-- 2026-09-28 — v0.23.15 closed the loose-end disposition stage (Stage 2).
-  Two items closed with evidence: #3 (L7 seam test — `9142f4f03e`) and
-  #12 (L23 poisoned-lock degradation surfaced — `c98e29aa36`, +8/−2).
-  Two re-deferred with stated reasons: #7 (L11 page-visibility — a
-  panel-contract product question, folded into the operator batch) and
-  #10 (L17 posterior carry-forward — the documented caller-controlled
-  contract). Eleven items remain operator decisions, packaged in Stage 3
-  with the server phase's additions (F-P1, the reference-model-record
-  proposals). Zero silent carry-overs — every ledger row now carries a
-  closure, a re-deferral reason, or an operator-decision status.
-- 2026-09-28 — v0.23.14 closed the loop re-slice stage (Stage 1 of the
-  completion plan). The four spec-named rows re-mapped in v0.23.13; the
-  remaining 19 delta-verified in one pass — every citation drift
-  attributable (the pass's own fixes: S6/S7/S8 line shifts; concurrent
-  streams in agent.rs/thread.rs for L16), no mechanism changed, no new
-  findings. All 23 register rows now describe the current tree. Next:
-  Stage 2 (loose-end disposition).
-- 2026-09-28 — v0.23.13 opened the loop re-slice stage (delta-first
-  triage) and closed all four spec-named drift re-maps. **L7's measured
-  seam test landed (`9142f4f03e`)**: finding 2 (optimistic-move repaint)
-  was CONFIRMED as a behavioral bug — `dispatch_move`'s success path
-  never notified, so the moved card and the pending banner stayed stale
-  until the tool call resolved — diagnosed red-first with an
-  observer-based test isolating the synchronous path, fixed with one
-  notify (symmetric with the error paths), widget suite 62/62 green;
-  finding 1's widget-half pinned healthy (post-completion `set_body`
-  lands), residual conversation-side dependency recorded as a design
-  note. **L1** folded in the delegation-authority arm (the `run_tool`
-  hard-ceiling recheck `crates/agent/src/thread.rs:4408-4421`, `delegation_allows`
-  `:5195-5207` with the P2 deferral documented at the site — no
-  finding). **L3** citations re-mapped post-drift (`invoke :1531`,
-  `call_tool_inner :1668`, `dispatch :1727`; E1 citations hold at
-  `:1625`/`:1788`). **L5** re-mapped post-`df49e1497b` (embed arm
-  `:791-796`; minimalism helpers verified in place) — no finding. Next:
-  the delta rows (L2/L4/L6/L8-L23), then loose-end disposition.
-- 2026-09-28 — v0.23.12 closed S12 (media server review, review-only) —
-  **completing the per-server review phase: all 12 slices closed, every
-  one of the 402 pinned tools reviewed**. 98/98 tools mapped; 361
-  production fns inventoried, deep map deferred (432 tests green — the
-  largest suite). Zero findings, zero `.rules` violations, zero
-  production lines changed. Exemplars: the gallery DB's recorded
-  unencrypted-by-reasoned-choice decision (the F-P1 contrast), the
-  no-in-memory-fallback startup refusal, gallery mode enforcement, the
-  REDUCT key pattern, fail-visible model resolution, the educt layer
-  invariant. Anchor gaps recorded: `media-workflow` and `transcript-reel`
-  skills lack `## Reference models` sections. Per-server phase totals:
-  5 clean slices (S1, S2, S4, S9, S12), 7 with findings (12 fixes: S3×2,
-  S5×2, S6×3, S7×2, S8×1, S10×1, S11×1); production line delta across
-  the server fixes: +159/−73 (net +86 — honesty wording, warn arms, and
-  one dedup; tracked to Phase 4 AC6 adjudication alongside L13's −40).
-- 2026-09-28 — v0.23.11 closed S11 (swarm server review). 90/90 tools
-  mapped across four files; 311 production fns inventoried, deep map
-  deferred (210 tests green). One finding fixed in `85b17dcd72` (+1/−1,
-  net 0; running total +87): F-S1 — the cloud module doc's stale tool
-  count (27 vs 48 registered). Verified-sound: require_auth (the
-  `.rules` canonical), the spend gate's hold/release settlement, the
-  execute-route consent gate, workspace confirmation semantics, the
-  KA-01 sanitization surface, the default-passphrase bootstrap warns,
-  and the prior pass's `delegate_and_ingest` consolidation in place.
-  Anchor gaps recorded: `swarm-intelligence` and `local-research-swarm`
-  skills lack `## Reference models` sections.
-- 2026-09-28 — v0.23.10 closed S10 (companies server review). 40/40 tools
-  mapped; 351 production fns inventoried, deep map deferred (171 tests
-  green). One finding fixed in `47f7bb2e5c` (+13/−1, net +12; running
-  total +87): F-C1 — the primary provider's error was discarded at the
-  fallback arm, so a double provider failure surfaced only the
-  secondary's classification; the primary failure now warns before the
-  fallback runs. Verified-sound: the H7 forecast-probability fix (with
-  its warned 0.7 fallback and the persist-time consequence note), the
-  screener's no-criteria remediation and FX honesty, the SERPAPI
-  spelling fix, and the credential mix (2 required + 4 optional).
-  F-P1 extent confirmed for companies (shared portfolio master.db +
-  fibo_cache, both plaintext rusqlite — both retired with the companies
-  server, 2026-10-18). Anchor gaps recorded: `listening`
-  skill lacks a `## Reference models` section.
-- 2026-09-28 — v0.23.9 closed S9 (prediction-markets server review,
-  review-only). 32/32 tools mapped; 163 production fns inventorized, deep
-  map deferred (74 tests green). **Zero findings, zero `.rules`
-  violations, zero production lines changed** — the cleanest large
-  server in the audit. Exemplars recorded: §7 zero-scan attribution +
-  per-provider series-scope surfacing; honest probability-at-observation
-  snapshots (the pre-fix Brier≈0 design documented at the site); the
-  subscribe tool's refusal to fabricate pre-resolution probabilities
-  (reinforcing-loop trap); §8 orientation-separated curves; the FRED
-  key pattern; the shared per-variant EconomicDataError classifier.
-  Anchor gaps recorded: `cmp-term-structure` and `eqm` skills lack
-  `## Reference models` sections. Post-rebuild verification of S8
-  performed at slice open (fix in place at `:393`, register v0.23.8).
-- 2026-09-28 — v0.23.8 closed S8 (kata-kanban server review). 27/27 tools
-  mapped; 130 production fns inventoried, deep map deferred (105-test
-  contract suite green — the README's named exemplar pattern). One finding
-  fixed in `2787f8c71e` (+5/−1, net +4; running total +75): F-KK1
-  (Guardrail) — the non-owner board-delete arm misclassified as
-  `invalid_argument` where both sibling ownership gates and the service's
-  own mapper use `permission_denied`; the reference server's one local
-  deviation from its own discipline, now aligned. The idempotency
-  machinery, goal-outbox retry semantics, closed-vocabulary discipline,
-  and no-prediction Brier surfacing all verified-sound and recorded as
-  exemplars. Anchor: richest in the audit (research doc + inline
-  R-citations + testing-standard exemplar); gap recorded — no per-server
-  doc under `kask/docs/reference/mcp-servers/` (proposal: separate
-  operator decision).
-- 2026-09-28 — v0.23.7 closed S7 (research server review). 19/19 tools
-  mapped; 251 production fns inventoried, deep map deferred (141 tests
-  green; full-repo clippy gate healthy again after the concurrent lisp
-  work landed). Two findings fixed in `bfd1b57e1b` (+35/−6, net +29;
-  running total +71): F-R1 — the DB-unavailability messages named
-  `HKASK_RESEARCH_DB` as the fix while the DB opens at its default path
-  without it (real cause: passphrase or open failure) — three sites
-  corrected, pin survived; F-R2 — `web_search`'s `intent` accepted any
-  string and silently degraded unknowns to generic ranking — closed
-  vocabulary enforced, `research` (recognized but undocumented) now
-  documented. The run-ledger non-repudiation path, cache-only-clean,
-  and the rerank/duplication degradation contracts verified-sound and
-  recorded as exemplars. Post-rebuild verification of S3/S6 changes
-  performed at slice open (in place, compiles).
-- 2026-09-28 — v0.23.6 closed S6 (corpus server review). 26/26 tools
-  mapped; coverage: handlers + helper seam fully mapped, 325 production
-  fns inventoried with deep map deferred (202 lib tests green). Three
-  findings fixed in `5cc9ad34c9` (+35/−37, **net −2 — the first
-  net-negative slice**; running total +42): F-K1 — `vec![]` credential
-  declaration on a SQLCipher-backed server → `optional` with an honest
-  degraded-mode description (behavior unchanged; adds startup
-  observability); F-K2 — stale "default GLM-5.2" doc claim on
-  `corpus_extract_assertions` → fail-visible truth; F-K3 — duplicated
-  per-candidate grounding derivation in `corpus_ingest_qa` → one
-  `grounding_fields` helper. `corpus_query`'s degradation surfacing and
-  the path-containment single-enforcement points recorded as exemplars.
-  Anchor gap recorded: `build-corpus-pipeline` skill has no `## Reference
-  models` section. Validation caveat: `hkask-mcp-corpus` clippy/tests/fmt
-  green scoped; the full-repo `./script/clippy` gate is currently blocked
-  by a concurrent actor's staged, non-compiling
-  `crates/agent/src/tools/lisp_eval_conformance.rs` (4 errors against
-  their in-flight `hkask_lisp.rs` changes — the concurrent half-edit
-  trap; not this work's breakage, left untouched). Same actor's landed
-  `951ed5f2b8` carries one pre-existing fmt drift in
-  `tools/tagging/tests.rs:318` (noted, not mine to fix).
-- 2026-09-28 — v0.23.5 closed S5 (scenarios server review). 19/19 tools
-  mapped; coverage 32/77 production fns fully mapped, 45 seam-verified
-  with deep map deferred (27 tests green). Two findings fixed in
-  `4aca2cbc56`: F-S1 (Guardrail) — `ForecastStore::load` silently
-  swallowed corrupt/unreadable snapshot and unparseable journal lines, so
-  a data failure was indistinguishable from no data and the calibration
-  feedback loop quietly reset — every arm now warns with classification
-  and session consequence; F-S2 (Guideline) — stale predecessor comment
-  naming three nonexistent tools, updated to the actual None-arm set.
-  Production +59/−20 (net +39); the pass-wide AC6 running total is now
-  positive (+44: L13 +1, S3 +4, S5 +39), tracked to Phase 4 where AC6 is
-  adjudicated across the change set. Verified-sound: all unwrap_or sites
-  unreachable-defensive behind engine/store filters; single-slot tree
-  cache documented design with explicit `tree_implied` escape; isotonic
-  and hit-rate withholding exemplars. Plaintext JSON at rest (forecast
-  journal/snapshot) recorded as F-P1 family extent — lower sensitivity
-  (forecast history, not financial ledgers); folds into the F-P1
-  operator decision.
-- 2026-09-28 — v0.23.4 closed S4 (portfolio server review, review-only).
-  18/18 tools mapped; coverage 27/98 production fns fully mapped, 71
-  seam-verified with deep map deferred (store/types/analysis/returns —
-  every public method exercised through a tool call site, 64 tests
-  green). One operator-decision finding: F-P1 (Guardrail, IS) — the
-  portfolio store is plaintext rusqlite SQLite at rest, and the
-  plaintext family spans portfolio + companies (embeds the store) +
-  research (own rusqlite), vs SQLCipher for corpus/curator/kata-kanban/
-  training; no recorded decision exists. Proposed as an operator ruling
-  (migration + passphrase dependency), NOT implemented. Zero `.rules`
-  violations on the tool surface; date validation, missing-price
-  degradation, what-if immutability, and the SF-4 pin all verified.
-  Zero production lines changed (review-only, S1/S2 precedent).
-- 2026-09-28 — v0.23.3 closed S3 (curator server review). 15/15 tools
-  mapped; coverage 50/73 non-test fns (23 deferred: distillation 18 +
-  forgetting 5, background loops with own rows and 43 in-file tests).
-  Two findings, both fixed: F-C1 (Guardrail, IS) — `HKASK_DB_PASSPHRASE`
-  declared `optional` with no in-memory fallback (`open_curator_stores`
-  returns `CuratorStores::empty()`; 14/15 tools dead; two log messages
-  claimed an in-memory mode that does not exist) → flipped to `required`
-  per the kata-kanban reference, false wording replaced, comment-only pin
-  module upgraded to a real source-pin test; F-C2 (Guideline, IS) —
-  federated-search embedding-model error aligned with sibling env-var
-  naming. The S13 per-server credential item is now resolved for curator
-  (required) and training (optional, honest in-memory fallback); the
-  remaining servers resolve in S4–S12. Validation: 84 tests green,
-  `./script/clippy` green, rustfmt clean. Production +11/−7 (net +4 —
-  message/comment honesty, no new path); tests +24/−13 (exempt).
-  Landed in `2135f1591d` (concurrent mixed commit; content verified by
-  hash — the commit message documents the curator change in its bullet
-  list).
-- 2026-09-28 — v0.23.2 continued pass 2 (post-rebuild verification + S1/S2).
-  Verified the landed state on the rebuilt tree: `delegate_and_ingest`
-  unchanged since `57c2bdea7a`, register at v0.23.1, working tree clean,
-  swarm --lib re-run **210/210 green**. **S1 spreadsheet CLOSED clean**
-  (2/2 tools, 6 fns, zero violations, credentials correctly empty —
-  file-based server). **S2 training CLOSED clean** (9/9 tools mapped;
-  consent gate, F3 ordering, G-P1 Nebius naming, per-variant mappers,
-  the db_path bridge trap, containment, degraded-store permission_denied
-  all verified; ~180 support fns seam-verified with deep-map deferred to
-  continuation). Framework addendum: `run_server` is a one-line delegate
-  of `run_stdio_server` — single-copy confirmed, L4 citation corrected.
-  No production lines changed by this pass (review-only); zero new
-  findings on either server — both clean against the recorded patterns,
-  consistent with the pass-2 prediction of ~8–15 violations across all
-  402 tools (2/56 tools reviewed so far, 0 violations — running under
-  the predicted rate; prediction scored at Phase 4).
-
-- 2026-09-28 — v0.23.1 pass-2 execution began (operator approved the
-  Phase 0 checkpoint and directed work on the queued issues). **S13
-  framework review completed:** all 46 fn items across the six
-  hkask-mcp-server framework files mapped (transport, error, credentials,
-  context, tool_span, validation) — zero `.rules` violations; the F4 TOCTOU
-  window located at `canonicalize_lenient` (`kask/crates/hkask-mcp-server/src/server/validation.rs:371-410@canonicalize_lenient`) plus
-  the caller's non-atomic write; a per-server review item extracted for
-  S1–S12 (DB-path credential declared required vs optional-with-surfaced-
-  degradation, checked against the then-existing generic in-memory fallback; persistence is now server-specific). **E1
-  CLOSED resolved-by-drift** (see L3 row). **L13 CLOSED by refutation**
-  (see L13 row): the red-green public-seam test ran — RED observed the
-  exact falsifier (`count: 0, note: ""`), then the existing pin
-  the `thread_tests.rs` L81-83 pin revealed the asymmetry is documented design;
-  the seam consolidation was reverted, the surviving `delegate_and_ingest`
-  consolidation landed in `57c2bdea7a` (+41/−40 production, net +1 of
-  which +6 is the design-boundary comment at the seam; the refuted test
-  was removed — the pin already covers it). Receipts: swarm --lib 210/210
-  green, rustfmt clean on the touched files, scoped `./script/clippy`
-  clean (machete + buf included). The terminal tool's git-status
-  truncation (5 failures, skill-use issue filed) was resolved by
-  `633e0c052a` (retry hard-refuse now limited to identical inputs).
-
-- 2026-09-28 — v0.23.0 opened the pass-2 re-audit at Phase 0 and stopped
-  at the operator checkpoint. Premise verified FALSE-as-stated: the
-  2026-09-18 core+MCP review exists as
-  `kask/docs/plans/hkask-core-mcp-repair-improvement-plan.md` with pinned
-  dispositions; its open items (F4 TOCTOU race, P2 invocation/identity
-  contract, R3/H1 crash-durability, R1 passphrase onboarding, §8
-  decisions) enter the loose-ends ledger — 17 items total, zero silent
-  carry-overs. Register re-verified against the tree: entry points hold
-  (L1/L2/L9/L5 spot-checked); L3/L5 drifted ~20–25 lines from
-  `a7445fa213`/`ac58daba43`; the `embed_with_dimensions` arm mapped
-  through types/inference/bridge/memory/corpus; the kanban-widget break
-  is resolved (file clean under rust-analyzer). Reference-model anchor
-  ledger added: 5 anchored, 7 partial, 11 gap rows; 2/273 templates and
-  15/59 skills carry recorded sections. MCP tool inventory pinned: 402
-  tools, 12 servers, 9 count-pins, 3 name-pins, 9/12 per-server docs.
-  Pass-2 predictions and the INVEST decomposition (S13 + S1–S12 + 23
-  loop re-slices + E1–E6) recorded above. Terminal tool failed on all
-  git-status-shaped inputs (5 truncations; skill-use issue filed,
-  provider_transport) — working-tree git state unverified at this
-  checkpoint. Doc-only pass; no production lines changed. Operator
-  approval pending before Phase 1.
-
-- 2026-09-28 — v0.22.2 landed the L5 `inference_chat.rs` minimalism pass,
-  closing the row's last deferral. Four behavior-preserving consolidations
-  (`prompt_messages`, `dispatch_completion`, `complete_circuit`, `generate` →
-  `generate_with_model`) net −21 production lines (+64/−85); the receiver-arm
-  merge, the accumulator conversions, and the error-classification surface
-  were examined and rejected with reasons (interface cost, distinct output
-  types, incident-hardened pins). kask_bridge --lib 252/252 over the
-  consolidated code; the row's Phase 1 graph citations re-verified and
-  updated to the current tree. The loop-audit production ledger returns to
-  −18 (−30 + 33 Api readback − 21 minimalism). `cargo check -p zed` was
-  again blocked mid-pass by concurrent in-flight work in another stream;
-  kask_bridge compiled and tested standalone.
-- 2026-09-28 — v0.22.1 landed L5's deferred Api status readback. The IPC
-  error payload carries a wire-optional `status: Option<u16>` (absent
-  parses as `None`; `None` serializes without the field, preserving the
-  old wire shape), the server classifies embedding failures through the
-  extracted `embed_error_outcome` with the status traveling structurally,
-  and the client reconstructs `EmbeddingGenerationError::Api(status, _)`
-  so retry policy stays status-accurate (a 401 is not retryable). The
-  named falsifier is pinned red-then-green; the copy-pinned classification
-  test was replaced by a real pin over the extracted classifier. Receipts:
-  hkask-inference --lib 55/55, hkask-types --lib 87/87, kask_bridge --lib
-  252/252, rustfmt --check clean, scoped clippy clean; `cargo check -p
-  zed` is blocked by an unrelated committed syntax error in
-  `crates/hkask-kanban-widget/src/view.rs` (line 2011 at `f6806d5461`, the concurrent
-  widget stream). Deltas: production +56/−23 (net +33, as this row
-  predicted), tests +94/−21. The row's inference_chat.rs minimalism
-  deferral stands with its window-passed note.
-- 2026-09-27 — v0.19.1 confirmed L6's closure on the current tree and
-  recorded an L7 deferral hazard. L6: the corpus surface
-  (hkask-mcp-corpus, hkask-mcp-training, the build-corpus-pipeline skill)
-  is unchanged since the audit commit `1113d8d85d` (git log verified — no
-  commits, no dirty files), so the row's re-verified citations stand, and
-  the 201/201 corpus library receipt was re-run green on the current tree
-  (`92b9f541f8`). L6's title now carries its closed state, matching the
-  ledger. L7: the measured panel seam test is additionally deferred behind
-  the concurrent in-flight widget subtraction — the row's citations name
-  lines being rewritten, so the scoped graph must be re-mapped against the
-  landed widget state first. Doc-only pass; no production lines changed.
-- 2026-09-27 — v0.22.1 blocker follow-up: the owning widget-rework stream
-  repaired the kanban-widget compile break in its live worktree (braces
-  balanced, `cargo check -p hkask-kanban-widget` green on the uncommitted
-  state); this audit did not touch their in-flight files. The fresh
-  full-tree gate receipt follows their landing. The audit itself is
-  complete: all 23 rows closed or deferred-with-reason, calibration
-  recorded, coverage walk passed, change set net −30 production lines.
-- 2026-09-27 — v0.22.0 Phase 4 finalization: the aggregate prediction
-  scoring computed across all 23 closed rows (lisp_eval: MAE 1.22
-  defects/loop and 1.22 impedances/loop, both error sums 28/23; 34
-  predicted defects vs 6 confirmed, 30 predicted impedances vs 2
-  confirmed — the systematic-overestimate pattern quantified); the final
-  register-to-tree coverage walk passed (19 core crates, 12 MCP
-  servers, 7 widgets, 4 kask panels — inventory unchanged, no new
-  crate since the register build, no new loop family); and the fresh
-  full gates were run and fail on the current tree — hkask-kanban-widget
-  does not compile (unexpected closing delimiter in `crates/hkask-kanban-widget/src/view.rs` line 2011 at `f6806d5461`), a
-  landed state owned by the concurrent widget-rework stream, flagged to
-  the operator as a release blocker. The audit's own production changes
-  remain gated green at their landings (receipts in the ledger). The
-  audit's change set is complete: −30 Rust source lines, 212 test
-  lines, all rows closed or deferred-with-reason.
-- 2026-09-27 — v0.21.0 Batch D closed: L9–L13 and L15, L17–L23 all
-  carried complete Phase 1 graphs and adjudicated findings from prior
-  passes; this pass re-read every row in its current form (the L7
-  lesson), spot-verified the load-bearing finding citations (L9
-  acknowledge path in `goals.rs` pre-D58 line 317, L12 no UPDATE research_runs writer —
-  repo-wide search re-run, L23 poisoned-lock leg `kask/mcp-servers/hkask-mcp-research/src/research/providers.rs:442-462@record_provider_span`,
-  L11 sort-then-limit `kask/mcp-servers/hkask-mcp-media/src/tools/jobs.rs:580-624`), finalized each
-  prediction-vs-actual, and recorded the closures. No deletion
-  candidate survives anywhere in Batch D; every open item is an
-  operator decision or a deferred contract with a falsifier. All 23
-  register rows are now closed or deferred-with-reason; the audit's
-  remaining work is Phase 4 scoring and the operator decision queue.
-  Doc-only pass; no production lines changed.
-- 2026-09-27 — v0.20.1 L7 reconciliation: the v0.20.0 closure missed the
-  row's prior Phase 1 scoped graph and Phase 2 bounded observations (a
-  kanban-move trace carrying two INFERRED findings: a concurrent
-  authoritative update possibly unseen after completion, and optimistic
-  mutation possibly delaying visible repaint). The structural verdict
-  stands — the seams are single-copy and no deletion candidate survives —
-  but the row is NOT fully closed: both inferred findings stay open with
-  their falsifiers, deferred behind the measured panel seam test, which
-  the v0.19.1 hazard note further defers behind the in-flight widget
-  subtraction; 'timely' remains UNMEASURED for the optimistic-mutation
-  path rather than IS. Title, worklist row, and five-properties amended.
-  Doc-only correction; no production lines changed.
-- 2026-09-27 — v0.20.0 L7 closed: the update/render graph verified as
-  already-small — one viz-core block renderer composes all seven widgets
-  behind the unchanged D18 callback, widget actions flow through the two
-  single-copy seams (shared_tool_invoker, compose_back_via_injector), and
-  all four panels share the hkask-steer lifecycle with generated
-  TOOL_NAMES advertisements. The duplication the Phase 0 prediction
-  anticipated was already consolidated by the D2/D18/D21 refactors, each
-  with pins; no deletion candidate survives. Subscription citations
-  re-verified (drift ≤23 lines, one stale site noted). Four widget crates
-  were under live concurrent edit during this pass; the slice is doc-only
-  and touched none of them. Batch C is complete (L1, L6, L7).
-- 2026-09-27 — v0.19.0 L2 verification closed the row: this audit
-  independently re-ran the gate on the landed state — the named falsifier
-  `accepted_impact_check_retries_a_failed_read_then_verifies_once` green,
-  `accepted_impact_check_exhausts_bounded_read_retries` green (the
-  mid-iteration red was test-environmental, per the landing stream's
-  root cause), `retained_impact_checks_count_against_the_admission_bound`
-  green, hkask-regulation --lib 96/96, kask_bridge rollout-filtered
-  19/19 — and finalized the prediction count (1 reproduced defect,
-  fixed; 0 impedances). Ledger updated: the landed slice is +57
-  production / +105 test; audit total now −30 Rust source lines, 212
-  test lines. Doc-only pass; no production lines changed by this
-  verification.
-- 2026-09-27 — v0.16.1 landed the operator-permitted L2 corrective slice with
-  the exhaustion-escalation extension: accepted checks survive store-read
-  errors in the same 64-slot queue for up to 3 read attempts, exhausted
-  checks escalate to the review board without a verdict (the absent-verdict
-  restart rescan stays the recovery backstop), and the unified
-  `RolloutMetricObservation` carries values and sample sizes from the same
-  events. The L2 row is retitled and re-cited to the landed graph; the
-  mid-iteration red test the v0.16.0 pass observed is green (test-
-  environmental root cause, fixed in the test). The swarm stale-comment fix
-  rides in the same commit. Receipts: hkask-regulation --lib 96/96,
-  kask_bridge --lib 251/251, rustfmt --check clean, `./script/clippy` clean,
-  `cargo check -p zed` passed. This register update landed with the
-  concurrent L1-row pass in `6d1e441a43`; the code and the swarm comment
-  fix land in the slice's own pathspec-limited commit.
-- 2026-09-27 — v0.18.0 L6 closed: all pipeline nodes re-verified in the
-  current tree (convert, chunk, tag, embed, calibration, prompts, QA
-  generation, grounding, ingestion, plus the corpus_query retrieval
-  feedback node at `kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:61@CorpusServer::corpus_query` — line 81 at v0.18.0); the ingest gate's re-execution of the
-  grounding checks examined and REJECTED as a consolidation target — its
-  independence from the artifact is the pinned fails-closed invariant.
-  201/201 corpus library tests green on the current tree. The
-  source-complete run stays outside the audit's no-dataset-construction
-  rule; the boundary is stated in the row. Doc-only slice; no production
-  lines changed.
-- 2026-09-27 — v0.17.0 L1 closed at full scope: the three submission
-  routes are thin closures over one run_turn entry, the loop tail is a
-  single path, and the ideal-method verdict is that the graph is already
-  the small graph (the two-prompt-route helper candidate, ~6-8 lines,
-  fails the admission test). Citations re-verified against the current
-  tree (run_turn crates/agent/src/thread.rs:2984, request assembly :3284-3335, loop tail
-  :3541-3597, submission routes `crates/agent/src/agent.rs:4434@NativeAgentConnection::execute_retry_action` and `crates/agent/src/agent.rs:4475@NativeAgentConnection::execute_prompt`). The
-  EndTurn-before-detached-ingest deferral stands with its falsifier,
-  awaiting an operator-specified functional guarantee. Doc-only slice;
-  no production lines changed. L2 remains with its live authoring
-  stream (not landed at this pass).
-- 2026-09-27 — v0.16.0 operator approved the register and ruled on L2 (the
-  bounded corrective slice was permitted). The L2 implementation validated
-  green on a worktree snapshot (96/96 regulation lib, 19/19 bridge rollout,
-  scoped clippy, cargo check -p zed) but was NOT landed: the authoring
-  stream is live on the regulation files, mid-iteration on an
-  exhaustion-escalation extension (one red test observed); this audit
-  verifies L2 after that stream lands, and the swarm stale-comment fix
-  waits for that landing. L16 closed: the graph is complete with verified
-  citations, and the inferred cross-turn misattribution is refuted as
-  DEFECT — sticky attribution is D59's documented, pinned design with the
-  unclassified-evidence mitigation; windowed attribution would be a
-  behavior change for the operator, not a consolidation. No production
-  code changed by this pass.
-- 2026-09-27 — v0.15.1 Phase 0 checkpoint re-verification (new session):
-  all 23 rows' primary entry points re-located in the current tree by symbol
-  grep; two citation drifts corrected (L1 `run_turn_internal`
-  crates/agent/src/thread.rs:3178→:3176, L10 `curator_memory_extract`
-  hkask_mcp_curator.rs:1696, the then-cite 1739→:1833), every other citation verified within
-  ±2 lines. `hkask-services-core` and `hkask-steer-core` confirmed
-  participant libraries (no spawn/interval/loop machinery) — no loop family
-  is missing. Register recovered from an accidental stale-buffer overwrite:
-  the working-tree copy was byte-identical to the v0.9.0 blob (in history at
-  `31bcd62267`) and had clobbered the committed v0.15.0 records; restored
-  from HEAD, stale copy preserved at /tmp/loop-register.stale-wt.md,
-  nothing lost. Concurrent uncommitted L2 retry work observed in the
-  regulation sources (`prepare_impact_checks` refactor) — left untouched;
-  that row's committed state stands until the slice lands. No row content
-  changed beyond the two citation corrections; no production code touched.
-  This register update is uncommitted pending operator approval of the
-  checkpoint.
-- 2026-09-27 — v0.15.0 committed L6/L9 audit files in pathspec-limited
-  `1113d8d85d`. A temporary L2 public-seam test reproduced accepted-check
-  loss after a store-read error (queue 0 rather than 1 on the next tick);
-  the diagnostic test/import were removed after that red result. Automatic
-  bounded retry was selected by the operator but blocked at the deletion
-  gate: safe capacity reservation for in-flight accepted checks requires
-  additional state, so no L2 production edit was admitted. This version's
-  register update is uncommitted pending a ruling on that exception.
-- 2026-09-27 — v0.14.0 operator-approved longer `kanban_panel` run observed
-  the L9 Steer prompt pin fail red and pass green; 32/32 panel tests and the
-  affected memory test passed. Replaced five stale goal-guidance lines with
-  four, removed one stale test-comment line, updated D2 in the same pass and
-  swept exact obsolete phrases. Full `./script/clippy` and `cargo check -p zed`
-  passed. The code, D-seam entry and v0.14 register update landed together
-  in pathspec-limited commit `1113d8d85d`.
-- 2026-09-27 — v0.13.0 attempted the existing Kanban Steer test seam
-  for L9's stale ephemeral-goal prompt; `kanban_panel` cold compilation
-  timed out after 180 seconds before the test ran. Removed only the new
-  unrun test, made no zed-side or D-seam edit, and left the L9 finding
-  deferred with the observed blocker. No longer runtime limit was silently
-  selected; other audit rows remain at their recorded states.
-- 2026-09-27 — v0.12.0 offline mixed-QA-to-candidate projection exercised
-  through the real corpus grounding and dry-run ingestion tools (201 library
-  tests green, no training dataset constructed). L6 remains open for a
-  source-complete run outside this audit's no-dataset-construction scope;
-  the 71 test lines later landed with L9 in `1113d8d85d`.
-- 2026-09-27 — v0.11.0 bounded maps and classified impedances added for
-  L11–L13 and L15–L23; L15 offline rotation tests 6/6 green after a
-  concurrent dependency build failure was repaired. Removed 14 stale L3
-  source-comment lines in `b28e893fde` and recorded the partial Phase 4
-  accounting above. This register edit is not a final audit verdict; work
-  remains open at the named gates. No training or paid pipeline ran.
-- 2026-09-27 — v0.10.0 bounded Phase 1–2 maps added for L1, L6, L7,
-  L9 and L10. The Stage 7→9 corpus QA seam was source-confirmed: skips in
-  generator output fail grounding. The existing `build-corpus-pipeline` skill
-  now projects candidate-only rows, retains and reconciles the mixed original;
-  a synthetic jq check confirmed skip-only filtering but **no live corpus run**
-  verified the repaired capability. No new production source lines for that
-  skill change; L1/L7/L9/L10 findings remain open or deferred with falsifiers.
-  These edits were swept into `31bcd62267` (skill and register) and
-  `e1f1b51cad` (L5 code) alongside unrelated work; no global completion claimed.
-- 2026-09-27 — v0.9.0 L3 current-tree library/integration tests and full gates passed; the earlier fixture-suite failure was an invalid parallel invocation. L5's JSON-error classification failed at the existing IPC seam, then passed after a −1-production-line change; 25 test lines added and 54/54 library tests passed. The Api error-shape impedance remains deferred. The follow-up was subsequently carried by `e1f1b51cad` (code) and `31bcd62267` (register), not by an audit-specific commit.
-- 2026-09-27 — v0.8.0 operator approval recorded; L3 current-tree entry
-  points and the actual +38 production-line delta from `16271e3c60` supersede
-  its pre-commit reduction estimate. Read-only error-path reviews reopened
-  L2/L5 and identified a cross-turn attribution question for L16, each with a
-  falsifier; none counted as a reproduced defect. A local L3 test run stopped
-  before tests at uncommitted bridge-ontology compilation errors. This
-  register update remains uncommitted; no further production edits were made
-  by this pass.
-- 2026-09-27 — v0.7.0 L5 audited and closed: the inference IPC request cycle
-  fully mapped (security layer, one-in-flight EOF-cancel, per-method dispatch
-  with allowlist-as-authority, GPUI channel round-trips); 29 error-payload
-  constructions collapsed into one `ipc_error` helper — net −95 production
-  lines in `4eaca76874`, byte-identical behavior, 33 module tests + clippy
-  green (detached-worktree validation reported in that prior pass; not
-  rerun in this shared tree). inference_chat internal minimalism deferred
-  to Batch C. Running committed production ledger: −13 + 38 − 95 = −70. Register edit additive on the operator's uncommitted refresh, not
-  committed with the slice.
-- 2026-09-27 — v0.6.0 L2 audited and closed (minimal by design): two-loop
-  architecture verified as the ideal shape for its requirements (10s
-  actuation vs 30s observability, one-way alert channel decoupling failure
-  domains — merge rejected on behavior grounds); bridge-fleet generic
-  rejected on the admission test; sensor no-data discipline and `always_on`
-  enforcement verified; E04 pre-reset capture and four-way alert fan-out
-  mapped with citations. Doc-only slice; production ledger unchanged (+25
-  after `50cba394fd` and `16271e3c60`). Register edit additive on the operator's uncommitted v0.5.0
-  refresh, not committed with this slice.
-- 2026-09-27 — v0.5.0 Phase 0 refresh at the operator checkpoint: retained
-  the 19 committed rows and their earlier audit history, checked the current
-  package inventory, added L20–L23 for four separately triggered feedback
-  paths, replaced non-line-specific L6/L9/L18 entries, and recorded per-row
-  verification tasks. No new Phase 1 audit or production edit was performed
-  in this refresh; register work is uncommitted pending operator review.
-- 2026-09-27 — v0.4.0 operator goal correction banked: the slice unit of
-  value is graph consolidation and logical minimalism (smallest code for the
-  common case, faster critical path), not defect detection. Working rules
-  updated; L3 reopened with the six-maps→one design (cancellation tokens
-  exist in both the token map and `LaunchSpec.cancel`); L14 closed minimal by
-  design (launch/sync mirror rejected for collapse — startup ordering is
-  behavior). Doc-only slice; production total remains −13 from `50cba394fd`.
-- 2026-09-27 — v0.3.0 L3+L4 audited and closed clean: the runtime pair is
-  already the deep module (single shared framework; generation-stamped keeper
-  + supervisor + cooldown; three-way dispatch classification; circuit
-  breaker). No deletion candidate survives the test — the one impedance
-  (string-marshalled error kind across the L4→L3 seam) is deferred with
-  reason, and the multi-server-binary merge is rejected on isolation
-  grounds. Doc-only slice; no production lines changed (running production
-  total remains −13 from L8's `50cba394fd`).
-- 2026-09-27 — v0.2.0 L8 audited and closed: Phase 0 Brier-duplication signal
-  refuted (delegation, not duplication); tier-demotion act arm verified
-  (the retired `market_contract.rs` `reliability_tier`, formerly wired in `hkask-mcp-prediction-markets`); scenarios' pure `brier_score_multi` wrapper
-  deleted and re-exported from `hkask-forecast` (net −13 lines); 25 scenarios
-  tests green via `cargo-test-nonzero`, `./script/clippy -p hkask-mcp-scenarios`
-  green, machete clean, 12/12 `brier_score_multi` sweep references legitimate.
-  The consolidation and this register update land in one pathspec-limited
-  commit; the hash is cited in the audit session report and at Phase 4.
-- 2026-09-27 — v0.1.1 checkpoint correction after operator review: removed
-  the docs-count and slice-order operator questions (docs are out of audit
-  scope; slice order decided and recorded), removed the redundant
-  predictions-summary section, added the working rules. Correction: this
-  edit was reported to the operator but not actually applied at that time —
-  commit `3f7175bb26` carries the uncorrected register; it lands here, in the
-  same commit as the L8 closure.
-- 2026-09-27 — v0.1.0 Phase 0 inventory, 19 rows, all spec families verified
-  present, predictions recorded. Operator approval pending before Phase 1.
+- 2026-12-16 — documentation consolidation re-grounded the current entry
+  points: `McpRuntime::invoke` (the single-implementor `ToolPort` trait was
+  removed), the 12-server fleet, the removed conversation-injector and
+  `/trace` surfaces, and the four-database rotation inventory. L1 now anchors
+  the operator-elevated SakanaCode turn-loop model. L9 anchors the restored
+  kanban reference record. The former repair-plan execution records were
+  recomposed into `architecture/repair-program.md` and the experimentation
+  reference model.

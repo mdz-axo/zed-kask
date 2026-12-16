@@ -1,8 +1,8 @@
 ---
 title: "hkask-inference — Explanation: Bridge-First Inference and Visible Failure"
 audience: [architects, developers]
-last_updated: 2026-12-11
-version: "3.0.3"
+last_updated: 2026-12-16
+version: "3.1.0"
 status: "Active"
 domain: "Inference"
 mds_categories: [trust, curation]
@@ -93,7 +93,7 @@ This preserves the operator's ability to tell “no model selected,” “select
 
 ## Why `ProviderId` is small
 
-`ProviderId` is a serialized identifier with three variants and one public method, `as_str()` (`kask/crates/hkask-inference/src/config.rs:38-71`). It is not the model parser. Chat/embedding fallback routing matches provider prefixes against `DIRECT_EMBEDDING_PROVIDERS` (`kask/crates/hkask-inference/src/hkask_inference.rs:484-504`), while media routing parses a `MediaOp` and resolves a provider-qualified model inside `ProviderRegistry::execute` (`kask/crates/hkask-inference/src/provider.rs:32-87`, `kask/crates/hkask-inference/src/provider.rs:218-252`). Keeping those decisions at their dispatch boundaries avoids turning a display/serialization enum into a second routing registry.
+`ProviderId` is a serialized identifier with three variants and one public method, `as_str()` (`kask/crates/hkask-inference/src/config.rs:38-71`). It is not the model parser. Chat/embedding fallback routing resolves prefixes against the canonical `INFERENCE_PROVIDERS` table (`kask/crates/hkask-inference/src/openai_compat.rs:163-200`), and embedding admission filters it through `embedding_provider_descriptor` (`openai_compat.rs:240-248`). Media routing parses a `MediaOp` and resolves a provider-qualified model inside `ProviderRegistry::execute` (`kask/crates/hkask-inference/src/provider.rs:25-50`, `:198-243`). Keeping those decisions at their dispatch boundaries avoids turning a display/serialization enum into a second routing registry.
 
 Media selection is strict: selectable operations require `OpenRouter/<model>` or `DeepInfra/<model>`, provider-local identifiers are URL-safety checked, exactly one matching provider may execute, and provider errors return unchanged (`kask/crates/hkask-inference/src/provider.rs:182-204`, `kask/crates/hkask-inference/src/provider.rs:218-252`). No cross-provider retry occurs. Transient `Timeout`/`Connection`/`Overloaded` failures are retried up to 3 attempts with bounded jittered backoff, and a per-provider circuit breaker opens after 3 consecutive failures for 60 s with one half-open probe (`kask/crates/hkask-inference/src/provider.rs:19-200`); permanent `Auth`/`NotConfigured`/`Model`/`VisionUnsupported` failures are neither retried nor counted toward the breaker.
 

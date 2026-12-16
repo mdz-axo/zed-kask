@@ -2817,7 +2817,7 @@ mod nostr_settings_tests {
     /// pre: the section's generated JSON schema.
     /// post: its fields are strictly the ratified public fields.
     #[test]
-    fn nostr_section_has_exactly_its_four_public_fields() {
+    fn nostr_section_has_only_ratified_public_fields() {
         let schema = serde_json::to_value(schemars::schema_for!(KaskNostrSettingsContent))
             .expect("schema serializes");
         let mut fields: Vec<&str> = schema["properties"]

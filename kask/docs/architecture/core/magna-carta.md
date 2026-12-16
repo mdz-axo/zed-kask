@@ -1,8 +1,8 @@
 ---
 title: "The Magna Carta of hKask"
 audience: [architects, users, agents]
-last_updated: 2026-11-18
-version: "0.40.2"
+last_updated: 2026-12-16
+version: "0.42.4"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -10,7 +10,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 # The Magna Carta of hKask
 
-## ℏKask v0.40.0 — A Sovereign In-Process Agent Platform for Human Users with AI Tools
+## hKask 0.42.3 — A Sovereign In-Process Agent Platform for Human Users with AI Tools
 
 **User Sovereignty is Non-Negotiable.**
 
@@ -70,8 +70,8 @@ PID-bound. See the settings reference for provisioning and revocation behavior.
 | Surface | Location | Role |
 |---|---|---|
 | `Visibility` enum (`Private`/`Shared`/`Public`) | `kask/crates/hkask-types/src/visibility.rs:34-39` | Per-h_mem data-category classification |
-| Parent-held delegated-tool grant intersected with the request's tool narrowing | `kask/crates/kask_bridge/src/delegation_grants.rs:16` (mint), `:54` (revoke), `:67` (`worktree_tools` intersection) + the `create_worktree_thread` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:954-961`) | Refuses a `server/tool` outside the intersection before a sibling thread is created; missing grant or narrowing denies. Settings unload revokes before child stop. |
-| Per-server MCP env / credential allowlists | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS` and `kask/crates/kask_bridge/src/mcp_servers/env.rs:295@build_mcp_server_env` | Scopes credentials per server |
+| Parent-held delegated-tool grant intersected with the request's tool narrowing | `kask/crates/kask_bridge/src/delegation_grants.rs:28` (mint), `:54` (revoke), `:67` (`worktree_tools` intersection) + the `create_worktree_thread` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1431-1445`) | Refuses a `server/tool` outside the intersection before a sibling thread is created; missing grant or narrowing denies. Settings unload revokes before child stop. |
+| Per-server MCP env / credential allowlists | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS` and `kask/crates/kask_bridge/src/mcp_servers/env.rs:295@build_mcp_server_env` | Scopes credentials per server |
 | Call meter / runaway-loop breaker | `hkask-regulation::CallCapManager` (`kask/crates/hkask-regulation/src/energy.rs:132`), charged in `McpRuntime::invoke` (`kask/crates/hkask-mcp/src/runtime.rs`, `McpRuntime::invoke`) | Bounds non-terminating loops and meters usage. **Fail-open** on an unseeded agent — not an authorization gate |
 
 > There is no longer a single "enforcement membrane." Authority is the allowlist
@@ -207,7 +207,7 @@ Within boundaries, hKask is maximally generative. This is not a ban on constrain
 
 ### Settings Exposure
 
-Inference and tooling must expose all probabilistic/generative settings to users — temperature, top-k, top-p, repeat penalty, and any other parameters the underlying model or tool supports. No settings are hidden or admin-gated. After the in-process pivot, the user-facing inference settings surface is zed's `KaskSettings` (D9a), which configures the `LanguageModelInferencePort` in `kask_bridge` (`kask/crates/kask_bridge/src/inference_chat.rs:542-554`) over zed's `LanguageModelRegistry`. Whatever providers the user has configured in zed (Anthropic, OpenAI, Ollama, Copilot Chat, Google, Mistral, DeepSeek, etc.) are the providers hKask uses. The old `InferenceRouter` with 9 hard-coded providers is gone entirely — zero hits in `kask/crates/` and `kask/mcp-servers/` as of 2026-08-28.
+Inference and tooling must expose all probabilistic/generative settings to users — temperature, top-k, top-p, repeat penalty, and any other parameters the underlying model or tool supports. No settings are hidden or admin-gated. After the in-process pivot, the user-facing inference settings surface is zed's `KaskSettings` (D9a), which configures the `LanguageModelInferencePort` in `kask_bridge` (`kask/crates/kask_bridge/src/inference_chat.rs:542-554`) over zed's `LanguageModelRegistry`. Whatever providers the user has configured in zed are the providers hKask uses: Zed Cloud, OpenRouter, local Ollama/llama.cpp/LM Studio, RunPod, explicitly configured compatible endpoints, and the restored Mistral/DeepSeek/OpenCode open-model frameworks. D131/D132 removed the direct Anthropic, OpenAI, Google/Gemini, xAI, Vercel, Copilot, and Codestral gateways; D133 restored the open-model frameworks. The old `InferenceRouter` with 9 hard-coded providers is gone entirely — zero hits in `kask/crates/` and `kask/mcp-servers/` as of 2026-08-28.
 
 ### No Privileged Engineer Access
 
@@ -243,12 +243,12 @@ per-call capability token today.**
    tool name it then invoked, so the check compared a value against itself and
    denied nothing. What *is* live is capability **separation** — which tools a
    caller may reach at all:
-   - the parent-held delegated-tool grant (`kask/crates/kask_bridge/src/delegation_grants.rs:16`)
+   - the parent-held delegated-tool grant (`kask/crates/kask_bridge/src/delegation_grants.rs:28`)
      intersected with the request's tool narrowing at the inference IPC
      `create_worktree_thread` dispatch
-     (`kask/crates/kask_bridge/src/inference_ipc_server.rs:954-961`), fail-closed on a
+     (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1431-1445`), fail-closed on a
      missing narrowing;
-   - the per-server MCP env/credential allowlists (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).
+   - the per-server MCP env/credential allowlists (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`).
 2. **`require_sovereignty` (OUGHT — not yet enforced)** — Verify the data
    category access is permitted by the user's sovereignty boundary and explicit
    consent. Zero hits in `kask/crates/` as of 2026-08-28; no `SovereigntyChecker`

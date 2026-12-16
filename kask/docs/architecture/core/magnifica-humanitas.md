@@ -102,7 +102,7 @@ This charter is a **grounding charter (interpretive)** — it adds no new enforc
 | V5 Non-neutrality | IS (partial) | P3.1; design decisions recorded as choices (D-seams, ADRs). No general design-review gate exists. |
 | V6 Dignity of work | IS | Cowboying rule (`.rules`); skills as readable process surfaces; WoN named-human authority, graduated worksheets, human closure, and approval-gated settlement |
 | V7 The limit as positive | IS | `PRINCIPLES.md` §2 Least Action design heuristic; P5 minimalist test |
-| V8 Destination & solidarity | IS (partial) | P1 portability; P3 open-source. No supply-chain audit surface exists. |
+| V8 Destination & solidarity | IS (partial) | P1 portability; P3 open-source. The repository has a mechanical dependency-policy surface (`cargo deny` in `.github/workflows/kask-invariants.yml:109`, `check-banned-crates.sh`, and license generation/checking). A dedicated solidarity/supplier-practice audit does not exist; those mechanical checks must not be presented as one. |
 
 **OUGHT — named, not yet live.** The encyclical asks two things this project does not yet have a surface for. They are recorded here as intended values, not gates:
 

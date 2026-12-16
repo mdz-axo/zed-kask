@@ -14,7 +14,7 @@
 #     resumable part downloads, atomic database assembly
 #
 # The runtime canonical registry is BUILT_IN_MCP_SERVERS in
-# kask/crates/kask_bridge/src/mcp_servers.rs; mcp-servers.txt is the
+# kask/crates/kask_bridge/src/mcp_servers/catalog.rs; mcp-servers.txt is the
 # build/CI surface, verified by kask/scripts/check-mcp-servers.sh.
 
 # Avoid double-sourcing.

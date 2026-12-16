@@ -16,7 +16,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-use crate::gguf::{self, GGML_BF16, GGML_F16, GGML_F32, GGML_Q8_0, GgufMeta};
+use crate::gguf::{self, GGML_BF16, GGML_F16, GGML_F32, GGML_Q8_0, GgufMeta, GgufTensor};
 use crate::gguf_writer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,61 +53,85 @@ pub fn hf_shape(dims: &[u64]) -> Vec<usize> {
     dims.iter().rev().map(|d| *d as usize).collect()
 }
 
+const DIRECT_TENSOR_NAMES: &[(&str, &str)] = &[
+    ("token_embd.weight", "model.embed_tokens.weight"),
+    ("output_norm.weight", "model.norm.weight"),
+    ("output.weight", "lm_head.weight"),
+];
+
+const NANBEIGE_BLOCK_NAMES: &[(&str, &str)] = &[
+    ("attn_norm.weight", "input_layernorm.weight"),
+    ("ffn_norm.weight", "post_attention_layernorm.weight"),
+    ("attn_q.weight", "self_attn.q_proj.weight"),
+    ("attn_k.weight", "self_attn.k_proj.weight"),
+    ("attn_v.weight", "self_attn.v_proj.weight"),
+    ("attn_output.weight", "self_attn.o_proj.weight"),
+    ("ffn_gate.weight", "mlp.gate_proj.weight"),
+    ("ffn_down.weight", "mlp.down_proj.weight"),
+    ("ffn_up.weight", "mlp.up_proj.weight"),
+];
+
+const APERTUS_BLOCK_NAMES: &[(&str, &str)] = &[
+    ("attn_norm.weight", "attention_layernorm.weight"),
+    ("ffn_norm.weight", "feedforward_layernorm.weight"),
+    ("attn_q.weight", "self_attn.q_proj.weight"),
+    ("attn_k.weight", "self_attn.k_proj.weight"),
+    ("attn_v.weight", "self_attn.v_proj.weight"),
+    ("attn_output.weight", "self_attn.o_proj.weight"),
+    ("attn_q_norm.weight", "self_attn.q_norm.weight"),
+    ("attn_k_norm.weight", "self_attn.k_norm.weight"),
+    ("ffn_up.weight", "mlp.up_proj.weight"),
+    ("ffn_down.weight", "mlp.down_proj.weight"),
+];
+
+fn block_names(architecture: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    match architecture {
+        "nanbeige" => Some(NANBEIGE_BLOCK_NAMES),
+        "apertus" => Some(APERTUS_BLOCK_NAMES),
+        _ => None,
+    }
+}
+
+fn map_tensor_name(architecture: &str, name: &str, to_hf: bool) -> Option<String> {
+    let block_names = block_names(architecture)?;
+    let direct = if to_hf {
+        DIRECT_TENSOR_NAMES
+            .iter()
+            .find(|(gguf, _)| *gguf == name)
+            .map(|(_, hf)| *hf)
+    } else {
+        DIRECT_TENSOR_NAMES
+            .iter()
+            .find(|(_, hf)| *hf == name)
+            .map(|(gguf, _)| *gguf)
+    };
+    if let Some(mapped) = direct {
+        return Some(mapped.to_string());
+    }
+
+    let (source_prefix, target_prefix) = if to_hf {
+        ("blk.", "model.layers.")
+    } else {
+        ("model.layers.", "blk.")
+    };
+    let rest = name.strip_prefix(source_prefix)?;
+    let (layer, suffix) = rest.split_once('.')?;
+    let mapped = block_names.iter().find_map(|(gguf, hf)| {
+        let (from, to) = if to_hf { (gguf, hf) } else { (hf, gguf) };
+        (*from == suffix).then_some(*to)
+    })?;
+    Some(format!("{target_prefix}{layer}.{mapped}"))
+}
+
 /// Map a GGUF tensor name to its HF name for a supported architecture.
 pub fn gguf_to_hf_name(architecture: &str, name: &str) -> Option<String> {
-    if architecture != "nanbeige" {
-        return None;
-    }
-    match name {
-        "token_embd.weight" => return Some("model.embed_tokens.weight".into()),
-        "output_norm.weight" => return Some("model.norm.weight".into()),
-        "output.weight" => return Some("lm_head.weight".into()),
-        _ => {}
-    }
-    let rest = name.strip_prefix("blk.")?;
-    let (layer, suffix) = rest.split_once('.')?;
-    let mapped = match suffix {
-        "attn_norm.weight" => "input_layernorm.weight",
-        "ffn_norm.weight" => "post_attention_layernorm.weight",
-        "attn_q.weight" => "self_attn.q_proj.weight",
-        "attn_k.weight" => "self_attn.k_proj.weight",
-        "attn_v.weight" => "self_attn.v_proj.weight",
-        "attn_output.weight" => "self_attn.o_proj.weight",
-        "ffn_gate.weight" => "mlp.gate_proj.weight",
-        "ffn_down.weight" => "mlp.down_proj.weight",
-        "ffn_up.weight" => "mlp.up_proj.weight",
-        _ => return None,
-    };
-    Some(format!("model.layers.{layer}.{mapped}"))
+    map_tensor_name(architecture, name, true)
 }
 
 /// Map an HF tensor name back to its GGUF name for a supported
 /// architecture.
 pub fn hf_to_gguf_name(architecture: &str, name: &str) -> Option<String> {
-    if architecture != "nanbeige" {
-        return None;
-    }
-    match name {
-        "model.embed_tokens.weight" => return Some("token_embd.weight".into()),
-        "model.norm.weight" => return Some("output_norm.weight".into()),
-        "lm_head.weight" => return Some("output.weight".into()),
-        _ => {}
-    }
-    let rest = name.strip_prefix("model.layers.")?;
-    let (layer, suffix) = rest.split_once('.')?;
-    let mapped = match suffix {
-        "input_layernorm.weight" => "attn_norm.weight",
-        "post_attention_layernorm.weight" => "ffn_norm.weight",
-        "self_attn.q_proj.weight" => "attn_q.weight",
-        "self_attn.k_proj.weight" => "attn_k.weight",
-        "self_attn.v_proj.weight" => "attn_v.weight",
-        "self_attn.o_proj.weight" => "attn_output.weight",
-        "mlp.gate_proj.weight" => "ffn_gate.weight",
-        "mlp.down_proj.weight" => "ffn_down.weight",
-        "mlp.up_proj.weight" => "ffn_up.weight",
-        _ => return None,
-    };
-    Some(format!("blk.{layer}.{mapped}"))
+    map_tensor_name(architecture, name, false)
 }
 
 /// The LAPE key for one HF name/shape, in the store's spelling.
@@ -134,6 +158,31 @@ pub fn lape_key_candidates(name: &str, shape: &[usize]) -> Vec<String> {
     out
 }
 
+/// Decode one tensor's payload into the state-dict codec. BF16/F16/F32
+/// stay as raw bytes; Q8_0 is explicitly dequantized to F32.
+fn decode_tensor_payload(
+    path: &Path,
+    meta: &GgufMeta,
+    tensor: &GgufTensor,
+) -> Result<(HfDtype, Vec<u8>)> {
+    let raw = gguf_writer::read_tensor_bytes(path, meta, tensor)?;
+    match tensor.ggml_type {
+        GGML_F32 => Ok((HfDtype::F32, raw)),
+        GGML_F16 => Ok((HfDtype::F16, raw)),
+        GGML_BF16 => Ok((HfDtype::BF16, raw)),
+        GGML_Q8_0 => {
+            let values = gguf_writer::dequant_q8_0(&raw, tensor.nelements() as usize);
+            let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+            Ok((HfDtype::F32, bytes))
+        }
+        other => bail!(
+            "{} has unsupported storage type {} for the Theta path",
+            tensor.name,
+            gguf::type_name(other)
+        ),
+    }
+}
+
 /// Read a GGUF into an HF-style state dict. F32/F16/BF16 payloads are
 /// carried as raw bytes; Q8_0 is dequantized explicitly to F32 (the
 /// codec is named in the result, never silent).
@@ -144,22 +193,7 @@ pub fn read_state_dict(path: &Path) -> Result<Vec<HfTensor>> {
     for tensor in &meta.tensors {
         let name = gguf_to_hf_name(&architecture, &tensor.name)
             .with_context(|| format!("no HF mapping for {}", tensor.name))?;
-        let raw = gguf_writer::read_tensor_bytes(path, &meta, tensor)?;
-        let (dtype, data) = match tensor.ggml_type {
-            GGML_F32 => (HfDtype::F32, raw),
-            GGML_F16 => (HfDtype::F16, raw),
-            GGML_BF16 => (HfDtype::BF16, raw),
-            GGML_Q8_0 => {
-                let values = gguf_writer::dequant_q8_0(&raw, tensor.nelements() as usize);
-                let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect();
-                (HfDtype::F32, bytes)
-            }
-            other => bail!(
-                "{} has unsupported storage type {} for the Theta path",
-                tensor.name,
-                gguf::type_name(other)
-            ),
-        };
+        let (dtype, data) = decode_tensor_payload(path, &meta, tensor)?;
         out.push(HfTensor {
             name,
             shape: hf_shape(&tensor.dims),
@@ -182,22 +216,7 @@ pub fn read_state_dict_named(path: &Path, names: &[&str]) -> Result<Vec<HfTensor
         let tensor = meta
             .tensor(&gguf_name)
             .with_context(|| format!("{gguf_name} not found"))?;
-        let raw = gguf_writer::read_tensor_bytes(path, &meta, tensor)?;
-        let (dtype, data) = match tensor.ggml_type {
-            GGML_F32 => (HfDtype::F32, raw),
-            GGML_F16 => (HfDtype::F16, raw),
-            GGML_BF16 => (HfDtype::BF16, raw),
-            GGML_Q8_0 => {
-                let values = gguf_writer::dequant_q8_0(&raw, tensor.nelements() as usize);
-                let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect();
-                (HfDtype::F32, bytes)
-            }
-            other => bail!(
-                "{} has unsupported storage type {} for the Theta path",
-                tensor.name,
-                gguf::type_name(other)
-            ),
-        };
+        let (dtype, data) = decode_tensor_payload(path, &meta, tensor)?;
         out.push(HfTensor {
             name: (*wanted).to_string(),
             shape: hf_shape(&tensor.dims),
@@ -365,6 +384,64 @@ mod tests {
         assert_eq!(hf_shape(&[10752, 3072]), vec![3072, 10752]);
         assert_eq!(hf_shape(&[3072]), vec![3072]);
         assert!(gguf_to_hf_name("qwen35", "blk.0.ffn_down.weight").is_none());
+    }
+
+    #[test]
+    fn apertus_names_round_trip() {
+        let cases = [
+            ("token_embd.weight", "model.embed_tokens.weight"),
+            ("output_norm.weight", "model.norm.weight"),
+            ("output.weight", "lm_head.weight"),
+            (
+                "blk.0.attn_norm.weight",
+                "model.layers.0.attention_layernorm.weight",
+            ),
+            (
+                "blk.0.ffn_norm.weight",
+                "model.layers.0.feedforward_layernorm.weight",
+            ),
+            (
+                "blk.3.attn_q.weight",
+                "model.layers.3.self_attn.q_proj.weight",
+            ),
+            (
+                "blk.3.attn_k.weight",
+                "model.layers.3.self_attn.k_proj.weight",
+            ),
+            (
+                "blk.3.attn_v.weight",
+                "model.layers.3.self_attn.v_proj.weight",
+            ),
+            (
+                "blk.3.attn_output.weight",
+                "model.layers.3.self_attn.o_proj.weight",
+            ),
+            (
+                "blk.3.attn_q_norm.weight",
+                "model.layers.3.self_attn.q_norm.weight",
+            ),
+            (
+                "blk.3.attn_k_norm.weight",
+                "model.layers.3.self_attn.k_norm.weight",
+            ),
+            ("blk.15.ffn_up.weight", "model.layers.15.mlp.up_proj.weight"),
+            (
+                "blk.15.ffn_down.weight",
+                "model.layers.15.mlp.down_proj.weight",
+            ),
+        ];
+        for (gguf_name, hf_name) in cases {
+            assert_eq!(
+                gguf_to_hf_name("apertus", gguf_name).as_deref(),
+                Some(hf_name)
+            );
+            assert_eq!(
+                hf_to_gguf_name("apertus", hf_name).as_deref(),
+                Some(gguf_name)
+            );
+        }
+        assert!(gguf_to_hf_name("apertus", "blk.0.ffn_gate.weight").is_none());
+        assert!(hf_to_gguf_name("apertus", "model.layers.0.mlp.gate_proj.weight").is_none());
     }
 
     #[test]

@@ -69,7 +69,7 @@ are recorded there), the §2 method row, and the §4 board-count divergence.
 Out of scope, with the divergence labeled: **cross-board task moves**. Kan,
 Planka, and Wekan all let cards move or copy between boards; the kata-kanban's
 status transitions are strictly within-board (see
-[`diagrams/kanban.md`](../diagrams/kanban.md)) and the operator's report is
+[`diagrams/ui-widgets.md`](../diagrams/ui-widgets.md#kanban-state-diagrams)) and the operator's report is
 about board identity, not card mobility. Deferred — not forgotten.
 
 ## 2. Method and provenance
@@ -584,7 +584,7 @@ second verification pass over the tree. What changed and why:
 
 ## 11. See also
 
-- [`diagrams/kanban.md`](../diagrams/kanban.md) — task-status lifecycle and
+- [`diagrams/ui-widgets.md`](../diagrams/ui-widgets.md#kanban-state-diagrams) — task-status lifecycle and
   the widget move controller.
 - `kask/mcp-servers/hkask-mcp-kata-kanban/README.md` — the kanban tool
   prior-art research-document pattern this file follows.

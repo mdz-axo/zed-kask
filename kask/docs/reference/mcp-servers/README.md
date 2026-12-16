@@ -1,8 +1,8 @@
 ---
 title: "MCP Server Registry — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-13
-version: "0.47.2"
+last_updated: 2026-12-16
+version: "0.47.3"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -11,7 +11,7 @@ mds_categories: [composition, domain]
 # MCP Server Registry
 
 **Diataxis type:** Reference
-**Status:** Active (v0.47.2)
+**Status:** Active (document revision v0.47.3; product release 0.42.3)
 
 > Built-in MCP servers shipped with hKask and launched by the in-process governed
 > `McpRuntime` as child processes over stdio (D3 — single spawn authority since 2026-08-29; kask
@@ -24,11 +24,11 @@ mds_categories: [composition, domain]
 >
 > **Hosting note (v0.32.2):** hKask runs in-process inside zed-kask. The standalone `kask mcp start
 > <id>` and `kask serve` CLI surfaces have been **deleted**. The `BUILT_IN_MCP_SERVERS` constant in
-> `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS` enumerates the 11 on-disk servers.
+> `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS` enumerates the 12 on-disk servers.
 
 ## Server Catalog
 
-12 built-in MCP servers, **270 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all twelve auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:175-186@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).
+12 built-in MCP servers, **270 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all twelve auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:175-186@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`).
 
 | Server | Crate | Purpose | Tools |
 |--------|-------|---------|------:|
@@ -62,7 +62,7 @@ All servers follow these patterns:
 3. **Tool dispatch:** wrap each tool body in `execute_tool(self, "tool_name", async { ... })`. It emits the `reg.tool` span and serializes errors; ontology concepts belong in structured tool output, not span tags (`kask/crates/hkask-mcp-server/src/server.rs`). Thread-level memory is the richer narrative path; per-tool debug logging remains available at the call site.
 4. **Tool routing:** use rmcp's `#[tool(description = "...")]` on tool methods and `#[tool_router(...)]` on the impl blocks that generate routers. Servers with multiple tool impls sum those sub-routers and wire the result with `#[tool_handler(router = Self::combined_router())]`; single-router servers may use `#[tool_router(server_handler)]` directly. Current examples are Scenarios (`kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs`, which sums `scenario_router` + `equity_forecast_router`) and Research (`kask/mcp-servers/hkask-mcp-research/src/hkask_mcp_research.rs:179`).
 5. **Error type:** `McpToolError` for tool-level errors, domain `Error` enums (via `thiserror`) for computation errors.
-6. **Governance:** `McpRuntime::invoke` (`kask/crates/hkask-mcp/src/runtime.rs`) **meters and dispatches; it does not authorize.** The pipeline is: charge one call against the agent's per-window runaway ceiling → dispatch → emit the `reg.tool` span. Its fourth argument, `agent: WebID`, is an accounting identity, not a credential, and the only pre-dispatch refusal is `EnergyBudgetExceeded` (the runaway-loop breaker; the cap refills on its own monotonic window, independent of regulation ticks). Tool authority is enforced at boundaries whose list the caller does not choose: the per-request `tool_allowlist` on the inference IPC `CreateWorktreeThread` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs`, fail-closed on missing narrowing) and the per-server MCP env/credential allowlists. The composition root passes the `Arc<McpRuntime>` directly wherever the runtime is needed (no adapter).
+6. **Governance:** `McpRuntime::invoke` (`kask/crates/hkask-mcp/src/runtime.rs`) **meters and dispatches; it does not authorize.** Every dispatch path first validates arguments against the tool's discovered input schema and returns `invalid_argument` before any side effect (`runtime.rs:2037-2054`). The pipeline then charges one call against the agent's per-window runaway ceiling → dispatch → emit the `reg.tool` span. Its fourth argument, `agent: WebID`, is an accounting identity, not a credential. The only authorization-related pre-dispatch refusal is `EnergyBudgetExceeded` (the runaway-loop breaker; the cap refills on its own monotonic window, independent of regulation ticks); schema validation is a separate binding rung. Tool authority is enforced at boundaries whose list the caller does not choose: the per-request `tool_allowlist` on the inference IPC `CreateWorktreeThread` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs`, fail-closed on missing narrowing) and the per-server MCP env/credential allowlists. The composition root passes the `Arc<McpRuntime>` directly wherever the runtime is needed (no adapter).
 
 ## Testing standard
 
@@ -76,9 +76,9 @@ Every MCP server MUST include **tool-behavior contract tests** that invoke tools
 > explains how the [scenarios](scenarios.md) server layers with the superforecasting skill and the
 > `hkask-forecast` library. (`hkask-mcp-prediction-markets` was retired 2026-11-28, Option B; its EQM and MCDA tools were re-homed into `hkask-mcp-scenarios`.)
 
-Forecasting in hKask appears in four places — a natural-language skill, a pure-math Rust
-library, and domain MCP servers — all describing the same Tetlock methodology at different
-resolutions. The scenarios MCP server additionally integrates Schwartz's scenario planning
+Forecasting in hKask appears in three places — a natural-language skill, a pure-math Rust
+library, and the scenarios MCP server — all describing the same Tetlock methodology at
+different resolutions. The scenarios MCP server additionally integrates Schwartz's scenario planning
 and Chermack's assessment framework.[^tetlock][^schwartz][^chermack]
 
 ### Three methodologies, one pipeline
@@ -138,7 +138,7 @@ status: VERIFIED
 
 ### What each layer owns
 
-**Skill layer** (`registry/templates/superforecasting/`) — owns the full Tetlock pipeline as
+**Skill layer** (`kask/registry/templates/superforecasting/`) — owns the full Tetlock pipeline as
 LLM prompts: triage into the Goldilocks zone, Fermi decomposition, outside-view base-rate
 anchoring, inside-view hypothesis generation + counterfactual analysis (delegated to
 `falsifiability`), Bayesian evidence update, dragonfly-eye MCDA synthesis, forward-looking
@@ -172,12 +172,13 @@ it:[^ousterhout-deletion]
 
 ### The conformance contract
 
-The contract lives in `registry/templates/superforecasting/README.md` as the "Deterministic
-Primitives" table. It maps each skill stage to the `hkask-forecast` function that implements
-its deterministic core, or marks the stage "natural-language only". The contract is
-mechanically checkable by `scripts/check-forecast-conformance.sh`, which asserts
-(the script's selftest runs in CI; the conformance gate itself is advisory and
-unwired):[^fagan-inspection]
+The contract lives in `kask/registry/templates/superforecasting/README.md` as the
+"Deterministic Primitives" table. It maps each skill stage to the `hkask-forecast` function
+that implements its deterministic core, or marks the stage "natural-language only". The
+contract is mechanically checkable by `kask/scripts/check-forecast-conformance.sh`, which
+asserts the following. The script's selftest runs in CI; the conformance gate itself is
+advisory and unwired by operator mandate (2026-10-31), so it reports drift when run but
+does not fail CI:[^fagan-inspection]
 
 1. Every `hkask-forecast` public function is referenced in the contract table (no orphan
    primitives).
@@ -192,8 +193,8 @@ unwired):[^fagan-inspection]
    declaration strictly precedes them. Whole manifest journals as one synced
    event; identical same-ID retries remain idempotent after cutoff, changed
    declarations conflict. A template ID is not admission.
-2. **Resolve:** `scenario_score` takes `forecast_id` + outcomes and scores the stored frozen declaration
-   stored probabilities at/after each cutoff. Date-only/undeclared legacy records
+2. **Resolve:** `scenario_score` takes `forecast_id` + outcomes and scores the stored frozen
+   declaration's probabilities at/after each cutoff. Date-only/undeclared legacy records
    are unscored history. The
    caller-reported resolver name is not authenticated evidence.
 3. **Describe:** `scenario_calibration` reports eligible-history bins/counts.
@@ -228,7 +229,7 @@ prior), `scenario_calibrate` (Fermi/outside/inside-view estimate without automat
 | Drift | How the model catches it |
 |-------|---------------------------|
 | A MCP server reimplements a canonical primitive instead of delegating. | The conformance test surfaces un-delegated math; the canonical layer is the only place the formulas live. |
-| The skill describes a formula the Rust lib no longer implements. | The contract table's named functions are checked to exist; a removed function fails CI. |
+| The skill describes a formula the Rust lib no longer implements. | The advisory conformance check flags the missing function when run; its selftest is CI-enforced, the check itself is not. |
 | `hkask-forecast` grows a primitive the skill's pipeline doesn't use. | The conformance test flags orphan primitives. |
 | Stage names diverge between the skill and the servers. | The contract table is the authoritative stage↔primitive map. |
 
@@ -240,9 +241,9 @@ prior), `scenario_calibrate` (Fermi/outside/inside-view estimate without automat
   no Rust counterpart.
 - This model does not make the skill call Rust. The skill remains a natural-language
   pipeline; the contract is about consistency of formulas, not runtime invocation.
-- This model does not merge the forecasting servers. They serve different domains (event
-  trees vs financial valuation vs market base rates) and share only the canonical-math
-  layer.
+- This model does not recreate the retired companies or prediction-markets servers.
+  `hkask-mcp-scenarios` is the sole domain forecasting server; it composes the
+  canonical-math layer without owning the deterministic primitives.
 
 ## Cross-links
 

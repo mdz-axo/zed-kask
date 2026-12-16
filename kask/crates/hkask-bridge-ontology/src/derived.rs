@@ -5303,6 +5303,37 @@ mod tests {
         }
     }
 
+    fn assert_derived_cases_resolve(cases: &[(&str, &[&str])], authority: Option<&str>) {
+        for (expected_term, candidates) in cases {
+            for candidate in *candidates {
+                let resolved = crate::term_resolution::resolve_term(candidate);
+                assert_eq!(
+                    (
+                        resolved.tier.as_str(),
+                        resolved.namespace.as_str(),
+                        resolved.concept.as_str()
+                    ),
+                    ("derived", "derived", *expected_term),
+                    "{candidate} must resolve on the derived rung: {resolved:?}"
+                );
+            }
+            let concept = resolve_derived(expected_term).expect("canonical term resolves");
+            if let Some(authority) = authority {
+                assert!(
+                    concept.authority.contains(authority),
+                    "{expected_term} must cite the {authority}"
+                );
+            }
+            for constituent in concept.constituents {
+                let resolved = crate::term_resolution::resolve_term(constituent);
+                assert_ne!(
+                    resolved.tier, "core",
+                    "constituent {constituent:?} of {expected_term} fell to core"
+                );
+            }
+        }
+    }
+
     #[test]
     fn co_composition_rulings_resolve_above_core() {
         let cases: &[(&str, &[&str])] = &[
@@ -5320,28 +5351,7 @@ mod tests {
             ("prose", &["prose", "prose craft"]),
             ("plot", &["plot", "syuzhet"]),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} fell to core"
-                );
-            }
-        }
+        assert_derived_cases_resolve(cases, None);
     }
 
     #[test]
@@ -5382,32 +5392,7 @@ mod tests {
                 &["procedural trust", "expert-mediated procedural trust"],
             ),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            assert!(
-                concept.authority.contains("operator ruling 2026-11-25"),
-                "{expected_term} must cite the 2026-11-25 operator ruling"
-            );
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to core"
-                );
-            }
-        }
+        assert_derived_cases_resolve(cases, Some("operator ruling 2026-11-25"));
     }
 
     #[test]
@@ -5430,32 +5415,7 @@ mod tests {
                 ],
             ),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            assert!(
-                concept.authority.contains("operator ruling 2026-11-28"),
-                "{expected_term} must cite the 2026-11-28 operator ruling"
-            );
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to core"
-                );
-            }
-        }
+        assert_derived_cases_resolve(cases, Some("operator ruling 2026-11-28"));
     }
 
     #[test]
@@ -5471,32 +5431,7 @@ mod tests {
                 &["inductive inference", "induction", "ampliative inference"],
             ),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            assert!(
-                concept.authority.contains("operator ruling 2026-11-30"),
-                "{expected_term} must cite the 2026-11-30 operator ruling"
-            );
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to core"
-                );
-            }
-        }
+        assert_derived_cases_resolve(cases, Some("operator ruling 2026-11-30"));
     }
 
     #[test]
@@ -5520,32 +5455,7 @@ mod tests {
                 &["principle of compositionality", "compositional semantics"],
             ),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            assert!(
-                concept.authority.contains("operator ruling 2026-12-16"),
-                "{expected_term} must cite the 2026-12-16 operator ruling"
-            );
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to core"
-                );
-            }
-        }
+        assert_derived_cases_resolve(cases, Some("operator ruling 2026-12-16"));
     }
 
     #[test]
@@ -5632,32 +5542,7 @@ mod tests {
                 ],
             ),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            assert!(
-                concept.authority.contains("operator ruling 2026-12-01"),
-                "{expected_term} must cite the 2026-12-01 operator ruling"
-            );
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to core"
-                );
-            }
-        }
+        assert_derived_cases_resolve(cases, Some("operator ruling 2026-12-01"));
     }
 
     #[test]
@@ -5670,32 +5555,7 @@ mod tests {
             ("nostr", &["nostr", "Nostr", "nostr protocol"]),
             ("blossom", &["blossom", "Blossom", "blossom protocol"]),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            assert!(
-                concept.authority.contains("operator ruling 2026-11-28"),
-                "{expected_term} must cite the 2026-11-28 operator ruling"
-            );
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to core"
-                );
-            }
-        }
+        assert_derived_cases_resolve(cases, Some("operator ruling 2026-11-28"));
     }
 
     /// The reference models the magic-number audit relied on resolve on the

@@ -1,8 +1,8 @@
 ---
 title: "hKask Architecture Diagrams — Ontology Bridge, Skill/MCP/Lisp Seam, Credentials, Tool Port, Event Store, Viz-Core, Skill Learning Loop"
 audience: [architects, developers, agents]
-last_updated: 2026-12-14
-version: "1.4.1"
+last_updated: 2026-12-16
+version: "1.5.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -23,10 +23,10 @@ vocabulary lives inside any MCP server; every crate that does tagging or
 anchoring depends on this crate.
 
 **Regenerated (2026-11-18):** the crate is organized around the P8.3
-ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (319 `DerivedConcept` entries),
+ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (330 `DerivedConcept` entries),
 `ontology_graph.rs`, `published.rs` (89 pinned sources in `sources/SOURCES.lock`), `rdf.rs`, `schema_org.rs`,
 and `term_resolution.rs` (`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` —
-17 `pub mod` entries). The dependent set now spans **19 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 2 Zed-side crates (`crates/agent`, `crates/hkask-media-widget`), and all 12 built-in MCP servers.
+16 `pub mod` entries, including `disambiguation`). The dependent set spans **19 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 3 Zed-side crates (`crates/agent`, `crates/hkask-composition-graph-widget`, `crates/hkask-media-widget`), and the 11 ontology-dependent members of the 12-server built-in MCP fleet; `hkask-mcp-git-nostr` has no ontology dependency.
 
 ```mermaid
 flowchart TD
@@ -44,7 +44,8 @@ flowchart TD
             sumo["sumo.rs - SUMO upper"]
         end
         subgraph ladder["Ladder and graph modules"]
-            derived["derived.rs - 319 concepts"]
+            derived["derived.rs - 330 concepts"]
+            disambiguation["disambiguation.rs - sense disambiguation"]
             ontology_graph["ontology_graph.rs - BFS walk"]
             published["published.rs - 89 sources"]
             rdf["rdf.rs - RDF core"]
@@ -58,8 +59,9 @@ flowchart TD
         types["hkask-types"]
         bridge["kask_bridge"]
     end
-    subgraph zed_deps["zed crates (2)"]
+    subgraph zed_deps["zed crates (3)"]
         agent["crates/agent"]
+        composition_graph["hkask-composition-graph-widget"]
         media_widget["hkask-media-widget"]
     end
     subgraph srv_deps["MCP servers (11)"]
@@ -82,8 +84,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ONT-001
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110; kask/crates/hkask-bridge-ontology/src/derived.rs:46-3303 (319 entries); kask/crates/hkask-condenser/Cargo.toml:14; kask/crates/hkask-kata-kanban/Cargo.toml:16; kask/crates/hkask-media/Cargo.toml:13; kask/crates/hkask-types/Cargo.toml:20; kask/crates/kask_bridge/Cargo.toml:19; crates/agent/Cargo.toml:50; crates/hkask-media-widget/Cargo.toml:31; kask/scripts/build/mcp-servers.txt
+verified_date: 2026-12-16
+verified_against: kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110; kask/crates/hkask-bridge-ontology/src/derived.rs:46-3414 (330 entries); kask/crates/hkask-condenser/Cargo.toml:14; kask/crates/hkask-kata-kanban/Cargo.toml:16; kask/crates/hkask-media/Cargo.toml:13; kask/crates/hkask-types/Cargo.toml:20; kask/crates/kask_bridge/Cargo.toml:19; crates/agent/Cargo.toml:50; crates/hkask-composition-graph-widget/Cargo.toml; crates/hkask-media-widget/Cargo.toml:31; kask/scripts/build/mcp-servers.txt
 status: VERIFIED
 -->
 
@@ -196,8 +198,8 @@ architecture-beta
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-SKILL-MCP-LISP-001
-verified_date: 2026-12-09
-verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443
+verified_date: 2026-12-16
+verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488
 status: VERIFIED
 -->
 
@@ -208,16 +210,18 @@ The two dispatch paths into `McpRuntime::invoke`:
 | Agent tool-use loop (LLM-decided) | `Thread::enabled_tools` (profile + delegation filters, D44 — no per-turn router; a small local model gets six file tools and no MCP tools, D107) | LLM emits a tool_use event | `McpRuntime::invoke` under the agent's `WebID` |
 | Widget direct dispatch | `hkask_tool_invoker::ToolInvoker` impls | UI gesture (kanban board move) | `McpRuntime::invoke` under the `kask-panel` persona |
 
-Both share the same metering (`CallCapManager::charge_metered`), the same
-`reg.tool.*` span emission, and the same `unwrap_tool_envelope` result seam.
-The only pre-dispatch refusal is `ToolPortError::EnergyBudgetExceeded` (the
-runaway-loop breaker). The model decides every tool call; skills do not
+Both first pass the input-schema binding check, then share the same metering
+(`CallCapManager::charge_metered`), `reg.tool.*` span emission, and
+`unwrap_tool_envelope` result seam. The only authorization-related
+pre-dispatch refusal is `ToolPortError::EnergyBudgetExceeded` (the
+runaway-loop breaker); schema-invalid input is a separate
+`invalid_argument` refusal. The model decides every tool call; skills do not
 dispatch MCP tools deterministically.
 
-The 11 on-disk MCP servers are enumerated by `BUILT_IN_MCP_SERVERS` in
-`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`: `corpus`,
-`curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`,
-`nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
+The 12 on-disk MCP servers are enumerated by `BUILT_IN_MCP_SERVERS` in
+`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`: `corpus`,
+`curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`,
+`nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
 
 ## Nostr and Git-Nostr Transport
 
@@ -226,7 +230,7 @@ repository references and builds/validates NIP-34 events;
 `hkask-mcp-nostr-client` resolves verified announcements to clone URLs and
 publishes editor-signed events; the editor runs ordinary Git against the
 selected object store with Nostr signing variables scrubbed from every child.
-No Go toolchain, external helper, or `GIT_NOSTR_REVISION` is part of the
+No Go toolchain, external helper, or `GIT_NOSTR_SIGNER_SOCKET` is part of the
 product.
 
 ```mermaid
@@ -339,8 +343,10 @@ module keeps the shared `ToolPortError` type folded there from the deleted
 trait, no `ToolInfo` wrapper, and no authorization check — the per-call capability
 gate and the FIDES taint lattice were removed 2026-08-12, and the dead
 `get_tool_info` accessor was replaced by the `registered_servers()` snapshot of
-`McpTool` definitions. `McpRuntime::invoke` meters the call and dispatches it; the
-only pre-dispatch refusal is the runaway-loop breaker. Verified current 2026-12-09.
+`McpTool` definitions. `McpRuntime::invoke` first validates arguments against
+the discovered input schema, then meters the call and dispatches it. Schema
+validation is not authorization; the only authorization-related pre-dispatch
+refusal is the runaway-loop breaker. Verified current 2026-12-16.
 
 ```mermaid
 classDiagram
@@ -389,8 +395,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-001
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-mcp/src/tool_port.rs:26-84,77 (ToolPortError, is_retryable); kask/crates/hkask-mcp/src/runtime.rs:322-329 (McpTool),787-893 (with_governance, registered_servers, tool_surface_changes, start_server_with_env),1776 (stop_server),1864-1907 (invoke, invoke_governed); kask/crates/hkask-regulation/src/energy.rs:36-51 (DEFAULT_RUNAWAY_CALL_CEILING, CallMeterOutcome),209-293 (CallCapManager)
+verified_date: 2026-12-16
+verified_against: kask/crates/hkask-mcp/src/tool_port.rs:26-84,77 (ToolPortError, is_retryable); kask/crates/hkask-mcp/src/runtime.rs:322-329 (McpTool),787-893 (with_governance, registered_servers, tool_surface_changes, start_server_with_env),1776 (stop_server),1982-2102 (invoke, invoke_governed); kask/crates/hkask-regulation/src/energy.rs:36-51 (DEFAULT_RUNAWAY_CALL_CEILING, CallMeterOutcome),209-293 (CallCapManager)
 status: VERIFIED
 -->
 
@@ -583,7 +589,132 @@ separate trigger: new records wait for the next review.
 
 ## See also
 
-- [Kanban diagrams](./kanban.md) — task status lifecycle, move controller
+- [Kanban state diagrams](./ui-widgets.md#kanban-state-diagrams) — task status lifecycle, move controller
 - [UI widget diagrams](./ui-widgets.md) — per-widget class diagrams
-- [MCP dispatch diagrams](./mcp-dispatch.md) — invoke path and tool-call sequence
+- [MCP dispatch diagrams](#mcp-runtime-invoke--metering-and-dispatch-flow) — invoke path and tool-call sequence
 - [Ontology Bridge Reference](../reference/ontology-bridge.md) — the API reference for the crate
+
+
+## MCP Runtime Invoke — Metering and Dispatch Flow
+
+**`invoke` does not authorize.** It validates the input schema, charges one
+call against the agent's per-window runaway ceiling, dispatches, and emits the
+outcome span. Its pre-dispatch refusals are a malformed argument object and an
+exhausted ceiling; neither is an authorization decision. Verified current
+(unchanged since the 2026-08-12 capability-gate removal and fail-open breaker
+correction).
+
+```mermaid
+flowchart TD
+    A["invoke(server, tool, args, agent)"] --> V{"input schema valid?"}
+    V -- "No" --> X["Return invalid_argument"]
+    V -- "Yes" --> B{"governance.is_some()?"}
+    B -- "No" --> G["call_tool_inner - dispatch unmetered"]
+    B -- "Yes" --> C["charge_call_metered(agent)"]
+    C -- "Charged" --> G
+    C -- "AutoRegistered" --> G
+    C -- "CeilingReached" --> K["Return EnergyBudgetExceeded"]
+    G --> I["Emit SpanKind::ToolCompleted"]
+    I --> J["Return result"]
+```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-CAP-002
+verified_date: 2026-12-16
+verified_against: kask/crates/hkask-mcp/src/runtime.rs:1982-2102 (invoke, invoke_governed, charge_metered, ToolPortError); kask/crates/hkask-regulation/src/energy.rs:36-51 (DEFAULT_RUNAWAY_CALL_CEILING, CallMeterOutcome),272-284 (auto-registration)
+status: VERIFIED
+-->
+
+Every dispatch path first validates arguments against the tool's discovered
+input schema; malformed input returns `invalid_argument` before any side
+effect. This is a binding check, not authorization. The call meter is then
+fail-open on an *unregistered* agent: it auto-registers at
+`DEFAULT_RUNAWAY_CALL_CEILING` (10 000) and logs the wiring gap rather than
+refusing — a missing seed is a wiring omission, not an authorization
+decision. A runtime with no governance wired dispatches unmetered
+rather than failing closed. Its only authorization-related pre-dispatch
+refusal is the exhausted call ceiling.
+
+Where authority is enforced instead:
+
+- the parent-held delegation grant (`kask.mcp.delegated_tools`, minted at
+  `kask/crates/kask_bridge/src/delegation_grants.rs:28`) intersected with the
+  request's tool narrowing at the inference IPC `create_worktree_thread`
+  dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1431-1445`),
+  fail-closed on a missing narrowing
+- the per-server MCP env/credential allowlists
+  (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`)
+
+## MCP Tool Call — enabled_tools to McpRuntime::invoke to unwrap_tool_envelope
+
+The full registered MCP surface is presented every turn (D44, 2026-08-30 —
+the LazyToolRouter that once pruned it per turn was removed); tools hidden
+by the remaining filter layers (profile allowlists, server scope, curator
+gating) are named by the system-prompt visibility marker, and the
+`list_mcp_tools` meta-tool enumerates the registered surface on demand.
+One exception (D107, 2026-11-12): a thread whose model is served by Zed's
+Ollama or llama.cpp provider with a context window below 16,384 tokens is
+offered no MCP server tools at all, and only six built-in file and search
+tools (`read_file`, `edit_file`, `write_file`, `grep`, `find_path`,
+`list_directory`). The cut is fixed per model, not selected per turn.
+The enabled set reaches `McpRuntime::invoke`, which meters one call against
+the agent's per-window runaway ceiling and dispatches — it does **not**
+authorize. The result is unwrapped from its `{"content": value}` envelope
+by `unwrap_tool_envelope`. Verified current.
+
+```mermaid
+sequenceDiagram
+    participant Agent as Agent Thread
+    participant Enabled as Thread::enabled_tools
+    participant ListTools as list_mcp_tools
+    participant Runtime as McpRuntime
+    participant Cap as CallCapManager
+    participant Server as MCP server child
+    participant Unwrap as unwrap_tool_envelope
+
+    Agent->>Enabled: enabled_tools (D44 / D107)
+    Enabled-->>Agent: enabled_tools set
+    Agent->>ListTools: optional pull discovery
+    ListTools-->>Agent: servers and tools
+    Agent->>Runtime: McpRuntime::invoke(server, tool, args, agent)
+    Runtime->>Runtime: validate arguments against input schema
+    alt schema invalid
+        Runtime-->>Agent: invalid_argument (no side effect)
+    else governance is wired
+        Runtime->>Cap: charge_call_metered(agent)
+        alt Charged or AutoRegistered
+            Cap-->>Runtime: allowed
+        else CeilingReached
+            Cap-->>Runtime: CeilingReached
+            Runtime-->>Agent: ToolPortError::EnergyBudgetExceeded
+        end
+    else no governance
+        Runtime->>Runtime: dispatch unmetered
+    end
+    Runtime->>Server: stdio dispatch
+    Server-->>Runtime: tool output JSON
+    Runtime->>Runtime: emit SpanKind::ToolCompleted
+    Runtime-->>Agent: result Value
+    Agent->>Unwrap: unwrap_tool_envelope(result)
+    Unwrap-->>Agent: unwrapped result
+```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-SEQ-MCP-TOOL-CALL-001
+verified_date: 2026-12-16
+verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/runtime.rs:1982-2102; kask/crates/hkask-regulation/src/energy.rs:36-51,272-284; kask/crates/hkask-types/src/tool_response.rs:61; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488
+status: VERIFIED
+-->
+
+The full registered surface is presented every turn (D44), tools hidden by the
+remaining filter layers (profile allowlists, server scope, curator gating)
+are named by the system-prompt visibility marker, and the `list_mcp_tools`
+meta-tool lets the model enumerate the registered surface on demand. A small
+local model is the exception (D107, above): it gets neither the MCP surface
+nor `list_mcp_tools`.
+
+Every MCP tool response is a `{"content": <value>}` envelope.
+`unwrap_tool_envelope` (`kask/crates/hkask-types/src/tool_response.rs:61`) is the single
+seam that extracts the inner value; the property
+`unwrap_tool_envelope({"content": P}) == P` for all JSON payloads `P` is
+pinned by proptest in `kask/crates/hkask-types/src/tool_response.rs`.

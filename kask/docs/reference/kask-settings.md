@@ -1,8 +1,8 @@
 ---
 title: "Kask Settings Reference"
 audience: [developers, operators, agents]
-last_updated: 2026-12-13
-version: "0.42.3"
+last_updated: 2026-12-16
+version: "0.42.4"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -20,7 +20,7 @@ system deserializes `SettingsContent`, not `KaskSettings`).
 
 ## Top-level struct (`KaskSettings`)
 
-`KaskSettings` has 13 subsections plus two top-level storage-root fields (`kask/crates/kask_bridge/src/settings.rs:38-96@KaskSettings`; `affordance` is additionally serialized on `KaskSettingsContent` at `crates/settings_content/src/settings_content.rs:1697` and read directly per turn):
+`KaskSettings` has 15 subsections plus two top-level storage-root fields (`kask/crates/kask_bridge/src/settings.rs:47-103`; `affordance` is additionally serialized on `KaskSettingsContent` at `crates/settings_content/src/settings_content.rs:1697` and read directly per turn):
 
 | Field | Type | Default source |
 |-------|------|---------------|
@@ -32,12 +32,15 @@ system deserializes `SettingsContent`, not `KaskSettings`).
 | `memory` | `KaskMemorySettings` | `Default` |
 | `condenser` | `KaskCondenserSettings` | `Default` |
 | `research` | `KaskResearchSettings` | derived `Default` |
+| `experimentation` | `KaskExperimentationSettings` | `Default` |
 | `corpus` | `KaskCorpusSettings` | `Default` |
 | `scenarios` | `KaskScenariosSettings` | derived `Default` |
 | `media` | `KaskMediaSettings` | `Default` |
 | `models` | `KaskModelsSettings` | `Default` |
 | `private_inference` | `KaskPrivateInferenceSettings` | `Default` |
 | `nostr` | `KaskNostrSettings` | derived `Default` |
+| `wallet` | `KaskWalletSettings` | `Default` |
+| `security` | `KaskSecuritySettings` | `Default` (IFC observe-only and prototype flags off) |
 
 ## Inference admission and resilience (`KaskGeneralSettings`)
 
@@ -60,11 +63,11 @@ queued or running work and releases capacity.
 ## MCP Servers (`KaskMcpSettings`)
 
 Toggle which of the built-in kask MCP servers are loaded.[^mcp-spec-settings]
-The 11 servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`,
+The 12 servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`,
 IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:494@builtin_mcp_server_ids`):
-`corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`,
-`nostr-relay`, `research`, `scenarios`, `wallet`. The crates live under
-`kask/mcp-servers/` (11 `hkask-mcp-*` crates).
+`corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`,
+`nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
+The crates live under `kask/mcp-servers/` (12 `hkask-mcp-*` crates).
 
 | Field | Type | Default |
 |-------|------|--------|
@@ -300,9 +303,9 @@ No fields — the scenarios data dir is derived from the global `data_dir` as `m
 ## Nostr (`KaskNostrSettings`)
 
 Public data only; no key is stored in settings, and no field of this section
-may hold one (`nostr_section_has_exactly_its_four_public_fields` in `crates/settings_content/src/settings_content.rs:2464`; `kask/crates/kask_bridge/src/settings.rs:385-428@KaskNostrSettings`).
+may hold one (`nostr_section_has_only_ratified_public_fields` in `crates/settings_content/src/settings_content.rs:2820`; `kask/crates/kask_bridge/src/settings.rs:385-428@KaskNostrSettings`).
 
-Three top-level fields configure the public account and Blossom upload targets (`npub`, `seed_relays`, `blossom_servers`), one is the `autopublish` switch, and two nested subsections configure the local loopback sidecars (`relay` and `blossom`). They have rows on Settings > Kask > Nostr and are editable in `settings.json`. No agent tool
+Nine top-level fields configure the public account, Blossom upload targets, remote bunker, autopublish, and bounded auto-zap; three nested subsections configure the local relay, Blossom, and Git-on-Nostr policies (`relay`, `blossom`, and `git`). They have rows on Settings > Kask > Nostr and are editable in `settings.json`. No agent tool
 changes them: an agent file edit to the user `settings.json` always prompts
 (`SensitiveSettingsKind::Global`), though a terminal command under a
 `allow_fs_write_all` or `allow_unsandboxed` sandbox grant could rewrite the
@@ -313,6 +316,11 @@ file without that prompt.
 | `npub` | `String` | `""` | `HKASK_NOSTR_CLIENT_NPUB` | The identity's public `npub`. Never an `nsec`: a secret key written here is reported by `nostr_account` as invalid and is not repeated |
 | `seed_relays` | `Vec<String>` | `[]` | `HKASK_NOSTR_CLIENT_SEED_RELAYS` | Relays the client server reads from and publishes to, comma-joined: the first 8. `nostr_account` tries one connection to each and reports which answer; the read tools ask each one and report how its read ended; `nostr_publish_note` (2026-11-14) requires at least one connected target before requesting a signature, sends the signed note to each usable one, and reports each relay's own answer |
 | `blossom_servers` | `Vec<String>` | `[]` | `HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS` | Public `https://` Blossom media servers (`BUD-02`), comma-joined: the first 4. Used when `nostr_publish_note` is called with `media_paths`: the editor signs a server- and SHA-256-scoped `BUD-11` `kind: 24242` upload token (prompting first when `autopublish` is off), the client uploads each file via `PUT /upload`, verifies the returned `sha256` and URL, appends the primary URL, and attaches matching `NIP-92` `imeta` tags |
+| `use_remote_bunker` | `bool` | `false` | editor-only | NIP-46 remote-bunker signing instead of local NIP-49 `ncryptsec`; no MCP server receives this setting |
+| `auto_zap_enabled` | `bool` | `false` | editor-only | Opt-in bounded auto-zap on Like (`+`) in the Nostr panel |
+| `auto_zap_sats` | `u64` | `21` | editor-only | Satoshis per auto-zap |
+| `auto_zap_max_sats` | `u64` | `21` (hard ceiling `1000`) | editor-only | Per-zap safety cap |
+| `auto_zap_daily_cap_sats` | `u64` | `210` (hard ceiling `10000`) | editor-only | Daily cumulative auto-zap cap |
 | `autopublish` | `bool` | `false` | none | Operator ruling 2026-11-13: off, the editor shows each publication the Curator initiates (text, signing `npub`, target relays) in a window prompt and signs only when the operator chooses `Publish`; on, that step is removed. Read in the editor where the signature is made (`kask_bridge/src/nostr_signing.rs`), before any keychain read, and delivered to no MCP server (`nostr_autopublish_reaches_no_mcp_server`, `nostr_autopublish_resolves_off_unless_written_on`). The sign path and the client's publish tool are built (2026-11-14): `nostr_publish_note` sends the signed note to the local relay and the usable seed relays — the local relay only when none is set — reports each relay's answer, and reads the event back by id |
 | `relay` | `KaskNostrRelaySettings` | `{ port: 0, allowed_authors: [], sync_relays: [] }` | `HKASK_NOSTR_RELAY_*` | Local relay policy (see below). `allowed_authors` is also delivered to `nostr-blossom` as `HKASK_NOSTR_BLOSSOM_AUTHORS` |
 | `blossom` | `KaskNostrBlossomSettings` | `{ port: 0, max_bytes: 10737418240, public_base_url: "" }` | `HKASK_NOSTR_BLOSSOM_*` | Local Blossom media sidecar policy (`port`, `max_bytes` 10 GiB default / `0` unlimited, optional `https://` `public_base_url` fronting the sidecar) |
@@ -369,6 +377,8 @@ Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src
 | `relay.port` | `u16` | `0` | `HKASK_NOSTR_RELAY_PORT` | Loopback port; 0 picks a free port at each start |
 | `relay.allowed_authors` | `Vec<String>` | `[]` | `HKASK_NOSTR_RELAY_AUTHORS`, `HKASK_NOSTR_BLOSSOM_AUTHORS` | npubs or 64-character hex keys whose public events the relay archives and whose signed Blossom uploads/deletes the sidecar admits; empty admits nothing (Blossom also includes `nostr.npub` when valid) |
 | `relay.sync_relays` | `Vec<String>` | `[]` | `HKASK_NOSTR_RELAY_SYNC_RELAYS` | Public `wss://` relays that `nostr_relay_sync` reads from |
+| `relay.won_require_funding_proof` | `bool` | `false` | `HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF` | Require structural funding proof for WoN Commits |
+| `relay.won_escalation_limit_per_author` | `u64` | `0` (unlimited) | `HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT` | Maximum admitted WoN Escalations per author |
 | `blossom.port` | `u16` | `0` | `HKASK_NOSTR_BLOSSOM_PORT` | Loopback HTTP port; 0 picks a free port at each start (announced at `mcp/nostr-blossom/listener.json`) |
 | `blossom.max_bytes` | `u64` | `10737418240` (10 GiB) | `HKASK_NOSTR_BLOSSOM_MAX_BYTES` | Local blob storage quota (`DEFAULT_NOSTR_BLOSSOM_MAX_BYTES`); `0` disables the quota |
 | `blossom.public_base_url` | `String` | `""` | `HKASK_NOSTR_BLOSSOM_PUBLIC_URL` | Optional public `https://` base URL fronting the sidecar (delivered to both `nostr-blossom` and `nostr-client`) |
@@ -411,6 +421,8 @@ in `Default` impls only, sourced from shared inference constants
 | `cross_check_stt_models` | `Vec<String>` | `["DeepInfra/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B", "DeepInfra/Qwen/Qwen3-ASR-1.7B"]` | `HKASK_MEDIA_CROSS_CHECK_STT_MODELS` (comma-joined) |
 | `vision_model` | `String` | `"OpenRouter/openai/gpt-4o-mini"` | `HKASK_MEDIA_VISION_MODEL` |
 | `sound_annotation_model` | `String` | `"OpenRouter/qwen/qwen3.8-omni-flash"` | `HKASK_MEDIA_SOUND_ANNOTATION_MODEL` |
+| `allowed_gallery_roots` | `Vec<String>` | `[]` | `HKASK_MEDIA_ALLOWED_GALLERY_ROOTS` (JSON array) |
+| `stream_max_height` | `u32` | `720` | editor panels only; passed to the widget's yt-dlp format selector |
 
 An explicitly empty value clears a default (the env var is not injected and
 the pipeline fails visibly). The former creative model settings (`tts_model`,
@@ -476,7 +488,7 @@ installed automatically.
 `classifier_model()`, `embedding_model()`, `ocr_model()`, `rerank_model()` —
 each returning `Option<String>` (`None` = env var not injected; the settings
 layers carry the code defaults and inject these env vars for MCP server
-children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:776-800@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
+children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:707-801@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
 
 ## Private Inference (`KaskPrivateInferenceSettings`)
 
@@ -518,7 +530,7 @@ The user-facing description is `docs/src/ai/use-a-local-model.md`.
 
 | Field | Type | Default | Resolution |
 |-------|------|---------|------------|
-| `private_thread_disabled_servers` | `Vec<String>` | `["media", "corpus", "nostr-relay", "nostr-client", "nostr-blossom"]` (const home: `settings_content::DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS`, `crates/settings_content/src/settings_content.rs:2230-2236`) | D100: MCP servers whose tool surface is disabled on privacy-marked threads — media and corpus assisting inference cannot run locally (vision/STT/OCR passes; embed/tag/OCR legs), while the three Nostr servers (`nostr-relay`, `nostr-client`, `nostr-blossom`) operate over public Nostr events/blobs and a private thread shares nothing with a public network (`nostr_blossom_is_disabled_on_private_threads_by_default`, `kask/crates/kask_bridge/src/mcp_servers/tests.rs:118`) |
+| `private_thread_disabled_servers` | `Vec<String>` | `["media", "corpus", "research", "nostr-relay", "nostr-client", "git-nostr", "nostr-blossom", "wallet"]` (const home: `settings_content::DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS`, `crates/settings_content/src/settings_content.rs:2565-2574`) | D100: MCP servers whose tool surface is disabled on privacy-marked threads — media, corpus, and research have external-inference legs; the four Nostr servers (`nostr-relay`, `nostr-client`, `git-nostr`, `nostr-blossom`) operate over public Nostr events/blobs; and wallet is spend-capable (`nostr_blossom_is_disabled_on_private_threads_by_default`, `kask/crates/kask_bridge/src/mcp_servers/tests.rs:179`) |
 | `embedding_model` | `String` | `"ollama/qwen3-embedding:0.6b"` (const home: `DEFAULT_PRIVATE_EMBEDDING_MODEL`) | D100: the LOCAL embedding model for private memory — private-store chunks and private-context recall queries embed through it only; an explicitly empty string is the opt-out (the surfaced keyword-only degrade) |
 | `classifier_model` | `String` | `"ollama/qwen3.5:4b"` (const home: `DEFAULT_PRIVATE_CLASSIFIER_MODEL`) | D100: the LOCAL classifier model — private-turn chunk tagging runs through it only; an explicitly empty string is the opt-out (the surfaced structural-only degrade). Since 2026-11-14 (CU-19 b) it is also emitted unconditionally as `HKASK_PRIVATE_CLASSIFIER_MODEL` (curator allowlist): the curator server's distillation pass routes a batch holding private-marked turns through it only, and unset/empty skips such batches surfaced — never the configured cloud classifier |
 | `rerank_model` | `String` | `"ollama/qwen3-reranker-4b:latest"` (const home: `DEFAULT_PRIVATE_RERANK_MODEL`) | D100: private-provenance deep-search rerank runs through this local model only (the ollama judge protocol — ollama has no rerank endpoint, so one deterministic chat call per document, the first sampled token the binary verdict); the configured cloud reranker never sees private content; an explicitly empty string is the opt-out (the surfaced heuristic skip); emitted unconditionally as `HKASK_PRIVATE_RERANK_MODEL` (research allowlist) |
@@ -668,7 +680,13 @@ environment. Shell env vars take precedence over keychain values. `KaskSettings:
 | `OPENROUTER_API_KEY` | OpenRouter |
 | `DEEPINFRA_API_KEY` | DeepInfra |
 
-### Per-Server Config
+### Selected per-server variables
+
+This is an operator-facing selection, not a complete credential/config
+inventory. The authoritative per-server allowlists are the `credentials` and
+`config_env` fields of `BUILT_IN_MCP_SERVERS` in
+`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488`; the CI
+`check-mcp-config-env.sh` gate checks them against each server's source reads.
 
 | Env Var | Server | Source setting |
 |---------|--------|----------------|
@@ -704,6 +722,17 @@ environment. Shell env vars take precedence over keychain values. `KaskSettings:
 | `HKASK_PRIVATE_CLASSIFIER_MODEL` | curator | `private_inference.classifier_model` (the distillation pass's private-batch routing, CU-19 b) |
 | `HKASK_PRIVATE_RERANK_MODEL` | research | `private_inference.rerank_model` (always emitted; empty = explicit opt-out) |
 | `HKASK_QA_GENERATION_MODEL` | corpus | `models.qa_generation_model` (no default) |
+| `HKASK_OCR_MODEL` | corpus | `models.ocr_model` |
+| `HKASK_RERANK_MODEL` | research | `models.rerank_model` |
+| `HKASK_MAX_CONCURRENCY` | corpus and other consumers | `general.max_concurrency` |
+| `HKASK_MEDIA_STT_MODEL` | media | `media.stt_model` |
+| `HKASK_MEDIA_CROSS_CHECK_STT_MODELS` | media | `media.cross_check_stt_models` (comma-joined) |
+| `HKASK_MEDIA_VISION_MODEL` | media | `media.vision_model` |
+| `HKASK_MEDIA_SOUND_ANNOTATION_MODEL` | media | `media.sound_annotation_model` |
+| `HKASK_MEDIA_ALLOWED_GALLERY_ROOTS` | media | `media.allowed_gallery_roots` (JSON array) |
+| `HKASK_MEDIA_PASS_MODEL` | media | operator env override for shared media analysis passes |
+| `HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF` | nostr-relay | `nostr.relay.won_require_funding_proof` (always emitted) |
+| `HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT` | nostr-relay | `nostr.relay.won_escalation_limit_per_author` (always emitted) |
 | `HKASK_WEBID` | curator | mapped from `HKASK_CURATOR_WEBID` |
 | `HKASK_CURATOR_DB` | curator | injected by deferred task |
 | `HKASK_KANBAN_DB` | kata-kanban | Operator override for kanban DB path (default `mcp/kata-kanban/kanban.db`) |

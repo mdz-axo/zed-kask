@@ -5471,6 +5471,132 @@ async fn test_non_streaming_tool_partial_input_then_max_tokens_gets_canceled_mes
 }
 
 #[gpui::test]
+async fn test_empty_completion_ends_turn_without_agent_message(cx: &mut TestAppContext) {
+    // Characterization (BH-003): a provider stream that ends with no content
+    // and no tool calls currently ends the turn silently — no agent message,
+    // no warning, and a normal EndTurn stop. Pins current behavior; a fix
+    // must update this test.
+    init_test(cx);
+
+    let ThreadTest {
+        fake,
+        model,
+        thread,
+        ..
+    } = setup(cx, TestModel::Fake).await;
+
+    let mut events = thread
+        .update(cx, |thread, cx| {
+            thread.send(ClientUserMessageId::new(), ["Do something"], cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    fake.end_last(&model);
+    cx.run_until_parked();
+
+    thread.read_with(cx, |thread, _cx| {
+        assert!(
+            thread.is_turn_complete(),
+            "empty stream should end the turn"
+        );
+        assert_eq!(
+            thread
+                .messages
+                .iter()
+                .filter(|message| matches!(message.as_ref(), Message::Agent(_)))
+                .count(),
+            0,
+            "empty completion currently produces no agent message"
+        );
+    });
+
+    let stop_reasons: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            Ok(ThreadEvent::Stop(reason)) => Some(reason),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        stop_reasons,
+        vec![acp_v2::StopReason::EndTurn],
+        "empty completion currently ends with a normal EndTurn"
+    );
+}
+
+#[gpui::test]
+async fn test_non_streaming_tool_partial_input_then_clean_eof_gets_user_canceled_message(
+    cx: &mut TestAppContext,
+) {
+    // Characterization (BH-004): a provider stream that ends cleanly
+    // mid-tool-call (no error, no Stop event) currently leaves
+    // PendingToolInterruption::None, so the synthetic result says
+    // "Tool canceled by user" and the turn ends normally. Pins current
+    // behavior; a fix must update this test.
+    init_test(cx);
+    always_allow_tools(cx);
+
+    let ThreadTest {
+        fake,
+        model,
+        thread,
+        ..
+    } = setup(cx, TestModel::Fake).await;
+
+    let mut events = thread
+        .update(cx, |thread, cx| {
+            thread.send(ClientUserMessageId::new(), ["Use the echo tool"], cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    let tool_use = LanguageModelToolUse {
+        id: "tool_1".into(),
+        name: EchoTool::NAME.into(),
+        raw_input: r#"{"text": "partia"#.into(),
+        input: language_model::LanguageModelToolUseInput::Json(json!({"text": "partia"})),
+        is_input_complete: false,
+        thought_signature: None,
+    };
+    fake.send_last_event(
+        &model,
+        LanguageModelCompletionEvent::ToolUse(tool_use.clone()),
+    );
+    cx.run_until_parked();
+
+    // Clean EOF: no Stop event, no error.
+    fake.end_last(&model);
+    cx.run_until_parked();
+
+    thread.update(cx, |thread, _cx| {
+        let message = thread.last_received_or_pending_message().unwrap();
+        let agent_message = message.as_agent_message().unwrap();
+        let tool_result = agent_message
+            .tool_results
+            .get(&tool_use.id)
+            .expect("partial tool_use should have a flushed tool result");
+        assert!(tool_result.is_error);
+        assert_eq!(
+            tool_result.text_contents(),
+            "Tool canceled by user",
+            "clean EOF mid-tool-call currently misattributes the interruption to the user"
+        );
+    });
+
+    let stop_reasons: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            Ok(ThreadEvent::Stop(reason)) => Some(reason),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        stop_reasons,
+        vec![acp_v2::StopReason::EndTurn],
+        "clean EOF mid-tool-call currently ends with a normal EndTurn"
+    );
+}
+
+#[gpui::test]
 async fn test_non_streaming_tool_partial_input_then_retryable_error_flushes_provider_stream_failed_message(
     cx: &mut TestAppContext,
 ) {

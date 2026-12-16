@@ -1,8 +1,8 @@
 ---
 title: "Documentation Standards"
 audience: [contributors authoring or editing documentation in `kask/docs/`]
-last_updated: 2026-12-09
-version: "0.39.6"
+last_updated: 2026-12-16
+version: "0.40.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -71,7 +71,7 @@ Conventions:
 
 | Field | Rule |
 |-------|------|
-| Version | Semantic versioning[^semver]. MAJOR = breaking restructure; MINOR = substantive new content; PATCH = typo/correction. |
+| Version | Document-semantic versioning[^semver], independent of the product release. MAJOR = breaking restructure; MINOR = substantive new content; PATCH = typo/correction. The product release is recorded in the document body or release manifest, not inferred from this field. |
 | Last-Updated | ISO 8601 date on every content-bearing edit[^iso8601]. |
 | Status | Exactly one of five values: `Draft`, `Proposed`, `Active`, `Deprecated`, or `Superseded`. `Proposed` is reserved for an operator-retained, not-yet-authorized plan under `kask/docs/plans/`; it is not evidence of implementation. `Deprecated` and `Superseded` documents are removed from the active tree (`git rm`) at the next review; git history is the canonical archive of record. |
 | Audience | Named roles; avoid "everyone." |
@@ -110,7 +110,7 @@ status: VERIFIED
 
 **Git history is the archive of record.** No archive index or migration guide is required. Superseded documents are removed from the active tree via lifecycle policy; their content is recoverable from git history. An operator-retained `Proposed` plan is not an archive: it remains under `kask/docs/plans/` while the product decision is open and explicitly states that it is a plan rather than an implementation record. No current-state document may include backward-compatibility references, migration notes, or `formerly`/`previously known as` annotations — git history serves that purpose.
 
-**Condensation requirement (2026-08-28; count basis aligned 2026-09-28; cap and target set 2026-09-30; cap raised 2026-10-07; cap raised 79 → 85 and target raised 60 → 75 by operator ruling 2026-10-07; cap lowered 85 → 80 and target 75 → 70 by operator ruling 2026-12-01):** The docs tree is capped at **fewer than 80 files** (all files, not only Markdown — the two plain-text evidence companions and the YAML inventory count against the cap; `find kask/docs -type f | wc -l`), with a working **target of 70 files** on the same all-files basis — the cap is operator guidance checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31), the target is the condensation direction (operator ruling 2026-09-30; cap history: set 2026-08-28, raised to 85 on 2026-10-07 to accommodate the post-consolidation corpus, lowered to 80 and target to 70 on 2026-12-01 after the fish-papers relocation and the private-inference plan consolidation; the 2026-10-07 corpus note — 77 Markdown documents plus the YAML inventory = 78 files — is retained as history). A leaf document without a formal role — one that no other document links to, that duplicates an active document's coverage, or that describes a deleted surface — is folded into its successor or deleted. Stale plans and stale prompts are deleted, not archived. Git history preserves full content.
+**Condensation requirement (2026-08-28; count basis aligned 2026-09-28; cap and target set 2026-09-30; cap raised 2026-10-07; cap raised 79 → 85 and target raised 60 → 75 by operator ruling 2026-10-07; cap lowered 85 → 80 and target 75 → 70 by operator ruling 2026-12-01):** The docs tree is capped at **fewer than 80 files** on the all-files basis (`find kask/docs -type f | wc -l`). The current tree holds 70 files: 69 Markdown documents plus the live `principle-constraints.yaml` inventory; no plain-text evidence companions remain. with a working **target of 70 files** on the same all-files basis — the cap is operator guidance checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31), the target is the condensation direction (operator ruling 2026-09-30; cap history: set 2026-08-28, raised to 85 on 2026-10-07 to accommodate the post-consolidation corpus, lowered to 80 and target to 70 on 2026-12-01 after the fish-papers relocation and the private-inference plan consolidation; the 2026-10-07 corpus note — 77 Markdown documents plus the YAML inventory = 78 files — is retained as history). A leaf document without a formal role — one that no other document links to, that duplicates an active document's coverage, or that describes a deleted surface — is folded into its successor or deleted. Stale plans and stale prompts are deleted, not archived. Git history preserves full content.
 
 Git history is the project's Architecture Repository[^archrepo]. Retired
 documents are recoverable through `git log --all --diff-filter=D -- <path>`
@@ -232,8 +232,8 @@ Reviewers check by running `grep -c '\[\^' <document>.md` and confirming ≥ 1 c
 ### 6.1 Rule
 
 All specifications, reports, plans, decisions, and architectural documentation
-MUST reside under `docs/` at the repository root. The only documentation
-permitted inside crate directories (`crates/*/`)
+MUST reside under `kask/docs/`. The only documentation permitted inside crate
+directories (`crates/*/`)
 is a `README.md` providing context to coding agents working in that crate.
 
 This ensures:
@@ -521,7 +521,7 @@ Four independent dimensions of documentation quality, each grounded in the work 
 | Score | Meaning | Publication Decision |
 |-------|---------|---------------------|
 | **1 of 4 passes** | Poor quality | Do not publish. Fundamental rework required. |
-| **2 of 4 pass** | Passing | Acceptable for publication with noted gaps. |
+| **2 of 4 pass** | Below standard | Do not publish; remediate the two failing dimensions. |
 | **3 of 4 pass** | Excellent | Publish confidently; remaining dimension is an improvement target. |
 | **4 of 4 pass** | Exceptional | Rare. Use as a reference exemplar. |
 
@@ -615,8 +615,8 @@ Created → Active → Superseded → Archived (git history)
 ### B.6 Verification
 
 ```bash
-# The docs tree holds no handoff class — the count gate is enforced by
-# kask/scripts/check-docs-count-gate.sh (CI: kask-invariants); manual form:
+# The docs tree holds no handoff class — the count gate is advisory and
+# unwired from CI by operator mandate (2026-10-31); manual form:
 find kask/docs -type f | wc -l     # must stay < 80 (working target: 70)
 
 # Anything durable from a handoff must be traceable to the docs tree:
@@ -633,7 +633,7 @@ grep -rn "<the durable topic>" kask/docs
 
 ### C.1 Rust Edition Policy
 
-**Current:** Rust 2024 (toolchain 1.91+)
+**Current:** Rust 2024 (toolchain 1.100.0 per `rust-toolchain.toml`; MSRV policy tracks stable minus two)
 
 | Event | Action |
 |-------|--------|
@@ -672,7 +672,7 @@ Major version updates require: changelog review, migration guide, test suite pas
 
 ### C.5 Security Scanning
 
-**Tool:** `cargo-audit` | **Frequency:** Every CI run
+**Tool:** `cargo-deny` via `kask/deny.toml` | **Frequency:** Every CI run
 
 | Severity | Response Time | Action |
 |----------|---------------|--------|
@@ -683,7 +683,7 @@ Major version updates require: changelog review, migration guide, test suite pas
 
 ### C.6 Build Reproducibility
 
-Toolchain pinned via `rust-toolchain.toml`. Docker base image: `rust:1.91-slim`. All CI jobs must use `rust-toolchain.toml` version, build from clean `Cargo.lock`, and run `cargo audit` before tests.
+Toolchain pinned via `rust-toolchain.toml` (1.100.0). The eval-harness Docker base uses the matching `rust:1.100.0` image. All CI jobs must use `rust-toolchain.toml` version, build from clean `Cargo.lock`, and run `cargo deny --config kask/deny.toml check` before tests.
 
 ### C.7 Dependency Audit Checklist
 

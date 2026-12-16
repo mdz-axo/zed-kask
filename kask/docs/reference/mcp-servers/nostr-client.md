@@ -12,13 +12,13 @@ mds_categories: [domain, composition, trust, lifecycle]
 
 **Crate:** `kask/mcp-servers/hkask-mcp-nostr-client`
 **Tools:** 31 — `nostr_account`, `nostr_decode`, `nostr_resolve_git_repository`, `nostr_fetch_events`, `nostr_thread`, `nostr_profile`, `nostr_author_relays`, `nostr_notifications`, `nostr_publish_article`, `nostr_publish_deletion`, `nostr_publish_follows`, `nostr_publish_git_announcement`, `nostr_publish_git_issue`, `nostr_publish_git_patch`, `nostr_publish_git_pull_request`, `nostr_publish_git_pull_request_update`, `nostr_publish_git_state`, `nostr_publish_git_status`, `nostr_publish_highlight`, `nostr_publish_kanban`, `nostr_publish_list`, `nostr_publish_note`, `nostr_publish_nutzap`, `nostr_publish_profile`, `nostr_publish_reaction`, `nostr_publish_reply`, `nostr_publish_repost`, `nostr_publish_won`, `nostr_prepare_zap`, `nostr_blossom_archive`, `nostr_blossom_mirror` (pinned by `tool_surface_is_exactly_31_registered_tools` at `kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs@tool_surface_tests`; the panel list and generated router names are wire-matched).
-**Auto-start:** Yes by default with the built-in fleet (`id: "nostr-client"`, `binary: "hkask-mcp-nostr-client"`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:376-407@BUILT_IN_MCP_SERVERS`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (`crates/settings_content/src/settings_content.rs:2230-2236`).
+**Auto-start:** Yes by default with the built-in fleet (`id: "nostr-client"`, `binary: "hkask-mcp-nostr-client"`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:389-420@BUILT_IN_MCP_SERVERS`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (`crates/settings_content/src/settings_content.rs:2565-2574`).
 
 The Nostr client server is the agent's public-network Nostr instrument (D106): eight read-only inspection and query tools over the local relay (`hkask-mcp-nostr-relay`) and up to 8 operator-configured `wss://` seed relays (plus explicit opt-in NIP-65 outbox routing, `kind: 10007` NIP-50 search relay routing, per-call scoped relay browsing, and opt-in NIP-05 verification), alongside editor-signed step-execution tools whose cryptographic signatures are produced exclusively inside the editor process over the inference IPC channel.[^nip-01][^blossom-bud02]
 
 ## Key-isolation & signing boundary
 
-The child process receives **zero credentials** (`credentials: &[]`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:394@BUILT_IN_MCP_SERVERS`), links `hkask-nostr-core` (public verification and NIP-19 decoding) and **never** links `hkask-nostr-signer` (`kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs:7-15`). Because a Nostr secret key (`nsec`) cannot be rotated without abandoning the public identity, the key stays encrypted (NIP-49 `ncryptsec`) in the editor's keychain slots (`kask://credentials/nostr_ncryptsec` and `kask://credentials/nostr_password`, `kask/crates/kask_bridge/src/credentials.rs:131-160`).[^nip-49]
+The child process receives **zero credentials** (`credentials: &[]`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:398@BUILT_IN_MCP_SERVERS`), links `hkask-nostr-core` (public verification and NIP-19 decoding) and **never** links `hkask-nostr-signer` (`kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs:7-15`). Because a Nostr secret key (`nsec`) cannot be rotated without abandoning the public identity, the key stays encrypted (NIP-49 `ncryptsec`) in the editor's keychain slots (`kask://credentials/nostr_ncryptsec` and `kask://credentials/nostr_password`, `kask/crates/kask_bridge/src/credentials.rs:131-160`).[^nip-49]
 
 Signing errors retain their actionable MCP class across the IPC boundary:
 `InvalidArgument` maps to `invalid_argument`, `Auth` to `permission_denied`,
@@ -196,6 +196,23 @@ coverage from a sample.
 - [Nostr Blossom MCP Server Reference](nostr-blossom.md) — local Blossom media sidecar (`hkask-mcp-nostr-blossom`)
 - [Kask Settings Reference](../kask-settings.md#nostr-kasknostrsettings) — `kask.nostr` settings, NIP-49 keychain slots, and `host/sign_nostr_note` delegation
 - `DIVERGENCE.md` D106 — the live seam record (the 2026-11-11 design proposal and key-isolation threat model are archived in git history)
+
+## NIP-100 Kanban publication
+
+`nostr_publish_kanban` publishes one `kind: 30301` Board or `kind: 30302` Card
+event. Board publications always require native editor confirmation, and
+`Algedonic review` boards are permanently refused. There is no
+`nostr_fetch_kanban_board` tool and no automatic multi-author sync.
+
+The offline half lives in `hkask-mcp-kata-kanban`:
+`kanban_board_export_nip100` produces the event bundle, the panel transports
+it through the operator clipboard to `nostr_publish_kanban`, and the returned
+signed bundle is imported through `kanban_board_import_nip100`. Imported
+boards are read-only mirrors; the local service seam refuses mutations. The
+multi-author governance firewall, multiplexed watcher, and tracker cards are
+future work in the
+[Proposed Phase 2 plan](../../plans/nostr-kanban-phase-2-2026-12-16.md), not
+current behavior.
 
 ## Footnotes
 

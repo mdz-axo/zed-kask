@@ -19331,9 +19331,9 @@ mod tests {
             }
         }
         assert_eq!(
-            stop_reasons.first(),
-            Some(&acp_v2::StopReason::MaxTurnRequests),
-            "the turn must stop at the request budget instead of continuing"
+            stop_reasons,
+            vec![acp_v2::StopReason::MaxTurnRequests],
+            "the turn must stop at the request budget with exactly one terminal stop"
         );
         assert!(
             fake.pending_completions_for(&model).is_empty(),

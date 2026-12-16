@@ -96,6 +96,16 @@ case "$version" in
         exit 1
         ;;
 esac
+if [[ ! -s "$repo_root/LICENSE-APACHE" ]]; then
+    log_error "Apache license is missing or empty: LICENSE-APACHE"
+    exit 1
+fi
+if [[ ! -s "$repo_root/LICENSE-GPL" ]] || \
+   ! grep -q '^GNU GENERAL PUBLIC LICENSE$' "$repo_root/LICENSE-GPL" || \
+   [[ "$(wc -c < "$repo_root/LICENSE-GPL")" -lt 30000 ]]; then
+    log_error "LICENSE-GPL is not the full GPL-3.0 text"
+    exit 1
+fi
 if [[ -z "$target" ]]; then
     target="$(rustc -vV | awk '/^host:/{print $2}')"
 fi
@@ -166,6 +176,7 @@ cp -R "$repo_root/kask/assets/icons" "$root/kask/assets/"
 cp "$repo_root/crates/zed/RELEASE_CHANNEL" "$root/crates/zed/RELEASE_CHANNEL"
 cp "$repo_root/Cargo.toml" "$root/Cargo.toml"
 cp "$repo_root/LICENSE-APACHE" "$repo_root/LICENSE-GPL" "$repo_root/README.md" "$root/"
+cp "$repo_root/assets/licenses.md" "$root/THIRD-PARTY-LICENSES.md"
 cp "$repo_root/script/install.sh" "$root/"
 cp "$repo_root/kask/scripts/build/install.sh" \
    "$repo_root/kask/scripts/build/install-common.sh" \
@@ -195,7 +206,7 @@ cat > "$root/README.release.md" <<EOF
 
 Contents:
 - bin/zed-kask — the editor
-- bin/hkask-mcp-* — the 11 built-in MCP servers
+- bin/hkask-mcp-* — the ${#mcp_servers[@]} built-in MCP servers
 - kask/assets/icons — application icons
 - install.sh and kask/scripts/build/install.sh — install this extracted archive
 - README.md — the full release and install documentation
@@ -213,6 +224,16 @@ pdfimages (Debian/Ubuntu: ffmpeg and poppler-utils).
 EOF
 
 log "Verifying staged release..."
+for required in LICENSE-APACHE LICENSE-GPL THIRD-PARTY-LICENSES.md README.md; do
+    if [[ ! -s "$root/$required" ]]; then
+        log_error "Required release file is missing or empty: $required"
+        exit 1
+    fi
+done
+if ! grep -q '^GNU GENERAL PUBLIC LICENSE$' "$root/LICENSE-GPL"; then
+    log_error "Staged LICENSE-GPL is not the full GPL-3.0 text"
+    exit 1
+fi
 "$root/bin/zed-kask" --help >/dev/null
 if command -v ldd >/dev/null 2>&1; then
     if ldd "$root/bin/zed-kask" 2>/dev/null | grep -q 'not found'; then

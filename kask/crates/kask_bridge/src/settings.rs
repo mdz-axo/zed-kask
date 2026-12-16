@@ -58,7 +58,7 @@ pub struct KaskSettings {
     /// Kask-wide general configuration: global inference concurrency + batching.
     pub general: KaskGeneralSettings,
 
-    /// MCP server configuration — which of the 8 built-in servers to load.
+    /// MCP server configuration — which of the 12 built-in servers to load.
     pub mcp: KaskMcpSettings,
 
     /// Curator configuration.
@@ -790,9 +790,8 @@ impl Default for KaskModelsSettings {
             // The dedicated RunPod OCR endpoint (D29); one shared literal with
             // the corpus server's own settings layer.
             ocr_model: hkask_inference::model_constants::DEFAULT_OCR_MODEL.to_string(),
-            // DeepInfra Qwen3 reranker (operator ruling 2026-09-11): the
-            // research server's rerank stage defaults to the verified
-            // catalog model instead of failing unconfigured.
+            // The research server's rerank stage defaults to the shared
+            // routable rerank model instead of failing unconfigured.
             rerank_model: hkask_inference::model_constants::DEFAULT_RERANK_MODEL.to_string(),
             decision_model: hkask_inference::model_constants::DEFAULT_DECISION_MODEL.to_string(),
             compact_profile_models: Vec::new(),

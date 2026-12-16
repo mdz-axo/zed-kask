@@ -51,7 +51,7 @@ P1–P3 are enforced through explicit capability boundaries: capability *separat
 #### P5 — Essentialism & Minimalism
 Remove before adding. Every module must earn existence by reducing total system action.
 
-**P5.1 — Single Source of Truth for Skills:** Every skill has exactly one canonical process source: its `SKILL.md`. Companion `.j2` files are resources retrieved through `render_template`, not parallel skill specifications. Skills and templates are evolving drafts with no release state (operator ruling 2026-09-26). The resolver and operating contract live in [`skills-and-composition.md`](../skills-and-composition.md); the availability and no-release ruling lives in [`reference/skills/README.md`](../../reference/skills/README.md).
+**P5.1 — Single Source of Truth for Skills:** Every skill has exactly one canonical process source: its `SKILL.md`. Companion `.j2` files are resources retrieved through `render_template`, not parallel skill specifications. Skills and templates are evolving drafts with no release state (operator ruling 2026-09-26). The resolver and operating contract live in [`skills-and-composition.md`](../skills-and-composition.md); the availability and no-release ruling lives in [`skills-and-composition.md`](../skills-and-composition.md) Part III.
 
 **P5.2 — 5W1H Ontological Core:** Every artifact, module, representation, and claim must answer at least one of **Who, What, When, Where, Why, How**. An artifact answering none is ontological noise. The compact requirement-driven pattern follows Ontology Design Pattern methodology.[^norouzi-odp]
 
@@ -100,7 +100,7 @@ Current telemetry and record contracts live in [`regulation-spans.md`](../../ref
 ### 1.4 Agent Principles (Nature of Agency)
 
 #### P10 — User Agency
-Users act as agents in the AI world through their per-user data directory. The generic agent concept remains available for A2A interoperability. User agency is bounded by sovereignty (P1) and capability (P4).
+Users act as agents in the AI world through their per-user data directory. The generic agent concept survives only as an ontology reference anchor (`derived:a2a` / A2A in the derived registry), not as a runtime interoperability surface. D33 removed the swarm/A2A runtime and D129 removed the external-agent transports and registries. User agency is bounded by sovereignty (P1) and capability (P4).
 
 #### P11 — Digital Public/Private Sphere
 Users, via their per-user data directory, explicitly control what is private versus shared; visibility is consent-governed.
@@ -132,7 +132,7 @@ This is the physical-register expression of V7, the limit as positive, in [`magn
 
 The principles are tracked as primitives with explicit status — `runtime_enforced`, `ci_enforced`, `test_pinned`, `documented_process`, or `gap` — in [`primitives.yaml`](../../../registry/primitives.yaml); their junctions and failure semantics are tracked in [`composition.yaml`](../../../registry/composition.yaml). They are not all enforceable merely because they are registered. A gap is a declared hole with an owner, and promotion from `documented_process` requires a named check in the same edit. `kask/scripts/check-primitives.sh` validates the inventory, `--run-checks` executes its runnable checks, and `.github/workflows/kask-invariants.yml` carries the CI wiring.
 
-The Magna Carta's [IS vs OUGHT Status](magna-carta.md#is-vs-ought-status) distinguishes live enforcement from intended design. Current crate, server, tool, and skill inventories belong to [`MDS.md`](MDS.md), [`reference/mcp-servers/README.md`](../../reference/mcp-servers/README.md), and [`reference/skills/README.md`](../../reference/skills/README.md), not this charter.
+The Magna Carta's [IS vs OUGHT Status](magna-carta.md#is-vs-ought-status) distinguishes live enforcement from intended design. Current crate, server, tool, and skill inventories belong to [`MDS.md`](MDS.md), [`reference/mcp-servers/README.md`](../../reference/mcp-servers/README.md), and [`skills-and-composition.md`](../skills-and-composition.md), not this charter.
 
 [^miller-ocap]: Miller, M. S. (2006). *Robust Composition: Towards a Unified Approach to Access Control and Concurrency Control*. Johns Hopkins University.
 [^norouzi-odp]: Norouzi, M. et al. (2025). "STAR: Seed Terms And Relationships — Ontology Design Pattern Extraction." arXiv:2509.23776.

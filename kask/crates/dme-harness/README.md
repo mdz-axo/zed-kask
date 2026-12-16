@@ -103,6 +103,23 @@ server. The optional `dme-capture` binary is the one exception: it links
   scale-0 entry is not a no-op on llama.cpp b12977). `compose --spec
   <compose.json>` writes the rank-N adapter and its manifest.
 
+## State-dict mapping and decoded-weight writer
+
+`src/hf_map.rs` is the library codec for the Theta harvest path. It maps
+GGUF tensor names and `[ne0, ne1]` dimensions to Hugging Face state-dict names
+and `[out, in]` shapes and back, emits the LAPE key spellings, and reads
+selected or complete state dicts. Mapping is architecture-scoped and currently
+supports `nanbeige` only; an unknown architecture or tensor name is a refusal,
+not a guessed mapping.
+
+`write_decoded_gguf` copies the source GGUF and replaces tensor payloads from a
+decoded state dict while preserving metadata, layout, and bytes outside the
+tensor data regions. BF16/F16/F32 payloads round-trip exactly. Q8_0 is
+explicitly dequantized to F32 for the state dict and re-quantized on write —
+the codec is named in the result, never silent. The F32 round-trip is
+fixture-pinned; a Q8_0 re-quantization or a resulting behavioral effect is a
+separate measurement, not a claim of this mapping.
+
 ## Build
 
 `cargo build -p dme-harness --release`

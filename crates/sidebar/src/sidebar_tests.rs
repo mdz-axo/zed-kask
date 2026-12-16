@@ -18526,3 +18526,49 @@ fn updated_entries(sidebar: &Entity<Sidebar>, cx: &mut gpui::VisualTestContext) 
     cx.run_until_parked();
     visible_entries_as_strings(sidebar, cx)
 }
+
+#[gpui::test]
+async fn probe_project_group_growth_on_single_file_worktree_churn(cx: &mut TestAppContext) {
+    use std::time::Instant;
+
+    let (fs, project) = init_multi_project_test(&["/project"], cx).await;
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+    let sidebar = setup_sidebar(&multi_workspace, cx);
+    save_n_test_threads(50, &project, cx).await;
+    sidebar.update_in(cx, |sidebar, _window, cx| sidebar.update_entries(cx));
+    cx.run_until_parked();
+
+    let mut max_groups = 0;
+    for i in 0..20 {
+        let path = PathBuf::from(format!("/tmp/artifact-{i}.md"));
+        fs.insert_file(&path, b"x".to_vec()).await;
+        let worktree = project
+            .update(cx, |project, cx| {
+                project.find_or_create_worktree(&path, true, cx)
+            })
+            .await
+            .unwrap();
+        cx.run_until_parked();
+        let elapsed = sidebar.update_in(cx, |sidebar, _window, cx| {
+            let start = Instant::now();
+            sidebar.update_entries(cx);
+            start.elapsed()
+        });
+        cx.run_until_parked();
+        let groups = multi_workspace.read_with(cx, |mw, _| mw.project_group_keys().len());
+        let worktrees = project.read_with(cx, |p, cx| p.visible_worktrees(cx).count());
+        eprintln!(
+            "after add {i}: groups={groups} worktrees={worktrees} update_entries={elapsed:?}"
+        );
+        max_groups = max_groups.max(groups);
+        let id = worktree.read_with(cx, |worktree, _| worktree.id());
+        project.update(cx, |project, cx| project.remove_worktree(id, cx));
+        cx.run_until_parked();
+        sidebar.update_in(cx, |sidebar, _window, cx| sidebar.update_entries(cx));
+        cx.run_until_parked();
+        let groups = multi_workspace.read_with(cx, |mw, _| mw.project_group_keys().len());
+        eprintln!("after remove {i}: groups={groups}");
+    }
+    eprintln!("max groups {max_groups}");
+}
