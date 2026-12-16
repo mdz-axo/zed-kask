@@ -197,6 +197,9 @@ trap 'rm -rf "$sandbox"' EXIT
 
 export HOME="$sandbox/home"
 export XDG_DATA_HOME="$sandbox/home/.local/share"
+# The suite's paths are XDG-based; an inherited HKASK_DATA_DIR would move
+# the install target. B12 sets it explicitly for the custom-dir case.
+unset HKASK_DATA_DIR
 mkdir -p "$HOME" "$XDG_DATA_HOME"
 export MCP_SERVERS_LIST_FILE="$IBP_SCRIPTS_DIR/mcp-servers.txt"
 
@@ -240,16 +243,16 @@ stage_run "$RUN_B"
 stage_run "$RUN_C"
 
 bundle="$repo/kask/registry/$CID/bundle.json"
-write_bundle_run() { # <run-id> — (re)write the fixture bundle for a run
-    local run="$1" dir
+write_bundle_run() { # <run-id> [index-name] — (re)write the fixture bundle for a run
+    local run="$1" index="${2:-fine}" dir
     dir="$(release_dir_for "$run")"
     local hi hr
     hi="$(sha256sum "$dir/run-identity.json" | cut -d' ' -f1)"
     hr="$(sha256sum "$dir/representations-manifest.json" | cut -d' ' -f1)"
     jq -n --arg sid "$SID" --arg run "$run" --arg tag "corpus-$CID-$run" \
-        --arg h0 "$h0" --arg h1 "$h1" --arg hi "$hi" --arg hr "$hr" \
+        --arg h0 "$h0" --arg h1 "$h1" --arg hi "$hi" --arg hr "$hr" --arg idx "$index" \
         '{source_id: $sid, display_name: "IBP fixture", bundle_key: "ibp-fixture-key", run_id: $run,
-          release_tag: $tag,
+          release_tag: $tag, index_name: $idx,
           assets: [
             {name: ($sid + ".db.part-000"), sha256: $h0},
             {name: ($sid + ".db.part-001"), sha256: $h1},
@@ -312,6 +315,10 @@ fi
 reg_run="$(registered_run_of "$SID")"
 if [ "$reg_run" != "$RUN_A" ]; then
     fail "B1: registered run identity != bundle run"
+fi
+reg_index="$(corpus_registered_field "$SID" index_name)"
+if [ "$reg_index" != "fine" ]; then
+    fail "B1: registration index_name != bundle index_name ($reg_index)"
 fi
 
 # --- B2. Idempotence: same run → skip, zero transfers, DB untouched --------
@@ -495,6 +502,12 @@ fi
 if ! cmp -s "$db" "$sandbox/expected.db"; then
     fail "B8: legacy rolling-tag install did not materialize the expected database"
 fi
+# A pre-index_name manifest shipped the exporter's only index: absent means
+# "fine", not a refusal and not an empty registration field.
+reg_index="$(corpus_registered_field "$SID" index_name)"
+if [ "$reg_index" != "fine" ]; then
+    fail "B8: a manifest without index_name did not default to fine ($reg_index)"
+fi
 
 # --- B9. Malformed release_tag fails closed, never a silent legacy fallback
 jq '.release_tag = ""' "$bundle" > "$bundle.tmp" && mv "$bundle.tmp" "$bundle"
@@ -521,6 +534,74 @@ fi
 if ! grep -q "release_tag must be a non-empty safe tag name" <<<"$out"; then
     fail "B9: the over-long release_tag did not produce its named error"
 fi
+
+# --- B10. Non-fine index_name is registered, not hardcoded to "fine" -------
+write_bundle_run "$RUN_A" "coarse"
+rm -f "$db"
+rm -rf "$staging"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B10 non-fine index install: rc=$rc"
+    printf '%s\n' "$out" | tail -5 >&2
+fi
+reg_index="$(corpus_registered_field "$SID" index_name)"
+if [ "$reg_index" != "coarse" ]; then
+    fail "B10: registration index_name != bundle index_name ($reg_index)"
+fi
+
+# --- B11. Malformed index_name fails closed --------------------------------
+jq '.index_name = "bad/name"' "$bundle" > "$bundle.tmp" && mv "$bundle.tmp" "$bundle"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B11: a path-shaped index_name was accepted"
+fi
+if ! grep -q "index_name must be a non-empty safe index name" <<<"$out"; then
+    fail "B11: the malformed index_name did not produce its named error"
+fi
+
+# --- B12. HKASK_DATA_DIR is the install target, matching the runtime -------
+# resolve_data_dir (hkask_types::agent_paths): absolute HKASK_DATA_DIR wins;
+# a relative value is misconfig and falls through to XDG/HOME.
+custom_data="$sandbox/custom-data"
+export HKASK_DATA_DIR="$custom_data"
+resolved="$(kask_data_dir)"
+if [ "$resolved" != "$custom_data" ]; then
+    fail "B12: kask_data_dir did not honor an absolute HKASK_DATA_DIR ($resolved)"
+fi
+write_bundle_run "$RUN_A"
+rm -rf "$staging"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B12 custom-data-dir install: rc=$rc"
+    printf '%s\n' "$out" | tail -5 >&2
+fi
+custom_db="$custom_data/agents/curator/$CID/$SID.db"
+custom_manifest="$custom_data/agents/curator/federated-sources.json"
+if [ ! -s "$custom_db" ]; then
+    fail "B12: database not materialized under HKASK_DATA_DIR"
+fi
+if [ ! -f "$custom_manifest" ]; then
+    fail "B12: registration manifest not written under HKASK_DATA_DIR"
+fi
+if [ -f "$custom_manifest" ] \
+    && [ "$(jq -r --arg id "$SID" '.sources[] | select(.id == $id) | .index_name' "$custom_manifest")" != "fine" ]; then
+    fail "B12: custom-dir registration did not carry the bundle index_name"
+fi
+export HKASK_DATA_DIR="relative-dir"
+resolved="$(kask_data_dir)"
+if [ "$resolved" != "$XDG_DATA_HOME/zed-kask" ]; then
+    fail "B12: a relative HKASK_DATA_DIR did not fall through to XDG ($resolved)"
+fi
+unset HKASK_DATA_DIR
 
 if [ "$errors" -gt 0 ]; then
     echo "REGRESSION: $errors install-best-practice violation(s) detected." >&2

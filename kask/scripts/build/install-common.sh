@@ -833,7 +833,8 @@ uninstall_hkask() {
         rm -rf "$config_dir"
         log "Removed config directory: $config_dir"
 
-        local data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/zed-kask"
+        local data_dir
+        data_dir="$(kask_data_dir)"
         rm -rf "$data_dir"
         log "Removed data directory: $data_dir"
     fi
@@ -891,9 +892,24 @@ print_banner() {
 CORPUS_REGISTRY_RELATIVE="kask/registry"
 CORPUS_URL_BASE_DEFAULT="https://github.com/mdz-axo/zed-kask/releases/download"
 
+# kask_data_dir — the runtime data directory, mirroring
+# hkask_types::agent_paths::resolve_data_dir: HKASK_DATA_DIR (absolute or
+# .-prefixed only — a relative value is misconfig and falls through), then
+# $XDG_DATA_HOME/zed-kask, then $HOME/.local/share/zed-kask. The installer
+# must resolve exactly where the running curator reads, or a corpus is
+# registered where nothing looks for it.
+kask_data_dir() {
+    if [ -n "${HKASK_DATA_DIR:-}" ]; then
+        case "$HKASK_DATA_DIR" in
+            /* | .*) printf '%s\n' "$HKASK_DATA_DIR"; return 0 ;;
+        esac
+    fi
+    printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/zed-kask"
+}
+
 # corpus_sources_manifest — the machine's federated registration manifest.
 corpus_sources_manifest() {
-    echo "${XDG_DATA_HOME:-$HOME/.local/share}/zed-kask/agents/curator/federated-sources.json"
+    echo "$(kask_data_dir)/agents/curator/federated-sources.json"
 }
 
 # corpus_registered_field <source_id> <field> — a registered source's field
@@ -923,17 +939,27 @@ install_corpus_bundle() {
         return 1
     }
 
-    local source_id display_name bundle_key bundle_run_id release_tag
+    local source_id display_name bundle_key bundle_run_id release_tag index_name
     source_id="$(jq -r '.source_id' "$bundle_json")"
     display_name="$(jq -r '.display_name' "$bundle_json")"
     bundle_key="$(jq -r '.bundle_key' "$bundle_json")"
     bundle_run_id="$(jq -r '.run_id' "$bundle_json")"
     release_tag="$(jq -r '.release_tag // empty' "$bundle_json")"
+    # index_name arrived in bundle schema 1 as an optional field; manifests
+    # written before it shipped only ever carried the exporter's one index,
+    # so absent means "fine". A present non-string is malformed.
+    index_name="$(jq -r '.index_name // "fine"' "$bundle_json")"
     if [ -z "$source_id" ] || [ "$source_id" = "null" ] \
         || [ -z "$display_name" ] || [ "$display_name" = "null" ] \
         || [ -z "$bundle_key" ] || [ "$bundle_key" = "null" ] \
         || [ -z "$bundle_run_id" ] || [ "$bundle_run_id" = "null" ]; then
         log_error "corpus '$corpus_id': bundle.json is missing source_id, display_name, bundle_key, or run_id"
+        return 1
+    fi
+    if [ -z "$index_name" ] || [ "${#index_name}" -gt 128 ] \
+        || ! printf '%s' "$index_name" | grep -qE '^[A-Za-z0-9_.:]+$' \
+        || [ "${index_name#.}" != "$index_name" ]; then
+        log_error "corpus '$corpus_id': bundle.json index_name must be a non-empty safe index name of at most 128 characters"
         return 1
     fi
     if [ "$(jq -c '.release_tag' "$bundle_json")" = "null" ]; then
@@ -973,7 +999,8 @@ install_corpus_bundle() {
         fi
     fi
 
-    local home="${XDG_DATA_HOME:-$HOME/.local/share}/zed-kask/agents/curator/$corpus_id"
+    local home
+    home="$(kask_data_dir)/agents/curator/$corpus_id"
     local staging="$home/.staging"
     mkdir -p "$staging"
 
@@ -1097,12 +1124,13 @@ install_corpus_bundle() {
         --arg representations "$home/representations-manifest.json" \
         --arg bundle "$home/bundle.json" \
         --arg receipt "$home/receipt.json" \
+        --arg index_name "$index_name" \
         '{id: $id,
           display_name: $name,
           database_path: $database,
           run_identity_path: $identity,
           representations_manifest_path: $representations,
-          index_name: "fine",
+          index_name: $index_name,
           materialized_provenance: {bundle_manifest_path: $bundle, receipt_path: $receipt}}')"
     if [ -f "$manifest" ]; then
         jq --argjson new "$spec" \
