@@ -5,8 +5,9 @@ use agent_ui::{
     terminal_thread_metadata_store::TerminalThreadMetadata, thread_metadata_store::ThreadMetadata,
 };
 use gpui::{
-    Action as _, DismissEvent, EventEmitter, FocusHandle, Focusable, Modifiers,
-    ModifiersChangedEvent, Render, ScrollHandle, SharedString, prelude::*,
+    Action as _, DismissEvent, EventEmitter, FocusHandle, Focusable, ListAlignment,
+    ListSizingBehavior, ListState, Modifiers, ModifiersChangedEvent, Render, SharedString, list,
+    prelude::*,
 };
 use ui::{AgentThreadStatus, ThreadItem, ThreadItemWorktreeInfo, WithScrollbar, prelude::*};
 use workspace::ModalView;
@@ -184,7 +185,9 @@ pub(crate) struct ThreadSwitcher {
     entries: Vec<ThreadSwitcherEntry>,
     selected_index: usize,
     init_modifiers: Option<Modifiers>,
-    scroll_handle: ScrollHandle,
+    list_state: ListState,
+    #[cfg(test)]
+    pub(crate) rendered_entries: usize,
 }
 
 impl ThreadSwitcher {
@@ -214,15 +217,18 @@ impl ThreadSwitcher {
         })
         .detach();
 
-        let scroll_handle = ScrollHandle::new();
-        scroll_handle.scroll_to_item(selected_index);
+        let list_state = ListState::new(entries.len(), ListAlignment::Top, px(100.))
+            .with_uniform_item_height(px(32.));
+        list_state.scroll_to_reveal_item(selected_index);
 
         Self {
             focus_handle,
             entries,
             selected_index,
             init_modifiers,
-            scroll_handle,
+            list_state,
+            #[cfg(test)]
+            rendered_entries: 0,
         }
     }
 
@@ -291,7 +297,7 @@ impl ThreadSwitcher {
     }
 
     fn emit_preview(&mut self, cx: &mut Context<Self>) {
-        self.scroll_handle.scroll_to_item(self.selected_index);
+        self.list_state.scroll_to_reveal_item(self.selected_index);
         if let Some(entry) = self.entries.get(self.selected_index) {
             cx.emit(ThreadSwitcherEvent::Preview(entry.selection()));
         }
@@ -320,7 +326,7 @@ impl ThreadSwitcher {
             return;
         }
         self.selected_index = index;
-        self.scroll_handle.scroll_to_item(index);
+        self.list_state.scroll_to_reveal_item(index);
         self.emit_preview(cx);
         cx.notify();
     }
@@ -378,10 +384,66 @@ impl Focusable for ThreadSwitcher {
     }
 }
 
+impl ThreadSwitcher {
+    fn render_entry(
+        &mut self,
+        ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        #[cfg(test)]
+        {
+            self.rendered_entries += 1;
+        }
+        let Some(entry) = self.entries.get(ix) else {
+            return div().into_any_element();
+        };
+        let diff_stats = entry.diff_stats();
+        let selected = ix == self.selected_index;
+
+        let item = ThreadItem::new(entry.element_id(), entry.title())
+            .rounded(true)
+            .icon(entry.icon())
+            .when(entry.is_draft(), |this| {
+                this.icon_color(Color::Custom(cx.theme().colors().icon_muted.opacity(0.2)))
+            })
+            .status(entry.status())
+            .when_some(entry.project_name(), |this, name| this.project_name(name))
+            .worktrees(entry.worktrees())
+            .timestamp(entry.timestamp())
+            .title_generating(entry.is_title_generating())
+            .notified(entry.notified())
+            .when(diff_stats.lines_added > 0, |this| {
+                this.added(diff_stats.lines_added as usize)
+            })
+            .when(diff_stats.lines_removed > 0, |this| {
+                this.removed(diff_stats.lines_removed as usize)
+            })
+            .selected(selected)
+            .base_bg(cx.theme().colors().elevated_surface_background)
+            .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                if *hovered {
+                    this.select_index(ix, cx);
+                }
+            }))
+            // TODO: This is not properly propagating to the tread item.
+            .on_click(
+                cx.listener(move |this, _event: &gpui::ClickEvent, _window, cx| {
+                    this.select_and_confirm(ix, cx);
+                }),
+            )
+            .into_any_element();
+
+        if ix + 1 < self.entries.len() {
+            div().pb_0p5().child(item).into_any_element()
+        } else {
+            item
+        }
+    }
+}
+
 impl Render for ThreadSwitcher {
     fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected_index = self.selected_index;
-
         v_flex()
             .key_context("ThreadSwitcher")
             .track_focus(&self.focus_handle)
@@ -399,49 +461,12 @@ impl Render for ThreadSwitcher {
             .child(
                 v_flex()
                     .id("thread-switcher-list")
-                    .gap_0p5()
                     .max_h_128()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll_handle)
-                    .children(self.entries.iter().enumerate().map(|(ix, entry)| {
-                        let diff_stats = entry.diff_stats();
-
-                        ThreadItem::new(entry.element_id(), entry.title())
-                            .rounded(true)
-                            .icon(entry.icon())
-                            .when(entry.is_draft(), |this| {
-                                this.icon_color(Color::Custom(
-                                    cx.theme().colors().icon_muted.opacity(0.2),
-                                ))
-                            })
-                            .status(entry.status())
-                            .when_some(entry.project_name(), |this, name| this.project_name(name))
-                            .worktrees(entry.worktrees())
-                            .timestamp(entry.timestamp())
-                            .title_generating(entry.is_title_generating())
-                            .notified(entry.notified())
-                            .when(diff_stats.lines_added > 0, |this| {
-                                this.added(diff_stats.lines_added as usize)
-                            })
-                            .when(diff_stats.lines_removed > 0, |this| {
-                                this.removed(diff_stats.lines_removed as usize)
-                            })
-                            .selected(ix == selected_index)
-                            .base_bg(cx.theme().colors().elevated_surface_background)
-                            .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-                                if *hovered {
-                                    this.select_index(ix, cx);
-                                }
-                            }))
-                            // TODO: This is not properly propagating to the tread item.
-                            .on_click(cx.listener(
-                                move |this, _event: &gpui::ClickEvent, _window, cx| {
-                                    this.select_and_confirm(ix, cx);
-                                },
-                            ))
-                            .into_any_element()
-                    })),
+                    .child(
+                        list(self.list_state.clone(), cx.processor(Self::render_entry))
+                            .with_sizing_behavior(ListSizingBehavior::Infer),
+                    )
+                    .vertical_scrollbar_for(&self.list_state, window, cx),
             )
-            .vertical_scrollbar_for(&self.scroll_handle, window, cx)
     }
 }

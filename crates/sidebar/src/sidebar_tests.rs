@@ -18528,47 +18528,53 @@ fn updated_entries(sidebar: &Entity<Sidebar>, cx: &mut gpui::VisualTestContext) 
 }
 
 #[gpui::test]
-async fn probe_project_group_growth_on_single_file_worktree_churn(cx: &mut TestAppContext) {
-    use std::time::Instant;
-
-    let (fs, project) = init_multi_project_test(&["/project"], cx).await;
-    let (multi_workspace, cx) =
-        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-    let sidebar = setup_sidebar(&multi_workspace, cx);
-    save_n_test_threads(50, &project, cx).await;
-    sidebar.update_in(cx, |sidebar, _window, cx| sidebar.update_entries(cx));
+async fn test_thread_switcher_virtualizes_entries(cx: &mut TestAppContext) {
+    init_test(cx);
+    let entries: Vec<_> = (0..5000)
+        .map(|i| {
+            let metadata = ThreadMetadata {
+                thread_id: ThreadId::new(),
+                session_id: Some(acp::SessionId::new(Arc::from(format!("switcher-{i}")))),
+                agent_id: agent::ZED_AGENT_ID.clone(),
+                title: Some(format!("Thread {i}").into()),
+                title_override: None,
+                updated_at: Utc::now(),
+                created_at: Some(Utc::now()),
+                interacted_at: None,
+                worktree_paths: WorktreePaths::default(),
+                archived: false,
+                remote_connection: None,
+            };
+            ThreadSwitcherEntry::Thread(ThreadSwitcherThreadEntry {
+                title: format!("Thread {i}").into(),
+                icon: IconName::ZedAgent,
+                status: AgentThreadStatus::default(),
+                metadata,
+                workspace: ThreadEntryWorkspace::Closed {
+                    folder_paths: PathList::default(),
+                    project_group_key: ProjectGroupKey::new(None, PathList::default()),
+                },
+                project_name: Some("project".into()),
+                worktrees: Vec::new(),
+                diff_stats: DiffStats::default(),
+                is_draft: false,
+                is_title_generating: false,
+                notified: false,
+                timestamp: "now".into(),
+            })
+        })
+        .collect();
+    let (switcher, cx) =
+        cx.add_window_view(|window, cx| ThreadSwitcher::new(entries, false, window, cx));
     cx.run_until_parked();
 
-    let mut max_groups = 0;
-    for i in 0..20 {
-        let path = PathBuf::from(format!("/tmp/artifact-{i}.md"));
-        fs.insert_file(&path, b"x".to_vec()).await;
-        let worktree = project
-            .update(cx, |project, cx| {
-                project.find_or_create_worktree(&path, true, cx)
-            })
-            .await
-            .unwrap();
-        cx.run_until_parked();
-        let elapsed = sidebar.update_in(cx, |sidebar, _window, cx| {
-            let start = Instant::now();
-            sidebar.update_entries(cx);
-            start.elapsed()
-        });
-        cx.run_until_parked();
-        let groups = multi_workspace.read_with(cx, |mw, _| mw.project_group_keys().len());
-        let worktrees = project.read_with(cx, |p, cx| p.visible_worktrees(cx).count());
-        eprintln!(
-            "after add {i}: groups={groups} worktrees={worktrees} update_entries={elapsed:?}"
-        );
-        max_groups = max_groups.max(groups);
-        let id = worktree.read_with(cx, |worktree, _| worktree.id());
-        project.update(cx, |project, cx| project.remove_worktree(id, cx));
-        cx.run_until_parked();
-        sidebar.update_in(cx, |sidebar, _window, cx| sidebar.update_entries(cx));
-        cx.run_until_parked();
-        let groups = multi_workspace.read_with(cx, |mw, _| mw.project_group_keys().len());
-        eprintln!("after remove {i}: groups={groups}");
-    }
-    eprintln!("max groups {max_groups}");
+    switcher.update(cx, |switcher, _| switcher.rendered_entries = 0);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let rendered = switcher.read_with(cx, |switcher, _| switcher.rendered_entries);
+
+    assert!(
+        rendered <= 100,
+        "thread switcher rendered {rendered} of 5000 entries; \
+         only the visible window should be rendered"
+    );
 }
