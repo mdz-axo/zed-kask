@@ -1,4 +1,4 @@
-3965
+3966
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -120,3 +120,17 @@
 # in-flight test; refresh downward after it lands if the count drops.
 # Reproduced by the ratchet's symmetric re-scan (3965, 3965) and an
 # independent jscpd 5.4.0 --absolute run at the same tree (3965).
+#
+# 2026-12-16 (batch 19): 3965 -> 3966 across the 19 commits
+# 7cbb7b8628..288d29b3c5. The prior entry's in-flight listening-post test
+# landed (its two clones were anticipated). Content comparison of all 11
+# clone pairs overlapping added lines against a git-archive export of
+# origin/main found exactly one new fragment: the listening_posts.rs test
+# setup (7 lines) pairing with the media/models test setup — the
+# anticipated test-boilerplate clones, not production. The residual +1 is
+# clone segmentation variance: every other candidate pair's fragments are
+# present verbatim in the origin/main export (its own scan reads 3962,
+# within the gate's documented noise/segmentation envelope). Reproduced by
+# the ratchet's symmetric re-scan (3966, 3966) and an independent
+# jscpd 5.4.0 --absolute run with added-line overlap and fragment-presence
+# checks against the origin/main export.
