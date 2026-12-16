@@ -24,17 +24,17 @@ const MAX_VARIANT_ANCESTRY: usize = 128;
 /// Column order for every `dispatch_receipts` read.
 const DISPATCH_COLUMNS: &str = "id, experiment_id, variant_id, step_id, request_digest, \
      destination, requested_model, mode, status, reported_model, result_text, error, run_count, \
-     created_at";
+     created_at, prompt_tokens, completion_tokens, total_tokens, usage_reported";
 
 use crate::read_model::{ExperimentReadModel, PriorOutcomeView};
 use crate::reliability::{ReliabilityAssessment, ReliabilitySettings, classify_selection_fossil};
 use crate::types::{
-    DispatchReceipt, DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentStatus,
-    ExperimentSummary, ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord,
-    FitnessKind, FitnessRecord, MeasurementStage, Prediction, RUBRIC_KIND_DISQUALIFIER,
-    ResolutionToken, Rubric, ScientificHeadroom, ScientificOutcome, SealRecord, SelectionRecord,
-    VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLES, VariantRecord,
-    validate_eval_set_size,
+    DispatchReceipt, DispatchTokenUsage, DisqualifierOutcome, ExperimentHealth, ExperimentRecord,
+    ExperimentStatus, ExperimentSummary, ExperimentationError, ExperimentationHealthSnapshot,
+    FinalEvaluationRecord, FitnessKind, FitnessRecord, MeasurementStage, Prediction,
+    RUBRIC_KIND_DISQUALIFIER, ResolutionToken, Rubric, ScientificHeadroom, ScientificOutcome,
+    SealRecord, SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLES,
+    VariantRecord, validate_eval_set_size,
 };
 
 /// Serialize a column value as canonical JSON text. `?Sized` admits slice
@@ -84,6 +84,19 @@ fn optional_int(row: &DbRow, idx: usize) -> Result<Option<u64>, ExperimentationE
         }),
         Err(_) => Ok(None),
     }
+}
+
+/// Read an optional INTEGER column as u32, preserving NULL as `None`.
+fn optional_u32(row: &DbRow, idx: usize) -> Result<Option<u32>, ExperimentationError> {
+    optional_int(row, idx)?
+        .map(|value| {
+            u32::try_from(value).map_err(|_| {
+                ExperimentationError::Serialization(format!(
+                    "integer at column {idx} exceeds the u32 range"
+                ))
+            })
+        })
+        .transpose()
 }
 
 /// Read a required INTEGER column as u64 — a value outside the u64 range
@@ -224,6 +237,10 @@ fn dispatch_from_row(row: &DbRow) -> Result<DispatchReceipt, ExperimentationErro
         result_text: optional_text(row, 10),
         error: optional_text(row, 11),
         run_count: required_int(row, 12)?,
+        prompt_tokens: optional_u32(row, 14)?,
+        completion_tokens: optional_u32(row, 15)?,
+        total_tokens: optional_u32(row, 16)?,
+        usage_reported: required_int(row, 17)? != 0,
         created_at: row.get_str(13)?.to_string(),
     })
 }
@@ -477,6 +494,10 @@ impl ExperimentationStore {
                  error TEXT, \
                  run_count INTEGER NOT NULL, \
                  created_at TEXT NOT NULL, \
+                 prompt_tokens INTEGER, \
+                 completion_tokens INTEGER, \
+                 total_tokens INTEGER, \
+                 usage_reported INTEGER NOT NULL DEFAULT 0, \
                  UNIQUE (experiment_id, variant_id, step_id) \
              ); \
              CREATE INDEX IF NOT EXISTS variants_by_experiment ON variants(experiment_id); \
@@ -537,6 +558,34 @@ impl ExperimentationStore {
                 "ALTER TABLE experiments ADD COLUMN continues_experiment_id TEXT",
                 &[],
             )?;
+        }
+        // Additive dispatch-usage columns. Existing rows stay NULL/false:
+        // absence is not zero, and no token counts are backfilled.
+        let dispatch_cols = driver.query("PRAGMA table_info(dispatch_receipts)", &[])?;
+        for (name, ddl) in [
+            (
+                "prompt_tokens",
+                "ALTER TABLE dispatch_receipts ADD COLUMN prompt_tokens INTEGER",
+            ),
+            (
+                "completion_tokens",
+                "ALTER TABLE dispatch_receipts ADD COLUMN completion_tokens INTEGER",
+            ),
+            (
+                "total_tokens",
+                "ALTER TABLE dispatch_receipts ADD COLUMN total_tokens INTEGER",
+            ),
+            (
+                "usage_reported",
+                "ALTER TABLE dispatch_receipts ADD COLUMN usage_reported INTEGER NOT NULL DEFAULT 0",
+            ),
+        ] {
+            if !dispatch_cols
+                .iter()
+                .any(|row| row.get_str(1).ok() == Some(name))
+            {
+                driver.execute(ddl, &[])?;
+            }
         }
         Ok(Self { driver })
     }
@@ -1496,6 +1545,21 @@ impl ExperimentationStore {
         })
     }
 
+    /// Dispatch run_count spent against an experiment's ceiling. This is the
+    /// component the review read model must expose alongside fitness/final
+    /// run_counts so its total matches `used_run_count`.
+    fn dispatch_run_count(&self, experiment_id: &str) -> Result<u64, ExperimentationError> {
+        let row = self.driver.query_optional(
+            "SELECT COALESCE((SELECT SUM(run_count) FROM dispatch_receipts \
+               WHERE experiment_id = ?1), 0)",
+            &[DbValue::Text(experiment_id.to_string())],
+        )?;
+        let recorded = row.map(|row| row.get_int(0)).transpose()?.unwrap_or(0);
+        u64::try_from(recorded).map_err(|_| {
+            ExperimentationError::Serialization("negative dispatch run total".to_string())
+        })
+    }
+
     /// Reserve one dispatch step. The reservation is the budget spend: it
     /// happens before any send, so a replay of the same step returns the
     /// existing receipt without spending twice, and a crash leaves a
@@ -1645,16 +1709,37 @@ impl ExperimentationStore {
         reported_model: Option<&str>,
         result_text: Option<&str>,
         error: Option<&str>,
+        usage: Option<DispatchTokenUsage>,
     ) -> Result<DispatchReceipt, ExperimentationError> {
+        let (prompt_tokens, completion_tokens, total_tokens, usage_reported) = match usage {
+            Some(usage) => (
+                DbValue::Integer(i64::from(usage.prompt_tokens)),
+                DbValue::Integer(i64::from(usage.completion_tokens)),
+                DbValue::Integer(i64::from(usage.total_tokens)),
+                DbValue::Integer(1),
+            ),
+            None => (
+                DbValue::Null,
+                DbValue::Null,
+                DbValue::Null,
+                DbValue::Integer(0),
+            ),
+        };
         self.driver.execute(
             "UPDATE dispatch_receipts SET status = ?2, reported_model = ?3, \
-             result_text = ?4, error = ?5 WHERE id = ?1",
+             result_text = ?4, error = ?5, prompt_tokens = ?6, \
+             completion_tokens = ?7, total_tokens = ?8, usage_reported = ?9 \
+             WHERE id = ?1",
             &[
                 DbValue::Text(id.to_string()),
                 DbValue::Text(status.to_string()),
                 text_or_null(reported_model),
                 text_or_null(result_text),
                 text_or_null(error),
+                prompt_tokens,
+                completion_tokens,
+                total_tokens,
+                usage_reported,
             ],
         )?;
         self.dispatch_receipt_by_id(id)?
@@ -1975,6 +2060,7 @@ impl ExperimentationStore {
         let variants = self.variants_for_experiment(experiment_id)?;
         let fitness = self.fitness_for_experiment(experiment_id)?;
         let final_evaluations = self.final_evaluations_for_experiment(experiment_id)?;
+        let dispatch_runs = self.dispatch_run_count(experiment_id)?;
         let selections = self.selections_for_experiment(experiment_id)?;
         let prior_outcomes = self.prior_outcome_view(&experiment)?;
         ExperimentReadModel::from_parts(
@@ -1983,6 +2069,7 @@ impl ExperimentationStore {
             variants,
             fitness,
             final_evaluations,
+            dispatch_runs,
             selections,
             prior_outcomes,
         )
@@ -2043,16 +2130,19 @@ impl ExperimentationStore {
     // ── Regulation health (§P8.9 step 1) ────────────────────────────────
 
     /// The Layer-A afferent view: every experiment with its recorded-run
-    /// total (fitness records plus final evaluations, the same sum the
-    /// budget refusal uses) against its ceiling. The bridge source feeds
-    /// this to the cybernetics loop's `ExperimentationHealthSensor`.
+    /// total (fitness records plus final evaluations plus dispatch receipts,
+    /// the same sum the budget refusal uses) against its ceiling. The bridge
+    /// source feeds this to the cybernetics loop's
+    /// `ExperimentationHealthSensor`.
     pub fn health_snapshot(&self) -> Result<ExperimentationHealthSnapshot, ExperimentationError> {
         let rows = self.driver.query(
             "SELECT e.id, e.status, e.created_at, e.max_runs, \
              (SELECT COALESCE(SUM(f.run_count), 0) FROM fitness_records f \
                WHERE f.experiment_id = e.id) \
              + (SELECT COALESCE(SUM(v.run_count), 0) FROM final_evaluations v \
-               WHERE v.experiment_id = e.id) AS recorded_runs, \
+               WHERE v.experiment_id = e.id) \
+             + (SELECT COALESCE(SUM(d.run_count), 0) FROM dispatch_receipts d \
+               WHERE d.experiment_id = e.id) AS recorded_runs, \
              MAX( \
                e.created_at, \
                COALESCE((SELECT MAX(f.created_at) FROM fitness_records f \
@@ -2366,6 +2456,8 @@ mod tests {
             crate::read_model::BudgetTotals {
                 max_runs: 18,
                 recorded_runs: 0,
+                fitness_final_runs: 0,
+                dispatch_runs: 0,
                 remaining_runs: 18,
             }
         );
@@ -2426,6 +2518,8 @@ mod tests {
             crate::read_model::BudgetTotals {
                 max_runs: 18,
                 recorded_runs: 5,
+                fitness_final_runs: 5,
+                dispatch_runs: 0,
                 remaining_runs: 13,
             }
         );
@@ -2688,6 +2782,8 @@ mod tests {
             crate::review::BudgetReview {
                 max_runs: 18,
                 recorded_runs: 0,
+                fitness_final_runs: 0,
+                dispatch_runs: 0,
                 remaining_runs: 18,
             }
         );
@@ -2725,6 +2821,8 @@ mod tests {
             crate::review::BudgetReview {
                 max_runs: 3,
                 recorded_runs: 3,
+                fitness_final_runs: 3,
+                dispatch_runs: 0,
                 remaining_runs: 0,
             }
         );
@@ -6054,7 +6152,14 @@ mod tests {
         ));
 
         let done = store
-            .complete_dispatch(&receipt.id, "success", Some("scripted"), Some("A"), None)
+            .complete_dispatch(
+                &receipt.id,
+                "success",
+                Some("scripted"),
+                Some("A"),
+                None,
+                None,
+            )
             .expect("complete");
         assert_eq!(done.status, "success");
         assert_eq!(done.result_text.as_deref(), Some("A"));
@@ -6106,6 +6211,241 @@ mod tests {
             matches!(error, ExperimentationError::BudgetExhausted(..)),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn review_budget_matches_enforcement_after_dispatch() {
+        let store = store();
+        let experiment = propose_with(&store, "skill", None, None, 10);
+        let baseline = variant_role(
+            &store,
+            &experiment.id,
+            "baseline",
+            None,
+            None,
+            VARIANT_ROLE_BASELINE,
+        );
+        store
+            .reserve_dispatch(DispatchReservation {
+                experiment_id: &experiment.id,
+                variant_id: &baseline.id,
+                step_id: "budget-step",
+                request_digest: "digest-budget",
+                destination: "ipc:///tmp/test.sock",
+                requested_model: "OpenRouter/test",
+                mode: "scripted",
+                run_count: 2,
+            })
+            .expect("reserve dispatch");
+        store
+            .record_fitness(
+                &experiment.id,
+                &baseline.id,
+                &["baseline report".to_string()],
+                3,
+                &serde_json::json!({"pass_rate": 0.5}),
+                None,
+                &[],
+                FitnessKind::Admission,
+            )
+            .expect("baseline fitness");
+        assert_eq!(store.used_run_count(&experiment.id).expect("used"), 5);
+        let model = store.read_model(&experiment.id).expect("read model");
+        assert_eq!(model.budget.recorded_runs, 5);
+        assert_eq!(model.budget.fitness_final_runs, 3);
+        assert_eq!(model.budget.dispatch_runs, 2);
+        assert_eq!(model.budget.remaining_runs, 5);
+    }
+
+    #[test]
+    fn health_snapshot_counts_dispatch_runs_toward_the_ceiling() {
+        let store = store();
+        let experiment = propose_with(&store, "skill", None, None, 10);
+        let baseline = variant_role(
+            &store,
+            &experiment.id,
+            "baseline",
+            None,
+            None,
+            VARIANT_ROLE_BASELINE,
+        );
+        store
+            .reserve_dispatch(DispatchReservation {
+                experiment_id: &experiment.id,
+                variant_id: &baseline.id,
+                step_id: "health-step",
+                request_digest: "digest-health",
+                destination: "ipc:///tmp/test.sock",
+                requested_model: "OpenRouter/test",
+                mode: "scripted",
+                run_count: 4,
+            })
+            .expect("reserve dispatch");
+        store
+            .record_fitness(
+                &experiment.id,
+                &baseline.id,
+                &["baseline report".to_string()],
+                2,
+                &serde_json::json!({"pass_rate": 0.5}),
+                None,
+                &[],
+                FitnessKind::Admission,
+            )
+            .expect("baseline fitness");
+        let snapshot = store.health_snapshot().expect("health snapshot");
+        let row = snapshot
+            .experiments
+            .iter()
+            .find(|row| row.id == experiment.id)
+            .expect("experiment health row");
+        assert_eq!(row.recorded_runs, 6);
+    }
+
+    #[test]
+    fn dispatch_usage_round_trips_and_preserves_unreported() {
+        let store = store();
+        let experiment = propose_with(&store, "skill", None, None, 10);
+        let baseline = variant_role(
+            &store,
+            &experiment.id,
+            "baseline",
+            None,
+            None,
+            VARIANT_ROLE_BASELINE,
+        );
+        let reserved = store
+            .reserve_dispatch(DispatchReservation {
+                experiment_id: &experiment.id,
+                variant_id: &baseline.id,
+                step_id: "usage-step",
+                request_digest: "digest-usage",
+                destination: "ipc:///tmp/test.sock",
+                requested_model: "OpenRouter/test",
+                mode: "live",
+                run_count: 1,
+            })
+            .expect("reserve usage step");
+        let receipt = match reserved {
+            DispatchReservationOutcome::Reserved(receipt) => receipt,
+            DispatchReservationOutcome::Existing(_) => panic!("first reservation must be new"),
+        };
+        let done = store
+            .complete_dispatch(
+                &receipt.id,
+                "success",
+                Some("test-model"),
+                Some("answer"),
+                None,
+                Some(DispatchTokenUsage {
+                    prompt_tokens: 11,
+                    completion_tokens: 7,
+                    total_tokens: 18,
+                }),
+            )
+            .expect("complete with reported usage");
+        assert_eq!(done.prompt_tokens, Some(11));
+        assert_eq!(done.completion_tokens, Some(7));
+        assert_eq!(done.total_tokens, Some(18));
+        assert!(done.usage_reported);
+
+        let read = store
+            .dispatch_receipt_by_step(&experiment.id, &baseline.id, "usage-step")
+            .expect("read")
+            .expect("receipt present");
+        assert_eq!(read.prompt_tokens, Some(11));
+        assert_eq!(read.completion_tokens, Some(7));
+        assert_eq!(read.total_tokens, Some(18));
+        assert!(read.usage_reported);
+        let json = serde_json::to_value(&read).expect("receipt json");
+        for key in [
+            "prompt_tokens",
+            "completion_tokens",
+            "total_tokens",
+            "usage_reported",
+        ] {
+            assert!(json.get(key).is_some(), "receipt JSON lacks {key}");
+        }
+
+        let reserved = store
+            .reserve_dispatch(DispatchReservation {
+                experiment_id: &experiment.id,
+                variant_id: &baseline.id,
+                step_id: "unreported-step",
+                request_digest: "digest-unreported",
+                destination: "ipc:///tmp/test.sock",
+                requested_model: "OpenRouter/test",
+                mode: "scripted",
+                run_count: 1,
+            })
+            .expect("reserve unreported step");
+        let receipt = match reserved {
+            DispatchReservationOutcome::Reserved(receipt) => receipt,
+            DispatchReservationOutcome::Existing(_) => panic!("first reservation must be new"),
+        };
+        let done = store
+            .complete_dispatch(
+                &receipt.id,
+                "success",
+                Some("scripted"),
+                Some("answer"),
+                None,
+                None,
+            )
+            .expect("complete without usage");
+        assert_eq!(done.prompt_tokens, None);
+        assert_eq!(done.completion_tokens, None);
+        assert_eq!(done.total_tokens, None);
+        assert!(!done.usage_reported);
+    }
+
+    #[test]
+    fn dispatch_usage_migration_preserves_unreported_legacy_rows() {
+        let driver = SqliteDriver::in_memory_driver();
+        driver
+            .execute(
+                "CREATE TABLE dispatch_receipts ( \
+                     id TEXT PRIMARY KEY, \
+                     experiment_id TEXT NOT NULL, \
+                     variant_id TEXT NOT NULL, \
+                     step_id TEXT NOT NULL, \
+                     request_digest TEXT NOT NULL, \
+                     destination TEXT NOT NULL, \
+                     requested_model TEXT NOT NULL, \
+                     mode TEXT NOT NULL, \
+                     status TEXT NOT NULL, \
+                     reported_model TEXT, \
+                     result_text TEXT, \
+                     error TEXT, \
+                     run_count INTEGER NOT NULL, \
+                     created_at TEXT NOT NULL, \
+                     UNIQUE (experiment_id, variant_id, step_id) \
+                 )",
+                &[],
+            )
+            .expect("legacy dispatch schema");
+        driver
+            .execute(
+                "INSERT INTO dispatch_receipts \
+                 (id, experiment_id, variant_id, step_id, request_digest, destination, \
+                  requested_model, mode, status, reported_model, result_text, error, \
+                  run_count, created_at) \
+                 VALUES ('legacy', 'exp', 'var', 'step', 'digest', 'ipc:///tmp/test.sock', \
+                         'OpenRouter/test', 'live', 'success', 'model', 'answer', NULL, \
+                         3, '2026-12-16T00:00:00+00:00')",
+                &[],
+            )
+            .expect("legacy receipt");
+        let store = ExperimentationStore::with_driver(driver).expect("migrated store");
+        let receipt = store
+            .dispatch_receipt_by_id("legacy")
+            .expect("read legacy")
+            .expect("legacy receipt present");
+        assert_eq!(receipt.run_count, 3);
+        assert_eq!(receipt.prompt_tokens, None);
+        assert_eq!(receipt.completion_tokens, None);
+        assert_eq!(receipt.total_tokens, None);
+        assert!(!receipt.usage_reported);
     }
 
     #[test]

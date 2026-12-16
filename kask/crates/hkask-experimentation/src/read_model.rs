@@ -17,10 +17,17 @@ use crate::types::{
 };
 
 /// The run-budget totals derived from the records in one read model.
+///
+/// `recorded_runs` is the enforcement total: fitness + final evaluations +
+/// dispatch receipts, matching the ceiling refusal. The two components are
+/// exposed so the review surface can show both counters rather than hiding
+/// dispatch consumption.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BudgetTotals {
     pub max_runs: u64,
     pub recorded_runs: u64,
+    pub fitness_final_runs: u64,
+    pub dispatch_runs: u64,
     pub remaining_runs: u64,
 }
 
@@ -29,8 +36,9 @@ impl BudgetTotals {
         max_runs: u64,
         fitness: &[FitnessRecord],
         final_evaluations: &[FinalEvaluationRecord],
+        dispatch_runs: u64,
     ) -> Result<Self, ExperimentationError> {
-        let recorded_runs = fitness
+        let fitness_final_runs = fitness
             .iter()
             .map(|record| record.run_count)
             .chain(final_evaluations.iter().map(|record| record.run_count))
@@ -41,9 +49,18 @@ impl BudgetTotals {
                     )
                 })
             })?;
+        let recorded_runs = fitness_final_runs
+            .checked_add(dispatch_runs)
+            .ok_or_else(|| {
+                ExperimentationError::Serialization(
+                    "recorded run total exceeds the u64 range".to_string(),
+                )
+            })?;
         Ok(Self {
             max_runs,
             recorded_runs,
+            fitness_final_runs,
+            dispatch_runs,
             remaining_runs: max_runs.saturating_sub(recorded_runs),
         })
     }
@@ -94,10 +111,16 @@ impl ExperimentReadModel {
         variants: Vec<VariantRecord>,
         fitness: Vec<FitnessRecord>,
         final_evaluations: Vec<FinalEvaluationRecord>,
+        dispatch_runs: u64,
         selections: Vec<SelectionRecord>,
         prior_outcomes: PriorOutcomeView,
     ) -> Result<Self, ExperimentationError> {
-        let budget = BudgetTotals::from_records(experiment.max_runs, &fitness, &final_evaluations)?;
+        let budget = BudgetTotals::from_records(
+            experiment.max_runs,
+            &fitness,
+            &final_evaluations,
+            dispatch_runs,
+        )?;
         Ok(Self {
             experiment,
             seal,

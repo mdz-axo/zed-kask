@@ -30,9 +30,10 @@ use hkask_experimentation::store::{
     DispatchReservation, DispatchReservationOutcome, ExperimentationStore,
 };
 use hkask_experimentation::types::{
-    DisqualifierOutcome, ExperimentStatus, ExperimentationError, FitnessKind, LAYERS, Prediction,
-    ResolutionToken, Rubric, ScientificHeadroom, ScientificOutcome, VARIANT_ROLE_BASELINE,
-    VARIANT_ROLE_CHALLENGER, VARIANT_ROLES, validate_design_spec, validate_rubrics,
+    DispatchTokenUsage, DisqualifierOutcome, ExperimentStatus, ExperimentationError, FitnessKind,
+    LAYERS, Prediction, ResolutionToken, Rubric, ScientificHeadroom, ScientificOutcome,
+    VARIANT_ROLE_BASELINE, VARIANT_ROLE_CHALLENGER, VARIANT_ROLES, validate_design_spec,
+    validate_rubrics,
 };
 
 hkask_mcp_server::mcp_server!(
@@ -806,7 +807,7 @@ impl ExperimentationServer {
     }
 
     #[tool(
-        description = "Read one experiment's whole record by experiment id or variant id. Returns the experiment, its seal, and every fitness record, final evaluation and selection; with an experiment id also all variants, with a variant id that variant's ancestry, oldest parent first. Resolved and rejected experiments stay readable. The deterministic review block summarizes contract, budget, per-variant stage counts, caller-asserted evidence, and resolution without ranking a winner."
+        description = "Read one experiment's whole record by experiment id or variant id. Returns the experiment, its seal, and every fitness record, final evaluation and selection; with an experiment id also all variants, with a variant id that variant's ancestry, oldest parent first. Resolved and rejected experiments stay readable. The deterministic review block summarizes contract, budget, per-variant stage counts, caller-asserted evidence, and resolution without ranking a winner. review.budget.recorded_runs is the dispatch-inclusive enforcement total, with fitness_final_runs and dispatch_runs exposed separately and remaining_runs measured against the same ceiling."
     )]
     pub async fn lineage_read(
         &self,
@@ -912,7 +913,7 @@ impl ExperimentationServer {
     }
 
     #[tool(
-        description = "Preview or execute one bounded explicit-message inference step for a registered experiment variant. dry_run returns the exact destination, request body, and SHA-256 digest without reserving budget or sending. To execute, pass that digest as approved_digest: the server re-computes it, reserves run_count against budget.max_runs, dispatches the approved bytes through the inference port, and stores a durable receipt. Replaying the same experiment/variant/step returns the existing receipt without spending twice; a different digest is refused. Pre-seal, only the baseline variant may dispatch. scripted_reply records an operator-supplied offline reply (mode=scripted) instead of calling a model."
+        description = "Preview or execute one bounded explicit-message inference step for a registered experiment variant. dry_run returns the exact destination, request body, and SHA-256 digest without reserving budget or sending. To execute, pass that digest as approved_digest: the server re-computes it, reserves run_count against budget.max_runs, dispatches the approved bytes through the inference port, and stores a durable receipt. Replaying the same experiment/variant/step returns the existing receipt without spending twice; a different digest is refused. Pre-seal, only the baseline variant may dispatch. scripted_reply records an operator-supplied offline reply (mode=scripted) instead of calling a model. Receipts carry prompt_tokens, completion_tokens, total_tokens, and usage_reported; usage_reported=false means the provider did not report usage and the token fields stay null, never zero-filled."
     )]
     pub async fn experiment_dispatch(
         &self,
@@ -1049,12 +1050,13 @@ impl ExperimentationServer {
                 DispatchReservationOutcome::Reserved(receipt) => receipt,
             };
 
-            let (status, reported_model, result_text, error) =
+            let (status, reported_model, result_text, error, usage) =
                 if let Some(scripted) = request.scripted_reply {
                     (
                         "success",
                         Some("scripted".to_string()),
                         Some(scripted),
+                        None,
                         None,
                     )
                 } else {
@@ -1076,7 +1078,23 @@ impl ExperimentationServer {
                         .generate_with_messages(&messages, &parameters, Some(&request.model), None)
                         .await
                     {
-                        Ok(result) => ("success", Some(result.model), Some(result.text), None),
+                        Ok(result) => {
+                            // The provider's own report is the only source of
+                            // token counts. `reported=false` stays absent,
+                            // never zero-filled.
+                            let usage = result.usage.reported.then_some(DispatchTokenUsage {
+                                prompt_tokens: result.usage.prompt_tokens,
+                                completion_tokens: result.usage.completion_tokens,
+                                total_tokens: result.usage.total_tokens,
+                            });
+                            (
+                                "success",
+                                Some(result.model),
+                                Some(result.text),
+                                None,
+                                usage,
+                            )
+                        }
                         Err(error) => {
                             let status = match &error {
                                 InferenceError::Timeout(_) | InferenceError::Connection(_) => {
@@ -1084,7 +1102,7 @@ impl ExperimentationServer {
                                 }
                                 _ => "failure",
                             };
-                            (status, None, None, Some(error.to_string()))
+                            (status, None, None, Some(error.to_string()), None)
                         }
                     }
                 };
@@ -1096,6 +1114,7 @@ impl ExperimentationServer {
                     reported_model.as_deref(),
                     result_text.as_deref(),
                     error.as_deref(),
+                    usage,
                 )
                 .map_err(map_experimentation_error)?;
             Ok(serde_json::json!({
@@ -1107,7 +1126,7 @@ impl ExperimentationServer {
     }
 
     #[tool(
-        description = "Read the server-owned dispatch receipt for one experiment/variant/step: approved request digest, destination, requested and reported model, mode, status, result or error, and run_count. Use it to inspect a dispatched step before scoring."
+        description = "Read the server-owned dispatch receipt for one experiment/variant/step. It returns the approved request digest, destination, requested and reported model, mode, status, result or error, run_count, and prompt/completion/total token usage with usage_reported. Use it to inspect a dispatched step before scoring; usage_reported=false means the token fields are absent, not zero."
     )]
     pub async fn experiment_dispatch_receipt(
         &self,

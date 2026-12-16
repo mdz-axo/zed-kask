@@ -53,7 +53,12 @@ pub struct ContractReview {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BudgetReview {
     pub max_runs: u64,
+    /// Enforcement total: fitness + final evaluations + dispatch receipts.
     pub recorded_runs: u64,
+    /// The fitness/final-evaluation component (the historical review value).
+    pub fitness_final_runs: u64,
+    /// The dispatch-receipt component enforcement also counts.
+    pub dispatch_runs: u64,
     pub remaining_runs: u64,
 }
 
@@ -120,6 +125,8 @@ impl ReviewSnapshot {
         let budget = BudgetReview {
             max_runs: model.budget.max_runs,
             recorded_runs: model.budget.recorded_runs,
+            fitness_final_runs: model.budget.fitness_final_runs,
+            dispatch_runs: model.budget.dispatch_runs,
             remaining_runs: model.budget.remaining_runs,
         };
         let variants = model

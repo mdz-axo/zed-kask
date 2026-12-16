@@ -852,6 +852,18 @@ pub struct DisqualifierOutcome {
     pub evidence_ref: Option<String>,
 }
 
+/// Provider-reported token usage for one completed dispatch.
+///
+/// This is present only when the provider actually reported usage. Absence is
+/// not zero: a caller that cannot measure tokens passes `None`, and the
+/// receipt keeps `usage_reported = false` with NULL token columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DispatchTokenUsage {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+    pub total_tokens: u32,
+}
+
 /// A server-owned dispatch receipt — the durable record of one bounded
 /// explicit-message inference step. The receipt binds the approved request
 /// digest to the experiment/variant/step identity, the destination, the
@@ -875,6 +887,15 @@ pub struct DispatchReceipt {
     pub result_text: Option<String>,
     pub error: Option<String>,
     pub run_count: u64,
+    /// Provider-reported prompt tokens; `None` when usage was not reported.
+    pub prompt_tokens: Option<u32>,
+    /// Provider-reported completion tokens; `None` when usage was not reported.
+    pub completion_tokens: Option<u32>,
+    /// Provider-reported total tokens; `None` when usage was not reported.
+    pub total_tokens: Option<u32>,
+    /// Whether the provider reported usage. False means the token fields are
+    /// absent, never that the call used zero tokens.
+    pub usage_reported: bool,
     pub created_at: String,
 }
 
@@ -960,8 +981,8 @@ pub struct ExperimentHealth {
     /// that is still recording measurements is progressing, not stuck.
     pub last_activity_at: String,
     pub max_runs: u64,
-    /// Runs recorded so far: fitness records plus final evaluations, the
-    /// same sum the budget refusal uses.
+    /// Runs recorded so far: fitness records plus final evaluations plus
+    /// dispatch receipts, the same sum the budget refusal uses.
     pub recorded_runs: u64,
 }
 
