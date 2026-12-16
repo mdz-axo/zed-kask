@@ -44,7 +44,7 @@ around storage tables:
 
 **Tools:** 10 — `experiment_propose`, `variant_register`, `experiment_seal`, `fitness_record`, `final_evaluation_record`, `selection_record`, `lineage_read`, `population_query`, `experiment_dispatch`, `experiment_dispatch_receipt`.
 
-`experiment_dispatch` records `status: "uncertain"` on a Timeout/Connection and does **not** auto-retry: the provider outcome may be unknown, and replaying the same `step_id` returns the stored receipt without re-dispatch. Re-dispatch with a new `step_id` when a fresh attempt is intended (`kask/mcp-servers/hkask-mcp-experimentation/src/server.rs:1033-1104`).
+`experiment_dispatch` records `status: "uncertain"` on a Timeout/Connection and does **not** auto-retry: the provider outcome may be unknown, and replaying the same `step_id` returns the stored receipt without re-dispatch. Re-dispatch with a new `step_id` when a fresh attempt is intended (`kask/mcp-servers/hkask-mcp-experimentation/src/server.rs:1033-1120`). Receipts carry `prompt_tokens`, `completion_tokens`, `total_tokens`, and `usage_reported`; when the provider reports no usage, the token fields stay null and `usage_reported` is false — never a fabricated zero (`server.rs:1085-1091`).
 
 ## Settings
 
@@ -203,10 +203,13 @@ ratified/provisional `kask.experimentation.reliability` settings.
 
 Both id forms also carry the deterministic, read-only `review` block:
 `contract` (seal state, fingerprint, headroom), `budget` (`max_runs`,
-`recorded_runs`, `remaining_runs`), `variants` (role, parent, stage counts,
-latest scores), `evidence` (`evaluator_report_refs` separate from
-`declared_assumptions`), and `resolution` (typed outcome and human review
-reference). A variant read returns its parent experiment's review, matching
+`recorded_runs`, `remaining_runs`, plus `fitness_final_runs` and
+`dispatch_runs`), `variants` (role, parent, stage counts, latest scores),
+`evidence` (`evaluator_report_refs` separate from `declared_assumptions`), and
+`resolution` (typed outcome and human review reference). `recorded_runs` is
+the dispatch-inclusive enforcement total: fitness/final runs plus dispatch
+runs, with `remaining_runs` measured against the same ceiling
+(`kask/crates/hkask-experimentation/src/read_model.rs:21-64`). A variant read returns its parent experiment's review, matching
 reliability semantics. The snapshot does not rank a winner, recommend
 adoption, authenticate report references, or turn declared assumptions into
 verified facts. Population summaries add only `continues_experiment_id`.

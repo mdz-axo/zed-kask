@@ -1388,9 +1388,13 @@ impl ThreadsDatabase {
             select(())?
         };
         for (id, updated_at) in legacy_ids {
+            // Exclusions protect an active thread from the compression
+            // rewrite, but a legacy format-0 blob must still be backfilled:
+            // verification and the normal read path have no legacy decoder.
+            // Backfill writes the per-message format; the format-1 pass below
+            // is what performs the expensive compression.
             if exclusions.excludes(&id, &updated_at) {
                 stats.excluded_threads += 1;
-                continue;
             }
             let id = acp_v2::SessionId::new(id);
             match Self::backfill_legacy_thread(connection, &id) {
@@ -2482,8 +2486,13 @@ mod tests {
         );
         assert_eq!(
             thread_format(&file_database, &legacy_active_id),
-            0,
-            "recent legacy thread stays unconverted"
+            2,
+            "recent legacy thread is backfilled to the readable format, not compressed"
+        );
+        assert_eq!(
+            ThreadsDatabase::verify_path(&path).unwrap(),
+            3,
+            "the verified count includes the excluded legacy thread"
         );
         assert_eq!(
             thread_format(&file_database, &idle_id),

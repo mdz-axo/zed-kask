@@ -23,7 +23,7 @@ vocabulary lives inside any MCP server; every crate that does tagging or
 anchoring depends on this crate.
 
 **Regenerated (2026-11-18):** the crate is organized around the P8.3
-ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (330 `DerivedConcept` entries),
+ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (333 `DerivedConcept` entries),
 `ontology_graph.rs`, `published.rs` (89 pinned sources in `sources/SOURCES.lock`), `rdf.rs`, `schema_org.rs`,
 and `term_resolution.rs` (`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` —
 16 `pub mod` entries, including `disambiguation`). The dependent set spans **19 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 3 Zed-side crates (`crates/agent`, `crates/hkask-composition-graph-widget`, `crates/hkask-media-widget`), and the 11 ontology-dependent members of the 12-server built-in MCP fleet; `hkask-mcp-git-nostr` has no ontology dependency.
@@ -44,7 +44,7 @@ flowchart TD
             sumo["sumo.rs - SUMO upper"]
         end
         subgraph ladder["Ladder and graph modules"]
-            derived["derived.rs - 330 concepts"]
+            derived["derived.rs - 333 concepts"]
             disambiguation["disambiguation.rs - sense disambiguation"]
             ontology_graph["ontology_graph.rs - BFS walk"]
             published["published.rs - 89 sources"]
@@ -85,7 +85,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ONT-001
 verified_date: 2026-12-16
-verified_against: kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110; kask/crates/hkask-bridge-ontology/src/derived.rs:46-3414 (330 entries); kask/crates/hkask-condenser/Cargo.toml:14; kask/crates/hkask-kata-kanban/Cargo.toml:16; kask/crates/hkask-media/Cargo.toml:13; kask/crates/hkask-types/Cargo.toml:20; kask/crates/kask_bridge/Cargo.toml:19; crates/agent/Cargo.toml:50; crates/hkask-composition-graph-widget/Cargo.toml; crates/hkask-media-widget/Cargo.toml:31; kask/scripts/build/mcp-servers.txt
+verified_against: kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110; kask/crates/hkask-bridge-ontology/src/derived.rs:46-3438 (333 entries); kask/crates/hkask-condenser/Cargo.toml:14; kask/crates/hkask-kata-kanban/Cargo.toml:16; kask/crates/hkask-media/Cargo.toml:13; kask/crates/hkask-types/Cargo.toml:20; kask/crates/kask_bridge/Cargo.toml:19; crates/agent/Cargo.toml:50; crates/hkask-composition-graph-widget/Cargo.toml; crates/hkask-media-widget/Cargo.toml:31; kask/scripts/build/mcp-servers.txt
 status: VERIFIED
 -->
 

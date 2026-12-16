@@ -85,10 +85,22 @@ fn main() -> anyhow::Result<()> {
         anyhow::bail!("refusing to rewrite the database without --yes");
     }
 
+    let updated_since = match exclude_active_hours {
+        0 => None,
+        hours => {
+            let hours = i64::try_from(hours)
+                .ok()
+                .and_then(Duration::try_hours)
+                .ok_or_else(|| anyhow::anyhow!("--exclude-active-since-hours is too large"))?;
+            let cutoff = Utc::now()
+                .checked_sub_signed(hours)
+                .ok_or_else(|| anyhow::anyhow!("--exclude-active-since-hours is too large"))?;
+            Some(cutoff)
+        }
+    };
     let exclusions = CompactionExclusions {
         thread_ids: excluded_ids,
-        updated_since: (exclude_active_hours > 0)
-            .then(|| Utc::now() - Duration::hours(exclude_active_hours as i64)),
+        updated_since,
     };
     let file_bytes_before = std::fs::metadata(&db_path)?.len();
     let stats = agent::compact_threads_database(&db_path, vacuum, &exclusions)?;

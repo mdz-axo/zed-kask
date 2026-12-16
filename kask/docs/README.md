@@ -27,7 +27,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Diataxis sets | **16 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
 | Diagram records | **77 current records / 77 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
-| Derived ontology registry | **330 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (330 top-level entries; the `v0.42.3` tag has 326, so the corpus must be re-synced before re-cutting the release) |
+| Derived ontology registry | **333 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (333 top-level entries; the `v0.42.3` tag has 326, so the corpus must be re-synced before re-cutting the release) |
 | D-seam register | **D1–D138: 91 active + 14 removal; 33 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md) |
 
 **Corpus size (measured 2026-12-16):** 70 files total under `find kask/docs -type f | wc -l` — 69 Markdown documents plus the live `principle-constraints.yaml` inventory, at the 70-file working target and below the fewer-than-80 cap.
@@ -101,7 +101,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`reference/kask-settings.md`](reference/kask-settings.md) | Kask settings and environment reference. |
 | [`reference/lisp-eval-dialect.md`](reference/lisp-eval-dialect.md) | Sandboxed `lisp_eval` dialect and `form`/`env` contract. |
 | [`reference/ontology-bridge.md`](reference/ontology-bridge.md) | Published-vocabulary bridge, exact term resolver, and `onto_anchor` ladder. |
-| [`reference/native-ontologies.md`](reference/native-ontologies.md) | 89 pinned ontology source files, 330 derived concepts on `HEAD` (326 at `v0.42.3`), and ladder tiers. |
+| [`reference/native-ontologies.md`](reference/native-ontologies.md) | 89 pinned ontology source files, 333 derived concepts on `HEAD` (326 at `v0.42.3`), and ladder tiers. |
 | [`reference/upstream-rebase-process.md`](reference/upstream-rebase-process.md) | Upstream rebase process and removal principles for numbered D-seams. |
 
 ## Diagrams

@@ -21,6 +21,13 @@ slow-timeout = { period = "60s", terminate-after = 1 }
 filter = "package(hkask-storage)"
 test-group = "sequential-db-tests"
 
+# The DME gate suite evaluates every declared case in one test: measured 20s
+# alone and >60s under the full parallel kask suite (2026-12-16). Give that
+# one CPU-bound test enough headroom without raising the global timeout.
+[[profile.kask.overrides]]
+filter = "package(hkask-lisp) and test(every_declared_case_returns_its_declared_verdict)"
+slow-timeout = { period = "180s", terminate-after = 1 }
+
 [test-groups]
 sequential-db-tests = { max-threads = 1 }
 
