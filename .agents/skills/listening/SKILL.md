@@ -91,7 +91,7 @@ Run the profile for the post's `kind`:
 | `nostr_follow_set` | `profiles/nostr-follow-set.md` |
 | `nostr_author` | `profiles/nostr-author.md` |
 | `nostr_wot` | Gated — no profile yet; do not dispatch (t14) |
-| `substack_rss` | Gated until t5 — no profile yet; do not dispatch |
+| `substack_rss` | `profiles/substack-rss.md` |
 | `newsletter_email` | Gated — no profile; requires the mailbox provider/scope decision (t12) |
 | `rss` | Gated — no profile yet; do not dispatch |
 | `web` | Gated — no profile yet; do not dispatch |
@@ -159,6 +159,9 @@ command.
 - A `nostr_wot` post with no observer/perspective: keep it disabled until the
   operator selects one.
 - A Substack post with `kind: substack_rss` and no `feed_url`: reject the post.
+- A Substack feed that fails discovery/test: keep the post disabled for
+  rotation, record the failure in runtime state, and report it; never
+  substitute a scraped HTML page for the feed.
 - A newsletter post with no `credential_ref`: reject the post.
 - A post whose kind has no implemented profile: report it as gated and do not
   dispatch; never follow a dangling profile reference.
