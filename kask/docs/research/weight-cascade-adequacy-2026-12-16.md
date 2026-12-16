@@ -56,6 +56,26 @@ DesignSpec, a preregistration, or evidence of a training/efficacy result.
   empirical substrate, no computable primary contrast yet, no precision basis,
   incomplete adjudication semantics, and uninstantiated governance roles.
 
+## Trainer and artifact reconnaissance
+
+- `aprender-train` 0.78.0 is available on crates.io (MIT, Rust 1.87). It
+  advertises autograd, LoRA/QLoRA, GGUF export, and Qwen-family code. GGUF
+  export and Qwen-family support do not establish GGUF-as-training-input or
+  Qwen3.5-0.8B compatibility; both remain unverified.
+- The local llama.cpp `examples/training/finetune.cpp` is an unbuilt,
+  FP32-oriented WIP example. It is not a qualified training route.
+- No clean base Qwen3.5-0.8B GGUF was found. The local Qwen3.5-0.8B files are
+  edited or patched artifacts. Available base GGUFs are quantized Ollama
+  imports (Qwen3-Reranker-0.6B Q8_0, PapersRAG-1.5B Q4_K_M,
+  MiroThinker-1.7-mini Q4_K_M, Bonsai-8B Q4_K_M, Fortytwo-14B Q4_K_M), whose
+  official identity, license, architecture support, and training suitability
+  remain unqualified.
+- The 2026-10-17 operator ruling in
+  `.agents/skills/self-improvement/SKILL.md:12,62` makes parameter updates
+  out of scope and records removal of the training server, `lora-training`
+  skill, and adapter lifecycle. The 2026-12-16 approval in principle must
+  explicitly supersede that ruling before training work begins.
+
 ## Current blockers
 
 1. Explicit confirmation that the 2026-10-17 parameter-update scope ruling is
@@ -68,6 +88,10 @@ DesignSpec, a preregistration, or evidence of a training/efficacy result.
    Phase 1 freezes its instrument baseline.
 4. An independent grounding auditor with no S1–S7 authorship or execution
    role before Phase 4 interpretation.
+
+## Commit
+
+Initial research note and index entry: `c7246589e5`.
 
 ## Artifact map
 
