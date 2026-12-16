@@ -28,6 +28,7 @@ pub mod convert;
 pub mod edit;
 pub mod gguf;
 pub mod gguf_writer;
+pub mod hf_map;
 pub mod lora;
 pub mod mt;
 pub mod probe;
