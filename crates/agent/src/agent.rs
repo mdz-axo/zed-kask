@@ -2213,9 +2213,7 @@ impl NativeAgent {
         draft_prompt: Option<Vec<acp_v2::ContentBlock>>,
         cx: &mut Context<Self>,
     ) {
-        log::error!(
-            "[delegation-debug] release_session session_id={session_id:?} acp_thread_id={acp_thread_id:?}"
-        );
+        log::debug!("release_session session_id={session_id:?} acp_thread_id={acp_thread_id:?}");
         let Some(session) = self.sessions.get(session_id) else {
             return;
         };
@@ -3141,26 +3139,23 @@ impl NativeAgentConnection {
                                 context: _,
                                 kind,
                             }) => {
-                                log::error!(
-                                    "[delegation-debug] handle_thread_events received authorization tool_call_id={:?} kind={kind:?}",
+                                log::debug!(
+                                    "handle_thread_events received authorization acp_thread={:?} tool_call_id={:?} kind={kind:?}",
+                                    acp_thread.entity_id(),
                                     tool_call.tool_call_id
                                 );
                                 let request_result = acp_thread.update(cx, |thread, cx| {
                                     thread.request_tool_call_update_authorization(
                                         tool_call, options, kind, cx,
                                     )
-                                });
-                                let request_result = match request_result {
-                                    Ok(result) => result,
-                                    Err(error) => {
-                                        log::error!(
-                                            "[delegation-debug] acp_thread update failed: {error:?}"
-                                        );
-                                        return Err(error.into());
-                                    }
-                                };
-                                log::error!(
-                                    "[delegation-debug] request_tool_call_update_authorization is_ok={}",
+                                })?;
+                                if let Err(error) = &request_result {
+                                    log::debug!(
+                                        "request_tool_call_update_authorization failed: {error:?}"
+                                    );
+                                }
+                                log::debug!(
+                                    "request_tool_call_update_authorization is_ok={}",
                                     request_result.is_ok()
                                 );
                                 match request_result {
@@ -3177,14 +3172,14 @@ impl NativeAgentConnection {
                                                     )
                                                 }
                                                 acp_thread::RequestPermissionOutcome::Cancelled => {
-                                                    log::error!(
-                                                        "[delegation-debug] authorization outcome cancelled"
+                                                    log::debug!(
+                                                        "authorization outcome cancelled"
                                                     );
                                                     return;
                                                 }
                                             };
-                                            log::error!(
-                                                "[delegation-debug] authorization outcome selected option={:?}",
+                                            log::debug!(
+                                                "authorization outcome selected option={:?}",
                                                 outcome.option_id
                                             );
                                             response

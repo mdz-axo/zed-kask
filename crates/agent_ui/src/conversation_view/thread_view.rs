@@ -12421,8 +12421,31 @@ impl ThreadView {
             window,
             cx,
         );
+        // A durable spawn_agent approval is a legacy tool-call authorization,
+        // not a generic permission. The subagent card must surface it; without
+        // these buttons the prompt is installed but invisible in the panel.
+        let permission_buttons = tool_call
+            .authorization_id()
+            .and_then(|id| self.thread.read(cx).permission_request(id))
+            .map(|request| {
+                self.render_permission_buttons(
+                    self.thread.read(cx).session_id().clone(),
+                    self.is_first_tool_call(active_session_id, &tool_call.id, cx),
+                    request,
+                    entry_ix,
+                    focus_handle,
+                    self.sandbox_confusables_block_allow(tool_call, cx),
+                    cx,
+                )
+                .debug_selector(|| format!("subagent-permission-buttons-{}", tool_call.id.0))
+            });
 
-        v_flex().mx_5().my_1p5().gap_3().child(content)
+        v_flex()
+            .mx_5()
+            .my_1p5()
+            .gap_3()
+            .child(content)
+            .children(permission_buttons)
     }
 
     fn render_subagent_card(

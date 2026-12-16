@@ -9878,6 +9878,177 @@ pub(crate) mod tests {
         );
     }
 
+    struct DelegationTestHost;
+
+    impl agent::NativeGoalHost for DelegationTestHost {
+        fn prepare_delegation(
+            &self,
+            _actor: hkask_types::WebID,
+            _native_thread_actor: bool,
+            contract: &hkask_kata_kanban::DelegationContract,
+        ) -> Result<agent::NativeDelegationPrompt, String> {
+            Ok(agent::NativeDelegationPrompt {
+                message: "Approve the exact synthetic delegation envelope".into(),
+                board_id: "board-1".into(),
+                goal_id: "goal-1".into(),
+                spec_digest: contract.task.specification_digest.clone(),
+            })
+        }
+
+        fn prepare(
+            &self,
+            _goal_id: &str,
+            _actor: hkask_types::WebID,
+            _evidence: &[agent::NativeGoalEvidence],
+            _correction: bool,
+        ) -> Result<agent::NativeGoalPrompt, String> {
+            Err("unused".into())
+        }
+
+        fn submit(
+            &self,
+            _submission: agent::NativeGoalSubmission,
+        ) -> Result<serde_json::Value, String> {
+            Err("unused".into())
+        }
+    }
+
+    struct PanelTestEnvironment;
+
+    impl agent::ThreadEnvironment for PanelTestEnvironment {
+        fn create_terminal(
+            &self,
+            _command: String,
+            _extra_env: Vec<(String, String)>,
+            _cwd: Option<PathBuf>,
+            _output_byte_limit: Option<u64>,
+            _sandbox_wrap: Option<acp_thread::SandboxWrap>,
+            _cx: &mut gpui::AsyncApp,
+        ) -> Task<Result<Rc<dyn agent::TerminalHandle>>> {
+            Task::ready(Err(anyhow::anyhow!("unused")))
+        }
+
+        fn create_subagent(
+            &self,
+            _label: String,
+            _model: Option<acp_thread::AgentModelId>,
+            _prompt_variant: agent::harness_profile::PromptVariant,
+            _isolate_memory: bool,
+            _cx: &mut App,
+        ) -> Result<Rc<dyn agent::SubagentHandle>> {
+            Err(anyhow::anyhow!("unused"))
+        }
+    }
+
+    #[gpui::test]
+    async fn test_curator_spawn_agent_action_choice_renders_in_agent_panel(
+        cx: &mut TestAppContext,
+    ) {
+        use language_model::{
+            LanguageModelCompletionEvent, LanguageModelToolUse, LanguageModelToolUseInput,
+        };
+
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        let (server, fake_provider) = cx.update(|cx| {
+            let fake_provider = language_model::LanguageModelRegistry::test(cx);
+            <dyn fs::Fs>::set_global(fs.clone(), cx);
+            let thread_store = cx.new(|cx| ThreadStore::new(cx));
+            (
+                agent::CuratorAgentServer::new(fs, thread_store),
+                fake_provider,
+            )
+        });
+        let (conversation_view, cx) = setup_conversation_view(server, cx).await;
+        add_to_workspace_with_size(conversation_view.clone(), true, cx);
+        let native_thread = conversation_view
+            .read_with(cx, |view, cx| view.as_native_thread(cx))
+            .expect("native curator thread");
+        let model = fake_provider.model("fake");
+        native_thread.update(cx, |thread, cx| {
+            thread.set_model(model.clone(), cx);
+            thread.remove_tool("spawn_agent");
+            thread.add_tool(agent::SpawnAgentTool::new_with_native_goal_host(
+                Rc::new(PanelTestEnvironment),
+                Arc::new(DelegationTestHost),
+            ));
+        });
+        let thread_view = active_thread(&conversation_view, cx);
+        let (session_id, acp_thread) =
+            thread_view.read_with(cx, |view, _| (view.session_id.clone(), view.thread.clone()));
+
+        message_editor(&conversation_view, cx).update_in(cx, |editor, window, cx| {
+            editor.set_text("delegate", window, cx);
+        });
+        thread_view.update_in(cx, |view, window, cx| view.send(window, cx));
+        cx.run_until_parked();
+
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../kask/registry/evals/kanban-task-management/delegation/stage-a/base/contract.co-managed.json"
+        ))
+        .expect("contract fixture");
+        let input = json!({
+            "label": "Synthetic worker",
+            "message": "bounded work",
+            "prompt_variant": "full",
+            "isolate_memory": true,
+            "report_contract": true,
+            "delegation_contract": contract,
+        });
+        let request = fake_provider
+            .pending_completions_for(&model)
+            .pop()
+            .expect("model request");
+        fake_provider.send_event(
+            &model,
+            &request,
+            LanguageModelCompletionEvent::ToolUse(LanguageModelToolUse {
+                id: "spawn-1".into(),
+                name: "spawn_agent".into(),
+                raw_input: input.to_string(),
+                input: LanguageModelToolUseInput::Json(input),
+                is_input_complete: true,
+                thought_signature: None,
+            }),
+        );
+        fake_provider.end_stream(&model, &request);
+        cx.run_until_parked();
+
+        let pending = thread_view.read_with(cx, |view, cx| {
+            view.conversation
+                .read(cx)
+                .pending_permission_request_for_session(&session_id, cx)
+                .map(|request| request.id)
+        });
+        assert!(
+            pending.is_some(),
+            "the agent panel conversation must observe the pending ActionChoice"
+        );
+        assert!(
+            acp_thread.read_with(cx, |thread, _| {
+                thread.pending_permission_requests().any(|request| {
+                    request.legacy_kind() == Some(acp_thread::AuthorizationKind::ActionChoice)
+                })
+            }),
+            "the AcpThread must hold the ActionChoice request"
+        );
+        let tool_call_ids = acp_thread.read_with(cx, |thread, _| {
+            thread
+                .entries()
+                .iter()
+                .filter_map(|entry| match entry {
+                    acp_thread::AgentThreadEntry::ToolCall(call) => Some(call.id.0.to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
+        let permission_buttons = cx.debug_bounds("subagent-permission-buttons-1:spawn-1");
+        assert!(
+            permission_buttons.is_some(),
+            "the spawn_agent subagent card must render the pending ActionChoice buttons; tool calls: {tool_call_ids:?}"
+        );
+    }
+
     #[gpui::test]
     async fn test_permission_notification_rearms_after_authorization(cx: &mut TestAppContext) {
         init_test(cx);
