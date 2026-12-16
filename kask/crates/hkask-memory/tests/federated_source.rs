@@ -482,6 +482,7 @@ fn materialized_spec(
         release_tag: None,
         expected_dimensions,
         expected_passage_count,
+        index_name: "fine".to_string(),
         database_sha256: Some(sha256_file(receipt_database_path)?),
         bundle_key: bundle_key.to_string(),
         assets: vec![BundleAsset {
