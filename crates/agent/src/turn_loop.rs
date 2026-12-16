@@ -1031,9 +1031,12 @@ pub(crate) async fn run_turn(
             return Ok(());
         }
         if model_requests >= crate::thread::MAX_MODEL_REQUESTS_PER_TURN {
+            let thread_id = this
+                .read_with(cx, |thread, _| thread.id().to_string())
+                .unwrap_or_default();
             log::warn!(
                 target: "agent.thread",
-                "Turn stopped after {model_requests} model requests without an end turn"
+                "[thread {thread_id}] Turn stopped after {model_requests} model requests without an end turn"
             );
             event_stream.send_stop(acp_v2::StopReason::MaxTurnRequests);
             return Ok(());

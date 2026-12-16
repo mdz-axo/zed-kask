@@ -62,7 +62,10 @@ use settings::{
 };
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
-use std::{cell::RefCell, ops::ControlFlow};
+use std::{
+    cell::{Cell, RefCell},
+    ops::ControlFlow,
+};
 use std::{
     collections::BTreeMap,
     marker::PhantomData,
@@ -4241,7 +4244,12 @@ impl Thread {
                 match turn_result {
                     Ok(()) => {
                         log::debug!("Turn execution completed");
-                        event_stream.send_stop(acp_v2::StopReason::EndTurn);
+                        // The inner turn loop may already have sent a specific
+                        // terminal stop (e.g. MaxTurnRequests). Emit EndTurn only
+                        // when it did not, so the UI sees one terminal reason.
+                        if !event_stream.stop_was_sent() {
+                            event_stream.send_stop(acp_v2::StopReason::EndTurn);
+                        }
 
                         // Turn-end hooks: native-first sensor, claim gate, title pragma.
                         // Hooks fire for every terminal state (Completed here;
@@ -9377,6 +9385,10 @@ pub(crate) struct ThreadEventStream {
     sender: mpsc::UnboundedSender<Result<ThreadEvent>>,
     active_compaction: Rc<RefCell<Option<acp_thread::ContextCompactionId>>>,
     lisp_completions: Rc<RefCell<Vec<oneshot::Receiver<()>>>>,
+    /// Set once a terminal Stop has been sent on this per-turn stream, so the
+    /// outer turn wrapper does not append a second EndTurn after a specific
+    /// stop reason (e.g. MaxTurnRequests).
+    stop_sent: Rc<Cell<bool>>,
 }
 
 /// The user-visible memory leg for automatic turn ingestion. Private
@@ -9454,6 +9466,7 @@ impl ThreadEventStream {
             sender,
             active_compaction: Rc::default(),
             lisp_completions: Rc::default(),
+            stop_sent: Rc::default(),
         }
     }
 
@@ -9617,9 +9630,14 @@ impl ThreadEventStream {
     }
 
     pub(crate) fn send_stop(&self, reason: acp_v2::StopReason) {
+        self.stop_sent.set(true);
         self.sender
             .unbounded_send(Ok(ThreadEvent::Stop(reason)))
             .ok();
+    }
+
+    pub(crate) fn stop_was_sent(&self) -> bool {
+        self.stop_sent.get()
     }
 
     fn send_canceled(&self) {

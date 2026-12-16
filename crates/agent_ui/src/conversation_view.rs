@@ -2238,6 +2238,31 @@ impl ConversationView {
                     }
                     return;
                 }
+                // Unlike MaxTokens/Refusal/Error, AcpThread has no native error path
+                // for MaxTurnRequests — it only emits Stopped. Native threads
+                // do not use reported activity, so this arm must not be gated
+                // on `uses_reported_activity()` or the stop stays silent.
+                if *stop_reason == Some(acp_v2::StopReason::MaxTurnRequests) {
+                    if let Some(active) = self.thread_view(&session_id) {
+                        active.update(cx, |active, cx| {
+                            active.message_queue.pause();
+                            active.handle_thread_error(
+                                anyhow!(
+                                    "Agent stopped at the per-turn model request limit. Send a message to continue."
+                                ),
+                                cx,
+                            );
+                        });
+                    }
+                    if !is_subagent {
+                        self.notify_with_sound(
+                            "Agent stopped at the per-turn request limit — send a message to continue",
+                            window,
+                            cx,
+                        );
+                    }
+                    return;
+                }
                 if *stop_reason == Some(acp_v2::StopReason::Refusal)
                     && thread.read(cx).uses_reported_activity()
                 {
@@ -19254,6 +19279,56 @@ pub(crate) mod tests {
                 "Expected ThreadError::MaxOutputTokens, got: {:?}",
                 error.is_some()
             );
+        });
+    }
+
+    #[gpui::test]
+    async fn test_max_turn_requests_error_is_rendered(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let connection = StubAgentConnection::new();
+
+        let (conversation_view, cx) =
+            setup_conversation_view(StubAgentServer::new(connection.clone()), cx).await;
+
+        let message_editor = message_editor(&conversation_view, cx);
+        message_editor.update_in(cx, |editor, window, cx| {
+            editor.set_text("Some prompt", window, cx);
+        });
+        active_thread(&conversation_view, cx)
+            .update_in(cx, |view, window, cx| view.send(window, cx));
+
+        let session_id = conversation_view.read_with(cx, |view, cx| {
+            view.active_thread()
+                .unwrap()
+                .read(cx)
+                .thread
+                .read(cx)
+                .session_id()
+                .clone()
+        });
+
+        cx.run_until_parked();
+
+        cx.update(|_, _cx| {
+            connection.end_turn(session_id, acp_v1::StopReason::MaxTurnRequests);
+        });
+
+        cx.run_until_parked();
+
+        conversation_view.read_with(cx, |conversation_view, cx| {
+            let state = conversation_view.active_thread().unwrap();
+            let error = &state.read(cx).thread_error;
+            match error {
+                Some(ThreadError::Other { message, .. }) => assert!(
+                    message.contains("per-turn model request limit"),
+                    "unexpected error message: {message}"
+                ),
+                other => panic!(
+                    "Expected ThreadError::Other with the request-limit message, got: {:?}",
+                    other.is_some()
+                ),
+            }
         });
     }
 

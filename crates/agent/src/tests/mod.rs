@@ -5543,6 +5543,10 @@ async fn test_non_streaming_tool_partial_input_then_clean_eof_gets_user_canceled
         ..
     } = setup(cx, TestModel::Fake).await;
 
+    thread.update(cx, |thread, _cx| {
+        thread.add_tool(EchoTool);
+    });
+
     let mut events = thread
         .update(cx, |thread, cx| {
             thread.send(ClientUserMessageId::new(), ["Use the echo tool"], cx)
