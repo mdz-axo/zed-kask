@@ -11,7 +11,9 @@ Audit and harden a service for real production. The unit of work is one
 in-scope service and its outbound integration points; the loop ends when
 every integration point has explicit timeout/retry/breaker/bulkhead
 decisions, a capacity estimate and a deploy/rollback plan are recorded,
-`cargo test` and clippy pass, and no critical finding remains open. The
+`cargo test` shows no new failure against the pre-hardening baseline
+recorded in step 3, clippy passes, superseded code named by a decision
+is removed and verified gone, and no critical finding remains open. The
 loop is bounded: at most 3 iterations, then stop and report what is still
 open rather than implying readiness.
 
@@ -25,6 +27,14 @@ open rather than implying readiness.
   for back-of-envelope QPS, peak, and storage estimates.
 - Wondel.ai `release-it` and `system-design` (MIT, commit `436074a`) —
   implementation examples only, never authority.
+- Yuan et al., *RepoClean: Evaluating Coding Agents on Repository-Level
+  Obsolete Code Cleanup* (arXiv:2611.30350, 2026) — evidence source for
+  the removal and regression clauses only, never a pattern authority:
+  agents delete 28–37 percentage points less obsolete code when cleanup
+  is not explicitly instructed, agent self-tests can reinforce rather
+  than expose deletion errors, and repair coexists with regression in 72
+  of 115 regressing runs. A Python-repo benchmark; transfer to this
+  Rust loop is inferential.
 
 Ontology anchors (resolve with `onto_anchor` at use time): **fault
 tolerance** (CSO domain supplement), **observability** (CSO),
@@ -42,8 +52,10 @@ ontology definitions; this skill mints no ontology terms.
   test/clippy baseline.
 - **Target condition:** every in-scope integration point has explicit
   timeout/retry/breaker/bulkhead decisions; a capacity estimate is
-  recorded; a health/observability and rollback plan is recorded; tests
-  and clippy pass; no open critical findings.
+  recorded; a health/observability and rollback plan is recorded; the
+  test suite shows no new failure against the recorded pre-hardening
+  baseline and clippy passes; every superseded mechanism named by a
+  decision is deleted and verified gone; no open critical findings.
 
 ## When to Use
 
@@ -82,7 +94,7 @@ check signals are D and never the model's self-score.
 |------|------|-----------------|
 | 1 Intake | P | Operator confirms scope, SLOs, and explicit unknowns; the `intake` render is D feeding P. |
 | 2 Audit | P | Operator critique plus file:line evidence for every finding; the `audit` render is D feeding P. |
-| 3 Harden | P + D | `tdd` drives red→green at confirmed seams; `cargo test` is the D oracle. The `harden` render is D feeding P. |
+| 3 Harden | P + D | `tdd` drives red→green at confirmed seams; the pre-edit `cargo test` baseline record and the post-change run are the D oracle. The `harden` render is D feeding P. |
 | 4 Capacity/release | P + D | Human gates on SLOs, thresholds, capacity assumptions, and rollback; PR-2 recomputes the arithmetic in step 5. The `capacity` render is D feeding P. |
 | 5 Verify | D | `cargo test`, `cargo clippy`, and `lisp_eval` gates PR-1/PR-2/PR-3. The `verify` render is D feeding P; it computes counts from the supplied arrays and does not branch the loop. |
 | 6 Act | D | PR-3 branches `done` / `iterate` / `stop-and-report`; maximum 3 iterations. |
@@ -135,7 +147,11 @@ abort and do not silently skip the failed check.
 3. Following the template, emit `findings` and `audit_rows`. One audit row
    per integration point records explicit timeout, bounded-retry/backoff,
    circuit-breaker, bulkhead, health-check, and observability decisions.
-   A missing decision is a finding, not an assumption.
+   A missing decision is a finding, not an assumption. When a gap exists
+   because an ad-hoc mechanism already does the job badly (an unbounded
+   retry loop, a hand-rolled timeout), name what the confirmed decision
+   will replace in the finding's `replaces` field with file:line — the
+   harden phase deletes it and the verify phase checks that it is gone.
 4. If a finding is really a data-layer or security concern, route it to
    `data-systems-correctness` or `security-audit` instead of absorbing it
    here.
@@ -152,17 +168,30 @@ abort and do not silently skip the failed check.
    }
    ```
 
-2. Apply the confirmed decisions at real code seams: explicit timeouts,
+2. Before the first edit: confirm the working tree carries no unrelated
+   uncommitted changes (`git status`); a tree holding others' edits is
+   reported and hardening waits — never stash, restore, or revert around
+   it (repo `.rules` shared-tree discipline). Then run `cargo test` for
+   the touched crates and transcribe the failing test names verbatim
+   into `baseline_failures` (empty when green) — the regression baseline
+   PR-1 gates on, carried unchanged across PR-3 iterations.
+3. Apply the confirmed decisions at real code seams: explicit timeouts,
    bounded retries with backoff (and jitter where the client supports it),
-   circuit breakers, bulkheads, and health checks. Keep changes surgical
+   circuit breakers, bulkheads, and health checks. When a decision
+   replaces an existing mechanism, delete the superseded code, its
+   imports, references, and helpers in the same change (P5.5) and name
+   it in the change record (`replaces`) — the old path does not stay
+   alive beside the new one. Keep changes surgical
    and consistent with the surrounding code. Do not execute chaos or
    failure injection.
-3. Add tests at confirmed seams through the `tdd` skill: one failing test
+4. Add tests at confirmed seams through the `tdd` skill: one failing test
    (red), the minimal change, then green. Tests assert the stability
    decision (for example: the call times out, the retry budget is
    bounded, the breaker opens, the bulkhead rejects), not a mock's
-   existence.
-4. Emit `changes` and `tests`.
+   existence — and never only that an interface is absent or present:
+   the pre-existing suite is the primary oracle, agent-written tests
+   are secondary evidence.
+5. Emit `changes`, `tests`, and `baseline_failures`.
 
 ### 4. Capacity/release (Do)
 
@@ -197,37 +226,58 @@ abort and do not silently skip the failed check.
 
 1. Run `cargo test` and `cargo clippy` for the touched crates (per repo
    `.rules`; use the repo clippy entry when one is prescribed). Record
-   the actual exit codes and summaries. `tests_passed` is `1` only when
-   `cargo test` exits 0; `clippy_exit` is clippy's real exit code.
-2. Call `lisp_eval` for **PR-1** (coverage and machine-check gate):
+   the actual exit codes and summaries. Transcribe the failing test
+   names from the `cargo test` output verbatim into `final_failures`;
+   `baseline_failures` is the step 3 record. `clippy_exit` is clippy's
+   real exit code. A test that passed at baseline and fails now is an
+   automatic critical finding; a baseline failure that persists is named
+   in the report as pre-existing, never silently absorbed.
+2. For every change that named `replaces`, confirm the superseded code
+   is actually gone — read the diff or the touched files, not just the
+   test results. Passing tests do not establish removal; a partial or
+   missing removal is an open finding.
+3. Call `lisp_eval` for **PR-1** (coverage and machine-check gate):
 
-   - form: `(begin (define ips (if (listp integration_points) integration_points (list))) (define rows (if (listp audit_rows) audit_rows (list))) (define findings (if (listp open_findings) open_findings (list))) (define critical (lambda (xs) (if (is_null xs) 0 (+ (if (string= (assoc "severity" (car xs)) "critical") 1 0) (critical (cdr xs)))))) (define same-id (lambda (a b) (and (stringp a) (stringp b) (string= a b)))) (define ip-name (lambda (ip) (assoc "name" ip))) (define valid-name (lambda (ip) (let ((n (ip-name ip))) (and (stringp n) (not (string= n "")))))) (define all-valid-names (lambda (xs) (if (is_null xs) true (and (valid-name (car xs)) (all-valid-names (cdr xs)))))) (define name-known (lambda (n xs) (if (is_null xs) false (or (same-id n (ip-name (car xs))) (name-known n (cdr xs)))))) (define unique-names (lambda (xs) (if (is_null xs) true (and (not (name-known (ip-name (car xs)) (cdr xs))) (unique-names (cdr xs)))))) (define covered (lambda (ip xs) (if (is_null xs) false (if (and (same-id (assoc "integration_point" (car xs)) (ip-name ip)) (eq (assoc "audited" (car xs)) true)) true (covered ip (cdr xs)))))) (define all-covered (lambda (xs ys) (if (is_null xs) true (and (covered (car xs) ys) (all-covered (cdr xs) ys))))) (define known (lambda (row xs) (if (is_null xs) false (if (same-id (assoc "integration_point" row) (ip-name (car xs))) true (known row (cdr xs)))))) (define all-known (lambda (xs ys) (if (is_null xs) true (and (known (car xs) ys) (all-known (cdr xs) ys))))) (and (listp integration_points) (listp audit_rows) (listp open_findings) (all-valid-names ips) (unique-names ips) (= (length rows) (length ips)) (all-covered ips rows) (all-known rows ips) (= (critical findings) 0) (numberp tests_passed) (= tests_passed 1) (numberp clippy_exit) (= clippy_exit 0)))`
-   - env: `{ "integration_points": <step 1 integration_points>, "audit_rows": <array of audit rows>, "open_findings": <array of open findings>, "tests_passed": <int>, "clippy_exit": <int> }`
+   - form: `(begin (define ips (if (listp integration_points) integration_points (list))) (define rows (if (listp audit_rows) audit_rows (list))) (define findings (if (listp open_findings) open_findings (list))) (define critical (lambda (xs) (if (is_null xs) 0 (+ (if (string= (assoc "severity" (car xs)) "critical") 1 0) (critical (cdr xs)))))) (define same-id (lambda (a b) (and (stringp a) (stringp b) (string= a b)))) (define ip-name (lambda (ip) (assoc "name" ip))) (define valid-name (lambda (ip) (let ((n (ip-name ip))) (and (stringp n) (not (string= n "")))))) (define all-valid-names (lambda (xs) (if (is_null xs) true (and (valid-name (car xs)) (all-valid-names (cdr xs)))))) (define name-known (lambda (n xs) (if (is_null xs) false (or (same-id n (ip-name (car xs))) (name-known n (cdr xs)))))) (define unique-names (lambda (xs) (if (is_null xs) true (and (not (name-known (ip-name (car xs)) (cdr xs))) (unique-names (cdr xs)))))) (define covered (lambda (ip xs) (if (is_null xs) false (if (and (same-id (assoc "integration_point" (car xs)) (ip-name ip)) (eq (assoc "audited" (car xs)) true)) true (covered ip (cdr xs)))))) (define all-covered (lambda (xs ys) (if (is_null xs) true (and (covered (car xs) ys) (all-covered (cdr xs) ys))))) (define known (lambda (row xs) (if (is_null xs) false (if (same-id (assoc "integration_point" row) (ip-name (car xs))) true (known row (cdr xs)))))) (define all-known (lambda (xs ys) (if (is_null xs) true (and (known (car xs) ys) (all-known (cdr xs) ys))))) (define all-strings (lambda (xs) (if (is_null xs) true (and (stringp (car xs)) (all-strings (cdr xs)))))) (define in-baseline (lambda (n xs) (if (is_null xs) false (if (and (stringp (car xs)) (string= n (car xs))) true (in-baseline n (cdr xs)))))) (define no-new-failures (lambda (fs bs) (if (is_null fs) true (and (stringp (car fs)) (in-baseline (car fs) bs) (no-new-failures (cdr fs) bs))))) (and (listp integration_points) (listp audit_rows) (listp open_findings) (listp baseline_failures) (listp final_failures) (all-valid-names ips) (unique-names ips) (= (length rows) (length ips)) (all-covered ips rows) (all-known rows ips) (= (critical findings) 0) (all-strings baseline_failures) (no-new-failures final_failures baseline_failures) (numberp clippy_exit) (= clippy_exit 0)))`
+   - env: `{ "integration_points": <step 1 integration_points>, "audit_rows": <array of audit rows>, "open_findings": <array of open findings>, "baseline_failures": <step 3 failing-test names, verbatim>, "final_failures": <failing-test names from the step 5.1 run, verbatim>, "clippy_exit": <int> }`
 
-     The gate requires `integration_points`, `audit_rows`, and `open_findings`
-     to be arrays (JSON null and `[]` both decode to the empty list; scalar
+     The gate requires `integration_points`, `audit_rows`,
+     `open_findings`, `baseline_failures`, and `final_failures` to be
+     arrays (JSON null and `[]` both decode to the empty list; scalar
      non-list values fail closed), unique non-empty integration-point names,
      every integration point to have exactly one audited row, and every audit
      row to name a known integration point; it counts `critical` findings
-     in-form. The model never types those counts.
+     in-form and requires every `final_failures` entry to be a string
+     present in `baseline_failures` — no new test failure against the
+     recorded baseline, so a pass-to-fail regression fails the gate while
+     a persistent pre-existing failure does not. The model never types
+     those counts.
 
    - receipts:
 
      ```lisp-receipts
-     {"gate":"PR-1","case":"all-audited-clean","env":{"integration_points":[{"name":"db"},{"name":"stripe"}],"audit_rows":[{"integration_point":"db","audited":true},{"integration_point":"stripe","audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":true}
-     {"gate":"PR-1","case":"no-integration-points-clean","env":{"integration_points":[],"audit_rows":[],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":true}
-     {"gate":"PR-1","case":"duplicate-integration-point-names-fails","env":{"integration_points":[{"name":"db"},{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true},{"integration_point":"db","audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":false}
-     {"gate":"PR-1","case":"empty-integration-point-name-fails","env":{"integration_points":[{"name":""}],"audit_rows":[{"integration_point":"","audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":false}
-     {"gate":"PR-1","case":"non-list-integration-points-fails","env":{"integration_points":"oops","audit_rows":[],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":false}
-     {"gate":"PR-1","case":"non-list-open-findings-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":"oops","tests_passed":1,"clippy_exit":0},"expected":false}
-     {"gate":"PR-1","case":"omitted-integration-point-fails","env":{"integration_points":[{"name":"db"},{"name":"stripe"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":false}
-     {"gate":"PR-1","case":"duplicate-row-masks-missing-fails","env":{"integration_points":[{"name":"db"},{"name":"stripe"}],"audit_rows":[{"integration_point":"db","audited":true},{"integration_point":"db","audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":false}
-     {"gate":"PR-1","case":"unaudited-dependency-fails","env":{"integration_points":[{"name":"db"},{"name":"stripe"}],"audit_rows":[{"integration_point":"db","audited":true},{"integration_point":"stripe","audited":false}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":false}
-     {"gate":"PR-1","case":"open-critical-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[{"severity":"critical"}],"tests_passed":1,"clippy_exit":0},"expected":false}
-     {"gate":"PR-1","case":"clippy-failure-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":101},"expected":false}
+     {"gate":"PR-1","case":"all-audited-clean","env":{"integration_points":[{"name":"db"},{"name":"stripe"}],"audit_rows":[{"integration_point":"db","audited":true},{"integration_point":"stripe","audited":true}],"open_findings":[],"baseline_failures":[],"final_failures":[],"clippy_exit":0},"expected":true}
+     {"gate":"PR-1","case":"no-integration-points-clean","env":{"integration_points":[],"audit_rows":[],"open_findings":[],"baseline_failures":[],"final_failures":[],"clippy_exit":0},"expected":true}
+     {"gate":"PR-1","case":"red-baseline-persistent-failure-passes","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":["test_a","test_b"],"final_failures":["test_a"],"clippy_exit":0},"expected":true}
+     {"gate":"PR-1","case":"new-failure-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":["test_a"],"final_failures":["test_a","test_b"],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"green-baseline-any-failure-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":[],"final_failures":["test_x"],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"null-failure-lists-decode-empty-clean","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":null,"final_failures":null,"clippy_exit":0},"expected":true}
+     {"gate":"PR-1","case":"red-baseline-all-fixed-passes","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":["test_a","test_b"],"final_failures":[],"clippy_exit":0},"expected":true}
+     {"gate":"PR-1","case":"duplicate-integration-point-names-fails","env":{"integration_points":[{"name":"db"},{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true},{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":[],"final_failures":[],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"empty-integration-point-name-fails","env":{"integration_points":[{"name":""}],"audit_rows":[{"integration_point":"","audited":true}],"open_findings":[],"baseline_failures":[],"final_failures":[],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"non-list-integration-points-fails","env":{"integration_points":"oops","audit_rows":[],"open_findings":[],"baseline_failures":[],"final_failures":[],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"non-list-open-findings-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":"oops","baseline_failures":[],"final_failures":[],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"non-list-baseline-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":"oops","final_failures":[],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"non-string-baseline-entry-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":["test_a",7],"final_failures":["test_a"],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"non-string-final-entry-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":["test_a"],"final_failures":["test_a",5],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"omitted-integration-point-fails","env":{"integration_points":[{"name":"db"},{"name":"stripe"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":[],"final_failures":[],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"duplicate-row-masks-missing-fails","env":{"integration_points":[{"name":"db"},{"name":"stripe"}],"audit_rows":[{"integration_point":"db","audited":true},{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":[],"final_failures":[],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"unaudited-dependency-fails","env":{"integration_points":[{"name":"db"},{"name":"stripe"}],"audit_rows":[{"integration_point":"db","audited":true},{"integration_point":"stripe","audited":false}],"open_findings":[],"baseline_failures":[],"final_failures":[],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"open-critical-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[{"severity":"critical"}],"baseline_failures":[],"final_failures":[],"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"clippy-failure-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":[],"final_failures":[],"clippy_exit":101},"expected":false}
      ```
 
-3. Call `lisp_eval` for **PR-2** (capacity arithmetic gate). Map the
+4. Call `lisp_eval` for **PR-2** (capacity arithmetic gate). Map the
    `capacity_model` fields to the gate's reported inputs:
    `reported_avg = capacity_model.avg_qps`,
    `reported_peak = capacity_model.peak_qps`, and
@@ -246,7 +296,7 @@ abort and do not silently skip the failed check.
      {"gate":"PR-2","case":"peak-multiplier-below-one-fails","env":{"dau":86400,"actions":1,"peak_mult":0,"records_per_day":1000,"record_bytes":500,"retention_days":30,"reported_avg":1.0,"reported_peak":0.0,"reported_storage":15000000},"expected":false}
      ```
 
-4. Call `lisp_eval` for **PR-3** (loop control). `iteration` is 1-based;
+5. Call `lisp_eval` for **PR-3** (loop control). `iteration` is 1-based;
    the maximum is 3:
 
    - form: `(if (and (listp open_findings) (numberp iteration) (>= iteration 1)) (let ((n (length open_findings))) (cond ((= n 0) "done") ((>= iteration 3) "stop-and-report") (t "iterate"))) "invalid")`
@@ -264,7 +314,7 @@ abort and do not silently skip the failed check.
      {"gate":"PR-3","case":"non-list-findings-invalid","env":{"open_findings":-1,"iteration":1},"expected":"invalid"}
      ```
 
-5. Render `production-readiness/verify` to assemble the record:
+6. Render `production-readiness/verify` to assemble the record:
 
    ```json
    {
@@ -272,7 +322,8 @@ abort and do not silently skip the failed check.
      "audit_rows": [<step 2 audit_rows, updated after hardening>],
      "capacity_model": <step 4 capacity_model>,
      "test_results": {
-       "tests_passed": <0 or 1>,
+       "baseline_failures": [<step 3 failing-test names, verbatim>],
+       "final_failures": [<failing-test names from the step 5.1 run>],
        "clippy_exit": <cargo clippy exit code>,
        "pr_1": <PR-1 boolean>,
        "pr_2": <PR-2 boolean>,
@@ -286,18 +337,20 @@ abort and do not silently skip the failed check.
    ```
 
    It emits `verification` and `open_findings`. PR-1 is evaluated over
-   `integration_points` and `audit_rows` plus the `verification` object's
-   `tests_passed` and `clippy_exit`; PR-2 over the capacity inputs and the
-   mapped `reported_*` values. PR-3 is authoritative; the render does not
-   branch the loop.
+   `integration_points` and `audit_rows` plus the recorded
+   `baseline_failures`/`final_failures` and `clippy_exit`; PR-2 over the
+   capacity inputs and the mapped `reported_*` values. PR-3 is
+   authoritative; the render does not branch the loop.
 
 ### 6. Act
 
 - **PR-3 `done`:** deliver the report: scope, integration-point audit
   rows, changes and tests, capacity model, release/rollback plan,
-  `cargo test`/clippy evidence, PR-1/PR-2 `true`, and PR-3 `done`. Run
-  `grounding-verify` over the report's load-bearing claims (citations,
-  arithmetic, capacity numbers) before delivery.
+  `cargo test`/clippy evidence with the baseline-vs-final failure
+  comparison (naming any pre-existing failure that persists), removal
+  verification for every `replaces`, PR-1/PR-2 `true`, and PR-3 `done`.
+  Run `grounding-verify` over the report's load-bearing claims
+  (citations, arithmetic, capacity numbers) before delivery.
 - **PR-3 `iterate`:** carry `open_findings` into the next iteration.
   Re-enter step 2 when audit rows or decisions are incomplete, or step 3
   when hardening or tests are incomplete. Increment `iteration`; do not
@@ -325,10 +378,10 @@ abort and do not silently skip the failed check.
 | Template | Purpose |
 |----------|---------|
 | `intake.j2` | Scope the service for production readiness: identify in-scope flows, enumerate outbound integration points, capture load reality and SLO context, and surface explicit unknowns; this is an LLM-bearing prompt and the render itself is deterministic. |
-| `audit.j2` | Audit each in-scope integration point for explicit timeouts, bounded retries with backoff, circuit breakers, bulkheads, health checks, and observability, emitting findings and audit rows with file:line evidence; this is an LLM-bearing prompt and the render itself is deterministic. |
-| `harden.j2` | Apply confirmed audit decisions at real code seams — timeouts, bounded retries with backoff, circuit breakers, bulkheads, and health checks — with tests that fail before the fix and pass after; this is an LLM-bearing prompt and the render itself is deterministic. |
+| `audit.j2` | Audit each in-scope integration point for explicit timeouts, bounded retries with backoff, circuit breakers, bulkheads, health checks, and observability, emitting findings and audit rows with file:line evidence and naming superseded mechanisms (`replaces`) the confirmed decision will delete; this is an LLM-bearing prompt and the render itself is deterministic. |
+| `harden.j2` | Apply confirmed audit decisions at real code seams — timeouts, bounded retries with backoff, circuit breakers, bulkheads, and health checks — after a clean-tree check and a recorded `baseline_failures` run, deleting superseded code (`replaces`) in the same change, with tests that fail before the fix and pass after; this is an LLM-bearing prompt and the render itself is deterministic. |
 | `capacity.j2` | Compute an honest capacity model of average QPS, peak QPS, and storage from explicit assumptions, and record a deploy and rollback plan with human-gated thresholds; this is an LLM-bearing prompt and the render itself is deterministic. |
-| `verify.j2` | Reconcile audit rows, the capacity model, and test and clippy results into a verification record and the remaining open findings; this is an LLM-bearing prompt and the render itself is deterministic. |
+| `verify.j2` | Reconcile audit rows, the capacity model, and test and clippy results against the recorded pre-hardening baseline into a verification record and the remaining open findings; this is an LLM-bearing prompt and the render itself is deterministic. |
 
 Render with `render_template` using the template ref
 `production-readiness/<name>` and the copyable context block in the step
@@ -351,5 +404,14 @@ that uses it.
   (PR-1/PR-2/PR-3). Check signals come from `cargo test`, `cargo clippy`,
   and `lisp_eval`, never from a model self-score.
 - Findings carry file:line evidence; an uncited finding is not a finding.
+- Harden never begins over unrelated uncommitted changes: a dirty tree is
+  reported and the pass waits; never stash, restore, or revert around it.
+- `done` requires no new test failure against the recorded baseline
+  (`final_failures` within `baseline_failures`), not an absolute green
+  suite; a pass-to-fail regression is an automatic critical finding, and
+  persistent baseline failures are named in the report as pre-existing.
+- When a decision supersedes existing code, the superseded code is
+  deleted in the same change and the deletion verified against the diff;
+  passing tests alone do not establish removal.
 - At most 3 iterations; `stop-and-report` is a valid terminal state and
   must list every open item.
