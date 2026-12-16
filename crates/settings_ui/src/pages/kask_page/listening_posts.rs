@@ -72,6 +72,18 @@ fn update_post(
     update_posts(cx, move |posts| {
         if let Some(post) = posts.iter_mut().find(|post| post.id == id) {
             f(post);
+            // Registry invariant: a `none` auth mode carries no credential
+            // reference, and an empty reference is not a reference. The
+            // listening registry contract rejects both.
+            if post.auth.mode == KaskListeningAuthMode::None
+                || post
+                    .auth
+                    .credential_ref
+                    .as_deref()
+                    .is_some_and(|reference| reference.trim().is_empty())
+            {
+                post.auth.credential_ref = None;
+            }
         }
     });
 }
@@ -485,7 +497,15 @@ fn render_post(post: &KaskListeningPostContent, cx: &mut Context<SettingsWindow>
                         let id = id.clone();
                         move |index, _, cx| {
                             let mode = AUTH_VALUES[index];
-                            update_post(cx, id.clone(), move |post| post.auth.mode = mode);
+                            update_post(cx, id.clone(), move |post| {
+                                post.auth.mode = mode;
+                                // A `none` post must not retain a credential
+                                // reference: the listening registry contract
+                                // rejects that combination.
+                                if mode == KaskListeningAuthMode::None {
+                                    post.auth.credential_ref = None;
+                                }
+                            });
                         }
                     },
                 )),
@@ -500,8 +520,10 @@ fn render_post(post: &KaskListeningPostContent, cx: &mut Context<SettingsWindow>
             {
                 let id = id.clone();
                 move |value, cx| {
+                    let trimmed = value.trim();
+                    let credential_ref = (!trimmed.is_empty()).then(|| trimmed.to_string());
                     update_post(cx, id.clone(), move |post| {
-                        post.auth.credential_ref = Some(value)
+                        post.auth.credential_ref = credential_ref
                     });
                 }
             },
@@ -540,6 +562,148 @@ fn render_post(post: &KaskListeningPostContent, cx: &mut Context<SettingsWindow>
     );
 
     card.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fs::Fs;
+
+    /// expect: [P1/P2] The Listening Posts page's real add/edit/remove path
+    /// round-trips `kask.listening_posts` through the settings writer and
+    /// reload, and persists no secret material.
+    ///
+    /// This exercises the same `add_post` / `update_post` / `remove_post`
+    /// functions the rendered controls call, against the real settings file
+    /// writer on a FakeFs. It is not a visual observation of the GPUI window.
+    #[gpui::test]
+    async fn listening_posts_workflow_round_trips_without_secrets(cx: &mut gpui::TestAppContext) {
+        let fs = fs::FakeFs::new(cx.executor());
+        fs.create_dir(paths::settings_file().parent().expect("settings directory"))
+            .await
+            .expect("create fake settings directory");
+        fs.insert_file(paths::settings_file(), b"{}".to_vec()).await;
+        cx.update(settings::init);
+        cx.update(|cx| <dyn Fs>::set_global(fs.clone(), cx));
+
+        // Add: the page's Add Listening Post button calls `add_post`.
+        cx.update(|cx| add_post(cx));
+        cx.run_until_parked();
+        let posts = cx
+            .update(|cx| raw_kask_settings(cx))
+            .and_then(|kask| kask.listening_posts)
+            .map(|registry| registry.posts)
+            .unwrap_or_default();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].id, "post-1");
+        assert!(!posts[0].enabled, "new posts start disabled");
+
+        // Edit: label, domain, kind, trust, cadence, auth, config, enabled.
+        cx.update(|cx| {
+            update_post(cx, "post-1".to_string(), |post| {
+                post.label = "Nostr core follows".into();
+                post.domain = "Nostr protocol engineering".into();
+                post.kind = KaskListeningPostKind::NostrFollowSet;
+                post.trust_scope.level = KaskListeningTrustLevel::Evidence;
+                post.trust_scope.topics = vec!["nostr".into(), "nip-34".into()];
+                post.rotation.cadence = KaskListeningCadence::Daily;
+                post.rotation.weight = 0.4;
+                post.auth.mode = KaskListeningAuthMode::Keychain;
+                post.auth.credential_ref = Some("kask://credentials/listening_test".into());
+                post.config.population = Some("operator_follows".into());
+                post.config.relays = vec!["wss://relay.primal.net".into()];
+                post.config.window_hours = Some(24);
+                post.enabled = true;
+            });
+        });
+        cx.run_until_parked();
+
+        let saved = fs
+            .load(paths::settings_file())
+            .await
+            .expect("read saved settings");
+        let saved_json: serde_json::Value =
+            serde_json::from_str(&saved).expect("settings are JSON");
+        let post = &saved_json["kask"]["listening_posts"]["posts"][0];
+        assert_eq!(post["id"], "post-1");
+        assert_eq!(post["label"], "Nostr core follows");
+        assert_eq!(post["domain"], "Nostr protocol engineering");
+        assert_eq!(post["kind"], "nostr_follow_set");
+        assert_eq!(post["trust_scope"]["level"], "evidence");
+        assert_eq!(post["rotation"]["cadence"], "daily");
+        assert_eq!(post["auth"]["mode"], "keychain");
+        assert_eq!(
+            post["auth"]["credential_ref"],
+            "kask://credentials/listening_test"
+        );
+        assert_eq!(post["config"]["population"], "operator_follows");
+        assert_eq!(post["config"]["window_hours"], 24);
+        assert_eq!(post["enabled"], true);
+
+        // No secret-bearing key may appear in the persisted registry.
+        let registry_text = post.to_string().to_lowercase();
+        for forbidden in ["password", "secret", "token", "nsec", "api_key"] {
+            assert!(
+                !registry_text.contains(forbidden),
+                "persisted post must not carry {forbidden}: {registry_text}"
+            );
+        }
+
+        // Reload through the real SettingsStore path and resolve to the
+        // runtime registry type.
+        cx.update(|cx| {
+            let mut reloaded = SettingsStore::new(cx, &settings::default_settings());
+            reloaded
+                .set_user_settings(&saved, cx)
+                .expect("reload listening posts");
+            cx.set_global(reloaded);
+            let content = raw_kask_settings(cx).expect("persisted kask settings");
+            let resolved: kask_bridge::KaskSettings = content.into();
+            assert_eq!(resolved.listening_posts.version, 1);
+            assert_eq!(resolved.listening_posts.posts.len(), 1);
+            let post = &resolved.listening_posts.posts[0];
+            assert_eq!(post.id, "post-1");
+            assert_eq!(post.kind, KaskListeningPostKind::NostrFollowSet);
+            assert_eq!(post.trust_scope.level, KaskListeningTrustLevel::Evidence);
+            assert_eq!(post.rotation.cadence, KaskListeningCadence::Daily);
+            assert_eq!(post.auth.mode, KaskListeningAuthMode::Keychain);
+            assert_eq!(
+                post.auth.credential_ref.as_deref(),
+                Some("kask://credentials/listening_test")
+            );
+            assert_eq!(post.config.population.as_deref(), Some("operator_follows"));
+            assert!(post.enabled);
+        });
+
+        // Auth `none` must clear a previously stored credential reference:
+        // the listening registry contract rejects that combination.
+        cx.update(|cx| {
+            update_post(cx, "post-1".to_string(), |post| {
+                post.auth.mode = KaskListeningAuthMode::None;
+            });
+        });
+        cx.run_until_parked();
+        let post = cx
+            .update(|cx| raw_kask_settings(cx))
+            .and_then(|kask| kask.listening_posts)
+            .map(|registry| registry.posts)
+            .unwrap_or_default()
+            .into_iter()
+            .next()
+            .expect("post still present");
+        assert_eq!(post.auth.mode, KaskListeningAuthMode::None);
+        assert_eq!(post.auth.credential_ref, None);
+
+        // Remove: the card's Remove button calls `remove_post`.
+        cx.update(|cx| remove_post(cx, "post-1".to_string()));
+        cx.run_until_parked();
+        let posts = cx
+            .update(|cx| raw_kask_settings(cx))
+            .and_then(|kask| kask.listening_posts)
+            .map(|registry| registry.posts)
+            .unwrap_or_default();
+        assert!(posts.is_empty(), "remove must persist an empty registry");
+    }
 }
 
 pub(crate) fn render_listening_posts_page(
