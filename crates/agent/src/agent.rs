@@ -42,8 +42,9 @@ pub use db::*;
 pub fn compact_threads_database(
     path: &std::path::Path,
     vacuum: bool,
+    exclusions: &CompactionExclusions,
 ) -> anyhow::Result<MessageCompactionStats> {
-    db::ThreadsDatabase::compact_path(path, vacuum)
+    db::ThreadsDatabase::compact_path(path, vacuum, exclusions)
 }
 
 /// Read every thread and message from an offline threads database.
