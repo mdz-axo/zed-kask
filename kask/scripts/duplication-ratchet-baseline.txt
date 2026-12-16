@@ -1,4 +1,4 @@
-3961
+3962
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -84,3 +84,12 @@
 # new. Two prior pairs disappeared, netting +3. Reproduced by two
 # consecutive gate scans (3961, 3961) and an independent jscpd 5.4.0
 # --absolute run with added-line overlap analysis.
+#
+# 2026-12-16 (batch 9): 3961 -> 3962 across the 9 commits
+# 09af24f14c..73a32a27fb. Added-line overlap analysis found exactly one
+# new clone: the agent_ui conversation_view.rs test setup (8 lines) for
+# the durable spawn_agent approval card test, cloning the existing
+# native/curator test-server setup block — the same test-boilerplate
+# class adjudicated and left alone since 2026-12-12. No production clone
+# added. Reproduced by two consecutive gate scans (3962, 3962) and an
+# independent jscpd 5.4.0 --absolute added-line overlap run.
