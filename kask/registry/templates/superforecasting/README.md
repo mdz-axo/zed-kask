@@ -1,7 +1,7 @@
 # Superforecasting Pipeline
 
 **Templates:** `registry/templates/superforecasting/`
-**Version:** 0.42.2
+**Version:** 0.42.3
 
 ## Overview
 

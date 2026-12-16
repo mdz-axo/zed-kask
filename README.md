@@ -6,7 +6,7 @@
 
 [![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
 
-**Current release:** [`v0.42.2`](https://github.com/mdz-axo/zed-kask/releases/tag/v0.42.2) (Linux x86_64). The archive carries its own SHA-256 checksum, and the matching `zk-ref-open` corpus run is `afb8e27ef86cc900d7c50cb9421ffb04614b3db782772f5667aa28fdd95458e2`.
+**Current release:** [`v0.42.3`](https://github.com/mdz-axo/zed-kask/releases/tag/v0.42.3) (Linux x86_64). The archive carries its own SHA-256 checksum, and the matching `zk-ref-open` corpus run is `80afd001ac95ef1f3bea17cdbdb3828c9824b1db887933e475a49e18ad0a13ed`.
 
 **Zed-Kask** is a **minimal-cost divergence** fork of [Zed](https://zed.dev) grown into a **co-research environment**, with the hKask platform compiled in-process: one clone, one build, one CI. The editor and inference surfaces are Zed's (with unused upstream subsystems — real-time collab/calls/LiveKit, Jupyter/journal, Zed-Pro onboarding/feedback, Copilot/Codestral, unused cloud LLM providers, Sentry crashes, Zed Cloud search, and outbound telemetry uploads — cleanly removed or silenced under D90, D114, and D116–D123, and third-party/external agent harnesses removed under D129). The research platform — skills, an 11-server MCP tool fleet, the Curator, native steer panels, media and Nostr research workspaces, sovereign memory, and sealed experimentation — is Kask's, delivered as native editor surfaces rather than a separate daemon or hosted service.
 
@@ -22,7 +22,7 @@ See [`kask/docs/architecture/core/co-research-environment.md`](./kask/docs/archi
 
 - **Local, single-user, human-chaired.** Not a cloud platform, not an autonomous agent framework. The human is the principal investigator — holding the question, the judgment, and the veto — while agents hold the instruments, methods, and memory. There is no unattended autonomous loop by default: skills and the Curator escalate _to the user_, and privacy-marked threads (D100) lock model routing to local providers while disabling external-network MCP servers.
 - **Sovereign data.** Memory, ledgers, goals, experiment registries, and galleries live in local SQLCipher databases under a single passphrase (`hkask_db_passphrase`) held in your OS keychain; rotating it re-keys every managed database, with rollback on partial failure. Server infrastructure lives under a single rooted data tree (`{kask_data_dir}/`, including local Nostr relay and Blossom archives), and visible content outputs land in `~/Documents/zk-data/`. External services — inference providers (OpenRouter, DeepInfra, RunPod serverless endpoints), web research providers, and Nostr seed relays — are integrations you configure with your own credentials, not a host.
-- **Minimal-cost divergence.** Everything Kask lives under [`kask/`](./kask/) (additive — `git merge upstream/main` never touches it). Outside `kask/`, zed-kask minimizes ongoing upstream-merge, maintenance, and cognitive cost rather than raw edit count: every integration seam and every operator-approved elimination of an unused upstream subsystem is documented in [`DIVERGENCE.md`](./DIVERGENCE.md) (D1–D129; 85 active seams plus 11 removal records; 33 retired) and pinned by tests. Clean, low-coupling removals can cost less to carry than unused dependencies or brittle workarounds, while high-churn invasive edits remain discouraged. The current workspace release is **0.42.2**, tracking upstream Zed `7abc5cfe`.
+- **Minimal-cost divergence.** Everything Kask lives under [`kask/`](./kask/) (additive — `git merge upstream/main` never touches it). Outside `kask/`, zed-kask minimizes ongoing upstream-merge, maintenance, and cognitive cost rather than raw edit count: every integration seam and every operator-approved elimination of an unused upstream subsystem is documented in [`DIVERGENCE.md`](./DIVERGENCE.md) (D1–D129; 85 active seams plus 11 removal records; 33 retired) and pinned by tests. Clean, low-coupling removals can cost less to carry than unused dependencies or brittle workarounds, while high-churn invasive edits remain discouraged. The current workspace release is **0.42.3**, tracking upstream Zed `7abc5cfe`.
 
 ## What you get
 
@@ -101,10 +101,10 @@ reference corpus.
 
 ### Prebuilt binary (Linux x86_64)
 
-The current published release is `v0.42.2`. Tagged releases publish a
+The current published release is `v0.42.3`. Tagged releases publish a
 `zed-kask-<version>-x86_64-unknown-linux-gnu.tar.gz` archive and its `.sha256`
 checksum on the [GitHub Releases](https://github.com/mdz-axo/zed-kask/releases)
-page. For `v0.42.2`:
+page. For `v0.42.3`:
 
 #### 1. Install the system prerequisites
 
@@ -134,10 +134,10 @@ sudo pacman -S ffmpeg poppler
 #### 2. Download and install
 
 The recommended one-liner pins both the bootstrap script and the installed
-release to `v0.42.2`:
+release to `v0.42.3`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh | HKASK_VERSION=0.42.2 bash -s -- --binary
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | HKASK_VERSION=0.42.3 bash -s -- --binary
 ```
 
 The installer downloads the release archive, verifies it against the
@@ -150,15 +150,15 @@ Git transport helper is installed.
 To inspect the bootstrap before running it:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh -o /tmp/zed-kask-install.sh
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh -o /tmp/zed-kask-install.sh
 less /tmp/zed-kask-install.sh
-HKASK_VERSION=0.42.2 bash /tmp/zed-kask-install.sh --binary
+HKASK_VERSION=0.42.3 bash /tmp/zed-kask-install.sh --binary
 ```
 
 To verify the release assets manually before installation:
 
 ```bash
-version=0.42.2
+version=0.42.3
 target=x86_64-unknown-linux-gnu
 base="https://github.com/mdz-axo/zed-kask/releases/download/v${version}"
 curl -fLO "${base}/zed-kask-${version}-${target}.tar.gz"
@@ -169,7 +169,7 @@ sha256sum -c "zed-kask-${version}-${target}.tar.gz.sha256"
 The `zk-ref-open` reference corpus installs by default. To skip it:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh | HKASK_VERSION=0.42.2 bash -s -- --binary --skip-corpora
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | HKASK_VERSION=0.42.3 bash -s -- --binary --skip-corpora
 ```
 
 #### 3. Make sure the commands are on your PATH
@@ -201,8 +201,8 @@ jq -r '.run_id' ~/.local/share/zed-kask/agents/curator/zk-ref-open/run-identity.
 ```
 
 (`jq` is a small JSON reader — `sudo apt-get install jq` on Debian/Ubuntu.)
-For `v0.42.2`, the expected run id is
-`afb8e27ef86cc900d7c50cb9421ffb04614b3db782772f5667aa28fdd95458e2`, matching
+For `v0.42.3`, the expected run id is
+`80afd001ac95ef1f3bea17cdbdb3828c9824b1db887933e475a49e18ad0a13ed`, matching
 `kask/registry/zk-ref-open/bundle.json` shipped with the release.
 
 ### Source build (Linux)
@@ -233,7 +233,7 @@ cannot link against Zed's own bundled libraries.
 #### 2. Build and install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh | bash -s -- --source
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | bash -s -- --source
 ```
 
 To build from an existing checkout, run the installer directly:
@@ -273,7 +273,7 @@ Environment variables the installer honors:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `HKASK_VERSION` | `0.42.2` (the bootstrap wrapper) | Pin a release tag (e.g. `0.42.2`) |
+| `HKASK_VERSION` | `0.42.3` (the bootstrap wrapper) | Pin a release tag (e.g. `0.42.3`) |
 | `HKASK_BINARY_MODE` | `false` | `true` for `--binary`, `false` for `--source` |
 | `HKASK_RELEASE_URL_BASE` | the `v<version>` GitHub release | Override the release archive directory |
 | `HKASK_CORPUS_URL_BASE` | GitHub releases; each corpus reads its manifest's `release_tag` (`corpus-<id>-<run_id>`; legacy manifests use the frozen rolling `corpus-<id>`) | Override the corpus bundle download base |
@@ -295,10 +295,10 @@ bundles), `--install-dir DIR`, `--help`.
 
 ### Updating
 
-To update a binary install to `0.42.2`, rerun the pinned binary installer:
+To update a binary install to `0.42.3`, rerun the pinned binary installer:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh | HKASK_VERSION=0.42.2 bash -s -- --binary
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | HKASK_VERSION=0.42.3 bash -s -- --binary
 ```
 
 To update from a local checkout, rebuild from source with

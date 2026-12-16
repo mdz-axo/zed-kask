@@ -2,7 +2,7 @@
 title: "Kask Settings Reference"
 audience: [developers, operators, agents]
 last_updated: 2026-12-13
-version: "0.42.2"
+version: "0.42.3"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
