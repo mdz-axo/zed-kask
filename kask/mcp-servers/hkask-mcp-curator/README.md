@@ -102,6 +102,30 @@ and database digests, exact embedding identities, dimensions, passage prefix,
 current database schema, and passage count. Legacy manifests, schemas, model
 aliases, and database shapes are rejected rather than migrated or adapted.
 
+**Embedding-model prerequisite.** The curator's query model
+(`kask.models.embedding_model`, falling back to `kask.corpus.embedding_model`,
+injected as `HKASK_EMBEDDING_MODEL`) must be compatible with the source's
+sealed `requested_embedding_model` or `actual_embedding_model`. Compatibility
+strips a recognized provider routing prefix (`openrouter/`, `deepinfra/`,
+`runpod/`, `ollama/`) and folds case, but the sealed dimension and the
+row-level model identity gate still apply. The registration script surfaces a
+mismatch when `HKASK_EMBEDDING_MODEL` is set, and `--expect-query-model MODEL`
+makes it a hard failure. At query time a mismatch appears as that source's
+`incompatible` status in `curator_federated_search`; changing the curator's
+embedding model means re-embedding and re-sealing the source.
+
+**Refreshing and sharing a local corpus.** A local sealed source is bound to
+its exact database bytes and the machine passphrase: editing, checkpointing,
+or copying the database changes the digest and the source is rejected. There
+is no in-place refresh. To refresh, re-run the pipeline to a new sealed run
+and re-run `register-local-corpus.sh` with the same `--source-id`; the entry
+is replaced and the old run directory remains for deliberate cleanup. To
+share a corpus with another machine, export it with `corpus_export_bundle`
+(which rekeys a copy to a public bundle key), then install it through the
+installer from a `file://` release layout or a per-run GitHub release — a raw
+copy of the local database cannot be admitted. The registration script's
+digest-mismatch error names this same remedy.
+
 Configured external stores open through SQLite `mode=ro&immutable=1` only
 after confirming the `-wal` sidecar is absent or empty; a nonempty WAL makes the
 source incompatible rather than serving a potentially stale main-file image.

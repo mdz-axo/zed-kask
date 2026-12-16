@@ -899,6 +899,23 @@ source, and refuses to overwrite a release-materialized source without
 `--force`. Verify with `curator_federated_search` after the next curator
 launch; the Settings picker controls chat auto-injection only.
 
+The sealed source's embedding model must be compatible with the curator's
+query model (`kask.models.embedding_model` → `kask.corpus.embedding_model`,
+injected as `HKASK_EMBEDDING_MODEL`). The script warns when that environment
+value is set and incompatible; pass `--expect-query-model <model>` to make
+the prerequisite a hard gate. Provider routing prefixes (`openrouter/`,
+`deepinfra/`, `runpod/`, `ollama/`) and case are normalized, but the sealed
+dimension and row-level model identity still apply. A mismatch surfaces as
+the source's `incompatible` status in `curator_federated_search`.
+
+A local sealed source is bound to its exact database bytes and the machine
+passphrase, so there is no in-place refresh: re-run the pipeline to a new
+sealed run and re-register the same `--source-id` (the old run directory
+remains for deliberate cleanup). Share a corpus by exporting a bundle with
+`corpus_export_bundle` and installing it from a `file://` layout or a
+per-run release — never by copying the local database, which cannot be
+admitted on another machine.
+
 The installer is idempotent by run identity: before downloading anything it
 checks the machine's existing federated registration — a registration naming
 the same `run_id` with an existing database IS the bundle's content (a prior
