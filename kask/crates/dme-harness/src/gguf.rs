@@ -92,7 +92,7 @@ pub enum GgufError {
     UnsupportedType { ty: u32, op: &'static str },
 }
 
-const GGUF_MAGIC: u32 = 0x46554747; // "GGUF" little-endian
+pub(crate) const GGUF_MAGIC: u32 = 0x46554747; // "GGUF" little-endian
 
 // ---------- the ggml storage-type table (the one exact-size home) ----------
 //

@@ -36,9 +36,9 @@
 //! Engine-free: pure f32/f64 math over the capture files, like
 //! convert's math section.
 
+use crate::capture_manifest::{self, CaptureRow};
 use crate::gguf_writer;
 use anyhow::{Context, Result};
-use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 /// The contrast leg's CLI surface (main.rs constructs it; the defaults are
@@ -56,18 +56,6 @@ pub struct ContrastArgs {
     pub top: usize,
 }
 
-/// One capture-manifest row — the schema of the capture sets this leg
-/// reads (produced outside this crate).
-#[derive(Debug, Deserialize)]
-struct CaptureRow {
-    problem_id: String,
-    site: String,
-    layer: u32,
-    rows: usize,
-    row_elements: usize,
-    file: String,
-}
-
 /// The direction site (the MLP's direct write — amendment slot 5's default)
 /// and the ranking site (ffn_down's input space).
 const DIRECTION_SITE: &str = "ffn_out";
@@ -75,28 +63,6 @@ const RANKING_SITE: &str = "ffn_swiglu";
 /// The pooled capture phase: the per-step captures through each trajectory
 /// (the E2-established pattern); the prompt phase is excluded.
 const POOL_PHASE: &str = "step";
-
-fn read_manifest(dir: &Path) -> Result<Vec<CaptureRow>> {
-    let path = dir.join("manifest.jsonl");
-    let raw = std::fs::read_to_string(&path)
-        .with_context(|| format!("read capture manifest {}", path.display()))?;
-    let mut rows = Vec::new();
-    for line in raw.lines() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        rows.push(
-            serde_json::from_str(line)
-                .with_context(|| format!("parse capture manifest {} row", path.display()))?,
-        );
-    }
-    anyhow::ensure!(
-        !rows.is_empty(),
-        "empty capture manifest {}",
-        path.display()
-    );
-    Ok(rows)
-}
 
 /// The capture file's phase from the capture writer's own naming
 /// (`{problem_id}.{phase}.{step}.{site}-{layer}.f32`, parsed from the
@@ -315,8 +281,9 @@ pub fn run(args: ContrastArgs) -> Result<()> {
     let out = args.out_dir.canonicalize()?;
     let hash = |p: &Path| gguf_writer::sha256_file(p).ok();
 
-    let failing_rows = read_manifest(&args.failing_dir)?;
-    let progressing_rows = read_manifest(&args.progressing_dir)?;
+    let failing_rows = capture_manifest::read_manifest(&args.failing_dir.join("manifest.jsonl"))?;
+    let progressing_rows =
+        capture_manifest::read_manifest(&args.progressing_dir.join("manifest.jsonl"))?;
 
     let mut per_layer: Vec<serde_json::Value> = Vec::new();
     for &l in &args.layers {
@@ -552,6 +519,20 @@ mod tests {
         writeln!(m, "{row}").unwrap();
     }
 
+    fn seal_capture(dir: &Path) {
+        let manifest = std::fs::read(dir.join("manifest.jsonl")).unwrap();
+        let receipt = serde_json::json!({
+            "status": "ok",
+            "manifest_rows": String::from_utf8_lossy(&manifest).lines().count(),
+            "manifest_sha256": hkask_types::hashing::sha256_bytes(&manifest),
+        });
+        std::fs::write(
+            dir.join("capture-receipt.json"),
+            serde_json::to_vec_pretty(&receipt).unwrap(),
+        )
+        .unwrap();
+    }
+
     /// Hand-checkable fixture arms. failing: ffn_out [2,0,0,0]/[0,2,0,0] →
     /// mean [1,1,0,0]; swiglu [4,0,…]/[2,0,…] → mean [3,0,0,0,0,0].
     /// progressing: ffn_out [0,0,2,0]/[0,0,0,2] → mean [0,0,1,1]; swiglu
@@ -670,6 +651,8 @@ mod tests {
         // label sidecars (one per problem in a capture set)
         std::fs::write(failing.path().join("p1.label.txt"), "hit_limit").unwrap();
         std::fs::write(progressing.path().join("p3.label.txt"), "correct_complete").unwrap();
+        seal_capture(failing.path());
+        seal_capture(progressing.path());
         (failing, progressing)
     }
 
@@ -783,6 +766,7 @@ mod tests {
             kept.join("\n") + "\n",
         )
         .unwrap();
+        seal_capture(progressing.path());
         let out = TempDir::new("asym-out");
         let err = run_leg(failing.path(), progressing.path(), out.path(), 2).unwrap_err();
         assert!(
@@ -821,6 +805,7 @@ mod tests {
                 15,
                 &[1.0, 0.0, 1.0, 0.0, 0.0, 0.0],
             );
+            seal_capture(dir);
         }
         let out = TempDir::new("zc-out");
         let err = run_leg(failing.path(), progressing.path(), out.path(), 2).unwrap_err();
@@ -872,6 +857,8 @@ mod tests {
             15,
             &[1.0, 2.0, 0.0, 0.0, 0.0, 0.0],
         );
+        seal_capture(failing.path());
+        seal_capture(progressing.path());
         let out = TempDir::new("zs-out");
         let err = run_leg(failing.path(), progressing.path(), out.path(), 2).unwrap_err();
         assert!(

@@ -1142,6 +1142,10 @@ zstd = { version = "0.13", default-features = false, features = ["legacy", "arra
 # Only deps not already defined above in the root [workspace.dependencies].
 r2d2 = "0.8"
 r2d2_sqlite = "0.25"
+# dme-harness's optional capture producer: low-level llama.cpp bindings
+# (the safe wrapper does not expose cb_eval). Pinned to the same release
+# whose bundled llama.cpp carries the panel's Nanbeige/Gemma4/Prism models.
+llama-cpp-sys-2 = "=0.1.161"
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher", "blob", "backup"] }
 # Single-source-of-truth for kask-only third-party crates consumed by hKask crates.
 sqlite-vec = "0.1"

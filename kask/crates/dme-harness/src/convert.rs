@@ -22,6 +22,7 @@
 //! post-generation; the manifest rows are appended mid-flight), so the
 //! trigger's labeled-mean keys on the anchor ids the config names.
 
+use crate::capture_manifest::{self, CaptureRow};
 use crate::edit::{DirectionSpec, EditSpec, TriggerSpec, dme2_share};
 use crate::gguf_writer;
 use anyhow::{Context, Result};
@@ -123,18 +124,6 @@ pub struct DimExpect {
 #[derive(Debug, Deserialize)]
 pub struct ControlCfg {
     pub seed: u64,
-}
-
-/// One capture-manifest row — the schema of the capture sets this leg
-/// reads (produced outside this crate).
-#[derive(Debug, Deserialize)]
-struct CaptureRow {
-    problem_id: String,
-    site: String,
-    layer: u32,
-    rows: usize,
-    row_elements: usize,
-    file: String,
 }
 
 // ---------- the math (first principles: normal equations + Cholesky) ----------
@@ -260,19 +249,6 @@ fn cosine(a: &[f64], b: &[f64]) -> Result<f64> {
 
 // ---------- capture pooling ----------
 
-fn read_manifest(path: &Path) -> Result<Vec<CaptureRow>> {
-    let raw = std::fs::read_to_string(path)
-        .with_context(|| format!("read capture manifest {}", path.display()))?;
-    let mut rows = Vec::new();
-    for (n, line) in raw.lines().enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        rows.push(serde_json::from_str(line).with_context(|| format!("manifest line {}", n + 1))?);
-    }
-    Ok(rows)
-}
-
 fn read_f32s(path: &Path, expect: usize) -> Result<Vec<f32>> {
     let bytes = std::fs::read(path).with_context(|| format!("read capture {}", path.display()))?;
     anyhow::ensure!(
@@ -381,7 +357,7 @@ pub fn run(args: ConvertArgs) -> Result<()> {
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
 
-    let rows = read_manifest(&args.capture_manifest)?;
+    let rows = capture_manifest::read_manifest(&args.capture_manifest)?;
     let mut files_used: BTreeSet<String> = BTreeSet::new();
 
     // bridge targets: each anchor's pooled captures at (site, layer)
@@ -835,6 +811,19 @@ mod tests {
         (manifest, dir)
     }
 
+    fn seal_manifest(path: &Path, manifest: &str) {
+        let receipt = serde_json::json!({
+            "status": "ok",
+            "manifest_rows": manifest.lines().count(),
+            "manifest_sha256": hkask_types::hashing::sha256_bytes(manifest.as_bytes()),
+        });
+        std::fs::write(
+            path.with_file_name("capture-receipt.json"),
+            serde_json::to_vec_pretty(&receipt).unwrap(),
+        )
+        .unwrap();
+    }
+
     /// M2/S2-1: the Cholesky solve is exact on a constructed
     /// perfect-square factorization (A = L L^T with integer L).
     #[test]
@@ -928,8 +917,9 @@ mod tests {
             ],
         );
         let mpath = dir.path().join("manifest.jsonl");
-        std::fs::write(&mpath, manifest).unwrap();
-        let rows = read_manifest(&mpath).unwrap();
+        std::fs::write(&mpath, &manifest).unwrap();
+        seal_manifest(&mpath, &manifest);
+        let rows = capture_manifest::read_manifest(&mpath).unwrap();
         let trig: Vec<&CaptureRow> = rows.iter().filter(|r| r.problem_id == "a1").collect();
         let (pooled, re) = pool(&trig, &cdir).unwrap();
         assert_eq!(re, 3);
@@ -960,7 +950,8 @@ mod tests {
             let dir = TempDir::new(name);
             let (manifest, cdir) = fixture_captures(dir.path(), captures);
             let manifest_path = dir.path().join("manifest.jsonl");
-            std::fs::write(&manifest_path, manifest).unwrap();
+            std::fs::write(&manifest_path, &manifest).unwrap();
+            seal_manifest(&manifest_path, &manifest);
             let vectors_path = dir.path().join("vectors.f32");
             write_f32(&vectors_path, vectors);
             let config_path = dir.path().join("cfg.json");

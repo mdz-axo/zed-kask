@@ -32,7 +32,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use crate::gguf::{
-    self, GGML_BF16, GGML_F16, GGML_F32, GGML_Q8_0, GgufError, GgufMeta, GgufTensor,
+    self, GGML_BF16, GGML_F16, GGML_F32, GGML_Q8_0, GGUF_MAGIC, GgufError, GgufMeta, GgufTensor,
 };
 
 impl GgufTensor {
@@ -45,6 +45,185 @@ impl GgufTensor {
             op: "nbytes",
         })
     }
+}
+
+// ---------- minimal GGUF v3 emission (F32 tensors) ----------
+
+/// One metadata value for the minimal writer. The adapter producer needs
+/// strings, u32/u64 and f32; a wider GGUF serialization surface would be
+/// an unused API (the deletion test).
+#[derive(Debug, Clone, Copy)]
+pub enum GgufKvValue<'a> {
+    Str(&'a str),
+    U32(u32),
+    U64(u64),
+    F32(f32),
+}
+
+/// One F32 tensor for the minimal writer. `dims` are GGUF/ggml order
+/// (ne0, ne1, ...), and `data` is the row-major payload with ne0 fastest.
+#[derive(Debug, Clone, Copy)]
+pub struct GgufF32Tensor<'a> {
+    pub name: &'a str,
+    pub dims: &'a [u64],
+    pub data: &'a [f32],
+}
+
+const GGUF_VALUE_U32: u32 = 4;
+const GGUF_VALUE_F32: u32 = 6;
+const GGUF_VALUE_STRING: u32 = 8;
+const GGUF_VALUE_U64: u32 = 10;
+
+fn push_u32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn push_u64(out: &mut Vec<u8>, v: u64) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn push_string(out: &mut Vec<u8>, value: &str) {
+    push_u64(out, value.len() as u64);
+    out.extend_from_slice(value.as_bytes());
+}
+
+fn push_kv(out: &mut Vec<u8>, key: &str, value: GgufKvValue<'_>) {
+    push_string(out, key);
+    match value {
+        GgufKvValue::Str(v) => {
+            push_u32(out, GGUF_VALUE_STRING);
+            push_string(out, v);
+        }
+        GgufKvValue::U32(v) => {
+            push_u32(out, GGUF_VALUE_U32);
+            push_u32(out, v);
+        }
+        GgufKvValue::U64(v) => {
+            push_u32(out, GGUF_VALUE_U64);
+            push_u64(out, v);
+        }
+        GgufKvValue::F32(v) => {
+            push_u32(out, GGUF_VALUE_F32);
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+}
+
+/// Write a new file without clobbering an existing one. The bytes go to a
+/// same-directory temporary file, are synced, then atomically linked into
+/// place under the final name; a failed write leaves no partial artifact
+/// at that name. The temporary file is removed on drop.
+pub(crate) fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), GgufError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(bytes)?;
+    temporary.as_file().sync_all()?;
+    temporary
+        .persist_noclobber(path)
+        .map_err(|error| GgufError::Io(error.error))?;
+    Ok(())
+}
+
+/// Emit a GGUF v3 file containing only F32 tensors. It refuses an
+/// existing output and checks every tensor's element count. The caller
+/// owns the semantic contract (architecture, adapter keys, names and
+/// dimensions); this function owns only the byte container.
+pub fn write_f32_gguf(
+    path: &Path,
+    metadata: &[(&str, GgufKvValue<'_>)],
+    tensors: &[GgufF32Tensor<'_>],
+) -> Result<(), GgufError> {
+    for (key, value) in metadata {
+        if *key == "general.alignment" {
+            match value {
+                GgufKvValue::U32(32) => {}
+                _ => {
+                    return Err(GgufError::Malformed {
+                        reason: "the minimal writer emits 32-byte alignment; general.alignment must be U32(32)"
+                            .into(),
+                    });
+                }
+            }
+        }
+    }
+    let mut names = BTreeSet::new();
+    for t in tensors {
+        if !names.insert(t.name) {
+            return Err(GgufError::Malformed {
+                reason: format!("duplicate tensor name {:?}", t.name),
+            });
+        }
+        if t.name.is_empty() || t.name.as_bytes().contains(&0) {
+            return Err(GgufError::Malformed {
+                reason: format!("invalid tensor name {:?}", t.name),
+            });
+        }
+        if t.dims.is_empty() || t.dims.len() > 8 || t.dims.contains(&0) {
+            return Err(GgufError::Tensor {
+                name: t.name.into(),
+                reason: format!("invalid dimensions {:?}", t.dims),
+            });
+        }
+        let expected: u64 = t.dims.iter().product();
+        if expected != t.data.len() as u64 {
+            return Err(GgufError::Tensor {
+                name: t.name.into(),
+                reason: format!(
+                    "{} f32 values but dimensions {:?} require {expected}",
+                    t.data.len(),
+                    t.dims
+                ),
+            });
+        }
+        if t.data.iter().any(|v| !v.is_finite()) {
+            return Err(GgufError::Tensor {
+                name: t.name.into(),
+                reason: "non-finite f32 payload".into(),
+            });
+        }
+    }
+
+    let alignment = 32u64;
+    let mut header = Vec::new();
+    push_u32(&mut header, GGUF_MAGIC);
+    push_u32(&mut header, 3);
+    push_u64(&mut header, tensors.len() as u64);
+    push_u64(&mut header, metadata.len() as u64);
+    for (key, value) in metadata {
+        push_kv(&mut header, key, *value);
+    }
+
+    let mut data = Vec::new();
+    let mut offsets = Vec::with_capacity(tensors.len());
+    for t in tensors {
+        let offset = data.len() as u64;
+        offsets.push(offset);
+        for v in t.data {
+            data.extend_from_slice(&v.to_le_bytes());
+        }
+        let padded = data.len().div_ceil(alignment as usize) * alignment as usize;
+        data.resize(padded, 0);
+    }
+
+    for (t, offset) in tensors.iter().zip(offsets) {
+        push_string(&mut header, t.name);
+        push_u32(&mut header, t.dims.len() as u32);
+        for d in t.dims {
+            push_u64(&mut header, *d);
+        }
+        push_u32(&mut header, GGML_F32);
+        push_u64(&mut header, offset);
+    }
+    let data_start = header.len().div_ceil(alignment as usize) * alignment as usize;
+    header.resize(data_start, 0);
+
+    let mut bytes = Vec::with_capacity(header.len() + data.len());
+    bytes.extend_from_slice(&header);
+    bytes.extend_from_slice(&data);
+    write_new_file(path, &bytes)
 }
 
 // ---------- half codecs (no external crates; pinned by spike 2) ----------
@@ -676,6 +855,51 @@ mod tests {
             assert_eq!(sa.weights_touched, sb.weights_touched);
             assert_eq!(sa.edit_delta_l2, sb.edit_delta_l2);
         }
+    }
+
+    #[test]
+    fn minimal_writer_refuses_duplicate_names_and_wrong_alignment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dup.gguf");
+        let dims = [1u64];
+        let data = [0f32];
+        let tensors = [
+            GgufF32Tensor {
+                name: "same",
+                dims: &dims,
+                data: &data,
+            },
+            GgufF32Tensor {
+                name: "same",
+                dims: &dims,
+                data: &data,
+            },
+        ];
+        assert!(write_f32_gguf(&path, &[], &tensors).is_err());
+        assert!(!path.exists());
+
+        let path = dir.path().join("align.gguf");
+        let metadata = [("general.alignment", GgufKvValue::U32(64))];
+        let tensors = [GgufF32Tensor {
+            name: "one",
+            dims: &dims,
+            data: &data,
+        }];
+        assert!(write_f32_gguf(&path, &metadata, &tensors).is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn new_file_writes_are_atomic_and_never_clobber() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("artifact.bin");
+        std::fs::write(&path, b"original").unwrap();
+        assert!(write_new_file(&path, b"replacement").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+
+        let missing_parent = dir.path().join("missing").join("artifact.bin");
+        assert!(write_new_file(&missing_parent, b"new").is_err());
+        assert!(!missing_parent.exists());
     }
 
     #[test]

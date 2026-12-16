@@ -14,6 +14,8 @@
 //!              swiglu column ranking ranked-{L}.txt, and the S-mass
 //!              margin receipt (pure math, engine-free)
 //!   edit       direction-subtraction edit -> patched GGUF + receipt
+//!   lora       runtime LoRA adapter for the same rank-one geometry
+//!              -> adapter GGUF + attribution receipt (no trainer)
 //!   gguf-info  dump a GGUF's metadata and tensor directory
 //!   summary    recompute a stage summary from a JSONL
 //!
@@ -22,11 +24,11 @@
 //! `lisp_eval` at decision time over these receipts — the instrument
 //! measures, the gates decide.
 //!
-//! The harness links no inference engine: the activation captures that
-//! `contrast` and `convert` read are produced outside this crate.
+//! The pure-math legs link no inference engine. `dme-capture` is the
+//! separately built capture producer.
 
 use anyhow::{Result, bail};
-use dme_harness::{contrast, convert, edit, gguf, gguf_writer, probe};
+use dme_harness::{contrast, convert, edit, gguf, gguf_writer, lora, probe};
 
 fn main() {
     if let Err(e) = run() {
@@ -56,7 +58,9 @@ fn has_flag(args: &[String], name: &str) -> bool {
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).ok_or_else(|| {
-        anyhow::anyhow!("usage: dme-harness <probe|contrast|convert|edit|gguf-info|summary> ...")
+        anyhow::anyhow!(
+            "usage: dme-harness <probe|contrast|convert|edit|lora|gguf-info|summary> ..."
+        )
     })?;
     let rest: &[String] = if args.is_empty() { &[] } else { &args[1..] };
 
@@ -168,6 +172,11 @@ fn run() -> Result<()> {
             let spec = flag(rest, "--spec").ok_or_else(|| anyhow::anyhow!("--spec required"))?;
             let parsed = edit::load_spec(std::path::Path::new(&spec))?;
             edit::run(&parsed)
+        }
+        "lora" => {
+            let spec = flag(rest, "--spec").ok_or_else(|| anyhow::anyhow!("--spec required"))?;
+            let parsed = lora::load_spec(std::path::Path::new(&spec))?;
+            lora::run(&parsed)
         }
         other => bail!("unknown mode {other:?}"),
     }

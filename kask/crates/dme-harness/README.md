@@ -15,6 +15,7 @@ own measured receipts.
 | `contrast` | the contrast-u leg (pure math, engine-free): a failing/progressing capture pair -> per-layer `u-{L}.f32`, the swiglu column ranking `ranked-{L}.txt`, and the S-mass margin receipt |
 | `convert` | embedding-to-edit bridge (pure math, engine-free): embedder vectors + capture manifests -> `u.f32` / `k.f32` / `covdiag.f32` + a sha256-bound manifest + the edit spec; the explicit column-list trigger (corrective phase S2) round-trips a ranked column list into the sha-bound `columns.txt` + the `columns` spec instead; the manifest states the DME-2 projection (`projected_weights_touched`, `projected_edited_share` from the config's `total_weights`); the pre-emit lisp gate (`gates/pre-emit.lisp`) runs over the manifest at decision time |
 | `edit` | direction-subtraction edit on a GGUF copy through the GGUF writer (Q8_0 minimal-collateral codec; F16/BF16 direct half arithmetic) + edit receipt |
+| `lora` | the same rank-one geometry as a runtime LoRA adapter GGUF + attribution receipt, leaving the base GGUF byte-identical; self-parsed, with runtime verification reported separately |
 | `gguf-info` | GGUF metadata/tensor dump + sha256 |
 | `summary` | recompute a stage summary from a JSONL |
 
@@ -51,7 +52,9 @@ gate.
 
 ## The routes
 
-The harness links no inference engine and launches no server.
+The default `dme-harness` binary links no inference engine and launches no
+server. The optional `dme-capture` binary is the one exception: it links
+`llama-cpp-sys-2` for CPU graph-tensor capture and still launches no server.
 
 - **Probe** talks to a llama.cpp server you start yourself. Its slot
   context must hold the generation cap plus 4,096 prompt tokens, and the
@@ -68,14 +71,35 @@ The harness links no inference engine and launches no server.
 - **Edit** and **gguf-info** use the crate's own GGUF reader and writer
   (`src/gguf.rs`, `src/gguf_writer.rs`; single-file GGUFs).
 - **Contrast** and **convert** read activation-capture sets
-  (`manifest.jsonl` plus per-site `.f32` files). This crate no longer
-  produces captures: the in-process capture and embedding legs were
-  removed with the vendored llama.cpp binding (2026-11-11), so new
-  capture sets must come from another tool.
+  (`manifest.jsonl` plus per-site `.f32` files). The separate
+  `dme-capture` binary produces that exact contract through
+  `llama-cpp-sys-2`'s `cb_eval` callback. Each prompt row must carry the
+  rendered `prompt`, the probe `seed`, and `n_predict` (the probe's `cap`
+  is accepted as an alias); these bindings are written into every
+  manifest row. Prompt IDs are unique, prompt decoding is chunked below
+  llama.cpp's batch assertion, callback errors abort before publication,
+  and the receipt records `status`, `run_error`, model/prompt hashes and
+  the manifest hash. `contrast` and `convert` read captures only through
+  the shared `capture_manifest` gate: a receipt with `status: "ok"` and
+  an exact manifest-SHA-256 binding is required, so a failed or
+  partially published run is not consumable. A successful capture is
+  format evidence only — not a localization or behavioral result.
+  ```
+  dme-capture --model /path/to/model.gguf --prompts prompts.jsonl \
+    --out-dir capture-a --config config.json --layers 15,19 --ctx 8192
+  ```
+  `prompts.jsonl` rows look like
+  `{"problem_id":"p1","prompt":"<rendered>","seed":42,"n_predict":64}`.
+- **LoRA** writes a new adapter GGUF; it does not modify the base. The
+  adapter's self-parse and a llama-server load/scale probe are separate
+  claims: verify `/lora-adapters`, the adapter path/hash and the
+  per-request scale before any behavioral comparison.
 
 ## Build
 
 `cargo build -p dme-harness --release`
+
+`cargo build -p dme-harness --features capture --bin dme-capture`
 
 The live GGUF gates run against real artifacts when
 `DME_HARNESS_ARTIFACT_DIR` names the directory holding

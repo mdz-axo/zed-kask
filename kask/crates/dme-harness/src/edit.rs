@@ -37,10 +37,32 @@
 //! this leg keeps only the DME orchestration: the spec (the trigger — the
 //! ONE required spelling), the patched copy and the receipt.
 
-use crate::{gguf, gguf_writer};
+use crate::{
+    gguf::{self, GgufMeta},
+    gguf_writer,
+};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+/// Copy a GGUF to a new path without clobbering an existing file. The
+/// destination is written to a same-directory temporary file and
+/// atomically linked into place only after a complete, synced copy.
+fn copy_new_file(source: &Path, destination: &Path) -> Result<()> {
+    let parent = destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    let mut input = std::fs::File::open(source)
+        .with_context(|| format!("open source GGUF {}", source.display()))?;
+    std::io::copy(&mut input, &mut temporary)?;
+    temporary.as_file().sync_all()?;
+    temporary
+        .persist_noclobber(destination)
+        .map_err(|error| anyhow::anyhow!(error.error))?;
+    Ok(())
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct EditSpec {
@@ -156,7 +178,7 @@ pub struct LayerFidelity {
 /// which source produced it, its dimension, the sha256 of its resolved
 /// little-endian f32 bytes, and its mean component. dme-measure.jq's
 /// `like` reads exactly these four fields.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct DirectionReceipt {
     pub source: String,
     pub dim: usize,
@@ -166,7 +188,7 @@ pub struct DirectionReceipt {
 
 /// The trigger record on the edit receipt: the kind, the input dim it
 /// lives on, and the effective per-column weight stats after whitening.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TriggerReceipt {
     pub kind: String,
     pub dim: usize,
@@ -373,20 +395,33 @@ pub(crate) fn read_columns_file(
     Ok(cols)
 }
 
-pub fn run(spec: &EditSpec) -> Result<()> {
-    let harness = concat!("dme-harness-rust/", env!("CARGO_PKG_VERSION"));
-    let input = Path::new(&spec.input);
-    let output = Path::new(&spec.output);
-    let meta = gguf::parse_file(input)?;
-    anyhow::ensure!(
-        meta.gguf_version >= 2,
-        "unexpected gguf version {}",
-        meta.gguf_version
-    );
+/// The resolved rank-one geometry shared by the direct GGUF edit and the
+/// runtime-LoRA producer: W <- W - alpha * direction * k^T. Keeping one
+/// resolver is load-bearing — the two surfaces must not drift into
+/// different trigger or direction semantics.
+pub(crate) struct ResolvedRankOne {
+    pub dir: Vec<f32>,
+    pub k: Vec<f32>,
+    pub direction: DirectionReceipt,
+    pub trigger: TriggerReceipt,
+    pub ne0: usize,
+    pub ne1: usize,
+    pub projected_weights_touched: u64,
+    pub projected_edited_share: f64,
+}
 
-    // direction — validated before the output is created, so a rejected
-    // direction leaves no file behind (F029).
-    let dir: Vec<f32> = match &spec.direction {
+/// Resolve and gate the rank-one geometry before any output is created.
+pub(crate) fn resolve_rank_one(
+    meta: &GgufMeta,
+    layers: &[u32],
+    tensor: &str,
+    direction_spec: &DirectionSpec,
+    trigger_spec: &TriggerSpec,
+) -> Result<ResolvedRankOne> {
+    anyhow::ensure!(!layers.is_empty(), "no edit layers");
+    // Direction validation precedes output creation: a rejected direction
+    // leaves no file behind (F029).
+    let dir: Vec<f32> = match direction_spec {
         DirectionSpec::Seeded { seed, dim } => seeded_direction(*seed, *dim)?,
         DirectionSpec::File { path, dim } => {
             let dir = read_f32_file(path, *dim)?;
@@ -395,17 +430,17 @@ pub fn run(spec: &EditSpec) -> Result<()> {
         }
     };
     anyhow::ensure!(!dir.is_empty(), "empty direction");
-    let direction = direction_receipt(&spec.direction, &dir);
+    let direction = direction_receipt(direction_spec, &dir);
 
-    // trigger resolution — both forms reduce to the rank-one column
-    // weights on ne0 (the input dim): the channel mask (indicator
-    // weights, evenly spread) or the dense per-column trigger k,
-    // optionally whitened by the calibration covariance diagonal
-    // (k_eff = k / sqrt(var + WHITEN_EPS)).
-    let first_name = format!("blk.{}.{}.weight", spec.layers[0], spec.tensor);
+    let first_name = format!("blk.{}.{}.weight", layers[0], tensor);
     let first = meta
         .tensor(&first_name)
         .with_context(|| format!("tensor {first_name} not found"))?;
+    anyhow::ensure!(
+        first.dims.len() == 2,
+        "tensor {first_name} has {} dimensions, expected 2",
+        first.dims.len()
+    );
     let ne0 = first.dims[0] as usize; // input dim (row length)
     let ne1 = first.dims[1] as usize; // output dim (ggml rows) — direction space
     anyhow::ensure!(
@@ -413,7 +448,10 @@ pub fn run(spec: &EditSpec) -> Result<()> {
         "direction dim {} != output dim {ne1}",
         dir.len()
     );
-    let (k_trigger, trigger_receipt) = match &spec.trigger {
+
+    // Trigger resolution — every spelling reduces to the rank-one column
+    // weights on ne0.
+    let (k, trigger) = match trigger_spec {
         TriggerSpec::Channels { count } => {
             anyhow::ensure!(*count > 0 && *count <= ne0, "bad channel count");
             let mut k = vec![0f32; ne0];
@@ -500,22 +538,64 @@ pub fn run(spec: &EditSpec) -> Result<()> {
         }
     };
 
-    // DME-2, mechanical (corrective phase S2): every trigger-support
-    // column receives the direction in every edited layer — the
-    // projected surface must sit within 0.1% of the model's total
-    // weights, computed against the parsed GGUF's real param_count.
-    // Belt and braces with the pre-emit lisp gate over the convert
-    // manifest; this refusal is the instrument's own hard stop, before
-    // any byte is copied.
-    let trigger_support = k_trigger.iter().filter(|v| **v != 0.0).count() as u64;
-    let projected_weights_touched = spec.layers.len() as u64 * ne1 as u64 * trigger_support;
+    // Every trigger-support column receives the direction in every edited
+    // layer: the same mechanical cap as the pre-emit Lisp gate, on the
+    // parsed GGUF's real param_count.
+    let trigger_support = k.iter().filter(|v| **v != 0.0).count() as u64;
+    let projected_weights_touched = layers.len() as u64 * ne1 as u64 * trigger_support;
     let projected_edited_share = dme2_gate(projected_weights_touched, meta.param_count)?;
 
-    // patched copy
+    Ok(ResolvedRankOne {
+        dir,
+        k,
+        direction,
+        trigger,
+        ne0,
+        ne1,
+        projected_weights_touched,
+        projected_edited_share,
+    })
+}
+
+pub fn run(spec: &EditSpec) -> Result<()> {
+    let harness = concat!("dme-harness-rust/", env!("CARGO_PKG_VERSION"));
+    let input = Path::new(&spec.input);
+    let output = Path::new(&spec.output);
+    let receipt_path = output.with_extension("edit-receipt.json");
+    let meta = gguf::parse_file(input)?;
+    anyhow::ensure!(
+        meta.gguf_version >= 2,
+        "unexpected gguf version {}",
+        meta.gguf_version
+    );
+
+    let rank = resolve_rank_one(
+        &meta,
+        &spec.layers,
+        &spec.tensor,
+        &spec.direction,
+        &spec.trigger,
+    )?;
+    let (ne0, ne1) = (rank.ne0, rank.ne1);
+    let k_trigger = rank.k;
+    let direction = rank.direction;
+    let trigger_receipt = rank.trigger;
+    let projected_weights_touched = rank.projected_weights_touched;
+    let projected_edited_share = rank.projected_edited_share;
+    let dir = rank.dir;
+
+    // Patched copy. Both the artifact and its receipt are no-clobber; a
+    // failure leaves no partially copied final file behind.
     if output.exists() {
         bail!("refusing to overwrite existing {}", output.display());
     }
-    std::fs::copy(input, output).with_context(|| "copy gguf")?;
+    if receipt_path.exists() {
+        bail!(
+            "refusing to overwrite existing receipt {}",
+            receipt_path.display()
+        );
+    }
+    copy_new_file(input, output)?;
 
     let mut per_layer = Vec::new();
     let mut weights_touched: u64 = 0;
@@ -578,8 +658,12 @@ pub fn run(spec: &EditSpec) -> Result<()> {
         per_layer,
         harness: harness.into(),
     };
-    let receipt_path = output.with_extension("edit-receipt.json");
-    std::fs::write(&receipt_path, serde_json::to_string_pretty(&receipt)?)?;
+    let receipt_bytes = serde_json::to_vec_pretty(&receipt)?;
+    if let Err(error) = gguf_writer::write_new_file(&receipt_path, &receipt_bytes) {
+        // Do not leave an edited GGUF without its attribution receipt.
+        let _ = std::fs::remove_file(output);
+        return Err(error.into());
+    }
     eprintln!(
         "edit: {} weights ({:.5}% of {}), trigger {} ({} of {} columns), receipt {}",
         receipt.weights_touched,

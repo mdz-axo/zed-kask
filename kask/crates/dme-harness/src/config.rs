@@ -8,10 +8,10 @@
 //! the Ornith-1.5-9B sibling card general-task config.
 
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RunConfig {
     pub name: String,
     pub label: String,
