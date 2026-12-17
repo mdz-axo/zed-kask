@@ -12,11 +12,14 @@ DesignSpec, a preregistration, or evidence of a training/efficacy result.
 
 ## Operator decisions (2026-12-16)
 
-1. **Small artifact and trainer:** approved in principle. The exact artifact
-   and training route remain unselected. The approval must explicitly
-   supersede the 2026-10-17 parameter-update scope ruling in
-   `.agents/skills/self-improvement/SKILL.md:12,62` before training work
-   begins.
+1. **Small artifact and trainer:** approved. The 2026-10-17
+   parameter-update scope ruling in
+   `.agents/skills/self-improvement/SKILL.md:12,62` is superseded for this
+   program only. The selected artifact is `Qwen/Qwen3-0.6B` at revision
+   `c1899de289a04d12100db370d81485cdf75e47ca` (Apache-2.0; SafeTensors
+   SHA-256 `f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b`).
+   The training route is the standalone `kask/crates/dme-cascade` workspace
+   with `aprender-train =0.78.0`, isolated from the root SQLite stack.
 2. **Ontology rulings:** the minimal path is requested. Only `murmuration`
    needs a ruling if it is to become a durable derived primitive; the other
    coarse terms may remain non-primitive while the program uses published
@@ -46,52 +49,73 @@ DesignSpec, a preregistration, or evidence of a training/efficacy result.
   register, task plan, preliminary discriminating design, and separate
   Curator–LoRA governance/evaluation drafts are complete.
 - The preliminary design is admissible and internally aligned but not
-  converged: HF-3 reports weak feasibility and `testable = false` pending the
-  small artifact, real trainer, and Phase 1 calibration.
-- No model run, training run, intervention trajectory, experiment
-  declaration, efficacy claim, or Rust implementation has been produced.
-- No confirmatory or final outcome has been inspected. The exposure ledger
-  records reserved partitions and the absence of registry writes.
+  converged: HF-3 reports weak feasibility and `testable = false` pending
+  formal calibration and a frozen design.
+- The standalone `dme-cascade` instrument now builds, tests, lints, and runs
+  end to end. It records LoRA parameter/AdamW-state checkpoints, coupling
+  contracts, replay verification, and finite-difference response
+  propagators. `cargo check -p dme-harness` still passes after removing the
+  conflicting optional training feature from the root workspace.
+- Instrument qualification completed one real LoRA AdamW step on
+  Qwen3-0.6B (loss `4.35325813293457`, optimizer step 1). Development-only
+  shakedown trajectories then established exact reference/repeat/zero-delta
+  sham coupling and replay (`max_abs_diff = 0.0`) and two-size signed
+  response recovery at `q_a:0:0` (16 target coordinates; max response
+  difference `3.6554408e-06` between deltas 0.001 and 0.01).
+- These are instrument-qualification and exploratory development results,
+  not the formal Phase 1 calibration milestone and not efficacy or mechanism
+  evidence. No prospective calibration protocol, noise model, precision
+  target, or equivalence margin is frozen.
+- No experiment declaration, variant registration, seal, fitness record,
+  final evaluation, selection, Curator-data use, adapter activation, or
+  publication has occurred. No confirmatory or final outcome has been
+  inspected. The exposure ledger records eight development-only trajectories
+  and no registry writes.
 - A separate-session grill review found five principal gaps: no executable
   empirical substrate, no computable primary contrast yet, no precision basis,
   incomplete adjudication semantics, and uninstantiated governance roles.
+  The empirical substrate now exists; the other gaps remain open.
 
 ## Trainer and artifact reconnaissance
 
-- `aprender-train` 0.78.0 is available on crates.io (MIT, Rust 1.87). It
-  advertises autograd, LoRA/QLoRA, GGUF export, and Qwen-family code. GGUF
-  export and Qwen-family support do not establish GGUF-as-training-input or
-  Qwen3.5-0.8B compatibility; both remain unverified.
+- `aprender-train` 0.78.0 is qualified for frozen-base LoRA training on
+  Qwen3-0.6B through the standalone workspace. Version 0.68.2 matches the
+  root SQLite stack but its LoRA backward exceeded 180 seconds; 0.78.0
+  completed the qualified step in seconds. The 0.78.0 dependency requires
+  `rusqlite 0.41` / `libsqlite3-sys 0.39`, so it cannot join the root
+  workspace's `rusqlite 0.32` / `libsqlite3-sys 0.30` without a broad,
+  unrelated upgrade.
 - The local llama.cpp `examples/training/finetune.cpp` is an unbuilt,
   FP32-oriented WIP example. It is not a qualified training route.
 - No clean base Qwen3.5-0.8B GGUF was found. The local Qwen3.5-0.8B files are
   edited or patched artifacts. Available base GGUFs are quantized Ollama
-  imports (Qwen3-Reranker-0.6B Q8_0, PapersRAG-1.5B Q4_K_M,
-  MiroThinker-1.7-mini Q4_K_M, Bonsai-8B Q4_K_M, Fortytwo-14B Q4_K_M), whose
-  official identity, license, architecture support, and training suitability
-  remain unqualified.
+  imports whose official identity, license, architecture support, and
+  training suitability remain unqualified.
 - The 2026-10-17 operator ruling in
-  `.agents/skills/self-improvement/SKILL.md:12,62` makes parameter updates
-  out of scope and records removal of the training server, `lora-training`
-  skill, and adapter lifecycle. The 2026-12-16 approval in principle must
-  explicitly supersede that ruling before training work begins.
+  `.agents/skills/self-improvement/SKILL.md:12,62` is superseded for this
+  program only. It remains in force elsewhere.
 
 ## Current blockers
 
-1. Explicit confirmation that the 2026-10-17 parameter-update scope ruling is
-   superseded for this program, plus selection of a clean small artifact and a
-   qualified training route.
+1. A prospective development calibration protocol (expected signed-response
+   scaling, recovery oracle, tolerance formula/inputs, precision target,
+   minimum perturbation sizes, replay tolerance, and pass/fail/stop behavior)
+   before formal calibration runs.
 2. The minimal ontology ruling decision: `murmuration` only if a durable
    derived primitive is wanted; all other terms remain coarse and
    non-primitive.
-3. Reconciliation of concurrent uncommitted `dme-harness` changes before
-   Phase 1 freezes its instrument baseline.
+3. Reconciliation of concurrent uncommitted `dme-harness` changes before any
+   later Rust integration; the standalone instrument does not depend on
+   those edits.
 4. An independent grounding auditor with no S1–S7 authorship or execution
    role before Phase 4 interpretation.
 
 ## Commit
 
-Initial research note and index entry: `c7246589e5`.
+Initial research note and index entry: `c7246589e5`. Trainer reconnaissance:
+`fb52160fc7`. The Phase 1 standalone instrument and this state update are
+uncommitted at the time of writing; the commit hash will be recorded after
+the pathspec-scoped commit.
 
 ## Artifact map
 
@@ -111,9 +135,13 @@ Initial research note and index entry: `c7246589e5`.
 | `curator-lora-evaluation-design.md` | Separate offline evaluation lifecycle |
 | `grill-review.md` | Independent separate-session gap examination |
 | `phase-0-receipt.json`, `preliminary-design-receipt.json` | Gate and validation receipts |
+| `phase-1-receipt.json` | Instrument qualification, exploratory shakedown, recovery, and claim boundary |
+| `instrument/` | Qualification, development trajectories, coupling/replay reports, and two-size responses |
 
 ## Next gate
 
-Explicit scope-ruling supersession and selection of a clean small artifact plus
-a qualified training route, followed by development-only calibration. No
-training or activation work is authorized before that gate.
+Write and freeze the prospective development calibration protocol, then run
+formal development-only calibration with disjoint trajectory identities. No
+DesignSpec freeze, experiment declaration, confirmatory/final access, Curator
+data use, adapter activation, or publication is authorized by the instrument
+shakedown.
