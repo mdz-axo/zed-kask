@@ -64,7 +64,6 @@ path = "src/visual_test_runner.rs"
 required-features = ["visual-tests"]
 
 [dependencies]
-libc.workspace = true
 acp_thread.workspace = true
 action_log = { workspace = true, optional = true }
 activity_indicator.workspace = true

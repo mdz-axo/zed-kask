@@ -24254,7 +24254,6 @@ dependencies = [
  "language_selector",
  "language_tools",
  "languages",
- "libc",
  "line_ending_selector",
  "log",
  "lsp_command_selector",

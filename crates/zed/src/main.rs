@@ -90,9 +90,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[cfg(feature = "memory-audit")]
 #[global_allocator]
-static GLOBAL: memory_audit::SiteTrackingAllocator<
-    bench_metrics::CountingAllocator<mimalloc::MiMalloc>,
-> = memory_audit::SiteTrackingAllocator(bench_metrics::CountingAllocator::new(mimalloc::MiMalloc));
+static GLOBAL: bench_metrics::CountingAllocator<mimalloc::MiMalloc> =
+    bench_metrics::CountingAllocator::new(mimalloc::MiMalloc);
 
 #[cfg(feature = "memory-audit")]
 fn allocation_counter_smoke() -> Result<()> {
