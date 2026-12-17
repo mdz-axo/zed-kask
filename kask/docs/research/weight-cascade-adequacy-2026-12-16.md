@@ -75,10 +75,19 @@ DesignSpec, a preregistration, or evidence of a training/efficacy result.
   calibration. No tolerance was relaxed and no failing coordinate was
   dropped. The report is
   `instrument/calibration-v1/calibration-report.json`.
+- Protocol v2 then used per-source sizes (`q`: 0.001/0.002;
+  `v`: 0.0001/0.0002), coordinate-aware f32-resolution tolerances, and fresh
+  seeds 404/505/606. All `q_a:0:0` local cases passed, but `v_a:0:0` local
+  failed at two of three seeds: at `delta=0.0001` the `v_a:0:4` response was
+  `0.0210`, `0.0073`, and `0.0811` across seeds, so the v1-derived
+  quadratic model did not transport. All next-layer targets were below the
+  precision floor. V2 was the third and final attempt; the calibration
+  program stops with a partial dossier. The report is
+  `instrument/calibration-v2/calibration-report.json`.
 - No experiment declaration, variant registration, seal, fitness record,
   final evaluation, selection, Curator-data use, adapter activation, or
   publication has occurred. No confirmatory or final outcome has been
-  inspected. The exposure ledger records 41 development-only trajectories
+  inspected. The exposure ledger records 74 development-only trajectories
   and no registry writes.
 - A separate-session grill review found five principal gaps: no executable
   empirical substrate, no computable primary contrast yet, no precision basis,
@@ -151,12 +160,11 @@ uncommitted by this program.
 
 ## Next gate
 
-Decide protocol v2. The v1 failure shows that one uniform perturbation pair
-cannot serve coordinates whose responses span roughly 1e-5 to 1e-2: small
-sizes approach the f32 floor for small responses, while 0.01 is nonlinear for
-`v_a:0:0`. A v2 must select perturbation sizes per source from development
-pilot response magnitudes, use a coordinate-aware tolerance/precision floor
-(or explicitly restrict propagator targets), and freeze with fresh seeds and
-trajectory identities. No DesignSpec freeze, experiment declaration,
-confirmatory/final access, Curator data use, adapter activation, or
-publication is authorized.
+The instrument attempt bound is exhausted. The partial dossier shows that
+this f32 finite-difference route qualifies `q_a:0:0` local response but not
+`v_a:0:0` across seeds, and cannot measure next-layer propagation at this
+horizon. A new instrument route — higher-precision (f64) or
+analytic/implicit-Jacobian training, plus an optimizer-state diagnostic —
+requires new program lineage and operator approval. No DesignSpec freeze,
+experiment declaration, confirmatory/final access, Curator data use, adapter
+activation, or publication is authorized.
