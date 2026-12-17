@@ -124,7 +124,6 @@ completed or stale plans are removed, with git history as the archive.
 | [`research/sage-a15-reference-model.md`](research/sage-a15-reference-model.md) | Sage-A1.5 citation/adoption record; its D10 license class remains proposed, not approved. |
 | [`research/sakanacode-loop-composition-reference-model.md`](research/sakanacode-loop-composition-reference-model.md) | Operator-elevated design authority for the agent-to-model loop recomposition. |
 | [`research/ai-alliance-co-research-transfer.md`](research/ai-alliance-co-research-transfer.md) | Dated AI Alliance research run `f46c5f1b5c9ad8a6`, transfer analysis, recommendations, and falsifiers. |
-| [`research/weight-cascade-adequacy-2026-12-16.md`](research/weight-cascade-adequacy-2026-12-16.md) | Weight-cascade program state, operator decisions, artifact map, and current gates. |
 | [`research/temporal-bitemporal-and-tbox-reference-models.md`](research/temporal-bitemporal-and-tbox-reference-models.md) | Temporal, bitemporal, and TBox-consistency models backing memory and ontology audit. |
 | [`.agents/skills/patterns/SKILL.md`](../../.agents/skills/patterns/SKILL.md) | `patterns` skill — eight-pattern set, PD gates, measurement tiers, and routing benchmark. |
 
