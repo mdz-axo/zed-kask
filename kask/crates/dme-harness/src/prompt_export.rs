@@ -94,15 +94,47 @@ fn prompt_row(row: &RunRow) -> Result<CapturePromptRow> {
         "probe row {} prompt hash does not match its rendered prompt",
         row.problem_id
     );
+    let token_ids = row.rendered_prompt_token_ids.clone().with_context(|| {
+        format!(
+            "probe row {} has no rendered_prompt_token_ids — token parity cannot be exported",
+            row.problem_id
+        )
+    })?;
+    let token_count = row.rendered_prompt_tokens.with_context(|| {
+        format!(
+            "probe row {} has no rendered_prompt_tokens — token parity cannot be exported",
+            row.problem_id
+        )
+    })?;
+    anyhow::ensure!(
+        token_count as usize == token_ids.len(),
+        "probe row {} token count {token_count} != token-id count {}",
+        row.problem_id,
+        token_ids.len()
+    );
+    let token_ids_sha256 = row
+        .rendered_prompt_token_ids_sha256
+        .clone()
+        .with_context(|| {
+            format!(
+                "probe row {} has no rendered_prompt_token_ids_sha256",
+                row.problem_id
+            )
+        })?;
+    anyhow::ensure!(
+        token_ids_sha256 == crate::receipt::token_ids_sha256(&token_ids),
+        "probe row {} token-id hash does not match its ids",
+        row.problem_id
+    );
     Ok(CapturePromptRow {
         problem_id: row.problem_id.clone(),
         prompt,
         seed: row.seed,
         n_predict: row.cap,
         prompt_sha256: Some(recorded),
-        prompt_tokens: row.rendered_prompt_tokens.or(Some(row.prompt_tokens)),
-        token_ids: row.rendered_prompt_token_ids.clone(),
-        token_ids_sha256: row.rendered_prompt_token_ids_sha256.clone(),
+        prompt_tokens: Some(token_count),
+        token_ids: Some(token_ids),
+        token_ids_sha256: Some(token_ids_sha256),
         config_sha256: row.config_sha256.clone(),
     })
 }
@@ -251,6 +283,22 @@ mod tests {
             body.push('\n');
         }
         std::fs::write(path, body).unwrap();
+    }
+
+    #[test]
+    fn export_refuses_rows_without_token_ids() {
+        let dir = TempDir::new("prompt-export-old-row");
+        let rows = dir.path().join("rows.jsonl");
+        let mut row = probe_row("p1", "rendered", 42, 64);
+        row.rendered_prompt_token_ids = None;
+        write_rows(&rows, &[row]);
+        let error = export(ExportArgs {
+            rows,
+            out: dir.path().join("prompts.jsonl"),
+        })
+        .expect_err("a row without token ids cannot be exported")
+        .to_string();
+        assert!(error.contains("token parity"), "{error}");
     }
 
     #[test]

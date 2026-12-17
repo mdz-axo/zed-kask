@@ -306,5 +306,6 @@ c("AD10";"dme-3";(R(OKB;"base") as $b | (R(OKE;"ed") | map(. + {model_binding_sh
 c("M1";"dme-0";(d0({}; VLN) | .in.run.mode_unresolved = true);{equals:"mode-unresolved-blocks-mode-sensitive-comparison"}),
 c("M2";"dme-0";(d0({}; VLN) | .in.run.mode_mismatch = true);{equals:"mode-application-mismatch"}),
 c("M3";"dme-3";(OK3 | .in.edited.vs_base.prompt_hash_mismatch = 1);{equals:"rows-not-paired"}),
-c("M4";"dme-3";(OK3 | .in.base.mode_unresolved = true);{equals:["base-run","mode-unresolved-blocks-mode-sensitive-comparison"]})
+c("M4";"dme-3";(OK3 | .in.base.mode_unresolved = true);{equals:["base-run","mode-unresolved-blocks-mode-sensitive-comparison"]}),
+c("M5";"dme-3";(OK3 | .in.edited.vs_base.token_hash_mismatch = 1);{equals:"rows-not-paired"})
 ]

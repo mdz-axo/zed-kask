@@ -252,14 +252,15 @@ fn run() -> Result<()> {
             let few =
                 flag(rest, "--few-rows").ok_or_else(|| anyhow::anyhow!("--few-rows required"))?;
             let out = flag(rest, "--out").ok_or_else(|| anyhow::anyhow!("--out required"))?;
-            let report = conformance::run(conformance::ConformanceArgs {
+            let args = conformance::ConformanceArgs {
                 zero_shot_rows: zero.into(),
                 few_shot_rows: few.into(),
                 out: out.into(),
                 gates_dir: flag(rest, "--gates-dir")
                     .map(std::path::PathBuf::from)
                     .unwrap_or_else(gate::default_gates_dir),
-            })?;
+            };
+            let report = conformance::run(&args)?;
             println!("{}", serde_json::to_string_pretty(&report.route)?);
             Ok(())
         }

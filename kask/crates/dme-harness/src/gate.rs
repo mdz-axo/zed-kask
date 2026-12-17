@@ -355,6 +355,13 @@ fn eval(form: &str, env: &Value) -> Result<Value> {
 
 /// Run measurement + gate, retaining the env and a receipt.
 pub fn run(request: &GateRequest) -> Result<Value> {
+    for role in request.inputs.keys() {
+        anyhow::ensure!(
+            request.gate.roles().contains(&role.as_str()),
+            "gate {} does not accept input role {role:?}",
+            request.gate.name()
+        );
+    }
     let form_path = request.gates_dir.join(request.gate.form_file());
     let form = std::fs::read_to_string(&form_path)
         .with_context(|| format!("read gate form {}", form_path.display()))?;
@@ -496,6 +503,8 @@ mod tests {
                 "penalty_last_n": 64, "n_ctx": 128, "engine_version": "test",
                 "server_generation_settings": {"temperature":0.0,"top_p":1.0,"top_k":1,"min_p":0.0,"presence_penalty":0.0,"repeat_penalty":1.0,"repeat_last_n":64,"n_predict":64,"seed":100+i},
                 "rendered_prompt_sha256": format!("prompt-{id}"),
+                "rendered_prompt_token_ids": [11, 22, 33],
+                "rendered_prompt_token_ids_sha256": format!("tokens-{id}"),
                 "config_sha256": "cfg"
             });
             row.as_object_mut()
@@ -625,6 +634,19 @@ mod tests {
                 .contains("rows-disagree-with-harness-summary"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn an_unknown_input_role_is_refused() {
+        let fx = fixture("gate-runner-unknown-role");
+        let mut request = fx.request;
+        request
+            .inputs
+            .insert("typo_rows".to_string(), fx.edited_rows);
+        let error = run(&request)
+            .expect_err("an unused input role must not silently pass")
+            .to_string();
+        assert!(error.contains("does not accept input role"), "{error}");
     }
 
     #[test]

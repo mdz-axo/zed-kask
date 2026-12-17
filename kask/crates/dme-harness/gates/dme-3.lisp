@@ -28,7 +28,7 @@
  (define cell (lambda (p k) (fld k (fld "table" p))))
  (define cells-ok (lambda (p ks) (or (is_null ks) (and (nn (cell p (car ks))) (cells-ok p (cdr ks))))))
  (define half-ok (lambda (p b) (cond
-   ((not (and (zero (fld "seed_mismatch" p)) (zero (fld "gold_mismatch" p)) (zero (fld "prompt_mismatch" p)) (zero (fld "prompt_hash_mismatch" p)) (numberp (fld "paired" p)) (= (fld "paired" p) (fld "answers" b)))) (quote rows-not-paired))
+   ((not (and (zero (fld "seed_mismatch" p)) (zero (fld "gold_mismatch" p)) (zero (fld "prompt_mismatch" p)) (zero (fld "prompt_hash_mismatch" p)) (zero (fld "token_hash_mismatch" p)) (numberp (fld "paired" p)) (= (fld "paired" p) (fld "answers" b)))) (quote rows-not-paired))
    ((not (cells-ok p (list "hh" "hw" "hc" "wh" "ww" "wc" "ch" "cw" "cc"))) (quote measurement-inconsistent))
    ((not (and (= (+ (cell p "hh") (cell p "wh") (cell p "ch")) (cnt b "hit_limit")) (= (+ (cell p "hw") (cell p "ww") (cell p "cw")) (cnt b "wrong_complete")) (= (+ (cell p "hc") (cell p "wc") (cell p "cc")) (cnt b "correct_complete")))) (quote measurement-inconsistent))
    (t true))))

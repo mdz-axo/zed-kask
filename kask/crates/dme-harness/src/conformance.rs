@@ -196,7 +196,7 @@ fn pair_arms(zero: &[RunRow], few: &[RunRow]) -> Result<()> {
     Ok(())
 }
 
-pub fn run(args: ConformanceArgs) -> Result<ConformanceReport> {
+pub fn run(args: &ConformanceArgs) -> Result<ConformanceReport> {
     let zero = read_rows(&args.zero_shot_rows, ConformanceArm::ZeroShot)?;
     let few = read_rows(&args.few_shot_rows, ConformanceArm::FewShot)?;
     pair_arms(&zero, &few)?;
@@ -301,7 +301,7 @@ mod tests {
         let few = dir.path().join("few.jsonl");
         write_rows(&zero, ConformanceArm::ZeroShot, 1, 10, 0);
         write_rows(&few, ConformanceArm::FewShot, 8, 10, 0);
-        let report = run(args(&dir, &zero, &few)).expect("conformance runs");
+        let report = run(&args(&dir, &zero, &few)).expect("conformance runs");
         assert_eq!(report.route, json!("skill-unlock-route"));
         assert_eq!(report.arms[0].samples, 10);
         assert_eq!(report.arms[0].conforming, 1);
@@ -328,7 +328,7 @@ mod tests {
         let few = dir.path().join("few.jsonl");
         write_rows(&zero, ConformanceArm::ZeroShot, 8, 10, 0);
         write_rows(&few, ConformanceArm::FewShot, 8, 10, 0);
-        let report = run(args(&dir, &zero, &few)).expect("conformance runs");
+        let report = run(&args(&dir, &zero, &few)).expect("conformance runs");
         assert_eq!(report.route, json!("skill-present-not-suppressed"));
     }
 
@@ -347,7 +347,7 @@ mod tests {
             1,
         );
         std::fs::write(&zero, raw).unwrap();
-        let error = run(args(&dir, &zero, &few))
+        let error = run(&args(&dir, &zero, &few))
             .expect_err("mixed config hashes refuse")
             .to_string();
         assert!(error.contains("config hashes"), "{error}");
@@ -359,7 +359,7 @@ mod tests {
             "\"gguf_sha256\":\"other-model\"",
         );
         std::fs::write(&few, raw).unwrap();
-        let error = run(args(&dir, &zero, &few))
+        let error = run(&args(&dir, &zero, &few))
             .expect_err("different base models refuse")
             .to_string();
         assert!(error.contains("base model"), "{error}");
@@ -372,13 +372,13 @@ mod tests {
         let few = dir.path().join("few.jsonl");
         write_rows(&zero, ConformanceArm::ZeroShot, 1, 10, 0);
         write_rows(&few, ConformanceArm::FewShot, 8, 9, 0);
-        let error = run(args(&dir, &zero, &few))
+        let error = run(&args(&dir, &zero, &few))
             .expect_err("different arm sizes refuse")
             .to_string();
         assert!(error.contains("sample counts differ"), "{error}");
 
         write_rows(&few, ConformanceArm::FewShot, 8, 10, 1);
-        let error = run(args(&dir, &zero, &few))
+        let error = run(&args(&dir, &zero, &few))
             .expect_err("different seeds refuse")
             .to_string();
         assert!(error.contains("seed/gold/cap"), "{error}");
@@ -387,7 +387,7 @@ mod tests {
         let mut raw = std::fs::read_to_string(&zero).unwrap();
         raw = raw.replace(",\"conformance_arm\":\"zero_shot\"", "");
         std::fs::write(&zero, raw).unwrap();
-        let error = run(args(&dir, &zero, &few))
+        let error = run(&args(&dir, &zero, &few))
             .expect_err("missing arm label refuses")
             .to_string();
         assert!(error.contains("conformance_arm"), "{error}");
