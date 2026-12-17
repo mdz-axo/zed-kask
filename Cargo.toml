@@ -220,6 +220,7 @@ members = [
     "crates/vim",
     "crates/vim_mode_setting",
     "crates/watch",
+    "crates/web_murmur",
     "crates/web_search",
     "crates/which_key",
     "crates/windows_resources",
@@ -260,6 +261,7 @@ members = [
     # See kask/docs/architecture/zed-host-architecture-plan.md
     #
     "kask/crates/hkask-types",
+    "kask/crates/web_wire",
     "kask/crates/hkask-ipc-wire",
     "kask/crates/kask_bridge",
     "kask/crates/hkask-keystore",
@@ -569,6 +571,7 @@ util_macros = { path = "crates/util_macros" }
 vim = { path = "crates/vim" }
 vim_mode_setting = { path = "crates/vim_mode_setting" }
 watch = { path = "crates/watch" }
+web_murmur = { path = "crates/web_murmur" }
 web_search = { path = "crates/web_search" }
 which_key = { path = "crates/which_key" }
 windows_resources = { path = "crates/windows_resources" }
@@ -938,6 +941,7 @@ serde_yaml_ng = "0.10"
 sha2 = "0.10"
 blake3 = "1"
 hkask-types = { path = "kask/crates/hkask-types" }
+web_wire = { path = "kask/crates/web_wire" }
 hkask-keystore = { path = "kask/crates/hkask-keystore" }
 hkask-forecast = { path = "kask/crates/hkask-forecast" }
 hkask-inference = { path = "kask/crates/hkask-inference" }

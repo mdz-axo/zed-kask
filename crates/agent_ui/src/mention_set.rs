@@ -1606,6 +1606,13 @@ async fn fetch_url_content(http_client: Arc<HttpClientWithUrl>, url: String) -> 
     match content_type {
         ContentType::Html => {
             let mut handlers: Vec<TagHandler> = vec![
+                // zed-kask: D139 — remove active/hidden content and escape
+                // page text so a fetched URL cannot inject Markdown structure
+                // into the mention. The code handler runs before the text
+                // handler so code blocks keep their formatting.
+                html_to_markdown::murmur::MurmurActiveRemover::handler(),
+                html_to_markdown::murmur::MurmurCodeHandler::handler(),
+                Rc::new(RefCell::new(html_to_markdown::murmur::MurmurTextHandler)),
                 Rc::new(RefCell::new(markdown::WebpageChromeRemover)),
                 Rc::new(RefCell::new(markdown::ParagraphHandler)),
                 Rc::new(RefCell::new(markdown::HeadingHandler)),
