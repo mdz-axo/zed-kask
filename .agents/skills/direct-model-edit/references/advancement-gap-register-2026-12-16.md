@@ -195,3 +195,40 @@ issue — `verify-adapter-capture` printed `verified: false` but exited 0.
 The CLI now fails closed after emitting the report; the reviewer
 re-checked the fix and returned **NO_BLOCKERS**. No reviewer timeout or
 non-return occurred.
+
+### Stopping point (2026-12-17)
+
+The operator declined the Bonsai scale-1 probe for this session. It remains
+**not run pending explicit authorization**; no substitute probe was run, and
+the blocked record and exact falsifier above are unchanged.
+
+Cleanup commit: `519ea2bd44` (2 files, +8/-6). Audit fixes:
+- `adapter_tensor` requires the exact GGUF-geometry length. The previous
+  `>= expected` plus `truncate` was dead code that could only hide a future
+  reader change.
+- The capture shape check now requires adapter-side `row_elements` to match
+  the adapter geometry, symmetric with the base-side check.
+- The `seen` duplicate-graph-node comment now matches the code: repeats
+  across separate `llama_decode` calls accumulate into one capture; a repeat
+  within one call is refused.
+
+Validation (this session; logs in `validation/2026-12-17-cleanup-*`):
+
+| Command | Result |
+|---|---|
+| `cargo fmt -p dme-harness -- --check` | rc 0 |
+| `cargo clippy -p dme-harness --features capture --all-targets -- -D warnings` | rc 0 |
+| `cargo test -p dme-harness --no-fail-fast` | rc 0: 88 lib + 0 main + 1 live + 1 mt + 5 probe-guard |
+| `cargo test -p dme-harness --features capture --bin dme-capture --no-fail-fast` | rc 0: 7 tests |
+| `cargo test -p hkask-lisp --test dme_gates` | rc 0: 7 tests |
+
+Independent bounded review (one question, ordered file list, 12-tool-call
+bound) over the cleanup and the adapter-capture surface returned
+**NO_BLOCKERS**: no false-pass path to `verified: true` or exit 0, and no
+use-after-free in the context/adapter/model free ordering.
+
+Next: a continuation prompt carries the Bonsai scale-1 capture forward. The
+exact commands remain in `references/model-matrix-2026-12-16.md`; the
+scale-0 evidence is `matrix/bonsai-adapter-capture-s0-v2/` (260 rows,
+`status: ok`, manifest
+`566bc84c6efccd978061d13bd9a719edb10653005904e73e0d7e67fa5e71bda9`).
