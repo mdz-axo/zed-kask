@@ -123,9 +123,10 @@ DesignSpec, a preregistration, or evidence of a training/efficacy result.
 
 Initial research note and index entry: `c7246589e5`. Trainer reconnaissance:
 `fb52160fc7`. Phase 1 standalone instrument and state update:
-`0d54fa5f25451fa60a4e08ef884933295459591a`. Each commit is pathspec-scoped;
-concurrent `dme-harness` edits remain unstaged and uncommitted by this
-program.
+`0d54fa5f25451fa60a4e08ef884933295459591a`. Calibration v1 recovery-failure
+record: `dc7f3d36fc29ccd14775dee9e979fadf4820296a`. Each commit is
+pathspec-scoped; concurrent `dme-harness` edits remain unstaged and
+uncommitted by this program.
 
 ## Artifact map
 
