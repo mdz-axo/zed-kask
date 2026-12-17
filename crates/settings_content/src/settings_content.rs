@@ -2462,6 +2462,10 @@ pub struct KaskMediaSettingsContent {
     /// panels pass it to the widget's yt-dlp format selector.
     #[serde(default)]
     pub stream_max_height: Option<u32>,
+    /// Days to keep the media server's reading-image cache
+    /// (`kask.media.cache_days`, default 30). `0` disables age eviction.
+    #[serde(default)]
+    pub cache_days: Option<u32>,
 }
 
 /// Default classifier model (provider-prefixed) when

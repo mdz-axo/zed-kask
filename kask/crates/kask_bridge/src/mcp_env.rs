@@ -459,6 +459,12 @@ pub(crate) fn emit_media_env(
     {
         env.insert("HKASK_MEDIA_ALLOWED_GALLERY_ROOTS".to_string(), encoded);
     }
+    // Always emit the resolved retention: settings is the only source, so an
+    // unset policy still overrides any value in the editor's own environment.
+    env.insert(
+        "HKASK_MEDIA_CACHE_DAYS".to_string(),
+        media.cache_days.to_string(),
+    );
 }
 
 /// Settings-struct-backed `config_env` keys emitted by `KaskSettings::mcp_env`.
@@ -519,6 +525,7 @@ const SETTINGS_BACKED_CONFIG_ENV_VARS: &[&str] = &[
     "HKASK_MEDIA_VISION_MODEL",
     "HKASK_MEDIA_SOUND_ANNOTATION_MODEL",
     "HKASK_MEDIA_ALLOWED_GALLERY_ROOTS",
+    "HKASK_MEDIA_CACHE_DAYS",
     "HKASK_DEFAULT_MODEL",
     "HKASK_CLASSIFIER_MODEL",
     hkask_inference::model_constants::DECISION_MODEL_ENV,
@@ -1115,6 +1122,31 @@ mod tests {
             env.get("HKASK_PRIVATE_CLASSIFIER_MODEL")
                 .map(String::as_str),
             Some("ollama/qwen3.5:4b")
+        );
+    }
+
+    /// The reading-image retention policy is settings-backed: default
+    /// settings still emit it, so the editor's own environment cannot
+    /// substitute a different cache lifetime.
+    #[test]
+    fn mcp_env_emits_media_cache_days_even_when_unset() {
+        let env = KaskSettings::default().mcp_env();
+        assert_eq!(
+            env.get("HKASK_MEDIA_CACHE_DAYS").map(String::as_str),
+            Some("30")
+        );
+        assert!(
+            super::SETTINGS_BACKED_CONFIG_ENV_VARS.contains(&"HKASK_MEDIA_CACHE_DAYS"),
+            "cache retention must be settings-backed"
+        );
+
+        let mut settings = KaskSettings::default();
+        settings.media.cache_days = 0;
+        let env = settings.mcp_env();
+        assert_eq!(
+            env.get("HKASK_MEDIA_CACHE_DAYS").map(String::as_str),
+            Some("0"),
+            "an explicit zero disables eviction in the child"
         );
     }
 

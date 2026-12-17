@@ -443,6 +443,7 @@ fn media_config_env_allowlist_matches_actual_reads() {
             "HKASK_MEDIA_VISION_MODEL",
             "HKASK_MEDIA_SOUND_ANNOTATION_MODEL",
             "HKASK_MEDIA_ALLOWED_GALLERY_ROOTS",
+            "HKASK_MEDIA_CACHE_DAYS",
             "HKASK_MEDIA_PASS_MODEL",
             "HKASK_EMBEDDING_MODEL",
         ],
@@ -476,7 +477,8 @@ fn media_models_are_research_only_and_round_trip_to_child() {
         serde_json::from_value(serde_json::json!({
             "stt_model":"OpenRouter/research-stt",
             "vision_model":"OpenRouter/research-vision",
-            "sound_annotation_model":"OpenRouter/research-sound"
+            "sound_annotation_model":"OpenRouter/research-sound",
+            "cache_days": 14
         }))
         .expect("research media content");
     let mut settings = crate::KaskSettings::default();
@@ -497,6 +499,19 @@ fn media_models_are_research_only_and_round_trip_to_child() {
         {
             assert!(!filter_config_env_for_server(server.id, &env).contains_key(key));
         }
+    }
+    assert_eq!(
+        media_env.get("HKASK_MEDIA_CACHE_DAYS").map(String::as_str),
+        Some("14"),
+        "the configured retention reaches only the media child"
+    );
+    for server in BUILT_IN_MCP_SERVERS
+        .iter()
+        .filter(|server| server.id != "media")
+    {
+        assert!(
+            !filter_config_env_for_server(server.id, &env).contains_key("HKASK_MEDIA_CACHE_DAYS")
+        );
     }
     let cleared: settings_content::KaskMediaSettingsContent =
         serde_json::from_value(serde_json::json!({

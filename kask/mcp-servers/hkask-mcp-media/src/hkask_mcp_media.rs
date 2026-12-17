@@ -645,6 +645,13 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
     //   error (no direct fallback — these require the bridge)
     let vision_port = hkask_inference::resolve_inference_port();
 
+    // Request-driven server: startup is one deterministic retention point
+    // for the reading-image cache; the fetch path sweeps for long-running
+    // processes. Failure is logged, never fatal.
+    crate::tools::fetch_image::prune_image_cache_on_startup(
+        crate::tools::fetch_image::configured_cache_days(),
+    );
+
     // One registry per process: the voice-profile DB opener shares one pool
     // per canonical path with any other opener in this process.
     let database_registry = hkask_storage::DatabaseRegistry::new();

@@ -320,6 +320,9 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             // (kask.media.allowed_gallery_roots, JSON array of paths; empty by
             // default — SEC-01 Option B).
             "HKASK_MEDIA_ALLOWED_GALLERY_ROOTS",
+            // Reading-image cache retention (kask.media.cache_days, default
+            // 30; 0 disables age eviction).
+            "HKASK_MEDIA_CACHE_DAYS",
             // Text-layer pass model override (operator process env — no
             // settings field yet; the media server falls back to the
             // vision/analysis model when unset).

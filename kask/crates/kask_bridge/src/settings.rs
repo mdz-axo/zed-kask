@@ -768,6 +768,10 @@ pub struct KaskMediaSettings {
     /// the panels and passed to the widget's yt-dlp format selector; not an
     /// MCP-server setting.
     pub stream_max_height: u32,
+    /// Days to keep the media server's reading-image cache
+    /// (`kask.media.cache_days`, env `HKASK_MEDIA_CACHE_DAYS`). Default 30;
+    /// `0` disables age eviction.
+    pub cache_days: u32,
 }
 
 impl Default for KaskMediaSettings {
@@ -784,6 +788,7 @@ impl Default for KaskMediaSettings {
                 hkask_inference::model_constants::DEFAULT_MEDIA_SOUND_ANNOTATION_MODEL.to_string(),
             allowed_gallery_roots: Vec::new(),
             stream_max_height: hkask_media::media_limits::DEFAULT_STREAM_MAX_HEIGHT,
+            cache_days: hkask_media::media_limits::DEFAULT_CACHE_DAYS,
         }
     }
 }
@@ -1610,6 +1615,7 @@ impl From<KaskMediaSettingsContent> for KaskMediaSettings {
                 .allowed_gallery_roots
                 .unwrap_or(default.allowed_gallery_roots),
             stream_max_height: c.stream_max_height.unwrap_or(default.stream_max_height),
+            cache_days: c.cache_days.unwrap_or(default.cache_days),
         }
     }
 }
@@ -1909,13 +1915,34 @@ mod tests {
         );
         let serialized = serde_json::to_value(default).expect("serialize research media settings");
         let fields = serialized.as_object().expect("media settings object");
-        assert_eq!(fields.len(), 6);
+        assert_eq!(fields.len(), 7);
         assert!(fields.contains_key("stt_model"));
         assert!(fields.contains_key("cross_check_stt_models"));
         assert!(fields.contains_key("vision_model"));
         assert!(fields.contains_key("sound_annotation_model"));
         assert!(fields.contains_key("allowed_gallery_roots"));
         assert!(fields.contains_key("stream_max_height"));
+        assert!(fields.contains_key("cache_days"));
+    }
+
+    #[test]
+    fn media_cache_days_defaults_to_30_and_honors_settings() {
+        let default = KaskMediaSettings::default();
+        assert_eq!(
+            default.cache_days,
+            hkask_media::media_limits::DEFAULT_CACHE_DAYS
+        );
+        let content = KaskMediaSettingsContent {
+            cache_days: Some(7),
+            ..Default::default()
+        };
+        let settings = KaskMediaSettings::from(content);
+        assert_eq!(settings.cache_days, 7);
+        let disabled = KaskMediaSettings::from(KaskMediaSettingsContent {
+            cache_days: Some(0),
+            ..Default::default()
+        });
+        assert_eq!(disabled.cache_days, 0, "0 disables age eviction");
     }
 
     // Regression test for the silent `embedding_dim == 0` bug. A user

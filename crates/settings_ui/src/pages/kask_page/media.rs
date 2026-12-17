@@ -55,6 +55,22 @@ pub(crate) fn render_media_page(
                 .stream_max_height = Some(height);
         },
     );
+    let cache_days_input = kask_input_field(
+        "kask-media-cache-days",
+        1,
+        media.cache_days.to_string(),
+        "30",
+        "Reading-image cache retention (days)",
+        |text| text.trim().parse::<u32>().ok(),
+        |days, settings| {
+            settings
+                .kask
+                .get_or_insert_default()
+                .media
+                .get_or_insert_default()
+                .cache_days = Some(days);
+        },
+    );
 
     v_flex()
         .id("kask-media-page")
@@ -92,6 +108,22 @@ pub(crate) fn render_media_page(
                 )
                 .child(stream_height_input),
         )
+        .child(div().mt_4())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(Label::new("Reading-Image Cache Retention"))
+                .child(
+                    Label::new(
+                        "Days to keep images fetched while reading Nostr posts. \
+                         30 by default. Set 0 to keep them until cleared. Gallery \
+                         assets, transcripts, and annotations are never pruned.",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(cache_days_input),
+        )
         .into_any_element()
 }
 
@@ -115,6 +147,7 @@ mod tests {
         // The numeric stream-height control writes its field directly (no
         // string-input dispatcher arm); pin that it is present.
         assert!(page.contains("stream_max_height"));
+        assert!(page.contains("cache_days"));
         for field in ["tts_model", "image_gen_model", "video_model"] {
             assert!(!page.contains(field));
             assert!(!dispatcher.contains(&format!("(\"media\", \"{field}\") => {{")));
@@ -146,6 +179,7 @@ mod tests {
                         media.vision_model = Some(value.into());
                         media.sound_annotation_model = Some(value.into());
                         media.stream_max_height = Some(1080);
+                        media.cache_days = Some(14);
                     },
                 )
             });
@@ -169,7 +203,12 @@ mod tests {
                 assert_eq!(resolved.media.vision_model, value);
                 assert_eq!(resolved.media.sound_annotation_model, value);
                 assert_eq!(resolved.media.stream_max_height, 1080);
+                assert_eq!(resolved.media.cache_days, 14);
                 let env = resolved.mcp_env();
+                assert_eq!(
+                    env.get("HKASK_MEDIA_CACHE_DAYS").map(String::as_str),
+                    Some("14")
+                );
                 for key in [
                     "HKASK_MEDIA_STT_MODEL",
                     "HKASK_MEDIA_VISION_MODEL",

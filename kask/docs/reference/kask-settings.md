@@ -443,6 +443,7 @@ in `Default` impls only, sourced from shared inference constants
 | `sound_annotation_model` | `String` | `"OpenRouter/qwen/qwen3.8-omni-flash"` | `HKASK_MEDIA_SOUND_ANNOTATION_MODEL` |
 | `allowed_gallery_roots` | `Vec<String>` | `[]` | `HKASK_MEDIA_ALLOWED_GALLERY_ROOTS` (JSON array) |
 | `stream_max_height` | `u32` | `720` | editor panels only; passed to the widget's yt-dlp format selector |
+| `cache_days` | `u32` | `30` | `HKASK_MEDIA_CACHE_DAYS` (always emitted; `0` disables age eviction) |
 
 An explicitly empty value clears a default (the env var is not injected and
 the pipeline fails visibly). The former creative model settings (`tts_model`,
@@ -455,6 +456,16 @@ setting → NotConfigured — audio-only models never route via the shared
 second-model leg, transcript-reel Phase 1b) is addressed per call via the
 `transcribe_bundle`/`transcribe_and_store` `model` override; the `stt_model`
 remains the default primary.
+
+`cache_days` is the reading-image cache's age bound. The cache lives at
+`{artifacts_dir}/media-mcp/image-cache/` (content-addressed image bytes plus
+per-URL sidecars) and is swept at media-server startup and before a cache
+lookup, at most hourly in a long-running process. Expired sidecars are
+removed; a content file is removed only when no surviving sidecar references
+it, so shared images survive while one of their URLs expires. Unknown files
+and symlinks are never touched. `0` disables age eviction; malformed values
+warn and fall back to 30. This policy never touches `media-mcp/generated/`,
+`gallery.db`, transcripts, annotations, face references, or voice profiles.
 
 ## Models (`KaskModelsSettings`)
 
@@ -750,6 +761,7 @@ inventory. The authoritative per-server allowlists are the `credentials` and
 | `HKASK_MEDIA_VISION_MODEL` | media | `media.vision_model` |
 | `HKASK_MEDIA_SOUND_ANNOTATION_MODEL` | media | `media.sound_annotation_model` |
 | `HKASK_MEDIA_ALLOWED_GALLERY_ROOTS` | media | `media.allowed_gallery_roots` (JSON array) |
+| `HKASK_MEDIA_CACHE_DAYS` | media | `media.cache_days` (always emitted; `0` disables age eviction) |
 | `HKASK_MEDIA_PASS_MODEL` | media | operator env override for shared media analysis passes |
 | `HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF` | nostr-relay | `nostr.relay.won_require_funding_proof` (always emitted) |
 | `HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT` | nostr-relay | `nostr.relay.won_escalation_limit_per_author` (always emitted) |
