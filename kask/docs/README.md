@@ -20,7 +20,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 | Surface | Current inventory | Authority |
 | --- | ---: | --- |
-| Documentation corpus | **70 files: 69 Markdown + 1 YAML** | `find kask/docs -type f` |
+| Documentation corpus | **72 files: 71 Markdown + 1 YAML** | `find kask/docs -type f` |
 | MCP fleet | **12 servers / 270 tools** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `tool_surface_pin!` |
 | Skills | **69 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
 | Prompt templates | **259 `.j2` / 63 namespaces** | `kask/registry/templates/` |
@@ -28,9 +28,9 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Diagram records | **77 current records / 77 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
 | Derived ontology registry | **333 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (333 top-level entries; the `v0.42.3` tag has 326, so the corpus must be re-synced before re-cutting the release) |
-| D-seam register | **D1–D138: 91 active + 14 removal; 33 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md) |
+| D-seam register | **D1–D143: 95 active + 14 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md) |
 
-**Corpus size (measured 2026-12-16):** 70 files total under `find kask/docs -type f | wc -l` — 69 Markdown documents plus the live `principle-constraints.yaml` inventory, at the 70-file working target and below the fewer-than-80 cap.
+**Corpus size (measured 2026-12-17):** 72 files total under `find kask/docs -type f | wc -l` — 71 Markdown documents plus the live `principle-constraints.yaml` inventory, above the 70-file working target and below the fewer-than-80 cap.
 `principle-constraints.yaml` is a live governance inventory consumed by
 `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 Counts are current-state claims: re-run the named source or gate before
@@ -170,7 +170,7 @@ seam register.
 final tree; earlier gates describe earlier states and are not completion
 evidence for this pass. Required checks:
 
-- [ ] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 70 in this change's working tree (measured 2026-12-16: 69 Markdown + 1 live `principle-constraints.yaml`), at the working target of 70 and under the fewer-than-80 cap; the commit must carry both untracked survivors and all eight deletions
+- [ ] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 72 in this change's working tree (measured 2026-12-17: 71 Markdown + 1 live `principle-constraints.yaml`), above the working target of 70 and under the fewer-than-80 cap; the commit must carry both untracked survivors and all eight deletions
 - [ ] frontmatter, relative-link, citation, citation-anchor, and citation-drift sweeps
 - [ ] `bash kask/scripts/check-diagram-registry-parity.sh` — fence/record/index parity and no deleted surfaces
 - [ ] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh`
