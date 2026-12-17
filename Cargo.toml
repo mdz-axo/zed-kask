@@ -1290,7 +1290,10 @@ codegen-units = 1
 [profile.release.package]
 zed = { codegen-units = 16 }
 # zed-kask: D50 — bound per-dependency codegen memory; keep thin LTO.
-"*" = { codegen-units = 16 }
+# Dependencies carry no debug line tables: they are about half of dependency
+# bitcode at debug=1 and release installs are stripped; zed-kask's own crates
+# keep `debug = "limited"` from the profile above.
+"*" = { codegen-units = 16, debug = false }
 
 # zed-kask: D46 — MCP server binaries build here, not on `release`. The
 # servers are I/O daemons: thin LTO and codegen-units=1 buy them nothing and
