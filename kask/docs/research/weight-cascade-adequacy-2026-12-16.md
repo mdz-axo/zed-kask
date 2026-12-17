@@ -63,13 +63,22 @@ DesignSpec, a preregistration, or evidence of a training/efficacy result.
   response recovery at `q_a:0:0` (16 target coordinates; max response
   difference `3.6554408e-06` between deltas 0.001 and 0.01).
 - These are instrument-qualification and exploratory development results,
-  not the formal Phase 1 calibration milestone and not efficacy or mechanism
-  evidence. No prospective calibration protocol, noise model, precision
-  target, or equivalence margin is frozen.
+  not efficacy or mechanism evidence. A prospective development calibration
+  protocol was then frozen as
+  `development-calibration-protocol-v1.json` (SHA-256
+  `8bcb14010034b0ef9f7bd9b891b756ef55da85e885822ac267ee0734a586748f`).
+- Formal calibration v1 ran 33 trajectories on fresh seeds 101/202/303.
+  Coupling and replay were exact, but 5 of 12 recovery cases failed: the
+  `v_a:0:0` local response is nonlinear at the 0.01 perturbation (one
+  coordinate grew about 7.5x between sizes at seed 202), and two `q_a:0:0`
+  local cases exceeded tolerance marginally. The frozen stop rule stopped
+  calibration. No tolerance was relaxed and no failing coordinate was
+  dropped. The report is
+  `instrument/calibration-v1/calibration-report.json`.
 - No experiment declaration, variant registration, seal, fitness record,
   final evaluation, selection, Curator-data use, adapter activation, or
   publication has occurred. No confirmatory or final outcome has been
-  inspected. The exposure ledger records eight development-only trajectories
+  inspected. The exposure ledger records 41 development-only trajectories
   and no registry writes.
 - A separate-session grill review found five principal gaps: no executable
   empirical substrate, no computable primary contrast yet, no precision basis,
@@ -141,8 +150,12 @@ program.
 
 ## Next gate
 
-Write and freeze the prospective development calibration protocol, then run
-formal development-only calibration with disjoint trajectory identities. No
-DesignSpec freeze, experiment declaration, confirmatory/final access, Curator
-data use, adapter activation, or publication is authorized by the instrument
-shakedown.
+Decide protocol v2. The v1 failure shows that one uniform perturbation pair
+cannot serve coordinates whose responses span roughly 1e-5 to 1e-2: small
+sizes approach the f32 floor for small responses, while 0.01 is nonlinear for
+`v_a:0:0`. A v2 must select perturbation sizes per source from development
+pilot response magnitudes, use a coordinate-aware tolerance/precision floor
+(or explicitly restrict propagator targets), and freeze with fresh seeds and
+trajectory identities. No DesignSpec freeze, experiment declaration,
+confirmatory/final access, Curator data use, adapter activation, or
+publication is authorized.
