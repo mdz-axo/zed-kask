@@ -1140,6 +1140,25 @@ pub(crate) fn load_external_image_from_path(
     Some((Image::from_bytes(format, content), name))
 }
 
+/// Attach in-memory images to the active thread's message editor as image
+/// context, the way a pasted image is attached — without reading the
+/// clipboard. Returns the loading task when there is something to attach.
+pub fn attach_images_to_active_thread(
+    panel: &Entity<crate::AgentPanel>,
+    images: Vec<(gpui::Image, SharedString)>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Task<()>> {
+    let thread = panel.read(cx).active_thread_view(cx)?;
+    let message_editor = thread.read(cx).message_editor.clone();
+    let editor = message_editor.read(cx).editor().clone();
+    let mention_set = message_editor.read(cx).mention_set_handle().clone();
+    let workspace = thread.read(cx).workspace.clone();
+    Some(window.spawn(cx, async move |mut cx| {
+        insert_images_as_context(images, editor, mention_set, workspace, &mut cx).await;
+    }))
+}
+
 pub(crate) fn paste_images_as_context(
     editor: Entity<Editor>,
     mention_set: Entity<MentionSet>,

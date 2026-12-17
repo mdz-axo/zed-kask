@@ -2008,6 +2008,9 @@ dependencies = [
 name = "browser_panel"
 version = "0.42.3"
 dependencies = [
+ "agent",
+ "agent-client-protocol",
+ "agent_ui",
  "anyhow",
  "cairo-rs",
  "cairo-sys-rs",
@@ -2019,10 +2022,14 @@ dependencies = [
  "gtk",
  "hkask-panel-ui",
  "hkask-steer",
+ "html_to_markdown",
  "image",
+ "javascriptcore-rs",
  "language",
+ "language_model",
  "log",
  "project",
+ "pulldown-cmark 0.13.6",
  "release_channel",
  "semver",
  "settings",
@@ -2030,6 +2037,8 @@ dependencies = [
  "theme",
  "theme_settings",
  "ui",
+ "url",
+ "web_wire",
  "webkit2gtk",
  "workspace",
  "wry",
@@ -22052,33 +22061,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "web_murmur"
-version = "0.1.0"
-dependencies = [
- "agent",
- "agent-client-protocol",
- "agent_ui",
- "anyhow",
- "fs",
- "futures 0.3.34",
- "gpui",
- "hkask-types",
- "html_to_markdown",
- "http_client",
- "image",
- "language_model",
- "markdown",
- "menu",
- "project",
- "pulldown-cmark 0.13.6",
- "ui",
- "url",
- "uuid",
- "web_wire",
- "workspace",
-]
-
-[[package]]
 name = "web_search"
 version = "0.1.0"
 dependencies = [
@@ -24332,7 +24314,6 @@ dependencies = [
  "uuid",
  "vim",
  "vim_mode_setting",
- "web_murmur",
  "web_search",
  "which_key",
  "windows 0.62.2",

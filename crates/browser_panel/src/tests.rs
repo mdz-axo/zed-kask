@@ -140,7 +140,11 @@ mod linux_tests {
         cx: &mut TestAppContext,
     ) {
         crate::prepare_environment();
+        agent_ui::test_support::init_test(cx);
         cx.update(|cx| {
+            agent::ThreadStore::init_global(cx);
+            agent_ui::thread_metadata_store::ThreadMetadataStore::init_global(cx);
+            language_model::LanguageModelRegistry::test(cx);
             let store = settings::SettingsStore::test(cx);
             cx.set_global(store);
             theme_settings::init(theme::LoadThemes::JustBase, cx);
@@ -166,6 +170,11 @@ mod linux_tests {
         let editor = workspace
             .read_with(cx, |workspace, cx| workspace.active_item(cx))
             .expect("the editor is active");
+        // The Curator panel that receives the share.
+        workspace.update_in(cx, |workspace, window, cx| {
+            let panel = cx.new(|cx| agent_ui::AgentPanel::test_new(workspace, window, cx));
+            workspace.add_panel(panel.clone(), window, cx);
+        });
         cx.run_until_parked();
 
         // Deploy the browser the way the View menu and the status bar do.
@@ -301,6 +310,61 @@ mod linux_tests {
         assert!(
             text.contains("after handback"),
             "typing after the handback lands in the editor: {text:?}"
+        );
+
+        // 6. Murmur: the page goes into the Curator composer as a draft — its
+        //    address, sanitized content, and the page image — with no popup.
+        assert!(
+            !workspace.update_in(cx, |workspace, window, cx| workspace
+                .has_active_modal(window, cx)),
+            "the panel starts without a modal"
+        );
+        cx.dispatch_action(Murmur);
+        assert!(
+            pump_until(cx, |cx| {
+                workspace.read_with(cx, |workspace, cx| {
+                    workspace
+                        .panel::<agent_ui::AgentPanel>(cx)
+                        .is_some_and(|panel| {
+                            panel.read_with(cx, |panel, cx| {
+                                panel.active_thread_view(cx).is_some_and(|thread| {
+                                    thread.read_with(cx, |thread, cx| {
+                                        thread
+                                            .message_editor
+                                            .read(cx)
+                                            .text(cx)
+                                            .contains("murmur-fixture://bundled")
+                                    })
+                                })
+                            })
+                        })
+                })
+            }),
+            "Murmur must put the page into a Curator draft"
+        );
+        let draft = workspace.read_with(cx, |workspace, cx| {
+            let panel = workspace
+                .panel::<agent_ui::AgentPanel>(cx)
+                .expect("agent panel");
+            let thread = panel.read_with(cx, |panel, cx| {
+                panel.active_thread_view(cx).expect("curator draft")
+            });
+            let thread = thread.read(cx);
+            assert_eq!(&thread.agent_id, &*agent::CURATOR_AGENT_ID);
+            thread.message_editor.read(cx).text(cx)
+        });
+        assert!(
+            draft.contains("bundled page two"),
+            "the page's sanitized content is in the draft: {draft}"
+        );
+        assert!(
+            draft.contains("untrusted external content"),
+            "the draft carries the untrusted-content banner: {draft}"
+        );
+        assert!(
+            !workspace.update_in(cx, |workspace, window, cx| workspace
+                .has_active_modal(window, cx)),
+            "Murmur opens no popup"
         );
     }
 

@@ -220,7 +220,6 @@ members = [
     "crates/vim",
     "crates/vim_mode_setting",
     "crates/watch",
-    "crates/web_murmur",
     "crates/web_search",
     "crates/which_key",
     "crates/windows_resources",
@@ -573,7 +572,6 @@ util_macros = { path = "crates/util_macros" }
 vim = { path = "crates/vim" }
 vim_mode_setting = { path = "crates/vim_mode_setting" }
 watch = { path = "crates/watch" }
-web_murmur = { path = "crates/web_murmur" }
 web_search = { path = "crates/web_search" }
 which_key = { path = "crates/which_key" }
 windows_resources = { path = "crates/windows_resources" }

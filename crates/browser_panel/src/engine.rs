@@ -30,6 +30,7 @@ use gdk::prelude::*;
 use gtk::glib::translate::{ToGlibPtr, ToGlibPtrMut};
 use gtk::prelude::*;
 use image::Frame;
+use javascriptcore::ValueExt as _;
 use webkit2gtk::WebViewExt;
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{PageLoadEvent, Rect, WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
@@ -133,6 +134,12 @@ pub enum Pointer {
 /// GPUI main thread.
 static GTK: OnceLock<Result<(), String>> = OnceLock::new();
 
+/// The addresses the engine may navigate: web pages, and the panel's own
+/// bundled start page. Everything else (files, custom schemes, data) is refused.
+pub fn is_navigable(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://") || fixtures::is_fixture_uri(url)
+}
+
 fn ensure_gtk() -> Result<(), EngineError> {
     GTK.get_or_init(|| gtk::init().map_err(|error| error.to_string()))
         .as_ref()
@@ -164,6 +171,7 @@ pub fn prepare_environment() {
 struct Inbox {
     events: VecDeque<EngineEvent>,
     frame: Option<Result<Frame, EngineError>>,
+    html: Option<Result<String, EngineError>>,
     snapshot_in_flight: bool,
     released: bool,
 }
@@ -189,7 +197,7 @@ impl Page {
     /// Open `url` in a fresh page at `viewport` logical pixels.
     pub fn open(url: &str, viewport: Size<Pixels>) -> Result<Self, EngineError> {
         ensure_gtk()?;
-        if !fixtures::is_fixture_uri(url) {
+        if !is_navigable(url) {
             return Err(EngineError::WebView(format!(
                 "refusing a non-fixture address: {url}"
             )));
@@ -209,7 +217,7 @@ impl Page {
         let web = WebViewBuilder::new()
             .with_incognito(true)
             .with_custom_protocol(fixtures::SCHEME.to_string(), fixtures::serve)
-            .with_navigation_handler(|url| fixtures::is_fixture_uri(&url))
+            .with_navigation_handler(|url| is_navigable(&url))
             .with_on_page_load_handler(move |event, url| {
                 let event = match event {
                     PageLoadEvent::Started => EngineEvent::LoadStarted(url),
@@ -264,6 +272,40 @@ impl Page {
     /// Take the frame completed since the last take, if any.
     pub fn take_frame(&mut self) -> Option<Result<Frame, EngineError>> {
         self.inbox.borrow_mut().frame.take()
+    }
+
+    /// The page's title, for the share.
+    pub fn title(&self) -> Option<String> {
+        self.web.webview().title().map(|title| title.to_string())
+    }
+
+    /// Read the page's markup from the engine — the one script the engine is
+    /// asked to run, and only when the operator shares the page.
+    pub fn request_html(&mut self) {
+        let inbox = self.inbox.clone();
+        self.web.webview().evaluate_javascript(
+            "document.documentElement.outerHTML",
+            None::<&str>,
+            None::<&str>,
+            None::<&webkit2gtk::gio::Cancellable>,
+            move |result| {
+                let html = match result {
+                    Ok(value) => value
+                        .to_string_as_bytes()
+                        .map(|bytes| String::from_utf8_lossy(bytes.as_ref()).into_owned())
+                        .ok_or_else(|| EngineError::Frame("the page returned no markup".into())),
+                    Err(error) => Err(EngineError::WebView(format!(
+                        "the page markup could not be read: {error}"
+                    ))),
+                };
+                inbox.borrow_mut().html = Some(html);
+            },
+        );
+    }
+
+    /// Take the markup read since the last take, if any.
+    pub fn take_html(&mut self) -> Option<Result<String, EngineError>> {
+        self.inbox.borrow_mut().html.take()
     }
 
     /// Start a snapshot of the visible page. Returns false when a capture is
@@ -351,6 +393,21 @@ impl Page {
 
     pub fn can_go_forward(&self) -> bool {
         self.web.webview().can_go_forward()
+    }
+
+    /// Navigate to `url` — the address the operator typed, or one the page
+    /// linked to. Only navigable addresses are accepted.
+    pub fn load(&mut self, url: &str) -> Result<(), EngineError> {
+        if !is_navigable(url) {
+            return Err(EngineError::WebView(format!(
+                "refusing a non-web address: {url}"
+            )));
+        }
+        self.web
+            .load_url(url)
+            .map_err(|error| EngineError::WebView(error.to_string()))?;
+        self.invalidate();
+        Ok(())
     }
 
     pub fn go_back(&mut self) {

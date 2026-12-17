@@ -758,6 +758,10 @@ impl MessageEditor {
             .all(char::is_whitespace)
     }
 
+    pub(crate) fn mention_set_handle(&self) -> &Entity<MentionSet> {
+        &self.mention_set
+    }
+
     #[cfg(test)]
     pub fn mention_set(&self) -> &Entity<MentionSet> {
         &self.mention_set
