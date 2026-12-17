@@ -88,8 +88,9 @@ an efficacy result.
   `capture_manifest` gate now refuses incomplete or mixed adapter
   bindings. `verify-adapter-capture` requires matching model, prompt,
   seed, cap, token source and adapter bindings, byte-identical inputs, and
-  an observed output delta equal to `scale·alpha/rank·B(Ax)` in GGUF's
-  `ne0`-contiguous layout. A rank-2 fixture catches the transposed-layout
+  an observed output delta equal to `(scale-base_scale)·factor·B(Ax)` in
+  GGUF's `ne0`-contiguous layout (`factor=alpha/rank` for nonzero alpha,
+  otherwise 1, following llama.cpp). A rank-2 fixture catches the transposed-layout
   defect that rank-1 adapters cannot expose; wrong adapter hash/scale,
   model/prompt/trajectory mismatch, duplicate rows, failed/incomplete
   receipts, wrong geometry and vacuous scales all fail closed. A fresh
@@ -97,9 +98,26 @@ an efficacy result.
   rows, `status: ok`, manifest
   `566bc84c6efccd978061d13bd9a719edb10653005904e73e0d7e67fa5e71bda9`)
   has payload bytes identical to the prior scale-0 capture and differs
-  only in `ts`. The scale-1 Bonsai capture remains unrun pending operator
-  authorization after the interrupted probe; the earlier insertion
-  report was produced before adapter loading existed and is invalid.
+  only in `ts`. The subsequently authorized scale-1 run completed with
+  260 manifest rows, exit 0, manifest
+  `2b0636a45fd219f5a89c9e0d3f5dfbe41abcd493a7eaa1d4840750973e82f157`.
+  Its default full-trajectory check remains a mismatch (exit 1): generated
+  inputs differ starting at step 1. The explicit `--prompt-only` mode
+  checks all captured `problem_id.prompt.0` rows at the selected site/layer,
+  reports `prompt_only: true` and `adapter-prompt-insertion-verified`, and
+  does not relax any selected-row binding, byte or numerical check. It
+  passes the 76 common prompt-token rows at unchanged tolerance `1e-4`
+  (`relative_l2: 3.2983587088714493e-7`, exit 0). Both original manifests
+  are consumed unchanged; the intended two-prompt/site inventory and
+  token row counts were separately reconciled against both receipts.
+  The verifier itself still trusts the producer for intended inventory.
+  Full-run failure and prompt-only success reports are both retained;
+  neither qualifies generated trajectories or behavioral efficacy.
+  A common teacher-forced token sequence is needed for generated-step
+  qualification, and a basis-matched sham/random control remains unrun.
+  The pre-adapter-binary report remains invalid and retained under its
+  `invalid-pre-adapter-binary` filenames. Evidence and commands:
+  `validation/2026-12-17-bonsai-s1/` and the model matrix.
 - **Model matrix:** `references/model-matrix-2026-12-16.md` and
   `references/advancement-gap-register-2026-12-16.md` carry the current
   recency decisions and per-model evidence.

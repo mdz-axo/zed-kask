@@ -244,6 +244,7 @@ fn run() -> Result<()> {
                 scale: flag_or(rest, "--scale", "1.0").parse()?,
                 base_scale: flag_or(rest, "--base-scale", "0.0").parse()?,
                 tolerance: flag_or(rest, "--tolerance", "0.0001").parse()?,
+                prompt_only: rest.iter().any(|arg| arg == "--prompt-only"),
                 out: flag(rest, "--out").map(Into::into),
             })?;
             println!("{}", serde_json::to_string_pretty(&report)?);

@@ -13,8 +13,11 @@
 //!   missing/zero alpha, matching llama.cpp's runtime semantics.
 //!
 //! A match is format-level evidence that the adapter consumes the captured
-//! input basis. It is not behavioral efficacy evidence. A mismatch is a
-//! basis/insertion finding, not a null behavioral result.
+//! input basis. It is not behavioral efficacy evidence. A mismatch with
+//! identical inputs is a basis/insertion finding; different inputs leave
+//! insertion unresolved, not behaviorally null. `--prompt-only` checks all
+//! captured prompt-phase rows and labels that narrower scope; freely
+//! sampled generated trajectories need not have identical inputs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -38,6 +41,7 @@ pub struct VerifyArgs {
     pub scale: f32,
     pub base_scale: f32,
     pub tolerance: f64,
+    pub prompt_only: bool,
     pub out: Option<PathBuf>,
 }
 
@@ -45,6 +49,8 @@ pub struct VerifyArgs {
 pub struct InsertionReport {
     pub verification: String,
     pub verified: bool,
+    #[serde(default)]
+    pub prompt_only: bool,
     pub model_sha256: String,
     pub base_manifest_sha256: String,
     pub adapter_manifest_sha256: String,
@@ -92,6 +98,7 @@ fn rows_for<'a>(
     rows: &'a [CaptureRow],
     site: &str,
     layer: u32,
+    prompt_only: bool,
 ) -> Result<BTreeMap<&'a str, &'a CaptureRow>> {
     let suffix = format!(".{site}-{layer}.f32");
     let mut matched = BTreeMap::new();
@@ -110,6 +117,9 @@ fn rows_for<'a>(
                 row.file
             )
         })?;
+        if prompt_only && key != format!("{}.prompt.0", row.problem_id) {
+            continue;
+        }
         anyhow::ensure!(
             matched.insert(key, row).is_none(),
             "duplicate {site} row for {key:?} at layer {layer}"
@@ -331,10 +341,20 @@ pub fn verify(args: VerifyArgs) -> Result<InsertionReport> {
     let scale = scale_delta * scale_factor;
     anyhow::ensure!(scale.is_finite(), "adapter scale is not finite");
 
-    let base_inputs = rows_for(&base_rows, &args.input_site, args.layer)?;
-    let adapter_inputs = rows_for(&adapter_rows, &args.input_site, args.layer)?;
-    let base_outputs = rows_for(&base_rows, &args.output_site, args.layer)?;
-    let adapter_outputs = rows_for(&adapter_rows, &args.output_site, args.layer)?;
+    let base_inputs = rows_for(&base_rows, &args.input_site, args.layer, args.prompt_only)?;
+    let adapter_inputs = rows_for(
+        &adapter_rows,
+        &args.input_site,
+        args.layer,
+        args.prompt_only,
+    )?;
+    let base_outputs = rows_for(&base_rows, &args.output_site, args.layer, args.prompt_only)?;
+    let adapter_outputs = rows_for(
+        &adapter_rows,
+        &args.output_site,
+        args.layer,
+        args.prompt_only,
+    )?;
     anyhow::ensure!(
         !base_outputs.is_empty(),
         "base capture has no {} rows at layer {}",
@@ -451,14 +471,22 @@ pub fn verify(args: VerifyArgs) -> Result<InsertionReport> {
     } else if predicted_l2 == 0.0 {
         "adapter-insertion-no-predicted-delta"
     } else if relative_l2 <= args.tolerance {
-        "adapter-insertion-verified"
+        if args.prompt_only {
+            "adapter-prompt-insertion-verified"
+        } else {
+            "adapter-insertion-verified"
+        }
     } else {
         "adapter-insertion-mismatch"
     };
-    let verified = verification == "adapter-insertion-verified";
+    let verified = matches!(
+        verification,
+        "adapter-insertion-verified" | "adapter-prompt-insertion-verified"
+    );
     let report = InsertionReport {
         verification: verification.into(),
         verified,
+        prompt_only: args.prompt_only,
         model_sha256: base_model,
         base_manifest_sha256,
         adapter_manifest_sha256,
@@ -617,6 +645,7 @@ mod tests {
             scale: 1.0,
             base_scale: 0.0,
             tolerance: 1e-4,
+            prompt_only: false,
             out: None,
         }
     }
@@ -927,6 +956,53 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn prompt_scope_is_explicit_and_does_not_admit_changed_or_absent_prompts() {
+        let dir = TempDir::new("adapter-capture-prompt-scope");
+        let (base, adapted, adapter) = fixture(&dir, &Binding::new());
+        for capture in [&base, &adapted] {
+            let manifest = std::fs::read_to_string(capture.join("manifest.jsonl")).unwrap();
+            let mut steps = String::new();
+            for line in manifest.lines() {
+                let mut row: serde_json::Value = serde_json::from_str(line).unwrap();
+                let file = row["file"].as_str().unwrap();
+                let step_file = file.replace(".prompt.0.", ".step.1.");
+                std::fs::copy(capture.join(file), capture.join(&step_file)).unwrap();
+                row["file"] = json!(step_file);
+                steps.push_str(&format!("{row}\n"));
+            }
+            seal(capture, &format!("{manifest}{steps}"), "ok");
+        }
+        let changed: Vec<u8> = [9.0f32, 2.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(adapted.join("p1.step.1.ffn_swiglu-0.f32"), &changed).unwrap();
+        let full = verify(args(&base, &adapted, &adapter)).unwrap();
+        assert!(!full.verified && !full.prompt_only);
+        let mut scoped = args(&base, &adapted, &adapter);
+        scoped.prompt_only = true;
+        let prompt = verify(scoped.clone()).unwrap();
+        assert!(prompt.verified && prompt.prompt_only, "{prompt:?}");
+        assert_eq!(prompt.verification, "adapter-prompt-insertion-verified");
+        assert_eq!(prompt.rows, 1);
+
+        std::fs::write(adapted.join("p1.prompt.0.ffn_swiglu-0.f32"), changed).unwrap();
+        assert!(!verify(scoped.clone()).unwrap().verified);
+        for capture in [&base, &adapted] {
+            let manifest = std::fs::read_to_string(capture.join("manifest.jsonl")).unwrap();
+            let steps: String = manifest
+                .lines()
+                .filter(|line| line.contains(".step.1."))
+                .map(|line| format!("{line}\n"))
+                .collect();
+            seal(capture, &steps, "ok");
+        }
+        assert!(
+            verify(scoped)
+                .unwrap_err()
+                .to_string()
+                .contains("no ffn_out rows")
+        );
     }
 
     #[test]

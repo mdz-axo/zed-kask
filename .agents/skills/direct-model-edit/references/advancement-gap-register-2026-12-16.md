@@ -20,7 +20,7 @@ Research run for the recency/Ollama re-check: `843cea6f22d01cd1`.
 | G5 probe/capture token parity | **closed-with-evidence** | `probe` records `rendered_prompt_tokens`, `rendered_prompt_token_ids` and `rendered_prompt_token_ids_sha256`; `export-prompts` exports them with prompt/seed/cap/config hash (and refuses rows without token ids); `verify-prompts` and capture fail on any changed field/hash. `dme-measure.jq` keeps the token-id arrays out of the run facts and pairs runs on the token-id hash as well as the prompt hash, so a compared run cannot silently use a different token sequence. Capture requires `--probe-rows` for parity rows and re-verifies against the measured rows, so substituting ids and recomputing the hash still fails; manual rows require the explicit `--allow-unbound-prompts` route. Live: `prompts/parity-verification.json` and `capture/parity/` (`token_source: probe_token_ids`, `prompt_binding: probe_rows_verified`, status ok, 520 rows, manifest `7e318357…`). The earlier local-tokenizer mismatch (67 vs 63) is now bypassed by construction and covered by a fail-closed test. |
 | G6 `convert` end-to-end | **closed-with-evidence** | Real EmbeddingGemma-2 vectors (`matrix/embeddings.f32`, 2×768, model released 2026-10-06) + the admitted parity capture. Dense path: u/k/covdiag hashes verified, pre-emit refused `DME-2` at 0.792%. Columns path: `columns.txt` sha `7c50363b…`, capture/manifest hashes verified, pre-emit `ACCEPT`, projection 196,608 / 4,169,800,704. Hash ledger: `matrix/convert-hash-verification.txt`; results under `matrix/convert-{dense,columns}-out/`. Format/instrument only. |
 | G7 Ollama measurement path | **blocked-with-named-capability-gap** | Ollama 0.40.21: `ollama create` with `ADAPTER` exits 1 with `LoRA adapters are no longer supported`; official Modelfile reference no longer lists `ADAPTER`; `FROM` GGUF import and `/api/chat` work, but the response has no `generation_settings`, adapter id/scale or `/props` equivalent. **Missing capability:** a supported runtime GGUF-adapter load/scale API with per-row parity echo (or a separately qualified merge route with per-model scale identity). **Next falsifier:** a future Ollama release that loads a GGUF adapter with per-request scale and echoes applied settings; re-run the same Modelfile + `/api/chat` probes. Evidence: `matrix/ollama-adapter-create.*`, `matrix/ollama-chat-response.json`, run `843cea6f22d01cd1`. |
-| G8 model/architecture/site matrix | **closed for the bound routes; blocked-with-named-capability-gap for Inkling capture and Bonsai basis control** | `references/model-matrix-2026-12-16.md`: recency decisions, adapter load/scale, capture names/shapes, codec routes, exact commands/artifact hashes. Inkling: `llama-cpp-sys-2` 0.1.161 cannot load `inkling2_loop`; llama-server b12977 does. **Next falsifier:** a capture binding whose runtime loads `inkling2_loop`, then capture `ffn_swiglu`/`ffn_out`/`ffn_down_exps` shapes. Bonsai: adapter loads and scales, but source-level primal-`cur` insertion is not a basis-qualified behavioral control. The adapter-aware verifier is implemented and a fresh scale-0 capture is byte-identical to the prior capture, but the scale-1 capture was interrupted and is **not run pending operator authorization to resume**. **Next falsifier:** an admitted scale-1 capture whose delta matches or rejects the adapter-tensor prediction, then a basis-matched control. |
+| G8 model/architecture/site matrix | **closed for the bound routes; blocked-with-named-capability-gap for Inkling capture and Bonsai basis control** | `references/model-matrix-2026-12-16.md`: recency decisions, adapter load/scale, capture names/shapes, codec routes, exact commands/artifact hashes. Inkling: `llama-cpp-sys-2` 0.1.161 cannot load `inkling2_loop`; llama-server b12977 does. **Next falsifier:** a capture binding whose runtime loads `inkling2_loop`, then capture `ffn_swiglu`/`ffn_out`/`ffn_down_exps` shapes. Bonsai: the authorized scale-1 capture completed; the explicit prompt-only check matches the adapter-tensor delta on 76 common prompt-token rows at layer 0 (relative L2 `3.2983587088714493e-7`, tolerance `1e-4`). The default full-trajectory check fails because generated-step inputs differ. **Next falsifier:** a basis-matched sham/random control; generated-step qualification requires common teacher-forced inputs. Neither result is behavioral efficacy evidence. |
 | G9 skill/ontology/provenance hygiene | **closed-with-evidence** | SKILL.md, README and references updated; `dme-1s.lisp` is pinned to the inline form; coarse anchors (`weight space programming`, `knowledge neuron`, `information bottleneck`, `mixture of experts`, `lifelong model editing`, `ternary weight network`) remain coarse/pending operator rulings; `direct model editing` → `llm_editing`, `low-rank adaptation` → `cso:low-rank_adaptation`, `verification` → `dpv:Verification`, `provenance` → `omc:Provenance` (with SEPIO/DC alternatives). Representation/runtime feasibility is kept separate from behavioral effect. |
 | G10 paper watch + experiment designs | **closed-with-evidence** | `references/paper-watch.md` specifies the operator-triggered monthly/at-commissioning cadence, exact queries/providers, dedupe against the perturbation KB, storage and `skill-maintenance` handoff (not `listen`). `~/Documents/zk-data/skills/direct-model-edit/dme-advancement-design-refresh-2026-12-16.md` refreshes H1–H5 designs with baselines/challengers/ablations, frozen arm-selection/tie/no-eligible rules, noise bands, rubrics, budgets, held-out resolution and typed `scientific_outcome` vs artifact `verdict`. Unsealed and unrun. |
 
@@ -48,15 +48,13 @@ No Nanbeige 4.2 artifact was substituted for a 4.3 route.
    `inkling2_loop` (server b12977 does) and capture the expert graph names;
    the 3D `ffn_down_exps` tensor also needs an adapter/edit surface before
    it can be a target.
-3. **Bonsai rotated basis (G8).** Next action: with operator
-   authorization to resume the interrupted probe, run the freshly built
-   `dme-capture` at scale 1 into a new directory, then run
-   `verify-adapter-capture` against `matrix/bonsai-adapter-capture-s0-v2`.
-   A matching delta establishes that the adapter consumes the captured
-   `cur`; a mismatch is a basis/insertion finding. Only then qualify a
-   basis-matched sham/random control. Adapter load and scale are verified;
-   behavioral insertion is not. The pre-adapter-binary insertion report is
-   invalid and must not be cited.
+3. **Bonsai controls and generated trajectories (G8).** The authorized
+   scale-1 capture and prompt-only insertion check now qualify the captured
+   common prompt inputs at layer 0. The full-trajectory check remains a
+   failure because generated-step inputs differ. Next: a basis-matched
+   sham/random control; generated-step qualification requires a common
+   teacher-forced token sequence. No efficacy experiment is authorized.
+   The pre-adapter-binary report remains invalid and must not be cited.
 4. **Real-model efficacy (all).** No direction is behaviorally established
    by this program. Next action is an operator-authorized
    `experimental-design` → `hypothesis-testing` lifecycle on a qualified
@@ -111,6 +109,9 @@ are deductive only relative to their files, runtime generalizations are
 inductive/probable, and no efficacy claim is certain.
 
 ## Adapter-aware capture follow-up (2026-12-17)
+
+The blocked status and stopping points below are historical; the later
+**Authorized Bonsai scale-1 outcome** section supersedes them.
 
 Implementation commit: `ab8c7ed764` (13 files, +1290/-28).
 
@@ -266,4 +267,49 @@ returned **NO_BLOCKERS** within 12 tool calls. Static review only: no second
 execution or live-model qualification. Required logs/receipts and both
 invalid-report files were retained; only the empty Inkling failed-start
 capture directory was removed, retaining `matrix/inkling-capture.log`.
-Inkling runtime, Ollama adapter/echo, Bonsai basis and efficacy gaps remain.
+Inkling runtime, Ollama adapter/echo, Bonsai basis and efficacy gaps remained
+at that stopping point; see the subsequently authorized outcome below.
+
+### Authorized Bonsai scale-1 outcome (2026-12-17)
+
+The operator clarified that running the probe and fixing implementation
+issues was the task; this superseded the earlier scale-1 authorization hold.
+No efficacy experiment was authorized or run. Rebuilt capture completed
+with exit 0, two prompts and 260 manifest rows, `status: ok`:
+`matrix/bonsai-adapter-capture-s1/`, manifest SHA-256
+`2b0636a45fd219f5a89c9e0d3f5dfbe41abcd493a7eaa1d4840750973e82f157`.
+
+The exact original verifier command exited 1 (`adapter-insertion-mismatch`,
+relative L2 `9.769489772178794`, `input_files_identical: false`), retained
+as the new `matrix/bonsai-insertion-report.json`. Both prompt input files
+are byte-identical; all 128 generated-step input files differ, starting at
+step 1 for each problem. Thus this full-run result does not isolate basis
+mismatch: the capture producer freely samples each arm's continuation.
+
+The fix is explicit `--prompt-only` scope, default full-run behavior unchanged.
+It reads the original admitted manifests, checks every selected prompt
+row, and emits `prompt_only: true` with a distinct success label. The new
+regression failed before the fix (rc 101), then passed, including changed
+prompt-input refusal and absent-prompt refusal. Full-run CLI still exits 1.
+The prompt-only check exits 0 (`adapter-prompt-insertion-verified`):
+76 prompt-token rows, predicted L2 `9.779279635851235`, maximum absolute
+error `2.3699467102200958e-7`, relative L2 `3.2983587088714493e-7`, unchanged
+tolerance `1e-4`. Report: `matrix/bonsai-prompt-insertion-report.json`, SHA-256
+`5995f78bf275496931ce6d2db08f3cfcf143e6be6cd3fe054f5ec64b1dc1f715`.
+Both receipts' intended prompt/site inventories and token row counts were
+separately reconciled; the verifier still trusts producer completeness.
+
+Commands, exits, hashes, logs and static-review receipt:
+`validation/2026-12-17-bonsai-s1/`. Five requested checks all exit 0:
+fmt; capture-feature clippy; harness tests (90 lib, 1 mt, 5 probe-guard;
+optional live-writer fixture remains a skip, not model evidence); capture
+binary (7); DME gates (7). Independent review
+`b2d9613e-ebef-4deb-beb9-c8d19acd4985` returned **NO_BLOCKERS** in 12 calls;
+static only, not a second runtime measurement. Old interrupted logs and
+invalid-pre-adapter-binary reports remain intact.
+
+Lesson: common prompt inputs and independently generated trajectories are
+different verification scopes. The captured prompt basis is qualified at
+this site/layer; generated trajectories, basis-matched controls and efficacy
+are not. Next falsifiers remain the common-token generated-step check and
+a basis-matched sham/random control; efficacy needs its separate lifecycle.

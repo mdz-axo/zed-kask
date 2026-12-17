@@ -19,7 +19,7 @@ their format-only predecessors are retained beside them as
 | Qwen3.5-0.8B | **Excluded** (2026-03-02) | not run | not run | not used; local files are edited/patched derivatives |
 | Nanbeige4.3-3B Q8_0 `ce7e36fe…` | eligible 2026-12-08 | **verified** on `blk.15.ffn_down.weight`, scales 0/1/2 | both at layers 15/19: swiglu 10,752; out 3,072 | Q8_0 direct codec supported but conditional on zero-collateral preflight; adapter verified on unchanged Q8_0; BF16 route available on the BF16 artifact |
 | Gemma 4 12B-IT Q8_0 `37309039…` | eligible 2026-06-03 (created 2026-05-23) | **verified** on `blk.0.ffn_down.weight`, scales 0/1/2 | layer 0: swiglu absent; out 3,840 | Q8_0 direct codec has writer-reported nonzero collateral (prior receipts); adapter verified; BF16 artifact not bound |
-| Ternary Bonsai 2.5 27B Q2_0 `84496171…` | eligible 2026-11-24; Qwen3.8-27B 2026-08-05 | **verified** on `blk.0.ffn_down.weight`, scales 0/1/2 | layer 0: swiglu 17,408; out 5,120 | direct Q2_0 **unsupported** (`ggml type 42`); dequant/re-ternarize unresolved; adapter verified; insertion basis behaviorally unresolved |
+| Ternary Bonsai 2.5 27B Q2_0 `84496171…` | eligible 2026-11-24; Qwen3.8-27B 2026-08-05 | **verified** on `blk.0.ffn_down.weight`, scales 0/1/2 | layer 0: swiglu 17,408; out 5,120 | direct Q2_0 **unsupported** (`ggml type 42`); dequant/re-ternarize unresolved; adapter load verified; prompt-phase insertion matched; generated trajectories/controls/efficacy unqualified |
 | Inkling 2 Mini (Ollama IQ4_NL blob `cbdf3fa9…`) | eligible 2026-12-11 base / 2026-11-20 post | **verified on `blk.0.attn_output.weight`**, scales 0/1/2; `ffn_down_exps` is 3-D and unsupported | **blocked**: capture runtime lacks `inkling2_loop`; server b12977 loads it | direct IQ4_NL/expert edit unsupported; adapter on the alternate 2-D attn tensor verified |
 | Ministral 3 8B | **excluded** (2025-12-04) | not run | not run | not used |
 
@@ -89,7 +89,8 @@ their format-only predecessors are retained beside them as
   (`build_lora_mm` in the native-capture run `3a903befc64c356c`), while a
   rotated/Hadamard-folded base may consume transformed input. Loading and
   scaling the adapter does not establish that its input basis matches the
-  original-basis edit. **Behavioral insertion is unresolved.**
+  original-basis edit. The prompt-only result below qualifies the captured
+  input basis at layer 0, not behavioral effect or generated trajectories.
 - Adapter-aware capture (2026-12-17 follow-up): `dme-capture` now loads the
   adapter once, applies it to each capture context, and records its hash
   and scale in every manifest row and in the receipt. A fresh scale-0
@@ -102,15 +103,26 @@ their format-only predecessors are retained beside them as
   observed delta against `scale·alpha/rank·B(Ax)` in GGUF's
   `ne0`-contiguous layout. The rank-2 unit fixture fails under the
   transposed layout, so rank-1-only probes no longer hide that defect.
-  The scale-1 capture needed to qualify Bonsai insertion was interrupted
-  and remains **not run pending operator authorization to resume**. The
-  earlier `bonsai-insertion-report.json` was produced by a binary built
-  before adapter loading existed; it is invalid evidence and is retained
-  only as `bonsai-insertion-report.invalid-pre-adapter-binary.json`.
-  **Next falsifier:** a freshly built scale-1 capture, admitted by the
-  shared manifest gate, whose per-row delta either matches the adapter
-  tensors (insertion consumes the captured `cur`) or does not (basis or
-  insertion mismatch), followed by a basis-matched sham/random control.
+  The operator subsequently authorized the scale-1 run: it completed with
+  260 manifest rows, `status: ok`, exit 0, manifest SHA-256
+  `2b0636a45fd219f5a89c9e0d3f5dfbe41abcd493a7eaa1d4840750973e82f157`.
+  The new `bonsai-insertion-report.json` retains the default full-run
+  mismatch (exit 1): all 128 generated-step input files differ starting
+  at step 1, so its byte-identical-input prerequisite fails. Both prompt
+  input files are identical. The explicit `--prompt-only` check consumes
+  the original admitted manifests and passes all 76 prompt-token rows:
+  `adapter-prompt-insertion-verified`, exit 0, `relative_l2`
+  `3.2983587088714493e-7`, max absolute error `2.3699467102200958e-7`,
+  unchanged tolerance `1e-4`. Report: `bonsai-prompt-insertion-report.json`,
+  SHA-256 `5995f78bf275496931ce6d2db08f3cfcf143e6be6cd3fe054f5ec64b1dc1f715`.
+  This qualifies only the captured common prompt phase at layer 0;
+  generated trajectories, controls and efficacy remain unqualified.
+  The pre-adapter-binary report remains invalid under its retained
+  `bonsai-insertion-report.invalid-pre-adapter-binary.*` filenames.
+  **Next falsifier:** a basis-matched sham/random control; generated-step
+  insertion additionally requires a common teacher-forced token sequence,
+  not independently sampled inputs. Logs: `validation/2026-12-17-bonsai-s1/`
+  and `matrix/bonsai-adapter-s1-authorized-2026-12-17.log`.
 
 ## 4. Inkling 2 Mini
 
@@ -156,20 +168,26 @@ llama-server -m <base.gguf> -c 4608 -np 1 --port 8080 \
   --out-dir <capture-dir> --config probe-config.json --layers 0 \
   --sites ffn_swiglu,ffn_out,ffn_down --ctx 4096
 
-# adapter-aware capture + insertion check (Bonsai; scale 0 and 1)
-./target/debug/dme-capture --model <base.gguf> --prompts bonsai-prompts.jsonl \
-  --out-dir bonsai-adapter-capture-s0 --config probe-config.json --layers 0 \
-  --sites ffn_swiglu,ffn_out --ctx 4096 --probe-rows bonsai-rows-scale-0.jsonl \
-  --lora-adapter bonsai-l0-ffn-down.gguf --lora-scale 0
-./target/debug/dme-capture --model <base.gguf> --prompts bonsai-prompts.jsonl \
-  --out-dir bonsai-adapter-capture-s1 --config probe-config.json --layers 0 \
+# Recorded Bonsai commands; captures/reports already exist: do not overwrite.
+# Working directory: advancement-2026-12-16/matrix/
+/home/mdz-axolotl/Clones/zed-kask/target/debug/dme-capture \
+  --model /home/mdz-axolotl/Documents/zk-data/private-inference/models/dme-panel/ternary-bonsai-2.5-27b/q2_0/Ternary-Bonsai-2.5-27B-Q2_0.gguf \
+  --prompts bonsai-prompts.jsonl \
+  --out-dir bonsai-adapter-capture-s1 --config ../probe-config.json --layers 0 \
   --sites ffn_swiglu,ffn_out --ctx 4096 --probe-rows bonsai-rows-scale-0.jsonl \
   --lora-adapter bonsai-l0-ffn-down.gguf --lora-scale 1
-./target/debug/dme-harness verify-adapter-capture \
+# Full trajectories: exit 1, generated inputs differ (retained, not replaced).
+/home/mdz-axolotl/Clones/zed-kask/target/debug/dme-harness verify-adapter-capture \
   --base-capture bonsai-adapter-capture-s0-v2 \
   --adapter-capture bonsai-adapter-capture-s1 \
   --adapter bonsai-l0-ffn-down.gguf --scale 1 --base-scale 0 \
   --out bonsai-insertion-report.json
+# Common prompt tensors only: exit 0, explicitly narrower qualification.
+/home/mdz-axolotl/Clones/zed-kask/target/debug/dme-harness verify-adapter-capture \
+  --base-capture bonsai-adapter-capture-s0-v2 \
+  --adapter-capture bonsai-adapter-capture-s1 \
+  --adapter bonsai-l0-ffn-down.gguf --scale 1 --base-scale 0 \
+  --prompt-only --out bonsai-prompt-insertion-report.json
 
 # Ollama route
 ollama create dme-ollama-adapter-probe -f ollama-adapter.Modelfile
