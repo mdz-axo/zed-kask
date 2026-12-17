@@ -767,22 +767,6 @@ impl ContextInjector for BridgeContextInjector {
                 });
             }
 
-            // Record co-occurrence links between entities recalled in the
-            // same context. This populates the `memory_links` table — the
-            // `connectedness` signal for recall ranking. Entities that
-            // co-occur frequently across recall contexts are more salient
-            // (Tetlock's dilution effect). Only records when 2+ distinct
-            // entities were recalled; the method no-ops otherwise.
-            let entities: Vec<String> = standing_filtered
-                .iter()
-                .chain(prompt_filtered.iter())
-                .chain(thread_filtered.iter())
-                .map(|s| s.entity.clone())
-                .collect();
-            memory_port
-                .record_co_occurrence(entities, private_context)
-                .await;
-
             injected
         })
     }
@@ -1355,7 +1339,7 @@ mod tests {
         let embed = Arc::new(|_text: &str| vec![0.25_f32; 1024]);
         let port = Arc::new(in_memory_port_with_embed_fn(embed.clone()));
         let store = port.curator_store.get().expect("curator store");
-        let knowledge = hkask_storage::HMem::new(
+        let knowledge = hkask_storage::HMem::new_fixture(
             "verification-protocol",
             "lesson",
             serde_json::json!("zephyr protocol knowledge lesson"),
@@ -1415,7 +1399,7 @@ mod tests {
 
         // Goal snapshots can embed assessment artifact contents and are
         // untrusted for the same reason as raw episodic turns.
-        let goal = hkask_storage::HMem::new(
+        let goal = hkask_storage::HMem::new_fixture(
             "curator:goal:test-goal",
             "current",
             serde_json::json!("zephyr protocol goal snapshot"),

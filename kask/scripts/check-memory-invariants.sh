@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# Memory-system invariants gate.
+#
+# Pins the write-side and schema invariants that
+# kask/docs/architecture/memory-system-specification.md states as design
+# decisions. Each one held when this gate was added (2026-12-17) but was
+# enforced only by convention; the gate makes it a deterministic check so a
+# future writer cannot bypass it silently.
+#
+#   MI-1  Raw SQL: production Rust writes `hmems` only through HMemStore
+#         (kask/crates/hkask-storage/src/hmem.rs). No production
+#         `INSERT INTO hmems` / `UPDATE hmems SET` anywhere else.
+#   MI-2  Store API: production Rust calls HMemStore's insert / update_value
+#         methods only from MemoryStore
+#         (kask/crates/hkask-memory/src/memory_store.rs), where every write
+#         passes the canonical-key gate.
+#   MI-3  Schema: `provenance`, `inference_provenance`, `recalled_at`,
+#         `confidence` and `visibility` are NOT NULL; `valid_to` stays absent
+#         (the hard-delete ruling: forgotten means the row is deleted).
+#   MI-4  Canonical-key validation runs at every store entry: `store`,
+#         `store_batch_replacing_key_atomic`, `publish_corpus_batch`.
+#   MI-5  Every recall surface resets the decay clock: the bridge
+#         (kask_bridge/src/memory.rs) and the curator MCP server
+#         (hkask_mcp_curator.rs) each call `touch_recall` in production code.
+#   MI-6  Confidence is range-checked at the type (hkask-types visibility.rs).
+#
+# Exit codes: 0 = clean, 1 = drifted (or a scan error — fail closed).
+# Usage: bash kask/scripts/check-memory-invariants.sh
+# Selftest: bash kask/scripts/check-memory-invariants-selftest.sh
+# Selftest override: KASK_ROOT (the kask/ directory).
+#
+# COVERAGE (known, accepted gaps — an advertised invariant must state what it
+# does not check):
+# - "Production" means: not under a tests/ or benches/ directory, not a
+#   *tests.rs or test_support file, and not after the first `#[cfg(test)]`
+#   marker in its own file.
+# - MI-2 matches the `h_mem_store` receiver name MemoryStore uses. A new crate
+#   that binds an HMemStore under another name and writes through it is caught
+#   only by review; raw SQL is caught by MI-1 whatever the binding.
+# - MI-5 and MI-6 are presence tripwires, not behavior tests. The behavior pins
+#   are the crates' own suites (see the spec's Testing section).
+# - Read paths, retention bounds and private-store separation are not checked
+#   here; D100's pins own the privacy boundary.
+
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+KASK_ROOT="${KASK_ROOT:-$(cd "$HERE/.." && pwd)}"
+REPO_ROOT="$(cd "$KASK_ROOT/.." && pwd)"
+
+fail() { echo "[FAIL] $*" >&2; exit 1; }
+pass() { echo "[PASS] $*"; }
+
+[ -d "$KASK_ROOT/crates" ] || fail "missing kask tree under $KASK_ROOT"
+
+# Line where a file's test module starts (0 when none): the first
+# `#[cfg(test)]` that introduces a `mod`. A bare `#[cfg(test)]` on a single item
+# does not start a test module, so production code after it is still scanned.
+test_module_line() {
+    awk '/^#\[cfg\(test\)\]/ { pending = NR; next }
+         pending && /^#\[/ { next }
+         pending && /^(pub[a-z(): ]+ )?mod / { print pending; exit }
+         { pending = 0 }' "$1"
+}
+
+is_test_path() {
+    case "$1" in
+        */tests/*|*tests.rs|*/benches/*|*test_support*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Print `path:line` for every production hit of $1 (a grep -E pattern) in
+# Rust under the repository. $2 is a space-separated list of repo-relative
+# paths whose production lines are allowed.
+production_hits() {
+    local pattern="$1" allowed="$2" file line rest rel first_test
+    local roots=("$KASK_ROOT")
+    [ -d "$REPO_ROOT/crates" ] && roots+=("$REPO_ROOT/crates")
+    grep -rn -E "$pattern" --include='*.rs' "${roots[@]}" 2>/dev/null |
+    while IFS=: read -r file line rest; do
+        is_test_path "$file" && continue
+        first_test="$(test_module_line "$file")"
+        first_test="${first_test:-0}"
+        if [ "$first_test" -gt 0 ] && [ "$line" -gt "$first_test" ]; then continue; fi
+        rel="${file#"$REPO_ROOT"/}"
+        case " $allowed " in *" $rel "*) continue ;; esac
+        echo "$rel:$line"
+    done
+}
+
+check_all() {
+    local hits schema store entry file first_test
+
+    # MI-1 — raw SQL writes only inside HMemStore.
+    hits="$(production_hits 'INSERT[[:space:]]+INTO[[:space:]]+hmems|UPDATE[[:space:]]+hmems[[:space:]]+SET' \
+        'kask/crates/hkask-storage/src/hmem.rs')"
+    [ -z "$hits" ] || fail "MI-1 raw hmems write outside HMemStore: $hits"
+    pass "MI-1 raw hmems writes stay inside HMemStore"
+
+    # MI-2 — the store API's write methods are called only from MemoryStore.
+    hits="$(production_hits '\bh_mem_store\.(insert|insert_batch_atomic|insert_batch_replacing_key_atomic|insert_batch_if_key_exists_atomic(_with_reads)?|update_value_atomic(_with_reads)?)\(' \
+        'kask/crates/hkask-memory/src/memory_store.rs')"
+    [ -z "$hits" ] || fail "MI-2 HMemStore write bypasses MemoryStore's canonical-key gate: $hits"
+    pass "MI-2 HMemStore writes go through MemoryStore"
+
+    # MI-3 — schema columns the design decisions fix.
+    schema="$KASK_ROOT/crates/hkask-storage/src/core/sql/schema.sql"
+    [ -f "$schema" ] || fail "MI-3 missing schema: $schema"
+    for required in \
+        "provenance TEXT NOT NULL DEFAULT 'model_inference'" \
+        "inference_provenance TEXT NOT NULL DEFAULT 'public_provider'" \
+        "recalled_at TEXT NOT NULL" \
+        "confidence REAL NOT NULL DEFAULT 1.0" \
+        "visibility TEXT NOT NULL DEFAULT 'private'"; do
+        grep -qF "$required" "$schema" || fail "MI-3 schema lacks: $required"
+    done
+    grep -q 'valid_to' "$schema" && fail "MI-3 schema reintroduces valid_to (forgotten means deleted)"
+    pass "MI-3 schema keeps provenance, decay clock and confidence NOT NULL; no valid_to"
+
+    # MI-4 — canonical-key validation at every store entry.
+    store="$KASK_ROOT/crates/hkask-memory/src/memory_store.rs"
+    grep -q 'pub fn is_canonical_entity_key' "$store" || fail "MI-4 is_canonical_entity_key missing"
+    for entry in store store_batch_replacing_key_atomic publish_corpus_batch; do
+        awk -v fn="$entry" '
+            index($0, "pub fn " fn "(") { inside = 1 }
+            inside && index($0, "validate_entity_key(") { print "ok"; exit }
+            inside && /^    (pub )?fn / && !index($0, "pub fn " fn "(") { exit }
+        ' "$store" | grep -q ok || fail "MI-4 MemoryStore::$entry does not call validate_entity_key"
+    done
+    pass "MI-4 canonical-key validation at every MemoryStore entry"
+
+    # MI-5 — both recall surfaces reset the decay clock in production code.
+    for file in kask/crates/kask_bridge/src/memory.rs \
+        kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; do
+        [ -f "$REPO_ROOT/$file" ] || fail "MI-5 missing recall surface: $file"
+        first_test="$(test_module_line "$REPO_ROOT/$file")"
+        first_test="${first_test:-0}"
+        head -n "$first_test" "$REPO_ROOT/$file" | grep -q '\.touch_recall(' \
+            || fail "MI-5 $file never resets the decay clock before its test module"
+    done
+    pass "MI-5 every recall surface resets the decay clock"
+
+    # MI-6 — confidence is range-checked at the type.
+    grep -q '(0.0..=1.0).contains(&value)' "$KASK_ROOT/crates/hkask-types/src/visibility.rs" \
+        || fail "MI-6 Confidence no longer range-checks [0.0, 1.0]"
+    pass "MI-6 Confidence range-checked at the type"
+}
+
+selftest() {
+    local rel out rc
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    for rel in kask/crates/hkask-storage/src/core/sql/schema.sql \
+        kask/crates/hkask-storage/src/hmem.rs \
+        kask/crates/hkask-memory/src/memory_store.rs \
+        kask/crates/hkask-types/src/visibility.rs \
+        kask/crates/kask_bridge/src/memory.rs \
+        kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; do
+        mkdir -p "$tmp/$(dirname "$rel")"
+        cp "$REPO_ROOT/$rel" "$tmp/$rel"
+    done
+    run_gate() { KASK_ROOT="$tmp/kask" bash "$HERE/check-memory-invariants.sh"; }
+    restore() { cp "$REPO_ROOT/$1" "$tmp/$1"; }
+    # $1 = invariant id, $2 = description. The gate must fail and name the id.
+    expect_fail() {
+        out="$(run_gate 2>&1)"; rc=$?
+        if [ "$rc" -eq 0 ] || ! grep -q "\[FAIL\] $1" <<<"$out"; then
+            fail "selftest: '$2' must fail the gate naming $1"
+        fi
+    }
+
+    # Positive control: the unmodified files pass.
+    run_gate >/dev/null || fail "selftest: the clean fixture must pass"
+
+    local violator="$tmp/kask/crates/hkask-memory/src/violator.rs"
+    printf 'fn bypass() {\n    sql("INSERT INTO hmems (id) VALUES (1)");\n}\n' > "$violator"
+    expect_fail MI-1 "raw INSERT INTO hmems outside HMemStore"
+    rm "$violator"
+
+    printf 'fn bypass(s: &MemoryStore) {\n    s.h_mem_store.insert(&h);\n}\n' > "$violator"
+    expect_fail MI-2 "HMemStore insert outside MemoryStore"
+    rm "$violator"
+
+    sed -i "s/recalled_at TEXT NOT NULL/recalled_at TEXT NOT NULL, valid_to TEXT/" \
+        "$tmp/kask/crates/hkask-storage/src/core/sql/schema.sql"
+    expect_fail MI-3 "valid_to back in the schema"
+    restore kask/crates/hkask-storage/src/core/sql/schema.sql
+
+    sed -i '/validate_entity_key(entry.entity_ref.as_str())?;/d' "$tmp/kask/crates/hkask-memory/src/memory_store.rs"
+    expect_fail MI-4 "publish_corpus_batch without canonical-key validation"
+    restore kask/crates/hkask-memory/src/memory_store.rs
+
+    sed -i 's/\.touch_recall(/.touch_recall_removed(/g' "$tmp/kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs"
+    expect_fail MI-5 "curator recall without a decay-clock reset"
+    restore kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs
+
+    sed -i 's/(0.0..=1.0).contains(&value)/(0.0..=2.0).contains(\&value)/' "$tmp/kask/crates/hkask-types/src/visibility.rs"
+    expect_fail MI-6 "confidence range widened"
+    restore kask/crates/hkask-types/src/visibility.rs
+
+    echo "selftest: clean fixture passes; all six injected violations fail"
+}
+
+case "${1:-}" in
+    --selftest) selftest ;;
+    '') check_all ;;
+    *) printf 'unknown argument: %s\n' "$1" >&2; exit 1 ;;
+esac

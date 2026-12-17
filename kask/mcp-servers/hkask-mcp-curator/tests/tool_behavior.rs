@@ -264,7 +264,7 @@ fn seed_h_mem(
     attribute: &str,
     value: String,
 ) -> String {
-    let h_mem = hkask_storage::HMem::new(
+    let h_mem = hkask_storage::HMem::new_fixture(
         entity,
         attribute,
         serde_json::Value::String(value),
@@ -302,7 +302,7 @@ fn seed_aged_h_mem(
     value: String,
     age_days: i64,
 ) {
-    let mut h_mem = hkask_storage::HMem::new(
+    let mut h_mem = hkask_storage::HMem::new_fixture(
         entity,
         attribute,
         serde_json::Value::String(value),
@@ -1301,7 +1301,7 @@ async fn floor_crossing_writes_warn_in_the_response() {
 
     // memory_update: pooling a stored 0.5 with an input of 0.2 gives 0.2 —
     // at or below the floor.
-    let h_mem = hkask_storage::HMem::new(
+    let h_mem = hkask_storage::HMem::new_fixture(
         "curator:thread:floor-probe",
         "fact",
         serde_json::Value::String("v".to_string()),
@@ -1371,7 +1371,7 @@ async fn floor_crossing_writes_warn_in_the_response() {
 
     // A knowledge-layer entity at the same confidence is not a deferred
     // delete: the automatic sweep honors the prune valve's boundary.
-    let protected = hkask_storage::HMem::new(
+    let protected = hkask_storage::HMem::new_fixture(
         "curator-process:floor-probe",
         "lesson",
         serde_json::Value::String("durable lesson".to_string()),
@@ -1412,7 +1412,7 @@ async fn memory_insert_inherits_the_evidence_inference_provenance() {
 
     // A private-marked evidence row (the shape the turn-completion ingest
     // writes for a D100-marked thread).
-    let private_evidence = hkask_storage::HMem::new(
+    let private_evidence = hkask_storage::HMem::new_fixture(
         "curator:thread:private-source",
         "chatted",
         serde_json::Value::String("a private turn".to_string()),
@@ -1489,7 +1489,7 @@ async fn memory_insert_inherits_the_evidence_inference_provenance() {
 #[tokio::test]
 async fn public_contexts_cannot_mutate_private_marked_rows() {
     let (server, memory) = make_server_with_embeddings();
-    let private = hkask_storage::HMem::new(
+    let private = hkask_storage::HMem::new_fixture(
         "curator:thread:m5-mutation",
         "private",
         serde_json::Value::String("a private turn".to_string()),
@@ -1619,7 +1619,7 @@ fn seed_m5_mixed_public_and_private(memory: &hkask_memory::MemoryStore) {
         "public",
         "a public turn".to_string(),
     );
-    let private = hkask_storage::HMem::new(
+    let private = hkask_storage::HMem::new_fixture(
         "curator:thread:m5-mixed",
         "private",
         serde_json::Value::String("a private turn".to_string()),
@@ -1712,7 +1712,7 @@ async fn private_call_contexts_receive_their_private_rows() {
 async fn semantic_search_filters_private_rows_by_call_context() {
     let (server, memory) = make_server_with_embeddings();
     let entity = "curator:thread:m5-semantic";
-    let private = hkask_storage::HMem::new(
+    let private = hkask_storage::HMem::new_fixture(
         entity,
         "turn",
         serde_json::json!({
@@ -1752,7 +1752,7 @@ async fn semantic_search_filters_private_rows_by_call_context() {
     // private-model embedding on a private row recalls: the KNN positive
     // control in the local-model space.
     let private_entity = "curator:thread:m5-semantic-local";
-    let private_local = hkask_storage::HMem::new(
+    let private_local = hkask_storage::HMem::new_fixture(
         private_entity,
         "turn",
         serde_json::json!({
@@ -1876,7 +1876,7 @@ async fn private_marked_rows_embed_their_passages_via_the_private_model() {
 
     // A private-marked evidence row (the shape a D100-marked thread's
     // turn-completion ingest writes).
-    let private_evidence = hkask_storage::HMem::new(
+    let private_evidence = hkask_storage::HMem::new_fixture(
         "curator:thread:private-evidence",
         "chatted",
         serde_json::Value::String("a private source turn".to_string()),
@@ -2565,7 +2565,7 @@ async fn insert_path_embedding_failure_fails_the_insert_and_lands_nothing() {
         hkask_memory::MemoryStore::try_new_without_embeddings(h_mem_store)
             .expect("memory store init"),
     );
-    let seed = hkask_storage::HMem::new(
+    let seed = hkask_storage::HMem::new_fixture(
         "curator:thread:evidence-source",
         "chatted",
         serde_json::Value::String("the source turn".to_string()),
@@ -2650,7 +2650,7 @@ async fn insert_path_embedding_failure_fails_the_insert_and_lands_nothing() {
 #[tokio::test]
 async fn resolve_contradiction_finds_target_by_id() {
     let (server, memory) = make_server_with_embeddings();
-    let forget_target = hkask_storage::HMem::new(
+    let forget_target = hkask_storage::HMem::new_fixture(
         "zed-kask-duplicate-ruling",
         "operator_ruling",
         serde_json::Value::String("ruling A".to_string()),
@@ -2683,7 +2683,7 @@ async fn resolve_contradiction_finds_target_by_id() {
         "the forgotten target must be deleted from the database"
     );
 
-    let confidence_target = hkask_storage::HMem::new(
+    let confidence_target = hkask_storage::HMem::new_fixture(
         "zed-kask-confidence-target",
         "policy",
         serde_json::Value::String("policy text".to_string()),
@@ -2745,7 +2745,7 @@ async fn resolve_contradiction_finds_target_by_id() {
 async fn backfill_embeddings_covers_knowledge_layer_and_turns() {
     let (server, memory) = make_server_with_embeddings();
 
-    let ruling = hkask_storage::HMem::new(
+    let ruling = hkask_storage::HMem::new_fixture(
         "zed-kask-provider_budget_blocks",
         "operator_ruling",
         serde_json::Value::String("do not touch the provider files".to_string()),
@@ -2753,7 +2753,7 @@ async fn backfill_embeddings_covers_knowledge_layer_and_turns() {
     );
     memory.store(ruling).expect("seed ruling");
     let mutable_recall_text = "The server exposes five tools. [mutable state; source: kask/file.rs; version/date: abc123]";
-    let mutable_lesson = hkask_storage::HMem::new(
+    let mutable_lesson = hkask_storage::HMem::new_fixture(
         "server-tool-count",
         "current-count",
         serde_json::json!({
@@ -2768,7 +2768,7 @@ async fn backfill_embeddings_covers_knowledge_layer_and_turns() {
         WebID::new(),
     );
     memory.store(mutable_lesson).expect("seed mutable lesson");
-    let shared_turn = hkask_storage::HMem::new(
+    let shared_turn = hkask_storage::HMem::new_fixture(
         "curator:thread:backfill-test",
         "turn",
         serde_json::Value::String("shared turn content".to_string()),
@@ -2776,7 +2776,7 @@ async fn backfill_embeddings_covers_knowledge_layer_and_turns() {
     );
     memory.store(shared_turn).expect("seed shared turn");
 
-    let watermark = hkask_storage::HMem::new(
+    let watermark = hkask_storage::HMem::new_fixture(
         "curator:distilled:backfill-test",
         "distilled_through",
         serde_json::json!({"through": "2026-09-04", "turns": 1}),
@@ -2873,19 +2873,19 @@ async fn backfill_embeddings_covers_knowledge_layer_and_turns() {
 #[tokio::test]
 async fn backfill_is_passage_scoped_and_excludes_goals() {
     let (server, memory) = make_server_with_embeddings();
-    let first = hkask_storage::HMem::new(
+    let first = hkask_storage::HMem::new_fixture(
         "shared-knowledge",
         "first",
         serde_json::json!("first passage"),
         WebID::new(),
     );
-    let second = hkask_storage::HMem::new(
+    let second = hkask_storage::HMem::new_fixture(
         "shared-knowledge",
         "second",
         serde_json::json!("second passage"),
         WebID::new(),
     );
-    let goal = hkask_storage::HMem::new(
+    let goal = hkask_storage::HMem::new_fixture(
         "curator:goal:invalid-publication",
         "current",
         serde_json::json!({
@@ -3305,7 +3305,7 @@ async fn curator_memory_prune_scoped_prefixes_prune_only_matching_rows() {
 #[tokio::test]
 async fn memory_update_finds_target_by_id() {
     let (server, memory) = make_server_with_embeddings();
-    let seed = hkask_storage::HMem::new(
+    let seed = hkask_storage::HMem::new_fixture(
         "zed-kask-update-target",
         "policy",
         serde_json::Value::String("old value".to_string()),
@@ -3384,7 +3384,7 @@ async fn memory_update_preserves_tool_observed_value() {
     let (server, memory) = make_server_with_embeddings();
     let entity = "revision:observation";
     let observed = serde_json::json!({"reading": 17});
-    let row = hkask_storage::HMem::new(entity, "result", observed.clone(), WebID::new())
+    let row = hkask_storage::HMem::new_fixture(entity, "result", observed.clone(), WebID::new())
         .with_confidence(hkask_types::Confidence::new(0.5))
         .with_provenance(hkask_storage::Provenance::ToolObserved);
     let id = row.id;
@@ -3627,7 +3627,7 @@ async fn semantic_search_resolves_the_named_passage_not_newer_siblings() {
     let (server, memory) = make_server_with_embeddings();
     let entity = "semantic:shared-entity";
     let passage = "the older optical calibration decision";
-    let mut target = hkask_storage::HMem::new(
+    let mut target = hkask_storage::HMem::new_fixture(
         entity,
         "target",
         serde_json::json!({"recall_text": passage}),
@@ -3638,7 +3638,7 @@ async fn semantic_search_resolves_the_named_passage_not_newer_siblings() {
     memory.store(target).expect("older named passage");
     for index in 0..4 {
         memory
-            .store(hkask_storage::HMem::new(
+            .store(hkask_storage::HMem::new_fixture(
                 entity,
                 &format!("newer:{index}"),
                 serde_json::json!("unrelated newer sibling"),
@@ -3706,7 +3706,7 @@ async fn semantic_search_touches_only_returned_rows() {
     let (server, memory) = make_server_with_embeddings();
     let stale = chrono::Utc::now() - chrono::Duration::days(20);
     for entity in ["zz:touch-a", "zz:touch-b"] {
-        let mut h_mem = hkask_storage::HMem::new(
+        let mut h_mem = hkask_storage::HMem::new_fixture(
             entity,
             "fact",
             serde_json::Value::String(format!("{entity} value")),
@@ -3782,7 +3782,7 @@ async fn semantic_search_merges_stores_before_applying_the_entity_cap() {
     let server = CuratorServer::new(WebID::new(), db, Arc::new(ConstantEmbedPort));
 
     let entity = "zz:merge-cap";
-    let public = hkask_storage::HMem::new(
+    let public = hkask_storage::HMem::new_fixture(
         entity,
         "public",
         serde_json::Value::String("public close".to_string()),
@@ -3802,7 +3802,7 @@ async fn semantic_search_merges_stores_before_applying_the_entity_cap() {
         .expect("seed close embedding");
 
     for (attribute, text) in [("private_a", "private one"), ("private_b", "private two")] {
-        let h_mem = hkask_storage::HMem::new(
+        let h_mem = hkask_storage::HMem::new_fixture(
             entity,
             attribute,
             serde_json::Value::String(text.to_string()),
@@ -3861,7 +3861,7 @@ async fn semantic_search_caps_fragments_per_entity() {
             "agent_response": "ok",
         })
         .to_string();
-        let h_mem = hkask_storage::HMem::new(
+        let h_mem = hkask_storage::HMem::new_fixture(
             flood_entity,
             "turn",
             serde_json::Value::String(turn),
@@ -3879,7 +3879,7 @@ async fn semantic_search_caps_fragments_per_entity() {
         "agent_response": "ok",
     })
     .to_string();
-    let h_mem = hkask_storage::HMem::new(
+    let h_mem = hkask_storage::HMem::new_fixture(
         quiet_entity,
         "turn",
         serde_json::Value::String(turn),
@@ -4329,7 +4329,8 @@ fn federated_search_server(
     let h_mem_store = HMemStore::from_driver(driver.clone());
     let embedding_store = EmbeddingStore::from_driver(driver.clone(), test_dim())?;
     let memory = Arc::new(hkask_memory::MemoryStore::new(h_mem_store, embedding_store));
-    let local = hkask_storage::HMem::new(entity, "lesson", serde_json::json!(text), WebID::new());
+    let local =
+        hkask_storage::HMem::new_fixture(entity, "lesson", serde_json::json!(text), WebID::new());
     memory.store(local.clone())?;
     memory.store_embedding(
         &local.entity,
@@ -4536,7 +4537,7 @@ async fn federated_search_reloads_removed_and_restored_manifest()
 #[tokio::test]
 async fn federated_search_surfaces_unconfigured_source_with_curator_results() {
     let (server, memory) = make_server_with_embeddings();
-    let local = hkask_storage::HMem::new(
+    let local = hkask_storage::HMem::new_fixture(
         "curator:decision:unconfigured",
         "lesson",
         serde_json::json!("curator-only evidence"),
@@ -4678,7 +4679,7 @@ impl hkask_types::InferencePort for NotConfiguredEmbedPort {
 }
 
 fn seed_private_h_mem(memory: &hkask_memory::MemoryStore, entity: &str, text: &str) -> String {
-    let h_mem = hkask_storage::HMem::new(
+    let h_mem = hkask_storage::HMem::new_fixture(
         entity,
         "chunk:1:0",
         serde_json::Value::String(text.to_string()),
@@ -5069,7 +5070,7 @@ async fn insert_keeps_notes_returns_its_id_and_leaves_compared_rows_untouched() 
         "source".into(),
     );
 
-    let mut sibling = hkask_storage::HMem::new(
+    let mut sibling = hkask_storage::HMem::new_fixture(
         "zz-probe:insert",
         "older_fact",
         serde_json::Value::String("older".to_string()),
@@ -5611,16 +5612,17 @@ async fn a_model_mismatch_sweep_with_a_dead_embedder_deletes_nothing() {
 async fn recall_is_bounded_and_reports_what_the_bound_cut() {
     let (server, memory) = make_server_with_embeddings();
     for index in 0..3 {
-        let h_mem = hkask_storage::HMem::new(
+        let h_mem = hkask_storage::HMem::new_fixture(
             "zz-probe:bounded",
             &format!("fact{index}"),
             serde_json::Value::String(format!("value {index}")),
             WebID::new(),
         )
-        .with_ontology(hkask_types::HMemOntology {
-            dc_type: "zz-type".to_string(),
-            ..Default::default()
-        });
+        .with_ontology(hkask_types::HMemOntology::state(
+            "zz-type",
+            Vec::new(),
+            "test",
+        ));
         memory.store(h_mem).expect("seed");
     }
 
@@ -5661,7 +5663,7 @@ async fn recall_is_bounded_and_reports_what_the_bound_cut() {
 async fn recall_resets_the_decay_clock_of_returned_rows_only() {
     let (server, memory) = make_server_with_embeddings();
     let stale = chrono::Utc::now() - chrono::Duration::days(20);
-    let mut public = hkask_storage::HMem::new(
+    let mut public = hkask_storage::HMem::new_fixture(
         "zz-probe:touch",
         "public_fact",
         serde_json::Value::String("shown".to_string()),
@@ -5670,7 +5672,7 @@ async fn recall_resets_the_decay_clock_of_returned_rows_only() {
     public.recalled_at = stale;
     let public_id = public.id;
     memory.store(public).expect("seed public");
-    let mut private = hkask_storage::HMem::new(
+    let mut private = hkask_storage::HMem::new_fixture(
         "zz-probe:touch",
         "private_fact",
         serde_json::Value::String("not shown".to_string()),
@@ -5714,7 +5716,7 @@ async fn recall_resets_the_decay_clock_of_returned_rows_only() {
 async fn memory_update_pools_log_odds_as_described() {
     let (server, memory) = make_server_with_embeddings();
     let seed = |attribute: &str| {
-        let h_mem = hkask_storage::HMem::new(
+        let h_mem = hkask_storage::HMem::new_fixture(
             "zz-probe:pooling",
             attribute,
             serde_json::Value::String(format!("value for {attribute}")),
@@ -5768,7 +5770,7 @@ async fn a_confidence_at_or_below_the_consolidation_floor_is_deleted_by_the_next
     const FLOOR: f64 = 0.3;
     let (server, memory) = make_server_with_embeddings();
     let seed = |attribute: &str| {
-        let h_mem = hkask_storage::HMem::new(
+        let h_mem = hkask_storage::HMem::new_fixture(
             "curator:thread:floor-probe",
             attribute,
             serde_json::Value::String(format!("value for {attribute}")),
@@ -5781,7 +5783,7 @@ async fn a_confidence_at_or_below_the_consolidation_floor_is_deleted_by_the_next
     };
     // A knowledge-layer row at the same confidence is protected from the
     // automatic sweep even when a model caller lowers it to the floor.
-    let protected = hkask_storage::HMem::new(
+    let protected = hkask_storage::HMem::new_fixture(
         "curator-process:floor-probe",
         "lesson",
         serde_json::Value::String("durable lesson".to_string()),
@@ -5865,7 +5867,7 @@ async fn backfill_never_exfiltrates_or_surfaces_private_passages_to_public_lane(
 
     // (1) Legacy PrivateInference row whose value has no canonical passage
     // (`semantic_passage_for_h_mem` returns None) + a stored embedding on that entity.
-    let legacy_private = hkask_storage::HMem::new(
+    let legacy_private = hkask_storage::HMem::new_fixture(
         "private:legacy-no-passage",
         "secret",
         serde_json::json!({"opaque_blob": 42}),
@@ -5896,7 +5898,7 @@ async fn backfill_never_exfiltrates_or_surfaces_private_passages_to_public_lane(
 
     // (3) PrivateInference knowledge row missing its embedding — must NOT appear
     // in `mode = "missing"` output under a PublicProvider call context.
-    let missing_private = hkask_storage::HMem::new(
+    let missing_private = hkask_storage::HMem::new_fixture(
         "private:missing-embed",
         "plan",
         serde_json::Value::String("confidential roadmap".to_string()),
@@ -6074,7 +6076,7 @@ async fn split_stores_route_private_thread_inserts_to_curator_private_db() {
     let server = CuratorServer::new(WebID::new(), db, recording.clone());
 
     // Seed a private turn chunk in `curator-private.db` (matching kask_bridge::ingest_turn).
-    let priv_turn = hkask_storage::HMem::new(
+    let priv_turn = hkask_storage::HMem::new_fixture(
         "curator:thread:priv-split",
         "chunk:0",
         serde_json::Value::String("user: remember my private token policy".to_string()),
@@ -6184,7 +6186,7 @@ async fn split_store_private_resolution_consumes_the_public_incident() {
     ));
     let server = CuratorServer::new(WebID::new(), db, recording.clone());
 
-    let incident = hkask_storage::HMem::new(
+    let incident = hkask_storage::HMem::new_fixture(
         "skill_use_issue:split-skill",
         "report",
         serde_json::json!({
@@ -6299,7 +6301,7 @@ async fn split_store_private_resolution_consumes_the_public_incident() {
 async fn public_memory_insert_contradiction_check_ignores_private_rows() {
     let (server, memory) = make_server_with_embeddings();
 
-    let private_plan = hkask_storage::HMem::new(
+    let private_plan = hkask_storage::HMem::new_fixture(
         "company:acme",
         "plan",
         serde_json::json!({
@@ -6364,7 +6366,7 @@ async fn public_prune_dedup_and_reg_query_enforce_provenance_isolation() {
     // (1) Aged PrivateInference row under an allowlisted episodic prefix —
     // a public prefix-scoped prune must NOT delete it. (R3 removed the
     // all_layers full-store path this test originally exercised.)
-    let mut aged_private = hkask_storage::HMem::new(
+    let mut aged_private = hkask_storage::HMem::new_fixture(
         "skill_use_issue:private-aged-lesson",
         "secret",
         serde_json::Value::String("do not delete from public".to_string()),
@@ -6404,7 +6406,7 @@ async fn public_prune_dedup_and_reg_query_enforce_provenance_isolation() {
     // - One higher-confidence private row (0.9) + one lower-confidence public row (0.5)
     //   sharing normalized text ("shared fact") must NEVER cause the public row to be deleted
     //   even when dedup runs in a private call!
-    let priv_dup_a = hkask_storage::HMem::new(
+    let priv_dup_a = hkask_storage::HMem::new_fixture(
         "private:dups",
         "note",
         serde_json::Value::String("secret dup".to_string()),
@@ -6412,7 +6414,7 @@ async fn public_prune_dedup_and_reg_query_enforce_provenance_isolation() {
     )
     .with_confidence(hkask_types::Confidence::new(0.8))
     .with_inference_provenance(hkask_types::InferenceProvenance::PrivateInference);
-    let priv_dup_b = hkask_storage::HMem::new(
+    let priv_dup_b = hkask_storage::HMem::new_fixture(
         "private:dups",
         "note",
         serde_json::Value::String("secret dup.".to_string()),
@@ -6424,7 +6426,7 @@ async fn public_prune_dedup_and_reg_query_enforce_provenance_isolation() {
     memory.store(priv_dup_a).expect("store priv_dup_a");
     memory.store(priv_dup_b).expect("store priv_dup_b");
 
-    let priv_high = hkask_storage::HMem::new(
+    let priv_high = hkask_storage::HMem::new_fixture(
         "cross:lane",
         "fact",
         serde_json::Value::String("shared fact".to_string()),
@@ -6432,7 +6434,7 @@ async fn public_prune_dedup_and_reg_query_enforce_provenance_isolation() {
     )
     .with_confidence(hkask_types::Confidence::new(0.9))
     .with_inference_provenance(hkask_types::InferenceProvenance::PrivateInference);
-    let pub_low = hkask_storage::HMem::new(
+    let pub_low = hkask_storage::HMem::new_fixture(
         "cross:lane",
         "fact",
         serde_json::Value::String("shared fact.".to_string()),
@@ -6570,7 +6572,7 @@ async fn citation_staleness_sweep_flags_candidates_without_deleting_rows() {
     );
     // A private-marked flagged row: the sweep finds it, but a public call
     // never receives its identity.
-    let private_flagged = hkask_storage::HMem::new(
+    let private_flagged = hkask_storage::HMem::new_fixture(
         "code:private",
         "lesson",
         serde_json::Value::String("See crates/agent/src/deleted.rs:7".to_string()),

@@ -260,7 +260,6 @@ members = [
     # See kask/docs/architecture/zed-host-architecture-plan.md
     #
     "kask/crates/hkask-types",
-    "kask/crates/web_wire",
     "kask/crates/hkask-ipc-wire",
     "kask/crates/kask_bridge",
     "kask/crates/hkask-keystore",
@@ -302,7 +301,6 @@ members = [
     "crates/hkask-kanban-widget",
     "crates/hkask-steer",
 
-    "crates/browser_panel",
     "crates/composition_panel",
     "crates/media_panel",
     "crates/nostr_panel",
@@ -396,7 +394,6 @@ hkask_graph_core = { path = "crates/hkask-graph-core", package = "hkask-graph-co
 hkask_kanban_widget = { path = "crates/hkask-kanban-widget", package = "hkask-kanban-widget" }
 hkask_steer = { path = "crates/hkask-steer", package = "hkask-steer" }
 
-browser_panel = { path = "crates/browser_panel" }
 composition_panel = { path = "crates/composition_panel" }
 media_panel = { path = "crates/media_panel" }
 nostr_panel = { path = "crates/nostr_panel" }
@@ -941,7 +938,6 @@ serde_yaml_ng = "0.10"
 sha2 = "0.10"
 blake3 = "1"
 hkask-types = { path = "kask/crates/hkask-types" }
-web_wire = { path = "kask/crates/web_wire" }
 hkask-keystore = { path = "kask/crates/hkask-keystore" }
 hkask-forecast = { path = "kask/crates/hkask-forecast" }
 hkask-inference = { path = "kask/crates/hkask-inference" }
@@ -1283,17 +1279,16 @@ ui_input = { codegen-units = 1 }
 zed_actions = { codegen-units = 1 }
 
 [profile.release]
-debug = "limited"
+# No debug line tables in release: about half of the bitcode the final link
+# optimizes is debug metadata, and release installs are stripped anyway.
+debug = false
 lto = "thin"
 codegen-units = 1
 
 [profile.release.package]
 zed = { codegen-units = 16 }
 # zed-kask: D50 — bound per-dependency codegen memory; keep thin LTO.
-# Dependencies carry no debug line tables: they are about half of dependency
-# bitcode at debug=1 and release installs are stripped; zed-kask's own crates
-# keep `debug = "limited"` from the profile above.
-"*" = { codegen-units = 16, debug = false }
+"*" = { codegen-units = 16 }
 
 # zed-kask: D46 — MCP server binaries build here, not on `release`. The
 # servers are I/O daemons: thin LTO and codegen-units=1 buy them nothing and
@@ -1307,6 +1302,7 @@ zed = { codegen-units = 16 }
 # (kask-invariants.yml).
 [profile.release-mcp]
 inherits = "release"
+debug = "limited"
 lto = false
 codegen-units = 16
 split-debuginfo = "unpacked"

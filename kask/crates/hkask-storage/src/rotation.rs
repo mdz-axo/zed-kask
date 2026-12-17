@@ -758,10 +758,12 @@ pub(crate) mod tests {
         let db = Database::open(&path, passphrase).expect("open");
         let pool = db.sqlite_pool().expect("pool");
         let conn = pool.get().expect("conn");
-        // Insert a test row into hmems.
+        // Insert a test row into hmems (tagged: the ontology CHECK refuses
+        // an untagged row even on a raw write).
         conn.execute(
-            "INSERT INTO hmems (id, entity, attribute, value, valid_from, owner_webid) \
-             VALUES ('test-1', 'test-entity', 'test-attr', 'test-value', '2026-01-01T00:00:00Z', 'webid:test')",
+            "INSERT INTO hmems (id, entity, attribute, value, valid_from, owner_webid, ontology) \
+             VALUES ('test-1', 'test-entity', 'test-attr', 'test-value', '2026-01-01T00:00:00Z', 'webid:test', \
+                     '{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Statement\",\"dc_source\":\"test\"}')",
             [],
         )
         .expect("insert");
@@ -1221,7 +1223,7 @@ pub(crate) mod tests {
             .expect("rowid");
         assert_eq!(rowid, 73);
         connection.execute_batch(
-            "INSERT INTO hmems(id,entity,attribute,value,valid_from,owner_webid) VALUES ('new-memory','new-entity','test','new','2026-09-04T00:00:00Z','webid:test');",
+            "INSERT INTO hmems(id,entity,attribute,value,valid_from,owner_webid,ontology) VALUES ('new-memory','new-entity','test','new','2026-09-04T00:00:00Z','webid:test','{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Statement\",\"dc_source\":\"test\"}');",
         ).expect("new h_mem");
         drop(connection);
         let mut other = vec![0.0f32; 1024];
@@ -1440,7 +1442,7 @@ pub(crate) mod tests {
             rotate_passphrase(&path, "old-passphrase", "new-passphrase"),
             Err(RotationError::ConsumersActive { .. })
         ));
-        connection.execute("INSERT INTO hmems (id,entity,attribute,value,valid_from,owner_webid) VALUES ('last-write','entity','attr','value','2026-01-01T00:00:00Z','webid:test')", []).expect("last in-flight write");
+        connection.execute("INSERT INTO hmems (id,entity,attribute,value,valid_from,owner_webid,ontology) VALUES ('last-write','entity','attr','value','2026-01-01T00:00:00Z','webid:test','{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Statement\",\"dc_source\":\"test\"}')", []).expect("last in-flight write");
         drop(connection);
         // Every named consumer is closed; the lease can marginally outlive
         // the drops in async teardown (see `lease_after_close`).

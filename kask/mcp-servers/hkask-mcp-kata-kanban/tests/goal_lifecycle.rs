@@ -441,7 +441,7 @@ fn unsupported_schema_is_rejected_by_get_list_and_host_scan() {
         .expect("current goal");
     let id = hkask_types::GoalID::new();
     f.store()
-        .insert(&HMem::new(
+        .insert(&HMem::new_fixture(
             &hkask_storage::EntityRef::from("kanban:goal"),
             &id.to_string(),
             serde_json::json!({"schema_version":2,"id":id}),
@@ -501,7 +501,7 @@ fn invalid_current_records_fail_listing_and_host_scan_instead_of_being_omitted()
             _ => unreachable!("fixed test cases"),
         }
         f.store()
-            .insert(&HMem::new("kanban:goal", &key, value, f.owner))
+            .insert(&HMem::new_fixture("kanban:goal", &key, value, f.owner))
             .expect("invalid current fixture");
         let listed = f.service.goal_list(&f.owner).expect_err(case);
         let scan = f.service.goal_scan_for_host().expect(case);
@@ -538,7 +538,7 @@ fn caller_listing_filters_foreign_rows_before_decoding_or_owner_validation() {
         ),
     ] {
         store
-            .insert(&HMem::new("kanban:goal", key, value, foreign_owner))
+            .insert(&HMem::new_fixture("kanban:goal", key, value, foreign_owner))
             .expect("foreign fixture");
     }
     assert_eq!(
@@ -905,7 +905,7 @@ fn retired_verdict_fields_fail_decode_and_leave_stored_bytes_unchanged() {
     let key = format!("retired-{field}");
     let store = f.store();
     store
-        .insert(&HMem::new("kanban:goal", &key, value.clone(), f.owner))
+        .insert(&HMem::new_fixture("kanban:goal", &key, value.clone(), f.owner))
         .expect("retired-field fixture");
     let listed = f
         .service

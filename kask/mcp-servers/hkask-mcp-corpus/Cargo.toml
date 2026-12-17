@@ -80,6 +80,8 @@ tracing-subscriber.workspace = true
 # Unit tests exercise the shared NoopInferencePort seam; enable the
 # test-fixture gate on the server crate for this crate's test builds.
 hkask-mcp-test-support.workspace = true
+# `HMem::new_fixture` for this server's test targets (see hkask-storage).
+hkask-storage = { workspace = true, features = ["test-fixture"] }
 
 [lints]
 workspace = true

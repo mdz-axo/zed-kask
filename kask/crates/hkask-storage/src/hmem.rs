@@ -21,6 +21,12 @@ pub enum HMemError {
     Infra(#[from] InfrastructureError),
     #[error("{0}")]
     NotFound(NotFound),
+    /// The write-side tagging floor refused the row: every persisted h_mem
+    /// carries ontology tags (memory-system specification, write invariant 7).
+    #[error(
+        "untagged h_mem {entity}:{attribute} refused — a write needs at least one 5W1H dimension, a dc_type and a dc_source"
+    )]
+    Untagged { entity: String, attribute: String },
 }
 
 impl From<NotFound> for HMemError {
@@ -253,7 +259,9 @@ impl HMem {
     /// \[P3\] Motivating: Generative Space — create a h_mem
     /// \[P1\] Constraining: User Sovereignty — owner_webid carries ownership
     /// pre:  entity and attribute are non-empty, owner_webid is valid
-    /// post: returns HMem with defaults for temporal, confidence, access
+    /// post: returns HMem with defaults for temporal, confidence, access, and
+    ///        NO ontology. That h_mem is untagged: `HMemStore` refuses to
+    ///        persist it until tags are set (`with_ontology`, `with_dimension`).
     pub fn new(
         entity: impl Into<EntityRef>,
         attribute: &str,
@@ -274,6 +282,25 @@ impl HMem {
             provenance: Provenance::default(),
             inference_provenance: InferenceProvenance::default(),
         }
+    }
+
+    /// A tagged h_mem for test fixtures: the defaults of [`Self::new`] plus a
+    /// structural ontology, so a fixture satisfies the write-side tagging
+    /// floor (every persisted h_mem is tagged). Available only under
+    /// `cfg(test)` or the `test-fixture` feature; production writers name
+    /// their own tags through [`Self::with_ontology`].
+    #[cfg(any(test, feature = "test-fixture"))]
+    pub fn new_fixture(
+        entity: impl Into<EntityRef>,
+        attribute: &str,
+        value: Value,
+        owner_webid: WebID,
+    ) -> Self {
+        Self::new(entity, attribute, value, owner_webid).with_ontology(HMemOntology::process(
+            "test-fixture",
+            "h_mem",
+            "hkask-storage test-fixture",
+        ))
     }
     /// Set confidence on a HMem.
     ///
@@ -604,6 +631,26 @@ impl HMemStore {
     }
 }
 
+/// Serialize the ontology blob, or refuse the write: an h_mem is persisted
+/// only when it is tagged ([`HMemOntology::is_tagged`]). The `hmems.ontology`
+/// CHECK constraint is the database-side mirror of this check. Serialization
+/// is eager and its failure propagates: a silent `unwrap_or_default()` would
+/// write an empty string into a column the ontology queries feed to
+/// `json_extract`, and SQLite raises "malformed JSON" on `''` — failing the
+/// WHOLE query, not just that row.
+fn tagged_ontology(h_mem: &HMem) -> Result<String, HMemError> {
+    let untagged = || HMemError::Untagged {
+        entity: h_mem.entity.as_str().to_string(),
+        attribute: h_mem.attribute.clone(),
+    };
+    match h_mem.ontology.as_ref() {
+        Some(ontology) if ontology.is_tagged() => {
+            ontology.to_json_string().map_err(HMemError::from)
+        }
+        _ => Err(untagged()),
+    }
+}
+
 impl HMemStore {
     /// Insert a h_mem into the store.
     ///
@@ -613,15 +660,7 @@ impl HMemStore {
     /// post: h_mem inserted
     pub fn insert(&self, h_mem: &HMem) -> Result<(), HMemError> {
         let value = serde_json::to_string(&h_mem.value)?;
-        // Serialize the ontology blob eagerly and propagate failure. A
-        // silent `unwrap_or_default()` here would write an empty string into
-        // a column the ontology queries feed to `json_extract`, and SQLite
-        // raises "malformed JSON" on `''` — which fails the WHOLE query, not
-        // just that row. One bad write would blind every ontology recall.
-        let ontology = match h_mem.ontology.as_ref() {
-            Some(ont) => DbValue::Text(ont.to_json_string()?),
-            None => DbValue::Null,
-        };
+        let ontology = DbValue::Text(tagged_ontology(h_mem)?);
         self.exec(
             &format!(
                 "INSERT INTO hmems ({HMEM_COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"
@@ -653,11 +692,7 @@ impl HMemStore {
         connection: &rusqlite::Connection,
         h_mem: &HMem,
     ) -> Result<(), HMemError> {
-        let ontology = h_mem
-            .ontology
-            .as_ref()
-            .map(HMemOntology::to_json_string)
-            .transpose()?;
+        let ontology = tagged_ontology(h_mem)?;
         connection.execute(
             &format!("INSERT INTO hmems ({HMEM_COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"),
             rusqlite::params![
@@ -1933,6 +1968,87 @@ mod tests {
     use super::*;
     use crate::database::sqlite::SqliteDriver;
 
+    /// Write invariant 7: an untagged h_mem never reaches storage. The store
+    /// refuses it before SQL, naming the row it refused.
+    #[test]
+    fn insert_refuses_an_untagged_h_mem() -> anyhow::Result<()> {
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
+        let owner = WebID::new();
+        let refused = |h_mem: &HMem| match store.insert(h_mem) {
+            Err(HMemError::Untagged { entity, attribute }) => format!("{entity}:{attribute}"),
+            other => panic!("an untagged write must be refused with Untagged, got {other:?}"),
+        };
+
+        assert_eq!(
+            refused(&HMem::new(
+                "curator:thread:none",
+                "turn",
+                serde_json::json!(1),
+                owner,
+            )),
+            "curator:thread:none:turn"
+        );
+        assert_eq!(
+            refused(
+                &HMem::new("curator:thread:empty", "turn", serde_json::json!(1), owner,)
+                    .with_ontology(HMemOntology::default())
+            ),
+            "curator:thread:empty:turn"
+        );
+
+        store.insert(
+            &HMem::new("curator:thread:tagged", "turn", serde_json::json!(1), owner)
+                .with_ontology(HMemOntology::state("bibo:Statement", Vec::new(), "test")),
+        )?;
+        assert_eq!(store.max_rowid()?, 1);
+        Ok(())
+    }
+
+    /// The database is the second layer: a raw INSERT that bypasses
+    /// `HMemStore` is refused by the `hmems.ontology` CHECK constraint.
+    #[test]
+    fn schema_check_refuses_untagged_rows() -> anyhow::Result<()> {
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
+        let insert = |id: usize, ontology: Option<&str>| {
+            store.driver().execute(
+                &format!(
+                    "INSERT INTO hmems (id, entity, attribute, value, valid_from, owner_webid, ontology) \
+                     VALUES ('id-{id}', 'e', 'a', '1', '2026-01-01T00:00:00Z', 'w', ?1)"
+                ),
+                &[ontology.map_or(DbValue::Null, |value: &str| {
+                    DbValue::Text(value.to_string())
+                })],
+            )
+        };
+        let tagged = r#"{"dimensions":["what"],"dc_type":"bibo:Statement","dc_source":"test"}"#;
+        assert!(insert(0, Some(tagged)).is_ok(), "a tagged row is admitted");
+
+        for (id, ontology) in [
+            (1, None),
+            (2, Some("null")),
+            (3, Some("not json")),
+            (4, Some("{}")),
+            (
+                5,
+                Some(r#"{"dimensions":[],"dc_type":"bibo:Statement","dc_source":"test"}"#),
+            ),
+            (
+                6,
+                Some(r#"{"dimensions":["what"],"dc_type":"","dc_source":"test"}"#),
+            ),
+            (
+                7,
+                Some(r#"{"dimensions":["what"],"dc_type":"bibo:Statement"}"#),
+            ),
+        ] {
+            assert!(
+                insert(id, ontology).is_err(),
+                "the CHECK constraint must refuse ontology {ontology:?}"
+            );
+        }
+        Ok(())
+    }
+
     /// The prefix reads are LITERAL, not LIKE: `_` and `%` are ordinary
     /// characters. The pre-fix split (listing LIKE, deletion literal) made
     /// the purge preview over-report what a delete removes — an entity key
@@ -1947,10 +2063,11 @@ mod tests {
         let old = now - chrono::Duration::days(100);
         let owner = WebID::new();
 
-        let mut spared = HMem::new("curator:thread:spared", "note", serde_json::json!(1), owner);
+        let mut spared =
+            HMem::new_fixture("curator:thread:spared", "note", serde_json::json!(1), owner);
         spared.observed_at = old - chrono::Duration::days(1);
         spared.recalled_at = now;
-        let mut prunable = HMem::new(
+        let mut prunable = HMem::new_fixture(
             "curator:thread:prunable",
             "note",
             serde_json::json!(2),
@@ -1996,13 +2113,13 @@ mod tests {
     #[test]
     fn entity_prefix_reads_are_literal_not_like_wildcards() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
-        store.insert(&HMem::new(
+        store.insert(&HMem::new_fixture(
             "skill_use_issue:a",
             "note",
             serde_json::json!(1),
             WebID::new(),
         ))?;
-        store.insert(&HMem::new(
+        store.insert(&HMem::new_fixture(
             "skillXuseXissue:b",
             "note",
             serde_json::json!(2),
@@ -2033,7 +2150,7 @@ mod tests {
             .with_timezone(&Utc);
         let mut ids = Vec::new();
         for index in 0..5 {
-            let mut row = HMem::new(
+            let mut row = HMem::new_fixture(
                 "bulk:tie",
                 &format!("fact{index}"),
                 serde_json::json!(index),
@@ -2103,7 +2220,7 @@ mod tests {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let entities = ["a", "ab", "abc", "ab:x", "ab\u{007F}", "ac", "b"];
         for (index, entity) in entities.iter().enumerate() {
-            store.insert(&HMem::new(
+            store.insert(&HMem::new_fixture(
                 *entity,
                 &format!("fact{index}"),
                 serde_json::json!(index),
@@ -2167,13 +2284,13 @@ mod tests {
     #[test]
     fn provenance_round_trips_and_defaults_to_model_inference() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
-        let unstamped = HMem::new(
+        let unstamped = HMem::new_fixture(
             "company:A",
             "lesson",
             serde_json::json!("mix shift"),
             WebID::new(),
         );
-        let stamped = HMem::new(
+        let stamped = HMem::new_fixture(
             "curator:goal:1",
             "current",
             serde_json::json!({"achieved": true}),
@@ -2220,13 +2337,13 @@ mod tests {
     #[test]
     fn inference_mark_round_trips_and_defaults_to_public_provider() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
-        let unmarked = HMem::new(
+        let unmarked = HMem::new_fixture(
             "company:A",
             "lesson",
             serde_json::json!("mix shift"),
             WebID::new(),
         );
-        let marked = HMem::new(
+        let marked = HMem::new_fixture(
             "curator:goal:1",
             "current",
             serde_json::json!({"achieved": true}),
@@ -2263,7 +2380,7 @@ mod tests {
     #[test]
     fn update_carries_the_inference_mark_through() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
-        let marked = HMem::new(
+        let marked = HMem::new_fixture(
             "company:A",
             "lesson",
             serde_json::json!("stale read"),
@@ -2290,14 +2407,14 @@ mod tests {
     #[test]
     fn prefix_deletion_rolls_back_and_returns_exact_distinct_entities() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
-        let first = HMem::new("qa:target", "first", serde_json::json!("one"), WebID::new());
-        let second = HMem::new(
+        let first = HMem::new_fixture("qa:target", "first", serde_json::json!("one"), WebID::new());
+        let second = HMem::new_fixture(
             "qa:target",
             "second",
             serde_json::json!("two"),
             WebID::new(),
         );
-        let unrelated = HMem::new("keep", "fact", serde_json::json!("keep"), WebID::new());
+        let unrelated = HMem::new_fixture("keep", "fact", serde_json::json!("keep"), WebID::new());
         for memory in [&first, &second, &unrelated] {
             store.insert(memory)?;
         }
@@ -2334,13 +2451,13 @@ mod tests {
     #[test]
     fn atomic_batch_rolls_back_earlier_inserts_when_commit_marker_fails() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
-        let lesson = HMem::new(
+        let lesson = HMem::new_fixture(
             "lesson:atomic",
             "fact",
             serde_json::json!("durable lesson"),
             WebID::new(),
         );
-        let watermark = HMem::new(
+        let watermark = HMem::new_fixture(
             "curator:distilled:atomic",
             "distilled_through",
             serde_json::json!({"through": chrono::Utc::now().to_rfc3339()}),
@@ -2374,20 +2491,20 @@ mod tests {
     fn atomic_replacement_failure_preserves_prior_marker() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let entity = "curator:distilled:replace";
-        let old_marker = HMem::new(
+        let old_marker = HMem::new_fixture(
             entity,
             "distilled_through",
             serde_json::json!({"through": "2026-09-20T00:00:00Z"}),
             WebID::new(),
         );
         store.insert(&old_marker)?;
-        let lesson = HMem::new(
+        let lesson = HMem::new_fixture(
             "lesson:replacement",
             "fact",
             serde_json::json!("new lesson"),
             WebID::new(),
         );
-        let new_marker = HMem::new(
+        let new_marker = HMem::new_fixture(
             entity,
             "distilled_through",
             serde_json::json!({"through": "2026-09-21T00:00:00Z"}),
@@ -2465,8 +2582,8 @@ mod tests {
         let store = HMemStore::from_driver(Arc::new(SqliteDriver::new(pool.clone())));
         let owner = WebID::new();
         let records = [
-            HMem::new("batch:data", "fact", serde_json::json!("payload"), owner),
-            HMem::new(
+            HMem::new_fixture("batch:data", "fact", serde_json::json!("payload"), owner),
+            HMem::new_fixture(
                 "batch:marker",
                 "commit",
                 serde_json::json!("complete"),
@@ -2508,10 +2625,12 @@ mod tests {
     #[test]
     fn update_deletes_prior_row_and_preserves_metadata() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
-        let original = HMem::new("entity", "fact", serde_json::json!("old"), WebID::new())
+        let original = HMem::new_fixture("entity", "fact", serde_json::json!("old"), WebID::new())
             .with_perspective(WebID::new())
             .with_visibility(Visibility::Shared)
-            .with_ontology(HMemOntology::from_json_str(r#"{"dc_type":"bibo:Note"}"#)?);
+            .with_ontology(HMemOntology::from_json_str(
+                r#"{"dimensions":["what"],"dc_type":"bibo:Note","dc_source":"test"}"#,
+            )?);
         store.insert(&original)?;
         store.update(&original.id, serde_json::json!("replacement"), 0.7)?;
 
@@ -2553,7 +2672,7 @@ mod tests {
     #[test]
     fn update_rolls_back_deletion_when_replacement_insert_fails() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
-        let original = HMem::new("entity", "fact", serde_json::json!("old"), WebID::new());
+        let original = HMem::new_fixture("entity", "fact", serde_json::json!("old"), WebID::new());
         store.insert(&original)?;
         store.driver().execute_batch(
             "CREATE TRIGGER reject_replacement BEFORE INSERT ON hmems
@@ -2604,7 +2723,7 @@ mod tests {
                 handles.push(scope.spawn(move || {
                     let mut failures = Vec::new();
                     for round in 0..ROUNDS {
-                        let record = HMem::new(
+                        let record = HMem::new_fixture(
                             &format!("concurrent:{writer}"),
                             "fact",
                             serde_json::json!(round),
@@ -2641,19 +2760,19 @@ mod tests {
     fn delete_prefix_matches_literal_entities() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         for prefix in ["corpus:a_", "corpus:a%", "corpus:a\\", "Corpus:Case"] {
-            let target = HMem::new(
+            let target = HMem::new_fixture(
                 &format!("{prefix}:target"),
                 "fact",
                 serde_json::json!(1),
                 WebID::new(),
             );
-            let retained = HMem::new(
+            let retained = HMem::new_fixture(
                 "corpus:ab:retained",
                 "fact",
                 serde_json::json!(2),
                 WebID::new(),
             );
-            let lower = HMem::new(
+            let lower = HMem::new_fixture(
                 "corpus:case:retained",
                 "fact",
                 serde_json::json!(3),
@@ -2678,9 +2797,9 @@ mod tests {
     fn deletion_removes_rows_without_hiding_them() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let owner = WebID::new();
-        let first = HMem::new("thread:first", "chunk:0", serde_json::json!("one"), owner);
-        let second = HMem::new("thread:second", "chunk:0", serde_json::json!("two"), owner);
-        let retained = HMem::new("knowledge", "fact", serde_json::json!("lesson"), owner);
+        let first = HMem::new_fixture("thread:first", "chunk:0", serde_json::json!("one"), owner);
+        let second = HMem::new_fixture("thread:second", "chunk:0", serde_json::json!("two"), owner);
+        let retained = HMem::new_fixture("knowledge", "fact", serde_json::json!("lesson"), owner);
         for memory in [&first, &second, &retained] {
             store.insert(memory)?;
         }
@@ -2702,10 +2821,10 @@ mod tests {
     fn conditional_batch_insert_reports_commit_and_missing_key() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let owner = WebID::new();
-        let parent = HMem::new("kanban:board", "board-1", serde_json::json!({}), owner);
+        let parent = HMem::new_fixture("kanban:board", "board-1", serde_json::json!({}), owner);
         store.insert(&parent)?;
 
-        let child = HMem::new("kanban:task", "task-1", serde_json::json!({}), owner);
+        let child = HMem::new_fixture("kanban:task", "task-1", serde_json::json!({}), owner);
         let inserted = store.insert_batch_if_key_exists_atomic(
             &[child],
             &EntityRef::from("kanban:board"),
@@ -2719,7 +2838,7 @@ mod tests {
             1
         );
 
-        let orphan = HMem::new("kanban:task", "task-2", serde_json::json!({}), owner);
+        let orphan = HMem::new_fixture("kanban:task", "task-2", serde_json::json!({}), owner);
         let inserted = store.insert_batch_if_key_exists_atomic(
             &[orphan],
             &EntityRef::from("kanban:board"),

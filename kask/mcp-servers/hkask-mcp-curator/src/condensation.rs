@@ -26,8 +26,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Minimum rows under one (entity, attribute) key before it is a cluster.
 pub(crate) const MIN_CLUSTER_SIZE: usize = 3;
-/// Clusters reported in the record, largest first.
-pub(crate) const MAX_REPORTED_CLUSTERS: usize = 50;
+/// Ceiling on the clusters reported in the record, largest first. Every
+/// detected cluster is reported; the ceiling only keeps the record from
+/// growing without limit.
+pub(crate) const MAX_REPORTED_CLUSTERS: usize = 5000;
 /// Sample h_mem ids carried per reported cluster.
 pub(crate) const MAX_SAMPLE_IDS: usize = 5;
 /// Texts compared per cluster (bounds the pairwise work on a large cluster).
@@ -342,6 +344,13 @@ fn scan_and_record(
         "clusters": reported,
     });
     let record = HMem::new(RECORD_ENTITY, &attribute, value, webid)
+        // Write invariant 7: tagged as written — a platform record of one
+        // execution of the condensation-scan procedure (process axis).
+        .with_ontology(hkask_types::HMemOntology::process(
+            "condensation-scan",
+            "scan",
+            "curator-mcp:condensation",
+        ))
         .with_confidence(Confidence::new(0.5))
         .with_visibility(Visibility::Shared)
         // A platform record of what the scan measured — not a synthesis.
@@ -416,7 +425,7 @@ mod tests {
     }
 
     fn store_lesson(store: &MemoryStore, entity: &str, attribute: &str, text: &str) {
-        let lesson = HMem::new(
+        let lesson = HMem::new_fixture(
             entity,
             attribute,
             serde_json::json!({ "text": text }),
@@ -485,6 +494,65 @@ mod tests {
     }
 
     #[test]
+    fn scan_reports_every_cluster_beyond_the_former_cap() {
+        // The former cap of 50 reported clusters hid most of a live scan's
+        // 232 clusters.
+        let cluster_count = 232;
+        let store = test_store();
+        for index in 0..cluster_count {
+            let entity = format!("lesson-{index}");
+            for text in ["alpha beta gamma", "alpha beta delta", "alpha beta epsilon"] {
+                store_lesson(&store, &entity, "shared-key", text);
+            }
+        }
+        // One cluster with more rows than the per-cluster sample cap.
+        for text in [
+            "alpha beta gamma",
+            "alpha beta delta",
+            "alpha beta epsilon",
+            "alpha beta zeta",
+            "alpha beta eta",
+            "alpha beta theta",
+            "alpha beta iota",
+        ] {
+            store_lesson(&store, "lesson-wide", "shared-key", text);
+        }
+
+        let outcome = scan_and_record(&store, webid(), fixed_now());
+
+        assert_eq!(outcome.clusters_total, cluster_count + 1);
+        let records = store.h_mems_by_entity(RECORD_ENTITY).expect("records");
+        let clusters = records[0]
+            .value
+            .get("clusters")
+            .and_then(|value| value.as_array())
+            .expect("clusters array");
+        assert_eq!(clusters.len(), cluster_count + 1);
+        let reported: HashSet<&str> = clusters
+            .iter()
+            .filter_map(|cluster| cluster["entity"].as_str())
+            .collect();
+        assert_eq!(
+            reported.len(),
+            cluster_count + 1,
+            "each cluster is reported once"
+        );
+        for cluster in clusters {
+            assert_eq!(cluster["attribute"], "shared-key");
+            assert_eq!(cluster["classification"], "near_duplicate");
+        }
+        let wide = clusters
+            .iter()
+            .find(|cluster| cluster["entity"] == "lesson-wide")
+            .expect("the wide cluster is reported");
+        assert_eq!(wide["count"], 7);
+        assert_eq!(
+            wide["sample_ids"].as_array().map(Vec::len),
+            Some(MAX_SAMPLE_IDS)
+        );
+    }
+
+    #[test]
     fn same_day_rerun_skips_and_next_day_writes() {
         let store = test_store();
         for text in ["alpha beta gamma", "alpha beta delta", "alpha beta epsilon"] {
@@ -521,7 +589,7 @@ mod tests {
         for text in ["alpha beta gamma", "alpha beta delta", "alpha beta epsilon"] {
             store_lesson(&store, "test-lesson", "shared-key", text);
         }
-        let private = HMem::new(
+        let private = HMem::new_fixture(
             "private-lesson",
             "shared-key",
             serde_json::json!({ "text": "alpha beta gamma" }),
@@ -703,7 +771,7 @@ mod tests {
     }
 
     fn store_embedded_lesson(store: &MemoryStore, entity: &str, text: &str, model: &str, y: f32) {
-        let lesson = HMem::new(
+        let lesson = HMem::new_fixture(
             entity,
             "shared-key",
             serde_json::json!({ "text": text }),

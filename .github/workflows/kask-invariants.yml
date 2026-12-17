@@ -104,6 +104,7 @@ jobs:
           run_gate "Security ratchet — Nostr supported dependency pair (R-02)" bash kask/scripts/check-nostr-dependency-support.sh
           run_gate "Transcript timing bounds — total u128 interpolation (BH-001/R-06)" bash kask/scripts/check-transcript-timing-bounds.sh
           run_gate "Curator prune scope — no full-store MCP prune" bash kask/scripts/check-curator-prune-scope.sh
+          run_gate "Memory invariants — single write gate, schema, canonical keys, decay clock" bash kask/scripts/check-memory-invariants.sh
           run_gate "CI actions — every uses: is SHA-pinned" bash kask/scripts/check-actions-pinned.sh
           run_gate "zstd-safe floor — RUSTSEC-2026-0395..0406 stay patched (R6)" bash kask/scripts/check-zstd-safe-version.sh
           run_gate "Supply chain — cargo-deny advisories/bans/licenses/sources" cargo deny --config kask/deny.toml check

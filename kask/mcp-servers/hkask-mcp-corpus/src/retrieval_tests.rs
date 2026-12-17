@@ -2681,7 +2681,7 @@ async fn retrieval_partial_purge_failure_still_invalidates() {
     )
     .expect("DB");
     store
-        .store(hkask_storage::HMem::new(
+        .store(hkask_storage::HMem::new_fixture(
             "corpus:test:1",
             "assertion",
             json!("source assertion"),

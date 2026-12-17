@@ -204,11 +204,37 @@ impl HMemOntology {
     pub fn from_json_str(s: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(s)
     }
+
+    /// The write-side tagging floor: an h_mem is tagged when its ontology
+    /// names at least one 5W1H interrogative, a state-axis type, and a
+    /// source. `HMemStore` refuses an untagged write and the `hmems.ontology`
+    /// CHECK constraint mirrors this predicate, so no row reaches storage
+    /// without it (memory-system specification, write invariant 7).
+    pub fn is_tagged(&self) -> bool {
+        !self.dimensions.is_empty() && !self.dc_type.is_empty() && !self.dc_source.is_empty()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tagged_requires_a_dimension_a_type_and_a_source() {
+        assert!(!HMemOntology::default().is_tagged());
+        assert!(
+            !HMemOntology {
+                dimensions: vec!["what".to_string()],
+                ..HMemOntology::default()
+            }
+            .is_tagged()
+        );
+        assert!(
+            HMemOntology::state(hkask_bridge_ontology::sepio::ASSERTION, Vec::new(), "test")
+                .is_tagged()
+        );
+        assert!(HMemOntology::process("chat", "turn", "test").is_tagged());
+    }
 
     #[test]
     fn candidate_terms_use_shared_resolution_and_preserve_coarse_inputs() {

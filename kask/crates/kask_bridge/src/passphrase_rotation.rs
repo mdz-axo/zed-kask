@@ -535,8 +535,9 @@ mod tests {
         let pool = db.sqlite_pool().expect("pool");
         let conn = pool.get().expect("conn");
         conn.execute(
-            "INSERT INTO hmems (id, entity, attribute, value, valid_from, owner_webid) \
-             VALUES ('probe-1', 'e', 'a', 'v', '2026-01-01T00:00:00Z', 'webid:test')",
+            "INSERT INTO hmems (id, entity, attribute, value, valid_from, owner_webid, ontology) \
+             VALUES ('probe-1', 'e', 'a', 'v', '2026-01-01T00:00:00Z', 'webid:test', \
+                     '{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Statement\",\"dc_source\":\"test\"}')",
             [],
         )
         .expect("seed row");

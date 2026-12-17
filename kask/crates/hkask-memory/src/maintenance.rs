@@ -325,7 +325,7 @@ mod tests {
         confidence: f64,
         observed_at: chrono::DateTime<chrono::Utc>,
     ) -> HMem {
-        let mut row = HMem::new(
+        let mut row = HMem::new_fixture(
             entity,
             attribute,
             serde_json::Value::String(value.to_string()),
@@ -344,7 +344,7 @@ mod tests {
         confidence: f64,
         observed_at: chrono::DateTime<chrono::Utc>,
     ) -> HMem {
-        let mut row = HMem::new(
+        let mut row = HMem::new_fixture(
             entity,
             attribute,
             serde_json::Value::String(value.to_string()),
@@ -515,7 +515,8 @@ mod tests {
     fn scan_hmems_by_prefix_uncapped_reads_past_the_page_cap() {
         let (driver, store) = store_with_driver();
         let webid = WebID::from_persona(b"curator");
-        let mut template = HMem::new("bulk:scan", "fact", serde_json::json!("unique-0"), webid);
+        let mut template =
+            HMem::new_fixture("bulk:scan", "fact", serde_json::json!("unique-0"), webid);
         template.observed_at = chrono::DateTime::parse_from_rfc3339("2000-01-03T00:00:00+00:00")
             .expect("timestamp")
             .with_timezone(&chrono::Utc);
@@ -526,7 +527,7 @@ mod tests {
             .execute_batch(&format!(
                 "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100000)
                  INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, confidence, perspective, visibility, owner_webid, ontology, provenance, inference_provenance)
-                 SELECT '00000000-0000-0000-0000-' || substr('000000000000' || x, -12), 'bulk:scan', 'fact', '{{\"v\":\"v\"}}', '2000-01-02T00:00:00+00:00', '2000-01-02T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, NULL, 'model_inference', 'public_provider'
+                 SELECT '00000000-0000-0000-0000-' || substr('000000000000' || x, -12), 'bulk:scan', 'fact', '{{\"v\":\"v\"}}', '2000-01-02T00:00:00+00:00', '2000-01-02T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, '{{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Statement\",\"dc_source\":\"test\"}}', 'model_inference', 'public_provider'
                  FROM cnt, hmems WHERE hmems.id = '{template_id}'"
             ))
             .expect("bulk insert");
@@ -539,7 +540,8 @@ mod tests {
     fn scan_hmems_by_prefix_uncapped_does_not_skip_timestamp_ties() {
         let (driver, store) = store_with_driver();
         let webid = WebID::from_persona(b"curator");
-        let mut template = HMem::new("bulk:tie", "fact", serde_json::json!("unique-0"), webid);
+        let mut template =
+            HMem::new_fixture("bulk:tie", "fact", serde_json::json!("unique-0"), webid);
         template.observed_at = chrono::DateTime::parse_from_rfc3339("2000-01-03T00:00:00+00:00")
             .expect("timestamp")
             .with_timezone(&chrono::Utc);
@@ -550,7 +552,7 @@ mod tests {
             .execute_batch(&format!(
                 "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100001)
                  INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, confidence, perspective, visibility, owner_webid, ontology, provenance, inference_provenance)
-                 SELECT '00000000-0000-0000-0000-' || substr('000000000000' || x, -12), 'bulk:tie', 'fact', '{{\"v\":\"v\"}}', '2000-01-02T00:00:00+00:00', '2000-01-02T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, NULL, 'model_inference', 'public_provider'
+                 SELECT '00000000-0000-0000-0000-' || substr('000000000000' || x, -12), 'bulk:tie', 'fact', '{{\"v\":\"v\"}}', '2000-01-02T00:00:00+00:00', '2000-01-02T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, '{{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Statement\",\"dc_source\":\"test\"}}', 'model_inference', 'public_provider'
                  FROM cnt, hmems WHERE hmems.id = '{template_id}'"
             ))
             .expect("bulk insert");

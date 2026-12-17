@@ -375,7 +375,7 @@ async fn native_scan_preserves_canonical_validation_and_caller_separation() {
         );
     }
     assert!(scanned.is_empty());
-    let malformed = HMem::new(
+    let malformed = HMem::new_fixture(
         "kanban:goal",
         &hkask_types::GoalID::new().to_string(),
         serde_json::json!({"schema_version":3}),

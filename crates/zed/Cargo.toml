@@ -81,7 +81,6 @@ hkask-types.workspace = true
 hkask-ipc-wire.workspace = true
 hkask-regulation.workspace = true
 
-browser_panel.workspace = true
 composition_panel.workspace = true
 kanban_panel.workspace = true
 media_panel.workspace = true

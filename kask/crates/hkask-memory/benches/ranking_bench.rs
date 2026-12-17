@@ -1,12 +1,11 @@
-//! E1 recall-ranker latency benchmark — measurement, not efficacy evidence.
+//! E1 recall-ordering latency benchmark — measurement, not efficacy evidence.
 //!
 //! Pre-declared acceptance threshold (Safety Net Map, plan §4.3):
-//! - p95 <= 50 µs per `HeuristicRanker::rank` call at the largest
+//! - p95 <= 50 µs per `rank_by_relevance` call at the largest
 //!   production-shaped candidate set (220 candidates, limit 20), bench profile.
-//! - at most 4 allocations per rank call. One is expected: the stable-sort
-//!   scratch buffer. The output `Vec` normally reuses the consumed input
-//!   buffer because `RankCandidate` and `RankedCandidate` have the same
-//!   88-byte layout, so `collect` performs no second allocation.
+//! - at most 4 allocations per call. The input `Vec` is sorted in place and
+//!   truncated, so the only expected allocation is the stable-sort scratch
+//!   buffer.
 //!
 //! Production shape: `RealMemoryPort::recall_from_blocking` assembles at most
 //! `limit` semantic-KNN candidates plus `max(limit × 10, 50)` keyword
@@ -24,9 +23,17 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use hkask_memory::{HeuristicRanker, RankCandidate, RecallRanker};
+use hkask_memory::rank_by_relevance;
 use hkask_storage::HMemId;
 use hkask_types::MemorySnippet;
+
+/// The bridge's pre-ordering candidate: the recalled passage and the row it
+/// came from. Ordering reads `snippet.relevance_score` and nothing else.
+#[derive(Clone)]
+struct Candidate {
+    snippet: MemorySnippet,
+    h_mem_id: HMemId,
+}
 
 // Local, bench-only allocation counter. The zed-side `bench_metrics` crate
 // provides the same measurement for zed benchmarks, but an hKask crate may
@@ -117,8 +124,8 @@ const WARMUP_CALLS: usize = 1_000;
 const LATENCY_SAMPLES: usize = 10_000;
 const ALLOCATION_SAMPLES: u64 = 1_000;
 
-fn candidate(index: usize) -> RankCandidate {
-    RankCandidate {
+fn candidate(index: usize) -> Candidate {
+    Candidate {
         snippet: MemorySnippet {
             text: format!(
                 "memory passage {index}: the orchard harvest was recorded after the first frost"
@@ -128,12 +135,11 @@ fn candidate(index: usize) -> RankCandidate {
             relevance_score: ((index * 13) % 100) as f64 / 100.0,
         },
         h_mem_id: HMemId::new(),
-        connectedness: ((index * 3) % 12) as u64,
     }
 }
 
-/// The bridge's pre-rank candidate budget for one recall call.
-fn production_candidates(limit: usize) -> Vec<RankCandidate> {
+/// The bridge's pre-ordering candidate budget for one recall call.
+fn production_candidates(limit: usize) -> Vec<Candidate> {
     let keyword_budget = limit.saturating_mul(10).max(50);
     (0..limit + keyword_budget).map(candidate).collect()
 }
@@ -146,22 +152,27 @@ fn main() {
     let smoke = std::env::args().any(|arg| arg == "--smoke");
     let latency_samples = if smoke { 500 } else { LATENCY_SAMPLES };
     let allocation_samples = if smoke { 100 } else { ALLOCATION_SAMPLES };
-    let ranker = HeuristicRanker;
     let mut failed = false;
 
     for limit in [5usize, 10, 20] {
         let input = production_candidates(limit);
 
         // Correctness fixture, asserted outside the timed region.
-        let ranked = ranker.rank(input.clone(), limit);
-        assert_eq!(ranked.len(), limit, "rank must truncate to limit");
+        let ranked = rank_by_relevance(input.clone(), limit, |c: &Candidate| {
+            c.snippet.relevance_score
+        });
+        assert_eq!(ranked.len(), limit, "ordering must truncate to limit");
         assert!(
-            ranked.windows(2).all(|pair| pair[0].score >= pair[1].score),
-            "rank must return descending score order"
+            ranked
+                .windows(2)
+                .all(|pair| pair[0].snippet.relevance_score >= pair[1].snippet.relevance_score),
+            "ordering must return descending relevance order"
         );
 
         for _ in 0..WARMUP_CALLS {
-            black_box(ranker.rank(input.clone(), limit));
+            black_box(rank_by_relevance(input.clone(), limit, |c: &Candidate| {
+                c.snippet.relevance_score
+            }));
         }
 
         // Retain outputs so the optimizer cannot elide the measured work.
@@ -170,7 +181,8 @@ fn main() {
         for _ in 0..latency_samples {
             let prepared = input.clone();
             let started = Instant::now();
-            let output = ranker.rank(prepared, limit);
+            let output =
+                rank_by_relevance(prepared, limit, |c: &Candidate| c.snippet.relevance_score);
             nanos.push(started.elapsed().as_nanos());
             latency_sink.push(output);
         }
@@ -184,12 +196,13 @@ fn main() {
 
         // Allocation measurement: inputs and the retention sink are built
         // outside the counted region; only rank calls run between snapshots.
-        let inputs: Vec<Vec<RankCandidate>> =
-            (0..allocation_samples).map(|_| input.clone()).collect();
+        let inputs: Vec<Vec<Candidate>> = (0..allocation_samples).map(|_| input.clone()).collect();
         let mut allocation_sink = Vec::with_capacity(allocation_samples as usize);
         let before = allocation_stats().expect("CountingAllocator is installed");
         for prepared in inputs {
-            allocation_sink.push(ranker.rank(prepared, limit));
+            allocation_sink.push(rank_by_relevance(prepared, limit, |c: &Candidate| {
+                c.snippet.relevance_score
+            }));
         }
         let after = allocation_stats().expect("CountingAllocator is installed");
         black_box(&allocation_sink);

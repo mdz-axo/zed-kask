@@ -67,7 +67,8 @@ pub struct LispEvalToolInput {
     /// fold; mixed operators do not associate; a parenthesized `(a + b)`
     /// is NOT equivalent — it errors).
     /// Source is limited to 65536 raw UTF-8 bytes before tokenization.
-    #[serde(deserialize_with = "deserialize_form_field")]
+    /// Optional when `form_path` is supplied; supply one of the two, not both.
+    #[serde(default, deserialize_with = "deserialize_form_field")]
     form: String,
     /// JSON text encoding an object whose keys become Lisp bindings, for
     /// example `"{\"a\":1,\"b\":true}"`. Values retain their JSON types:
@@ -82,6 +83,23 @@ pub struct LispEvalToolInput {
     )]
     #[schemars(schema_with = "hkask_types::tool_schema::json_text_schema")]
     env: std::collections::HashMap<String, serde_json::Value>,
+    /// Path to a UTF-8 file holding the complete Lisp form, for the long gate
+    /// forms skills print in SKILL.md. Extract the form verbatim into a file
+    /// and pass its path instead of retyping it: hand transcription of a long
+    /// form is the leading `lisp_eval` failure (unbalanced parentheses).
+    /// Supply `form` or `form_path`, not both. Admitted locations are the
+    /// global skills directory, the Kask artifacts directory, and user-owned
+    /// scratch files under the temp directory (`.lisp` or `.json`); bounded by
+    /// 65536 bytes, the same limit as an inline form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    form_path: Option<String>,
+    /// Path to a JSON file holding the env object, for an env too large or
+    /// too nested to inline reliably. The file must contain a single JSON
+    /// object document. When both `env` and `env_path` are supplied, the
+    /// inline `env` values win. Same admitted locations as `form_path`
+    /// (`.json` in the temp directory); bounded by 1048576 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    env_path: Option<String>,
     /// Maximum evaluation steps (default 100000, ceiling 2000000).
     /// Requests above the provisional ceiling are rejected, not clamped.
     /// The `maxSteps` alias tolerates camelCase emissions so an explicit budget
@@ -340,6 +358,70 @@ fn title_for_form(form: Option<&str>) -> SharedString {
     }
 }
 
+/// A `form_path` file can admit no more source than an inline form.
+const MAX_FORM_FILE_BYTES: usize = hkask_lisp::MAX_SOURCE_BYTES;
+
+/// Resolve the file-backed inputs into the inline fields before evaluation.
+///
+/// `form_path` and `env_path` exist so a long gate form or a large env crosses
+/// the model boundary as a file reference rather than one retyped argument
+/// (the `render_template` `context_path` pattern). They load through the same
+/// hardened loader; with no project handle on the evaluation thread, the
+/// admitted locations are the global skills directory, the Kask artifacts
+/// directory and user-owned scratch files under the temp directory.
+fn resolve_file_backed_input(mut input: LispEvalToolInput) -> Result<LispEvalToolInput, String> {
+    if let Some(path) = input.form_path.take() {
+        if !input.form.trim().is_empty() {
+            return Err(
+                "lisp_eval received both `form` and `form_path`; supply one of them, not both"
+                    .to_string(),
+            );
+        }
+        let text = super::render_template_tool::load_input_text_with_roots(
+            &path,
+            &[],
+            "form_path",
+            MAX_FORM_FILE_BYTES,
+            &["lisp", "json"],
+        )?;
+        let form = text.trim();
+        if form.is_empty() {
+            return Err(format!(
+                "form_path '{path}' is empty; expected the complete Lisp form"
+            ));
+        }
+        input.form = form.to_string();
+    } else if input.form.trim().is_empty() {
+        return Err(
+            "lisp_eval requires a `form` string or a `form_path` file path; neither was supplied"
+                .to_string(),
+        );
+    }
+
+    if let Some(path) = input.env_path.take() {
+        let text = super::render_template_tool::load_input_text_with_roots(
+            &path,
+            &[],
+            "env_path",
+            hkask_lisp::MAX_ENV_JSON_BYTES,
+            &["json"],
+        )?;
+        validate_env_json_numbers(&text)
+            .map_err(|error| format!("env_path '{path}': expected complete JSON text: {error}"))?;
+        let file_env = hkask_types::tool_schema::deserialize_json_text_object(
+            serde::de::value::StringDeserializer::<serde_json::Error>::new(text),
+            "env_path",
+        )
+        .map_err(|error| format!("env_path '{path}': {error}"))?;
+        // Inline values win, mirroring `render_template`'s `context_path`.
+        for (key, value) in file_env {
+            input.env.entry(key).or_insert(value);
+        }
+    }
+
+    Ok(input)
+}
+
 #[cfg(test)]
 thread_local! {
     static ENV_DECODE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -370,7 +452,12 @@ impl AgentTool for LispEvalTool {
     }
 
     fn raw_initial_title(&self, input: &Value) -> Option<SharedString> {
-        Some(title_for_form(input.get("form").and_then(Value::as_str)))
+        Some(title_for_form(
+            input
+                .get("form")
+                .or_else(|| input.get("form_path"))
+                .and_then(Value::as_str),
+        ))
     }
 
     fn initial_title(
@@ -378,7 +465,13 @@ impl AgentTool for LispEvalTool {
         input: Result<Self::Input, serde_json::Value>,
         _cx: &mut App,
     ) -> SharedString {
-        title_for_form(input.as_ref().ok().map(|input| input.form.as_str()))
+        title_for_form(input.as_ref().ok().and_then(|input| {
+            if input.form.trim().is_empty() {
+                input.form_path.as_deref()
+            } else {
+                Some(input.form.as_str())
+            }
+        }))
     }
 
     fn run(
@@ -498,6 +591,7 @@ pub fn evaluate_lisp_controlled(
     input: LispEvalToolInput,
     cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<Value, String> {
+    let input = resolve_file_backed_input(input)?;
     // Sorted for byte-identical error messages across processes (HashMap
     // iteration order is process-randomized — the L2 canonicalization rule
     // applied to the error path too).
@@ -673,7 +767,9 @@ mod tests {
         );
     }
 
-    /// expect: "Native control reaches H6A without changing delegated/default evaluation or model inputs" [H6B]
+    /// expect: "Native control reaches H6A without changing delegated/default
+    /// evaluation; the model-facing schema gains only the optional file-backed
+    /// inputs" [H6B]
     #[test]
     fn h6b_private_control_preserves_public_default() {
         let form = "(let ((f (lambda () 3))) (f))";
@@ -693,8 +789,15 @@ mod tests {
         let schema =
             serde_json::to_value(schemars::schema_for!(LispEvalToolInput)).expect("input schema");
         let properties = schema["properties"].as_object().expect("properties");
-        assert_eq!(properties.len(), 4);
-        for key in ["form", "env", "max_steps", "max_depth"] {
+        assert_eq!(properties.len(), 6);
+        for key in [
+            "form",
+            "env",
+            "form_path",
+            "env_path",
+            "max_steps",
+            "max_depth",
+        ] {
             assert!(properties.contains_key(key));
         }
     }
@@ -985,5 +1088,80 @@ mod tests {
             .expect_err("unencoded map is not the wire contract");
         assert!(error.to_string().contains("env:"));
         assert!(error.to_string().contains("JSON text"));
+    }
+
+    // File-backed inputs: a long gate form crosses the model boundary as a
+    // file reference instead of one retyped argument.
+    fn write_scratch(name: &str, contents: &str) -> String {
+        let path = std::env::temp_dir().join(format!("{name}-{}.lisp", std::process::id()));
+        std::fs::write(&path, contents).expect("write scratch file");
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn form_path_loads_the_form_from_a_scratch_file() {
+        let path = write_scratch("lisp-eval-form-path", "(+ 1 2)\n");
+        let input: LispEvalToolInput = serde_json::from_value(json!({ "form_path": path }))
+            .expect("form_path deserializes without an inline form");
+        assert_eq!(
+            super::evaluate_lisp(input).expect("file-backed form evaluates"),
+            json!(3)
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn form_path_rejects_a_form_supplied_inline_too() {
+        let path = write_scratch("lisp-eval-form-both", "(+ 1 2)");
+        let input: LispEvalToolInput =
+            serde_json::from_value(json!({ "form": "(+ 1 2)", "form_path": path }))
+                .expect("deserializes");
+        let error = super::evaluate_lisp(input).expect_err("both is ambiguous");
+        assert!(error.contains("not both"), "unexpected error: {error}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn missing_form_and_form_path_is_a_teaching_error() {
+        let input: LispEvalToolInput =
+            serde_json::from_value(json!({})).expect("deserializes; validated at evaluation");
+        let error = super::evaluate_lisp(input).expect_err("no form supplied");
+        assert!(error.contains("`form`"), "unexpected error: {error}");
+        assert!(error.contains("`form_path`"), "unexpected error: {error}");
+    }
+
+    #[test]
+    fn env_path_merges_under_inline_env() {
+        let env_path =
+            std::env::temp_dir().join(format!("lisp-eval-env-path-{}.json", std::process::id()));
+        std::fs::write(&env_path, r#"{"a": 1, "b": 2}"#).expect("write env file");
+        let input: LispEvalToolInput = serde_json::from_value(json!({
+            "form": "(list a b)",
+            "env": "{\"b\": 5}",
+            "env_path": env_path.to_string_lossy(),
+        }))
+        .expect("deserializes");
+        assert_eq!(
+            super::evaluate_lisp(input).expect("file env merges under inline env"),
+            json!([1, 5]),
+            "inline env values win over the file's"
+        );
+        let _ = std::fs::remove_file(env_path);
+    }
+
+    #[test]
+    fn form_path_in_temp_requires_an_admitted_extension() {
+        let path =
+            std::env::temp_dir().join(format!("lisp-eval-form-ext-{}.txt", std::process::id()));
+        std::fs::write(&path, "(+ 1 2)").expect("write form file");
+        let input: LispEvalToolInput =
+            serde_json::from_value(json!({ "form_path": path.to_string_lossy() }))
+                .expect("deserializes");
+        let error = super::evaluate_lisp(input).expect_err(".txt is not admitted in temp");
+        assert!(
+            error.contains("must have a .lisp or .json extension"),
+            "unexpected error: {error}"
+        );
+        let _ = std::fs::remove_file(path);
     }
 }

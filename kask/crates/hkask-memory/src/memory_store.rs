@@ -1116,8 +1116,8 @@ impl MemoryStore {
     }
 
     /// Delete every h_mem under an entity prefix, in one statement,
-    /// then remove the emptied entities' embeddings and memory_links
-    /// rows. Returns the number of h_mems deleted. The forgetting pass
+    /// then remove the emptied entities' embeddings. Returns the number of
+    /// h_mems deleted. The forgetting pass
     /// uses this to forget a distilled thread's shared-copy turns —
     /// forgotten rows are removed from the database (operator ruling
     /// 2026-09-04: there is no "expired" state).
@@ -1143,7 +1143,7 @@ impl MemoryStore {
     }
 
     /// Delete every h_mem stored under exactly `entity`, in one statement,
-    /// then remove the emptied entity's embeddings and memory_links rows.
+    /// then remove the emptied entity's embeddings.
     /// Returns the number of h_mems deleted. The exact sibling of
     /// [`Self::delete_h_mems_by_entity_prefix`]: an entity whose key merely
     /// begins with `entity` is untouched, and the delete is an index lookup.
@@ -1194,11 +1194,10 @@ impl MemoryStore {
         )?)
     }
 
-    /// Delete orphaned rows in all three coupled stores: embeddings whose
+    /// Delete orphaned rows in both coupled stores: embeddings whose
     /// entity has no h_mem (the entity_ref join key is broken — KNN
     /// silently drops them, so they are dead weight and a false "memory
-    /// exists" signal), vector rows orphaned from their metadata rows,
-    /// and memory_links rows referencing entities with no h_mems.
+    /// exists" signal) and vector rows orphaned from their metadata rows.
     /// Deletion sites clean their own orphans (`delete_h_mem`, the prune
     /// valve, `delete_h_mems_by_entity_prefix`); this sweep is the
     /// belt-and-suspenders backstop that also catches rows predating the
@@ -1210,13 +1209,6 @@ impl MemoryStore {
         let mut deleted = driver
             .execute(
                 "DELETE FROM embeddings WHERE entity_ref NOT IN (SELECT DISTINCT entity FROM hmems)",
-                &[],
-            )
-            .map_err(|e| MemoryStoreError::HMem(HMemError::from(e)))?;
-        deleted += driver
-            .execute(
-                "DELETE FROM memory_links WHERE entity_a NOT IN (SELECT DISTINCT entity FROM hmems) \
-                 OR entity_b NOT IN (SELECT DISTINCT entity FROM hmems)",
                 &[],
             )
             .map_err(|e| MemoryStoreError::HMem(HMemError::from(e)))?;
@@ -1284,7 +1276,7 @@ impl MemoryStore {
     }
 
     /// Delete an h_mem and the references it orphans. When this was the
-    /// entity's last row, the entity's embeddings and memory_links rows go
+    /// entity's last row, the entity's embeddings go
     /// (the entity_ref is the join key between embeddings and h_mems —
     /// README: "One entity_ref string links each embedding vector to its
     /// relational h_mem row"). When the entity survives, the deleted row's
@@ -1332,7 +1324,7 @@ impl MemoryStore {
     }
 
     /// Remove the references a deletion orphans. When the entity emptied,
-    /// all of its embeddings and memory_links rows go. When the entity
+    /// all of its embeddings go. When the entity
     /// survives, only the deleted row's passage-scoped embedding goes — and
     /// only when no surviving sibling shares the passage. Failures are
     /// logged, not propagated: callers have already deleted the h_mems (the
@@ -1351,7 +1343,7 @@ impl MemoryStore {
 
     /// Atomic orphan cleanup for the production shape where h_mems and
     /// embeddings share one driver. The surviving-reference check and the
-    /// embedding/vector/memory_links deletes run in one BEGIN IMMEDIATE
+    /// embedding/vector deletes run in one BEGIN IMMEDIATE
     /// transaction, so a concurrent `publish_h_mem` (also BEGIN IMMEDIATE)
     /// cannot commit between the check and the delete and lose its vector.
     fn cleanup_orphaned_references_atomic(&self, entity: &str, deleted_passage: Option<&str>) {
@@ -1382,10 +1374,6 @@ impl MemoryStore {
                 )?;
                 let deleted = tx.execute(
                     "DELETE FROM embeddings WHERE entity_ref = ?1",
-                    &[DbValue::Text(entity.clone())],
-                )?;
-                tx.execute(
-                    "DELETE FROM memory_links WHERE entity_a = ?1 OR entity_b = ?1",
                     &[DbValue::Text(entity.clone())],
                 )?;
                 if deleted > 0 {
@@ -1486,17 +1474,6 @@ impl MemoryStore {
                     "Failed to delete orphaned embeddings of emptied entity — periodic sweep will retry"
                 ),
             }
-            if let Err(error) = self.h_mem_store.driver().execute(
-                "DELETE FROM memory_links WHERE entity_a = ?1 OR entity_b = ?1",
-                &[DbValue::Text(entity.to_string())],
-            ) {
-                tracing::warn!(
-                    target: "hkask.memory",
-                    %error,
-                    entity,
-                    "Failed to delete orphaned memory_links of emptied entity — periodic sweep will retry"
-                );
-            }
             return;
         }
         let Some(deleted_passage) = deleted_passage else {
@@ -1529,70 +1506,6 @@ impl MemoryStore {
         limit: usize,
     ) -> Result<Vec<HMem>, MemoryStoreError> {
         Ok(self.h_mem_store.query_below_confidence(threshold, limit)?)
-    }
-
-    // ── Co-occurrence connectedness (Priority 3) ────────────────────────
-    //
-    // When memories are recalled together, their entities are linked.
-    // The link count is the `connectedness` signal for recall ranking:
-    // a memory referenced by many others has been tested against more
-    // contexts. Grounding: Tetlock's dilution effect — connectedness
-    // down-weights similar-but-isolated memories (dilution candidates).
-
-    /// Record co-occurrence links between a set of entities recalled in
-    /// the same context. For each pair (a, b) where a < b lexicographically,
-    /// increment the co-occurrence count.
-    ///
-    /// Called by the context injector after a successful recall.
-    pub fn record_co_occurrence(&self, entities: &[String]) -> Result<(), MemoryStoreError> {
-        if entities.len() < 2 {
-            return Ok(());
-        }
-        let driver = self.h_mem_store.driver();
-        let mut sorted: Vec<&str> = entities.iter().map(|s| s.as_str()).collect();
-        sorted.sort();
-        sorted.dedup();
-        for i in 0..sorted.len() {
-            for j in (i + 1)..sorted.len() {
-                let sql = "INSERT INTO memory_links (entity_a, entity_b, co_count, last_linked) \
-                           VALUES (?1, ?2, 1, datetime('now')) \
-                           ON CONFLICT(entity_a, entity_b) DO UPDATE SET \
-                           co_count = co_count + 1, \
-                           last_linked = datetime('now')";
-                driver
-                    .execute(
-                        sql,
-                        &[
-                            DbValue::Text(sorted[i].to_string()),
-                            DbValue::Text(sorted[j].to_string()),
-                        ],
-                    )
-                    .map_err(|e| MemoryStoreError::HMem(HMemError::from(e)))?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Get the connectedness score for an entity — the total co-occurrence
-    /// count across all links. Higher = more connected = more salient.
-    ///
-    /// Returns 0 for entities with no links (new or isolated memories).
-    pub fn connectedness(&self, entity: &str) -> Result<u64, MemoryStoreError> {
-        let driver = self.h_mem_store.driver();
-        let sql = "SELECT COALESCE(SUM(co_count), 0) FROM memory_links \
-                   WHERE entity_a = ?1 OR entity_b = ?1";
-        let rows = driver
-            .query(sql, &[DbValue::Text(entity.to_string())])
-            .map_err(|e| MemoryStoreError::HMem(HMemError::from(e)))?;
-        if rows.is_empty() {
-            return Ok(0);
-        }
-        // A column-read error must surface, not read as 0 (the
-        // `.rules` unwrap_or(0) sense-input trap).
-        let count = rows[0]
-            .get_int(0)
-            .map_err(|e| MemoryStoreError::HMem(HMemError::from(e)))? as u64;
-        Ok(count)
     }
 }
 
@@ -1658,7 +1571,7 @@ mod tests {
             serde_json::json!({"text": "other text", "recall_text": "explicit recall"}),
             serde_json::json!("plain passage"),
         ] {
-            let row = HMem::new("semantic:target", "finding", value.clone(), WebID::new());
+            let row = HMem::new_fixture("semantic:target", "finding", value.clone(), WebID::new());
             let original_passage = semantic_passage_for_h_mem(&row);
             let write = store.prepare_semantic_write(row)?;
             let passage = write.passage().to_string();
@@ -1692,7 +1605,7 @@ mod tests {
             EmbeddingStore::from_driver(embedding_driver, hkask_storage::embedding_dim())?,
         );
         let result = store
-            .prepare_semantic_write(HMem::new(
+            .prepare_semantic_write(HMem::new_fixture(
                 "semantic:target",
                 "finding",
                 serde_json::json!("must not vanish"),
@@ -1716,7 +1629,7 @@ mod tests {
         let store = test_store();
         let vector = vec![1.0; hkask_storage::embedding_dim()];
         let owner = WebID::new();
-        let row = HMem::new(
+        let row = HMem::new_fixture(
             "semantic:target",
             "finding",
             serde_json::json!("old"),
@@ -1727,7 +1640,7 @@ mod tests {
             .prepare_semantic_write(row)?
             .publish(&vector, "test-model")?;
         let sibling_id = store
-            .prepare_semantic_write(HMem::new(
+            .prepare_semantic_write(HMem::new_fixture(
                 "semantic:target",
                 "sibling",
                 serde_json::json!({"mutable_state": true, "text": "not canonical", "recall_text": "old"}),
@@ -1768,7 +1681,7 @@ mod tests {
         let store = test_store();
         let vector = vec![1.0; hkask_storage::embedding_dim()];
         let id = store
-            .prepare_semantic_write(HMem::new(
+            .prepare_semantic_write(HMem::new_fixture(
                 "semantic:target",
                 "finding",
                 serde_json::json!("old"),
@@ -1807,7 +1720,7 @@ mod tests {
             let store = test_store();
             let vector = vec![1.0; hkask_storage::embedding_dim()];
             let id = store
-                .prepare_semantic_write(HMem::new(
+                .prepare_semantic_write(HMem::new_fixture(
                     "semantic:target",
                     "finding",
                     serde_json::json!("old"),
@@ -1837,7 +1750,7 @@ mod tests {
             );
             assert!(
                 store
-                    .prepare_semantic_write(HMem::new(
+                    .prepare_semantic_write(HMem::new_fixture(
                         "semantic:new",
                         "finding",
                         serde_json::json!("new"),
@@ -1862,7 +1775,7 @@ mod tests {
             let path = path.to_str().expect("UTF-8 fixture path");
             let store = MemoryStore::open(&registry, path, "semantic-fixture-key", dim)?;
             let id = store
-                .prepare_semantic_write(HMem::new(
+                .prepare_semantic_write(HMem::new_fixture(
                     "semantic:target",
                     "finding",
                     serde_json::json!("old"),
@@ -1909,7 +1822,7 @@ mod tests {
     }
 
     fn store_h_mem(store: &MemoryStore, entity: &str, attribute: &str, value: &str, webid: WebID) {
-        let h_mem = hkask_storage::HMem::new(
+        let h_mem = hkask_storage::HMem::new_fixture(
             entity,
             attribute,
             serde_json::Value::String(value.to_string()),
@@ -1939,7 +1852,7 @@ mod tests {
             "Operator Interaction Protocol",
             "verification protocol",
         ] {
-            let h_mem = hkask_storage::HMem::new(
+            let h_mem = hkask_storage::HMem::new_fixture(
                 malformed,
                 "lesson",
                 serde_json::Value::String("text".to_string()),
@@ -1981,7 +1894,7 @@ mod tests {
 
         for drifted in ["skill:mcp-tool-review", "skill:transcript-reel"] {
             let bare = drifted.strip_prefix("skill:").unwrap();
-            let h_mem = hkask_storage::HMem::new(
+            let h_mem = hkask_storage::HMem::new_fixture(
                 drifted,
                 "lesson",
                 serde_json::Value::String("text".to_string()),
@@ -2034,7 +1947,7 @@ mod tests {
         let default_store = test_store();
 
         for store in [&default_store, &short_store] {
-            let mut h_mem = hkask_storage::HMem::new(
+            let mut h_mem = hkask_storage::HMem::new_fixture(
                 "decay:probe",
                 "fact",
                 serde_json::Value::String("probe".to_string()),
@@ -2075,14 +1988,14 @@ mod tests {
     #[test]
     fn attribute_inspection_preserves_clocks_but_recall_still_touches() -> anyhow::Result<()> {
         let store = test_store();
-        let mut qa = HMem::new(
+        let mut qa = HMem::new_fixture(
             "qa:one",
             "training_qa_pair",
             serde_json::json!("qa"),
             WebID::new(),
         );
         qa.recalled_at = chrono::Utc::now() - chrono::Duration::days(30);
-        let mut other = HMem::new("other", "fact", serde_json::json!("fact"), WebID::new());
+        let mut other = HMem::new_fixture("other", "fact", serde_json::json!("fact"), WebID::new());
         other.recalled_at = qa.recalled_at;
         store.store(qa.clone())?;
         store.store(other.clone())?;
@@ -2119,7 +2032,7 @@ mod tests {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
         // Insert an old h_mem by backdating its observed_at via direct store access.
-        let mut old = hkask_storage::HMem::new(
+        let mut old = hkask_storage::HMem::new_fixture(
             "company:aapl",
             "sector",
             serde_json::Value::String("technology".to_string()),
@@ -2167,7 +2080,7 @@ mod tests {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
 
-        let mut aged_turn = hkask_storage::HMem::new(
+        let mut aged_turn = hkask_storage::HMem::new_fixture(
             "curator:thread:prune-scope-test",
             "turn",
             serde_json::Value::String("aged turn".to_string()),
@@ -2179,7 +2092,7 @@ mod tests {
             .insert(&aged_turn)
             .expect("insert aged turn");
 
-        let mut aged_ruling = hkask_storage::HMem::new(
+        let mut aged_ruling = hkask_storage::HMem::new_fixture(
             "zed-kask/provider_budget_blocks",
             "operator_ruling",
             serde_json::Value::String("do not touch the provider files".to_string()),
@@ -2237,19 +2150,23 @@ mod tests {
         );
         let webid = WebID::from_persona(b"curator");
 
-        let mut template =
-            hkask_storage::HMem::new("knowledge:bulk", "fact", serde_json::json!("v"), webid);
+        let mut template = hkask_storage::HMem::new_fixture(
+            "knowledge:bulk",
+            "fact",
+            serde_json::json!("v"),
+            webid,
+        );
         template.observed_at = chrono::Utc::now() - chrono::Duration::days(100);
         store.h_mem_store.insert(&template)?;
         let template_id = template.id.as_uuid();
         driver.execute_batch(&format!(
             "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100000)
              INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, confidence, perspective, visibility, owner_webid, ontology, provenance, inference_provenance)
-             SELECT 'bulk-' || x, 'knowledge:bulk', 'fact', '{{\"v\":\"v\"}}', '2000-01-01T00:00:00+00:00', '2000-01-01T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, NULL, 'model_inference', 'public_provider'
+             SELECT 'bulk-' || x, 'knowledge:bulk', 'fact', '{{\"v\":\"v\"}}', '2000-01-01T00:00:00+00:00', '2000-01-01T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, '{{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Statement\",\"dc_source\":\"test\"}}', 'model_inference', 'public_provider'
              FROM cnt, hmems WHERE hmems.id = '{template_id}'"
         ))?;
 
-        let mut aged_turn = hkask_storage::HMem::new(
+        let mut aged_turn = hkask_storage::HMem::new_fixture(
             "curator:thread:starved",
             "turn",
             serde_json::json!("aged turn"),
@@ -2275,7 +2192,7 @@ mod tests {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
         // Old h_mem that was recalled recently.
-        let mut old_recalled = hkask_storage::HMem::new(
+        let mut old_recalled = hkask_storage::HMem::new_fixture(
             "company:aapl",
             "sector",
             serde_json::Value::String("technology".to_string()),
@@ -2286,7 +2203,7 @@ mod tests {
         store.h_mem_store.insert(&old_recalled).expect("insert");
 
         // Old h_mem that was NOT recalled recently.
-        let mut old_stale = hkask_storage::HMem::new(
+        let mut old_stale = hkask_storage::HMem::new_fixture(
             "company:goog",
             "sector",
             serde_json::Value::String("technology".to_string()),
@@ -2333,7 +2250,7 @@ mod tests {
         // A distinct value that should NOT be deleted.
         store_h_mem(&store, "company:aapl", "ticker", "MSFT", webid);
         // A non-string value that should be skipped.
-        let numeric = hkask_storage::HMem::new(
+        let numeric = hkask_storage::HMem::new_fixture(
             "company:aapl",
             "price",
             serde_json::Value::Number(serde_json::Number::from(150)),
@@ -2394,7 +2311,7 @@ mod tests {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
         // Low-confidence duplicate inserted first.
-        let mut low = hkask_storage::HMem::new(
+        let mut low = hkask_storage::HMem::new_fixture(
             "company:aapl",
             "sector",
             serde_json::Value::String("technology".to_string()),
@@ -2404,7 +2321,7 @@ mod tests {
         store.store(low).expect("store");
 
         // High-confidence duplicate inserted second.
-        let mut high = hkask_storage::HMem::new(
+        let mut high = hkask_storage::HMem::new_fixture(
             "company:aapl",
             "sector",
             serde_json::Value::String("Technology".to_string()),
@@ -2447,7 +2364,7 @@ mod tests {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
 
-        let curator_turn = hkask_storage::HMem::new(
+        let curator_turn = hkask_storage::HMem::new_fixture(
             "curator:thread:curator-thread",
             "chunk:0",
             serde_json::Value::String("curator turn content".to_string()),
@@ -2455,7 +2372,7 @@ mod tests {
         );
         store.store(curator_turn).expect("store curator turn");
 
-        let shared_turn = hkask_storage::HMem::new(
+        let shared_turn = hkask_storage::HMem::new_fixture(
             "curator:thread:agent-thread",
             "chunk:0",
             serde_json::Value::String("shared turn content".to_string()),
@@ -2485,7 +2402,7 @@ mod tests {
     /// Pin the 2026-09-09 orphan-cleanup ruling (operator: "changes can
     /// orphan things if they delete them — you can't orphan things and
     /// leave them"): deleting the last h_mem of an entity must remove the
-    /// entity's embedding and memory_links rows. The entity_ref is the
+    /// entity's embedding rows. The entity_ref is the
     /// join key between embeddings and h_mems; once no h_mem backs it,
     /// the remaining rows are orphans KNN silently drops.
     #[test]
@@ -2502,9 +2419,6 @@ mod tests {
                 Some("turn text"),
             )
             .expect("seed embedding");
-        store
-            .record_co_occurrence(&["thread:a".to_string(), "thread:b".to_string()])
-            .expect("seed link");
 
         let first = store
             .h_mem_store
@@ -2521,7 +2435,6 @@ mod tests {
                 .len(),
             1
         );
-        assert!(store.connectedness("thread:a").expect("link survives") > 0);
 
         let second = store
             .h_mem_store
@@ -2537,11 +2450,6 @@ mod tests {
                 .len(),
             0,
             "deleting the last h_mem of an entity must remove its embeddings"
-        );
-        assert_eq!(
-            store.connectedness("thread:a").expect("links swept"),
-            0,
-            "deleting the last h_mem of an entity must remove its memory_links"
         );
     }
 
@@ -2701,7 +2609,7 @@ mod tests {
     fn prune_in_scope_cleans_references_of_emptied_entities() {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
-        let mut aged = hkask_storage::HMem::new(
+        let mut aged = hkask_storage::HMem::new_fixture(
             "thread:old",
             "turn",
             serde_json::Value::String("aged".to_string()),
@@ -2762,7 +2670,7 @@ mod tests {
         let webid = WebID::from_persona(b"curator");
         let vector = vec![0.1; dim];
 
-        let old = HMem::new(
+        let old = HMem::new_fixture(
             "race:entity",
             "finding",
             serde_json::json!("old passage"),
@@ -2793,7 +2701,7 @@ mod tests {
 
         let (published_tx, published_rx) = std::sync::mpsc::channel();
         let publisher = std::thread::spawn(move || {
-            let row = HMem::new(
+            let row = HMem::new_fixture(
                 "race:entity",
                 "finding",
                 serde_json::json!("new passage"),
@@ -2839,26 +2747,26 @@ mod tests {
         // legacy rows like these exist in the live store (124 entities,
         // 2026-10-08 audit) and the deletion/cleanup paths must keep
         // handling them — grandfathered, not migrated.
-        let bulk = HMem::new("qa:%_Case:bulk", "qa", serde_json::json!("bulk"), owner);
+        let bulk = HMem::new_fixture("qa:%_Case:bulk", "qa", serde_json::json!("bulk"), owner);
         store.h_mem_store.insert(&bulk)?;
         // One bulk entity fills the entire old discovery window; the oldest
         // row belongs to another entity whose coupled references must go too.
         store.h_mem_store.driver().execute(
             "WITH RECURSIVE numbers(n) AS (
                 SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 99999
-             ) INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, owner_webid)
+             ) INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, owner_webid, ontology)
              SELECT printf('00000000-0000-0000-0000-%012d', n), entity, attribute,
-                    value, valid_from, recalled_at, owner_webid
+                    value, valid_from, recalled_at, owner_webid, ontology
              FROM numbers CROSS JOIN hmems WHERE id = ?1",
             &[DbValue::Text(bulk.id.to_string())],
         )?;
-        let mut tail = HMem::new("qa:%_Case:tail", "qa", serde_json::json!("tail"), owner);
+        let mut tail = HMem::new_fixture("qa:%_Case:tail", "qa", serde_json::json!("tail"), owner);
         tail.observed_at = chrono::Utc::now() - chrono::Duration::days(1);
         store.h_mem_store.insert(&tail)?;
         let retained = ["qa:%_case:keep", "qa:X_Case:keep", "qa:%XCase:keep"];
         let vector = vec![0.2; hkask_storage::embedding_dim()];
         for entity in &retained {
-            store.h_mem_store.insert(&HMem::new(
+            store.h_mem_store.insert(&HMem::new_fixture(
                 *entity,
                 "qa",
                 serde_json::json!("keep"),
@@ -2868,9 +2776,7 @@ mod tests {
         }
         for entity in [&bulk.entity, &tail.entity] {
             store.store_embedding(entity, &vector, "test-model", Some("delete"))?;
-            store.record_co_occurrence(&[entity.to_string(), retained[0].to_string()])?;
         }
-        store.record_co_occurrence(&[retained[0].to_string(), retained[1].to_string()])?;
         assert_eq!(store.h_mem_count()?, 100_001 + retained.len());
         assert_eq!(store.delete_h_mems_by_entity_prefix(prefix)?, 100_001);
         assert_eq!(store.h_mem_count()?, retained.len());
@@ -2881,11 +2787,6 @@ mod tests {
                     Err(EmbeddingError::NotFound(_))
                 ),
                 "deleted entity {entity} must not retain an embedding"
-            );
-            assert_eq!(
-                store.connectedness(entity.as_str())?,
-                0,
-                "deleted entity links must go"
             );
         }
         for entity in &retained {
@@ -2905,11 +2806,6 @@ mod tests {
                 Some("keep")
             );
         }
-        assert_eq!(
-            store.connectedness(retained[0])?,
-            1,
-            "unrelated link survives"
-        );
         let vectors = store
             .h_mem_store
             .driver()
@@ -2937,13 +2833,14 @@ mod tests {
             ("qa:\\:", "qa:plain:"),
         ] {
             let store = test_store();
-            let target = HMem::new(
+            let target = HMem::new_fixture(
                 &format!("{prefix}target"),
                 "qa",
                 serde_json::json!("target"),
                 WebID::new(),
             );
-            let retained = HMem::new(unrelated, "qa", serde_json::json!("keep"), WebID::new());
+            let retained =
+                HMem::new_fixture(unrelated, "qa", serde_json::json!("keep"), WebID::new());
             // Deliberately non-canonical keys (wildcards, case) seeded via
             // the direct path — same grandfathering as the query-cap test.
             store.h_mem_store.insert(&target)?;
@@ -2968,12 +2865,11 @@ mod tests {
     }
 
     /// Pin the periodic sweep: embeddings whose entity has no h_mem row
-    /// (broken join key) and links referencing h_mem-less entities are
-    /// removed — the backstop that also catches rows predating the
-    /// site-level cleanup (the 57 entity-ref orphans of the 2026-09-09
-    /// therapy scan).
+    /// (broken join key) are removed — the backstop that also catches rows
+    /// predating the site-level cleanup (the 57 entity-ref orphans of the
+    /// 2026-09-09 therapy scan).
     #[test]
-    fn delete_orphaned_embeddings_sweeps_entity_ref_and_link_orphans() {
+    fn delete_orphaned_embeddings_sweeps_entity_ref_orphans() {
         let store = test_store();
         // An embedding whose entity has no h_mem — the join key is broken.
         store
@@ -2984,15 +2880,11 @@ mod tests {
                 Some("ghost text"),
             )
             .expect("seed orphan embedding");
-        // A link whose endpoints have no h_mems.
-        store
-            .record_co_occurrence(&["goal:ghost".to_string(), "goal:missing".to_string()])
-            .expect("seed orphan link");
 
         let deleted = store.delete_orphaned_embeddings().expect("sweep succeeds");
         assert!(
-            deleted >= 2,
-            "sweep must remove the orphaned embedding and link rows, got {deleted}"
+            deleted >= 1,
+            "sweep must remove the orphaned embedding rows, got {deleted}"
         );
         assert_eq!(
             store
@@ -3002,7 +2894,6 @@ mod tests {
                 .len(),
             0
         );
-        assert_eq!(store.connectedness("goal:ghost").expect("links swept"), 0);
     }
 
     /// Passage-scoped deletion removes exactly the named passage's
@@ -3569,7 +3460,7 @@ mod tests {
         let store = test_store();
         let owner = hkask_types::WebID::new();
         for (entity, text) in [("curator:thread:a", "one"), ("curator:thread:ab", "two")] {
-            store.store(HMem::new(
+            store.store(HMem::new_fixture(
                 entity,
                 "chunk:1:0",
                 serde_json::json!(text),
@@ -3606,7 +3497,7 @@ mod tests {
         for (index, entity) in entities.iter().enumerate() {
             let mut vector = vec![0.0f32; dim];
             vector[index] = 1.0;
-            store.store(hkask_storage::HMem::new(
+            store.store(hkask_storage::HMem::new_fixture(
                 *entity,
                 "note",
                 serde_json::json!(format!("join-passage-{index}")),
@@ -3638,7 +3529,7 @@ mod tests {
     #[test]
     fn delete_h_mem_if_present_consumes_once() -> anyhow::Result<()> {
         let store = test_store();
-        let h_mem = HMem::new(
+        let h_mem = HMem::new_fixture(
             "knowledge:test",
             "fact",
             serde_json::json!("v"),

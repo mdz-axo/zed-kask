@@ -807,10 +807,14 @@ impl CuratorServer {
                 }
             }
         }
-        // Merge stores by distance first, then apply the per-entity cap:
-        // a weaker private hit must not consume the cap before a closer
-        // public hit is considered.
-        candidates.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+        // Order by relevance only — the one recall ordering policy both recall
+        // surfaces share (`hkask_memory::rank_by_relevance`: MemGPT's archival
+        // search, cosine similarity) — then apply the per-entity cap: a weaker
+        // private hit must not consume the cap before a closer public hit is
+        // considered.
+        let ordered = candidates.len();
+        let mut candidates =
+            hkask_memory::rank_by_relevance(candidates, ordered, |(_, _, distance)| 1.0 - distance);
         let mut per_entity_counts: std::collections::HashMap<String, usize> =
             std::collections::HashMap::new();
         let mut fragments = Vec::new();
@@ -2116,7 +2120,7 @@ mod tests {
     #[test]
     fn temporal_guard_refuses_a_clashing_insert_that_bypassed_the_pre_check() {
         let memory = guarded_test_store();
-        let existing = hkask_storage::HMem::new(
+        let existing = hkask_storage::HMem::new_fixture(
             "company:acme",
             "ceo",
             serde_json::json!({
@@ -2129,7 +2133,7 @@ mod tests {
         let existing_id = existing.id.to_string();
         memory.store(existing).expect("seed the committed row");
 
-        let incoming = hkask_storage::HMem::new(
+        let incoming = hkask_storage::HMem::new_fixture(
             "company:acme",
             "ceo",
             serde_json::json!({
@@ -2177,7 +2181,7 @@ mod tests {
     #[test]
     fn temporal_guard_admits_a_non_overlapping_successor() {
         let memory = guarded_test_store();
-        let existing = hkask_storage::HMem::new(
+        let existing = hkask_storage::HMem::new_fixture(
             "company:acme",
             "ceo",
             serde_json::json!({
@@ -2189,7 +2193,7 @@ mod tests {
         );
         memory.store(existing).expect("seed the bounded row");
 
-        let successor = hkask_storage::HMem::new(
+        let successor = hkask_storage::HMem::new_fixture(
             "company:acme",
             "ceo",
             serde_json::json!({

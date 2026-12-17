@@ -133,7 +133,7 @@ fn self_healing_store_enforces_backoff_stays_side_effect_free_on_availability_an
     assert_eq!(memory.memory_life_days(), 30.0);
 
     // Verify Pr1 single-driver ledger sharing and Pr5 role-accurate open span ("curator-private").
-    let row = hkask_storage::HMem::new(
+    let row = hkask_storage::HMem::new_fixture(
         "c1-seam:driver-share",
         "finding",
         serde_json::json!("shared ledger"),

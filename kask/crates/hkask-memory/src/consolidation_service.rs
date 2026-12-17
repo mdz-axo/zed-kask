@@ -189,7 +189,7 @@ mod tests {
             EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim()).unwrap(),
         ));
         let perspective = WebID::from_persona(b"curator");
-        let below_floor = HMem::new(
+        let below_floor = HMem::new_fixture(
             "curator:thread:gate-skip-1",
             "finding",
             serde_json::json!("v"),
@@ -221,7 +221,7 @@ mod tests {
         );
         assert_eq!(third.deleted_count, 0);
 
-        let below_floor = HMem::new(
+        let below_floor = HMem::new_fixture(
             "curator:thread:gate-skip-2",
             "finding",
             serde_json::json!("v"),
@@ -260,7 +260,7 @@ mod tests {
 
         // A below-floor write lands through STORE A — another instance over
         // the same DB.
-        let row = HMem::new(
+        let row = HMem::new_fixture(
             "curator:thread:gate-cross-1",
             "finding",
             serde_json::json!("v"),
@@ -287,7 +287,7 @@ mod tests {
         let mut deleted_ids = Vec::new();
         let mut survivor_ids = Vec::new();
         for (index, confidence) in [0.0, 0.25, 0.5, 0.500001, 0.9, 1.0].into_iter().enumerate() {
-            let row = HMem::new(
+            let row = HMem::new_fixture(
                 &format!("curator:thread:consolidation-boundary-{index}"),
                 "finding",
                 serde_json::json!("boundary finding"),
@@ -332,7 +332,7 @@ mod tests {
         // memory_update / memory_resolve_contradiction. The automatic sweep
         // must not turn that into a deletion path around the operator-only
         // prune boundary.
-        let protected = HMem::new(
+        let protected = HMem::new_fixture(
             "curator-process:lesson",
             "finding",
             serde_json::json!("durable lesson"),
@@ -340,7 +340,7 @@ mod tests {
         )
         .with_confidence(Confidence::new(0.0));
         let protected_id = protected.id;
-        let episodic = HMem::new(
+        let episodic = HMem::new_fixture(
             "curator:thread:episodic",
             "finding",
             serde_json::json!("episodic turn"),
@@ -391,7 +391,7 @@ mod tests {
             ),
             ("curator:thread:consolidation-peer", "peer finding", 1.0),
         ] {
-            let row = HMem::new(entity, passage, serde_json::json!(passage), perspective)
+            let row = HMem::new_fixture(entity, passage, serde_json::json!(passage), perspective)
                 .with_confidence(Confidence::new(confidence));
             if confidence <= 0.5 {
                 deleted_ids.push(row.id);
@@ -403,18 +403,7 @@ mod tests {
                 .publish(&vector, "test-model")?;
             assert!(store.has_embedding_for_passage(entity, passage)?);
         }
-        store.record_co_occurrence(&[
-            "curator:thread:consolidation-empty".to_string(),
-            "curator:thread:consolidation-live".to_string(),
-            "curator:thread:consolidation-peer".to_string(),
-        ])?;
         assert_eq!(store.embedding_count()?, 4);
-        assert_eq!(
-            store.connectedness("curator:thread:consolidation-empty")?,
-            2
-        );
-        assert_eq!(store.connectedness("curator:thread:consolidation-live")?, 2);
-        assert_eq!(store.connectedness("curator:thread:consolidation-peer")?, 2);
 
         let outcome = MemoryConsolidator::new(Arc::clone(&store)).consolidate(&perspective, 0.5);
         assert_eq!(outcome.deleted_count, 2);
@@ -444,12 +433,6 @@ mod tests {
         assert!(
             store.has_embedding_for_passage("curator:thread:consolidation-peer", "peer finding")?
         );
-        assert_eq!(
-            store.connectedness("curator:thread:consolidation-empty")?,
-            0
-        );
-        assert_eq!(store.connectedness("curator:thread:consolidation-live")?, 1);
-        assert_eq!(store.connectedness("curator:thread:consolidation-peer")?, 1);
         Ok(())
     }
 
@@ -469,7 +452,7 @@ mod tests {
             ("curator:thread:consolidation-after", 0.3),
             ("curator:thread:consolidation-survivor", 0.9),
         ] {
-            let row = HMem::new(entity, "finding", serde_json::json!(entity), perspective)
+            let row = HMem::new_fixture(entity, "finding", serde_json::json!(entity), perspective)
                 .with_confidence(Confidence::new(confidence));
             if entity == "curator:thread:consolidation-blocked" || confidence > 0.5 {
                 retained_ids.push(row.id);
@@ -518,7 +501,7 @@ mod tests {
             ("curator:thread:consolidation-survivor", 0.9),
         ] {
             store.store(
-                HMem::new(entity, "finding", serde_json::json!(entity), perspective)
+                HMem::new_fixture(entity, "finding", serde_json::json!(entity), perspective)
                     .with_confidence(Confidence::new(confidence)),
             )?;
         }
@@ -573,7 +556,7 @@ mod tests {
             ("curator:thread:consolidation-floor-high", 0.8),
         ] {
             store.store(
-                HMem::new(entity, "finding", serde_json::json!(entity), perspective)
+                HMem::new_fixture(entity, "finding", serde_json::json!(entity), perspective)
                     .with_confidence(Confidence::new(confidence)),
             )?;
         }

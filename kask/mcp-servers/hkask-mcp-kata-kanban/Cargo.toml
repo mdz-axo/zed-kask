@@ -51,6 +51,8 @@ tempfile.workspace = true
 # targets (unit + integration). The `test_support` module is test-only code
 # and must not ship in production builds.
 hkask-mcp-kata-kanban = { path = ".", features = ["test-fixture"] }
+# `HMem::new_fixture` for this server's test targets (see hkask-storage).
+hkask-storage = { workspace = true, features = ["test-fixture"] }
 
 [features]
 # Test-only fixtures (test_support.rs and the domain crate's fault-injection

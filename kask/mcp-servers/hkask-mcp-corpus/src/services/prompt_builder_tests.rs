@@ -53,7 +53,7 @@ fn seed(directory: &Path, chunks: &[TaggedChunk]) -> anyhow::Result<()> {
     )?;
     for chunk in chunks {
         store.store(
-            hkask_storage::HMem::new(
+            hkask_storage::HMem::new_fixture(
                 &chunk.entity_ref,
                 "text",
                 json!(chunk.text),
@@ -237,7 +237,7 @@ async fn context_excludes_embeddings_from_a_different_model() -> anyhow::Result<
         )?;
         for (chunk, model) in chunks.iter().zip(["model-a", "model-b"]) {
             store.store(
-                hkask_storage::HMem::new(
+                hkask_storage::HMem::new_fixture(
                     &chunk.entity_ref,
                     "text",
                     json!(chunk.text),

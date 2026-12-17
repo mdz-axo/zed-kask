@@ -1,8 +1,8 @@
 ---
 title: "Memory System Specification"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-16
-version: "5.4.1"
+last_updated: 2026-12-17
+version: "5.4.2"
 status: "Active"
 domain: "Lifecycle"
 mds_categories: [lifecycle, domain, curation, trust]
@@ -1511,6 +1511,48 @@ vector, so KNN always matches) and a query with zero word overlap.
 `in_memory_port_with_embed_fn` (`kask/crates/kask_bridge/src/memory/tests.rs:143@in_memory_port_with_embed_fn`) — constructs a
 `RealMemoryPort` from in-memory stores plus a deterministic embed closure,
 without a DB open, passphrase, or consolidation timer.
+
+### Enforced invariants (gate: `kask/scripts/check-memory-invariants.sh`)
+
+The write-side and schema design decisions in this document are pinned by a
+deterministic gate in the `check` job of `.github/workflows/kask-invariants.yml`.
+Its selftest (`kask/scripts/check-memory-invariants-selftest.sh`, run by the
+`gate-selftests` job) copies the real files into a fixture, proves the clean
+fixture passes, then injects one violation per invariant and proves the gate
+fails naming it. The gate is a structural tripwire; the behavior pins are the
+tests named beside each row.
+
+| ID | Invariant (the design decision) | Gate check | Behavior pin |
+| --- | --- | --- | --- |
+| MI-1 | Every `hmems` write goes through `HMemStore`; no raw SQL elsewhere | no production `INSERT INTO hmems` / `UPDATE hmems SET` outside `kask/crates/hkask-storage/src/hmem.rs` | `store_rejects_non_canonical_entity_keys` |
+| MI-2 | Every curator-memory write passes the canonical-key gate | no production `h_mem_store.insert*` / `update_value_atomic*` outside `MemoryStore` (`kask/crates/hkask-memory/src/memory_store.rs:530`) | `store_rejects_non_canonical_entity_keys` |
+| MI-3 | Provenance, privacy routing, the decay clock and confidence are always recorded; forgotten means deleted | the five columns are `NOT NULL` in `schema.sql`; `valid_to` is absent | the schema itself |
+| MI-4 | Canonical keys are enforced at every store entry | `validate_entity_key` runs inside `store`, `store_batch_replacing_key_atomic` and `publish_corpus_batch` | `store_rejects_non_canonical_entity_keys`, `non_canonical_entity_keys_skip_without_stalling_the_batch` |
+| MI-5 | A memory that is used stays fresh: every recall resets the decay clock | `touch_recall` appears in the production code of both recall surfaces (`kask_bridge/src/memory.rs`, `hkask_mcp_curator.rs`) | `recall_context_touches_only_injected_h_mems` |
+| MI-6 | Confidence is a finite number in [0, 1] | the range check in `Confidence` (`kask/crates/hkask-types/src/visibility.rs:375`) | `confidence_deserialize_rejects_out_of_range_and_accepts_unit_interval` |
+
+Coverage honesty: "production" excludes test paths and everything after a
+file's test module; MI-2 matches the `h_mem_store` receiver name `MemoryStore`
+uses; MI-5 and MI-6 are presence checks, not behavior tests. Read paths,
+retention bounds and private-store separation are not gated here — D100's
+pins own the privacy boundary.
+
+**Stated but not yet enforced (each needs an operator decision before it
+changes behavior):**
+
+- The two recall surfaces rank differently. The bridge injects by
+  relevance × confidence × connectedness (`kask/crates/hkask-memory/src/ranking.rs`),
+  while `curator_semantic_search` and `curator_consult` return KNN fragments
+  in distance order under a per-entity cap. Whether explicit search should
+  share the injection ranking is an open design question, not a defect.
+- The schema carries no `CHECK` for the confidence range or for the
+  `provenance`, `inference_provenance` and `visibility` vocabularies; the Rust
+  types enforce them. Adding one is a table rebuild on an encrypted database
+  (the `valid_to` removal is the precedent, including its operator restart gate).
+- `HMem::new` leaves `ontology` unset (`kask/crates/hkask-storage/src/hmem.rs:273`)
+  and the column is nullable, so a writer that forgets to tag stores an
+  untagged memory. The main memory paths tag; whether every curator-memory
+  writer must is undecided.
 
 ## 15. Related
 

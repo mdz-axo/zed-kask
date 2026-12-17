@@ -296,11 +296,6 @@ fn main() {
     install_panic_hook();
     STARTUP_TIME.get_or_init(|| Instant::now());
 
-    // zed-kask D141: the Browser panel's WebKitGTK engine renders offscreen and
-    // needs software compositing; the switch must be in the environment before
-    // the process spawns threads.
-    #[cfg(target_os = "linux")]
-    browser_panel::prepare_environment();
 
     // If this process was re-executed as a Linux sandbox helper, run that mode
     // without returning. Must run before argument parsing: the wrapped command's
@@ -2738,7 +2733,6 @@ fn main() {
             }).detach();
         })
         .detach();
-        browser_panel::init(cx);
         composition_panel::init(cx);
         kanban_panel::init(cx);
         media_panel::init(cx);

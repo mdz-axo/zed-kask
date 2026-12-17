@@ -48,7 +48,7 @@ fn private_row(
     confidence: f64,
     observed_at: chrono::DateTime<chrono::Utc>,
 ) -> HMem {
-    let mut row = HMem::new(
+    let mut row = HMem::new_fixture(
         entity,
         attribute,
         serde_json::Value::String(value.to_string()),
@@ -67,7 +67,7 @@ fn public_row(
     confidence: f64,
     observed_at: chrono::DateTime<chrono::Utc>,
 ) -> HMem {
-    let mut row = HMem::new(
+    let mut row = HMem::new_fixture(
         entity,
         attribute,
         serde_json::Value::String(value.to_string()),

@@ -29,6 +29,8 @@ tempfile.workspace = true
 # mechanism that turns the feature on for `cargo test -p hkask-memory`
 # without requiring callers to pass --features.
 hkask-memory = { path = ".", features = ["test-fixture"] }
+# `HMem::new_fixture` for this crate's test targets (see hkask-storage).
+hkask-storage = { workspace = true, features = ["test-fixture"] }
 
 [[bench]]
 name = "ranking_bench"

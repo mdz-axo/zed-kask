@@ -1,164 +1,126 @@
-//! Recall ranking policy — the ordering half of memory recall.
+//! Recall ordering — the ordering half of memory recall.
 //!
-//! The bridge owns candidate collection, privacy/author filtering, and the
-//! decay-clock touch. This module owns the policy that turns those candidates
-//! into an ordered, truncated result. Keeping the policy here makes it
-//! independently testable and replaceable without changing memory semantics.
+//! Recall orders candidates by relevance only: the cosine similarity between
+//! the query and the stored passage. This follows MemGPT's archival memory
+//! search, which "performs vector search based on cosine similarity" and
+//! returns the top-K documents by that similarity (Packer et al., 2023,
+//! *MemGPT: Towards LLMs as Operating Systems*, §3.2.1, arXiv:2310.08560).
+//! Relevance is the only ordering term in that model.
 //!
-//! The production policy is the deterministic heuristic that previously lived
-//! inline in `RealMemoryPort::recall_from_blocking`:
+//! This replaced the earlier heuristic
+//! `relevance × confidence × (1 + min(connectedness × 0.1, 0.5))`. Its
+//! confidence multiplier and co-occurrence bonus had no published source, and
+//! the `memory_links` table that fed the bonus was removed with them.
+//! Confidence still gates injection: the injector's `recall_min_confidence`
+//! threshold filters candidates after ordering. It no longer reorders them.
 //!
-//! `score = relevance_score × confidence × (1 + min(connectedness × 0.1, 0.5))`
-//!
-//! Equal scores preserve insertion order (the stable `sort_by` behavior the
-//! bridge relied on). No learned ranker is wired by this module.
+//! The bridge owns candidate collection, privacy and author filtering, and the
+//! decay-clock touch; the curator MCP server owns its per-entity fragment cap.
+//! Both order through [`rank_by_relevance`], so the two recall surfaces share
+//! one ordering policy.
 
-use hkask_storage::HMemId;
-use hkask_types::MemorySnippet;
+use std::cmp::Ordering;
 
-/// One recall candidate presented to the ranking policy.
-#[derive(Debug, Clone)]
-pub struct RankCandidate {
-    pub snippet: MemorySnippet,
-    pub h_mem_id: HMemId,
-    /// Co-occurrence count for the candidate's entity in the store being
-    /// recalled. The bridge computes this once per unique entity.
-    pub connectedness: u64,
-}
-
-/// One ranked candidate. `score` is the policy's ordering value.
-#[derive(Debug, Clone)]
-pub struct RankedCandidate {
-    pub snippet: MemorySnippet,
-    pub h_mem_id: HMemId,
-    pub score: f64,
-}
-
-/// The recall ordering policy.
+/// Order `candidates` by descending `relevance` and keep the first `limit`.
 ///
-/// Implementations must be deterministic for a given candidate order and
-/// must return at most `limit` candidates. The bridge touches only the
-/// survivors, so truncation here is also the injection boundary.
-pub trait RecallRanker: Send + Sync {
-    fn rank(&self, candidates: Vec<RankCandidate>, limit: usize) -> Vec<RankedCandidate>;
-}
-
-/// The production heuristic: relevance × confidence × capped connectedness.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct HeuristicRanker;
-
-impl RecallRanker for HeuristicRanker {
-    fn rank(&self, candidates: Vec<RankCandidate>, limit: usize) -> Vec<RankedCandidate> {
-        let mut ranked: Vec<RankedCandidate> = candidates
-            .into_iter()
-            .map(|candidate| {
-                let connectedness_bonus = (candidate.connectedness as f64 * 0.1).min(0.5);
-                let score = candidate.snippet.relevance_score
-                    * candidate.snippet.confidence
-                    * (1.0 + connectedness_bonus);
-                RankedCandidate {
-                    snippet: candidate.snippet,
-                    h_mem_id: candidate.h_mem_id,
-                    score,
-                }
-            })
-            .collect();
-
-        // Stable sort: equal scores keep the candidate assembly order, exactly
-        // as the bridge's previous inline `sort_by` did.
-        ranked.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        ranked.truncate(limit);
-        ranked
-    }
+/// The order is stable: candidates with equal relevance keep their arrival
+/// order, so a semantic-leg hit wins a tie against a keyword-leg hit (the
+/// bridge assembles the semantic leg first). A NaN relevance compares equal
+/// to every other value, so a candidate carrying one is left in arrival order
+/// instead of aborting the sort.
+pub fn rank_by_relevance<T>(
+    candidates: Vec<T>,
+    limit: usize,
+    relevance: impl Fn(&T) -> f64,
+) -> Vec<T> {
+    let mut ordered = candidates;
+    ordered.sort_by(|a, b| {
+        relevance(b)
+            .partial_cmp(&relevance(a))
+            .unwrap_or(Ordering::Equal)
+    });
+    ordered.truncate(limit);
+    ordered
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn candidate(
-        entity: &str,
-        relevance: f64,
-        confidence: f64,
-        connectedness: u64,
-    ) -> RankCandidate {
-        RankCandidate {
-            snippet: MemorySnippet {
-                text: format!("{entity} text"),
-                entity: entity.to_string(),
-                confidence,
-                relevance_score: relevance,
-            },
-            h_mem_id: HMemId::new(),
-            connectedness,
-        }
+    fn candidate(entity: &str, relevance: f64, confidence: f64) -> (String, f64, f64) {
+        (entity.to_string(), relevance, confidence)
     }
 
-    #[test]
-    fn heuristic_matches_the_legacy_formula() {
-        let ranked = HeuristicRanker.rank(
-            vec![
-                candidate("low", 0.5, 0.5, 0),
-                candidate("high", 0.9, 0.8, 5),
-                candidate("capped", 0.9, 0.8, 50),
-            ],
-            10,
-        );
-
-        assert_eq!(ranked.len(), 3);
-        assert_eq!(ranked[0].snippet.entity, "high");
-        assert_eq!(ranked[1].snippet.entity, "capped");
-        assert_eq!(ranked[2].snippet.entity, "low");
-
-        let high = ranked
+    fn entities(candidates: &[(String, f64, f64)]) -> Vec<&str> {
+        candidates
             .iter()
-            .find(|item| item.snippet.entity == "high")
-            .expect("high candidate");
-        assert!((high.score - (0.9 * 0.8 * 1.5)).abs() < f64::EPSILON);
-
-        let capped = ranked
-            .iter()
-            .find(|item| item.snippet.entity == "capped")
-            .expect("capped candidate");
-        assert!(
-            (capped.score - high.score).abs() < f64::EPSILON,
-            "connectedness above 5 must not increase the bonus"
-        );
+            .map(|(entity, _, _)| entity.as_str())
+            .collect()
     }
 
     #[test]
-    fn equal_scores_preserve_insertion_order() {
-        let first = candidate("first", 0.5, 0.5, 0);
-        let second = candidate("second", 0.5, 0.5, 0);
-        let ranked = HeuristicRanker.rank(vec![first, second], 10);
-
-        assert_eq!(ranked[0].snippet.entity, "first");
-        assert_eq!(ranked[1].snippet.entity, "second");
-    }
-
-    #[test]
-    fn truncates_to_limit_after_ordering() {
-        let ranked = HeuristicRanker.rank(
+    fn orders_by_descending_relevance_and_truncates() {
+        let ranked = rank_by_relevance(
             vec![
-                candidate("low", 0.1, 0.1, 0),
-                candidate("high", 0.9, 0.9, 0),
-                candidate("middle", 0.5, 0.5, 0),
+                candidate("low", 0.1, 0.9),
+                candidate("high", 0.9, 0.1),
+                candidate("middle", 0.5, 0.5),
             ],
             2,
+            |(_, relevance, _)| *relevance,
         );
 
-        assert_eq!(ranked.len(), 2);
-        assert_eq!(ranked[0].snippet.entity, "high");
-        assert_eq!(ranked[1].snippet.entity, "middle");
+        assert_eq!(entities(&ranked), ["high", "middle"]);
+    }
+
+    #[test]
+    fn confidence_does_not_reorder_candidates() {
+        // Equal relevance, different confidence: arrival order is the whole
+        // order. Confidence gates injection; it is not an ordering term.
+        let ranked = rank_by_relevance(
+            vec![
+                candidate("first-low-confidence", 0.8, 0.5),
+                candidate("second-high-confidence", 0.8, 1.0),
+            ],
+            10,
+            |(_, relevance, _)| *relevance,
+        );
+
+        assert_eq!(
+            entities(&ranked),
+            ["first-low-confidence", "second-high-confidence"]
+        );
+    }
+
+    #[test]
+    fn equal_relevance_keeps_arrival_order() {
+        let ranked = rank_by_relevance(
+            vec![candidate("first", 0.5, 0.5), candidate("second", 0.5, 0.5)],
+            10,
+            |(_, relevance, _)| *relevance,
+        );
+
+        assert_eq!(entities(&ranked), ["first", "second"]);
+    }
+
+    #[test]
+    fn nan_relevance_is_left_in_arrival_order() {
+        let ranked = rank_by_relevance(
+            vec![
+                candidate("high", 0.9, 1.0),
+                candidate("nan", f64::NAN, 1.0),
+                candidate("low", 0.2, 1.0),
+            ],
+            10,
+            |(_, relevance, _)| *relevance,
+        );
+
+        assert_eq!(entities(&ranked), ["high", "nan", "low"]);
     }
 
     #[test]
     fn zero_limit_returns_no_candidates() {
-        let ranked = HeuristicRanker.rank(vec![candidate("only", 1.0, 1.0, 0)], 0);
+        let ranked = rank_by_relevance(vec![candidate("only", 1.0, 1.0)], 0, |(_, r, _)| *r);
         assert!(ranked.is_empty());
     }
 }

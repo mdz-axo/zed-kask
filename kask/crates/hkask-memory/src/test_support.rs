@@ -203,13 +203,13 @@ fn sealed_federated_fixture_core(
                 .collect();
             for (chunk, passage) in document.passages.iter().enumerate() {
                 let entity = format!("{manifest_prefix}:{index_name}:utf8-{hex}:{chunk}");
-                store.store(hkask_storage::HMem::new(
+                store.store(hkask_storage::HMem::new_fixture(
                     &entity,
                     "text",
                     serde_json::json!(passage),
                     hkask_types::WebID::new(),
                 ))?;
-                store.store(hkask_storage::HMem::new(
+                store.store(hkask_storage::HMem::new_fixture(
                     &entity,
                     "method_signals",
                     serde_json::json!({"parataxis_ratio": 1.0}),

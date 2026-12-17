@@ -211,7 +211,14 @@ impl KanbanService {
                     CHANGES_ATTRIBUTE,
                     serde_json::Value::from(1u64),
                     owner,
-                );
+                )
+                // Write invariant 7: tagged as written — the platform's
+                // monotonic change counter for the kanban procedure.
+                .with_ontology(HMemOntology::process(
+                    "kanban",
+                    "changes-counter",
+                    "kanban:changes-counter",
+                ));
                 if self.store.insert(&counter).is_err() {
                     // Another process created the row first — bump it.
                     let _ = self.store.update_value_atomic::<(), TaskWriteError>(

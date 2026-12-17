@@ -503,7 +503,7 @@ mod tests {
         // Seed an ancient PrivateInference row (even pre-2000) under a stale model,
         // plus a legacy object-valued PrivateInference row with no extractable passage,
         // plus one genuine stale-model PublicProvider row.
-        let mut old_priv = HMem::new(
+        let mut old_priv = HMem::new_fixture(
             "secret:vault",
             "passphrase_hint",
             serde_json::Value::String("ULTRA_PRIVATE_BACKFILL_TEXT".to_string()),
@@ -521,7 +521,7 @@ mod tests {
             )
             .expect("store old_priv embedding");
 
-        let legacy_priv = HMem::new(
+        let legacy_priv = HMem::new_fixture(
             "secret:legacy",
             "blob",
             serde_json::json!({"opaque_num": 42}),
@@ -538,7 +538,7 @@ mod tests {
             )
             .expect("store legacy_priv embedding");
 
-        let pub_row = HMem::new(
+        let pub_row = HMem::new_fixture(
             "public:doc",
             "summary",
             serde_json::Value::String("PUBLIC_MIGRATION_PASSAGE".to_string()),
@@ -662,7 +662,7 @@ mod tests {
         let mut unit = vec![0.0_f32; dim];
         unit[0] = 1.0;
 
-        let turn = HMem::new(
+        let turn = HMem::new_fixture(
             "curator:thread:t-recover",
             "turn",
             serde_json::Value::String("thread passage text".to_string()),

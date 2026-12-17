@@ -600,7 +600,6 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
         let git_blame_status = cx.new(|_| git_ui::GitBlameStatus::default());
         let merge_conflict_indicator =
             cx.new(|cx| git_ui::MergeConflictIndicator::new(workspace, cx));
-        let browser_panel_button = cx.new(|_| browser_panel::panel_button());
         let composition_panel_button = cx.new(|_| composition_panel::panel_button());
         let kanban_panel_button = cx.new(|_| kanban_panel::panel_button());
         let media_panel_button = cx.new(|_| media_panel::panel_button());
@@ -614,7 +613,6 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
             status_bar.add_left_item(git_blame_status, window, cx);
             status_bar.add_left_item(merge_conflict_indicator, window, cx);
             status_bar.add_left_item(activity_indicator, window, cx);
-            status_bar.add_right_item(browser_panel_button, window, cx);
             status_bar.add_right_item(composition_panel_button, window, cx);
             status_bar.add_right_item(kanban_panel_button, window, cx);
             status_bar.add_right_item(media_panel_button, window, cx);
@@ -6418,7 +6416,6 @@ mod tests {
                 "assistant2",
                 "branch_picker",
                 "branches",
-                "browser_panel",
                 "buffer_search",
                 "call_hierarchy",
                 "cli",

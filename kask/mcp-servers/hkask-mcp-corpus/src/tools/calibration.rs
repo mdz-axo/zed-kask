@@ -1837,7 +1837,7 @@ mod tests {
                 &passphrase,
                 hkask_storage::embedding_dim(),
             )?;
-            store.store(hkask_storage::HMem::new(
+            store.store(hkask_storage::HMem::new_fixture(
                 entity,
                 "text",
                 serde_json::json!("export fixture passage"),

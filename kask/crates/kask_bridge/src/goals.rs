@@ -473,6 +473,16 @@ impl GoalHost {
                     payload.clone(),
                     WebID::from_persona(b"curator"),
                 )
+                // Write invariant 7: tagged as written — the platform's
+                // stored record of a goal's current state (state axis).
+                .with_ontology(
+                    hkask_types::HMemOntology::state(
+                        hkask_bridge_ontology::dc_bibo::DATASET,
+                        Vec::new(),
+                        "kask-bridge:goal-projection".to_string(),
+                    )
+                    .with_dimension(hkask_types::Dimension::When),
+                )
                 .with_visibility(Visibility::Shared)
                 .with_confidence(Confidence::new(0.5))
                 .with_provenance(Provenance::ToolObserved);

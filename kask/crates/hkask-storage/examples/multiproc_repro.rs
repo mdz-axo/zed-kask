@@ -102,7 +102,12 @@ fn store_writer(path: &str, writer_id: usize, iterations: usize) {
             &format!("chunk:{i}"),
             json!({"text": "x".repeat(500), "writer": writer_id, "i": i}),
             owner,
-        );
+        )
+        .with_ontology(hkask_types::HMemOntology::process(
+            "stress-repro",
+            "chunk",
+            "multiproc_repro",
+        ));
         // Re-publishing the same passage deletes the prior vector rows and
         // inserts new ones, exercising vec0 free-page reuse.
         embedding_store
@@ -155,7 +160,12 @@ fn dual_pool_writer(path: &str, writer_id: usize, iterations: usize) {
             &format!("chunk:{i}"),
             json!({"text": "y".repeat(500), "writer": writer_id, "i": i}),
             owner,
-        );
+        )
+        .with_ontology(hkask_types::HMemOntology::process(
+            "stress-repro",
+            "chunk",
+            "multiproc_repro",
+        ));
         if append_only {
             hmem_store.insert(&h_mem).expect("hmem insert");
             embedding_store

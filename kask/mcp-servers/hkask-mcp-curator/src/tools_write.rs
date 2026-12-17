@@ -84,9 +84,15 @@ impl CuratorServer {
                 report_value,
                 self.webid,
             )
+            // Write invariant 7: tagged as written — the report is a tool-observed
+            // assertion about one skill's step (state axis).
+            .with_ontology(hkask_types::HMemOntology::state(
+                hkask_bridge_ontology::sepio::ASSERTION,
+                Vec::new(),
+                format!("curator-mcp:skill-use-issue:{}", req.skill_name),
+            ))
             // The 0.5 floor — NOT the `HMem::new` 1.0 default. Issue reports
-            // are unverified observations; at 1.0 they outranked verified
-            // facts in recall ranking (confidence is a ranking multiplier).
+            // are unverified observations.
             .with_confidence(hkask_types::Confidence::new(0.5))
             // CU-19 (a): the report carries the CALL's inference provenance —
             // a report filed from a private thread lands private-marked,
@@ -297,6 +303,13 @@ impl CuratorServer {
                 value,
                 self.webid,
             )
+            // Write invariant 7: tagged as written — an evidence-cited
+            // assertion (state axis) whose source is the cited h_mem.
+            .with_ontology(hkask_types::HMemOntology::state(
+                hkask_bridge_ontology::sepio::ASSERTION,
+                Vec::new(),
+                format!("curator-mcp:memory_insert:evidence:{}", req.evidence_h_mem_id),
+            ))
             .with_confidence(hkask_types::Confidence::new(0.5))
             // The extraction ceiling, enforced here: the model's insert is
             // `model_inference` — permanently, no matter how often it is
