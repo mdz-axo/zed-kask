@@ -537,7 +537,7 @@ mod tests {
         conn.execute(
             "INSERT INTO hmems (id, entity, attribute, value, valid_from, owner_webid, ontology) \
              VALUES ('probe-1', 'e', 'a', 'v', '2026-01-01T00:00:00Z', 'webid:test', \
-                     '{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Statement\",\"dc_source\":\"test\"}')",
+                     '{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Note\",\"dc_source\":\"test\"}')",
             [],
         )
         .expect("seed row");

@@ -1998,7 +1998,7 @@ mod tests {
 
         store.insert(
             &HMem::new("curator:thread:tagged", "turn", serde_json::json!(1), owner)
-                .with_ontology(HMemOntology::state("bibo:Statement", Vec::new(), "test")),
+                .with_ontology(HMemOntology::state("bibo:Note", Vec::new(), "test")),
         )?;
         assert_eq!(store.max_rowid()?, 1);
         Ok(())
@@ -2020,7 +2020,7 @@ mod tests {
                 })],
             )
         };
-        let tagged = r#"{"dimensions":["what"],"dc_type":"bibo:Statement","dc_source":"test"}"#;
+        let tagged = r#"{"dimensions":["what"],"dc_type":"bibo:Note","dc_source":"test"}"#;
         assert!(insert(0, Some(tagged)).is_ok(), "a tagged row is admitted");
 
         for (id, ontology) in [
@@ -2030,16 +2030,13 @@ mod tests {
             (4, Some("{}")),
             (
                 5,
-                Some(r#"{"dimensions":[],"dc_type":"bibo:Statement","dc_source":"test"}"#),
+                Some(r#"{"dimensions":[],"dc_type":"bibo:Note","dc_source":"test"}"#),
             ),
             (
                 6,
                 Some(r#"{"dimensions":["what"],"dc_type":"","dc_source":"test"}"#),
             ),
-            (
-                7,
-                Some(r#"{"dimensions":["what"],"dc_type":"bibo:Statement"}"#),
-            ),
+            (7, Some(r#"{"dimensions":["what"],"dc_type":"bibo:Note"}"#)),
         ] {
             assert!(
                 insert(id, ontology).is_err(),

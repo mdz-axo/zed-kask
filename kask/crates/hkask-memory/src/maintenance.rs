@@ -527,7 +527,7 @@ mod tests {
             .execute_batch(&format!(
                 "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100000)
                  INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, confidence, perspective, visibility, owner_webid, ontology, provenance, inference_provenance)
-                 SELECT '00000000-0000-0000-0000-' || substr('000000000000' || x, -12), 'bulk:scan', 'fact', '{{\"v\":\"v\"}}', '2000-01-02T00:00:00+00:00', '2000-01-02T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, '{{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Statement\",\"dc_source\":\"test\"}}', 'model_inference', 'public_provider'
+                 SELECT '00000000-0000-0000-0000-' || substr('000000000000' || x, -12), 'bulk:scan', 'fact', '{{\"v\":\"v\"}}', '2000-01-02T00:00:00+00:00', '2000-01-02T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, '{{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Note\",\"dc_source\":\"test\"}}', 'model_inference', 'public_provider'
                  FROM cnt, hmems WHERE hmems.id = '{template_id}'"
             ))
             .expect("bulk insert");
@@ -552,7 +552,7 @@ mod tests {
             .execute_batch(&format!(
                 "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100001)
                  INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, confidence, perspective, visibility, owner_webid, ontology, provenance, inference_provenance)
-                 SELECT '00000000-0000-0000-0000-' || substr('000000000000' || x, -12), 'bulk:tie', 'fact', '{{\"v\":\"v\"}}', '2000-01-02T00:00:00+00:00', '2000-01-02T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, '{{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Statement\",\"dc_source\":\"test\"}}', 'model_inference', 'public_provider'
+                 SELECT '00000000-0000-0000-0000-' || substr('000000000000' || x, -12), 'bulk:tie', 'fact', '{{\"v\":\"v\"}}', '2000-01-02T00:00:00+00:00', '2000-01-02T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, '{{\"dimensions\":[\"what\"],\"dc_type\":\"bibo:Note\",\"dc_source\":\"test\"}}', 'model_inference', 'public_provider'
                  FROM cnt, hmems WHERE hmems.id = '{template_id}'"
             ))
             .expect("bulk insert");

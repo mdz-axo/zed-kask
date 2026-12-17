@@ -97,6 +97,17 @@ const ALLOWED_LITERALS: &[(&str, &str)] = &[
         "bibo:Note",
     ),
     ("kask/crates/hkask-storage/src/hmem.rs", "bibo:Note"),
+    // The memory-invariant fixtures (scan pagination, prune, rotation, and
+    // passphrase rotation) need a tagged ontology JSON value and use the
+    // same published BIBO v1.3 class as the hmem fixture above; this is a
+    // test-only wire shape, not production vocabulary.
+    ("kask/crates/hkask-memory/src/maintenance.rs", "bibo:Note"),
+    ("kask/crates/hkask-memory/src/memory_store.rs", "bibo:Note"),
+    ("kask/crates/hkask-storage/src/rotation.rs", "bibo:Note"),
+    (
+        "kask/crates/kask_bridge/src/passphrase_rotation.rs",
+        "bibo:Note",
+    ),
     // The kata-kanban move-task tool description names the PKO individuals
     // its response carries for in_progress and done — published at
     // sources/pko/pko.ttl (https://w3id.org/pko#Completed, :1624;
