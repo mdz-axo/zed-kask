@@ -159,13 +159,14 @@ uncommitted by this program.
 | `phase-1-receipt.json` | Instrument qualification, exploratory shakedown, recovery, and claim boundary |
 | `instrument/` | Qualification, development trajectories, coupling/replay reports, and two-size responses |
 
-## Next gate
+## Program stop
 
-The instrument attempt bound is exhausted. The partial dossier shows that
-this f32 finite-difference route qualifies `q_a:0:0` local response but not
+On 2026-12-17 the operator accepted the partial dossier and stopped the
+program at the instrument attempt bound. The dossier shows that this f32
+finite-difference route qualifies `q_a:0:0` local response but not
 `v_a:0:0` across seeds, and cannot measure next-layer propagation at this
 horizon. A new instrument route — higher-precision (f64) or
 analytic/implicit-Jacobian training, plus an optimizer-state diagnostic —
-requires new program lineage and operator approval. No DesignSpec freeze,
-experiment declaration, confirmatory/final access, Curator data use, adapter
-activation, or publication is authorized.
+would require new program lineage and operator approval; none is authorized.
+No DesignSpec freeze, experiment declaration, confirmatory/final access,
+Curator data use, adapter activation, or publication occurred.
