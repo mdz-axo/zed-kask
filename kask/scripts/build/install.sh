@@ -958,6 +958,10 @@ Options:
     --skip-rust         Source mode: skip Rust installation
     --skip-corpora      Skip installing the corpus bundles (reference libraries)
     --skip-checks       Source mode: skip pre-build hygiene checks
+    --ardia-engine      Download and verify the pinned Ardia browser engine only
+                        (nothing in the editor uses it yet; for the browser panel
+                        under development) into HKASK_ARDIA_ENGINE_DIR or
+                        ~/.cache/zed-kask/ardia-engine. No sudo.
     --install-dir DIR   Install to custom directory (default: \$HOME/.local)
     --help              Show this help message
 
@@ -1014,10 +1018,58 @@ EOF
 # Main
 # ============================================================================
 
+# The Ardia browser engine the browser panel is being built on: the Chromium
+# build Ardia publishes per engine key. Nothing in the editor links it yet;
+# this only fetches and verifies the pinned engine so the browser work has it.
+# Pinned to Ardia source 9bba5d7d248be7a3733acef21f3f3f218c64a5e5.
+ARDIA_ENGINE_KEY="256880bff0f2fddcd1e32e7e91d05e30d2853eaa"
+ARDIA_ENGINE_TAG="engine-${ARDIA_ENGINE_KEY:0:12}"
+ARDIA_ENGINE_ARCHIVE="ArdiaCore-${ARDIA_ENGINE_KEY:0:12}-linux-x64.tar.xz"
+ARDIA_ENGINE_SHA256="e7d6a25bf2556e764cb85aff65fb96c2c3c176d0221b9aed7b2ec8a53429c28e"
+ARDIA_ENGINE_URL_BASE="https://github.com/ardia-browser/ardia/releases/download/${ARDIA_ENGINE_TAG}"
+
+install_ardia_engine() {
+    local dir="$1"
+    local archive_path="$dir/$ARDIA_ENGINE_ARCHIVE"
+    local extracted="$dir/ardiacore-linux-x64"
+    mkdir -p "$dir" || {
+        log_error "Could not create the Ardia engine directory $dir"
+        return 1
+    }
+    if [ -f "$extracted/manifest.json" ] && grep -q "$ARDIA_ENGINE_KEY" "$extracted/manifest.json"; then
+        log_success "Ardia engine $ARDIA_ENGINE_TAG already present in $dir"
+        return 0
+    fi
+    log "Downloading the Ardia browser engine ($ARDIA_ENGINE_TAG, about 120 MB)..."
+    curl -fLSs -o "$archive_path.sha256" "$ARDIA_ENGINE_URL_BASE/$ARDIA_ENGINE_ARCHIVE.sha256" || {
+        log_error "Could not download the engine checksum"
+        return 1
+    }
+    curl -fLSs -o "$archive_path" "$ARDIA_ENGINE_URL_BASE/$ARDIA_ENGINE_ARCHIVE" || {
+        log_error "Could not download $ARDIA_ENGINE_ARCHIVE"
+        return 1
+    }
+    if ! (cd "$dir" && sha256sum -c "$ARDIA_ENGINE_ARCHIVE.sha256" >/dev/null 2>&1); then
+        log_error "The engine archive does not match its published checksum; not extracting it"
+        return 1
+    fi
+    if [ "${ARDIA_ENGINE_SHA256}" != "$(cut -d' ' -f1 "$archive_path.sha256")" ]; then
+        log_error "The published checksum changed from the pinned one; review the pin before using this engine"
+        return 1
+    fi
+    tar -xf "$archive_path" -C "$dir" || {
+        log_error "Could not extract the engine archive"
+        return 1
+    }
+    rm -f "$archive_path" "$archive_path.sha256"
+    log_success "Ardia engine $ARDIA_ENGINE_TAG verified and unpacked in $dir"
+}
+
 main() {
     local action="install"
     local skip_deps=false
     local skip_rust=false
+    local ardia_engine_dir="${HKASK_ARDIA_ENGINE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/zed-kask/ardia-engine}"
     local skip_corpora=false
     local saw_system=false
     local saw_install_dir=false
@@ -1065,6 +1117,18 @@ main() {
             --skip-corpora)
                 skip_corpora=true
                 shift
+                ;;
+            --ardia-engine)
+                action="ardia-engine"
+                shift
+                ;;
+            --ardia-engine-dir)
+                if [ $# -lt 2 ]; then
+                    log_error "--ardia-engine-dir requires a directory argument"
+                    exit 1
+                fi
+                ardia_engine_dir="$2"
+                shift 2
                 ;;
             --skip-checks)
                 HKASK_SKIP_CHECKS="true"
@@ -1154,6 +1218,9 @@ main() {
     fi
 
     case "$action" in
+        ardia-engine)
+            install_ardia_engine "$ardia_engine_dir" || exit 1
+            ;;
         install)
             log "Starting hKask installation..."
 

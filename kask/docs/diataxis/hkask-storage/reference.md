@@ -129,7 +129,6 @@ separate responsibilities.
 ```mermaid
 erDiagram
     hmems ||--o{ embeddings : entity_ref
-    hmems ||--o{ memory_links : entity_pair
     hmems {
         TEXT id PK
         TEXT entity
@@ -156,12 +155,6 @@ erDiagram
     vec_embeddings {
         INTEGER rowid PK
         INT8_VECTOR embedding
-    }
-    memory_links {
-        TEXT entity_a
-        TEXT entity_b
-        INTEGER co_count
-        TEXT last_linked
     }
     audit_log {
         TEXT id PK

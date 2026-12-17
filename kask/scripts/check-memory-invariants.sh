@@ -23,6 +23,13 @@
 #         (kask_bridge/src/memory.rs) and the curator MCP server
 #         (hkask_mcp_curator.rs) each call `touch_recall` in production code.
 #   MI-6  Confidence is range-checked at the type (hkask-types visibility.rs).
+#   MI-7  Tagging floor: the schema's ontology column is NOT NULL with the
+#         is_tagged CHECK mirror, and no memory_links table remains.
+#   MI-8  Every HMemStore insert path refuses untagged rows: `insert` and
+#         `insert_on` call `tagged_ontology(h_mem)?`, and `is_tagged` exists.
+#   MI-9  Recall orders by relevance only: both recall surfaces call
+#         `rank_by_relevance`, and no production code uses the retired
+#         co-occurrence ranking or the memory_links table.
 #
 # Exit codes: 0 = clean, 1 = drifted (or a scan error — fail closed).
 # Usage: bash kask/scripts/check-memory-invariants.sh
@@ -37,8 +44,10 @@
 # - MI-2 matches the `h_mem_store` receiver name MemoryStore uses. A new crate
 #   that binds an HMemStore under another name and writes through it is caught
 #   only by review; raw SQL is caught by MI-1 whatever the binding.
-# - MI-5 and MI-6 are presence tripwires, not behavior tests. The behavior pins
-#   are the crates' own suites (see the spec's Testing section).
+# - MI-5, MI-6, MI-8 and MI-9 are presence tripwires, not behavior tests; MI-7
+#   reads schema shape only. The behavior pins are the crates' own suites
+#   (see the spec's Testing section). MI-9's banned-pattern scan is limited
+#   to the named co-occurrence surfaces, not a general dead-code sweep.
 # - Read paths, retention bounds and private-store separation are not checked
 #   here; D100's pins own the privacy boundary.
 
@@ -145,6 +154,49 @@ check_all() {
     grep -q '(0.0..=1.0).contains(&value)' "$KASK_ROOT/crates/hkask-types/src/visibility.rs" \
         || fail "MI-6 Confidence no longer range-checks [0.0, 1.0]"
     pass "MI-6 Confidence range-checked at the type"
+
+    # MI-7 — the schema mirrors the tagging floor; the co-occurrence table is gone.
+    schema="$KASK_ROOT/crates/hkask-storage/src/core/sql/schema.sql"
+    [ -f "$schema" ] || fail "MI-7 missing schema: $schema"
+    for required in \
+        "ontology TEXT NOT NULL CHECK (json_valid(ontology)" \
+        "json_type(ontology, '\$.dimensions') IS 'array'" \
+        "COALESCE(json_array_length(ontology, '\$.dimensions'), 0) > 0" \
+        "COALESCE(length(json_extract(ontology, '\$.dc_type')), 0) > 0" \
+        "COALESCE(length(json_extract(ontology, '\$.dc_source')), 0) > 0"; do
+        grep -qF "$required" "$schema" || fail "MI-7 schema lacks the tagging floor: $required"
+    done
+    grep -q 'memory_links' "$schema" && fail "MI-7 schema still carries memory_links"
+    pass "MI-7 schema enforces the tagging floor and memory_links is gone"
+
+    # MI-8 — both HMemStore insert paths refuse untagged rows.
+    store="$KASK_ROOT/crates/hkask-storage/src/hmem.rs"
+    grep -q 'pub fn is_tagged(&self) -> bool' \
+        "$KASK_ROOT/crates/hkask-types/src/hmem_ontology.rs" \
+        || fail "MI-8 HMemOntology::is_tagged missing"
+    for entry in 'pub fn insert(&self' 'pub(crate) fn insert_on('; do
+        awk -v fn="$entry" '
+            index($0, fn) { inside = 1 }
+            inside && index($0, "tagged_ontology(h_mem)?") { print "ok"; exit }
+            inside && /^    (pub[^ ]* )?fn / && !index($0, fn) { exit }
+        ' "$store" | grep -q ok \
+            || fail "MI-8 HMemStore::$entry does not call tagged_ontology(h_mem)?"
+    done
+    pass "MI-8 both HMemStore insert paths refuse untagged rows"
+
+    # MI-9 — both recall surfaces order by relevance only; the co-occurrence
+    # ranking and its table are gone from production code.
+    for file in kask/crates/kask_bridge/src/memory.rs \
+        kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; do
+        [ -f "$REPO_ROOT/$file" ] || fail "MI-9 missing recall surface: $file"
+        first_test="$(test_module_line "$REPO_ROOT/$file")"
+        first_test="${first_test:-0}"
+        head -n "$first_test" "$REPO_ROOT/$file" | grep -q 'rank_by_relevance(' \
+            || fail "MI-9 $file does not order by rank_by_relevance before its test module"
+    done
+    hits="$(production_hits 'record_co_occurrence|\.connectedness\(|\b(FROM|INTO)[[:space:]]+memory_links\b' '')"
+    [ -z "$hits" ] || fail "MI-9 retired co-occurrence ranking in production: $hits"
+    pass "MI-9 recall ranks by relevance only; co-occurrence is gone"
 }
 
 selftest() {
@@ -155,6 +207,7 @@ selftest() {
         kask/crates/hkask-storage/src/hmem.rs \
         kask/crates/hkask-memory/src/memory_store.rs \
         kask/crates/hkask-types/src/visibility.rs \
+        kask/crates/hkask-types/src/hmem_ontology.rs \
         kask/crates/kask_bridge/src/memory.rs \
         kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; do
         mkdir -p "$tmp/$(dirname "$rel")"
@@ -199,7 +252,49 @@ selftest() {
     expect_fail MI-6 "confidence range widened"
     restore kask/crates/hkask-types/src/visibility.rs
 
-    echo "selftest: clean fixture passes; all six injected violations fail"
+    sed -i 's/ontology TEXT NOT NULL CHECK/ontology TEXT CHECK/' \
+        "$tmp/kask/crates/hkask-storage/src/core/sql/schema.sql"
+    expect_fail MI-7 "ontology loses its NOT NULL tagging floor"
+    restore kask/crates/hkask-storage/src/core/sql/schema.sql
+
+    printf '\nCREATE TABLE memory_links (entity_a TEXT, entity_b TEXT);\n' >> \
+        "$tmp/kask/crates/hkask-storage/src/core/sql/schema.sql"
+    expect_fail MI-7 "memory_links returns to the schema"
+    restore kask/crates/hkask-storage/src/core/sql/schema.sql
+
+    sed -i '0,/tagged_ontology(h_mem)?/s//tagged_ontology_removed(h_mem)?/' \
+        "$tmp/kask/crates/hkask-storage/src/hmem.rs"
+    expect_fail MI-8 "HMemStore::insert skips the tagging floor"
+    restore kask/crates/hkask-storage/src/hmem.rs
+
+    sed -i 's/pub fn is_tagged/pub fn is_tagged_removed/' \
+        "$tmp/kask/crates/hkask-types/src/hmem_ontology.rs"
+    expect_fail MI-8 "is_tagged predicate removed"
+    restore kask/crates/hkask-types/src/hmem_ontology.rs
+
+    sed -i 's/hkask_memory::rank_by_relevance(/hkask_memory::rank_by_relevance_removed(/' \
+        "$tmp/kask/crates/kask_bridge/src/memory.rs"
+    expect_fail MI-9 "bridge recall without relevance-only ranking"
+    restore kask/crates/kask_bridge/src/memory.rs
+
+    sed -i 's/hkask_memory::rank_by_relevance(/hkask_memory::rank_by_relevance_removed(/' \
+        "$tmp/kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs"
+    expect_fail MI-9 "curator recall without relevance-only ranking"
+    restore kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs
+
+    printf 'fn retired() {\n    record_co_occurrence();\n}\n' > "$violator"
+    expect_fail MI-9 "record_co_occurrence returns"
+    rm "$violator"
+
+    printf 'fn retired(x: &T) {\n    let _ = x.connectedness(y);\n}\n' > "$violator"
+    expect_fail MI-9 ".connectedness( returns"
+    rm "$violator"
+
+    printf 'fn retired() {\n    let _ = sql("SELECT * FROM memory_links");\n}\n' > "$violator"
+    expect_fail MI-9 "memory_links query returns"
+    rm "$violator"
+
+    echo "selftest: clean fixture passes; all injected violations fail"
 }
 
 case "${1:-}" in

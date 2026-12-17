@@ -97,8 +97,8 @@ narrative generation loop.
      thread recall all use `semantic_passage_for_h_mem`, including object values;
      keyword fallback remains thread-only and does not include other knowledge
      entities. Mutable rows without a supported `recall_text` remain excluded
-   - Merging, ranking by relevance × confidence × connectedness, and
-     injecting the top results into the model's context
+   - Merging, ranking by relevance only (`hkask_memory::rank_by_relevance`),
+     and injecting the top results into the model's context
    (`kask/crates/kask_bridge/src/memory.rs`)
 3. **Consolidates** on a background timer — confidence-floor cleanup only
    (`kask/crates/hkask-memory/src/consolidation_service.rs::MemoryConsolidator::consolidate`;
@@ -241,7 +241,7 @@ creation (`kask/crates/hkask-storage/src/hmem.rs:141-149`).
 | `perspective` | TEXT    | The WebID of the agent who wrote this          |
 | `visibility`  | TEXT    | `private` / `shared` / `public` (default `private`) |
 | `owner_webid` | TEXT    | The owning WebID                               |
-| `ontology`    | TEXT    | JSON blob: dual-axis anchoring (PKO process + DC state) |
+| `ontology`    | TEXT    | JSON blob: dual-axis anchoring (PKO process + DC state). `NOT NULL` with a CHECK mirroring `HMemOntology::is_tagged`: at least one 5W1H dimension, a `dc_type`, and a `dc_source`; `HMemStore` refuses untagged writes |
 | `provenance`  | TEXT    | How the value was obtained (`NOT NULL DEFAULT 'model_inference'`): `tool_observed` or `model_inference`. Surfaced in `curator_memory_recall` / `curator_semantic_search` output. |
 | `inference_provenance` | TEXT | Privacy routing mark (`NOT NULL DEFAULT 'public_provider'`): `public_provider` or `private_inference` (D100 / FR-4). |
 
@@ -272,14 +272,6 @@ stores `int8[$DIM]` exclusively (one byte per dimension, quantized via
 because a read-write open of a sealed SQLCipher database rewrites its header
 page and invalidates the seal's byte digest — bind the seal after the last
 read-write open, which federated consumers never perform: they open read-only.
-
-### `memory_links` (co-occurrence — `schema.sql:21-29`)
-
-`entity_a`, `entity_b`, `co_count`, `last_linked`, `PRIMARY KEY (entity_a,
-entity_b) WITHOUT ROWID`. Populated by `record_co_occurrence`
-(`kask/crates/hkask-memory/src/memory_store.rs`), called from the context injector after every
-non-empty recall (`kask/crates/kask_bridge/src/context_injector.rs:555@BridgeContextInjector::inject_context`, isolated per store lane so private co-occurrences land in `curator-private.db`). Read by `connectedness`
-(`kask/crates/hkask-memory/src/memory_store.rs`) as the recall-ranking salience signal.
 
 ### The entity_ref invariant
 
@@ -391,17 +383,16 @@ used two date formats and both string and object values):
 
 ### Memory Store ERD
 
-Entity-relationship diagram of the four SQLCipher tables that form the
+Entity-relationship diagram of the three SQLCipher tables that form the
 unified `MemoryStore` — the relational EAV side (`hmems`), the embedding
-metadata side (`embeddings`), the KNN virtual table (`vec_embeddings`), and
-the co-occurrence side (`memory_links`). The join key between the relational
-and vector sides is the `entity_ref` / `entity` string.
+metadata side (`embeddings`), and the KNN virtual table
+(`vec_embeddings`). The join key between the relational and vector sides is
+the `entity_ref` / `entity` string.
 
 ```mermaid
 erDiagram
     hmems ||--o{ embeddings : "entity == entity_ref"
     embeddings ||--|| vec_embeddings : "rowid"
-    hmems ||--o{ memory_links : "entity == entity_a or entity_b"
 
     hmems {
         TEXT id PK
@@ -430,18 +421,12 @@ erDiagram
         INTEGER rowid PK
         INT8 embedding
     }
-    memory_links {
-        TEXT entity_a PK
-        TEXT entity_b PK
-        INTEGER co_count
-        TEXT last_linked
-    }
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PL-MEMORY-ERD
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-storage/src/core/sql/schema.sql:1-29
+verified_date: 2026-12-17
+verified_against: kask/crates/hkask-storage/src/core/sql/schema.sql:1-8
 status: VERIFIED
 -->
 
@@ -455,10 +440,9 @@ status: VERIFIED
 | `hmems` | `idx_hmems_valid_from` | `valid_from` |
 | `embeddings` | `idx_embeddings_entity_ref` | `entity_ref` |
 | `vec_embeddings` | (implicit) | `rowid` (B-tree) + `embedding` (vec0 virtual) |
-| `memory_links` | (implicit) | `PRIMARY KEY (entity_a, entity_b) WITHOUT ROWID` |
 
 All index definitions live in `kask/crates/hkask-storage/src/core/sql/schema.sql:2-5`,
-`:7`, `:22-29`.
+`:7`.
 
 ## 4. Ingestion
 
@@ -608,8 +592,21 @@ status: VERIFIED
    (`start_consolidation_timer`), never in the ingestion path. Write-time
    LLM tagging is creation metadata, not consolidation — it does not
    modify existing h_mems (the sovereignty line).
-6. **Every write enters at the 0.5 confidence floor** — chunks and goal projections alike. `HMem::new`'s 1.0 default starves recall ranking and the
-   cleanup consolidator.
+6. **Curator memory write paths set the 0.5 confidence floor explicitly** —
+   turn chunks, goal projections, distilled lessons, condensation records,
+   and `memory_insert`. Confidence is an injector threshold and a
+   consolidation gate, never a ranking term (§5). `HMem::new` still defaults
+   to 1.0; a writer that wants the floor must set it (open item).
+7. **Every persisted h_mem is tagged at the write boundary.** The floor is
+   structural: at least one 5W1H dimension, a `dc_type`, and a `dc_source`
+   (`HMemOntology::is_tagged`). Three layers hold it: production writers
+   attach the ontology; `HMemStore::insert` / `insert_on` refuse untagged
+   rows (`HMemError::Untagged`, `tagged_ontology(h_mem)?`); and the
+   `hmems.ontology` `NOT NULL` CHECK mirrors the predicate. The MCP boundary
+   maps `Untagged` to an internal error. Curator-written knowledge
+   (`memory_insert`, distilled lessons, private notes) carries structural
+   tags only — content-level model tagging at write time is a cost decision,
+   not an enforced behavior.
 
 ## 5. Recall
 
@@ -620,9 +617,9 @@ status: VERIFIED
 its store half (`RealMemoryPort::recall_from_blocking`,
 `RealMemoryPort::recall_thread_from_blocking` — the legs, ranking and touch
 cited below) to the runtime's blocking pool through
-`RealMemoryPort::store_work`, as does the co-occurrence write: injection is
-awaited from the editor's foreground turn task, so no store statement may run
-on the calling thread (pinned by
+`RealMemoryPort::store_work`. Injection is awaited from the editor's
+foreground turn task, so no store statement may run on the calling thread
+(pinned by
 `context_injection_keeps_store_statements_off_the_calling_thread`).
 
 ### When recall fires
@@ -648,17 +645,19 @@ on the calling thread (pinned by
    `hkask_memory::salience::keyword_overlap_score`
    (`kask/crates/kask_bridge/src/memory.rs::RealMemoryPort::recall_from`, keyword search; T18, 2026-09-08).
    This replaces the constant score while preserving the keyword leg's
-   0.5 ceiling, confidence/connectedness weighting, and semantic dedup precedence.
+   0.5 ceiling and semantic dedup precedence.
 
 ### Merge, rank, inject
 
 Candidates from both legs are merged (the keyword leg skips texts already
 present, so the semantic candidate wins on collision — `RealMemoryPort::recall_from`,
-keyword search),
-sorted by `relevance × confidence × (1 + min(connectedness × 0.1, 0.5))`
-(`RealMemoryPort::recall_from`, candidate sort), truncated to `recall_limit`, and
-only the survivors are `touch_recall`-ed (resetting their decay clocks —
-`RealMemoryPort::recall_from`, post-truncation touch loop).
+keyword search), ordered by relevance only through
+`hkask_memory::rank_by_relevance` (stable, descending, truncated to
+`recall_limit`), and only the survivors are `touch_recall`-ed (resetting
+their decay clocks — `RealMemoryPort::recall_from`, post-truncation touch
+loop). Confidence is not an ordering term: it remains a threshold gate in
+the injector, and no importance, recency, or co-occurrence signal is added
+(operator decision 2026-12-17; rationale in §8).
 The injector then filters by `recall_min_confidence` (prompt snippets) and
 `recall_min_confidence + 0.1` (thread snippets), wraps each snippet in
 data-boundary markers with the closing marker neutralized against injection
@@ -694,7 +693,7 @@ flowchart TD
     LoadPrefix --> Keyword["Filter by query-word overlap"]
     Keyword --> KeywordCandidates["Keyword relevance (0.5 * matched / query)"]
 
-    KeywordCandidates --> Sort["Sort by relevance * confidence * link bonus"]
+    KeywordCandidates --> Sort["rank_by_relevance (descending, stable)"]
     Sort --> Truncate["Truncate to recall_limit"]
     Truncate --> Touch["touch_recall on survivors"]
     Touch --> Result{"Any snippets?"}
@@ -737,8 +736,8 @@ other candidates eligible for deletion. Candidate-query failures are logged
 and skip cleanup; they are not row-deletion failures.
 
 Deletion uses `MemoryStore::delete_h_mem`, which removes the h_mem and cleans
-up its orphaned references: an emptied entity loses its embeddings and
-`memory_links`; a surviving entity loses only the deleted row's passage embedding,
+up its orphaned references: an emptied entity loses its embeddings; a
+surviving entity loses only the deleted row's passage embedding,
 unless a surviving sibling shares that passage. Reference-cleanup failures are
 logged for the periodic orphan sweep rather than counted as failed row deletions
 (`kask/crates/hkask-memory/src/memory_store.rs::MemoryStore::delete_h_mem`,
@@ -1114,24 +1113,20 @@ embeddings for identical prompts. But:
 If latency becomes an issue, a small `query → query_vector` LRU is the
 right first step. Not needed now.
 
-### Why the ranking multiplies by confidence and connectedness
+### Why recall ranks by relevance only
 
-Candidates are sorted by `relevance × confidence × (1 +
-min(connectedness × 0.1, 0.5))` (`kask/crates/kask_bridge/src/memory.rs::RealMemoryPort::recall_from`,
-candidate sort), not by relevance
-alone. Two reasons, both grounded in the calibration literature[^tetlock]:
+Both recall surfaces order through `hkask_memory::rank_by_relevance`: stable
+descending relevance, truncated to `recall_limit`. The reference model is
+MemGPT's archival memory search, which "performs vector search based on
+cosine similarity" and returns the top-K documents by that similarity
+(Packer et al. 2023, §3.2.1)[^memgpt]. Relevance is the only ordering term.
 
-1. **Confidence is the outcome-calibrated signal.** Dunning's double
-   curse: the model can't self-evaluate, but confidence that's been
-   calibrated by outcomes IS meaningful. Using it as a ranking multiplier
-   — not just a threshold filter — means a memory that has been recalled
-   many times and never contradicted outranks a fresh, untested memory
-   with similar embedding similarity.
-2. **Connectedness is a structural prior.** Entities that co-occur
-   frequently across recall contexts are more salient — they've been
-   tested against more contexts. The bonus is capped at 50% (max 1.5×)
-   so a highly-connected entity cannot crowd out fresh memories — the
-   dilution-effect guard.
+Confidence does not reorder candidates. It remains a gate: the injector's
+`recall_min_confidence` threshold filters after ordering, and the
+consolidation floor deletes rows below it. No importance rating, recency
+term, or co-occurrence signal is added — the operator's ranking decision
+(2026-12-17), replacing the former heuristic whose multipliers had no
+published source.
 
 ## 9. Memory hygiene and editing tools
 
@@ -1265,7 +1260,6 @@ graph TD
     subgraph "curator.db"
         HMems["hmems table"]
         Embeddings["embeddings table"]
-        Links["memory_links table"]
     end
 
     TherapySkill -->|reads| ScanT
@@ -1392,9 +1386,9 @@ knowledge or consent.
 |---|---|---|
 | Episodic/semantic removal | Complete elimination of the type distinction | ✅ Done |
 | User memory store removal & private store split | `RealMemoryPort` holds `curator.db` + `curator-private.db` through the shared public `CuratorStoreHandle` and private `CuratorStore` (`kask/crates/kask_bridge/src/memory.rs:86-119@RealMemoryPort`) — no per-user store | ✅ Done |
-| 1 | Confidence in recall ranking | ✅ Done (`kask/crates/kask_bridge/src/memory.rs:1184@RealMemoryPort::recall_from`, candidate sort) |
+| 1 | Relevance-only recall ranking | ✅ Done — both recall surfaces order through `hkask_memory::rank_by_relevance`; confidence is an injector threshold, not an ordering term (§5, §8) |
 | 2 | Absence signaling (hypocognition guard) | ✅ Done (`kask/crates/kask_bridge/src/context_injector.rs:494-510@BridgeContextInjector::inject_context`) |
-| 3 | Connectedness tracking (co-occurrence links) | ✅ Done — schema (`kask/crates/hkask-storage/src/core/sql/schema.sql:22-29`), recording (`kask/crates/kask_bridge/src/context_injector.rs:555@BridgeContextInjector::inject_context`), ranking bonus (`RealMemoryPort::recall_from`) |
+| 3 | Co-occurrence tracking (memory_links) | Removed 2026-12-17 — the table, `record_co_occurrence`, `connectedness`, and the ranking bonus are deleted with the relevance-only ranking decision |
 | 4 | Canonical goal evidence and optional forecasts | Replaced 2026-10-20 — retained source/specification, native human closure, blinded unknown-aware assessment and revision-safe current recall; no score-to-confidence mutation (§4) |
 | 5 | Curator memory edit tools | ✅ Done (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:155@CuratorServer::memory_insert`, `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:360@CuratorServer::memory_update`, `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:571@CuratorServer::memory_resolve_contradiction`) |
 | 6 | Therapy process (skill) | ✅ Done (`.agents/skills/therapy/SKILL.md`) |
@@ -1530,29 +1524,27 @@ tests named beside each row.
 | MI-4 | Canonical keys are enforced at every store entry | `validate_entity_key` runs inside `store`, `store_batch_replacing_key_atomic` and `publish_corpus_batch` | `store_rejects_non_canonical_entity_keys`, `non_canonical_entity_keys_skip_without_stalling_the_batch` |
 | MI-5 | A memory that is used stays fresh: every recall resets the decay clock | `touch_recall` appears in the production code of both recall surfaces (`kask_bridge/src/memory.rs`, `hkask_mcp_curator.rs`) | `recall_context_touches_only_injected_h_mems` |
 | MI-6 | Confidence is a finite number in [0, 1] | the range check in `Confidence` (`kask/crates/hkask-types/src/visibility.rs:375`) | `confidence_deserialize_rejects_out_of_range_and_accepts_unit_interval` |
+| MI-7 | Every persisted h_mem is tagged; the co-occurrence table is gone | `ontology` is `NOT NULL` with the `is_tagged` CHECK clauses in `schema.sql`; `memory_links` is absent | `schema_check_refuses_untagged_rows` |
+| MI-8 | Every `HMemStore` insert path refuses untagged rows | `insert` and `insert_on` call `tagged_ontology(h_mem)?`; `is_tagged` exists | `insert_refuses_an_untagged_h_mem`, `tagged_requires_a_dimension_a_type_and_a_source` |
+| MI-9 | Recall orders by relevance only; co-occurrence ranking is retired | both recall surfaces call `rank_by_relevance`; no production `record_co_occurrence`, `.connectedness(`, or `memory_links` SQL | `recall_context_orders_by_relevance_not_confidence`, `orders_by_descending_relevance_and_truncates` |
 
 Coverage honesty: "production" excludes test paths and everything after a
 file's test module; MI-2 matches the `h_mem_store` receiver name `MemoryStore`
-uses; MI-5 and MI-6 are presence checks, not behavior tests. Read paths,
-retention bounds and private-store separation are not gated here — D100's
-pins own the privacy boundary.
+uses; MI-5, MI-6, MI-8 and MI-9 are presence checks, MI-7 reads schema shape,
+not behavior tests. Read paths, retention bounds and private-store separation
+are not gated here — D100's pins own the privacy boundary.
 
 **Stated but not yet enforced (each needs an operator decision before it
 changes behavior):**
 
-- The two recall surfaces rank differently. The bridge injects by
-  relevance × confidence × connectedness (`kask/crates/hkask-memory/src/ranking.rs`),
-  while `curator_semantic_search` and `curator_consult` return KNN fragments
-  in distance order under a per-entity cap. Whether explicit search should
-  share the injection ranking is an open design question, not a defect.
 - The schema carries no `CHECK` for the confidence range or for the
   `provenance`, `inference_provenance` and `visibility` vocabularies; the Rust
   types enforce them. Adding one is a table rebuild on an encrypted database
   (the `valid_to` removal is the precedent, including its operator restart gate).
-- `HMem::new` leaves `ontology` unset (`kask/crates/hkask-storage/src/hmem.rs:273`)
-  and the column is nullable, so a writer that forgets to tag stores an
-  untagged memory. The main memory paths tag; whether every curator-memory
-  writer must is undecided.
+- `HMem::new` defaults confidence to 1.0 while the enumerated curator write
+  paths set the 0.5 floor explicitly; whether the constructor default should
+  change is open. Explicit private-note saves also use a hard-coded 0.85
+  confidence.
 
 ## 15. Related
 
@@ -1577,12 +1569,9 @@ changes behavior):**
     dense and sparse retrieval legs have complementary failure modes —
     the rationale for running both legs and merging.
 
-[^tetlock]: Tetlock, P., & Gardner, D. (2015). *Superforecasting: The Art
-    and Science of Prediction*. Broadway Books. The dilution effect
-    (irrelevant information weakens judgment) grounds the connectedness
-    bonus cap; the ranking rationale is cited in-code at
-    `kask/crates/kask_bridge/src/memory.rs::RealMemoryPort::recall_from`
-    (connectedness rationale preceding the candidate sort).
+[^memgpt]: Packer, C., et al. (2023). *MemGPT: Towards LLMs as Operating
+    Systems*, §3.2.1 (archival memory search: vector search based on cosine
+    similarity). arXiv:2310.08560. https://arxiv.org/abs/2310.08560
 
 [^wg95]: Wozniak, P. A., & Gorzelanczyk, E. J. (1995). *Two components of
     long-term memory*. Acta Neurobiologiae Experimentalis. Equation (3):

@@ -813,7 +813,7 @@ impl CuratorServer {
         // private hit must not consume the cap before a closer public hit is
         // considered.
         let ordered = candidates.len();
-        let mut candidates =
+        let candidates =
             hkask_memory::rank_by_relevance(candidates, ordered, |(_, _, distance)| 1.0 - distance);
         let mut per_entity_counts: std::collections::HashMap<String, usize> =
             std::collections::HashMap::new();
