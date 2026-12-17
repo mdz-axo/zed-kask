@@ -316,11 +316,19 @@ pub async fn write_multi_workspace_state(
     window_id: WindowId,
     state: model::MultiWorkspaceState,
 ) {
-    if let Ok(json_str) = serde_json::to_string(&state) {
-        kvp.scoped("multi_workspace_state")
-            .write(window_id.as_u64().to_string(), json_str)
-            .await
-            .log_err();
+    let json_str = match serde_json::to_string(&state) {
+        Ok(json_str) => json_str,
+        Err(error) => {
+            log::error!("failed to serialize multi-workspace state for {window_id:?}: {error}");
+            return;
+        }
+    };
+    if let Err(error) = kvp
+        .scoped("multi_workspace_state")
+        .write(window_id.as_u64().to_string(), json_str)
+        .await
+    {
+        log::error!("failed to write multi-workspace state for {window_id:?}: {error}");
     }
 }
 

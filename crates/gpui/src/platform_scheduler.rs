@@ -217,6 +217,50 @@ mod tests {
         }
     }
 
+    /// `App::shutdown` awaits quit observers under `block_with_timeout` while
+    /// `PlatformScheduler::block` parks the main thread, which drains nothing.
+    /// Pins that awaited work must be able to complete without the main thread.
+    #[test]
+    fn block_completes_for_background_spawn_but_times_out_for_foreground_spawn() {
+        use crate::platform::ThreadedDispatcher;
+
+        let scheduler = Arc::new(PlatformScheduler::new(Arc::new(ThreadedDispatcher::new())));
+        let background = BackgroundExecutor::new(scheduler.clone());
+        let foreground = scheduler.foreground_executor();
+        let session_id = Some(SessionId::new(0));
+
+        let background_task = background.spawn(async { 7 });
+        let mut awaits_background = std::pin::pin!(async {
+            let _ = background_task.await;
+        });
+        assert!(
+            scheduler.block(
+                session_id,
+                awaits_background.as_mut(),
+                Some(Duration::from_secs(5)),
+            ),
+            "an awaited background task must complete while the main thread is parked"
+        );
+
+        let foreground_task = foreground.spawn(async { 7 });
+        let mut awaits_foreground = std::pin::pin!(async {
+            let _ = foreground_task.await;
+        });
+        let started = StdInstant::now();
+        assert!(
+            !scheduler.block(
+                session_id,
+                awaits_foreground.as_mut(),
+                Some(crate::SHUTDOWN_TIMEOUT),
+            ),
+            "an awaited foreground task must not complete while the main thread is parked"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the negative control must stop at the shutdown timeout, not the test timeout"
+        );
+    }
+
     #[test]
     fn dedicated_executor_tasks_share_one_thread() {
         let background =
