@@ -81,19 +81,13 @@ members = [
     "crates/go_to_line",
     "crates/google_ai",
     "crates/gpui",
-    "crates/gpui_apple",
-    "crates/gpui_d3d11",
-    "crates/gpui_ios",
     "crates/gpui_linux",
-    "crates/gpui_macos",
     "crates/gpui_macros",
     "crates/gpui_platform",
     "crates/gpui_shared_string",
     "crates/gpui_tokio",
     "crates/gpui_util",
-    "crates/gpui_web",
     "crates/gpui_wgpu",
-    "crates/gpui_windows",
     "crates/grammars",
     "crates/hang_telemetry",
     "crates/html_to_markdown",
@@ -431,20 +425,14 @@ github_releases = { path = "crates/github_releases" }
 go_to_line = { path = "crates/go_to_line" }
 google_ai = { path = "crates/google_ai" }
 gpui = { path = "crates/gpui", default-features = false }
-gpui_apple = { path = "crates/gpui_apple" }
-gpui_d3d11 = { path = "crates/gpui_d3d11" }
-gpui_ios = { path = "crates/gpui_ios" }
 gpui_linux = { path = "crates/gpui_linux", default-features = false }
-gpui_macos = { path = "crates/gpui_macos", default-features = false }
 gpui_macros = { path = "crates/gpui_macros" }
 gpui_platform = { path = "crates/gpui_platform", default-features = false }
 gpui_shared_string = { path = "crates/gpui_shared_string" }
 gpui_tokio = { path = "crates/gpui_tokio" }
 gpui_util = { path = "crates/gpui_util" }
 ffmpeg-next = { version = "8.1", default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"] }
-gpui_web = { path = "crates/gpui_web", default-features = false }
 gpui_wgpu = { path = "crates/gpui_wgpu" }
-gpui_windows = { path = "crates/gpui_windows" }
 grammars = { path = "crates/grammars" }
 hang_telemetry = { path = "crates/hang_telemetry" }
 html_to_markdown = { path = "crates/html_to_markdown" }
@@ -1046,7 +1034,7 @@ swash = "0.2.6"
 syn = { version = "2.0", default-features = false, features = ["proc-macro"] }
 sys-locale = "0.3.1"
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
-taffy = { version = "=0.16.1", default-features = false }
+taffy = { version = "=0.15.0", default-features = false }
 tempfile = "3.20.0"
 tendril = "0.5"
 thiserror = "2.0.12"
@@ -1376,3 +1364,23 @@ nonminimal_bool = "allow"
 # this workspace on purpose.
 [workspace.metadata.dylint]
 libraries = [{ path = "tooling/lints" }]
+
+[patch."https://github.com/longbridge/gpui-fast"]
+bench_metrics = { path = "crates/bench_metrics" }
+collections = { path = "crates/collections" }
+derive_refineable = { path = "crates/refineable/derive_refineable" }
+gpui = { path = "crates/gpui" }
+gpui_macros = { path = "crates/gpui_macros" }
+gpui_shared_string = { path = "crates/gpui_shared_string" }
+gpui_util = { path = "crates/gpui_util" }
+gpui_wgpu = { path = "crates/gpui_wgpu" }
+http_client = { path = "crates/http_client" }
+http_client_tls = { path = "crates/http_client_tls" }
+perf = { path = "tooling/perf" }
+refineable = { path = "crates/refineable" }
+reqwest_client = { path = "crates/reqwest_client" }
+scheduler = { path = "crates/scheduler" }
+sum_tree = { path = "crates/sum_tree" }
+util_macros = { path = "crates/util_macros" }
+ztracing = { path = "crates/ztracing" }
+ztracing_macro = { path = "crates/ztracing_macro" }

@@ -1,11 +1,11 @@
 use crate::{PlatformDispatcher, RunnableMeta};
 use async_task::Runnable;
 use futures::channel::oneshot;
+use scheduler::Instant;
 use scheduler::{
     Clock, LocalExecutor, Priority, Scheduler, SessionId, Task, TestScheduler, Timer,
     spawn_dedicated_thread,
 };
-use scheduler::{Instant, SystemTime};
 #[cfg(not(target_family = "wasm"))]
 use std::task::{Context, Poll};
 use std::{
@@ -179,8 +179,8 @@ struct PlatformClock {
 }
 
 impl Clock for PlatformClock {
-    fn utc_now(&self) -> SystemTime {
-        SystemTime::now()
+    fn utc_now(&self) -> scheduler::SystemTime {
+        crate::fast::clock::utc_now()
     }
 
     fn now(&self) -> Instant {
@@ -217,9 +217,7 @@ mod tests {
         }
     }
 
-    /// `App::shutdown` awaits quit observers under `block_with_timeout` while
-    /// `PlatformScheduler::block` parks the main thread, which drains nothing.
-    /// Pins that awaited work must be able to complete without the main thread.
+    // zed-kask: D141
     #[test]
     fn block_completes_for_background_spawn_but_times_out_for_foreground_spawn() {
         use crate::platform::ThreadedDispatcher;

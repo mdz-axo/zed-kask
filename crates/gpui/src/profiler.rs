@@ -1,6 +1,5 @@
 //! Profiling utilities for task, frame, and thread performance tracking.
 
-use gpui_util::collections::FxHashMap;
 #[cfg(feature = "profiler")]
 use hdrhistogram::Histogram;
 use itertools::Itertools;
@@ -9,7 +8,7 @@ use scheduler::{Instant, SpawnTime};
 use smallvec::SmallVec;
 use std::{
     cell::LazyCell,
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
     sync::{
         Arc,
@@ -341,14 +340,14 @@ pub struct ThreadTimingsDelta {
 #[doc(hidden)]
 pub struct ProfilingCollector {
     startup_time: Instant,
-    cursors: FxHashMap<ThreadId, u64>,
+    cursors: HashMap<ThreadId, u64>,
 }
 
 impl ProfilingCollector {
     pub fn new(startup_time: Instant) -> Self {
         Self {
             startup_time,
-            cursors: FxHashMap::default(),
+            cursors: HashMap::default(),
         }
     }
 
@@ -584,6 +583,7 @@ impl ThreadTimings {
         location: &'static std::panic::Location<'_>,
     ) {
         let start = Instant::now();
+        crate::fast::misc::nested_task_timing::interrupt(self.running);
         self.running = Some(ActiveTiming {
             spawned,
             location,
@@ -603,6 +603,7 @@ impl ThreadTimings {
             .running
             .take()
             .expect("this function is only ever called after register_task_start");
+        self.running = crate::fast::misc::nested_task_timing::resume();
 
         let timing = TaskTiming {
             location,
@@ -763,16 +764,6 @@ impl Drop for TraceGuard {
     }
 }
 
-/// Serializes tests that manipulate the process-global trace state
-/// (`TRACE_STATE`, `FRAME_TIMINGS`). A trace scope opened by a concurrently
-/// running test keeps `trace_enabled()` true process-wide, which masks
-/// `set_trace_enabled(false)` — the scope count survives the disable, so the
-/// buffers are never cleared and the disabling test observes stale events.
-/// The bench-context tests open such scopes (via `TraceScope::start` and
-/// `BenchAppContext`), so they take this lock alongside the profiler tests.
-#[cfg(all(test, feature = "profiler"))]
-pub(crate) static TRACE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// Returns whether profiler trace collection is enabled.
 pub fn trace_enabled() -> bool {
     TRACE_STATE.load(Ordering::Relaxed) != 0
@@ -820,7 +811,6 @@ pub struct FrameTiming {
 }
 
 /// How long each phase of a window draw took.
-#[cfg(feature = "profiler")]
 #[derive(Debug, Copy, Clone, Default, PartialEq, Eq)]
 pub struct DrawPhases {
     /// Rendering views into elements and requesting their layout.
@@ -830,6 +820,35 @@ pub struct DrawPhases {
     pub prepaint: Duration,
     /// Painting elements into the scene.
     pub paint: Duration,
+}
+
+/// The timing of one drawn window frame, delivered by
+/// [`Window::on_frame_presented`](crate::Window::on_frame_presented) once the
+/// frame was handed to the platform.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct WindowFrameTiming {
+    /// When `Window::draw` began.
+    pub draw_start: Instant,
+    /// When the draw began rendering views into elements. Its phases run back
+    /// to back from here: prepaint starts after
+    /// [`DrawPhases::request_layout`], and paint after
+    /// [`DrawPhases::prepaint`].
+    pub layout_start: Instant,
+    /// How long each phase of the draw took. All zero when the app skips
+    /// drawing.
+    pub phases: DrawPhases,
+    /// When `Window::draw` returned.
+    pub draw_end: Instant,
+    /// When the platform accepted the frame, i.e. when GPUI's submission to the
+    /// platform window returned. The GPU may still be rendering it, and it
+    /// reaches the display later.
+    pub submitted_at: Instant,
+    /// When the platform scheduled the frame to reach the display, if it
+    /// reports that: the target presentation time of a `CAMetalDisplayLink`
+    /// update on macOS 14 and later; `None` elsewhere. The time a frame was
+    /// actually presented is reported for input-driven frames by
+    /// [`Window::on_input_latency`](crate::Window::on_input_latency).
+    pub target_presented_at: Option<Instant>,
 }
 
 /// A phase of drawing a view.
@@ -1684,7 +1703,7 @@ impl FrameTimingCollector {
 #[cfg(all(test, feature = "profiler"))]
 mod tests {
     use super::*;
-    use std::sync::MutexGuard;
+    use std::sync::{Mutex, MutexGuard};
 
     #[test]
     fn interruptions_drop_latency_samples_but_hiding_keeps_draw_work() {
@@ -2203,6 +2222,7 @@ mod tests {
     }
 
     const FRAME: Duration = Duration::from_millis(16);
+    static TRACE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     struct TraceTestGuard {
         was_enabled: bool,

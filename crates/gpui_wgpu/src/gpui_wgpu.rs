@@ -1,9 +1,13 @@
 mod cosmic_text_system;
+mod fast;
 mod wgpu_atlas;
 mod wgpu_context;
 mod wgpu_renderer;
 
 pub use cosmic_text_system::*;
+pub use fast::dynamic_textures::WgpuDynamicTexture;
+#[cfg(not(target_family = "wasm"))]
+pub use fast::wgpu_context::wgpu_context;
 pub use wgpu;
 pub use wgpu_atlas::*;
 pub use wgpu_context::*;
@@ -12,4 +16,6 @@ pub use wgpu_context::*;
     any(test, feature = "bench-support", feature = "test-support")
 ))]
 pub use wgpu_renderer::WgpuHeadlessRenderer;
-pub use wgpu_renderer::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
+pub use wgpu_renderer::{
+    AcquiredFrame, GpuContext, NativeViewHoles, WgpuRenderer, WgpuSurfaceConfig, native_view_logical_rect,
+};

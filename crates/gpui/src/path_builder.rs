@@ -282,8 +282,39 @@ impl PathBuilder {
 
     /// Builds into a [`Path`].
     pub fn build(self) -> Result<Path, Error> {
-        let (curves, fill_rule) = self.outline()?;
-        Ok(Path::from_curves(curves, fill_rule))
+        crate::fast::path_cache::build(self)
+    }
+
+    /// The transformed path, its style and dash array, for
+    /// crate::fast::path_cache's key, and back.
+    pub(crate) fn fast_into_parts(self) -> (lyon_path::Path, PathStyle, Option<Vec<Pixels>>) {
+        let path = match self.transform {
+            Some(transform) => self.raw.build().transformed(&transform),
+            None => self.raw.build(),
+        };
+        (path, self.style, self.dash_array)
+    }
+
+    pub(crate) fn fast_from_parts(
+        path: &lyon_path::Path,
+        style: PathStyle,
+        dash_array: Option<Vec<Pixels>>,
+    ) -> Self {
+        let mut raw = lyon_path::Path::builder();
+        for event in path.iter() {
+            raw.path_event(event);
+        }
+        Self {
+            raw: raw.with_svg(),
+            transform: None,
+            style,
+            dash_array,
+        }
+    }
+
+    /// The curves a path shares with others of its shape (crate::fast::path_cache).
+    pub(crate) fn fast_curves(path: &Path) -> &Arc<[PathCurve]> {
+        &path.curves
     }
 
     /// The closed contours to fill, and the rule to fill them by.
@@ -402,8 +433,68 @@ impl Path {
         self.even_odd
     }
 
+    /// The path scaled by `scale` and then moved by `translation`, in logical
+    /// pixels.
+    pub(crate) fn scaled(&self, scale: f32, translation: Point<f32>) -> Self {
+        let move_point =
+            |p: Point<f32>| point(p.x * scale + translation.x, p.y * scale + translation.y);
+        let scale_vector = |v: Point<f32>| point(v.x * scale, v.y * scale);
+        Self {
+            curves: self
+                .curves
+                .iter()
+                .map(|curve| PathCurve {
+                    p0: move_point(curve.p0),
+                    p1: move_point(curve.p1),
+                    a: scale_vector(curve.a),
+                    b: scale_vector(curve.b),
+                    ..*curve
+                })
+                .collect(),
+            even_odd: self.even_odd,
+        }
+    }
+
+    /// The path transformed by `linear` and then moved by `translation`, in
+    /// logical pixels. Curves are split again where the transform leaves
+    /// them no longer monotone.
+    pub(crate) fn transformed(&self, linear: [[f32; 2]; 2], translation: Point<f32>) -> Self {
+        let move_point = |p: Point<f32>| {
+            point(
+                linear[0][0] * p.x + linear[0][1] * p.y + translation.x,
+                linear[1][0] * p.x + linear[1][1] * p.y + translation.y,
+            )
+        };
+        let mut curves = Vec::with_capacity(self.curves.len());
+        for curve in self.curves.iter() {
+            let ctrl = point(curve.p0.x + curve.b.x / 2., curve.p0.y + curve.b.y / 2.);
+            let (from, to) = if curve.sign < 0. {
+                (curve.p1, curve.p0)
+            } else {
+                (curve.p0, curve.p1)
+            };
+            let (from, ctrl, to) = (move_point(from), move_point(ctrl), move_point(to));
+            if from == to {
+                continue;
+            }
+            if curve.a == point(0., 0.) {
+                curves.push(PathCurve::line(from, to));
+            } else {
+                PathCurve::push_monotone(&mut curves, from, ctrl, to);
+            }
+        }
+        Self {
+            curves: curves.into(),
+            even_odd: self.even_odd,
+        }
+    }
+
     /// Bin the curves into tiles in device pixels, for painting at the given
     /// display scale.
+    pub(crate) fn curves(&self) -> &[PathCurve] {
+        &self.curves
+    }
+
     pub(crate) fn bin(&self, scale: f32) -> PathTiles {
         crate::path_winding::bin(&self.curves, self.even_odd, scale)
     }

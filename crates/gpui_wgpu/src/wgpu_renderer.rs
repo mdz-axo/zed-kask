@@ -1,11 +1,11 @@
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
+use collections::FxHashMap;
 use gpui::{
     AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintedPath, PrimitiveBatch, ScaledPixels,
     Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
 };
-use gpui_util::collections::FxHashMap;
 use log::warn;
 #[cfg(not(target_family = "wasm"))]
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
@@ -60,17 +60,17 @@ fn least_common_multiple(left: u64, right: u64) -> u64 {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct GlobalParams {
-    viewport_size: [f32; 2],
-    path_paint_base: u32,
-    path_curve_base: u32,
-    depth_scale: f32,
-    quad_count: u32,
-    premultiplied_alpha: u32,
-    pad: u32,
+pub(crate) struct GlobalParams {
+    pub(crate) viewport_size: [f32; 2],
+    pub(crate) path_paint_base: u32,
+    pub(crate) path_curve_base: u32,
+    pub(crate) depth_scale: f32,
+    pub(crate) quad_count: u32,
+    pub(crate) premultiplied_alpha: u32,
+    pub(crate) pad: u32,
 }
 
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 struct DepthTexture {
     texture: wgpu::Texture,
@@ -95,12 +95,19 @@ impl From<Bounds<ScaledPixels>> for PodBounds {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct GammaParams {
-    gamma_ratios: [f32; 4],
-    grayscale_enhanced_contrast: f32,
-    subpixel_enhanced_contrast: f32,
-    is_bgr: u32,
-    _pad: u32,
+struct SurfaceParams {
+    bounds: PodBounds,
+    content_mask: PodBounds,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct GammaParams {
+    pub(crate) gamma_ratios: [f32; 4],
+    pub(crate) grayscale_enhanced_contrast: f32,
+    pub(crate) subpixel_enhanced_contrast: f32,
+    pub(crate) is_bgr: u32,
+    pub(crate) _pad: u32,
 }
 
 pub struct WgpuSurfaceConfig {
@@ -115,16 +122,19 @@ pub struct WgpuSurfaceConfig {
     pub preferred_present_mode: Option<wgpu::PresentMode>,
 }
 
-struct WgpuPipelines {
-    quads: wgpu::RenderPipeline,
-    opaque_quads: wgpu::RenderPipeline,
-    shadows: wgpu::RenderPipeline,
-    path_tiles: wgpu::RenderPipeline,
-    underlines: wgpu::RenderPipeline,
-    mono_sprites: wgpu::RenderPipeline,
-    subpixel_sprites: Option<wgpu::RenderPipeline>,
-    poly_sprites: wgpu::RenderPipeline,
-    premultiplied_alpha: bool,
+pub(crate) struct WgpuPipelines {
+    pub(crate) quads: wgpu::RenderPipeline,
+    pub(crate) opaque_quads: wgpu::RenderPipeline,
+    pub(crate) shadows: wgpu::RenderPipeline,
+    pub(crate) path_tiles: wgpu::RenderPipeline,
+    pub(crate) underlines: wgpu::RenderPipeline,
+    pub(crate) mono_sprites: wgpu::RenderPipeline,
+    pub(crate) subpixel_sprites: Option<wgpu::RenderPipeline>,
+    pub(crate) poly_sprites: wgpu::RenderPipeline,
+    pub(crate) native_views: wgpu::RenderPipeline,
+    #[allow(dead_code)]
+    surfaces: wgpu::RenderPipeline,
+    pub(crate) premultiplied_alpha: bool,
 }
 
 /// One frame allocation of instance data, ready to bind.
@@ -161,17 +171,19 @@ struct InstanceBindings {
     polychrome_sprites: InstanceBinding,
 }
 
-struct WgpuBindGroupLayouts {
-    globals: wgpu::BindGroupLayout,
-    instances: wgpu::BindGroupLayout,
-    path_tiles: wgpu::BindGroupLayout,
-    texture: wgpu::BindGroupLayout,
+pub(crate) struct WgpuBindGroupLayouts {
+    pub(crate) fast_rounded_clip: crate::fast::rounded_clip::Bindings,
+    pub(crate) globals: wgpu::BindGroupLayout,
+    pub(crate) instances: wgpu::BindGroupLayout,
+    pub(crate) path_tiles: wgpu::BindGroupLayout,
+    pub(crate) texture: wgpu::BindGroupLayout,
+    surfaces: wgpu::BindGroupLayout,
 }
 
 /// Shared GPU context reference, used to coordinate device recovery across multiple windows.
 pub type GpuContext = Rc<RefCell<Option<WgpuContext>>>;
 
-enum InstanceData {
+pub(crate) enum InstanceData {
     Storage(wgpu::Buffer),
     // Used when storage buffers are unavailable. A uint texture keeps the records available to
     // both shader stages while preserving integer and floating-point bit patterns exactly.
@@ -184,16 +196,16 @@ enum InstanceData {
 }
 
 /// GPU resources that must be dropped together during device recovery.
-struct WgpuResources {
-    device: Arc<wgpu::Device>,
-    queue: Arc<wgpu::Queue>,
-    pipelines: WgpuPipelines,
-    bind_group_layouts: WgpuBindGroupLayouts,
-    atlas_sampler: wgpu::Sampler,
+pub(crate) struct WgpuResources {
+    pub(crate) device: Arc<wgpu::Device>,
+    pub(crate) queue: Arc<wgpu::Queue>,
+    pub(crate) pipelines: WgpuPipelines,
+    pub(crate) bind_group_layouts: WgpuBindGroupLayouts,
+    pub(crate) atlas_sampler: wgpu::Sampler,
     atlas_texture_bind_groups: FxHashMap<AtlasTextureId, CachedTextureBindGroup>,
-    globals_buffer: wgpu::Buffer,
-    globals_bind_group: wgpu::BindGroup,
-    instance_data: InstanceData,
+    pub(crate) globals_buffer: wgpu::Buffer,
+    pub(crate) globals_bind_group: wgpu::BindGroup,
+    pub(crate) instance_data: InstanceData,
 }
 
 struct CachedTextureBindGroup {
@@ -201,27 +213,24 @@ struct CachedTextureBindGroup {
     bind_group: wgpu::BindGroup,
 }
 
-struct WgpuRendererCore {
-    resources: WgpuResources,
-    atlas: Arc<WgpuAtlas>,
-    gamma_offset: u64,
-    instance_data_capacity: u64,
+pub(crate) struct WgpuRendererCore {
+    pub(crate) fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore,
+    pub(crate) resources: WgpuResources,
+    pub(crate) atlas: Arc<WgpuAtlas>,
+    pub(crate) gamma_offset: u64,
+    pub(crate) instance_data_capacity: u64,
     max_instance_data_size: u64,
-    instance_data_alignment: u64,
-    uses_texture_instance_data: bool,
-    rendering_params: RenderingParameters,
+    pub(crate) instance_data_alignment: u64,
+    pub(crate) uses_texture_instance_data: bool,
+    pub(crate) rendering_params: RenderingParameters,
     is_bgr: bool,
     dual_source_blending: bool,
     transient_attachments: bool,
     adapter_info: wgpu::AdapterInfo,
     depth_texture: Option<DepthTexture>,
-    /// Read by the headless renderer to create its render target.
-    #[cfg(all(
-        not(target_family = "wasm"),
-        any(test, feature = "bench-support", feature = "test-support")
-    ))]
-    target_format: wgpu::TextureFormat,
+    pub(crate) target_format: wgpu::TextureFormat,
     max_texture_size: u32,
+    pub(crate) fast_frame: crate::fast::frame::FrameState,
 }
 
 /// GPU resources of a windowed renderer. A surface is only ever configured against the
@@ -241,19 +250,19 @@ enum RendererState {
 }
 
 pub struct WgpuRenderer {
-    /// Shared GPU context for device recovery coordination.
-    #[cfg(not(target_family = "wasm"))]
-    context: Option<GpuContext>,
-    /// Compositor GPU hint for adapter selection.
-    #[cfg(not(target_family = "wasm"))]
-    compositor_gpu: Option<CompositorGpuHint>,
+    /// Shared GPU context for device recovery coordination (unused on WASM).
+    #[allow(dead_code)]
+    pub(crate) context: Option<GpuContext>,
+    /// Compositor GPU hint for adapter selection (unused on WASM).
+    #[allow(dead_code)]
+    pub(crate) compositor_gpu: Option<CompositorGpuHint>,
     state: RendererState,
-    surface_config: wgpu::SurfaceConfiguration,
-    atlas: Arc<WgpuAtlas>,
+    pub(crate) surface_config: wgpu::SurfaceConfiguration,
+    pub(crate) atlas: Arc<WgpuAtlas>,
     transparent_alpha_mode: wgpu::CompositeAlphaMode,
     opaque_alpha_mode: wgpu::CompositeAlphaMode,
     max_texture_size: u32,
-    is_bgr: bool,
+    pub(crate) is_bgr: bool,
     failed_frame_count: u32,
     device_errors: Arc<DeviceErrorState>,
     observed_error_generation: u64,
@@ -323,6 +332,7 @@ impl WgpuRenderer {
                 .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))?
         };
 
+        crate::fast::wgpu_context::note_gpu_context(&gpu_context);
         let mut ctx_ref = gpu_context.borrow_mut();
         let surface_configured = ctx_ref.is_none();
         let context = match ctx_ref.as_mut() {
@@ -392,10 +402,12 @@ impl WgpuRenderer {
             wgpu::TextureFormat::Bgra8Unorm,
             wgpu::TextureFormat::Rgba8Unorm,
         ];
-        let surface_format = preferred_formats
-            .iter()
-            .find(|f| surface_caps.formats.contains(f))
-            .copied()
+        let surface_format = crate::fast::surface_format::preferred_canvas(&surface_caps.formats)
+            .or_else(|| {
+                preferred_formats
+                    .into_iter()
+                    .find(|f| surface_caps.formats.contains(f))
+            })
             .or_else(|| {
                 surface_caps
                     .formats
@@ -475,13 +487,13 @@ impl WgpuRenderer {
         Ok((surface_config, transparent_alpha_mode, opaque_alpha_mode))
     }
 
-    fn new_internal(
-        _gpu_context: Option<GpuContext>,
+    pub(crate) fn new_internal(
+        gpu_context: Option<GpuContext>,
         context: &WgpuContext,
         surface: wgpu::Surface<'static>,
         config: WgpuSurfaceConfig,
         surface_configured: bool,
-        _compositor_gpu: Option<CompositorGpuHint>,
+        compositor_gpu: Option<CompositorGpuHint>,
         atlas: Arc<WgpuAtlas>,
     ) -> anyhow::Result<Self> {
         let (surface_config, transparent_alpha_mode, opaque_alpha_mode) =
@@ -495,13 +507,13 @@ impl WgpuRenderer {
         let surface_format = surface_config.format;
         let alpha_mode = surface_config.alpha_mode;
         let max_texture_size = context.device.limits().max_texture_dimension_2d;
+        #[cfg(not(target_family = "wasm"))]
+        crate::fast::dynamic_textures::init(context);
         let core = WgpuRendererCore::new(context, atlas.clone(), surface_format, alpha_mode);
 
         Ok(Self {
-            #[cfg(not(target_family = "wasm"))]
-            context: _gpu_context,
-            #[cfg(not(target_family = "wasm"))]
-            compositor_gpu: _compositor_gpu,
+            context: gpu_context,
+            compositor_gpu,
             state: RendererState::Ready { surface, core },
             surface_config,
             atlas,
@@ -519,7 +531,7 @@ impl WgpuRenderer {
 }
 
 impl WgpuRendererCore {
-    fn create_bind_group_layouts(
+    pub(crate) fn create_bind_group_layouts(
         device: &wgpu::Device,
         uses_texture_instance_data: bool,
     ) -> WgpuBindGroupLayouts {
@@ -624,15 +636,61 @@ impl WgpuRendererCore {
             ],
         });
 
+        let surfaces = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("surfaces_layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(
+                            std::mem::size_of::<SurfaceParams>() as u64
+                        ),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
         WgpuBindGroupLayouts {
+            fast_rounded_clip: crate::fast::rounded_clip::Bindings::new(device),
             globals,
             instances,
             path_tiles,
             texture,
+            surfaces,
         }
     }
 
-    fn create_instance_texture(
+    pub(crate) fn create_instance_texture(
         device: &wgpu::Device,
         requested_capacity: u64,
         max_texture_dimension: u32,
@@ -656,7 +714,6 @@ impl WgpuRendererCore {
             format: wgpu::TextureFormat::Rgba32Uint,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
-            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let capacity = u64::from(width) * u64::from(height) * INSTANCE_TEXTURE_TEXEL_SIZE;
@@ -671,7 +728,7 @@ impl WgpuRendererCore {
         )
     }
 
-    fn create_pipelines(
+    pub(crate) fn create_pipelines(
         device: &wgpu::Device,
         layouts: &WgpuBindGroupLayouts,
         surface_format: wgpu::TextureFormat,
@@ -708,13 +765,13 @@ impl WgpuRendererCore {
         };
         let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gpui_shaders"),
-            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
+            source: crate::fast::rounded_clip::shader_source(shader_source),
         });
 
         let subpixel_shader_module = if dual_source_blending {
             Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("gpui_subpixel_shaders"),
-                source: wgpu::ShaderSource::Wgsl(subpixel_shader_source.into()),
+                source: crate::fast::rounded_clip::shader_source(subpixel_shader_source),
             }))
         } else {
             None
@@ -745,6 +802,7 @@ impl WgpuRendererCore {
                                module: &wgpu::ShaderModule| {
             let mut bind_group_layouts = vec![Some(globals_layout), Some(data_layout)];
             bind_group_layouts.extend(texture_layout.map(Some));
+            crate::fast::rounded_clip::pipeline_layouts(&mut bind_group_layouts, layouts);
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(&format!("{name}_layout")),
                 bind_group_layouts: &bind_group_layouts,
@@ -797,6 +855,23 @@ impl WgpuRendererCore {
             None,
             wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target.clone())],
+            false,
+            &shader_module,
+        );
+
+        let native_views = create_pipeline(
+            "native_views",
+            "vs_native_view",
+            "fs_native_view",
+            &layouts.globals,
+            &layouts.instances,
+            None,
+            wgpu::PrimitiveTopology::TriangleStrip,
+            &[Some(wgpu::ColorTargetState {
+                format: surface_format,
+                blend: Some(NATIVE_VIEW_ERASE),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
             false,
             &shader_module,
         );
@@ -912,6 +987,19 @@ impl WgpuRendererCore {
             &layouts.instances,
             Some(&layouts.texture),
             wgpu::PrimitiveTopology::TriangleStrip,
+            &[Some(color_target.clone())],
+            false,
+            &shader_module,
+        );
+
+        let surfaces = create_pipeline(
+            "surfaces",
+            "vs_surface",
+            "fs_surface",
+            &layouts.globals,
+            &layouts.surfaces,
+            None,
+            wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target)],
             false,
             &shader_module,
@@ -926,6 +1014,8 @@ impl WgpuRendererCore {
             mono_sprites,
             subpixel_sprites,
             poly_sprites,
+            native_views,
+            surfaces,
             premultiplied_alpha,
         }
     }
@@ -954,6 +1044,10 @@ impl WgpuRenderer {
         self.surface_config.width = clamped_width.max(1);
         self.surface_config.height = clamped_height.max(1);
 
+        if let Some(core) = self.core_mut() {
+            crate::fast::layers::TileCache::clear(&mut core.fast_frame.layers);
+        }
+
         if let RendererState::Ready { surface, core } = &self.state {
             surface.configure(&core.resources.device, &self.surface_config);
         }
@@ -963,6 +1057,18 @@ impl WgpuRenderer {
         self.is_bgr = is_bgr;
         if let Some(core) = self.core_mut() {
             core.is_bgr = is_bgr;
+        }
+    }
+
+    pub fn set_window_shaped(&mut self, shaped: bool) {
+        if let Some(core) = self.core_mut() {
+            core.fast_frame.window_shaped = shaped;
+        }
+    }
+
+    pub fn set_native_view_holes(&mut self, holes: Option<NativeViewHoles>) {
+        if let Some(core) = self.core_mut() {
+            core.fast_frame.native_view_holes = holes;
         }
     }
 
@@ -981,11 +1087,24 @@ impl WgpuRenderer {
         let Some(core) = self.core_mut() else {
             return;
         };
+        crate::fast::layers::TileCache::clear(&mut core.fast_frame.layers);
         core.rebuild_pipelines(format, new_alpha_mode);
 
         if let RendererState::Ready { surface, core } = &self.state {
             surface.configure(&core.resources.device, &self.surface_config);
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn viewport_size(&self) -> Size<DevicePixels> {
+        Size {
+            width: DevicePixels(self.surface_config.width as i32),
+            height: DevicePixels(self.surface_config.height as i32),
+        }
+    }
+
+    pub fn present_mode(&self) -> wgpu::PresentMode {
+        self.surface_config.present_mode
     }
 
     pub fn sprite_atlas(&self) -> &Arc<WgpuAtlas> {
@@ -1013,6 +1132,17 @@ impl WgpuRenderer {
     }
 
     pub fn draw(&mut self, scene: &Scene) -> bool {
+        let Some(frame) = self.acquire_frame() else {
+            return false;
+        };
+        if !self.render_acquired(&frame, scene) {
+            return false;
+        }
+        self.present_rendered(frame);
+        true
+    }
+
+    pub fn acquire_frame(&mut self) -> Option<AcquiredFrame> {
         #[cfg(target_family = "wasm")]
         if self.device_lost() {
             if matches!(self.state, RendererState::Ready { .. }) {
@@ -1021,7 +1151,7 @@ impl WgpuRenderer {
                 );
                 self.unconfigure_surface();
             }
-            return false;
+            return None;
         }
 
         // Bail out early if the surface has been unconfigured (e.g. during
@@ -1029,13 +1159,14 @@ impl WgpuRenderer {
         // a texture from an unconfigured surface can block indefinitely on
         // some drivers (Adreno).
         let RendererState::Ready { surface, core } = &mut self.state else {
-            return false;
+            return None;
         };
 
         if let Some(error) = self.last_surface_error.take().or_else(|| {
             self.device_errors
                 .observe_error(&mut self.observed_error_generation)
         }) {
+            crate::fast::frame::FrameState::invalidate_layer_caches(&mut core.fast_frame);
             self.failed_frame_count += 1;
             log::error!(
                 "GPU error during frame (failure {} of 10): {error}",
@@ -1047,9 +1178,10 @@ impl WgpuRenderer {
                 panic!("Too many consecutive GPU errors. Last error: {error}");
             } else if self.failed_frame_count > 5 {
                 self.atlas.clear();
+                crate::fast::layers::TileCache::clear(&mut core.fast_frame.layers);
                 self.needs_redraw = true;
                 self.failed_frame_count = 0;
-                return false;
+                return None;
             }
         } else {
             self.failed_frame_count = 0;
@@ -1061,23 +1193,30 @@ impl WgpuRenderer {
                 // Textures must be destroyed before the surface can be reconfigured.
                 drop(frame);
                 surface.configure(&core.resources.device, &self.surface_config);
-                return false;
+                return None;
             }
             wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
                 surface.configure(&core.resources.device, &self.surface_config);
-                return false;
+                return None;
             }
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return false;
+                return None;
             }
             wgpu::CurrentSurfaceTexture::Validation => {
                 self.last_surface_error = Some("Surface texture validation error".to_string());
-                return false;
+                return None;
             }
         };
+        Some(AcquiredFrame(frame))
+    }
 
+    pub fn render_acquired(&mut self, frame: &AcquiredFrame, scene: &Scene) -> bool {
         // The acquired texture is the authority on frame dimensions; the surface
         // configuration is only a request.
+        let RendererState::Ready { core, .. } = &mut self.state else {
+            return false;
+        };
+        let AcquiredFrame(frame) = frame;
         let size = Size {
             width: DevicePixels(frame.texture.width() as i32),
             height: DevicePixels(frame.texture.height() as i32),
@@ -1085,24 +1224,24 @@ impl WgpuRenderer {
         let frame_view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        if let Err(error) =
-            core.render_frame(scene, &frame_view, size, wgpu::Color::TRANSPARENT, None)
-        {
+        if let Err(error) = core.render_frame(scene, &frame_view, size, wgpu::Color::TRANSPARENT) {
             log::error!("{error:#}");
             return false;
         }
-
-        core.resources.queue.present(frame);
-        #[cfg(not(target_family = "wasm"))]
-        if core.atlas.take_dropped_textures() {
-            core.atlas.schedule_reclaim_poll();
-        }
         true
+    }
+
+    pub fn present_rendered(&mut self, frame: AcquiredFrame) {
+        let RendererState::Ready { core, .. } = &mut self.state else {
+            return;
+        };
+        let AcquiredFrame(frame) = frame;
+        core.resources.queue.present(frame);
     }
 }
 
 impl WgpuRendererCore {
-    fn new(
+    pub(crate) fn new(
         context: &WgpuContext,
         atlas: Arc<WgpuAtlas>,
         target_format: wgpu::TextureFormat,
@@ -1226,16 +1365,16 @@ impl WgpuRendererCore {
             transient_attachments: context.supports_transient_attachments(),
             adapter_info: context.adapter.get_info(),
             depth_texture: None,
-            #[cfg(all(
-                not(target_family = "wasm"),
-                any(test, feature = "bench-support", feature = "test-support")
-            ))]
             target_format,
             max_texture_size,
+            fast_frame: crate::fast::frame::FrameState::default(),
+            fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore::clone(
+                &context.fast_dynamic_textures,
+            ),
         }
     }
 
-    fn resources(&self) -> &WgpuResources {
+    pub(crate) fn resources(&self) -> &WgpuResources {
         &self.resources
     }
 
@@ -1258,14 +1397,13 @@ impl WgpuRendererCore {
         &mut self.resources
     }
 
-    fn render_frame(
+    pub(crate) fn render_frame(
         &mut self,
         scene: &Scene,
         target_view: &wgpu::TextureView,
         size: Size<DevicePixels>,
         clear_color: wgpu::Color,
-        queries: Option<&mut (dyn FrameQueries + 'static)>,
-    ) -> Result<()> {
+    ) -> Result<wgpu::SubmissionIndex> {
         anyhow::ensure!(
             size.width.0 > 0 && size.height.0 > 0,
             "invalid render target size: {size:?}"
@@ -1278,6 +1416,7 @@ impl WgpuRendererCore {
         );
 
         self.atlas.before_frame();
+        crate::fast::dynamic_textures::TextureStore::before_frame(&self.fast_dynamic_textures);
 
         let gamma_params = GammaParams {
             gamma_ratios: self.rendering_params.gamma_ratios,
@@ -1292,7 +1431,7 @@ impl WgpuRendererCore {
             bytemuck::bytes_of(&gamma_params),
         );
 
-        self.record_frame(scene, target_view, size, clear_color, queries)
+        self.record_frame(scene, target_view, size, clear_color)
             .inspect_err(|_| {
                 // Queue writes are staged before encoding; flush them even if the frame fails.
                 self.resources.queue.submit(std::iter::empty());
@@ -1305,8 +1444,12 @@ impl WgpuRendererCore {
         frame_view: &wgpu::TextureView,
         size: Size<DevicePixels>,
         clear_color: wgpu::Color,
-        mut queries: Option<&mut (dyn FrameQueries + 'static)>,
-    ) -> Result<()> {
+    ) -> Result<wgpu::SubmissionIndex> {
+        if let Some(submission) =
+            crate::fast::frame::record_frame(self, scene, frame_view, size, clear_color)?
+        {
+            return Ok(submission);
+        }
         let mut instance_offset = 0;
         let instance_bindings = self
             .write_instances(scene, &mut instance_offset)
@@ -1359,9 +1502,6 @@ impl WgpuRendererCore {
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main_pass"),
-                timestamp_writes: queries
-                    .as_deref_mut()
-                    .and_then(|queries| queries.timestamp_writes()),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: frame_view,
                     resolve_target: None,
@@ -1381,9 +1521,6 @@ impl WgpuRendererCore {
                 }),
                 ..Default::default()
             });
-            if let Some(queries) = queries.as_deref_mut() {
-                queries.pass_began(&mut pass);
-            }
             pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
 
             self.draw_instances(
@@ -1489,15 +1626,13 @@ impl WgpuRendererCore {
                     PrimitiveBatch::NativeViews(_) => {}
                 }
             }
-            if let Some(queries) = queries {
-                queries.pass_ending(&mut pass);
-            }
         }
 
-        self.resources()
+        let submission = self
+            .resources()
             .queue
             .submit(std::iter::once(encoder.finish()));
-        Ok(())
+        Ok(submission)
     }
 
     fn ensure_depth_texture(&mut self, size: Size<DevicePixels>) {
@@ -1530,7 +1665,6 @@ impl WgpuRendererCore {
                 format: DEPTH_FORMAT,
                 usage,
                 view_formats: &[],
-                texture_binding_view_dimension: None,
             });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.depth_texture = Some(DepthTexture { texture, view });
@@ -1657,6 +1791,7 @@ impl WgpuRendererCore {
             return;
         }
         pass.set_pipeline(pipeline);
+        crate::fast::rounded_clip::bind_unmasked(pass, self.resources());
         pass.set_bind_group(1, &instances.bind_group, &[]);
         pass.draw(
             0..4,
@@ -1682,6 +1817,7 @@ impl WgpuRendererCore {
             return Ok(());
         };
         pass.set_pipeline(pipeline);
+        crate::fast::rounded_clip::bind_unmasked(pass, resources);
         pass.set_bind_group(1, &sprite_instances.bind_group, &[]);
         pass.set_bind_group(2, &texture.bind_group, &[]);
         pass.draw(
@@ -1883,7 +2019,7 @@ impl WgpuRendererCore {
         })
     }
 
-    fn write_instance_texture(resources: &WgpuResources, offset: u64, data: &[u8]) {
+    pub(crate) fn write_instance_texture(resources: &WgpuResources, offset: u64, data: &[u8]) {
         let InstanceData::Texture {
             texture,
             width,
@@ -1968,7 +2104,7 @@ impl WgpuRendererCore {
         }
     }
 
-    fn grow_instance_data(&mut self, required: u64) -> Result<()> {
+    pub(crate) fn grow_instance_data(&mut self, required: u64) -> Result<()> {
         let capacity = (self.instance_data_capacity * 2)
             .max(required.next_power_of_two())
             .min(self.max_instance_data_size);
@@ -2066,6 +2202,7 @@ impl WgpuRenderer {
         if let Some(mode) = config.preferred_present_mode {
             self.surface_config.present_mode = mode;
         }
+        crate::fast::composition::clamp_present_mode(self, &surface);
 
         let mut core = match std::mem::replace(&mut self.state, RendererState::Released) {
             RendererState::Ready {
@@ -2145,6 +2282,7 @@ impl WgpuRenderer {
             // Drop old resources to release Arc<Device>/Arc<Queue> and GPU resources
             self.state = RendererState::Released;
             *gpu_context.borrow_mut() = None;
+            crate::fast::dynamic_textures::release_lost_device();
 
             // Wait briefly for the GPU driver to stabilize, then try to
             // recreate the context without software renderers. If this fails
@@ -2174,6 +2312,7 @@ impl WgpuRenderer {
 
         self.state = RendererState::Released;
         self.atlas.handle_device_lost(context);
+        crate::fast::dynamic_textures::handle_device_lost(context);
 
         let is_bgr = self.is_bgr;
         *self = Self::new_internal(
@@ -2220,224 +2359,9 @@ impl HeadlessRenderTarget {
 ))]
 pub struct WgpuHeadlessRenderer {
     context: WgpuContext,
-    core: WgpuRendererCore,
+    pub(crate) core: WgpuRendererCore,
     render_target: Option<HeadlessRenderTarget>,
     observed_error_generation: u64,
-    /// `None` when the device supports neither timestamp nor pipeline statistics queries.
-    #[cfg(feature = "bench-support")]
-    gpu_frame_profiler: Option<GpuFrameProfiler>,
-}
-
-/// Measures frames submitted by `render_scene` with GPU queries: a start and end
-/// timestamp and the vertex and fragment shader invocations of each render pass,
-/// summed per frame.
-///
-/// Query sets are added as frames are submitted, so rendering never waits on the
-/// GPU; all pending queries are resolved and read back when stats are taken.
-#[cfg(all(not(target_family = "wasm"), feature = "bench-support"))]
-struct GpuFrameProfiler {
-    device: wgpu::Device,
-    nanoseconds_per_tick: f64,
-    /// `None` when the device doesn't support timestamp queries.
-    timestamps: Option<QueryPool>,
-    /// `None` when the device doesn't support pipeline statistics queries.
-    pass_statistics: Option<QueryPool>,
-    /// How many render passes each pending frame recorded.
-    passes_per_frame: Vec<u32>,
-}
-
-#[cfg(all(not(target_family = "wasm"), feature = "bench-support"))]
-impl GpuFrameProfiler {
-    /// Results are written in flag declaration order: vertex, then fragment.
-    const PASS_STATISTICS: wgpu::PipelineStatisticsTypes =
-        wgpu::PipelineStatisticsTypes::VERTEX_SHADER_INVOCATIONS
-            .union(wgpu::PipelineStatisticsTypes::FRAGMENT_SHADER_INVOCATIONS);
-
-    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
-        let features = device.features();
-        let nanoseconds_per_tick = f64::from(queue.get_timestamp_period());
-        let timestamps = (features.contains(wgpu::Features::TIMESTAMP_QUERY)
-            && nanoseconds_per_tick > 0.0
-            && nanoseconds_per_tick.is_finite())
-        .then(|| QueryPool::new(wgpu::QueryType::Timestamp));
-        let pass_statistics = features
-            .contains(wgpu::Features::PIPELINE_STATISTICS_QUERY)
-            .then(|| QueryPool::new(wgpu::QueryType::PipelineStatistics(Self::PASS_STATISTICS)));
-        if timestamps.is_none() && pass_statistics.is_none() {
-            return None;
-        }
-        Some(Self {
-            device: device.clone(),
-            nanoseconds_per_tick,
-            timestamps,
-            pass_statistics,
-            passes_per_frame: Vec::new(),
-        })
-    }
-
-    fn take_stats(&mut self, queue: &wgpu::Queue) -> anyhow::Result<gpui::GpuStats> {
-        let mut stats = gpui::GpuStats::default();
-        let passes_per_frame = std::mem::take(&mut self.passes_per_frame);
-        if let Some(timestamps) = &mut self.timestamps {
-            let values = timestamps.read(&self.device, queue)?;
-            let mut passes = values.chunks_exact(2);
-            for pass_count in &passes_per_frame {
-                let ticks: u64 = passes
-                    .by_ref()
-                    .take(*pass_count as usize)
-                    .map(|pass| pass[1].saturating_sub(pass[0]))
-                    .sum();
-                stats.frame_times.push(std::time::Duration::from_nanos(
-                    (ticks as f64 * self.nanoseconds_per_tick) as u64,
-                ));
-            }
-        }
-        if let Some(pass_statistics) = &mut self.pass_statistics {
-            let values = pass_statistics.read(&self.device, queue)?;
-            let mut passes = values.chunks_exact(2);
-            for pass_count in &passes_per_frame {
-                let (vertex, fragment) = passes
-                    .by_ref()
-                    .take(*pass_count as usize)
-                    .fold((0, 0), |(vertex, fragment), pass| {
-                        (vertex + pass[0], fragment + pass[1])
-                    });
-                stats.vertex_shader_invocations.push(vertex);
-                stats.fragment_shader_invocations.push(fragment);
-            }
-        }
-        Ok(stats)
-    }
-}
-
-#[cfg(all(not(target_family = "wasm"), feature = "bench-support"))]
-impl FrameQueries for GpuFrameProfiler {
-    fn timestamp_writes(&mut self) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-        if let Some(passes) = self.passes_per_frame.last_mut() {
-            *passes += 1;
-        }
-        let timestamps = self.timestamps.as_mut()?;
-        let (query_set, start_index) = timestamps.reserve(&self.device, 2);
-        Some(wgpu::RenderPassTimestampWrites {
-            query_set,
-            beginning_of_pass_write_index: Some(start_index),
-            end_of_pass_write_index: Some(start_index + 1),
-        })
-    }
-
-    fn pass_began(&mut self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(pass_statistics) = &mut self.pass_statistics {
-            let (query_set, query_index) = pass_statistics.reserve(&self.device, 1);
-            pass.begin_pipeline_statistics_query(query_set, query_index);
-        }
-    }
-
-    fn pass_ending(&mut self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.pass_statistics.is_some() {
-            pass.end_pipeline_statistics_query();
-        }
-    }
-}
-
-/// Query sets of one type, filled in order and read back all at once.
-#[cfg(all(not(target_family = "wasm"), feature = "bench-support"))]
-struct QueryPool {
-    ty: wgpu::QueryType,
-    sets: Vec<wgpu::QuerySet>,
-    reserved: u32,
-}
-
-#[cfg(all(not(target_family = "wasm"), feature = "bench-support"))]
-impl QueryPool {
-    const QUERIES_PER_SET: u32 = wgpu::QUERY_SET_MAX_QUERIES;
-
-    fn new(ty: wgpu::QueryType) -> Self {
-        Self {
-            ty,
-            sets: Vec::new(),
-            reserved: 0,
-        }
-    }
-
-    /// Reserves `count` consecutive queries in one query set, returning the set and
-    /// the first query's index. `count` must divide `QUERIES_PER_SET`.
-    fn reserve(&mut self, device: &wgpu::Device, count: u32) -> (&wgpu::QuerySet, u32) {
-        debug_assert_eq!(Self::QUERIES_PER_SET % count, 0);
-        let set_index = (self.reserved / Self::QUERIES_PER_SET) as usize;
-        if set_index == self.sets.len() {
-            self.sets
-                .push(device.create_query_set(&wgpu::QuerySetDescriptor {
-                    label: Some("gpu_frame_profiler_queries"),
-                    ty: self.ty,
-                    count: Self::QUERIES_PER_SET,
-                }));
-        }
-        let query_index = self.reserved % Self::QUERIES_PER_SET;
-        self.reserved += count;
-        (&self.sets[set_index], query_index)
-    }
-
-    /// Waits for every query reserved since the last call and returns their
-    /// values in reservation order.
-    fn read(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<Vec<u64>> {
-        let reserved = std::mem::take(&mut self.reserved);
-        if reserved == 0 {
-            return Ok(Vec::new());
-        }
-        let values_per_query = match self.ty {
-            wgpu::QueryType::PipelineStatistics(types) => types.bits().count_ones(),
-            _ => 1,
-        };
-        let bytes_per_query = u64::from(values_per_query) * std::mem::size_of::<u64>() as u64;
-        let size = u64::from(reserved) * bytes_per_query;
-        let resolve_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("gpu_frame_profiler_resolve"),
-            size,
-            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let readback_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("gpu_frame_profiler_readback"),
-            size,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("gpu_frame_profiler_encoder"),
-        });
-        let mut remaining = reserved;
-        for (index, query_set) in self.sets.iter().enumerate() {
-            if remaining == 0 {
-                break;
-            }
-            let queries = remaining.min(Self::QUERIES_PER_SET);
-            let offset = index as u64 * u64::from(Self::QUERIES_PER_SET) * bytes_per_query;
-            encoder.resolve_query_set(query_set, 0..queries, &resolve_buffer, offset);
-            remaining -= queries;
-        }
-        encoder.copy_buffer_to_buffer(&resolve_buffer, 0, &readback_buffer, 0, size);
-        let submission = queue
-            .submit(std::iter::once(encoder.finish()))
-            .context("GPU frame query submission did not start")?;
-        let (sender, receiver) = std::sync::mpsc::channel();
-        readback_buffer
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                sender.send(result).ok();
-            });
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: Some(std::time::Duration::from_secs(30)),
-            })
-            .context("waiting for GPU frame queries")?;
-        receiver
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .context("receiving GPU frame queries")?
-            .context("mapping GPU frame queries")?;
-        let mapped = readback_buffer.slice(..).get_mapped_range()?;
-        Ok(bytemuck::cast_slice(&mapped).to_vec())
-    }
 }
 
 #[cfg(all(
@@ -2445,13 +2369,16 @@ impl QueryPool {
     any(test, feature = "bench-support", feature = "test-support")
 ))]
 impl WgpuHeadlessRenderer {
+    pub fn set_native_view_holes(&mut self, holes: Option<NativeViewHoles>) {
+        self.core.fast_frame.native_view_holes = holes;
+    }
+
     pub fn new() -> anyhow::Result<Self> {
         let (context, target_format) = WgpuContext::new_headless()?;
+        crate::fast::dynamic_textures::init(&context);
         // The device may be shared with earlier renderers; observe only errors raised from
         // here on, including any while this renderer builds its pipelines.
         let observed_error_generation = context.errors().current_generation();
-        #[cfg(feature = "bench-support")]
-        let gpu_frame_profiler = GpuFrameProfiler::new(&context.device, &context.queue);
         let atlas = Arc::new(WgpuAtlas::from_context(&context));
         let core = WgpuRendererCore::new(
             &context,
@@ -2465,8 +2392,6 @@ impl WgpuHeadlessRenderer {
             core,
             render_target: None,
             observed_error_generation,
-            #[cfg(feature = "bench-support")]
-            gpu_frame_profiler,
         })
     }
 
@@ -2506,7 +2431,6 @@ impl WgpuHeadlessRenderer {
                 format: self.core.target_format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
-                texture_binding_view_dimension: None,
             });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.render_target = Some(HeadlessRenderTarget { texture, view });
@@ -2514,26 +2438,19 @@ impl WgpuHeadlessRenderer {
     }
 
     fn check_gpu_errors(&mut self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            !self.context.device_lost(),
-            "GPU device was lost during headless rendering"
-        );
+        crate::fast::frame::check_headless_device(&self.context, &mut self.core.fast_frame)?;
         if let Some(error) = self
             .context
             .errors()
             .observe_error(&mut self.observed_error_generation)
         {
+            crate::fast::frame::FrameState::invalidate_layer_caches(&mut self.core.fast_frame);
             anyhow::bail!("GPU error during headless rendering: {error}");
         }
         Ok(())
     }
 
-    fn render(
-        &mut self,
-        scene: &Scene,
-        size: Size<DevicePixels>,
-        time_on_gpu: bool,
-    ) -> anyhow::Result<()> {
+    fn render(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<()> {
         self.check_gpu_errors()?;
         self.ensure_render_target(size)?;
         let view = self
@@ -2542,32 +2459,8 @@ impl WgpuHeadlessRenderer {
             .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?
             .view
             .clone();
-        #[cfg(feature = "bench-support")]
-        let recorded_frame = self.gpu_frame_profiler.is_some() && time_on_gpu;
-        #[cfg(feature = "bench-support")]
-        let queries = self
-            .gpu_frame_profiler
-            .as_mut()
-            .filter(|_| time_on_gpu)
-            .map(|profiler| {
-                profiler.passes_per_frame.push(0);
-                profiler as &mut (dyn FrameQueries + 'static)
-            });
-        #[cfg(not(feature = "bench-support"))]
-        let queries = {
-            _ = time_on_gpu;
-            None
-        };
-        let result = self
-            .core
-            .render_frame(scene, &view, size, wgpu::Color::BLACK, queries);
-        #[cfg(feature = "bench-support")]
-        if result.is_err() && recorded_frame {
-            if let Some(profiler) = &mut self.gpu_frame_profiler {
-                profiler.passes_per_frame.pop();
-            }
-        }
-        result?;
+        self.core
+            .render_frame(scene, &view, size, wgpu::Color::BLACK)?;
         Ok(())
     }
 
@@ -2636,8 +2529,7 @@ impl WgpuHeadlessRenderer {
             .core
             .resources
             .queue
-            .submit(std::iter::once(encoder.finish()))
-            .context("headless readback submission did not start")?;
+            .submit(std::iter::once(encoder.finish()));
         let (sender, receiver) = std::sync::mpsc::channel();
         readback_buffer
             .slice(..)
@@ -2694,39 +2586,113 @@ impl gpui::PlatformHeadlessRenderer for WgpuHeadlessRenderer {
         scene: &Scene,
         size: Size<DevicePixels>,
     ) -> anyhow::Result<image::RgbaImage> {
-        self.render(scene, size, false)?;
+        self.render(scene, size)?;
         self.read_image()
     }
 
     fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<()> {
-        self.render(scene, size, true)
+        self.render(scene, size)
     }
 
     fn sprite_atlas(&self) -> Arc<dyn gpui::PlatformAtlas> {
         self.core.atlas.clone()
     }
+}
 
-    #[cfg(feature = "bench-support")]
-    fn take_gpu_stats(&mut self) -> anyhow::Result<gpui::GpuStats> {
-        let Some(profiler) = &mut self.gpu_frame_profiler else {
-            return Err(gpui::GpuStatsUnsupported.into());
-        };
-        let stats = profiler.take_stats(&self.context.queue)?;
-        self.check_gpu_errors()?;
-        Ok(stats)
+const NATIVE_VIEW_ERASE: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
+
+pub struct AcquiredFrame(wgpu::SurfaceTexture);
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NativeViewHoles {
+    pub scale: f32,
+    pub shown: Vec<gpui::NativeViewId>,
+}
+
+pub fn native_view_logical_rect(bounds: Bounds<ScaledPixels>, scale: f32) -> Option<Bounds<i32>> {
+    gpui::PaintNativeView::logical_rect(bounds, scale)
+}
+
+fn usable_scale(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
     }
 }
 
-/// GPU queries a benchmark records around each render pass of a frame.
-trait FrameQueries {
-    /// Called before each render pass begins, for the pass's timestamp writes.
-    fn timestamp_writes(&mut self) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
+fn inward_device_rect(r: Bounds<i32>, scale: f32) -> Bounds<ScaledPixels> {
+    let (sc, ox, oy) = (usable_scale(scale), r.origin.x, r.origin.y);
+    let (l, t) = ((ox as f32 * sc).ceil(), (oy as f32 * sc).ceil());
+    let (rw, rh) = (
+        ox.saturating_add(r.size.width),
+        oy.saturating_add(r.size.height),
+    );
+    let ri = (rw as f32 * sc).floor().max(l);
+    let b = (rh as f32 * sc).floor().max(t);
+    let o = gpui::point(ScaledPixels(l), ScaledPixels(t));
+    let s = gpui::size(ScaledPixels(ri - l), ScaledPixels(b - t));
+    Bounds::new(o, s)
+}
 
-    /// Called right after each of the frame's render passes begins.
-    fn pass_began(&mut self, pass: &mut wgpu::RenderPass<'_>);
+pub(crate) fn native_view_erases(
+    native_views: &[gpui::PaintNativeView],
+    holes: &NativeViewHoles,
+) -> Vec<gpui::Quad> {
+    native_views
+        .iter()
+        .map(|native_view| {
+            let placed = holes
+                .shown
+                .contains(&native_view.id)
+                .then(|| {
+                    let (f, v) = native_view.logical_placement(holes.scale)?;
+                    let sc = holes.scale;
+                    Some((inward_device_rect(f, sc), inward_device_rect(v, sc)))
+                })
+                .flatten();
+            let (frame, visible) = placed.unwrap_or_default();
+            gpui::Quad {
+                order: native_view.order,
+                border_style: gpui::BorderStyle::Solid,
+                bounds: if native_view.round_visible_clip {
+                    visible
+                } else {
+                    frame
+                },
+                content_mask: gpui::ContentMask { bounds: visible },
+                background: gpui::Hsla {
+                    h: 0.,
+                    s: 0.,
+                    l: 0.,
+                    a: erased_opacity(native_view.opacity),
+                }
+                .into(),
+                border_color: gpui::Hsla::transparent_black(),
+                corner_radii: native_view.hole_corner_radii,
+                border_widths: gpui::Edges::default(),
+            }
+        })
+        .collect()
+}
 
-    /// Called right before each of the frame's render passes ends.
-    fn pass_ending(&mut self, pass: &mut wgpu::RenderPass<'_>);
+fn erased_opacity(opacity: f32) -> f32 {
+    if opacity.is_nan() {
+        1.
+    } else {
+        opacity.clamp(0., 1.)
+    }
 }
 
 fn instance_range(range: Range<usize>) -> Range<u32> {
@@ -2734,7 +2700,7 @@ fn instance_range(range: Range<usize>) -> Range<u32> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn create_surface(
+pub(crate) fn create_surface(
     instance: &wgpu::Instance,
     raw_window_handle: raw_window_handle::RawWindowHandle,
 ) -> anyhow::Result<wgpu::Surface<'static>> {
@@ -2749,14 +2715,14 @@ fn create_surface(
     }
 }
 
-struct RenderingParameters {
-    gamma_ratios: [f32; 4],
-    grayscale_enhanced_contrast: f32,
-    subpixel_enhanced_contrast: f32,
+pub(crate) struct RenderingParameters {
+    pub(crate) gamma_ratios: [f32; 4],
+    pub(crate) grayscale_enhanced_contrast: f32,
+    pub(crate) subpixel_enhanced_contrast: f32,
 }
 
 impl RenderingParameters {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         use std::env;
 
         let gamma = env::var("ZED_FONTS_GAMMA")
@@ -2865,74 +2831,6 @@ mod tests {
         assert_pixel(&image, 24, 16, RED);
         assert_pixel(&image, 40, 16, BLUE);
         assert_pixel(&image, 56, 16, BLUE);
-        Ok(())
-    }
-
-    #[cfg(all(target_os = "linux", feature = "bench-support"))]
-    #[test]
-    fn headless_renderer_measures_each_rendered_frame_on_the_gpu() -> anyhow::Result<()> {
-        let mut renderer = WgpuHeadlessRenderer::new()?;
-        let Some(profiler) = &renderer.gpu_frame_profiler else {
-            assert!(renderer.take_gpu_stats().is_err());
-            return Ok(());
-        };
-        let has_timestamps = profiler.timestamps.is_some();
-        let has_pass_statistics = profiler.pass_statistics.is_some();
-
-        let mut quad_scene = Scene::default();
-        quad_scene.insert_primitive(solid_quad(0.0, 0.0, 32.0, 32.0, gpui::red()));
-        quad_scene.finish();
-
-        let mut builder = gpui::PathBuilder::fill();
-        builder.move_to(gpui::point(gpui::px(0.), gpui::px(0.)));
-        builder.line_to(gpui::point(gpui::px(16.), gpui::px(0.)));
-        builder.line_to(gpui::point(gpui::px(16.), gpui::px(16.)));
-        builder.close();
-        let path = builder.build()?;
-        let content_mask = ContentMask {
-            bounds: gpui::Bounds {
-                origin: gpui::point(gpui::px(0.), gpui::px(0.)),
-                size: gpui::size(gpui::px(32.), gpui::px(32.)),
-            },
-        };
-        let mut path_scene = Scene::default();
-        path_scene.insert_primitive(solid_quad(0.0, 0.0, 32.0, 32.0, gpui::red()));
-        path_scene.insert_primitive(PaintedPath::new(
-            path,
-            1.,
-            content_mask,
-            gpui::blue().into(),
-        ));
-        path_scene.finish();
-
-        // More frames than one query set holds, to cover adding query sets.
-        let frame_count = QueryPool::QUERIES_PER_SET as usize + 3;
-        for frame in 0..frame_count {
-            let scene = if frame % 2 == 0 {
-                &quad_scene
-            } else {
-                &path_scene
-            };
-            renderer.render_scene(scene, device_size(32, 32))?;
-        }
-        renderer.render_scene_to_image(&quad_scene, device_size(32, 32))?;
-
-        let stats = renderer.take_gpu_stats()?;
-        let expected_frames = |supported: bool| if supported { frame_count } else { 0 };
-        assert_eq!(stats.frame_times.len(), expected_frames(has_timestamps));
-        assert_eq!(
-            stats.fragment_shader_invocations.len(),
-            expected_frames(has_pass_statistics)
-        );
-        // Invocations are deterministic, and adding a path draws more fragments.
-        for (frame, invocations) in stats.fragment_shader_invocations.iter().enumerate() {
-            assert_eq!(invocations, &stats.fragment_shader_invocations[frame % 2]);
-        }
-        if let [quad_frame, path_frame, ..] = stats.fragment_shader_invocations.as_slice() {
-            assert!(path_frame > quad_frame && *quad_frame > 0);
-        }
-
-        assert!(renderer.take_gpu_stats()?.frame_times.is_empty());
         Ok(())
     }
 

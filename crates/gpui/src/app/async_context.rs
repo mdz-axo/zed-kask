@@ -10,7 +10,7 @@ use futures::channel::oneshot;
 use futures::future::FutureExt;
 use std::{future::Future, rc::Weak};
 
-use super::{Context, WeakEntity};
+use super::{Context, WeakEntity, poll_while_app_unborrowed};
 
 /// An async-friendly version of [App] with a static lifetime so it can be held across `await` points in async code.
 /// You're provided with an instance when calling [App::spawn], and you can also create one with [App::to_async].
@@ -30,6 +30,20 @@ impl AsyncApp {
         self.app
             .upgrade()
             .expect("app was released before async operation completed")
+    }
+
+    pub(crate) fn peek_window<R>(
+        &self,
+        window: AnyWindowHandle,
+        read: impl FnOnce(&Window) -> R,
+    ) -> Option<R> {
+        let app = self.app.upgrade()?;
+        let lock = app.app.try_borrow().ok()?;
+        if lock.quitting {
+            return None;
+        }
+        let window = lock.windows.get(window.id)?.as_deref()?;
+        Some(read(window))
     }
 }
 
@@ -56,6 +70,7 @@ impl AppContext for AsyncApp {
         app.insert_entity(reservation, build_entity)
     }
 
+    // zed-kask: D67
     #[track_caller]
     fn update_entity<T: 'static, R>(
         &mut self,
@@ -199,13 +214,16 @@ impl AsyncApp {
     pub fn open_window<V>(
         &self,
         options: crate::WindowOptions,
-        build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
-    ) -> Task<Result<WindowHandle<V>>>
+        build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    ) -> Result<WindowHandle<V>>
     where
         V: 'static + Render,
     {
         let app = self.app();
         let mut lock = app.borrow_mut();
+        if lock.quitting {
+            bail!("app is quitting");
+        }
         lock.open_window(options, build_root_view)
     }
 
@@ -218,8 +236,10 @@ impl AsyncApp {
         R: 'static,
     {
         let mut cx = self.clone();
-        self.foreground_executor
-            .spawn(async move { f(&mut cx).await }.boxed_local())
+        self.foreground_executor.spawn(
+            poll_while_app_unborrowed(self.app.clone(), async move { f(&mut cx).await })
+                .boxed_local(),
+        )
     }
 
     /// Determine whether global state of the specified type has been assigned.
@@ -365,8 +385,10 @@ impl AsyncWindowContext {
         R: 'static,
     {
         let mut cx = self.clone();
-        self.foreground_executor
-            .spawn(async move { f(&mut cx).await }.boxed_local())
+        self.foreground_executor.spawn(
+            poll_while_app_unborrowed(self.app.app.clone(), async move { f(&mut cx).await })
+                .boxed_local(),
+        )
     }
 
     /// Present a platform dialog.

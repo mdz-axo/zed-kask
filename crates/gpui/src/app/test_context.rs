@@ -39,10 +39,10 @@ pub struct TestAppContext {
     pub foreground_executor: ForegroundExecutor,
     #[doc(hidden)]
     pub dispatcher: TestDispatcher,
-    test_platform: Rc<TestPlatform>,
-    text_system: Arc<TextSystem>,
-    fn_name: Option<&'static str>,
-    on_quit: Rc<RefCell<Vec<Box<dyn FnOnce() + 'static>>>>,
+    pub(crate) test_platform: Rc<TestPlatform>,
+    pub(crate) text_system: Arc<TextSystem>,
+    pub(crate) fn_name: Option<&'static str>,
+    pub(crate) on_quit: Rc<RefCell<Vec<Box<dyn FnOnce() + 'static>>>>,
     #[doc(hidden)]
     pub app: Rc<AppCell>,
 }
@@ -304,7 +304,7 @@ impl TestAppContext {
 
         // Some tests rely on the window size matching the bounds of the test display
         let bounds = Bounds::maximized(None, &cx);
-        cx.open_window_sync(
+        cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
@@ -328,7 +328,7 @@ impl TestAppContext {
         V: 'static + Render,
     {
         let mut cx = self.app.borrow_mut();
-        cx.open_window_sync(
+        cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: Point::default(),
@@ -346,7 +346,7 @@ impl TestAppContext {
         let mut cx = self.app.borrow_mut();
         let bounds = Bounds::maximized(None, &cx);
         let window = cx
-            .open_window_sync(
+            .open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
@@ -374,7 +374,7 @@ impl TestAppContext {
         let mut cx = self.app.borrow_mut();
         let bounds = Bounds::maximized(None, &cx);
         let window = cx
-            .open_window_sync(
+            .open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
@@ -450,11 +450,6 @@ impl TestAppContext {
         self.test_platform.opened_url.borrow().clone()
     }
 
-    /// The path that was opened with cx.open_with_system() during this test.
-    pub fn opened_path(&self) -> Option<PathBuf> {
-        self.test_platform.opened_path.borrow().clone()
-    }
-
     /// Returns the application identity configured during this test.
     pub fn app_identity(&self) -> Option<(SharedString, SharedString)> {
         self.test_platform.app_identity()
@@ -514,6 +509,11 @@ impl TestAppContext {
     ) {
         self.test_platform
             .simulate_display_added(display_id, refresh_interval);
+    }
+
+    #[allow(missing_docs)]
+    pub fn app_activations(&self) -> Vec<bool> {
+        self.test_platform.activations.borrow().clone()
     }
 
     #[cfg(test)]
@@ -689,6 +689,64 @@ impl TestAppContext {
     /// Returns the `TestWindow` backing the given handle.
     pub(crate) fn test_window(&self, window: AnyWindowHandle) -> TestWindow {
         test_window(&self.app, window)
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_display_frame(&self, window: AnyWindowHandle) {
+        self.test_window(window)
+            .simulate_frame_request(crate::RequestFrameOptions {
+                require_presentation: true,
+                ..crate::RequestFrameOptions::default()
+            });
+    }
+
+    /// Returns the native view that mouse input at `position` in `window` reaches, if any.
+    pub fn hit_test_native_view(
+        &self,
+        window: AnyWindowHandle,
+        position: Point<Pixels>,
+    ) -> Option<crate::NativeViewId> {
+        self.test_window(window).hit_test_native_view(position)
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_native_view_focused(&self, window: AnyWindowHandle, id: crate::NativeViewId) {
+        self.test_window(window).simulate_native_view_focused(id);
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_key_down_before_native_view(
+        &self,
+        window: AnyWindowHandle,
+        event: crate::KeyDownEvent,
+    ) -> bool {
+        self.test_window(window)
+            .simulate_key_down_before_native_view(event)
+    }
+
+    #[allow(missing_docs)]
+    pub fn take_woken_native_views(
+        &self,
+        window: AnyWindowHandle,
+    ) -> Vec<(crate::NativeViewId, crate::NativeViewId)> {
+        self.test_window(window).take_woken_native_views()
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_refuses_native_view_wakes(&self, window: AnyWindowHandle, refuses: bool) {
+        self.test_window(window)
+            .set_refuses_native_view_wakes(refuses);
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_native_view_placements_shown(&self, window: AnyWindowHandle, shown: bool) {
+        self.test_window(window)
+            .set_native_view_placements_shown(shown);
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_shades_foreign_windows(&self, window: AnyWindowHandle, shades: bool) {
+        self.test_window(window).set_shades_foreign_windows(shades);
     }
 
     /// Returns a stream of notifications whenever the Entity is updated.
@@ -915,6 +973,22 @@ impl VisualTestContext {
         self.cx.background_executor.run_until_parked();
     }
 
+    #[allow(missing_docs)]
+    pub fn set_composites_liquid_glass(&mut self, composites: bool) {
+        self.cx
+            .test_window(self.window)
+            .set_composites_liquid_glass(composites);
+        self.update(|window, _| window.refresh());
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_composites_visual_effects(&mut self, composites: bool) {
+        self.cx
+            .test_window(self.window)
+            .set_composites_visual_effects(composites);
+        self.update(|window, _| window.refresh());
+    }
+
     /// Dispatch the action to the currently focused node.
     pub fn dispatch_action<A>(&mut self, action: A)
     where
@@ -928,6 +1002,16 @@ impl VisualTestContext {
         self.cx.test_window(self.window).0.lock().title.clone()
     }
 
+    #[allow(missing_docs)]
+    pub fn window_deep_color(&mut self) -> bool {
+        self.cx.test_window(self.window).0.lock().deep_color
+    }
+
+    #[allow(missing_docs)]
+    pub fn window_kind(&mut self) -> crate::WindowKind {
+        self.cx.test_window(self.window).0.lock().kind.clone()
+    }
+
     /// Read the document path off the window (set by `Window#set_document_path`)
     pub fn document_path(&mut self) -> Option<std::path::PathBuf> {
         self.cx
@@ -935,19 +1019,6 @@ impl VisualTestContext {
             .0
             .lock()
             .document_path
-            .clone()
-    }
-
-    /// Read the last previewed file and its dismiss keystrokes off the window
-    /// (set by `Window#preview_file`)
-    pub fn previewed_file(
-        &mut self,
-    ) -> Option<(std::path::PathBuf, Vec<crate::KeybindingKeystroke>)> {
-        self.cx
-            .test_window(self.window)
-            .0
-            .lock()
-            .previewed_file
             .clone()
     }
 
@@ -1056,19 +1127,58 @@ impl VisualTestContext {
         self.simulate_window_scale_factor_change(self.window, scale_factor)
     }
 
+    #[allow(missing_docs)]
+    pub fn simulate_appearance_change(&self, appearance: crate::WindowAppearance) {
+        self.cx
+            .test_window(self.window)
+            .simulate_appearance_change(appearance);
+        self.background_executor.run_until_parked();
+    }
+
+    #[allow(missing_docs)]
+    pub fn titlebar_double_clicks(&self) -> usize {
+        self.cx.test_window(self.window).titlebar_double_clicks()
+    }
+
+    #[allow(missing_docs)]
+    pub fn window_control_under_mouse(&self) -> Option<crate::WindowControlArea> {
+        self.cx.test_window(self.window).hit_test_window_control()
+    }
+
+    #[allow(missing_docs)]
+    pub fn window_minimizes(&self) -> usize {
+        self.cx.test_window(self.window).minimizes()
+    }
+
+    #[allow(missing_docs)]
+    pub fn take_window_menu(&self) -> Option<crate::Point<crate::Pixels>> {
+        self.cx.test_window(self.window).take_window_menu()
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_window_controls(&self, controls: crate::WindowControls) {
+        self.cx
+            .test_window(self.window)
+            .set_window_controls(controls)
+    }
+
+    #[allow(missing_docs)]
+    pub fn take_window_resize_edges(&self) -> Vec<crate::ResizeEdge> {
+        self.cx.test_window(self.window).take_resize_edges()
+    }
+
+    #[allow(missing_docs)]
+    pub fn titlebar_double_click_counter(&self) -> impl Fn() -> usize + 'static {
+        let window = self.cx.test_window(self.window);
+        move || window.titlebar_double_clicks()
+    }
+
     /// Returns the bounds of the element with the given debug selector.
     ///
     /// Returns `None` in builds without `debug_assertions`, which don't record
     /// selectors; see [`crate::InteractiveElement::debug_selector`].
     pub fn debug_bounds(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
         self.update(|window, _| window.rendered_frame.debug_bounds.get(selector).copied())
-    }
-
-    /// Simulates a screen reader connecting to this window.
-    pub fn simulate_accessibility_activation(&mut self) {
-        self.test_window(self.window)
-            .simulate_accessibility_activation();
-        self.background_executor.run_until_parked();
     }
 
     /// Draw an element to the window. Useful for simulating events or actions
@@ -1084,6 +1194,7 @@ impl VisualTestContext {
         self.update(|window, cx| {
             let arena_scope = ElementArenaScope::enter(&cx.element_arena);
 
+            crate::fast::retained::draw_outside_frames(window);
             window.invalidator.set_phase(DrawPhase::Prepaint);
             let mut element = Drawable::new(f(window, cx));
             element.layout_as_root(space.into(), window, cx);
@@ -1108,6 +1219,17 @@ impl VisualTestContext {
         self.test_window(self.window)
             .simulate_input(event.to_platform_input());
         self.background_executor.run_until_parked();
+    }
+
+    #[allow(missing_docs)]
+    pub fn accept_external_drags(&self) {
+        self.test_window(self.window)
+            .set_start_external_drag_result(true);
+    }
+
+    #[allow(missing_docs)]
+    pub fn external_drag_files(&self) -> Vec<(PathBuf, bool)> {
+        self.test_window(self.window).external_drag_files()
     }
 
     /// Simulates the user blurring the window.
@@ -1331,17 +1453,6 @@ mod tests {
     use std::cell::RefCell;
     use std::path::PathBuf;
     use std::rc::Rc;
-
-    #[gpui::test]
-    async fn test_open_with_system_and_register_url_scheme(cx: &mut TestAppContext) {
-        let path = PathBuf::from("/tmp/zed-test-platform");
-        cx.update(|cx| cx.open_with_system(&path));
-        assert_eq!(cx.opened_path(), Some(path));
-
-        cx.update(|cx| cx.register_url_scheme("zed-test-platform"))
-            .await
-            .expect("register_url_scheme should be a no-op in tests");
-    }
 
     #[gpui::test]
     fn test_mobile_lifecycle_subscriptions(cx: &mut TestAppContext) {

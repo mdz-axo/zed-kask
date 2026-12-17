@@ -11,6 +11,7 @@ use wgpu::TextureFormat;
 
 #[derive(Clone)]
 pub struct WgpuContext {
+    pub(crate) fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore,
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
     pub device: Arc<wgpu::Device>,
@@ -207,8 +208,8 @@ impl WgpuContext {
         not(target_family = "wasm"),
         any(test, feature = "bench-support", feature = "test-support")
     ))]
-    fn create_headless() -> anyhow::Result<(Self, wgpu::TextureFormat)> {
-        let instance = Self::instance(None);
+    pub(crate) fn create_headless() -> anyhow::Result<(Self, wgpu::TextureFormat)> {
+        let instance = crate::fast::rounded_clip::headless_instance();
         let device_id_filter = Self::device_id_filter();
         let (adapter, device, queue, dual_source_blending, color_texture_format, target_format) =
             gpui::block_on(async {
@@ -293,7 +294,7 @@ impl WgpuContext {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn from_native_adapter_and_device(
+    pub(crate) fn from_native_adapter_and_device(
         instance: wgpu::Instance,
         adapter: wgpu::Adapter,
         device: wgpu::Device,
@@ -319,6 +320,7 @@ impl WgpuContext {
             dual_source_blending,
             color_texture_format,
             errors,
+            fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore::default(),
         }
     }
 
@@ -430,11 +432,12 @@ impl WgpuContext {
             dual_source_blending,
             color_texture_format,
             errors,
+            fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore::default(),
         };
         Ok(PreparedWebGraphics { context, surface })
     }
 
-    async fn create_device(
+    pub(crate) async fn create_device(
         adapter: &wgpu::Adapter,
     ) -> anyhow::Result<(wgpu::Device, wgpu::Queue, bool, TextureFormat)> {
         let dual_source_blending = adapter
@@ -442,12 +445,6 @@ impl WgpuContext {
             .contains(wgpu::Features::DUAL_SOURCE_BLENDING);
 
         let mut required_features = wgpu::Features::empty();
-        // Lets benchmarks measure frames on the GPU when the adapter supports it.
-        #[cfg(feature = "bench-support")]
-        {
-            required_features |= adapter.features()
-                & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::PIPELINE_STATISTICS_QUERY);
-        }
         if dual_source_blending {
             required_features |= wgpu::Features::DUAL_SOURCE_BLENDING;
         } else {
@@ -680,15 +677,15 @@ impl WgpuContext {
         let (surface_config, _, _) =
             WgpuRenderer::surface_configuration(surface, adapter, &device, config)?;
         let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let out_of_memory_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
 
         surface.configure(&device, &surface_config);
 
-        let out_of_memory_error = out_of_memory_scope.pop().await;
-        let error = error_scope.pop().await.or(out_of_memory_error);
+        let error = error_scope.pop().await;
         if let Some(e) = error {
             anyhow::bail!("surface configuration failed: {e}");
         }
+
+        crate::fast::vertex_storage_probe::check(adapter, &device, surface_config.format).await?;
 
         Ok((
             device,
@@ -744,7 +741,7 @@ impl WgpuContext {
         Self::requires_texture_instance_data(&self.adapter)
     }
 
-    fn requires_texture_instance_data(adapter: &wgpu::Adapter) -> bool {
+    pub(crate) fn requires_texture_instance_data(adapter: &wgpu::Adapter) -> bool {
         if adapter.get_info().backend != wgpu::Backend::Gl {
             return false;
         }

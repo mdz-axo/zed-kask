@@ -128,6 +128,16 @@ pub trait EntityInputHandler: 'static + Sized {
         true
     }
 
+    /// See [`InputHandler::do_command_by_selector`] for details
+    fn do_command_by_selector(
+        &mut self,
+        _selector: &str,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> bool {
+        false
+    }
+
     /// See [`InputHandler::text_input_configuration`] for details
     fn text_input_configuration(
         &mut self,
@@ -173,14 +183,15 @@ impl<V: EntityInputHandler> InputHandler for ElementInputHandler<V> {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<UTF16Selection> {
-        self.view.update(cx, |view, cx| {
+        crate::fast::dependencies::query(&self.view, cx, |view, cx| {
             view.selected_text_range(ignore_disabled_input, window, cx)
         })
     }
 
     fn marked_text_range(&mut self, window: &mut Window, cx: &mut App) -> Option<Range<usize>> {
-        self.view
-            .update(cx, |view, cx| view.marked_text_range(window, cx))
+        crate::fast::dependencies::query(&self.view, cx, |view, cx| {
+            view.marked_text_range(window, cx)
+        })
     }
 
     fn text_for_range(
@@ -190,7 +201,7 @@ impl<V: EntityInputHandler> InputHandler for ElementInputHandler<V> {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<String> {
-        self.view.update(cx, |view, cx| {
+        crate::fast::dependencies::query(&self.view, cx, |view, cx| {
             view.text_for_range(range_utf16, adjusted_range, window, cx)
         })
     }
@@ -242,7 +253,7 @@ impl<V: EntityInputHandler> InputHandler for ElementInputHandler<V> {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Bounds<Pixels>> {
-        self.view.update(cx, |view, cx| {
+        crate::fast::dependencies::query(&self.view, cx, |view, cx| {
             view.bounds_for_range(range_utf16, self.element_bounds, window, cx)
         })
     }
@@ -264,7 +275,7 @@ impl<V: EntityInputHandler> InputHandler for ElementInputHandler<V> {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<usize> {
-        self.view.update(cx, |view, cx| {
+        crate::fast::dependencies::query(&self.view, cx, |view, cx| {
             view.character_index_for_point(point, window, cx)
         })
     }
@@ -285,18 +296,32 @@ impl<V: EntityInputHandler> InputHandler for ElementInputHandler<V> {
     }
 
     fn text_length_utf16(&mut self, window: &mut Window, cx: &mut App) -> Option<usize> {
-        self.view
-            .update(cx, |view, cx| view.text_length_utf16(window, cx))
+        crate::fast::dependencies::query(&self.view, cx, |view, cx| {
+            view.text_length_utf16(window, cx)
+        })
     }
 
     fn accepts_text_input(&mut self, window: &mut Window, cx: &mut App) -> bool {
-        self.view
-            .update(cx, |view, cx| view.accepts_text_input(window, cx))
+        crate::fast::dependencies::query(&self.view, cx, |view, cx| {
+            view.accepts_text_input(window, cx)
+        })
     }
 
     fn prefers_ime_for_printable_keys(&mut self, window: &mut Window, cx: &mut App) -> bool {
-        self.view
-            .update(cx, |view, cx| view.accepts_text_input(window, cx))
+        crate::fast::dependencies::query(&self.view, cx, |view, cx| {
+            view.accepts_text_input(window, cx)
+        })
+    }
+
+    fn do_command_by_selector(
+        &mut self,
+        selector: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        self.view.update(cx, |view, cx| {
+            view.do_command_by_selector(selector, window, cx)
+        })
     }
 
     fn text_input_configuration(
@@ -304,8 +329,9 @@ impl<V: EntityInputHandler> InputHandler for ElementInputHandler<V> {
         window: &mut Window,
         cx: &mut App,
     ) -> TextInputConfiguration {
-        self.view
-            .update(cx, |view, cx| view.text_input_configuration(window, cx))
+        crate::fast::dependencies::query(&self.view, cx, |view, cx| {
+            view.text_input_configuration(window, cx)
+        })
     }
 
     fn text_input_editable_range(
@@ -313,8 +339,9 @@ impl<V: EntityInputHandler> InputHandler for ElementInputHandler<V> {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Range<usize>> {
-        self.view
-            .update(cx, |view, cx| view.text_input_editable_range(window, cx))
+        crate::fast::dependencies::query(&self.view, cx, |view, cx| {
+            view.text_input_editable_range(window, cx)
+        })
     }
 }
 
@@ -340,6 +367,7 @@ mod tests {
                 focus_handle: cx.focus_handle(),
                 configuration: custom,
                 accepts_text_input: true,
+                performed_commands: Vec::new(),
             }
         });
         let view = window.root(cx).unwrap();
@@ -423,6 +451,7 @@ mod tests {
             focus_handle: cx.focus_handle(),
             configuration: TextInputConfiguration::default(),
             accepts_text_input: true,
+            performed_commands: Vec::new(),
         });
         let view = window.root(cx).unwrap();
         let mut test_window = cx.test_window(window.into());
@@ -502,10 +531,38 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    fn platform_text_commands_reach_the_focused_input(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, cx| ConfigurationTestView {
+            focus_handle: cx.focus_handle(),
+            configuration: TextInputConfiguration::default(),
+            accepts_text_input: true,
+            performed_commands: Vec::new(),
+        });
+        let view = window.root(cx).unwrap();
+        let mut test_window = cx.test_window(window.into());
+        let focus_handle = view.read_with(cx, |view, _| view.focus_handle.clone());
+        cx.update_window(window.into(), |_, window, cx| {
+            window.focus(&focus_handle, cx);
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+
+        use crate::PlatformWindow as _;
+        let mut installed_handler = test_window.take_input_handler().unwrap();
+        assert!(installed_handler.do_command_by_selector("moveWordLeft:"));
+        assert!(!installed_handler.do_command_by_selector("insertNewline:"));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.performed_commands.clone()),
+            ["moveWordLeft:", "insertNewline:"]
+        );
+    }
+
     struct ConfigurationTestView {
         focus_handle: FocusHandle,
         configuration: TextInputConfiguration,
         accepts_text_input: bool,
+        performed_commands: Vec<String>,
     }
 
     impl Render for ConfigurationTestView {
@@ -598,6 +655,16 @@ mod tests {
             _cx: &mut Context<Self>,
         ) -> Option<usize> {
             None
+        }
+
+        fn do_command_by_selector(
+            &mut self,
+            selector: &str,
+            _window: &mut Window,
+            _cx: &mut Context<Self>,
+        ) -> bool {
+            self.performed_commands.push(selector.to_string());
+            selector == "moveWordLeft:"
         }
 
         fn text_input_configuration(

@@ -2681,6 +2681,7 @@ impl From<Pixels> for Corners<Pixels> {
     PartialEq,
     Serialize,
     Deserialize,
+    JsonSchema,
     Debug,
 )]
 #[repr(transparent)]
@@ -3215,8 +3216,6 @@ impl PartialOrd for ScaledPixels {
     }
 }
 
-// `BoundsTree` encodes this ordering as integers in `total_order_bits`, so
-// changing it must change that too.
 impl Ord for ScaledPixels {
     fn cmp(&self, other: &Self) -> cmp::Ordering {
         self.0.total_cmp(&other.0)
@@ -3350,6 +3349,32 @@ impl<'a> std::iter::Sum<&'a ScaledPixels> for ScaledPixels {
 #[derive(Clone, Copy, Default, Add, Sub, Mul, Div, Neg, PartialEq)]
 pub struct Rems(pub f32);
 
+thread_local! {
+    static REMS_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn note_rems_read() {
+    REMS_READ.with(|read| read.set(true));
+}
+
+pub(crate) fn rems_read() -> bool {
+    REMS_READ.with(|read| read.get())
+}
+
+pub(crate) fn set_rems_read(read: bool) {
+    REMS_READ.with(|cell| cell.set(read));
+}
+
+pub(crate) fn take_rems_read() -> bool {
+    REMS_READ.with(|read| read.replace(false))
+}
+
+pub(crate) fn restore_rems_read(read: bool) {
+    if read {
+        note_rems_read();
+    }
+}
+
 impl Rems {
     /// A length of zero.
     pub const ZERO: Self = Self(0.0);
@@ -3367,6 +3392,7 @@ impl Mul<Pixels> for Rems {
     type Output = Pixels;
 
     fn mul(self, other: Pixels) -> Pixels {
+        note_rems_read();
         Pixels(self.0 * other.0)
     }
 }
@@ -3477,7 +3503,10 @@ impl AbsoluteLength {
     /// Returns the `AbsoluteLength` as `Pixels`.
     pub fn to_rems(self, rem_size: Pixels) -> Rems {
         match self {
-            AbsoluteLength::Pixels(pixels) => Rems(pixels.0 / rem_size.0),
+            AbsoluteLength::Pixels(pixels) => {
+                note_rems_read();
+                Rems(pixels.0 / rem_size.0)
+            }
             AbsoluteLength::Rems(rems) => rems,
         }
     }

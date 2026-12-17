@@ -6,7 +6,7 @@ use crate::{
         round_to_device_pixel,
     },
 };
-use gpui_util::collections::{FxHashMap, FxHashSet};
+use collections::{FxHashMap, FxHashSet};
 use slotmap::{DefaultKey, KeyData, SecondaryMap};
 use smallvec::SmallVec;
 use std::{any::Any, fmt::Debug, ops::Range};
@@ -144,6 +144,8 @@ pub struct TaffyLayoutEngine {
     absolute_outer_origins: FxHashMap<LayoutId, Point<f32>>,
     computed_layouts: FxHashSet<LayoutId>,
     layout_bounds_scratch_space: Vec<LayoutId>,
+    requested_this_frame: usize,
+    requested_last_frame: usize,
 }
 
 /// Layout nodes requested by elements under one element ID path, in request order.
@@ -198,7 +200,13 @@ impl TaffyLayoutEngine {
             absolute_outer_origins: FxHashMap::default(),
             computed_layouts: FxHashSet::default(),
             layout_bounds_scratch_space: Vec::new(),
+            requested_this_frame: 0,
+            requested_last_frame: 0,
         }
+    }
+
+    pub(crate) fn nodes_requested_last_frame(&self) -> usize {
+        self.requested_last_frame
     }
 
     /// Drops every layout node kept from earlier frames, so the next frame builds its
@@ -233,6 +241,7 @@ impl TaffyLayoutEngine {
 
     /// Ends the frame: nodes that weren't requested during it are evicted.
     pub fn clear(&mut self) {
+        self.requested_last_frame = std::mem::take(&mut self.requested_this_frame);
         self.cache
             .evict_unrequested(&mut self.taffy, &mut self.contexts);
         self.absolute_layout_bounds.clear();
@@ -309,6 +318,7 @@ impl TaffyLayoutEngine {
         scale_factor: f32,
         children: &[LayoutId],
     ) -> NodeId {
+        self.requested_this_frame += 1;
         // This is safe because LayoutId is repr(transparent) to taffy::tree::NodeId.
         let children = LayoutId::to_taffy_slice(children);
         let taffy = &mut self.taffy;
@@ -327,18 +337,20 @@ impl TaffyLayoutEngine {
             if node.stretched || !node.style.matches(style, rem_size, scale_factor) {
                 node.style = LayoutStyle::new(style, rem_size, scale_factor);
                 node.stretched = false;
-                let taffy_style = node.style.to_taffy();
+                let taffy_style = node.style.converted_to_taffy();
                 if taffy.style(id).expect(EXPECT_MESSAGE) != &taffy_style {
                     taffy.set_style(id, taffy_style).expect(EXPECT_MESSAGE);
                 }
+            } else if node.style.uses_rems {
+                crate::geometry::note_rems_read();
             }
             if !taffy.child_ids(id).eq(children.iter().copied()) {
                 taffy.set_children(id, children).expect(EXPECT_MESSAGE);
             }
             id
         } else {
-            let style = LayoutStyle::new(style, rem_size, scale_factor);
-            let taffy_style = style.to_taffy();
+            let mut style = LayoutStyle::new(style, rem_size, scale_factor);
+            let taffy_style = style.converted_to_taffy();
             let id = if let Some(id) = cache.free_nodes.pop() {
                 taffy.set_style(id, taffy_style).expect(EXPECT_MESSAGE);
                 let node = &mut cache.nodes[node_key(id)];
@@ -402,6 +414,53 @@ impl TaffyLayoutEngine {
         self.taffy.set_style(id.0, style).expect(EXPECT_MESSAGE);
     }
 
+    // Used to understand performance
+    #[allow(dead_code)]
+    fn count_all_children(&self, parent: LayoutId) -> anyhow::Result<u32> {
+        let mut count = 0;
+
+        for child in self.taffy.children(parent.0)? {
+            // Count this child.
+            count += 1;
+
+            // Count all of this child's children.
+            count += self.count_all_children(LayoutId(child))?
+        }
+
+        Ok(count)
+    }
+
+    // Used to understand performance
+    #[allow(dead_code)]
+    fn max_depth(&self, depth: u32, parent: LayoutId) -> anyhow::Result<u32> {
+        println!(
+            "{parent:?} at depth {depth} has {} children",
+            self.taffy.child_count(parent.0)
+        );
+
+        let mut max_child_depth = 0;
+
+        for child in self.taffy.children(parent.0)? {
+            max_child_depth = std::cmp::max(max_child_depth, self.max_depth(0, LayoutId(child))?);
+        }
+
+        Ok(depth + 1 + max_child_depth)
+    }
+
+    // Used to understand performance
+    #[allow(dead_code)]
+    fn get_edges(&self, parent: LayoutId) -> anyhow::Result<Vec<(LayoutId, LayoutId)>> {
+        let mut edges = Vec::new();
+
+        for child in self.taffy.children(parent.0)? {
+            edges.push((parent, LayoutId(child)));
+
+            edges.extend(self.get_edges(LayoutId(child))?);
+        }
+
+        Ok(edges)
+    }
+
     #[cfg_attr(feature = "stacker", stacksafe::stacksafe)]
     pub fn compute_layout(
         &mut self,
@@ -410,6 +469,17 @@ impl TaffyLayoutEngine {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // Leaving this here until we have a better instrumentation approach.
+        // println!("Laying out {} children", self.count_all_children(id)?);
+        // println!("Max layout depth: {}", self.max_depth(0, id)?);
+
+        // Output the edges (branches) of the tree in Mermaid format for visualization.
+        // println!("Edges:");
+        // for (a, b) in self.get_edges(id)? {
+        //     println!("N{} --> N{}", u64::from(a), u64::from(b));
+        // }
+        //
+
         // A node computed as a root may still be attached to a parent from an earlier
         // frame that no element requested in this one. Its layout must not be relative to
         // that parent.
@@ -716,6 +786,7 @@ macro_rules! layout_style {
         struct LayoutStyle {
             rem_size: Pixels,
             scale_factor: f32,
+            uses_rems: bool,
             $($field: $field_type,)*
         }
 
@@ -724,6 +795,7 @@ macro_rules! layout_style {
                 Self {
                     rem_size,
                     scale_factor,
+                    uses_rems: false,
                     $($field: Clone::clone(&style.$field),)*
                 }
             }
@@ -766,6 +838,14 @@ layout_style! {
 }
 
 impl LayoutStyle {
+    fn converted_to_taffy(&mut self) -> taffy::style::Style {
+        let outer = crate::geometry::take_rems_read();
+        let taffy_style = self.to_taffy();
+        self.uses_rems = crate::geometry::take_rems_read();
+        crate::geometry::restore_rems_read(outer || self.uses_rems);
+        taffy_style
+    }
+
     fn to_taffy(&self) -> taffy::style::Style {
         use taffy::style_helpers::{fr, length, minmax, repeat};
 

@@ -1,10 +1,12 @@
 use crate::{
-    AnyWindowHandle, Bounds, Decorations, DevicePixels, DispatchEventResult, DisplayId, GpuSpecs,
-    HeadlessAtlas, KeyDownEvent, NativeViewId, Pixels, Platform, PlatformAtlas, PlatformDisplay,
-    PlatformHeadlessRenderer, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    PromptButton, RequestFrameOptions, Scene, Size, TestDisplay, TestPlatform,
-    TextInputConfiguration, TextInputStateChange, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowInsets, WindowParams, WindowVisibility,
+    AnyWindowHandle, BackdropLayerSpec, Bounds, Corners, Decorations, DevicePixels,
+    DispatchEventResult, DisplayId, GpuSpecs, HeadlessAtlas, KeyDownEvent, LiquidGlassRegion,
+    NativeViewId, Pixels, Platform, PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer,
+    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, RequestFrameOptions,
+    ResizeEdge, Scene, Size, TestDisplay, TestPlatform, TextInputConfiguration,
+    TextInputStateChange, Tiling, VisualEffectRegion, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowDecorations, WindowInsets, WindowParams,
+    WindowVisibility,
 };
 use gpui_util::ResultExt as _;
 #[cfg(any(test, feature = "test-support"))]
@@ -19,14 +21,16 @@ use std::{
 };
 
 pub(crate) struct TestWindowState {
-    a11y_callbacks: Option<crate::A11yCallbacks>,
     pub(crate) bounds: Bounds<Pixels>,
+    pub(crate) deep_color: bool,
+    pub(crate) kind: crate::WindowKind,
     pub(crate) handle: AnyWindowHandle,
     display: Rc<dyn PlatformDisplay>,
     pub(crate) title: Option<String>,
+    icon: Option<Arc<RgbaImage>>,
     pub(crate) edited: bool,
+    pub(crate) kept_on_top: bool,
     pub(crate) document_path: Option<std::path::PathBuf>,
-    pub(crate) previewed_file: Option<(std::path::PathBuf, Vec<crate::KeybindingKeystroke>)>,
     platform: Weak<TestPlatform>,
     // TODO: Replace with `Rc`
     sprite_atlas: Arc<dyn PlatformAtlas>,
@@ -36,6 +40,10 @@ pub(crate) struct TestWindowState {
     hit_test_window_control_callback: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
     attached_native_views: Rc<Cell<usize>>,
     focused_native_view: Option<NativeViewId>,
+    woken_native_views: Vec<(NativeViewId, NativeViewId)>,
+    refuses_native_view_wakes: bool,
+    native_view_placements_shown: bool,
+    shades_foreign_windows: bool,
     hit_test_native_view_callback: Option<Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>>,
     native_view_focused_callback: Option<Box<dyn FnMut(NativeViewId)>>,
     key_down_before_native_view_callback: Option<Box<dyn FnMut(KeyDownEvent) -> bool>>,
@@ -50,12 +58,21 @@ pub(crate) struct TestWindowState {
     insets: WindowInsets,
     insets_callback: Option<Box<dyn FnMut(WindowInsets)>>,
     virtual_keyboard_requests: usize,
+    titlebar_double_clicks: usize,
+    minimizes: usize,
+    window_menu: Option<Point<Pixels>>,
+    window_controls: crate::WindowControls,
+    resize_edges: Vec<ResizeEdge>,
+    maximized: bool,
     virtual_keyboard_dismissals: usize,
     moved_callback: Option<Box<dyn FnMut()>>,
     display_changed_callback: Option<Box<dyn FnMut()>>,
     appearance_change_callback: Option<Box<dyn FnMut()>>,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
+    input_latency_callback: Option<Box<dyn FnMut(crate::InputLatencySample)>>,
     frame_wake_count: Rc<Cell<usize>>,
+    commit_draw_requests: usize,
+    presents: usize,
     frame_scheduled: bool,
     frame_callback_pending: bool,
     input_handler: Option<PlatformInputHandler>,
@@ -66,7 +83,23 @@ pub(crate) struct TestWindowState {
     appearance: WindowAppearance,
     decorations: Decorations,
     external_drag_files: Vec<(PathBuf, bool)>,
+    external_drag_texts: Vec<String>,
     start_external_drag_result: bool,
+    primary_mouse_button_held: bool,
+    skips_draws: bool,
+    awaits_skipped_frames: bool,
+    skipped_awaited_frame: bool,
+    films_while_hidden: bool,
+    films_while_hidden_queries: usize,
+    background_appearance: WindowBackgroundAppearance,
+    composites_liquid_glass: bool,
+    liquid_glass: Vec<LiquidGlassRegion>,
+    backdrop_layer: Option<BackdropLayerSpec>,
+    native_view_corner_radii: Vec<(NativeViewId, Corners<Pixels>)>,
+    composites_visual_effects: bool,
+    composites_opacity_groups: bool,
+    visual_effects: Vec<VisualEffectRegion>,
+    pub(crate) fast_popup_host: crate::fast::beyond_window::test_host::TestPopupHost,
 }
 
 #[derive(Clone)]
@@ -91,22 +124,6 @@ impl HasDisplayHandle for TestWindow {
 }
 
 impl TestWindow {
-    #[cfg(feature = "bench-support")]
-    pub(crate) fn take_gpu_stats(&self) -> anyhow::Result<crate::GpuStats> {
-        match self.0.lock().renderer.as_mut() {
-            Some(renderer) => renderer.take_gpu_stats(),
-            None => Err(crate::GpuStatsUnsupported.into()),
-        }
-    }
-
-    pub(crate) fn simulate_accessibility_activation(&self) {
-        let callbacks = self.0.lock().a11y_callbacks.take();
-        if let Some(callbacks) = callbacks {
-            (callbacks.activation)();
-            self.0.lock().a11y_callbacks = Some(callbacks);
-        }
-    }
-
     pub(crate) fn new(
         handle: AnyWindowHandle,
         params: WindowParams,
@@ -118,18 +135,24 @@ impl TestWindow {
             Some(r) => r.sprite_atlas(),
             None => Arc::new(HeadlessAtlas::default()),
         };
+        #[cfg(target_os = "macos")]
+        let deep_color = params.deep_color;
+        #[cfg(not(target_os = "macos"))]
+        let deep_color = false;
         Self(Rc::new(Mutex::new(TestWindowState {
-            a11y_callbacks: None,
             bounds: params.bounds,
+            deep_color,
+            kind: params.kind.clone(),
             display,
             platform,
             handle,
             sprite_atlas,
             renderer,
             title: Default::default(),
+            icon: params.icon.clone(),
             edited: false,
+            kept_on_top: false,
             document_path: None,
-            previewed_file: None,
             should_close_handler: None,
             close_callback: None,
             hit_test_window_control_callback: None,
@@ -144,17 +167,30 @@ impl TestWindow {
             insets: WindowInsets::default(),
             insets_callback: None,
             virtual_keyboard_requests: 0,
+            titlebar_double_clicks: 0,
+            minimizes: 0,
+            window_menu: None,
+            window_controls: crate::WindowControls::default(),
+            resize_edges: Vec::new(),
+            maximized: false,
             virtual_keyboard_dismissals: 0,
             moved_callback: None,
             display_changed_callback: None,
             appearance_change_callback: None,
             attached_native_views: Rc::new(Cell::new(0)),
             focused_native_view: None,
+            woken_native_views: Vec::new(),
+            refuses_native_view_wakes: false,
+            native_view_placements_shown: true,
+            shades_foreign_windows: true,
             hit_test_native_view_callback: None,
             native_view_focused_callback: None,
             key_down_before_native_view_callback: None,
             request_frame_callback: None,
+            input_latency_callback: None,
             frame_wake_count: Rc::new(Cell::new(0)),
+            commit_draw_requests: 0,
+            presents: 0,
             frame_scheduled: false,
             frame_callback_pending: false,
             input_handler: None,
@@ -164,9 +200,27 @@ impl TestWindow {
             // Preserve the test platform's historical 2x default.
             scale_factor: 2.0,
             appearance: WindowAppearance::Light,
-            decorations: Decorations::default(),
+            decorations: Decorations::Client {
+                tiling: Tiling::default(),
+            },
             external_drag_files: Vec::new(),
+            external_drag_texts: Vec::new(),
             start_external_drag_result: false,
+            primary_mouse_button_held: true,
+            skips_draws: false,
+            awaits_skipped_frames: false,
+            skipped_awaited_frame: false,
+            films_while_hidden: false,
+            films_while_hidden_queries: 0,
+            background_appearance: WindowBackgroundAppearance::Opaque,
+            composites_liquid_glass: false,
+            liquid_glass: Vec::new(),
+            backdrop_layer: None,
+            native_view_corner_radii: Vec::new(),
+            composites_visual_effects: false,
+            composites_opacity_groups: true,
+            visual_effects: Vec::new(),
+            fast_popup_host: Default::default(),
         })))
     }
     pub fn simulate_close(&self) {
@@ -193,6 +247,38 @@ impl TestWindow {
         callback(RequestFrameOptions::default());
         self.0.lock().request_frame_callback = Some(callback);
         true
+    }
+
+    #[allow(missing_docs)]
+    pub fn icon(&self) -> Option<Arc<RgbaImage>> {
+        self.0.lock().icon.clone()
+    }
+
+    pub fn take_commit_draw_requests(&self) -> usize {
+        std::mem::take(&mut self.0.lock().commit_draw_requests)
+    }
+
+    #[allow(missing_docs)]
+    pub fn take_woken_native_views(&self) -> Vec<(NativeViewId, NativeViewId)> {
+        std::mem::take(&mut self.0.lock().woken_native_views)
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_refuses_native_view_wakes(&self, refuses: bool) {
+        self.0.lock().refuses_native_view_wakes = refuses;
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_native_view_placements_shown(&self, shown: bool) {
+        self.0.lock().native_view_placements_shown = shown;
+    }
+
+    pub fn set_shades_foreign_windows(&self, shades: bool) {
+        self.0.lock().shades_foreign_windows = shades;
+    }
+
+    pub fn take_presents(&self) -> usize {
+        std::mem::take(&mut self.0.lock().presents)
     }
 
     pub fn frame_scheduled(&self) -> bool {
@@ -250,6 +336,33 @@ impl TestWindow {
 
     pub fn virtual_keyboard_requests(&self) -> usize {
         self.0.lock().virtual_keyboard_requests
+    }
+
+    pub fn titlebar_double_clicks(&self) -> usize {
+        self.0.lock().titlebar_double_clicks
+    }
+
+    pub fn hit_test_window_control(&self) -> Option<WindowControlArea> {
+        let mut callback = self.0.lock().hit_test_window_control_callback.take()?;
+        let area = callback();
+        self.0.lock().hit_test_window_control_callback = Some(callback);
+        area
+    }
+
+    pub fn minimizes(&self) -> usize {
+        self.0.lock().minimizes
+    }
+
+    pub fn take_window_menu(&self) -> Option<Point<Pixels>> {
+        self.0.lock().window_menu.take()
+    }
+
+    pub fn set_window_controls(&self, controls: crate::WindowControls) {
+        self.0.lock().window_controls = controls;
+    }
+
+    pub fn take_resize_edges(&self) -> Vec<ResizeEdge> {
+        std::mem::take(&mut self.0.lock().resize_edges)
     }
 
     pub fn virtual_keyboard_dismissals(&self) -> usize {
@@ -366,6 +479,20 @@ impl TestWindow {
         self.0.lock().frame_wake_count.get()
     }
 
+    /// Delivers an input latency sample, as the platform would once the
+    /// sample's frame was presented. Returns whether a callback received it.
+    pub fn simulate_input_latency(&self, sample: crate::InputLatencySample) -> bool {
+        let Some(mut callback) = self.0.lock().input_latency_callback.take() else {
+            return false;
+        };
+        callback(sample);
+        let mut lock = self.0.lock();
+        if lock.input_latency_callback.is_none() {
+            lock.input_latency_callback = Some(callback);
+        }
+        true
+    }
+
     /// Delivers a frame request to the window, as the platform's frame source
     /// would.
     pub fn simulate_frame_request(&self, options: RequestFrameOptions) {
@@ -379,30 +506,95 @@ impl TestWindow {
     }
 
     pub fn simulate_input(&mut self, event: PlatformInput) -> bool {
+        self.simulate_dispatch(event)
+            .is_some_and(|result| !result.propagate)
+    }
+
+    /// Delivers an input event as the platform would, returning the window's
+    /// full dispatch result.
+    pub fn simulate_dispatch(&mut self, event: PlatformInput) -> Option<DispatchEventResult> {
         let mut lock = self.0.lock();
-        let Some(mut callback) = lock.input_callback.take() else {
-            return false;
-        };
+        let mut callback = lock.input_callback.take()?;
         drop(lock);
         let result = callback(event);
         self.0.lock().input_callback = Some(callback);
-        !result.propagate
+        Some(result)
     }
 
     pub fn external_drag_files(&self) -> Vec<(PathBuf, bool)> {
         self.0.lock().external_drag_files.clone()
     }
 
+    pub fn external_drag_texts(&self) -> Vec<String> {
+        self.0.lock().external_drag_texts.clone()
+    }
+
     pub fn set_start_external_drag_result(&self, result: bool) {
         self.0.lock().start_external_drag_result = result;
+    }
+
+    pub fn set_primary_mouse_button_held(&self, held: bool) {
+        self.0.lock().primary_mouse_button_held = held;
+    }
+
+    /// Makes the window's draws skip their frame, as a platform does when it
+    /// has no drawable to draw into.
+    pub fn set_skips_draws(&self, skips: bool) {
+        self.0.lock().skips_draws = skips;
+    }
+
+    pub fn set_awaits_skipped_frames(&self, awaits: bool) {
+        self.0.lock().awaits_skipped_frames = awaits;
+    }
+
+    pub fn set_films_while_hidden(&self, films: bool) {
+        self.0.lock().films_while_hidden = films;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn films_while_hidden_queries(&self) -> usize {
+        self.0.lock().films_while_hidden_queries
+    }
+
+    pub fn set_composites_liquid_glass(&self, composites: bool) {
+        self.0.lock().composites_liquid_glass = composites;
+    }
+
+    /// Sets whether the window shows the visual effect regions of the scenes it draws.
+    pub fn set_composites_opacity_groups(&self, composites: bool) {
+        self.0.lock().composites_opacity_groups = composites;
+    }
+
+    pub fn set_composites_visual_effects(&self, composites: bool) {
+        self.0.lock().composites_visual_effects = composites;
+    }
+
+    /// The visual effect regions of the scene drawn last, in draw order.
+    pub fn visual_effects(&self) -> Vec<VisualEffectRegion> {
+        self.0.lock().visual_effects.clone()
+    }
+
+    /// The liquid glass regions of the scene drawn last, in draw order.
+    pub fn liquid_glass(&self) -> Vec<LiquidGlassRegion> {
+        self.0.lock().liquid_glass.clone()
+    }
+
+    pub fn backdrop_layer(&self) -> Option<BackdropLayerSpec> {
+        self.0.lock().backdrop_layer
+    }
+
+    pub fn native_view_corner_radius(&self, id: NativeViewId) -> Option<Corners<Pixels>> {
+        self.0
+            .lock()
+            .native_view_corner_radii
+            .iter()
+            .rev()
+            .find(|(view, _)| *view == id)
+            .map(|(_, radius)| *radius)
     }
 }
 
 impl PlatformWindow for TestWindow {
-    fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
-        self.0.lock().a11y_callbacks = Some(callbacks);
-    }
-
     fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
         let state = self.0.lock();
         state
@@ -422,6 +614,10 @@ impl PlatformWindow for TestWindow {
         self.0.lock().insets_callback = Some(callback);
     }
 
+    fn titlebar_double_click(&self, _is_resizable: bool, _is_minimizable: bool) {
+        self.0.lock().titlebar_double_clicks += 1;
+    }
+
     fn show_soft_keyboard(&self) {
         self.0.lock().virtual_keyboard_requests += 1;
     }
@@ -439,7 +635,7 @@ impl PlatformWindow for TestWindow {
     }
 
     fn is_maximized(&self) -> bool {
-        false
+        self.0.lock().maximized
     }
 
     fn content_size(&self) -> Size<Pixels> {
@@ -530,7 +726,7 @@ impl PlatformWindow for TestWindow {
     }
 
     fn background_appearance(&self) -> WindowBackgroundAppearance {
-        WindowBackgroundAppearance::Opaque
+        self.0.lock().background_appearance
     }
 
     fn is_subpixel_rendering_supported(&self) -> bool {
@@ -543,26 +739,71 @@ impl PlatformWindow for TestWindow {
 
     fn set_app_id(&mut self, _app_id: &str) {}
 
-    fn set_background_appearance(&self, _background: WindowBackgroundAppearance) {}
+    fn set_icon(&mut self, icon: Option<Arc<RgbaImage>>) -> bool {
+        self.0.lock().icon = icon;
+        true
+    }
+
+    fn set_background_appearance(&self, background: WindowBackgroundAppearance) {
+        self.0.lock().background_appearance = background;
+    }
+
+    fn composites_liquid_glass(&self) -> bool {
+        self.0.lock().composites_liquid_glass
+    }
+
+    fn composites_visual_effects(&self) -> bool {
+        self.0.lock().composites_visual_effects
+    }
+
+    fn composites_opacity_groups(&self) -> bool {
+        self.0.lock().composites_opacity_groups
+    }
+
+    fn knocks_out_shadows(&self) -> bool {
+        true
+    }
+
+    fn set_backdrop_layer(&self, spec: Option<BackdropLayerSpec>) {
+        self.0.lock().backdrop_layer = spec;
+    }
+
+    fn set_native_view_corner_radius(&self, id: NativeViewId, radii: Corners<Pixels>) {
+        self.0.lock().native_view_corner_radii.push((id, radii));
+    }
+
+    fn native_view_placements_shown(&self) -> bool {
+        self.0.lock().native_view_placements_shown
+    }
+
+    fn shades_foreign_windows(&self) -> bool {
+        self.0.lock().shades_foreign_windows
+    }
+
+    fn wake_native_view_behind(&self, id: NativeViewId, behind: NativeViewId) -> bool {
+        let mut state = self.0.lock();
+        if state.refuses_native_view_wakes {
+            return false;
+        }
+        state.woken_native_views.push((id, behind));
+        true
+    }
 
     fn set_edited(&mut self, edited: bool) {
         self.0.lock().edited = edited;
     }
 
-    fn set_document_path(&self, path: Option<&std::path::Path>) {
-        self.0.lock().document_path = path.map(|p| p.to_path_buf());
-    }
-
-    fn can_preview_files(&self) -> bool {
+    fn set_keep_on_top(&self, on: bool) -> bool {
+        self.0.lock().kept_on_top = on;
         true
     }
 
-    fn preview_file(
-        &self,
-        path: &std::path::Path,
-        dismiss_keystrokes: Vec<crate::KeybindingKeystroke>,
-    ) {
-        self.0.lock().previewed_file = Some((path.to_path_buf(), dismiss_keystrokes));
+    fn is_kept_on_top(&self) -> bool {
+        self.0.lock().kept_on_top
+    }
+
+    fn set_document_path(&self, path: Option<&std::path::Path>) {
+        self.0.lock().document_path = path.map(|p| p.to_path_buf());
     }
 
     fn show_character_palette(&self) {
@@ -570,11 +811,12 @@ impl PlatformWindow for TestWindow {
     }
 
     fn minimize(&self) {
-        unimplemented!()
+        self.0.lock().minimizes += 1;
     }
 
     fn zoom(&self) {
-        unimplemented!()
+        let mut lock = self.0.lock();
+        lock.maximized = !lock.maximized;
     }
 
     fn toggle_fullscreen(&self) {
@@ -617,11 +859,21 @@ impl PlatformWindow for TestWindow {
         self.0.lock().request_frame_callback = Some(callback);
     }
 
+    fn on_input_latency(&self, callback: Option<Box<dyn FnMut(crate::InputLatencySample)>>) {
+        self.0.lock().input_latency_callback = callback;
+    }
+
     fn schedule_frame(&self) {
         let mut state = self.0.lock();
         if !state.frame_callback_pending {
             state.frame_scheduled = true;
         }
+    }
+
+    fn draw_with_next_commit(&self) {
+        let mut state = self.0.lock();
+        state.commit_draw_requests += 1;
+        state.frame_scheduled = true;
     }
 
     fn on_input(&self, callback: Box<dyn FnMut(crate::PlatformInput) -> DispatchEventResult>) {
@@ -692,6 +944,23 @@ impl PlatformWindow for TestWindow {
         self.0.lock().key_down_before_native_view_callback = Some(callback);
     }
 
+    fn set_deep_color(&self, deep_color: bool) {
+        let deep_color = cfg!(target_os = "macos") && deep_color;
+        let mut state = self.0.lock();
+        if state.deep_color == deep_color {
+            return;
+        }
+        if let Some(renderer) = &mut state.renderer
+            && let Err(error) = renderer.set_deep_color(deep_color)
+        {
+            log::error!(
+                "failed to switch the test renderer's deep color to {deep_color}: {error:#}"
+            );
+            return;
+        }
+        state.deep_color = deep_color;
+    }
+
     fn on_hit_test_native_view(
         &self,
         callback: Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>,
@@ -707,15 +976,35 @@ impl PlatformWindow for TestWindow {
         self.0.lock().appearance_change_callback = Some(callback);
     }
 
-    fn draw(&self, scene: &Scene) {
-        let scale_factor = self.scale_factor();
+    fn draw(&self, scene: &Scene) -> bool {
         let mut state = self.0.lock();
+        state.skipped_awaited_frame = state.skips_draws && state.awaits_skipped_frames;
+        if state.skips_draws {
+            return false;
+        }
+        state.presents += 1;
         state.frame_callback_pending = true;
         state.frame_scheduled = true;
-        let device_size: Size<DevicePixels> = state.bounds.size.to_device_pixels(scale_factor);
+        state
+            .visual_effects
+            .clone_from(&scene.visual_effect_regions);
+        state.liquid_glass.clone_from(&scene.liquid_glass_regions);
+        let device_size: Size<DevicePixels> =
+            state.bounds.size.to_device_pixels(state.scale_factor);
         if let Some(renderer) = &mut state.renderer {
             renderer.render_scene(scene, device_size).warn_on_err();
         }
+        true
+    }
+
+    fn awaits_presentation(&self) -> bool {
+        self.0.lock().skipped_awaited_frame
+    }
+
+    fn films_while_hidden(&self) -> bool {
+        let mut state = self.0.lock();
+        state.films_while_hidden_queries += 1;
+        state.films_while_hidden
     }
 
     fn sprite_atlas(&self) -> sync::Arc<dyn crate::PlatformAtlas> {
@@ -723,20 +1012,60 @@ impl PlatformWindow for TestWindow {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<RgbaImage> {
-        let scale_factor = self.scale_factor();
+    fn render_to_image(&self, scene: &Scene, scale: f32) -> anyhow::Result<RgbaImage> {
         let mut state = self.0.lock();
         let size = state.bounds.size;
+        let scale_factor = state.scale_factor;
         if let Some(renderer) = &mut state.renderer {
             let device_size: Size<DevicePixels> = size.to_device_pixels(scale_factor);
-            renderer.render_scene_to_image(scene, device_size)
+            let image = renderer.render_scene_to_image(scene, device_size)?;
+            if scale == 1. {
+                return Ok(image);
+            }
+            let (width, height) = image.dimensions();
+            Ok(image::imageops::resize(
+                &image,
+                ((width as f32 * scale).floor() as u32).max(1),
+                ((height as f32 * scale).floor() as u32).max(1),
+                image::imageops::FilterType::Triangle,
+            ))
         } else {
             anyhow::bail!("render_to_image not available: no HeadlessRenderer configured")
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    fn render_to_float_image(
+        &self,
+        scene: &Scene,
+        scale: f32,
+    ) -> anyhow::Result<image::Rgba32FImage> {
+        let mut state = self.0.lock();
+        let size = state.bounds.size;
+        let scale_factor = state.scale_factor;
+        let Some(renderer) = &mut state.renderer else {
+            anyhow::bail!("render_to_float_image not available: no HeadlessRenderer configured")
+        };
+        let image =
+            renderer.render_scene_to_float_image(scene, size.to_device_pixels(scale_factor))?;
+        if scale == 1. {
+            return Ok(image);
+        }
+        let (width, height) = image.dimensions();
+        Ok(image::imageops::resize(
+            &image,
+            ((width as f32 * scale).floor() as u32).max(1),
+            ((height as f32 * scale).floor() as u32).max(1),
+            image::imageops::FilterType::Triangle,
+        ))
+    }
+
     fn as_test(&mut self) -> Option<&mut TestWindow> {
         Some(self)
+    }
+
+    fn popup_host(&self) -> Option<&dyn crate::fast::beyond_window::PlatformPopupHost> {
+        crate::fast::beyond_window::test_host::host(self)
     }
 
     #[cfg(target_os = "windows")]
@@ -744,12 +1073,18 @@ impl PlatformWindow for TestWindow {
         unimplemented!()
     }
 
-    fn show_window_menu(&self, _position: Point<Pixels>) {
-        unimplemented!()
+    fn show_window_menu(&self, position: Point<Pixels>) {
+        self.0.lock().window_menu = Some(position);
     }
 
-    fn start_window_move(&self) {
-        unimplemented!()
+    fn window_controls(&self) -> crate::WindowControls {
+        self.0.lock().window_controls
+    }
+
+    fn start_window_move(&self) {}
+
+    fn start_window_resize(&self, edge: ResizeEdge) {
+        self.0.lock().resize_edges.push(edge);
     }
 
     fn can_start_external_drag(&self) -> bool {
@@ -762,8 +1097,15 @@ impl PlatformWindow for TestWindow {
             crate::ExternalDragPayload::Files(paths) => {
                 state.external_drag_files.extend_from_slice(paths.entries());
             }
+            crate::ExternalDragPayload::Text(text) => {
+                state.external_drag_texts.push(text.clone());
+            }
         }
         state.start_external_drag_result
+    }
+
+    fn primary_mouse_button_held(&self) -> bool {
+        self.0.lock().primary_mouse_button_held
     }
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}
@@ -774,5 +1116,14 @@ impl PlatformWindow for TestWindow {
 
     fn window_decorations(&self) -> Decorations {
         self.0.lock().decorations
+    }
+
+    fn request_decorations(&self, decorations: WindowDecorations) {
+        self.simulate_decorations_change(match decorations {
+            WindowDecorations::Server => Decorations::Server,
+            WindowDecorations::Client => Decorations::Client {
+                tiling: Tiling::default(),
+            },
+        });
     }
 }

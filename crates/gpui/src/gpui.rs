@@ -21,6 +21,7 @@ pub extern crate subsecond;
 extern crate self as gpui;
 
 pub mod colors;
+pub mod frame_tap;
 pub mod prelude;
 pub mod profiler;
 
@@ -30,11 +31,13 @@ mod app;
 mod arena;
 mod asset_cache;
 mod assets;
+#[path = "fast/bounds_tree.rs"]
 mod bounds_tree;
 mod color;
 mod element;
 mod elements;
 mod executor;
+mod fast;
 mod geometry;
 mod gestures;
 mod global;
@@ -54,7 +57,9 @@ mod style;
 mod styled;
 mod subscription;
 mod svg_renderer;
+#[path = "fast/tab_stop.rs"]
 mod tab_stop;
+#[path = "fast/taffy.rs"]
 mod taffy;
 mod text_system;
 mod util;
@@ -66,6 +71,7 @@ mod debug_overlay;
 #[cfg(feature = "profiler")]
 pub use debug_overlay::*;
 
+mod hot_patch;
 #[cfg(gpui_hot_reload)]
 mod hot_reload;
 #[cfg(any(
@@ -122,6 +128,29 @@ pub use color::*;
 pub use element::*;
 pub use elements::*;
 pub use executor::*;
+#[doc(hidden)]
+pub use fast::app_borrow::app_is_borrowed;
+#[doc(hidden)]
+pub use fast::beyond_window::{AnchoredPlacement, PlatformPopupHost, PopupFrame};
+pub use fast::composition::{
+    ComposedScene, ComposedSceneLayer, CompositionSurfaceId, CompositionSurfaceKind,
+    PlatformCompositionSurface, PlatformCompositionSurfaceContent, PlatformSurfaceAttachment,
+    WindowComposition, WindowCompositionSurface, whole_scene_layer,
+};
+pub use fast::dynamic_textures::{
+    DynamicTexture, DynamicTextureId, DynamicTexturePlatform, set_dynamic_texture_platform,
+};
+pub use fast::layers::scene::{
+    LAYER_TILE_TEXTURE_BASE, LayerContent, LayerFrame, LayerKey, SceneLayers, TileCoord,
+    decode_layer_tile, layer_tile_id, layer_tile_texture_id, painted_path_key,
+};
+#[doc(hidden)]
+pub use fast::layers::tile_cache::{
+    LayerTileCache, LayerTileTexture, composited_layer_tiles, direct_layer_tiles, is_layer_texture,
+    layer_tile_runs, rounded_clip_group,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub use fast::stats::LayoutStats;
 pub use geometry::*;
 pub use gestures::*;
 pub use global::*;
@@ -130,6 +159,9 @@ pub use gpui_macros::{
 };
 pub use gpui_shared_string::*;
 pub use gpui_util::arc_cow::ArcCow;
+pub use hot_patch::*;
+#[cfg(gpui_hot_reload)]
+pub use hot_reload::ardia_hot_anchor;
 pub use input::*;
 pub use inspector::*;
 pub use interactive::*;
@@ -193,6 +225,7 @@ pub trait AppContext {
     ) -> Entity<T>;
 
     /// Update a entity in the app context.
+    // zed-kask: D67
     #[track_caller]
     fn update_entity<T, R>(
         &mut self,

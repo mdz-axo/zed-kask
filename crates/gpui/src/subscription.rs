@@ -1,7 +1,7 @@
+use collections::BTreeMap;
 use gpui_util::post_inc;
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
     fmt::Debug,
     mem,
     rc::Rc,
@@ -221,6 +221,11 @@ impl<Callback: 'static> SingleSubscriberSet<Callback> {
                 state.set(SubscriberState::Active);
             }
         })
+    }
+
+    /// Whether the set holds no subscriptions.
+    pub fn is_empty(&self) -> bool {
+        self.0.borrow().subscribers.is_empty()
     }
 
     /// Removes all subscriptions and returns the active callbacks in registration order.

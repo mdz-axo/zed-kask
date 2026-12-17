@@ -10,10 +10,10 @@ use crate::{
 #[cfg(any(test, feature = "test-support"))]
 use crate::{DisplayId, NoopTextSystem, PathPromptOptions};
 use anyhow::Result;
+#[cfg(any(test, feature = "test-support"))]
+use collections::VecDeque;
 use futures::channel::oneshot;
 use parking_lot::Mutex;
-#[cfg(any(test, feature = "test-support"))]
-use std::collections::VecDeque;
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
@@ -34,7 +34,7 @@ pub(crate) struct TestPlatform {
     pub(crate) active_window: RefCell<Option<TestWindow>>,
     displays: RefCell<Vec<TestDisplay>>,
     displays_changed_callback: RefCell<Option<Box<dyn FnMut()>>>,
-    active_cursor: Mutex<CursorStyle>,
+    pub(crate) active_cursor: Mutex<CursorStyle>,
     current_clipboard_item: Mutex<Option<ClipboardItem>>,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     current_primary_item: Mutex<Option<ClipboardItem>>,
@@ -44,9 +44,10 @@ pub(crate) struct TestPlatform {
     pub(crate) prompts: RefCell<TestPrompts>,
     screen_capture_sources: RefCell<Vec<TestScreenCaptureSource>>,
     pub opened_url: RefCell<Option<String>>,
-    pub opened_path: RefCell<Option<PathBuf>>,
+    pub activations: RefCell<Vec<bool>>,
     pub(crate) system_notifications: RefCell<TestSystemNotifications>,
     pub text_system: Arc<dyn PlatformTextSystem>,
+    pub(crate) fast_thermal_state_queries: Cell<usize>,
     pub expect_restart:
         RefCell<Option<oneshot::Sender<(Option<PathBuf>, Vec<std::ffi::OsString>)>>>,
     idle_sleep_prevention_count: Arc<AtomicUsize>,
@@ -214,6 +215,7 @@ impl TestPlatform {
         >,
     ) -> Rc<Self> {
         Rc::new_cyclic(|weak| TestPlatform {
+            fast_thermal_state_queries: Cell::new(0),
             platform_info: Cell::new(crate::PlatformInfo {
                 os: std::cfg_select! {
                     target_os = "macos" => { crate::OperatingSystem::Mac }
@@ -251,6 +253,7 @@ impl TestPlatform {
             displays_changed_callback: Default::default(),
             active_window: Default::default(),
             expect_restart: Default::default(),
+            activations: Default::default(),
             current_clipboard_item: Mutex::new(None),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             current_primary_item: Mutex::new(None),
@@ -261,7 +264,6 @@ impl TestPlatform {
             idle_sleep_prevention_fails: Cell::new(false),
             weak: weak.clone(),
             opened_url: Default::default(),
-            opened_path: Default::default(),
             system_notifications: Default::default(),
             text_system,
             headless_renderer_factory,
@@ -500,6 +502,7 @@ impl Platform for TestPlatform {
     fn on_thermal_state_change(&self, _: Box<dyn FnMut()>) {}
 
     fn thermal_state(&self) -> ThermalState {
+        crate::fast::misc::idle_frame_power::count_query(&self.fast_thermal_state_queries);
         ThermalState::Nominal
     }
 
@@ -541,8 +544,8 @@ impl Platform for TestPlatform {
         }
     }
 
-    fn activate(&self, _ignoring_other_apps: bool) {
-        //
+    fn activate(&self, ignoring_other_apps: bool) {
+        self.activations.borrow_mut().push(ignoring_other_apps);
     }
 
     fn hide(&self) {
@@ -606,10 +609,15 @@ impl Platform for TestPlatform {
         handle: AnyWindowHandle,
         params: WindowParams,
     ) -> anyhow::Result<Box<dyn crate::PlatformWindow>> {
-        let renderer = match self.headless_renderer_factory.as_ref() {
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        let mut renderer = match self.headless_renderer_factory.as_ref() {
             Some(factory) => factory()?,
             None => None,
         };
+        #[cfg(target_os = "macos")]
+        if let Some(renderer) = renderer.as_mut() {
+            renderer.set_deep_color(params.deep_color)?;
+        }
         let window = TestWindow::new(
             handle,
             params,
@@ -834,11 +842,11 @@ impl Platform for TestPlatform {
     }
 
     fn register_url_scheme(&self, _: &str) -> Task<anyhow::Result<()>> {
-        Task::ready(Ok(()))
+        unimplemented!()
     }
 
-    fn open_with_system(&self, path: &Path) {
-        *self.opened_path.borrow_mut() = Some(path.to_path_buf());
+    fn open_with_system(&self, _path: &Path) {
+        unimplemented!()
     }
 }
 

@@ -1,9 +1,9 @@
 [package]
 name = "gpui"
 version = "0.2.2"
-edition.workspace = true
+edition = "2024"
 description = "Zed's GPU-accelerated UI framework"
-repository = "https://github.com/zed-industries/zed"
+repository = "https://github.com/longbridge/gpui-fast"
 publish = true
 license = "Apache-2.0"
 homepage = "https://gpui.rs"
@@ -13,13 +13,27 @@ categories = ["gui"]
 autobenches = false
 
 
-[lints]
-workspace = true
-
 [features]
-default = ["font-kit", "wayland", "x11", "windows-manifest"]
+default = ["font-kit", "wayland", "x11", "svg", "image-formats"]
+svg = [
+    "dep:resvg",
+    "dep:ttf-parser",
+    "usvg/text",
+    "usvg/system-fonts",
+    "usvg/memmap-fonts",
+    "usvg/svgz",
+]
+image-formats = [
+    "image/ico",
+    "image/bmp",
+    "image/jpeg",
+    "image/tiff",
+]
 test-support = [
+    "svg",
+    "image-formats",
     "bench_metrics?/test-support",
+    "collections/test-support",
     "http_client/test-support",
     "wayland",
     "x11",
@@ -27,8 +41,9 @@ test-support = [
     "dep:futures-concurrency",
     "dep:postage",
     "dep:web-time",
+    "uuid/v4",
 ]
-bench-support = ["profiler", "dep:criterion", "dep:bench_metrics"]
+bench-support = ["profiler", "dep:criterion", "dep:bench_metrics", "test-support"]
 # Preserve the published feature name while consumers migrate to `bench-support`.
 bench = ["bench-support"]
 inspector = ["gpui_macros/inspector"]
@@ -44,6 +59,7 @@ screen-capture = [
     "scap",
 ]
 windows-manifest = ["dep:embed-resource"]
+windows-manifest-provided-by-host = []
 profiler = ["dep:hdrhistogram"]
 stacker = ["dep:stacksafe"]
 hot-reload = [
@@ -58,142 +74,126 @@ hot-reload = [
 path = "src/gpui.rs"
 
 [dependencies]
-accesskit.workspace = true
-anyhow.workspace = true
-async-task.workspace = true
-backtrace.workspace = true
-bitflags.workspace = true
+accesskit = { version = "0.24.0", features = ["enumn"] }
+anyhow = "1.0.86"
+async-task = "4.7"
+backtrace = "0.3"
+bitflags = "2.6.0"
 
-bench_metrics = { workspace = true, optional = true }
-criterion = { workspace = true, optional = true }
-derive_more = { workspace = true, features = ["add", "add_assign", "mul", "mul_assign", "not"] }
-etagere.workspace = true
-futures.workspace = true
-futures-concurrency = { workspace = true, optional = true }
-gpui_macros.workspace = true
-gpui_shared_string.workspace = true
-http_client.workspace = true
-icu_segmenter.workspace = true
-image.workspace = true
-inventory.workspace = true
-itertools.workspace = true
-jiff.workspace = true
-log.workspace = true
+collections = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba", version = "0.1.0" }
+bench_metrics = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba", optional = true }
+criterion = { version = "0.8.2", features = ["html_reports"], optional = true }
+derive_more = { version = "2.1", features = ["deref", "deref_mut", "from_str", "add", "add_assign", "mul", "mul_assign", "not"] }
+etagere = "0.2"
+futures = "0.3.34"
+futures-concurrency = { version = "7.7.1", optional = true }
+gpui_macros = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
+gpui_shared_string = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
+http_client = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
+icu_segmenter = { version = "2.3.0", default-features = false, features = ["compiled_data"] }
+image = { version = "0.25.1", default-features = false, features = ["png", "gif", "webp"] }
+inventory = "0.3.19"
+itertools = "0.14.0"
+jiff = { version = "1.0", default-features = false, features = ["std"] }
+log = { version = "0.4", default-features = false, features = ["std"] }
 num_cpus = "1.13"
 parking = "2.0.0"
-parking_lot.workspace = true
-postage = { workspace = true, features = ["blocking"], optional = true }
-proptest = { workspace = true, optional = true }
-profiling.workspace = true
-rand = { workspace = true, features = ["small_rng", "thread_rng"] }
-raw-window-handle.workspace = true
-regex = { workspace = true, default-features = true }
-refineable.workspace = true
-scheduler.workspace = true
-resvg.workspace = true
-usvg.workspace = true
-ttf-parser = "0.25"
-schemars = { workspace = true, features = ["derive"] }
+parking_lot = "0.12.1"
+postage = { version = "0.5", default-features = false, features = ["blocking"], optional = true }
+proptest = { version = "1.12.0", features = ["attr-macro"], optional = true }
+profiling = "1"
+rand = { version = "0.9", default-features = false, features = ["std", "std_rng", "os_rng", "small_rng", "thread_rng"] }
+raw-window-handle = "0.6"
+refineable = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
+scheduler = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
+resvg = { version = "0.50", default-features = false, optional = true, features = ["text", "system-fonts", "memmap-fonts"] }
+usvg = { version = "0.50", default-features = false }
+ttf-parser = { version = "0.25", optional = true }
+schemars = { version = "1.0", default-features = false, features = ["std", "derive"] }
 seahash = "4.1"
-serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
-slotmap.workspace = true
-smallvec.workspace = true
-stacksafe = { workspace = true, optional = true }
-strum.workspace = true
-sum_tree.workspace = true
-taffy = { workspace = true, features = [
-    "std",
-    "taffy_tree",
-    "flexbox",
-    "grid",
-    "block_layout",
-] }
-thiserror.workspace = true
-unicode-segmentation.workspace = true
-gpui_util.workspace = true
-hdrhistogram = { workspace = true, optional = true }
+serde = { version = "1.0", features = ["rc", "derive"] }
+serde_json = "1.0.144"
+slotmap = "1.0.6"
+smallvec = { version = "1.6", features = ["union", "const_new"] }
+stacksafe = { version = "1.0", optional = true }
+strum = { version = "0.28", features = ["derive"] }
+sum_tree = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
+taffy = { version = "=0.15.0", default-features = false, features = [ "std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size", ] }
+thiserror = "2.0.12"
+unicode-segmentation = "1.10"
+gpui_util = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
+hdrhistogram = { version = "7", default-features = false, optional = true }
 waker-fn = "1.2.0"
 lyon_path = "1.0.19"
 pin-project = "1.1.10"
-spin.workspace = true
+spin = { version = "0.10", default-features = false, features = ["mutex", "spin_mutex"] }
 tiny-skia-path = "0.12"
-url.workspace = true
-uuid = { workspace = true, features = ["v4"] }
-web-time = { workspace = true, optional = true }
-heapless.workspace = true
+url = "2.2"
+uuid = "1.1"
+web-time = { version = "1.1.0", optional = true }
+heapless = "0.9.2"
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-async-channel.workspace = true
+async-channel = { version = "2.5", default-features = false }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
-async-channel = { workspace = true, features = ["std"] }
+async-channel = { version = "2.5", default-features = false, features = ["std"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-pollster.workspace = true
+pollster = "0.4.0"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", target_os = "ios"))'.dependencies]
-async-tungstenite = { workspace = true, optional = true }
+async-tungstenite = { version = "0.33", optional = true }
 dioxus-cli-config = { version = "=0.7.10", optional = true }
 dioxus-devtools-types = { version = "=0.7.10", optional = true }
-smol = { workspace = true, optional = true }
+smol = { version = "2.0", optional = true }
 subsecond = { version = "=0.7.10", optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 getrandom = { version = "0.3.4", features = ["wasm_js"] }
-uuid = { workspace = true, features = ["js"] }
-jiff = { workspace = true, features = ["js"] }
+uuid = { version = "1.1", features = ["js", "v4"] }
+jiff = { version = "1.0", default-features = false, features = ["js"] }
 
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
-objc2-core-foundation.workspace = true
-objc2-core-video = { workspace = true, features = ["CVPixelBuffer"] }
+libc = "0.2"
+objc2-core-foundation = { version = "=0.3.2", default-features = false }
+objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-log.workspace = true
-objc2 = { workspace = true, optional = true }
+objc2 = { version = "0.6", optional = true }
 objc2-metal = { version = "0.3", optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))'.dependencies]
-scap = { workspace = true, optional = true }
+scap = { git = "https://github.com/zed-industries/scap", rev = "b5c86ec58dd4b6b7732bf6ac8be03d6b1f190a82", default-features = false, package = "zed-scap", version = "0.0.8-zed", optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
-libc.workspace = true
+libc = "0.2"
 
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { workspace = true, features = [
-    "Win32_System_Power",
-    "Win32_System_RemoteDesktop",
-    "Win32_System_WindowsProgramming",
-] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging", "Win32_System_Power", "Win32_System_RemoteDesktop", "Win32_System_WindowsProgramming"] }
 
 
 [dev-dependencies]
-backtrace.workspace = true
-env_logger.workspace = true
-futures-concurrency.workspace = true
-postage = { workspace = true, features = ["blocking"] }
-web-time.workspace = true
-gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
-gpui_util.workspace = true
-lyon_extra = "1.1.0"
-rand = { workspace = true, default-features = true }
-scheduler = { workspace = true, features = ["test-support"] }
+collections = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba", version = "0.1.0", features = ["test-support"] }
+futures-concurrency = "7.7.1"
+postage = { version = "0.5", default-features = false, features = ["blocking"] }
+web-time = "1.1.0"
+gpui_platform = { path = "../gpui_platform", default-features = false, features = ["font-kit", "wayland", "x11"] }
+scheduler = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba", features = ["test-support"] }
+util_macros = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
+uuid = { version = "1.1", features = ["v4"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-http_client = { workspace = true, features = ["test-support"] }
-proptest.workspace = true
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2.workspace = true
+http_client = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba", features = ["test-support"] }
+proptest = { version = "1.12.0", features = ["attr-macro"] }
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]
-gpui_web.workspace = true
-wasm-bindgen.workspace = true
-web-sys.workspace = true
+wasm-bindgen = "0.2.120"
+web-sys = "0.3"
 
-[build-dependencies]
+[target.'cfg(target_os = "windows")'.build-dependencies]
 embed-resource = { version = "3.0", optional = true }
 
 [package.metadata.cargo-shear]
@@ -204,107 +204,5 @@ ignored = [
 ]
 ignored-paths = ["src/_ownership_and_data_flow.rs", "benches/focus_cleanup.rs"]
 
-[[example]]
-name = "native_view"
-path = "examples/native_view.rs"
-
-[[example]]
-name = "native_view_appkit_field"
-path = "examples/native_view_appkit_field.rs"
-
-[[example]]
-name = "hello_world"
-path = "examples/hello_world.rs"
-
-[[example]]
-name = "move_entity_between_windows"
-path = "examples/move_entity_between_windows.rs"
-
-[[example]]
-name = "image"
-path = "examples/image/image.rs"
-
-[[example]]
-name = "input"
-path = "examples/input.rs"
-
-[[example]]
-name = "on_window_close_quit"
-path = "examples/on_window_close_quit.rs"
-
-[[example]]
-name = "window_movable"
-path = "examples/window_movable.rs"
-
-[[example]]
-name = "opacity"
-path = "examples/opacity.rs"
-
-[[example]]
-name = "pattern"
-path = "examples/pattern.rs"
-
-[[example]]
-name = "set_menus"
-path = "examples/set_menus.rs"
-
-[[example]]
-name = "system_notifications"
-path = "examples/system_notifications.rs"
-
-
-[[example]]
-name = "shadow"
-path = "examples/shadow.rs"
-
-[[example]]
-name = "svg"
-path = "examples/svg/svg.rs"
-
-[[example]]
-name = "tab_stop"
-path = "examples/tab_stop.rs"
-
-[[example]]
-name = "text"
-path = "examples/text.rs"
-
-[[example]]
-name = "text_wrapper"
-path = "examples/text_wrapper.rs"
-
-[[example]]
-name = "tree"
-path = "examples/tree.rs"
-
-[[example]]
-name = "uniform_list"
-path = "examples/uniform_list.rs"
-
-[[example]]
-name = "window_shadow"
-path = "examples/window_shadow.rs"
-
-[[example]]
-name = "grid_layout"
-path = "examples/grid_layout.rs"
-
-[[example]]
-name = "list_example"
-path = "examples/list_example.rs"
-
-[[example]]
-name = "mouse_pressure"
-path = "examples/mouse_pressure.rs"
-
-[[example]]
-name = "a11y"
-path = "examples/a11y.rs"
-
-[[example]]
-name = "view_example"
-path = "examples/view_example/view_example_main.rs"
-
-[[example]]
-name = "toggle_headless"
-path = "examples/toggle_headless.rs"
+[lints.cargo]
+missing_lints_inheritance = "allow"

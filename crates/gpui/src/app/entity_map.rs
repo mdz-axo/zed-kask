@@ -1,14 +1,12 @@
 use crate::{App, AppContext, GpuiBorrow, VisualContext, Window, seal::Sealed};
 use anyhow::{Context as _, Result};
+use collections::FxHashSet;
 use derive_more::{Deref, DerefMut};
-#[cfg(any(test, gpui_leak_detection))]
-use gpui_util::collections::FxHashMap;
-use gpui_util::collections::FxHashSet;
-use parking_lot::{RwLock, RwLockUpgradableReadGuard};
+use parking_lot::RwLock;
 use slotmap::{KeyData, SecondaryMap, SlotMap};
 use std::{
     any::{Any, TypeId, type_name},
-    cell::RefCell,
+    cell::{Cell, RefCell},
     cmp::Ordering,
     fmt::{self, Display},
     hash::{Hash, Hasher},
@@ -17,13 +15,19 @@ use std::{
     num::NonZeroU64,
     sync::{
         Arc, Weak,
-        atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst},
+        atomic::{
+            AtomicBool, AtomicU64, AtomicUsize,
+            Ordering::{Acquire, Relaxed, Release, SeqCst},
+            fence,
+        },
     },
     thread::panicking,
 };
 
 use super::Context;
 use crate::util::atomic_incr_if_not_zero;
+#[cfg(any(test, gpui_leak_detection))]
+use collections::HashMap;
 
 slotmap::new_key_type! {
     /// A unique identifier for a entity across the application.
@@ -56,8 +60,11 @@ impl Display for EntityId {
 
 pub(crate) struct EntityMap {
     entities: SecondaryMap<EntityId, Box<dyn Any>>,
+    last_access: Cell<Option<EntityId>>,
     accessed_entities: RefCell<AccessedEntities>,
-    ref_counts: Arc<RwLock<EntityRefCounts>>,
+    pub(crate) access_log: crate::fast::dependencies::EntityAccessLog,
+    pub(crate) ref_counts: Arc<RwLock<EntityRefCounts>>,
+    has_dropped: Arc<AtomicBool>,
 }
 
 /// The entities accessed during the current draw. An access is recorded only
@@ -74,6 +81,7 @@ struct AccessedEntities {
     frame: FxHashSet<EntityId>,
     /// The scopes currently recording, innermost last.
     scopes: Vec<FxHashSet<EntityId>>,
+    spare: Vec<FxHashSet<EntityId>>,
 }
 
 impl AccessedEntities {
@@ -84,8 +92,9 @@ impl AccessedEntities {
 
 #[doc(hidden)]
 pub(crate) struct EntityRefCounts {
-    counts: SlotMap<EntityId, AtomicUsize>,
+    pub(crate) counts: SlotMap<EntityId, AtomicUsize>,
     dropped_entity_ids: Vec<EntityId>,
+    has_dropped: Arc<AtomicBool>,
     #[cfg(any(test, gpui_leak_detection))]
     leak_detector: LeakDetector,
 }
@@ -96,21 +105,44 @@ pub(super) struct LeaseInner {
 
 impl EntityMap {
     pub fn new() -> Self {
+        let has_dropped = Arc::new(AtomicBool::new(false));
         Self {
             entities: SecondaryMap::new(),
+            last_access: Cell::new(None),
             accessed_entities: RefCell::new(AccessedEntities {
                 frame: FxHashSet::default(),
                 scopes: Vec::new(),
+                spare: Vec::new(),
             }),
+            access_log: crate::fast::dependencies::EntityAccessLog::default(),
             ref_counts: Arc::new(RwLock::new(EntityRefCounts {
                 counts: SlotMap::with_key(),
                 dropped_entity_ids: Vec::new(),
+                has_dropped: has_dropped.clone(),
                 #[cfg(any(test, gpui_leak_detection))]
                 leak_detector: LeakDetector {
                     next_handle_id: 0,
-                    entity_handles: FxHashMap::default(),
+                    entity_handles: HashMap::default(),
                 },
             })),
+            has_dropped,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_dropped(&self) -> bool {
+        self.has_dropped.load(Acquire)
+    }
+
+    #[inline]
+    pub(crate) fn weak_entity<T: 'static>(&self, entity_id: EntityId) -> WeakEntity<T> {
+        WeakEntity {
+            any_entity: AnyWeakEntity {
+                entity_id,
+                entity_type: TypeId::of::<T>(),
+                entity_ref_counts: Arc::downgrade(&self.ref_counts),
+            },
+            entity_type: PhantomData,
         }
     }
 
@@ -155,6 +187,7 @@ impl EntityMap {
             .get_mut()
             .innermost()
             .insert(slot.entity_id);
+        crate::fast::dependencies::note_access(self, slot.entity_id);
 
         let handle = slot.0;
         self.entities.insert(handle.entity_id, Box::new(entity));
@@ -191,6 +224,7 @@ impl EntityMap {
     #[track_caller]
     pub(super) fn lease_erased(&mut self, pointer: &AnyEntity, entity_type: &str) -> LeaseInner {
         self.assert_valid_context(pointer);
+        crate::fast::dependencies::note_update(self, pointer.entity_id);
         let entity = Some(match self.lease_inner(pointer.entity_id) {
             Some(entity) => entity,
             None => double_lease_panic("update", entity_type),
@@ -214,36 +248,61 @@ impl EntityMap {
     /// to them again after `App` has cleaned up their subscriptions, and
     /// nothing would clean those up.
     pub fn extend_accessed(&mut self, entities: impl IntoIterator<Item = EntityId>) {
+        let mut iter = entities.into_iter().peekable();
+        if iter.peek().is_none() {
+            return;
+        }
         let ref_counts = self.ref_counts.read();
-        self.accessed_entities.get_mut().innermost().extend(
-            entities
-                .into_iter()
-                .filter(|entity_id| ref_counts.counts.contains_key(*entity_id)),
-        );
+        self.accessed_entities
+            .get_mut()
+            .innermost()
+            .extend(iter.filter(|entity_id| ref_counts.counts.contains_key(*entity_id)));
     }
 
     /// Clears the accessed entities and ends any scope left open.
     pub fn clear_accessed(&mut self) {
+        self.last_access.set(None);
         let accessed_entities = self.accessed_entities.get_mut();
-        accessed_entities.scopes.clear();
+        accessed_entities
+            .spare
+            .append(&mut accessed_entities.scopes);
         accessed_entities.frame.clear();
     }
 
+    pub(crate) fn access_depth(&mut self) -> usize {
+        self.accessed_entities.get_mut().scopes.len()
+    }
+
+    pub(crate) fn close_access_scopes_to(&mut self, depth: usize) {
+        while self.access_depth() > depth {
+            let scope = self.pop_access_scope();
+            self.accessed_entities.get_mut().spare.push(scope);
+        }
+    }
+
     pub fn push_access_scope(&mut self) {
-        self.accessed_entities
-            .get_mut()
-            .scopes
-            .push(FxHashSet::default());
+        self.last_access.set(None);
+        let accessed = self.accessed_entities.get_mut();
+        let mut scope = accessed.spare.pop().unwrap_or_default();
+        scope.clear();
+        accessed.scopes.push(scope);
     }
 
     /// Ends the innermost scope, adds its accessed entities to the scope
     /// around it, and returns them.
     pub fn pop_access_scope(&mut self) -> FxHashSet<EntityId> {
+        self.last_access.set(None);
         let accessed_entities = self.accessed_entities.get_mut();
         let Some(scope) = accessed_entities.scopes.pop() else {
             debug_assert!(false, "popped an access scope that wasn't pushed");
             return FxHashSet::default();
         };
+        if scope.is_empty() {
+            if scope.capacity() > 0 {
+                accessed_entities.spare.push(scope);
+            }
+            return FxHashSet::default();
+        }
         accessed_entities.innermost().extend(scope.iter().copied());
         scope
     }
@@ -251,6 +310,7 @@ impl EntityMap {
     /// Takes every entity accessed during the draw, to be handed back with
     /// [`Self::restore_accessed`].
     pub fn take_accessed(&mut self) -> FxHashSet<EntityId> {
+        self.last_access.set(None);
         let accessed_entities = self.accessed_entities.get_mut();
         debug_assert!(
             accessed_entities.scopes.is_empty(),
@@ -260,11 +320,17 @@ impl EntityMap {
     }
 
     pub fn restore_accessed(&mut self, entities: FxHashSet<EntityId>) {
+        self.last_access.set(None);
         self.accessed_entities.get_mut().frame = entities;
     }
 
     pub fn take_dropped(&mut self) -> Vec<(EntityId, Box<dyn Any>)> {
+        if !self.has_dropped.load(Acquire) {
+            return Vec::new();
+        }
+        self.last_access.set(None);
         let ref_counts = &mut *self.ref_counts.write();
+        ref_counts.has_dropped.store(false, Release);
         let dropped_entity_ids = ref_counts.dropped_entity_ids.drain(..);
         let accessed_entities = self.accessed_entities.get_mut();
 
@@ -280,37 +346,44 @@ impl EntityMap {
                 for scope in &mut accessed_entities.scopes {
                     scope.remove(&entity_id);
                 }
-                // If the EntityId was allocated with `Context::reserve`,
-                // the entity may not have been inserted.
+                crate::fast::dependencies::EntityAccessLog::forget(&mut self.access_log, entity_id);
                 Some((entity_id, self.entities.remove(entity_id)?))
             })
             .collect()
     }
 
-    #[inline(never)]
+    #[inline]
     fn read_inner(&self, entity_id: EntityId) -> Option<&dyn Any> {
-        self.accessed_entities
-            .borrow_mut()
-            .innermost()
-            .insert(entity_id);
+        if self.last_access.get() != Some(entity_id) {
+            self.accessed_entities
+                .borrow_mut()
+                .innermost()
+                .insert(entity_id);
+            self.last_access.set(Some(entity_id));
+        }
+        crate::fast::dependencies::note_access(self, entity_id);
         self.entities.get(entity_id).map(Box::as_ref)
     }
 
-    #[inline(never)]
+    #[inline]
     fn lease_inner(&mut self, entity_id: EntityId) -> Option<Box<dyn Any>> {
-        self.accessed_entities
-            .get_mut()
-            .innermost()
-            .insert(entity_id);
+        if self.last_access.get() != Some(entity_id) {
+            self.accessed_entities
+                .get_mut()
+                .innermost()
+                .insert(entity_id);
+            self.last_access.set(Some(entity_id));
+        }
         self.entities.remove(entity_id)
     }
 
-    #[inline(never)]
+    #[inline]
     fn end_lease_inner(&mut self, entity_id: EntityId, entity: Box<dyn Any>) {
         self.entities.insert(entity_id, entity);
     }
 }
 
+// zed-kask: D67
 #[track_caller]
 fn double_lease_panic(operation: &str, entity_type: &str) -> ! {
     let caller = std::panic::Location::caller();
@@ -422,7 +495,7 @@ impl Clone for AnyEntity {
                 .counts
                 .get(self.entity_id)
                 .expect("detected over-release of a entity");
-            let prev_count = count.fetch_add(1, SeqCst);
+            let prev_count = count.fetch_add(1, Relaxed);
             assert_ne!(prev_count, 0, "Detected over-release of a entity.");
         }
 
@@ -445,17 +518,19 @@ impl Clone for AnyEntity {
 impl Drop for AnyEntity {
     fn drop(&mut self) {
         if let Some(entity_map) = self.entity_map.upgrade() {
-            let entity_map = entity_map.upgradable_read();
-            let count = entity_map
+            let counts = entity_map.read();
+            let count = counts
                 .counts
                 .get(self.entity_id)
                 .expect("detected over-release of a handle.");
-            let prev_count = count.fetch_sub(1, SeqCst);
+            let prev_count = count.fetch_sub(1, Release);
             assert_ne!(prev_count, 0, "Detected over-release of a entity.");
             if prev_count == 1 {
-                // We were the last reference to this entity, so we can remove it.
-                let mut entity_map = RwLockUpgradableReadGuard::upgrade(entity_map);
-                entity_map.dropped_entity_ids.push(self.entity_id);
+                fence(Acquire);
+                drop(counts);
+                let mut ref_counts = entity_map.write();
+                ref_counts.dropped_entity_ids.push(self.entity_id);
+                ref_counts.has_dropped.store(true, Release);
             }
         }
 
@@ -581,7 +656,6 @@ impl<T: 'static> Entity<T> {
 
     /// Updates the entity referenced by this handle with the given function.
     #[inline]
-    #[track_caller]
     pub fn update<R, C: AppContext>(
         &self,
         cx: &mut C,
@@ -597,7 +671,6 @@ impl<T: 'static> Entity<T> {
     }
 
     /// Updates the entity referenced by this handle with the given function.
-    #[track_caller]
     pub fn write<C: AppContext>(&self, cx: &mut C, value: T) {
         self.update(cx, |entity, cx| {
             *entity = value;
@@ -1050,7 +1123,7 @@ pub(crate) struct HandleId {
 #[cfg(any(test, gpui_leak_detection))]
 pub(crate) struct LeakDetector {
     next_handle_id: u64,
-    entity_handles: FxHashMap<EntityId, EntityLeakData>,
+    entity_handles: HashMap<EntityId, EntityLeakData>,
 }
 
 /// A snapshot of the set of alive entities at a point in time.
@@ -1062,12 +1135,12 @@ pub(crate) struct LeakDetector {
 #[derive(Default)]
 pub struct LeakDetectorSnapshot {
     #[cfg(any(test, gpui_leak_detection))]
-    entity_ids: FxHashSet<EntityId>,
+    entity_ids: collections::HashSet<EntityId>,
 }
 
 #[cfg(any(test, gpui_leak_detection))]
 struct EntityLeakData {
-    handles: FxHashMap<HandleId, Option<backtrace::Backtrace>>,
+    handles: HashMap<HandleId, Option<backtrace::Backtrace>>,
     type_name: &'static str,
 }
 
@@ -1090,7 +1163,7 @@ impl LeakDetector {
             .entity_handles
             .entry(entity_id)
             .or_insert_with(|| EntityLeakData {
-                handles: FxHashMap::default(),
+                handles: HashMap::default(),
                 type_name: type_name.unwrap_or("<unknown>"),
             });
         handles.handles.insert(
@@ -1305,7 +1378,7 @@ impl fmt::Debug for BacktraceFormatter {
 #[cfg(test)]
 mod test {
     use crate::EntityMap;
-    use gpui_util::collections::FxHashSet;
+    use collections::FxHashSet;
 
     struct TestEntity {
         pub i: i32,
@@ -1341,6 +1414,54 @@ mod test {
             FxHashSet::from_iter([first.entity_id()]),
             "a released entity shouldn't be recorded again"
         );
+    }
+
+    #[test]
+    fn repeated_reads_follow_scope_and_frame_boundaries() {
+        let mut map = EntityMap::new();
+        let entity = map.insert(map.reserve(), 42);
+        for _ in 0..2 {
+            map.clear_accessed();
+            map.read(&entity);
+            map.read(&entity);
+            map.push_access_scope();
+            map.read(&entity);
+            map.close_access_scopes_to(0);
+            map.push_access_scope();
+            map.read(&entity);
+            let expected = FxHashSet::from_iter([entity.entity_id()]);
+            assert_eq!(map.pop_access_scope(), expected);
+            assert_eq!(map.take_accessed(), expected);
+            map.read(&entity);
+            assert_eq!(map.take_accessed(), expected);
+            map.restore_accessed(FxHashSet::default());
+            map.read(&entity);
+            assert_eq!(map.take_accessed(), expected);
+        }
+    }
+
+    #[test]
+    fn concurrent_last_drop_is_queued_once() {
+        let mut map = EntityMap::new();
+        let entity = map.insert(map.reserve(), 42);
+        let weak = entity.downgrade();
+
+        let barrier = std::sync::Barrier::new(5);
+        std::thread::scope(|threads| {
+            for _ in 0..4 {
+                let handle = entity.clone();
+                let barrier = &barrier;
+                threads.spawn(move || {
+                    barrier.wait();
+                    drop(handle);
+                });
+            }
+            barrier.wait();
+            drop(entity);
+        });
+        assert!(weak.upgrade().is_none());
+        assert_eq!(map.take_dropped().len(), 1);
+        assert!(map.take_dropped().is_empty());
     }
 
     #[test]
@@ -1427,5 +1548,27 @@ mod test {
 
         drop(pre_existing);
         drop(leaked);
+    }
+
+    #[test]
+    fn has_dropped_tracks_last_handle_drop_and_resets_after_take() {
+        let mut entity_map = EntityMap::new();
+        assert!(!entity_map.has_dropped());
+
+        let slot = entity_map.reserve::<TestEntity>();
+        let handle = entity_map.insert(slot, TestEntity { i: 7 });
+        let clone = handle.clone();
+        assert!(!entity_map.has_dropped());
+
+        drop(clone);
+        assert!(!entity_map.has_dropped());
+
+        drop(handle);
+        assert!(entity_map.has_dropped());
+
+        let dropped = entity_map.take_dropped();
+        assert_eq!(dropped.len(), 1);
+        assert!(!entity_map.has_dropped());
+        assert!(entity_map.take_dropped().is_empty());
     }
 }
