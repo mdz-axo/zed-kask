@@ -105,8 +105,9 @@ struct CaptureState {
     sites: Vec<String>,
     layers: BTreeSet<u32>,
     /// Duplicate-graph-node detector, cleared once per `llama_decode` call.
-    /// A node repeated across ubatches within one call is accepted; a node
-    /// repeated inside one call is ambiguous and refused.
+    /// A node repeated across separate decode calls (prompt chunks or
+    /// generated steps) accumulates into one capture; a node repeated
+    /// within one call is ambiguous and refused.
     seen: HashSet<CaptureKey>,
     /// Captures accumulate across the ubatches/chunks of a decode call and
     /// are flushed only after every callback succeeded.

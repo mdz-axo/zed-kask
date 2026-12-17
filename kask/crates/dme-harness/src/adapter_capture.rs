@@ -222,14 +222,13 @@ fn adapter_tensor(
     name: &str,
     expected: usize,
 ) -> Result<Vec<f32>> {
-    let mut values = gguf_writer::read_f32_tensor(path, meta, name)
+    let values = gguf_writer::read_f32_tensor(path, meta, name)
         .with_context(|| format!("read adapter tensor {name} from {}", path.display()))?;
     anyhow::ensure!(
-        values.len() >= expected,
+        values.len() == expected,
         "adapter tensor {name} has {} values; expected {expected}",
         values.len()
     );
-    values.truncate(expected);
     anyhow::ensure!(
         values.iter().all(|value| value.is_finite()),
         "adapter tensor {name} contains non-finite values"
@@ -380,7 +379,9 @@ pub fn verify(args: VerifyArgs) -> Result<InsertionReport> {
             base_output.rows == adapter_output.rows
                 && base_input.rows == adapter_input.rows
                 && base_output.row_elements == output_dim
-                && base_input.row_elements == input_dim,
+                && base_input.row_elements == input_dim
+                && adapter_output.row_elements == output_dim
+                && adapter_input.row_elements == input_dim,
             "capture shape mismatch at {key:?}: base input {}x{}, adapter input {}x{}, \
              base output {}x{}, adapter output {}x{}; adapter expects {input_dim} -> {output_dim}",
             base_input.rows,
