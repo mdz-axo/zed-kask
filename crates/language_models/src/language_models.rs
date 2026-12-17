@@ -31,13 +31,18 @@ pub fn init(user_store: Entity<UserStore>, client: Arc<Client>, cx: &mut App) {
     let credentials_provider = client.credentials_provider();
     let registry = LanguageModelRegistry::global(cx);
     registry.update(cx, |registry, cx| {
-        register_language_model_providers(
-            registry,
-            user_store,
-            client.clone(),
-            credentials_provider.clone(),
-            cx,
-        );
+        if cfg!(feature = "memory-audit") {
+            // The audit registers only its scripted model. Built-in providers
+            // would fetch public model catalogs and pollute the measurement.
+        } else {
+            register_language_model_providers(
+                registry,
+                user_store,
+                client.clone(),
+                credentials_provider.clone(),
+                cx,
+            );
+        }
     });
 
     // Subscribe to extension store events to track LLM extension installations

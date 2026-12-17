@@ -17,6 +17,7 @@ path = "src/language_models.rs"
 doctest = false
 
 [features]
+memory-audit = []
 test-support = ["dep:cloud_llm_client"]
 
 [dependencies]

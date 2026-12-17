@@ -2178,58 +2178,64 @@ fn main() {
                         // demand.
                         // zed-kask: trusted native goal ingress is independent of turn
                         // ingestion, model readiness, and semantic-store availability.
-                        let memory_for_goals = memory_for_status.clone();
-                        let goal_embedding = embedding_port_for_ipc.clone();
-                        let goal_passphrase = passphrase.clone();
-                        let goal_registry = database_registry.clone();
-                        let goal_assessor_model =
-                            kask_settings.models.classifier_model_for_host().unwrap_or_default();
-                        let goal_embedding_model = kask_settings.effective_embedding_model();
-                        // Managed kata-kanban excludes HKASK_WEBID from its child
-                        // env, so bootstrap uses this canonical process default.
-                        // Pinned by mcp_created_goal_closes_from_distinct_native_session.
-                        // The projection-store read rides the same background
-                        // closure: a store that is down re-attempts its open there.
-                        let goal_host = cx
-                            .background_spawn(async move {
-                                kask_bridge::GoalHost::open(
-                                    hkask_types::WebID::anonymous(),
-                                    &goal_passphrase,
-                                    &goal_registry,
-                                    memory_for_goals.as_ref().and_then(|memory| {
-                                        match memory.goal_projection_store() {
-                                            Ok(store) => Some(store),
-                                            Err(error) => { log::warn!("Goal projection unavailable: {error}"); None }
-                                        }
-                                    }),
-                                    |messages, model| Box::pin(async move {
-                                        let port = kask_bridge::global_inference_port().ok_or_else(|| hkask_types::InferenceError::Generation("Goal assessor inference unavailable".into()))?;
-                                        port.generate_with_messages(&messages, &hkask_types::template::LLMParameters::default(), Some(&model), None).await
-                                    }),
-                                    move |model, passage, dimensions| {
-                                        let port = goal_embedding.clone();
-                                        Box::pin(async move {
-                                            let port = port.ok_or_else(|| hkask_types::EmbeddingGenerationError::NotConfigured("goal recall embedding unavailable".into()))?;
-                                            port.embed_with_dimensions(&model, &[passage], Some(dimensions)).await
-                                        })
-                                    },
-                                    goal_assessor_model,
-                                    goal_embedding_model,
-                                    embedding_dim as u32,
-                                )
-                            })
-                            .await;
-                        match goal_host {
-                            Ok(host) => {
-                                let host = std::sync::Arc::new(host);
-                                agent::set_native_goal_host(Some(host.clone()));
-                                if kask_settings.curator.always_on {
-                                    gpui_tokio::Tokio::spawn(cx, async move { host.run().await; }).detach();
-                                } else {
-                                    log::warn!("Goal drainer disabled by kask.curator.always_on=false; native closure remains available and pending work is retained");
+                        if cfg!(feature = "memory-audit") {
+                            // The audit measures the scripted workload; the
+                            // native goal host would add unrelated background
+                            // allocations.
+                        } else {
+                            let memory_for_goals = memory_for_status.clone();
+                            let goal_embedding = embedding_port_for_ipc.clone();
+                            let goal_passphrase = passphrase.clone();
+                            let goal_registry = database_registry.clone();
+                            let goal_assessor_model =
+                                kask_settings.models.classifier_model_for_host().unwrap_or_default();
+                            let goal_embedding_model = kask_settings.effective_embedding_model();
+                            // Managed kata-kanban excludes HKASK_WEBID from its child
+                            // env, so bootstrap uses this canonical process default.
+                            // Pinned by mcp_created_goal_closes_from_distinct_native_session.
+                            // The projection-store read rides the same background
+                            // closure: a store that is down re-attempts its open there.
+                            let goal_host = cx
+                                .background_spawn(async move {
+                                    kask_bridge::GoalHost::open(
+                                        hkask_types::WebID::anonymous(),
+                                        &goal_passphrase,
+                                        &goal_registry,
+                                        memory_for_goals.as_ref().and_then(|memory| {
+                                            match memory.goal_projection_store() {
+                                                Ok(store) => Some(store),
+                                                Err(error) => { log::warn!("Goal projection unavailable: {error}"); None }
+                                            }
+                                        }),
+                                        |messages, model| Box::pin(async move {
+                                            let port = kask_bridge::global_inference_port().ok_or_else(|| hkask_types::InferenceError::Generation("Goal assessor inference unavailable".into()))?;
+                                            port.generate_with_messages(&messages, &hkask_types::template::LLMParameters::default(), Some(&model), None).await
+                                        }),
+                                        move |model, passage, dimensions| {
+                                            let port = goal_embedding.clone();
+                                            Box::pin(async move {
+                                                let port = port.ok_or_else(|| hkask_types::EmbeddingGenerationError::NotConfigured("goal recall embedding unavailable".into()))?;
+                                                port.embed_with_dimensions(&model, &[passage], Some(dimensions)).await
+                                            })
+                                        },
+                                        goal_assessor_model,
+                                        goal_embedding_model,
+                                        embedding_dim as u32,
+                                    )
+                                })
+                                .await;
+                            match goal_host {
+                                Ok(host) => {
+                                    let host = std::sync::Arc::new(host);
+                                    agent::set_native_goal_host(Some(host.clone()));
+                                    if kask_settings.curator.always_on {
+                                        gpui_tokio::Tokio::spawn(cx, async move { host.run().await; }).detach();
+                                    } else {
+                                        log::warn!("Goal drainer disabled by kask.curator.always_on=false; native closure remains available and pending work is retained");
+                                    }
                                 }
+                                Err(error) => log::warn!("Native goal host not configured: {error}"),
                             }
-                            Err(error) => log::warn!("Native goal host not configured: {error}"),
                         }
                     }
                     Err(e) => {

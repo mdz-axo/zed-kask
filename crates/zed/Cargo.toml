@@ -13,7 +13,12 @@ workspace = true
 
 [features]
 tracy = ["ztracing/tracy"]
-memory-audit = ["agent_ui/memory-audit", "dep:bench_metrics", "mimalloc"]
+memory-audit = [
+    "agent_ui/memory-audit",
+    "dep:bench_metrics",
+    "mimalloc",
+    "language_models/memory-audit",
+]
 # LEAK_BACKTRACE=1 cargo run --features zed/track-project-leak --profile release-fast
 track-project-leak = ["gpui/leak-detection"]
 test-support = [
@@ -224,7 +229,6 @@ util.workspace = true
 uuid.workspace = true
 vim.workspace = true
 vim_mode_setting.workspace = true
-web_murmur.workspace = true
 web_search.workspace = true
 which_key.workspace = true
 workspace.workspace = true
