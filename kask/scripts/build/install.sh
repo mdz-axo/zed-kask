@@ -1041,11 +1041,11 @@ install_ardia_engine() {
         return 0
     fi
     log "Downloading the Ardia browser engine ($ARDIA_ENGINE_TAG, about 120 MB)..."
-    curl -fLSs -o "$archive_path.sha256" "$ARDIA_ENGINE_URL_BASE/$ARDIA_ENGINE_ARCHIVE.sha256" || {
+    curl "${CURL_BOUND_ARGS[@]}" -fLSs -o "$archive_path.sha256" "$ARDIA_ENGINE_URL_BASE/$ARDIA_ENGINE_ARCHIVE.sha256" || {
         log_error "Could not download the engine checksum"
         return 1
     }
-    curl -fLSs -o "$archive_path" "$ARDIA_ENGINE_URL_BASE/$ARDIA_ENGINE_ARCHIVE" || {
+    curl "${CURL_BOUND_ARGS[@]}" -fLSs -o "$archive_path" "$ARDIA_ENGINE_URL_BASE/$ARDIA_ENGINE_ARCHIVE" || {
         log_error "Could not download $ARDIA_ENGINE_ARCHIVE"
         return 1
     }
