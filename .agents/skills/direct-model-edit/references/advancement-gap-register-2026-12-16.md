@@ -112,6 +112,8 @@ inductive/probable, and no efficacy claim is certain.
 
 ## Adapter-aware capture follow-up (2026-12-17)
 
+Implementation commit: `ab8c7ed764` (13 files, +1290/-28).
+
 Scope: finish the uncommitted adapter-aware capture work, audit it, and
 remove the invalid insertion evidence. No efficacy experiment was
 registered or run. The interrupted Bonsai scale-1 probe was **not**
