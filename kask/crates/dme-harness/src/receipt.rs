@@ -68,8 +68,10 @@ impl AppliedMode {
 /// The probe renders the same message twice through `/apply-template`, once
 /// with the requested `enable_thinking` and once with its negation. Equal
 /// renders mean the template does not expose the mode; the applied mode is
-/// then unresolved. Different renders prove the template consumed the
-/// requested flag, so the applied value is the requested value.
+/// then unresolved. Different renders show the output depends on the flag;
+/// the applied value then follows the template's documented
+/// `enable_thinking` contract (an explicit semantic assumption, not a
+/// second observation).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModeEvidence {
     pub method: String,

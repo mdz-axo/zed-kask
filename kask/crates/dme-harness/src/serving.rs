@@ -271,9 +271,10 @@ impl Serving {
 
     /// Render the prompt and establish the applied mode from server-side
     /// evidence: the same message is rendered with `enable_thinking` and its
-    /// negation. A template-sensitive render proves the flag was consumed;
-    /// an identical render is an explicit `unresolved` mode, never a copy of
-    /// the requested configuration.
+    /// negation. A template-sensitive render shows the output depends on the
+    /// flag; the applied value then follows the template's documented
+    /// contract. An identical render is an explicit `unresolved` mode,
+    /// never a copy of the requested configuration.
     pub fn render_prompt_observed(
         &self,
         user_content: &str,

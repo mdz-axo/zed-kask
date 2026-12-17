@@ -13,7 +13,7 @@ Research run for the recency/Ollama re-check: `843cea6f22d01cd1`.
 
 | Gap | Disposition | Closure evidence / next falsifier |
 |---|---|---|
-| G1 serving-mode truth | **closed-with-evidence** | `probe` writes `enable_thinking_requested`, a distinct `enable_thinking_applied` (boolean or `"unresolved"`) and the A/B render hashes. `resolve_applied_mode` is the only derivation; unresolved/mismatched modes refuse mode-sensitive gates (`M1`–`M4` cases plus a jq-derived test). Live Nanbeige rows show requested false, applied false, `template_sensitive: true` with different requested/alternate hashes. |
+| G1 serving-mode truth | **closed-with-evidence** | `probe` writes `enable_thinking_requested`, a distinct `enable_thinking_applied` (boolean or `"unresolved"`) and the A/B render hashes. `resolve_applied_mode` is the only derivation; unresolved/mismatched modes refuse mode-sensitive gates (`M1`–`M4` cases plus a jq-derived test). A boolean applied value means the render depends on the flag and the value follows the template's documented `enable_thinking` contract — a named semantic assumption, not a second observation. Live Nanbeige rows show requested false, applied false, `template_sensitive: true` with different requested/alternate hashes. |
 | G2 gate integrity | **closed-with-evidence** | `dme-harness gate --gate <g> --input role=path … --out <receipt> [--env-out <env>]` runs `dme-measure.jq` and the Lisp form; `gate --verify` re-hashes inputs, form, measuring module, env and result. Tests fail on a hand-edited env, changed rows, wrong-summary rows, and an unresolved mode. Real DME-0 receipts: `gate/dme0-scale-{0,1,2}.receipt.json`; `gate --verify` returned `verified`. |
 | G3 conformance producer / DME-1S | **closed-with-evidence** | `conformance` labels rows from `conformance_arm`, validates same ids/seeds/gold/caps, computes shares, and runs `dme-1s.lisp`. Rule `correct_complete-v1` is explicit, novel/exploratory and provenance-bearing; missing/mismatched arms are refused. Tests cover unlock/present routes and missing labels. |
 | G4 capture/runtime verification | **closed-with-evidence** | In-tree tests: 801/2501-token chunk bookkeeping → 802/2502-token live captures with 8 rows per prompt, one prompt+step row per site/layer and exact `rows*row_elements*4` bytes; duplicate ids, unsafe names, callback failure, failed-receipt non-consumability; adapter load/path/scale 0/1/2 receipts; byte-level direct/adapter comparison on F16/BF16/Q8_0. Live long capture: `capture/nanbeige43-long/` (manifest `367632b3…`, status ok, 16 rows, `prompt_binding: unbound_manual`). Runtime receipts: `adapter/nanbeige43-l15-ffn-down.adapter-receipt.json`, `matrix/{gemma4-l0-ffn-down,bonsai-l0-ffn-down,inkling-l0-attn-output}.adapter-receipt.json`; each is `runtime_verified` with scales `[0,1,2]` and scale-0 omission. |
@@ -80,3 +80,17 @@ on missing/non-boolean values; token-id parity self-asserted; conformance
 allowed mixed config/model bindings; the pre-emit test bypassed the gate
 runner). All four were fixed and focused tests were re-run. The second
 pass returned **NO_BLOCKERS**.
+
+A separate grill-me examiner asked three mechanism/rationale questions.
+Q2 (gate integrity) and Q3 (token parity/runtime receipts) graded Solid;
+Q1 (applied-mode semantics) graded Partial because the documentation
+claimed more than the A/B evidence showed. The fix is this revision:
+the boolean applied value now explicitly carries the template-contract
+assumption in `receipt.rs`, `serving.rs`, SKILL.md and this register.
+The essentialist pass found no artifact to remove: G1 complexity
+reappears without the gate runner (the model would again carry the env),
+G2 public functions stay within the seven-function guideline, and G3
+found no one-implementor trait, pass-through wrapper or single-type
+generic. Logic routing used LOG-1 for claim labels: gate/verdict claims
+are deductive only relative to their files, runtime generalizations are
+inductive/probable, and no efficacy claim is certain.
