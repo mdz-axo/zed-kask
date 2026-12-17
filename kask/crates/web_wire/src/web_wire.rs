@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Engine-independent wire types for the mediated web surface.
 //!
 //! These types carry no GPUI or zed-kask dependency so agent-facing tooling

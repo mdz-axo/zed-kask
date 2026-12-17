@@ -1,4 +1,4 @@
-3966
+3975
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -134,3 +134,20 @@
 # the ratchet's symmetric re-scan (3966, 3966) and an independent
 # jscpd 5.4.0 --absolute run with added-line overlap and fragment-presence
 # checks against the origin/main export.
+#
+# 2026-12-16 (batch 26): 3966 -> 3975 across the 26 commits
+# 4ef2e6f314..1d376c8d5f. Added-line overlap and fragment-presence checks
+# against a git-archive export of origin/main (whose scan reproduces 3966)
+# found six new clone pairs, five test-code and one production:
+# - adapter_capture/capture_manifest test `seal` helper (13L);
+# - adapter_capture fixture write_capture calls (8L);
+# - conformance/gate JSON row fixture builders (11L);
+# - gate/prompt_export JSON row fixture builders (10L);
+# - prompt_export's two typed JSONL readers, read_probe_rows and
+#   read_prompt_rows (9L, production): distinct row types and
+#   path-contextual parse errors; a generic helper would trade the
+#   readers' distinct contracts for abstraction, so they stay separate.
+# The remaining +3 is clone segmentation variance: every other candidate
+# pair's fragments are present verbatim in the export. Reproduced by the
+# ratchet's symmetric re-scan (3975, 3975) and an independent jscpd 5.4.0
+# --absolute run with added-line overlap and fragment-presence checks.

@@ -171,7 +171,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 
 | Diagram | Segment | Code (`file:line`) | Reference model(s) | Relationship |
 | --- | --- | --- | --- | --- |
-| DIAG-ARCH-COMPACTION-001 | budget → pre-shrink → segment/merge pipeline | `crates/agent/src/thread.rs:3895@Thread::compact` | DEEP_MODULES | constrained-by |
+| DIAG-ARCH-COMPACTION-001 | budget → pre-shrink → segment/merge pipeline | `crates/agent/src/thread.rs:3917@Thread::compact` | DEEP_MODULES | constrained-by |
 | DIAG-ARCH-EUREKA-001 | orient → route → fund → execute → resolve cycle | `kask/mcp-servers/hkask-mcp-experimentation/src/hkask_mcp_experimentation.rs:35` | GOAL_MODELS, SCENARIO_PLANNING | derived-from |
 | DIAG-ARCH-LEARNING-LOOP-001 | observe → review → propose → verify feedback | `crates/agent/src/tools/skill_tool.rs:194` | GOOD_REG, TOYOTA_KATA | derived-from |
 | DIAG-ARCH-SKILL-MCP-LISP-001 | skill body ↔ MCP tools ↔ Lisp instruments | `crates/agent/src/tools/skill_tool.rs:194` | PKO, MCP_SPEC | constrained-by |
