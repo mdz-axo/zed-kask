@@ -136,7 +136,8 @@ Initial research note and index entry: `c7246589e5`. Trainer reconnaissance:
 record: `dc7f3d36fc29ccd14775dee9e979fadf4820296a`. Calibration v2
 attempt-bound stop: `90f696bcbfe100a4093e166008f64058a732ae42`. Each commit
 is pathspec-scoped; concurrent `dme-harness` edits remain unstaged and
-uncommitted by this program.
+uncommitted by this program. Operator acceptance and program stop:
+`df0386438443d847ba79e37f23a2016f1f64500c`.
 
 ## Artifact map
 
