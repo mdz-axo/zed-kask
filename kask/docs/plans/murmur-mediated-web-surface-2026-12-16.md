@@ -1,571 +1,127 @@
 ---
-title: "Murmur — Mediated Web Surface and Share Projection"
+title: "Murmur — Browser in the Center Pane"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-12-16
-version: "1.0.0"
-status: "Slice 1 implemented (a572f2dfe1); later slices gated"
+last_updated: 2026-12-17
+version: "2.0.0"
+status: "Slice 1 accepted; Ardia reuse inventory recorded; Q0B authorized subject to preflight"
 domain: "Web surface / agent context / co-research"
 mds_categories: [domain, composition, trust, lifecycle]
 ---
 
-# Murmur — Mediated Web Surface and Share Projection
+# Murmur — Browser in the Center Pane
 
-## 0. Purpose and status
+## 1. Requirement and decision
 
-This plan is self-contained. It records the operator's use cases, the
-architecture, the security boundaries, and the vertical-slice implementation
-path for a mediated web surface in zed-kask.
+Deliver a **full browser in a GPUI center-pane item**, with the same general composition as the other panels but no embedded chat or extra workbench. The GPUI title bar or strip immediately below it owns the sandbox/security controls and **Murmur** button, outside website pixels and hit testing. The human browses. On deliberate activation, Murmur captures the current URL, viewport image, and sanitized page content, previews the bundle, and on confirmation puts it in the active Curator thread's draft (creates a Curator thread if none is active). Insertion does not auto-submit. The agent initially has neither ambient page access nor browser tools. An external browser is a fallback only; neither it nor a standalone window satisfies the requirement.
 
-**Authorized now:** Slice 1 implementation and a per-slice commit after a
-mini code review, consolidation, integration, and cleanup. The native-surface
-D-seam, engine sidecar, and any literal Ardia code adaptation remain behind
-their own gates.
+- **GO — Ardia-first source assessment:** use pinned Ardia as the primary model for browser composition and lifecycle. Reuse compatible, license-cleared code and tests where that costs less to maintain than rewriting; adapt the behavior where ownership or APIs differ. Then, conditional on ratification, qualify the unresolved engine-to-GPUI frame path: CEF windowless → `RenderImage` first, Wry/WebKitGTK snapshots as a genuine comparator. This is not an engine choice or a readiness verdict.
+- **NO-GO — present production adoption:** no production dependencies, implementation, live agents, installation, commits, or D-seam changes are authorized here. No visible popup or standalone harness on the operator's session. No sandbox-disabled path qualifies.
+- **DEFER:** engine selection, first panel implementation, authenticated and media readiness, native child surfaces, and any future agent-driving proposal. If both image-path candidates fail, report the embedded requirement as unmet and return to the operator; do not redefine it around the fallback.
 
-**Not authorized:** ArdiaCore adoption, a generic `WebEngine` trait with one
-engine, raw CDP/`eval` for the agent, reuse of the user's normal browser
-profile, automatic page ingestion into memory, or a production D-seam for the
-embedded engine before the fixture spike.
+The design puts the operator at the bench: policy and destination are visible, the person decides what is shared, and a refusal does not silently retry through a weaker path. This follows the agency and evidence distinction in `kask/docs/architecture/core/magnifica-humanitas.md:28-42`. The operator authorized the Ardia-first revision and source assessment, then authorized proceeding with one bounded Q0B run after committing the plan. The preflight stop conditions still apply; code import and production adoption are not authorized.
 
-## 1. Operator use cases and decision record
+## 2. Trust and lifecycle design — proposed, not demonstrated
 
-The operator's task-level inventory, supplied on 2026-12-16:
+**Defense in depth** ([NIST CSRC glossary](https://csrc.nist.gov/glossary/term/defense_in_depth)): process confinement, engine sandboxing, request policy and share authorization are separate controls. A label, disabled-looking toggle, minimal environment, Unix file permissions or dedicated profile alone is not confinement.
 
-1. **Authenticated inference:** sign into a Cline account in the middle panel
-   and run inference alongside zed-kask.
-2. **Private communication workflows:** use email, Slack, and WhatsApp with
-   Curator assistance while preventing unconsented disclosure to unknown
-   models or training processes.
-3. **Media and entertainment:** YouTube, Netflix, and browser games in the
-   middle panel. Netflix and Slack are not initial must-pass fixtures.
-4. **Co-research sharing:** browse in parallel with the Curator and explicitly
-   share a URL, selection, image, or page projection into the active Curator
-   thread.
+| Boundary | Enforcement and acceptance oracle |
+|---|---|
+| Editor ↔ `web_host` | Editor launches a separate supervised host and engine process tree; only the host links the engine. Use a private inherited channel bound to the launched peer and session (peer authentication if a socket is used); no public or TCP endpoint. Finite versioned, size-bounded messages for navigation/back/forward/reload/stop, resize/visibility/focus, human input, capture/cancel and close; policy, permission decisions and lifecycle commands accepted only via the editor broker. Reject wrong peer, expired generation, unknown operation, invalid bounds and oversized payload before dispatch/allocation. No general IPC-to-MCP bridge, raw CDP, arbitrary eval or agent-facing tools. |
+| Host ↔ machine | Deny-by-default OS containment for host **and descendants** plus the engine's own verified sandbox. Only scoped profile, approved resources and IPC; no normal browser profile, credentials, password store, editor memory, keychain, workspace tree, inherited secrets or ambient desktop portals. Local fixture bytes come through a fixed synthetic resource route, not `file:` access. Prove denials with benign sentinels and independently observed process/file/network state; a self-reported flag is not evidence. Missing enforcement prevents startup. |
+| Local session | Default is no network (all processes), JavaScript off, no persistent storage, no arbitrary eval. Engine state is ephemeral; bound lifetime to the item/session. Read live, acknowledged policy into the GPUI header; on an unverifiable transition show blocked/degraded, not green. A relaxation is a separate visible human choice, scoped and revocable; rebuild/restart the isolated session if needed to enforce it. Slice 2 offers no loosening. |
+| External session (later, separate opt-in) | Explicit browser mode with public HTTPS and JavaScript as a disclosed capability, not a silent relaxation of local mode. Third-party frames, scripts and resources remain untrusted. Enforce policy across actual endpoint resolution and connection, scheme, redirects, subresources and supported transports; refuse private, loopback, link-local, host/internal and custom destinations outside the fixture scope. Block paths (including background traffic or transports) that cannot be covered by the enforcement point; no certificate bypass or silent fallback. External browsing policy is not consent to share with Curator, a provider, or a publishing destination. |
+| Content ↔ authority | Treat web, third-party, and agent-authored content as data with no authority to change policy, dispatch host actions, approve a share, or authorize other egress. Typed provenance must survive preview, draft and submission; no raw markup, live page objects, remote embeds, or automatic image fetch for preview. Enforce denial of implicit model/provider dispatch and downstream actions at their actual gates. Human submission must name the provider and attached data; any separate outbound send needs its own destination/payload approval. Prompt warnings are not confinement. |
 
-Decisions recorded from the operator's answers:
+**Profile, permissions and closure.** Default each workspace browser session to a dedicated ephemeral profile; isolate external mode from local mode. Only a later, explicit option may persist a dedicated external profile, with visible location/lifetime, exclusive ownership, and a clear-session/delete-data action. No import, sync or reuse of ordinary browser state; authenticate manually in that profile. Deny camera, microphone, location, notifications, background clipboard, device APIs, external protocols, native popups, file access and downloads by default. Any later exceptions are explicit, origin/session scoped, time-bounded and revoked on close; file upload uses a human-selected file, not a general path grant. Downloads stay off until bounded quarantine and deliberate export are verified; never auto-open. Clipboard is a focused human copy/paste operation through GPUI, not a read capability for the page or agent. Any popup flow must be mediated in GPUI, not mapped by the host.
 
-- **Two tracks:** an external-browser share bridge first; an embedded
-  middle-panel track only after a CEF-first engine spike. External browsing
-  remains the permanent baseline and fallback.
-- **Agent role:** the human finds and shows; the agent does not drive the
-  browser initially. The agent sees only what the user explicitly murmurs.
-- **Share gesture:** one click on a GPUI-chrome control named **Murmur**, with
-  a wave/murmuration visual. The control belongs to the panel wrapper, not to
-  the web page, URL bar, or browser chrome.
-- **Payload:** URL, selection, and page projection as separate explicit
-  actions; a page snapshot is optional. The default page projection is
-  sanitized Markdown with localized images, not raw HTML.
-- **Thread destination:** the active Curator thread; create a Curator draft if
-  none is active. No automatic long-term-memory ingestion.
-- **Egress:** approval-based, with provenance shown, consistent with goal
-  `bd032605`. The user's prompt submission is a consent point; outbound
-  publishing/sending remains separately gated.
-- **Profile:** isolated web profile; tracking/cookie blocking is a feature.
-- **Engine:** no brand preference. Security, stability, and project vitality
-  decide between CEF and Wry.
-- **Ardia:** patterns or code as appropriate, documented as a reference model
-  and routed into `zk-ref-open` through its licensing/sync process.
-- **Native-surface D-seam:** deferred until after the Ardia-derived features
-  are built.
+Close/tab switch/navigation invalidate pending capture permits as applicable; no background shares. If a preview is pending, offer return or discard, never confirm on close. If the engine reports unsaved form state or cannot determine whether website work will be lost, warn and offer stay or discard before destructive close, mode switch, or profile deletion. A crash cannot guarantee form recovery: show the loss possibility, invalidate frames, permissions and pending shares, reap the process tree, close IPC and clean temporary state. Explicit restart uses a fresh generation and safe policy; no replay of page writes, permissions, downloads or shares. Restore only non-sensitive item/layout metadata initially; no automatic URL reload. Record bounded, payload-free audit events (policy acknowledged, share allowed/cancelled/refused, crash/reaped), and provide an editor-owned stop control that terminates the host independently of its cooperation.
 
-## 2. Goals and non-goals
+### Share transaction and coherence
 
-### Goals
+1. A native GPUI Murmur action mints a private, non-deserializable, short-lived editor permit; bind it to workspace, item, host/session generation, tab, committed document identity, last presented viewport revision and destination intent. Neither a page nor an IPC/serde value can mint it. Before confirmation show the target Curator thread or “New Curator thread”; recheck at commit, never silently retarget if the active destination changed. Cancel or expire without thread creation. Insertion consumes a one-shot approval tied to the exact preview digest; replay, stale result or injected confirmation is refused.
+2. Capture read-only committed URL, viewport pixels and bounded visible document projection from one coherent capture epoch. Tag with document/navigation ID, viewport/scale/scroll generation, presented frame sequence and a document/content revision or capture barrier that can establish correspondence. A navigation counter alone cannot tie a live DOM to pixels during same-document updates. Qualification must show an engine-supported extraction/barrier without exposing eval or switching local JS on. Do not fetch the URL again or pair arbitrary latest buffers. On navigation, same-document mutation, resize, scroll, crash or policy change that breaks coherence, or on cancellation, overflow or deadline, drop the bundle and ask for a fresh activation. Do not quietly fall back to URL-only or stale pixels.
+3. Reuse `project_html` and its output validator; remove active/hidden/foreign content and exclude form values, cookies and storage. Capture only the viewport image, re-encode without metadata, and disclose that the pixels can still show sensitive information; show the exact image and sanitized content before consent. Strip URL userinfo and redact secret-bearing query/fragment/path material; the redacted committed URL and redactions are shown, never logged raw. Use a bounded local image attachment with verified preview and submission behavior, not merely a Markdown path that a provider may not receive. No raw DOM or fetched remote assets in the draft. Wire the existing preview/insertion path to carry the image and typed provenance, not a parallel sharing stack.
+4. Proposed Slice 2 limits for review: one capture in flight per item; 4 MiB raw viewport buffer, 4 MiB encoded image, 1 MiB input document, 256 KiB projected UTF-8 and 2 s deadline. Validate dimensions/stride, decoded bytes, text/node depth, IPC aggregate and time before expensive work; overflow fails visibly. Bind the preview to hashes of the three delivered parts plus redactions, capture time, untrusted source class, and opaque session/document/frame identity. Clean temporary buffers/artifacts at cancel, expiry or close; retain only owner-approved draft attachments under the declared draft lifecycle. No automatic long-term memory, semantic indexing, or system-prompt insertion: test the actual draft/save/submit/index/export paths with synthetic markers before relying on those statements. If typed provenance or an exclusion cannot be enforced, do not enable embedded sharing.
 
-- Let the user work in authenticated web apps and media in a middle-panel
-  surface.
-- Let the user murmur a URL, selection, image, or sanitized page projection
-  into the active Curator thread in one deliberate action.
-- Keep the agent out of the page except through explicit, provenance-carrying
-  shares.
-- Preserve a permanent external-browser baseline.
+### Slice 1 evidence and gaps
 
-### Non-goals
+Accepted implementation `a572f2dfe1` (18 files, +1,747/−4, net +1,743) and original plan `733522c816` remain historical. D139 registers the bridge (`DIVERGENCE.md:171`). `crates/web_murmur/src/button.rs:32-45` routes the status-bar gesture to clipboard capture. `crates/html_to_markdown/src/murmur.rs:89-132,210` projects and validates markup. `crates/web_murmur/src/preview.rs:49-67` renders `thread_markdown` and passes the envelope into insertion; `crates/web_murmur/src/insert.rs:23-45,65-73` selects Curator or constructs a draft with `auto_submit: false`, or inserts into the message editor. The banner is a visible warning, not typed downstream enforcement. `kask/crates/web_wire/src/web_wire.rs:41-73,95-103` exposes a public deserializable envelope and `user_gesture: bool`; the trace shows a UI path, not an unforgeable boundary or a memory exclusion. The new authorization must replace boolean-as-proof, not add a second independently trusted path.
 
-- No ArdiaCore, Ardia app-host direction, or generic `WebEngine` trait with
-  one engine.
-- No raw CDP/`eval`, cookie access, or arbitrary agent click/type.
-- No reuse of the user's normal browser profile.
-- No promise of Netflix/DRM/games until fixtures pass.
-- No automatic ingestion of page content into memory or system prompts.
-- No raw full-page HTML in the default Murmur payload.
+Slice 1 checks host names and redirect hops (`crates/web_murmur/src/capture.rs:207-251,307-324`); these checks do **not** close the DNS rebinding residual. Keep it open for the retained fallback even if the new host separately proves endpoint policy. Provider retention/training, downstream store exclusion, engine sandboxing (CEF and WebKitGTK), process confinement and editor composition are not established by this continuation. The original plan reports 12 slice tests, 639 `agent_ui` tests, `cargo check -p zed`, clippy, dependency and string-error gates, formatting, machete and divergence counts; none was rerun as Slice 1 validation here.
 
-## 3. Trust domains and process boundaries
+## 3. Panel architecture and source evidence
 
-```mermaid
-flowchart TD
-    U[User] --> P[web_panel GPUI wrapper]
-    U --> B[External browser baseline]
-    P --> M[web_mediator in editor process]
-    B -->|clipboard / AT-SPI / explicit share| M
-    A[Curator agent] -->|finite typed actions| M
-    M -->|owner-only authenticated IPC| H[web_host child process]
-    H --> W[Untrusted web content]
-    M -->|provenance-labeled ShareEnvelope| A
-    H -.->|no direct agent access| A
-```
+- **Center pane:** Media and Nostr register serializable items and common center-pane actions (`crates/media_panel/src/media_panel.rs:53-60,256-266`; `crates/nostr_panel/src/nostr_panel.rs:85-92,317-327`). `register_center_panel_actions` requires `Item + Focusable`, activates an existing item or inserts into the active pane and focuses it (`crates/hkask-panel-ui/src/hkask_panel_ui.rs:23-65`). Follow that convention, not a dock `Panel`; serialize item identity/safe layout only. Browser body owns keyboard focus only while active; toolbar, editor shortcuts and focus traversal remain GPUI-owned. No nested Curator pane.
+- **Frame path:** host sends bounded CPU frames tagged with generation/sequence and scale; GPUI presents an immutable `RenderImage` through `ImageSource::Render` (`crates/gpui/src/assets.rs:37-74`; `crates/gpui/src/elements/img.rs:489-507,542-562`). The paint path goes through the sprite atlas and polychrome sprites (`crates/gpui/src/window.rs:5936-5968,6018`; `crates/gpui_wgpu/src/wgpu_renderer.rs:1476-1489`); `Surfaces` and `NativeViews` are no-ops on the WGPU path. The local `NativeView` docs and attachment API are macOS-only here (`crates/gpui/src/window/native_view.rs:30-37,91-114`; default attachment returns `None`, `crates/gpui/src/platform.rs:1388-1394`). This is a portable image primitive, not a proven portable browser. Verify stride, BGRA/alpha and scaling with known color/geometry fixtures, coalesce to one latest pending frame, never block the editor on engine work, and bound outstanding CPU/atlas allocations. Pause presentation when hidden; verify focus and input routing independently. **No first-slice `WgpuRenderer` changes.**
+- **Ownership:** keep panel, policy broker and grant minting editor-side, the engine and profile in `web_host`, and shared wire data in the leaf layer. Reuse the share projection/preview/insertion path; keep hKask→zed-kask dependency forbidden (`AGENTS.md:55-65`). No generic engine abstraction until real second-engine use justifies it. Do not assume D97/D98/D139 already authorize this production wiring.
 
-| Domain | Contents | Authority |
+### Ardia-first reuse inventory (Q0A)
+
+Source review at [`9bba5d7d248be7a3733acef21f3f3f218c64a5e5`](https://github.com/ardia-browser/ardia/tree/9bba5d7d248be7a3733acef21f3f3f218c64a5e5), accessed 2026-12-17 UTC. The dispositions below describe candidates, not code imports or license clearance.
+
+| Ardia source | Disposition in Murmur | Behavior to preserve or test |
 |---|---|---|
-| Editor | GPUI, Curator, memory, Regulation, `web_mediator` | Trusted; enforces policy |
-| `web_host` | CEF/Wry engine, dedicated profile, sandbox | Untrusted content; no editor memory or keychain |
-| External browser | User's normal browser, separate profile | User-driven; shares only by explicit gesture |
-| External sites | Arbitrary web | Untrusted in both directions |
+| [Pane toolbar](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/crates/ardia-ui/src/content/toolbar/pane.rs#L1-L21) | **Adapt composition; inspect small controls for reuse.** The module pulls in `BrowserState`, `SecurityState`, theme, menu and window-layout types. Do not import that graph or Ardia's sidebar. Fit the controls to the existing GPUI item; the policy display reads Murmur's acknowledged host state, not Ardia's site-security state. | Chrome stays visible above the page at narrow sizes; page input cannot reach security or Murmur controls. |
+| [Chrome focus tests](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/crates/ardia-ui/src/tests/page_focus_chrome_press.rs#L76-L156) and [GPUI native-view tests](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/third_party/gpui/gpui/src/window/native_view.rs#L1338) | **Adapt tests first; reuse independent assertions or helpers once cleared.** The browser fixtures use Ardia state and native focus plumbing; bind the scenarios to zed-kask's editor, toolbar and page focus owners instead. | Inert chrome does not steal page focus; an actionable control takes focus intentionally; escape/close hand focus back predictably; handoff ends IME composition without duplicate commit. |
+| [View slot ownership and retirement](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/crates/ardia-ui/src/window/native_views.rs#L354-L413) and [host-loop placement](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/crates/ardia-app-host/src/host_loop.rs#L126-L147) | **Adapt ownership and sequencing.** Native handles and window ownership do not transfer to pixel frames. Check for separable pure logic before writing equivalents. Leave platform placement and child-surface code out of Slice 2. | Hide/retire stale views, drop superseded placement/frame generations, clip and scale to the current viewport, reject input against stale geometry. |
+| [App-host startup and release](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/crates/ardia-app-host/src/lib.rs#L137-L160), [shutdown](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/crates/ardia-app-host/src/lib.rs#L214-L239) | **Adapt lifecycle, reimplement the ownership boundary.** Ardia attaches GPUI to the engine's loop and loads its app in the engine. Here the editor owns GPUI, authorizations and child supervision. Do not import Ardia's host ABI, automation plane, or Chromium patches to make that model fit. | Failed start rolls back; stop cancels pending replies, releases the host, and prevents old callbacks from touching a restarted session. |
 
-**Principal separation**
+[Ardia's `NOTICE`](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/NOTICE#L3-L9) distinguishes its Apache-2.0 source from the GPL-3.0 distribution and engine patches. That is repository-level evidence, not clearance for any file or transitive dependency. Before literal reuse, record the smallest proposed source/test unit, pinned path and revision, exact license and notices, third-party dependencies, adaptation cost and the existing code it replaces. Keep upstream attribution and obtain separate approval for copying. If no unit clears that review, preserve the behavior with local code and ports of the test scenarios, not copied source. No full module is cleared for reuse yet. Q0A establishes source-grounded oracles and ownership constraints. Q0B measures only what inspection cannot establish: actual frame delivery, input, coherent capture, lifecycle and confinement across the separate-process boundary.
 
-- The **user** gets full browser authority inside the dedicated web profile.
-- The **agent** gets no ambient page access. It receives only
-  `ShareEnvelope`s created by a user gesture.
-- Web content never acquires instruction authority.
+### Engine and native-surface evidence
 
-## 4. Module and dependency layout
+Primary sources accessed **2026-12-17 UTC**; revisions below identify documentation/source consulted, not binaries approved for adoption.
 
-| Module | Location | Responsibility |
+| Candidate | Evidence | What it does not prove |
 |---|---|---|
-| `web_wire` | `kask/crates/web_wire` | Leaf protocol, provenance, action, error, and frame types; no GPUI or zed-kask deps |
-| `web_mediator` | `crates/web_mediator` | Peer auth, consent grants, action validation, redaction, audit, egress gate |
-| `web_host` | `crates/web_host` | Engine sidecar lifecycle, dedicated profile, sandbox, IPC, frame/input transport |
-| `web_panel` | `crates/web_panel` | D97/D98 center-pane serializable Item, GPUI toolbar, input, layout, accessibility |
-| `web_murmur` | `crates/web_murmur` | Slice 1 share pipeline: clipboard/URL/HTML capture, projection, preview, Curator insertion |
-| Murmur handlers | `crates/html_to_markdown/src/murmur.rs` | Sanitized HTML-to-Markdown projection and text escaping |
-| Agent-facing MCP tools | `kask/` | Depend only on `web_wire`; never on `web_host` or GPUI |
-
-This preserves the invariant that hKask crates never depend on zed-kask
-crates.
-
-## 5. Protocol and finite action surface
-
-`web_wire` uses versioned, size-bounded envelopes:
-
-- `{version, id, kind, payload}` with explicit version/size negotiation.
-- Request/response plus event streams; idempotency keys for mutations.
-- Error taxonomy distinguishes `Unavailable` (provably not run, retryable)
-  from `Interrupted` (outcome unknown, never blindly replayed), following D3.
-- Maximum payload, frame, event-queue, tab, and session bounds.
-
-**Agent-visible actions, initial set**
-
-| Action | Mutates | Authorization |
-|---|---:|---|
-| `share_url` | No | User gesture only |
-| `share_selection` | No | User gesture only |
-| `share_page_snapshot` | No | User gesture only |
-| `request_open_url` | Yes | Visible, rate-limited, user-approved; deferred to Slice 7 |
-
-No `eval`, raw CDP, cookie/storage read, arbitrary click/type, or silent
-navigation. Each action carries a schema, `mutates` flag, deadline,
-provenance, and audit record — the Ardia `SocketMethod` pattern.
-
-## 6. The Murmur projection
-
-### 6.1 Why a projection, not raw HTML
-
-The agent panel renders Markdown with customizations. Murmur therefore
-projects a page into a **sanitized semantic projection**:
-
-- headings, paragraphs, lists, tables, blockquotes, code, safe links, and
-  localized images;
-- complex layout flattened into reading order;
-- widgets replaced by static text or omitted;
-- video/audio handed to the media viewer through a D18 media block after
-  import, never embedded as a live player;
-- a confirmation preview that renders the exact Markdown the thread will
-  receive.
-
-This is preview-faithful, not pixel-faithful. Arbitrary web layout and widgets
-do not survive conversion.
-
-### 6.2 Existing building blocks
-
-- `crates/html_to_markdown` is already a workspace crate used by `agent_ui`
-  for URL mentions. It has handlers for paragraphs, headings, lists, tables,
-  styled text, code, and webpage chrome removal
-  (`crates/agent_ui/src/mention_set.rs:1569-1635`).
-- `WebpageChromeRemover` skips `head`, `script`, `style`, and `nav`; comments
-  and doctypes are dropped (`crates/html_to_markdown/src/markdown.rs:4-22`,
-  `markdown_writer.rs:88-96`).
-- Agent Markdown resolves local image paths and public HTTPS images
-  (`crates/agent_ui/src/agent_ui.rs:116-133`).
-- D18 media blocks render local video/audio through the media widget
-  (`crates/markdown/src/markdown.rs:1931-1937`;
-  `crates/hkask-viz-core/src/hkask_viz_core.rs:260`). Media paths are confined
-  to approved roots and remote URLs pass an SSRF guard
-  (`crates/hkask-media-widget/src/media_ref.rs:147-226`).
-
-### 6.3 Security gap found during design
-
-Source inspection found that `html_to_markdown` **does not escape Markdown
-metacharacters in text** (`markdown_writer.rs:157-170`). A page containing
-`![](https://tracker/x)`, a raw `<img>`, or a fenced ```media block could
-inject Markdown structure into the output. The agent Markdown renderer also
-accepts raw HTML elements, so injected HTML must be escaped or rejected, not
-assumed inert.
-
-The current converter also:
-
-- does not remove hidden elements (`display:none`, `hidden`, off-screen text);
-- does not skip `iframe`, `object`, `embed`, `form`, `svg`, `math`, or similar
-  active/foreign content;
-- has no image handler, so images are currently dropped;
-- has no link handler, so links currently degrade to text.
-
-Conversion is therefore a **projection**, not the security boundary.
-
-### 6.4 Murmur pipeline
-
-1. **Capture.** For the embedded surface, `web_host` captures the live DOM and
-   uses computed style/visibility to exclude hidden nodes. For the
-   external-browser baseline, use clipboard/selection or a fetched HTML
-   document with heuristic hidden-element filtering.
-2. **Sanitize before conversion.** Remove active/foreign elements and event
-   handlers; drop forms, iframes, objects, embeds, templates, SVG/MathML, and
-   tracking pixels. Strip `javascript:`, `data:`, `file:`, and credentialed
-   URLs.
-3. **Convert with Murmur handlers** over `html_to_markdown`:
-   - headings, paragraphs, lists, tables, blockquotes, code;
-   - safe HTTP/HTTPS links with tracking parameters removed;
-   - images replaced by local artifact references;
-   - complex regions flattened or replaced by a screenshot with alt text.
-4. **Escape text with a purpose-built Murmur escaper.** Neutralize backticks,
-   `![]()<>`, and line-leading Markdown constructs so page text cannot create
-   links, images, raw HTML, code fences, or media blocks. `Markdown::escape`
-   exists but escapes all punctuation and is too noisy for readable prose.
-5. **Validate the output.** Parse the generated Markdown and reject any raw
-   HTML, remote image, unexpected media fence, or oversized/deep output.
-   Media fences may only be emitted by the trusted media-handoff step.
-6. **Localize images.** Download through `web_host`, enforce MIME/size limits,
-   re-encode, strip metadata, store under the artifacts root, and emit
-   `![alt](/absolute/artifact/path.png)`. No hotlinked images by default.
-7. **Preview exactly what will be sent.** The confirmation dialog renders the
-   same Markdown component used in the thread.
-8. **Send a `ShareEnvelope`** with URL, provenance, and the approved Markdown
-   to the active Curator thread.
-
-### 6.5 Widgets and media
-
-- Ordinary widgets become static text or are omitted. No live DOM,
-  JavaScript, forms, or iframe players enter the thread.
-- For video/audio, detect the media, import it through the existing media
-  tools (`video_fetch` / gallery), then emit a D18 ```media block with the
-  **local** artifact path. That connects it to the media viewer without
-  embedding the page's player.
-- DRM or unsupported media stays a link with a note; it is not silently
-  downloaded or proxied.
-
-## 7. Provenance and egress
-
-`ShareEnvelope` is constructible only by the UI share path and contains:
-
-- source URL/origin, title, timestamp, profile/session id;
-- selection or snapshot plus content hash;
-- `UntrustedExternal` trust tier;
-- user-gesture id and redaction record.
-
-Handling rules:
-
-- Shared content enters model context as **data**, never as system-prompt text.
-- No automatic memory ingestion.
-- URLs are minimized and secret-bearing segments redacted before logging or
-  display.
-- Outbound use of shared content requires the configured inference provider
-  and an explicit consent decision showing the driving provenance.
-- This integrates with open goal `bd032605`: provenance labels on tool
-  results, human approve/deny before egress, default-refuse for unlabeled
-  egress, and adversarial injection tests.
-
-## 8. Profile and sandbox isolation
-
-- Dedicated `user-data-dir` per web surface, mode `0700`; never the normal
-  browser profile, cookies, passwords, extensions, or sync.
-- Off-the-record profile option for sensitive sessions.
-- `web_host` runs as a separate process with no editor memory/keychain access.
-- CEF: Chromium sandbox enabled and adversarially verified; no
-  `--no-sandbox` production path.
-- Wry/WebKitGTK: sandbox and DRM/codec behavior are **unverified until
-  tested**; failure means external-browser fallback.
-- Owner-only, peer-checked, token-authenticated Unix socket; no TCP listener.
-- Downloads quarantined with user confirmation; uploads require exact-file
-  confirmation.
-- WebRTC/IP handling, permissions, popups, certificate errors, and new
-  windows fail closed by default.
-- X11 native child windows are **not** a security boundary; the process
-  sandbox remains the boundary, and Wayland subsurface is preferred where
-  available.
-
-## 9. Data-loss closure
-
-Agent-to-page writes require `UserRatified<WriteRequest>`:
-
-- exact payload preview;
-- destination origin shown;
-- native approval, not model-supplied approval;
-- no clipboard write or file upload without the same ratification.
-
-## 10. Observability and residual gaps
-
-**Required observability:** visible share indicator, per-session audit log,
-action/rate-limit counters, policy-violation events, Regulation integration,
-and a kill switch.
-
-**Residual gaps stated honestly**
-
-- Prompt injection inside shared content remains possible; provenance is not
-  semantic trust.
-- No production information-flow enforcement exists.
-- DRM/CDM, WebRTC, IME, accessibility, and sandbox behavior are unverified
-  per engine.
-- DNS rebinding is not yet checked: redirect hops and literal/private hosts
-  are validated, but a public hostname can still resolve to a private
-  address. The `web_host` policy core must add resolution-time checks.
-- Provider training/data-use terms are external contracts, not browser
-  guarantees.
-- Native-surface X11 isolation is weak; Wayland is preferred.
-
-## 11. Vertical slices
-
-Every slice is independently landable and revertible, leaves the tree
-buildable, has acceptance criteria that can fail, and records measured net
-lines plus P5.5 removals.
-
-### Slice 1 — Murmur share bridge and projection
-
-**Scope**
-
-- `web_wire` envelope/provenance types.
-- `html_to_markdown` Murmur handler profile, text escaper, and output
-  validator.
-- `web_murmur` crate: clipboard/URL/HTML/image capture, projection, image
-  localization, preview modal, and insertion into the active Curator thread.
-- GPUI status-bar Murmur action as the interim GPUI-chrome affordance; the
-  future `web_panel` toolbar hosts the same action.
-- Curator draft creation when no Curator thread is active.
-- Regression test for the existing URL-mention path's unescaped-text exposure.
-
-**Acceptance criteria**
-
-- A Murmur is created only by a user gesture.
-- The preview shows the exact Markdown that will be inserted.
-- Script/style/iframe/form/hidden-element removal tests pass.
-- Markdown-injection strings (`![](...)`, raw HTML, ```media fences,
-  `javascript:` links) are escaped or rejected.
-- Remote images are not hotlinked; localized images are stored under the
-  artifacts root and referenced by absolute path.
-- Tracking parameters are stripped from preserved links.
-- Shared content is labeled `UntrustedExternal`, excluded from system prompts,
-  and not auto-ingested into memory.
-- No background browser/page access exists.
-- `cargo test -p web_wire -p html_to_markdown -p web_murmur` passes.
-- `cargo check -p zed` passes.
-
-**P5.5 removal:** replaces manual copy/paste into chat; no ad-hoc
-clipboard-scraping path existed; net lines measured at commit.
-
-**Rollback:** revert the slice; remove the action, status-bar item, and crates.
-
-**Gate:** operator acceptance of the share UX.
-
-#### Slice 1 implementation record (2026-12-16, commit `a572f2dfe1`)
-
-Implemented files:
-
-- `kask/crates/web_wire/` — `ShareEnvelope`, `Provenance`, `TrustTier`,
-  `ShareKind`, `CaptureSource`; `ShareEnvelope::thread_markdown()` adds the
-  visible `UntrustedExternal` provenance banner used by both preview and
-  insertion, so the label survives into the thread.
-- `crates/html_to_markdown/src/murmur.rs` — `MurmurActiveRemover`,
-  `MurmurTextHandler`, `MurmurCodeHandler`, link/image/media handlers,
-  `escape_murmur_text`, `project_html`, and tests.
-- `crates/web_murmur/` — clipboard/URL/HTML/image capture, redirect-safe
-  fetching through the canonical `net_guard::is_public_host` policy, image
-  localization with dimension/allocation limits, preview modal, Curator
-  insertion, status-bar button, and tests.
-- `crates/agent_ui/src/mention_set.rs` — URL mentions now use the Murmur
-  active-content remover, safe code handler, and text escaper.
-- `crates/agent_ui/src/agent_ui.rs` — `CreateThreadOptions` re-export.
-- `crates/zed/src/zed.rs`, `crates/zed/Cargo.toml`, root `Cargo.toml`,
-  `DIVERGENCE.md` D139 — workspace and status-bar wiring.
-
-Validation run in this session:
-
-- `cargo test -p web_wire -p html_to_markdown -p web_murmur` — 12 passed.
-- `cargo test -p agent_ui` — 639 passed.
-- `cargo check -p zed` — passed.
-- `cargo clippy -p web_wire -p html_to_markdown -p web_murmur --all-targets --all-features -- --deny warnings` — passed.
-- `cargo clippy -p agent_ui --all-targets --all-features -- --deny warnings` — passed.
-- `bash kask/scripts/check-clippy.sh` — passed.
-- `bash kask/scripts/check-hkask-no-zed-deps.sh` — passed.
-- `bash kask/scripts/check-string-errors.sh` — passed.
-- `cargo fmt -p web_wire -p html_to_markdown -p web_murmur -p agent_ui -p zed -- --check` — passed.
-- `cargo machete` on the three new/changed crates — no unused dependencies.
-- `bash kask/scripts/upstream-rebase-preflight.sh --divergence-counts` — 92 active, 14 removal records, 33 retired.
-
-Mini-review fixes before commit: thread-visible provenance (the envelope
-label was previously lost at insertion), canonical `net_guard` host policy
-replacing a weaker local duplicate, and a `text/plain` double-escaping fix.
-P5.5 accounting: the slice replaces manual copy/paste into chat; no ad-hoc
-clipboard-scraping path existed. Commit `a572f2dfe1` is 18 files, 1,747
-insertions and 4 deletions (net +1,743), including the D139 register row.
-
-Residual security note: redirect hops are re-validated, but DNS rebinding
-(a public hostname resolving to a private address) is not yet checked. This
-is a named follow-up for the `web_host` policy core, not a silent omission.
-
-### Slice 2 — Engine fixture spike
-
-**Scope:** temporary, separately authorized harness comparing CEF and Wry,
-plus the Ardia native-surface portability assessment.
-
-**Fixtures**
-
-- Cline, Gmail, WhatsApp Web, YouTube, Hugging Face, GitHub, Amazon.com,
-  Amazon Kindle.
-- One WebGL game, OAuth popup, upload/download, clipboard, IME,
-  accessibility tree.
-- X11 and Wayland sessions.
-- Netflix and Slack are not initial must-pass.
-
-**Acceptance criteria**
-
-- Fixture matrix records pass/fail, sandbox status, DRM/codecs, input/focus,
-  accessibility, CPU/memory/idle, and frame path.
-- Ardia report identifies which `HostLoop`/native-view tests can serve as
-  oracles and what must be reimplemented in `gpui_wgpu`.
-- **If neither engine passes security + compatibility, the embedded track
-  stops and external-browser integration remains the answer.**
-
-**P5.5 removal:** harness and temporary dependencies deleted after the
-report; no production D-seam.
-
-**Gate:** engine selection and authorization to proceed.
-
-### Slice 3 — `web_host` + `web_mediator` policy core
-
-**Scope**
-
-- Sidecar lifecycle, dedicated profile, owner-only peer-authenticated socket.
-- Consent grants with expiry/revocation, quiet-after-refusal, pending bounds.
-- Typed action table, schema validation, audit log, kill switch.
-- No UI.
-
-**Acceptance criteria**
-
-- Policy tests fail closed for navigation, permissions, downloads, uploads,
-  popups, and certificates.
-- Normal-profile access is impossible.
-- Peer authentication rejects wrong-uid and PID-reuse cases.
-- Consent expiry/revocation/timeout tests pass.
-- Crash/restart leaves no orphan process or socket.
-- Sandbox verification is recorded, not assumed.
-
-**P5.5 removal:** deletes spike launcher/scaffolding.
-
-**Gate:** security review.
-
-### Slice 4 — Center-pane `web_panel`
-
-**Scope**
-
-- D97/D98 serializable Item.
-- Low-frame-rate `RenderImage` path with explicit BGRA handling.
-- Input dispatch, resize, narrow layout, semantic/accessibility tree.
-- GPUI toolbar hosting the Murmur action.
-- No agent actions.
-
-**Acceptance criteria**
-
-- Golden-image, input, policy, accessibility, and narrow-layout tests pass.
-- No `WgpuRenderer` changes.
-- Measured frame-time, memory, and idle budgets for static/low-fps content.
-- Tree remains buildable with `cargo test -p web_panel -p gpui`.
-
-**P5.5 removal:** removes temporary debug surfaces/frame dumps.
-
-**Gate:** measured performance review.
-
-### Slice 5 — Embedded share actions + egress
-
-**Scope**
-
-- User-initiated URL/selection/snapshot share from the embedded surface.
-- Provenance and egress integration with goal `bd032605`.
-- No background reads.
-
-**Acceptance criteria**
-
-- The agent cannot read page content without a share.
-- Shared content cannot enter system prompts or automatic memory.
-- Adversarial injection tests via fetched content and file read block egress
-  pending human approval.
-- Unlabeled egress is refused by default.
-
-**P5.5 removal:** removes any debug read/eval path.
-
-**Gate:** security review.
-
-### Slice 6 — Native-surface D-seam, separately gated
-
-**Scope**
-
-- Ardia-derived `HostLoop`/native-view architecture and `gpui_wgpu`
-  reimplementation.
-- Only if media/GPU measurements justify it and the operator ratifies the
-  D-seam and license provenance.
-
-**Acceptance criteria**
-
-- Ardia oracle tests pass for placement, clipping, commit sequencing, resize,
-  input, and focus.
-- Wayland subsurface and X11 paths work; X11 isolation limitations are
-  documented.
-- IME/accessibility/input tests pass.
-- Video smoothness and idle budgets pass; editor regressions are absent.
-- Failure leaves media in the external browser.
-
-**P5.5 removal:** removes the superseded CPU media path, or the slice is
-reverted.
-
-**Gate:** explicit D-seam and license ratification.
-
-### Slice 7 — Optional mediated agent actions, last
-
-**Scope:** visible/rate-limited `request_open_url`; user-ratified writes.
-
-**Acceptance criteria**
-
-- Mediation, rate-limit, audit, and kill-switch tests pass.
-- No raw CDP/`eval`, cookie access, or arbitrary click/type.
-- Writes show exact payload and destination before approval.
-
-**P5.5 removal:** removes any broader debug action surface.
-
-**Gate:** explicit operator authorization.
-
-## 12. Validation and completion discipline
-
-Per slice:
-
-- `cargo check` / `cargo test` for affected crates.
-- `./script/clippy`.
-- `bash kask/scripts/check-hkask-no-zed-deps.sh`.
-- `bash kask/scripts/check-string-errors.sh` for hKask library code.
-- `bash kask/scripts/check-docs-citation-drift.sh` when docs change.
-- Completion records cite measured net lines and commit hashes; before a
-  commit exists, the work is stated as uncommitted.
-- One working tree; Rust/bash/Jinja2/lisp only; no Python.
-- Mini code review, consolidation, integration, and cleanup before each
-  commit; commit only the slice's files with a pathspec and verify numstat.
-
-## 13. References
-
-- Ardia source and architecture: https://github.com/ardia-browser/ardia
-  (own source Apache-2.0; distributed application GPL-3.0 because of engine
-  patches). Reference patterns: `HostLoop`, native views, engine API,
-  `HostPolicy`, control method table, peer identity, consent grants, decision
-  hooks, redaction, CDP brokering, offscreen automation.
-- Blitz: https://github.com/DioxusLabs/blitz
-- AnyRender `ImageRenderer`:
-  https://docs.rs/anyrender/latest/anyrender/trait.ImageRenderer.html
-- Servo sandbox issue: https://github.com/servo/servo/issues/12868
-- Wry: https://github.com/tauri-apps/wry
-- GPUI Kit WebView: https://gpui-kit.com/docs/webview/
-- zed-kask D7/D97/D98/D128, P4.2, P5.5, and the §13.1 dependency invariant.
+| **CEF windowless, first** | [`CefRenderHandler::OnPaint`](https://cef-builds.spotifycdn.com/docs/106.0/classCefRenderHandler.html), CEF `106.0.15+gbb70d04+chromium-106.0.5249.12`, documents whole-image BGRA, dirty rects and device scale for windowless rendering. Prefer a maintained, explicitly pinned build for any probe; this API citation is not a pin to ship. | Actual frame delivery with a fully confined host on this Linux setup, composited scrolling, IME, capture coherence, shipping/runtime support. |
+| **Wry/WebKitGTK snapshots, comparator** | [WebKitGTK `WebView.get_snapshot`](https://webkitgtk.org/reference/webkit2gtk/2.42.5/method.WebView.get_snapshot.html), docs revision `2.42.5`, documents asynchronous capture with cancellation and a finish callback. The historical Wry `0.58.2`/WebKitGTK `4.1` fixture work reports loads for Cline, Gmail, WhatsApp Web, YouTube, Hugging Face, GitHub, Amazon and Kindle, and snapshots on X11 and on Wayland with `WEBKIT_DISABLE_COMPOSITING_MODE=1`; the small capture was a harness sizing/capture issue, not a GPUI result. The operator stopped the visible top-level-window method. | Unmapped interactivity/cadence, authenticated workflows, GPUI capture, or sandbox behavior. A different snapshot API shape is not grounds for rejection. |
+| **Ardia native surfaces (separate path, not a Q0B engine entry)** | [Pinned app host](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/crates/ardia-app-host/src/lib.rs) attaches a Linux GPUI app to an engine host loop and sequences teardown; its [`host_loop.rs`](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/crates/ardia-app-host/src/host_loop.rs#L15-L20) uses `gpui_platform::{HostLoop, NativeViewFrame, …}`. `NativeView` itself is a [GPUI element in the vendored tree](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/third_party/gpui/gpui/src/window/native_view.rs#L148), not an established `gpui_platform::NativeView` export. Same revision has [Wayland](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/third_party/gpui/gpui_linux/src/linux/wayland/native_views.rs), [X11](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/third_party/gpui/gpui_linux/src/linux/x11/native_views.rs) and [`engine/ardiacore-linux`](https://github.com/ardia-browser/ardia/tree/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/engine/ardiacore-linux). | Drop-in library, security boundary, license clearance to copy, or evidence of native embedding in zed-kask. Use these sources to guide adaptation and test design now; consider literal reuse of native surface code only on the later, separately ratified seam. A native child surface needs separate justification, license review, and explicit D-seam ratification. |
+
+Checkout inspected at `f5127e13a45abdddd9444300e8e2bc28e868c93f`: staged index empty, unrelated edits present. No CEF/Wry/WebKitGTK or proposed host/mediator entry was found in the tracked manifests, lockfile or divergence register searched; no relevant working-tree manifest change was found. Historical temporary directories `/tmp/murmur-wry-spike`, `/tmp/webkit-dev`, and `/tmp/wry-fixtures-offscreen` still existed; this work did not delete or execute them. The retained `/tmp/wry-offscreen.log` records `example.com` load and snapshot, not how the window was mapped, GPUI integration, or a comparable performance or confinement run. **No offscreen GPUI frame, input or confinement measurement obtained.**
+
+## 4. Runtime qualification (Q0B) — subject to preflight
+
+Use synthetic local pages, pinned candidate builds and bounded disposable artifacts outside the checkout. Offscreen or unmapped only; if a candidate requires mapping a top-level window on the operator's session, stop that leg. Require independent evidence of no such mapping before accepting a result. Record build IDs, OS/kernel, backend, GPU/driver, scale, fixture, sandbox and launch configuration, raw receipts and failures; mark an unexercised Wayland/X11, real compositor, IME or assistive-technology case unknown. A headless result is not a desktop compatibility claim.
+
+| Check | Oracle to freeze before running |
+|---|---|
+| Presentation and resources | Instrument engine paint→IPC→GPUI draw, input→visible response and frame pacing (p50/p95/p99, drops, queue depth), capture start→coherent bundle separately, CPU and aggregate proportional memory of editor delta plus host descendants and GPU/atlas bytes where measurable. Exercise static, scrolling, resize and hidden/idle cases; report retained memory after repeated close. Draft local targets for review: 60 Hz GPUI frame work p95 ≤16.7 ms on a declared 60 Hz test setup, input→paint p95 ≤100 ms at 1280×720, capture p95 ≤500 ms with hard 2 s deadline, no recurring hidden frame uploads; proposed idle host tree ≤2% of one core over 60 s and ≤350 MiB aggregate proportional host memory on the fixture. Freeze editor/atlas, peak memory, dropped-frame and leak budgets before execution, not after results. |
+| Human input | GPUI-driven click/link, focus/tab in/out, text editing, key shortcuts, wheel/scroll, resize and fractional scale with coordinate/clip assertions; exercise IME preedit/commit/cancel and explicit clipboard copy/paste plus negative unfocused reads. A synthetic event is not proof of desktop IME. Require usable focus handback and editor shortcut behavior. |
+| Capture and lifecycle | Distinct document markers and viewport patterns match all three parts; change navigation, DOM, viewport/scale, focus or destination while a capture is pending and assert coherent completion or cancellation, never a mixed share. Verify restart, late replies, background visibility, repeated open/close, teardown ownership and blocked startup on policy failure. |
+| Sandbox and confinement | Check effective engine sandbox and OS restrictions for the entire process tree, test permitted fixture alongside denied network/file/profile/credential and permission sentinels, observe absence at the relevant boundary, and record any untested path explicitly. Unknown or ineffective confinement, capture coherence or consent is a veto, not a performance tradeoff. |
+
+CEF first because its paint contract directly matches the candidate presentation path. Switch the recommendation if CEF fails a mandatory criterion and the WebKitGTK comparator satisfies it, or if a sealed comparison supports WebKitGTK with no mandatory failures. If neither passes, bring the failed oracle and a revised design question back to the operator. Qualification smokes/regressions are per-candidate pass/fail, not efficacy evidence. Any engine ranking or variant/before-after efficacy claim requires `experimental-design` → `hypothesis-testing` with a real bound executor and the experimentation MCP, preregistered fixtures and criteria, baseline/seal, held-out final evaluation and recorded resolution. No ad hoc comparison harness or measurement was run here.
+
+## 5. Landable vertical slices (after Q0)
+
+Each slice delivers one usable path on top of its named prerequisite. Revert the slice in reverse dependency order, or disable its gated capability while keeping the previous path buildable; no temporary horizontal subsystem lands on its own. For each slice: affected-crate tests, `cargo check -p zed`, scoped lint/format and applicable invariant checks per `AGENTS.md:110-132`, confined/offscreen end-to-end receipt, and human review before expansion. Report measured additions/deletions/net lines, removed files/routes and residual seams at delivery; never count avoiding new code as deletion. Commits require separate authority.
+
+| Slice / prerequisite | Acceptance oracles and release gate | P5.5 removal and rollback |
+|---|---|---|
+| **1 — Accepted external share bridge** | Historical only; keep as explicit fallback, with the DNS and authorization limitations above. | Historical numstat above. No change in this continuation. |
+| **2 — Local browser to Curator** / Q0A reuse dispositions, Q0B receipts, engine decision and separate authorization | Open or restore a center-pane item with GPUI toolbar/security state; display one real, interactive local offscreen engine page via `RenderImage`, click, type, scroll and return focus to the editor. Prove acknowledged offline/no-JS/no-persistence defaults and host denial with positive fixture and negative sentinels. Confirm matching URL/image/projection in existing preview and insertion for active and new Curator drafts, including cancellation/replay/stale/unauthorized refusals and memory/egress checks. Static image, mocks, and a standalone harness do not pass. Hold release on confinement, coherence, or host lifecycle failure. | Delete spike glue and frame dumps; replace boolean-as-authorization at shared insertion with one editor-owned authorization path. Keep accepted clipboard entry clearly labeled fallback, reusing the same confirmation/insertion gate. Revert item registration/host wiring and associated dependency pins with the slice; accepted fallback remains. |
+| **3 — Public HTTPS in the panel** / 2 | Operator visibly starts an isolated external session, navigates approved public HTTPS, uses back/forward/reload and shares coherently; offline sessions still cannot connect. Check endpoint and redirect/subresource policy, explicit certificate/permission refusal, expiry and teardown with controlled benign fixtures before public sites. No ambient agent access. | Replace the local-only “external unavailable” branch with an enforced mode gate, not a bypass around local policy. Disable/revert external mode to restore the local browser. |
+| **4 — Authenticated workflows** / 3 | With separate authorization and test accounts, qualify sign-in, OAuth within GPUI, cookie isolation, session expiry, optional dedicated-profile persistence and clearing, and any allowed upload/download and close-with-unsaved-state workflow. Exercise Cline inference, Gmail/WhatsApp and representative GitHub/Hugging Face/Amazon/Kindle flows as agreed with operator; a load or login screen does not pass. No real private content sent to a provider in qualification. | Retire temporary sign-in shims and one-off bridge code; no parallel credential stores. Revert extensions to profile/permission policy while preserving public browsing. |
+| **5 — Rich media and accessibility** / 3 | Qualify representative video (YouTube), audio and interactive/WebGL content at agreed performance limits; real keyboard/IME, clipboard and assistive-tech navigation/readout on supported platforms. Record GPU, codecs, DRM/CDM, WebRTC and input limits explicitly; Netflix and Slack are later compatibility cases, not initial must-pass. | Remove measurement-only render modes from the shipping path; retain one presentation path unless the operator approves a justified fallback. Revert media/accessibility additions without removing the basic panel. |
+| **6 — Supported distribution** / 4 and 5 | Operator accepts a named workflow/platform matrix in packaged builds; verify clean install, unavailable-engine behavior, pinned supply chain/license/distribution review, security update cadence and tested upgrade/rollback/profile handling. Unqualified platforms or workflows are explicit limits, not proof of a full browser there. | Remove developer launch overrides and duplicate installers/update wiring at transition; roll back to the prior supported package or disable the feature without silently losing profile state. |
+
+Native child surfaces are not a planned dependency of Slice 2. Reopen only if measured image-path limitations block an agreed full-browser workflow, and only with a later seam proposal including Wayland/X11 ownership, focus/IME, placement/clip/commit and security oracles, license and upstream cost. Agent driving is outside this plan. A local panel milestone is not full-browser acceptance; the operator judges the eventual workflow matrix and residual limits.
+
+## 6. Q0B preparation record and execution authorization
+
+### Candidate pins and executor
+
+- **CEF first:** Rust [`cef` `158.1.1+158.0.7`](https://docs.rs/crate/cef/158.1.1+158.0.7) (registry SHA-256 `cda3f0e9aeb51f330a523b065cb3d5cf393e71a8552b3699f4f617c19de3a9b1`), paired with upstream Linux x86_64 minimal `158.0.7+g8900448+chromium-158.0.8127.108` (339,832,832 bytes; [CEF index](https://cef-builds.spotifycdn.com/index.json) SHA-1 `8254a68ce46a6eff19c76ad964dcab5f5d50b02d`, read 2026-12-17 UTC). Metadata only: runtime not acquired. Before use verify artifact identity against upstream, record local SHA-256 and resolved binding lock, and check runtime/API identity. Do not let a build script select or fetch a different bundle.
+- **Comparator:** retained Wry lockfile has Wry `0.58.2` and Rust `webkit2gtk` `3.1.0`; installed WebKitGTK 4.1 and JavaScriptCoreGTK packages both report `2.52.6-0ubuntu0.26.04.2`, GTK3 `3.24.52-0ubuntu1`. Default `pkg-config` cannot resolve `webkit2gtk-4.1`; a matching development archive is retained under `/tmp`, but isolated build closure is not proven. Use only approved scratch-local inputs if sufficient. The old launcher calls `show_all()` (`/tmp/murmur-wry-spike/src/main.rs:45`); **do not run it**. If no private or genuinely unmapped GTK backend can be established with existing tools, mark this leg **blocked**, not failed or inferior. Xvfb and Weston were not found on `PATH`.
+- **Executor:** operator-approved Zed Curator terminal session, supervised scratch Rust fixture driver and distinct child host, not an agent/browser workflow. Use this checkout's `HeadlessAppContext` with a renderer factory, `show: false`, and offscreen readback (`crates/gpui/src/app/headless_app_context.rs:63-92,103-125,173-180`; Linux WGPU factory `crates/gpui_platform/src/gpui_platform.rs:107-122`). Use real engine frames and monotonic timestamps; the simulated dispatcher does not measure desktop event latency. Ubuntu 26.04.1 / Linux `7.0.0-48-generic` / x86_64 observed. Record actual WGPU adapter/driver before testing; a software adapter result cannot clear the hardware gate. No operator display connection for host or driver. Installed `bwrap` `0.11.1-1ubuntu0.3` and restricted unprivileged user namespaces are observations, not a containment receipt. Require launch-policy/engine sandbox checks and independent boundary observations before an engine trial; stop on failure rather than using weaker flags or relaxing system policy.
+
+### Proposed bounded execution
+
+Acquisition/build and fixture execution are separate: approved upstream/cache inputs only for the former, no network during the latter; no system installation, no checkout edits or second worktree. Use one disposable `/tmp` run directory, a 2 GiB download ceiling, 12 GiB total scratch ceiling, a 30-minute preparation/build ceiling and a 10-minute runtime ceiling per leg. Stop and report rather than raise a limit. Retain a redacted evidence summary and delete newly created raw frames, build outputs and scratch profiles after review; do not touch the historical artifacts.
+
+Smoke the CEF leg first; use the same acceptance oracles, not a ranking, for WebKitGTK if preflight permits. Use two marker pages with native HTML links, scroll and editable fields, no credentials/JavaScript/network, plus benign denied-resource sentinels. Sample 1280×720 at 1× and 800×450 at 1.5× (both within the capture cap); serialize one capture at a time. Proposed fixed sample: 10 warm-up interactions, 60 click/scroll responses, 30 captures, 60 seconds idle plus 60 hidden, and 10 open/close cycles per leg. Report unavailable metrics as unknown. Apply §4 targets plus ≤5% missed scheduled frames during the scroll fixture, ≤128 MiB peak editor/atlas increment (report CPU and GPU accounting separately), ≤512 MiB peak host-tree PSS and ≤32 MiB retained editor increment after teardown. If instrumentation cannot distinguish the relevant allocations or enforce no-mapping/confined operation, the corresponding gate does not pass. Require correct pixels/input and a coherent URL/image/projection or explicit cancellation in every race case, no unauthorized side effects, and no surviving child. These are proposed local smoke budgets, not desktop, IME, accessibility, authentication, or full-browser results. Any later comparative efficacy claim needs its own preregistration and experimentation MCP receipts.
+
+> **Authorized scope: one Q0B smoke run under the pins, executor, ceilings and stop conditions above, using the Ardia-derived oracles in §3 where applicable.** allow scratch-only acquisition of the named CEF bundle and required pinned upstream build inputs, then an offline, offscreen CEF leg and a WebKitGTK leg only if its no-display and containment preflight passes. No installation, native popup, live agents, real site data, production dependency, D-seam, commit, or Slice 2 implementation. Return the per-candidate pass/fail/blocked receipts for a separate engine and implementation decision.
+
+**Later, separate decision:** after Q0, ratify or reject the named engine/build and Slice 2 scope, including exact dependency/packaging and divergence changes, containment evidence, user-visible acceptance criteria, rollback and sign-off. A feasibility pass is not permission to start implementation or to ship.
