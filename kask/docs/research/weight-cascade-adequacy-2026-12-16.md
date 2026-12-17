@@ -113,9 +113,10 @@ DesignSpec, a preregistration, or evidence of a training/efficacy result.
 ## Commit
 
 Initial research note and index entry: `c7246589e5`. Trainer reconnaissance:
-`fb52160fc7`. The Phase 1 standalone instrument and this state update are
-uncommitted at the time of writing; the commit hash will be recorded after
-the pathspec-scoped commit.
+`fb52160fc7`. Phase 1 standalone instrument and state update:
+`0d54fa5f25451fa60a4e08ef884933295459591a`. Each commit is pathspec-scoped;
+concurrent `dme-harness` edits remain unstaged and uncommitted by this
+program.
 
 ## Artifact map
 
