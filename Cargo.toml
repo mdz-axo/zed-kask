@@ -303,6 +303,7 @@ members = [
     "crates/hkask-kanban-widget",
     "crates/hkask-steer",
 
+    "crates/browser_panel",
     "crates/composition_panel",
     "crates/media_panel",
     "crates/nostr_panel",
@@ -396,6 +397,7 @@ hkask_graph_core = { path = "crates/hkask-graph-core", package = "hkask-graph-co
 hkask_kanban_widget = { path = "crates/hkask-kanban-widget", package = "hkask-kanban-widget" }
 hkask_steer = { path = "crates/hkask-steer", package = "hkask-steer" }
 
+browser_panel = { path = "crates/browser_panel" }
 composition_panel = { path = "crates/composition_panel" }
 media_panel = { path = "crates/media_panel" }
 nostr_panel = { path = "crates/nostr_panel" }

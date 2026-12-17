@@ -791,7 +791,7 @@ fn resolve_outcome_from_selection(
     Some(selected_choice.build_outcome(is_allow))
 }
 
-fn subagent_sessions_referenced_by_tool_calls(
+pub(crate) fn subagent_sessions_referenced_by_tool_calls(
     thread: &AcpThread,
 ) -> impl Iterator<Item = &acp_v2::SessionId> {
     thread.entries().iter().filter_map(|entry| match entry {
@@ -4669,6 +4669,56 @@ pub(crate) mod tests {
             .read_with(cx, |view, cx| view.as_native_thread(cx))
             .expect("native thread");
         (conversation_view, native_thread, fake_provider, cx)
+    }
+
+    #[cfg(feature = "memory-audit")]
+    #[gpui::test]
+    async fn audit_script_drives_two_native_spawns_through_the_message_editor(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::memory_audit::{
+            SEED_TURNS, ScriptedModel, send_parent_prompt, verify_seeded_parent,
+        };
+        use language_model::LanguageModelProvider as _;
+
+        let (view, native, _, cx) = setup_native_thread(cx).await;
+        let script = cx.update(|_, cx| {
+            cx.update_flags(true, vec!["subagents".into()]);
+            let script = ScriptedModel::install(cx);
+            let model = script.default_model(cx).unwrap();
+            native.update(cx, |thread, cx| thread.set_model(model, cx));
+            script
+        });
+        let parent = cx.update(|_, cx| {
+            view.read(cx)
+                .root_thread(cx)
+                .unwrap()
+                .read(cx)
+                .session_id()
+                .clone()
+        });
+        let mut first_id = None;
+        for (index, turn) in SEED_TURNS.iter().enumerate() {
+            script.enqueue(turn.script(None)).unwrap();
+            cx.update(|window, cx| {
+                send_parent_prompt(&view, turn.parent_prompt, window, cx).unwrap();
+            });
+            cx.run_until_parked();
+            script.assert_drained().unwrap();
+            view.read_with(cx, |view, cx| {
+                let root = view.root_thread(cx).unwrap();
+                let mut children = subagent_sessions_referenced_by_tool_calls(root.read(cx));
+                if index == 0 {
+                    first_id = Some(children.next().unwrap().clone());
+                    assert!(children.next().is_none());
+                    assert!(verify_seeded_parent(view, &parent, cx).is_err());
+                } else {
+                    let [first, second] = verify_seeded_parent(view, &parent, cx).unwrap();
+                    assert_eq!(Some(first), first_id);
+                    assert_ne!(Some(second), first_id);
+                }
+            });
+        }
     }
 
     fn thread_model_selection(

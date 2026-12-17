@@ -13,6 +13,7 @@ workspace = true
 
 [features]
 tracy = ["ztracing/tracy"]
+memory-audit = ["agent_ui/memory-audit", "dep:bench_metrics", "mimalloc"]
 # LEAK_BACKTRACE=1 cargo run --features zed/track-project-leak --profile release-fast
 track-project-leak = ["gpui/leak-detection"]
 test-support = [
@@ -63,6 +64,7 @@ path = "src/visual_test_runner.rs"
 required-features = ["visual-tests"]
 
 [dependencies]
+libc.workspace = true
 acp_thread.workspace = true
 action_log = { workspace = true, optional = true }
 activity_indicator.workspace = true
@@ -75,6 +77,7 @@ hkask-types.workspace = true
 hkask-ipc-wire.workspace = true
 hkask-regulation.workspace = true
 
+browser_panel.workspace = true
 composition_panel.workspace = true
 kanban_panel.workspace = true
 media_panel.workspace = true
@@ -89,6 +92,7 @@ anyhow.workspace = true
 askpass.workspace = true
 assets.workspace = true
 audio.workspace = true
+bench_metrics = { workspace = true, optional = true }
 
 breadcrumbs.workspace = true
 call_hierarchy.workspace = true

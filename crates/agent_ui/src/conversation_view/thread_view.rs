@@ -8929,7 +8929,7 @@ impl ThreadView {
                     let content = self.render_output_content_block(
                         entry_ix, block_ix, block, None, false, window, cx,
                     );
-                    div()
+                    let element = div()
                         .id(("message-content-block", block_ix))
                         .debug_selector(move || {
                             format!("message-content-{entry_ix}-{chunk_ix}-{block_ix}")
@@ -8939,7 +8939,19 @@ impl ThreadView {
                             block.markdown().cloned(),
                             content,
                             cx,
-                        ))
+                        ));
+                    #[cfg(feature = "memory-audit")]
+                    if let Some(marker) = block.markdown().and_then(|markdown| {
+                        crate::memory_audit::paint_marker(
+                            cx,
+                            window.window_handle().window_id(),
+                            self.thread.read(cx).session_id(),
+                            markdown.read(cx).source().as_ref(),
+                        )
+                    }) {
+                        return element.relative().child(marker);
+                    }
+                    element
                 }),
         )
     }

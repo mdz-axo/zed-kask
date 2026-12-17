@@ -1,0 +1,54 @@
+[package]
+name = "browser_panel"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/browser_panel.rs"
+
+[dependencies]
+anyhow.workspace = true
+gpui.workspace = true
+hkask_panel_ui.workspace = true
+hkask_steer.workspace = true
+log.workspace = true
+project.workspace = true
+smallvec.workspace = true
+ui.workspace = true
+workspace.workspace = true
+
+# The engine binding is Linux-only: wry's GTK backend over the system WebKitGTK.
+# Nothing here is linked on other platforms, where the panel opens in its
+# "no engine" state.
+[target.'cfg(target_os = "linux")'.dependencies]
+cairo-rs = "0.22"
+cairo-sys-rs = "0.22"
+gdk = "0.19"
+gdk-sys = "0.19"
+gtk = "0.19"
+image.workspace = true
+webkit2gtk = "3"
+wry = { version = "0.58.2", default-features = false, features = ["os-webview"] }
+
+[dev-dependencies]
+editor = { workspace = true, features = ["test-support"] }
+fs.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+language = { workspace = true, features = ["test-support"] }
+project = { workspace = true, features = ["test-support"] }
+release_channel.workspace = true
+semver.workspace = true
+settings.workspace = true
+theme.workspace = true
+theme_settings.workspace = true
+workspace = { workspace = true, features = ["test-support"] }
+
+[package.metadata.cargo-machete]
+# `hkask_steer::center_pane_panel_impls!` expands to `anyhow` paths; the
+# caller needs the normal dependency even though its source does not name it.
+ignored = ["anyhow"]

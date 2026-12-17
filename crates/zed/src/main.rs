@@ -81,9 +81,47 @@ use zed::{
 
 use crate::zed::{OpenRequestKind, eager_load_active_theme_and_icon_theme};
 
-#[cfg(feature = "mimalloc")]
+#[cfg(all(feature = "memory-audit", target_os = "linux"))]
+mod memory_audit;
+
+#[cfg(all(feature = "mimalloc", not(feature = "memory-audit")))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+#[cfg(feature = "memory-audit")]
+#[global_allocator]
+static GLOBAL: memory_audit::SiteTrackingAllocator<
+    bench_metrics::CountingAllocator<mimalloc::MiMalloc>,
+> = memory_audit::SiteTrackingAllocator(bench_metrics::CountingAllocator::new(mimalloc::MiMalloc));
+
+#[cfg(feature = "memory-audit")]
+fn allocation_counter_smoke() -> Result<()> {
+    use bench_metrics::allocation_stats;
+    use std::hint::black_box;
+
+    const BYTES: usize = 64 * 1024;
+    let before = allocation_stats().context("editor allocation counter not installed")?;
+    let allocation = black_box(vec![0_u8; BYTES]);
+    let held = allocation_stats().context("editor allocation counter unavailable")?;
+    drop(black_box(allocation));
+    let after = allocation_stats().context("editor allocation counter unavailable")?;
+    anyhow::ensure!(
+        held.allocations > before.allocations
+            && held.allocated_bytes.saturating_sub(before.allocated_bytes) >= BYTES as u64
+            && held.live_bytes() - before.live_bytes() >= BYTES as i64
+            && after.freed_bytes.saturating_sub(held.freed_bytes) >= BYTES as u64
+            && held.live_bytes() - after.live_bytes() >= BYTES as i64,
+        "editor allocation counter did not observe the expected {BYTES}-byte allocation and free"
+    );
+    println!(
+        "allocation counter smoke: allocated_delta={} freed_delta={} live_held_delta={} live_after_delta={}",
+        held.allocated_bytes - before.allocated_bytes,
+        after.freed_bytes - held.freed_bytes,
+        held.live_bytes() - before.live_bytes(),
+        after.live_bytes() - before.live_bytes(),
+    );
+    Ok(())
+}
 
 fn build_application() -> Application {
     let platform = gpui_platform::current_platform(false);
@@ -259,6 +297,12 @@ fn main() {
     install_panic_hook();
     STARTUP_TIME.get_or_init(|| Instant::now());
 
+    // zed-kask D141: the Browser panel's WebKitGTK engine renders offscreen and
+    // needs software compositing; the switch must be in the environment before
+    // the process spawns threads.
+    #[cfg(target_os = "linux")]
+    browser_panel::prepare_environment();
+
     // If this process was re-executed as a Linux sandbox helper, run that mode
     // without returning. Must run before argument parsing: the wrapped command's
     // args are appended verbatim and would otherwise be misinterpreted as Zed's
@@ -271,6 +315,15 @@ fn main() {
     util::prevent_root_execution();
 
     let args = Args::parse();
+
+    #[cfg(feature = "memory-audit")]
+    if args.allocation_counter_smoke {
+        if let Err(error) = allocation_counter_smoke() {
+            eprintln!("{error:#}");
+            process::exit(1);
+        }
+        return;
+    }
 
     // `zed --askpass` Makes zed operate in nc/netcat mode for use with askpass
     #[cfg(not(target_os = "windows"))]
@@ -314,6 +367,21 @@ fn main() {
         dump_all_gpui_actions();
         return;
     }
+
+    #[cfg(all(feature = "memory-audit", target_os = "linux"))]
+    let audit_workspace = if args.memory_audit_cycle || args.memory_audit_batch {
+        match memory_audit::prepare_profile(&args) {
+            Ok(workspace) => Some(workspace),
+            Err(error) => {
+                eprintln!("memory audit startup failed: {error:#}");
+                process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(not(all(feature = "memory-audit", target_os = "linux")))]
+    let audit_workspace: Option<String> = None;
 
     let restart_arguments = if let Some(directory) = args.user_data_dir.as_deref() {
         let directory = paths::set_custom_data_dir(directory);
@@ -434,7 +502,8 @@ fn main() {
 
     let (open_listener, mut open_rx) = OpenListener::new();
 
-    let failed_single_instance_check = if *zed_env_vars::ZED_STATELESS
+    let failed_single_instance_check = if audit_workspace.is_some()
+        || *zed_env_vars::ZED_STATELESS
         || *release_channel::RELEASE_CHANNEL == ReleaseChannel::Dev
     {
         false
@@ -2664,6 +2733,7 @@ fn main() {
             }).detach();
         })
         .detach();
+        browser_panel::init(cx);
         composition_panel::init(cx);
         kanban_panel::init(cx);
         media_panel::init(cx);
@@ -2833,6 +2903,11 @@ fn main() {
 
         initialize_workspace(app_state.clone(), cx);
 
+        #[cfg(all(feature = "memory-audit", target_os = "linux"))]
+        if audit_workspace.is_some() {
+            memory_audit::bind_cycles(cx, args.memory_audit_batch);
+        }
+
         cx.activate(true);
 
         cx.spawn({
@@ -2844,6 +2919,7 @@ fn main() {
         let urls: Vec<_> = args
             .paths_or_urls
             .iter()
+            .chain(audit_workspace.iter())
             .map(|arg| parse_url_arg(arg))
             .collect();
 
@@ -5506,6 +5582,26 @@ struct Args {
     /// On Windows, the default is `%LOCALAPPDATA%\Zed`.
     #[arg(long, value_name = "DIR", verbatim_doc_comment)]
     user_data_dir: Option<String>,
+
+    /// Verify Rust allocation tracking in the editor binary without opening an editor.
+    #[cfg(feature = "memory-audit")]
+    #[arg(long, hide = true)]
+    allocation_counter_smoke: bool,
+
+    /// Run a single rendered memory-audit smoke cycle in a fresh data directory.
+    #[cfg(all(feature = "memory-audit", target_os = "linux"))]
+    #[arg(
+        long,
+        hide = true,
+        requires = "user_data_dir",
+        conflicts_with = "allocation_counter_smoke"
+    )]
+    memory_audit_cycle: bool,
+
+    /// Run three warm-up and twenty measured cycles in one isolated editor.
+    #[cfg(all(feature = "memory-audit", target_os = "linux"))]
+    #[arg(long, hide = true, requires = "user_data_dir", conflicts_with_all = ["allocation_counter_smoke", "memory_audit_cycle"])]
+    memory_audit_batch: bool,
 
     /// The username and WSL distribution to use when opening paths. If not specified,
     /// Zed will attempt to open the paths directly.

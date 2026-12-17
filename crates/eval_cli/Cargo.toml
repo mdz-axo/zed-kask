@@ -81,3 +81,9 @@ terminal_view.workspace = true
 theme.workspace = true
 theme_settings.workspace = true
 util.workspace = true
+
+[package.metadata.cargo-machete]
+# All three are feature-propagation-only deps, documented above (the E0004
+# test-support pairing): machete flags them as never `use`d, but removal
+# breaks --all-features/combined-selection graphs.
+ignored = ["recent_projects", "remote_connection", "title_bar"]

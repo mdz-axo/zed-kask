@@ -13,6 +13,7 @@ path = "src/agent_ui.rs"
 doctest = false
 
 [features]
+memory-audit = ["agent/memory-audit", "gpui/profiler"]
 test-support = [
     "acp_thread/test-support",
     "eval_utils",

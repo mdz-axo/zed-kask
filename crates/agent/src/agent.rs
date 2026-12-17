@@ -2747,6 +2747,67 @@ impl NativeAgent {
 #[derive(Clone)]
 pub struct NativeAgentConnection(pub Entity<NativeAgent>, pub AgentId);
 
+#[cfg(any(test, feature = "memory-audit"))]
+pub struct SessionReleaseProbe {
+    agent: WeakEntity<NativeAgent>,
+    sessions: Rc<[acp_v2::SessionId; 3]>,
+    failure: Rc<std::cell::RefCell<Option<Arc<anyhow::Error>>>>,
+    _save_failures: gpui::Subscription,
+}
+
+#[cfg(any(test, feature = "memory-audit"))]
+impl SessionReleaseProbe {
+    /// Tracks the parent and two known children without keeping their entities alive.
+    /// Arm before unloading the parent. Verify persisted content separately after reopening.
+    pub fn arm(
+        connection: &NativeAgentConnection,
+        sessions: [acp_v2::SessionId; 3],
+        cx: &mut App,
+    ) -> Result<Self> {
+        let [parent, first, second] = &sessions;
+        anyhow::ensure!(
+            parent != first && parent != second && first != second,
+            "duplicate audit session ID"
+        );
+        anyhow::ensure!(
+            connection.0.read(cx).sessions.contains_key(parent),
+            "audit parent is not loaded"
+        );
+        let sessions = Rc::new(sessions);
+        let failure = Rc::new(std::cell::RefCell::new(None));
+        let save_failures = cx.subscribe(&connection.0, {
+            let sessions = sessions.clone();
+            let failure = failure.clone();
+            move |_, event: &ThreadSaveFailed, _| {
+                if sessions.contains(&event.session_id) && failure.borrow().is_none() {
+                    *failure.borrow_mut() = Some(event.error.clone());
+                }
+            }
+        });
+        Ok(Self {
+            agent: connection.0.downgrade(),
+            sessions,
+            failure,
+            _save_failures: save_failures,
+        })
+    }
+
+    pub fn drained(&self, cx: &App) -> Result<bool> {
+        if let Some(error) = self.failure.borrow().as_ref() {
+            return Err(anyhow!(error.clone()).context("audit session save failed"));
+        }
+        let agent = self
+            .agent
+            .upgrade()
+            .context("native agent disappeared during audit")?;
+        let agent = agent.read(cx);
+        Ok(self
+            .sessions
+            .iter()
+            .all(|id| !agent.sessions.contains_key(id) && !agent.pending_releases.contains_key(id)))
+    }
+}
+
 impl NativeAgentConnection {
     pub fn thread(&self, session_id: &acp_v2::SessionId, cx: &App) -> Option<Entity<Thread>> {
         self.0
@@ -13424,10 +13485,14 @@ mod internal_tests {
         release_dropped_entities(cx);
 
         cx.update(|cx| cx.assert_no_new_leaks(&leak_snapshot));
-        let (session_count, project_count) =
-            agent.read_with(cx, |agent, _| (agent.sessions.len(), agent.projects.len()));
-        assert_eq!(session_count, 0);
-        assert_eq!(project_count, 0);
+        agent.read_with(cx, |agent, _| {
+            assert!(agent.sessions.is_empty());
+            assert!(agent.projects.is_empty());
+            assert!(
+                agent.pending_releases.is_empty(),
+                "final save tasks must drain before sampling retained state"
+            );
+        });
         assert!(weak_project.upgrade().is_none());
     }
 
@@ -13436,8 +13501,20 @@ mod internal_tests {
         cx: &mut TestAppContext,
     ) {
         init_test(cx);
-        let (_connection, agent, _project, acp_thread, _fs) = setup_native_agent_session(cx).await;
+        let (connection, agent, _project, acp_thread, _fs) = setup_native_agent_session(cx).await;
         let session_id = acp_thread.read_with(cx, |thread, _| thread.session_id().clone());
+        let release_probe = cx.update(|cx| {
+            SessionReleaseProbe::arm(
+                &connection,
+                [
+                    session_id.clone(),
+                    acp_v2::SessionId::new("child-one"),
+                    acp_v2::SessionId::new("child-two"),
+                ],
+                cx,
+            )
+            .unwrap()
+        });
         let thread = cx.update(|cx| native_thread_for_session(&agent, &session_id, cx));
         let db_thread = thread.update(cx, |thread, cx| thread.to_db(cx));
         let failures = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -13485,6 +13562,13 @@ mod internal_tests {
             *failures.borrow(),
             vec![(session_id, "test database unavailable".to_string())]
         );
+        cx.update(|cx| {
+            let error = release_probe.drained(cx).unwrap_err();
+            assert_eq!(
+                format!("{error:#}"),
+                "audit session save failed: test database unavailable"
+            );
+        });
     }
 
     #[gpui::test]
