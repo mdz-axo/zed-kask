@@ -3938,11 +3938,17 @@ fn stop_reason_from_v1(reason: &acp_v1::StopReason) -> Option<acp_v2::StopReason
     })
 }
 
+/// Maximum number of tool-location buffers kept open per thread. The cache
+/// is a snapshot-reuse optimization; exceeding it clears the cache rather
+/// than retaining every file the agent has touched.
+const MAX_SHARED_BUFFERS: usize = 64;
+
 pub struct AcpThread {
     session_info: AgentSessionInfo,
     parent_session_id: Option<acp_v2::SessionId>,
     /// Child sessions this session owns, such as subagents, in registration order.
-    subagents: IndexMap<acp_v2::SessionId, Entity<AcpThread>>,
+    /// Weak: the session registry and UI own the child; this is a lookup index.
+    subagents: IndexMap<acp_v2::SessionId, WeakEntity<AcpThread>>,
     /// Set when this session is an ACP subagent announced by its parent.
     subagent_association: Option<subagents::SubagentAssociation>,
     provisional_title: Option<SharedString>,
@@ -3957,6 +3963,9 @@ pub struct AcpThread {
     plan_change_count: u64,
     project: Entity<Project>,
     action_log: Entity<ActionLog>,
+    /// Buffers referenced by tool-call locations, kept open for snapshot reuse.
+    /// Bounded by `MAX_SHARED_BUFFERS`; cleared on truncation, which
+    /// invalidates the snapshots' anchors.
     shared_buffers: HashMap<Entity<Buffer>, BufferSnapshot>,
     turn_id: u32,
     running_turn: Option<RunningTurn>,
@@ -4408,7 +4417,7 @@ impl AcpThread {
     /// Discards child state and cancel grants after a failed resume.
     /// Titles and transcripts stay.
     pub fn invalidate_replayed_subagent_state(&mut self, cx: &mut Context<Self>) {
-        for subagent in self.subagents.values() {
+        for subagent in self.subagents.values().filter_map(WeakEntity::upgrade) {
             subagent.update(cx, |subagent, cx| {
                 if let Some(association) = subagent.subagent_association.as_mut() {
                     association.can_cancel = false;
@@ -4596,7 +4605,7 @@ impl AcpThread {
     pub fn set_work_dirs(&mut self, work_dirs: PathList, cx: &mut Context<Self>) {
         self.session_info.work_dirs = Some(work_dirs.clone());
         cx.emit(AcpThreadEvent::WorkingDirectoriesUpdated);
-        for subagent in self.subagents.values() {
+        for subagent in self.subagents.values().filter_map(WeakEntity::upgrade) {
             subagent.update(cx, |subagent, cx| {
                 subagent.inherit_subagent_work_dirs(Some(&work_dirs), cx)
             });
@@ -4937,7 +4946,7 @@ impl AcpThread {
         self.invalidate_live_state(cx);
         self.cancel_generic_permission_requests(cx);
         self.cancel_outstanding_elicitations(cx);
-        for subagent in self.subagents.values() {
+        for subagent in self.subagents.values().filter_map(WeakEntity::upgrade) {
             subagent.update(cx, |subagent, cx| subagent.handle_session_closed(cx));
         }
         cx.notify();
@@ -6335,6 +6344,7 @@ impl AcpThread {
             })
             .collect::<Vec<_>>();
         self.entries.truncate(index);
+        self.shared_buffers.clear();
         self.claimed_entry_count = self.claimed_entry_count.min(index);
         let images = self
             .entries
@@ -6547,24 +6557,35 @@ impl AcpThread {
         cx.emit(AcpThreadEvent::TitleUpdated);
     }
 
-    /// Takes ownership of a child session. A session ID that is already registered
-    /// keeps its existing thread. Callers must not register this session or one of its
-    /// ancestors, since the registry holds children strongly.
+    /// Registers a child session. A session ID that is already registered keeps
+    /// its existing thread. The registry holds the child weakly; the session
+    /// registry and UI own it.
     pub fn register_subagent(&mut self, subagent: Entity<AcpThread>, cx: &mut Context<Self>) {
         let session_id = subagent.read(cx).session_id().clone();
         if self.subagents.contains_key(&session_id) {
             return;
         }
-        self.subagents.insert(session_id.clone(), subagent);
+        self.subagents
+            .insert(session_id.clone(), subagent.downgrade());
         cx.emit(AcpThreadEvent::SubagentSpawned(session_id));
     }
 
-    pub fn subagent(&self, session_id: &acp_v2::SessionId) -> Option<&Entity<AcpThread>> {
-        self.subagents.get(session_id)
+    pub fn subagent(&self, session_id: &acp_v2::SessionId) -> Option<Entity<AcpThread>> {
+        self.subagents.get(session_id)?.upgrade()
     }
 
-    pub fn subagents(&self) -> impl Iterator<Item = &Entity<AcpThread>> {
-        self.subagents.values()
+    pub fn subagents(&self) -> impl Iterator<Item = Entity<AcpThread>> {
+        self.subagents.values().filter_map(WeakEntity::upgrade)
+    }
+
+    /// Keep a tool-location buffer open for snapshot reuse. The cache is a
+    /// bounded optimization: at capacity it is cleared before the new entry,
+    /// so a single batch of many locations cannot exceed the bound.
+    fn cache_shared_buffer(&mut self, buffer: Entity<Buffer>, snapshot: BufferSnapshot) {
+        if self.shared_buffers.len() >= MAX_SHARED_BUFFERS {
+            self.shared_buffers.clear();
+        }
+        self.shared_buffers.insert(buffer, snapshot);
     }
 
     pub fn update_token_usage(&mut self, usage: Option<TokenUsage>, cx: &mut Context<Self>) {
@@ -7038,8 +7059,8 @@ impl AcpThread {
                 let project = this.project.clone();
 
                 for location in resolved_locations.iter().flatten() {
-                    this.shared_buffers
-                        .insert(location.buffer.clone(), location.buffer.read(cx).snapshot());
+                    let snapshot = location.buffer.read(cx).snapshot();
+                    this.cache_shared_buffer(location.buffer.clone(), snapshot);
                 }
                 let Some((ix, tool_call)) = this.tool_call_mut(&id) else {
                     return;
@@ -8539,7 +8560,7 @@ impl AcpThread {
 
                 let snapshot = buffer.update(cx, |buffer, _| buffer.snapshot());
                 this.update(cx, |this, _| {
-                    this.shared_buffers.insert(buffer.clone(), snapshot.clone());
+                    this.cache_shared_buffer(buffer.clone(), snapshot.clone());
                 })?;
                 snapshot
             };
@@ -19651,6 +19672,72 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn test_shared_buffers_stay_bounded_across_large_location_batches(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+
+        let fs = FakeFs::new(cx.executor());
+        let mut files = serde_json::Map::new();
+        for ix in 0..MAX_SHARED_BUFFERS + 10 {
+            files.insert(format!("file{ix}.txt"), json!("contents"));
+        }
+        fs.insert_tree(path!("/tmp/many"), serde_json::Value::Object(files))
+            .await;
+        let project = Project::test(fs, [], cx).await;
+        let connection = Rc::new(FakeAgentConnection::new());
+        let thread = cx
+            .update(|cx| {
+                connection.new_session(project, PathList::new(&[Path::new(path!("/project"))]), cx)
+            })
+            .await
+            .unwrap();
+
+        let locations = (0..MAX_SHARED_BUFFERS + 10)
+            .map(|ix| {
+                acp_v1::ToolCallLocation::new(std::path::PathBuf::from(format!(
+                    "/tmp/many/file{ix}.txt"
+                )))
+                .line(1)
+            })
+            .collect::<Vec<_>>();
+        thread
+            .update(cx, |thread, cx| {
+                thread.handle_session_update(
+                    acp_v1::SessionUpdate::ToolCall(
+                        acp_v1::ToolCall::new("read", "Read many files")
+                            .kind(acp_v1::ToolKind::Read)
+                            .status(acp_v1::ToolCallStatus::Completed)
+                            .locations(locations),
+                    ),
+                    cx,
+                )
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        thread.read_with(cx, |thread, _| {
+            assert!(
+                !thread.shared_buffers.is_empty(),
+                "resolved locations should populate the cache"
+            );
+            assert!(
+                thread.shared_buffers.len() <= MAX_SHARED_BUFFERS,
+                "one batch must not exceed the cache bound, got {}",
+                thread.shared_buffers.len()
+            );
+        });
+
+        thread.update(cx, |thread, cx| thread.truncate_entries(0, cx));
+        thread.read_with(cx, |thread, _| {
+            assert!(
+                thread.shared_buffers.is_empty(),
+                "truncation invalidates the cached snapshots"
+            );
+        });
+    }
+
+    #[gpui::test]
     fn test_tool_patch_reuses_text_and_diff_views_but_updates_changed_paths(
         cx: &mut TestAppContext,
     ) {
@@ -24154,9 +24241,9 @@ mod tests {
         parent.read_with(cx, |parent, _| {
             assert_eq!(
                 parent.subagent(&acp_v2::SessionId::new("child")),
-                Some(&first)
+                Some(first.clone())
             );
-            assert_eq!(parent.subagents().collect::<Vec<_>>(), [&first, &other]);
+            assert_eq!(parent.subagents().collect::<Vec<_>>(), [first, other]);
         });
     }
 

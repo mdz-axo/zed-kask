@@ -11682,6 +11682,7 @@ mod tests {
             sandboxed_terminal_temp_dir: None,
             sandbox_grants: Default::default(),
             private_inference_marked: false,
+            private_history_seen: false,
             request_provenance: Default::default(),
         };
 

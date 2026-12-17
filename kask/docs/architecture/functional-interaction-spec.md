@@ -1,8 +1,8 @@
 ---
 title: "Functional Interaction Specification — Division of Responsibilities, the Gradient Architecture, and the Four Moves"
 audience: [architects, developers, agents, operators]
-last_updated: 2026-12-09
-version: "1.5.2"
+last_updated: 2026-12-16
+version: "1.6.0"
 status: "Active"
 domain: "agent interaction"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -158,10 +158,10 @@ Deviation is not punished by rules — it is visible motion away from the
 target, corrected by the loop's next cycle. You cannot hack a slope; you
 can only walk uphill pointlessly, and the loop shows you that.
 
-## 4. The four moves (the confirmed way of working)
+## 4. The four moves (historical design, retired 2026-10-31)
 
-The functional expression of the architecture — what the user
-experiences in every bit of work:
+The original functional expression of the architecture — what the user
+was intended to experience in every bit of work:
 
 1. **Point at the same target.** Before work starts, the agent states
    its understanding of the goal — what the user will be able to do, or
@@ -182,36 +182,35 @@ experiences in every bit of work:
    learned — about the goal, the approach, each other — and the next bit
    of work starts from that learning instead of from scratch.
 
-None of this requires the user to enforce it. It is how the system
-works by default.
+The original design intended this without user enforcement. The prompt-side
+contract was retired on 2026-10-31; the surviving implementation is the
+ask-trigger, the goal-tool lifecycle, and the on-demand skills documented in
+§6, not a standing four-moves instruction.
 
 ```mermaid
 flowchart TD
-    U[User states functional goal] --> A[Agent interprets in own words]
-    A --> C{User corrects?}
-    C -- yes --> A
-    C -- no --> T[Target condition agreed]
-    T --> D{Decision class}
-    D -->|functional| U2[User decides from options]
-    D -->|technical| A2[Agent decides and states effect]
-    U2 --> W[Agent works]
-    A2 --> W
-    W --> R[Report outcome then detail]
-    R --> L[Bank the learning]
+    U[User states functional goal] --> A[Ask-trigger and interpretation]
+    A --> S[product-manager / program-manager skills on demand]
+    S --> G{Goal work?}
+    G -- yes --> K[MCP goal create / judge]
+    K --> H[Native human close or correction]
+    H --> W[Agent work under frozen criteria]
+    G -- no --> W
+    W --> E[Evidence and functional consequence]
+    E --> L[Memory and skill feedback]
     L --> N[Next work starts from learning]
-    N --> U
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-FUNCTIONAL-001
-verified_date: 2026-12-09
-verified_against: crates/agent/src/templates/system_prompt.hbs:68,301-365; crates/agent/src/templates.rs:491,518,548; kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:451,499,540
+verified_date: 2026-12-16
+verified_against: crates/agent/src/templates/system_prompt.hbs; crates/agent/src/templates.rs:491,518,548; kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:451,499,540
 status: VERIFIED
 -->
 
-## 5. Target condition (the agreed experience)
+## 5. Target condition (historical design intent)
 
-When a user works with the agent:
+The original target condition was:
 
 - The agent opens by stating its understanding of what the user wants —
   and the user never discovers a misread at the diff.
@@ -221,6 +220,10 @@ When a user works with the agent:
 - Reports lead with what the user can now do or what no longer breaks.
 - Learning carries forward between sessions.
 - None of it requires enforcement by the user.
+
+This remains the design intent. It is not evidence that the retired
+prompt-side contract was effective; the live surfaces in §6 are the current
+implementation.
 
 ## 6. Implemented architecture
 

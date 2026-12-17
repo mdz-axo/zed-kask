@@ -1,8 +1,8 @@
 ---
 title: "hkask-storage — Reference"
 audience: [architects, developers]
-last_updated: 2026-12-09
-version: "2.5.0"
+last_updated: 2026-12-16
+version: "2.6.0"
 status: "Active"
 domain: "Persistence"
 mds_categories: [domain, trust, lifecycle]
@@ -35,8 +35,9 @@ The crate root declares and exports the current modules at
 | `maintenance_inventory` | catalog configuration/read, previews, confirmations, entries, and typed errors | `kask/crates/hkask-storage/src/hkask_storage.rs:13-17` |
 | `rotation` | `rotate_passphrase`, `verify_database_key`, `export_database_keyed`, `strip_producer_tables`, `RotationError` | `kask/crates/hkask-storage/src/hkask_storage.rs:26-29` |
 | `embeddings` | `EmbeddingStore`, `PassageRow`, `SearchOutcome`, `SimilarityResult`, `StoredEmbedding`, `EmbeddingError` | `kask/crates/hkask-storage/src/hkask_storage.rs:36-38` |
-| `vec0` | `Vec0Storage`, `Int8Conversion`, `Vec0Error`, `convert_vec0_to_int8` (INT8-quantized `sqlite-vec` table management) | `kask/crates/hkask-storage/src/hkask_storage.rs:40-41` |
-| `hmem` | `HMem`, `HMemStore`, `HMemError`, `Provenance`, `TxnReads` | `kask/crates/hkask-storage/src/hkask_storage.rs:44` |
+| `vec0` | `Vec0MigrationOutcome`, `Vec0MigrationError`, `migrate_vec0_to_int8`, `decode_int8_blob` (INT8-quantized `sqlite-vec` table management) | `kask/crates/hkask-storage/src/hkask_storage.rs:69-70`; `kask/crates/hkask-storage/src/vec0.rs:14,24,79,238` |
+| `entity_ref` | `EntityRef` | `kask/crates/hkask-storage/src/hkask_storage.rs:72-73` |
+| `hmem` | `HMem`, `HMemStore`, `HMemError`, `Provenance`, `TxnReads` | `kask/crates/hkask-storage/src/hkask_storage.rs:75-76` |
 | `regulation_store` | `RegulationArchive` | `kask/crates/hkask-storage/src/hkask_storage.rs:45` |
 
 ## Connection and driver surfaces
@@ -141,11 +142,12 @@ erDiagram
         TEXT visibility
         TEXT owner_webid
         TEXT ontology
+        TEXT provenance
+        TEXT inference_provenance
     }
     embeddings {
         TEXT id PK
         TEXT entity_ref
-        BLOB vector
         INTEGER dimensions
         TEXT model
         TEXT passage_text
@@ -153,7 +155,7 @@ erDiagram
     }
     vec_embeddings {
         INTEGER rowid PK
-        FLOAT embedding
+        INT8_VECTOR embedding
     }
     memory_links {
         TEXT entity_a
@@ -188,10 +190,16 @@ erDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-008
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-storage/src/core/sql/schema.sql:1-28
+verified_date: 2026-12-16
+verified_against: kask/crates/hkask-storage/src/core/sql/schema.sql:1-29
 status: VERIFIED
 -->
+
+`embeddings` stores the metadata and passage text; the vector itself lives in
+the `vec_embeddings` virtual table declared as
+`embedding int8[$DIM] distance_metric=cosine`
+(`kask/crates/hkask-storage/src/core/sql/schema.sql:6-8`). `INT8_VECTOR` in the
+diagram denotes that declared column type.
 
 Store-owned schemas add `reg_records` and `reg_cursors` outside the core
 schema (`kask/crates/hkask-storage/src/regulation_store.rs:38-70`). The gallery

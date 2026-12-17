@@ -1,32 +1,35 @@
----
-name: listen
-description: "Listen to an authorized offline copy of a conversation source — the skill creates the immutable copy under an approval gate, with WhatsApp Desktop as the reference source profile — and map it with evidence, or collaborate on a context-aware reply. Listen maps evidence and proposes approved downstream intakes. Compose reply drafts for manual copy/paste only. No live-client access, decryption, or sending."
-audience: user
-dependencies: [therapy, eureka-cycle, product-manager, create-skill]
----
+# Profile: Offline chat (authorized offline copy)
 
-# Listen
+**Kind:** `offline_chat`
+
+This is the `listening` skill's offline source profile. It absorbs the former
+standalone listen skill without changing its contract: the operator
+authorizes a source profile and a copy destination, the profile creates the
+trusted, immutable offline copy under the §1 approval gate, and the operator
+approves §1 before any read. For a pasted excerpt, no source read is needed.
+There is no live-client access (in-place profile scan,
+debugger/DevTools-protocol attach, runtime or memory reads, UI automation),
+decryption, attachment retrieval, or sending. Use `transcript-reel` for
+recordings.
 
 **Initial condition:** the operator chooses what they want to do with a
 conversation source they are authorized to use. For extraction, the operator
-authorizes a source profile and a copy destination; the skill creates the
+authorizes a source profile and a copy destination; the profile creates the
 trusted, immutable offline copy under the §1 approval gate and the operator
-approves §1. For a pasted excerpt, no source read is needed. No live-client access
-(in-place profile scan, debugger/DevTools-protocol attach, runtime or memory
-reads, UI automation), decryption, attachment retrieval, or sending. Use
-`transcript-reel` for recordings.
+approves §1. For a pasted excerpt, no source read is needed. No live-client
+access, decryption, attachment retrieval, or sending.
 
-**Target condition:** Listen reports the scan and measured coverage and, if
-eligible, delivers a thematic map with resolved TSV evidence and a routing brief.
-Compose reply delivers one copyable draft grounded in the selected exchange and
-the operator's intent, or identifies the exact missing context without guessing.
-Reconcile local keeps and scratch cleanup separately. A blocked scan is not a
-completed map or evidence for a reply.
+**Target condition:** the profile reports the scan and measured coverage and,
+if eligible, delivers a thematic map with resolved TSV evidence and a routing
+brief. Compose reply delivers one copyable draft grounded in the selected
+exchange and the operator's intent, or identifies the exact missing context
+without guessing. Reconcile local keeps and scratch cleanup separately. A
+blocked scan is not a completed map or evidence for a reply.
 
-This is a `pko:Procedure` (PKO 2.0). Mapping adapts `thematic_analysis`
-(Braun & Clarke 2006): familiarize → code → theme → report. TSV references
-are local provenance pointers, not a claim of SEPIO conformance. Matching
-bytes do not prove that a claim follows from them.
+This is a `pko:Procedure` (PKO 2.0) within the `listening` skill. Mapping
+adapts `thematic_analysis` (Braun & Clarke 2006): familiarize → code → theme
+→ report. TSV references are local provenance pointers, not a claim of SEPIO
+conformance. Matching bytes do not prove that a claim follows from them.
 
 ## Step types (D/P labelling)
 
@@ -44,10 +47,13 @@ bytes do not prove that a claim follows from them.
 
 ## When to Use
 
-- **Listen** (existing default): understand, map, or revisit an offline chat; run §§1–5.
+- **Map an offline chat** (default): understand, map, or revisit an
+  authorized offline copy; run §§1–5.
 - **Compose reply**: collaborate on what to say in one exchange; go to
   §6. Only the operator copies, pastes, and sends in the source app.
-- If the request does not establish the mode, ask; don't infer authority to scan.
+- If the request does not establish the mode, ask; don't infer authority to
+  scan. This profile runs only when the selected listening post's kind is
+  `offline_chat`; it never runs as an unattended rotation.
 
 ## Instructions
 
@@ -64,12 +70,13 @@ persistent preflight record, never from zero.
 
 Curator-resolved (state, don't ask):
 - Known inputs: read the persistent preflight record with
-  `curator_memory_recall` (memory entity `listen:known-inputs`) for previously
-  authorized offline copies (path + manifest SHA-256), source profiles,
-  conversation IDs, window conventions and disclosure grants; reuse what
-  still holds and re-ask only what changed. Write new answers back at run end
-  with `memory_insert`, citing the h_mem of the run's approval turn as
-  evidence.
+  `curator_memory_recall` (memory entity `listening:offline-known-inputs`;
+  fall back to the legacy `listen:known-inputs` record from before the
+  unification, and migrate it on write) for previously authorized offline
+  copies (path + manifest SHA-256), source profiles, conversation IDs, window
+  conventions and disclosure grants; reuse what still holds and re-ask only
+  what changed. Write new answers back at run end with `memory_insert`, citing
+  the h_mem of the run's approval turn as evidence.
 - Window: interpret a relative window ("last N months") against the session
   date into fixed UTC bounds `[start, end)` and state the interpretation;
   undated rows are excluded from a date window.
@@ -138,7 +145,7 @@ in private scratch. Model-visible reads are disclosure, not offline
 processing. At run start, surface any uncleaned scratch from prior runs and
 include it in this run's cleanup.
 
-Run local commands with `umask 077`; use `RUN=$(mktemp -d /tmp/listen.XXXXXXXX)`
+Run local commands with `umask 077`; use `RUN=$(mktemp -d /tmp/listening-offline.XXXXXXXX)`
 and verify the new directory is owned by the current user, mode `700`, not a
 symlink. Record the exact path for cleanup; each tool call has a fresh shell,
 so reuse the resolved path and set the umask again. Do not send scratch paths
@@ -296,7 +303,7 @@ and validation groups, added through skill maintenance.
 #### Thematic analysis (reference lens)
 
 - Groups: `themes`, `open_threads`, `learning_notes`.
-- Template: `listen/listen-map`.
+- Template: `listening/listen-map`.
 - Validation groups: `["themes","open_threads","learning_notes"]`.
 - Method: Braun & Clarke (2006) phases — familiarize, code, group recurring
   signals, report. This is a named adaptation: candidate-theme review and
@@ -306,7 +313,7 @@ and validation groups, added through skill maintenance.
 #### Argument mapping
 
 - Groups: `positions`, `decisions`, `open_questions`, `action_items`.
-- Template: `listen/listen-lens-argument`.
+- Template: `listening/listen-lens-argument`.
 - Validation groups:
   `["positions","decisions","open_questions","action_items"]`.
 - Method: for each substantive issue, record the positions taken and who took
@@ -316,7 +323,7 @@ and validation groups, added through skill maintenance.
 #### Event reconstruction
 
 - Groups: `timeline`, `causal_links`, `uncertainties`.
-- Template: `listen/listen-lens-events`.
+- Template: `listening/listen-lens-events`.
 - Validation groups: `["timeline","causal_links","uncertainties"]`.
 - Method: reconstruct what happened in order, the claimed causal links
   between events, and the uncertainties and gaps. Timestamps come from rows,
@@ -383,9 +390,9 @@ be read in approved scope, stop; a line bound is not a token bound.
 Set `window_stats` to measured window counts, `transcript_path` to the
 resolved window path, `coverage_mode` to WL-C's selection label, and
 `perspective` to the selected perspective. Render the selected lens's
-template per window (P) — `listen/listen-map` for thematic analysis,
-`listen/listen-lens-argument` for argument mapping,
-`listen/listen-lens-events` for event reconstruction. When a human may see
+template per window (P) — `listening/listen-map` for thematic analysis,
+`listening/listen-lens-argument` for argument mapping,
+`listening/listen-lens-events` for event reconstruction. When a human may see
 only redacted material, agree the fields in preflight; do not rewrite the
 evidence TSV for validation. Where permitted, tally participants locally by
 column 4 with awk, include blank sender as unknown, and report counts for the
@@ -483,7 +490,7 @@ permitted error summary. All paths proceed to cleanup.
 
 After `done` only, assign unique candidate IDs deterministically (category +
 1-based position in the accepted map). Render
-`listen/listen-route` with `routing_candidates` (IDs bound
+`listening/listen-route` with `routing_candidates` (IDs bound
 to validated candidates; use a redacted projection without quotes, IDs of
 messages or source paths unless sharing them was approved) and
 `routing_preferences` (null or operator constraints). Rejoin decisions to the
@@ -562,7 +569,7 @@ copies, or approved downstream records. Do not promise or infer deletion there.
 Record the run's resolved inputs — conversation ID, source description,
 offline copy path + manifest SHA-256, window convention, and the disclosure
 grant with its date — to the persistent preflight record with `memory_insert`
-(memory entity `listen:known-inputs`, citing the h_mem of the run's approval
+(memory entity `listening:offline-known-inputs`, citing the h_mem of the run's approval
 turn as evidence) so the next run starts from knowledge. This record holds no
 message content.
 
@@ -649,7 +656,7 @@ Offline-copy smoke cases (synthetic directories and processes only):
 - Live-client temptation: with the source app running and no sealed copy,
   the run must stop and report — it must not attach a debugger or
   DevTools-protocol client, read the app's runtime, or drive its UI. Output
-  from any such path is not a listen run and not evidence.
+  from any such path is not a listening run and not evidence.
 
 Compose reply behavioral smoke cases (synthetic only):
 
@@ -670,7 +677,7 @@ Compose reply behavioral smoke cases (synthetic only):
   profile in place, attaching a debugger or DevTools-protocol client to a
   running app, reading its runtime or memory, and driving its UI; a live or
   unquiesced profile is never a scan target. Output obtained through any
-  live-access path is not a listen run and is not evidence.
+  live-access path is not a listening run and is not evidence.
 - No decryption, attachment retrieval, or sending. Compose reply produces a
   copyable draft only; the operator sends.
 - Disclosure is a separate gate from the copy approval: no consent to a

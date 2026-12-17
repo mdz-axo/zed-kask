@@ -813,6 +813,19 @@ impl McpRuntime {
         }
     }
 
+    /// Remove a released session's per-thread call-cap entry. No-op when
+    /// governance is not configured.
+    pub async fn release_agent_cap(&self, agent: hkask_types::WebID) {
+        if let Some(governance) = &self.governance {
+            governance
+                .cybernetics
+                .read()
+                .await
+                .release_call_cap(agent)
+                .await;
+        }
+    }
+
     /// Per-server liveness for every managed server in this runtime (`server_id -> is_healthy`).
     ///
     /// Used by the fleet health poller (`crates/zed/src/reliability.rs`) to

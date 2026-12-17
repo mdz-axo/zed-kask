@@ -13,12 +13,15 @@ pub use settings_content::{CuratorInteractionMode, WalletNetworkContent};
 use settings_content::{
     DEFAULT_CLASSIFIER_MODEL, KaskCondenserSettingsContent, KaskCorpusSettingsContent,
     KaskCuratorSettingsContent, KaskExperimentationSettingsContent, KaskGeneralSettingsContent,
-    KaskMcpSettingsContent, KaskMediaSettingsContent, KaskMemorySettingsContent,
-    KaskModelsSettingsContent, KaskNostrBlossomSettingsContent, KaskNostrGitSettingsContent,
-    KaskNostrRelaySettingsContent, KaskNostrSettingsContent, KaskPrivateInferenceSettingsContent,
-    KaskResearchSettingsContent, KaskScenariosSettingsContent, KaskSecuritySettingsContent,
-    KaskSettingsContent, KaskWalletSettingsContent, NostrGitBackingHostContent,
-    NostrGitVisibilityContent,
+    KaskListeningAuthContent, KaskListeningAuthMode, KaskListeningCadence,
+    KaskListeningPostConfigContent, KaskListeningPostContent, KaskListeningPostKind,
+    KaskListeningPostsSettingsContent, KaskListeningRotationContent, KaskListeningTrustLevel,
+    KaskListeningTrustScopeContent, KaskMcpSettingsContent, KaskMediaSettingsContent,
+    KaskMemorySettingsContent, KaskModelsSettingsContent, KaskNostrBlossomSettingsContent,
+    KaskNostrGitSettingsContent, KaskNostrRelaySettingsContent, KaskNostrSettingsContent,
+    KaskPrivateInferenceSettingsContent, KaskResearchSettingsContent, KaskScenariosSettingsContent,
+    KaskSecuritySettingsContent, KaskSettingsContent, KaskWalletSettingsContent,
+    NostrGitBackingHostContent, NostrGitVisibilityContent,
 };
 
 use collections::HashMap;
@@ -58,7 +61,7 @@ pub struct KaskSettings {
     /// Kask-wide general configuration: global inference concurrency + batching.
     pub general: KaskGeneralSettings,
 
-    /// MCP server configuration — which of the 8 built-in servers to load.
+    /// MCP server configuration — which of the 12 built-in servers to load.
     pub mcp: KaskMcpSettings,
 
     /// Curator configuration.
@@ -94,6 +97,10 @@ pub struct KaskSettings {
 
     /// Nostr configuration. Public data only: no key is stored in settings.
     pub nostr: KaskNostrSettings,
+
+    /// Listening-post registry. Public policy only: credential references are
+    /// `kask://credentials/...` pointers, never secret values.
+    pub listening_posts: KaskListeningPostsSettings,
 
     /// Cashu + Lightning wallet policy (D110). Public policy only: zero secrets.
     pub wallet: KaskWalletSettings,
@@ -451,6 +458,113 @@ impl Default for KaskNostrSettings {
     }
 }
 
+/// Listening-post registry. Public policy only.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct KaskListeningPostsSettings {
+    /// Schema version.
+    pub version: u32,
+    /// Operator-authorized sources.
+    pub posts: Vec<KaskListeningPostSettings>,
+}
+
+impl Default for KaskListeningPostsSettings {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            posts: Vec::new(),
+        }
+    }
+}
+
+/// One listening post.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct KaskListeningPostSettings {
+    pub id: String,
+    pub label: String,
+    pub kind: KaskListeningPostKind,
+    pub domain: String,
+    pub trust_scope: KaskListeningTrustScopeSettings,
+    pub enabled: bool,
+    pub rotation: KaskListeningRotationSettings,
+    pub auth: KaskListeningAuthSettings,
+    pub config: KaskListeningPostConfigContent,
+}
+
+/// Scoped trust decision for a listening post.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct KaskListeningTrustScopeSettings {
+    pub topics: Vec<String>,
+    pub level: KaskListeningTrustLevel,
+    pub note: Option<String>,
+}
+
+/// Rotation policy for a listening post.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct KaskListeningRotationSettings {
+    pub cadence: KaskListeningCadence,
+    pub weight: f64,
+}
+
+/// Auth reference for a listening post. Never a secret value.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct KaskListeningAuthSettings {
+    pub mode: KaskListeningAuthMode,
+    pub credential_ref: Option<String>,
+}
+
+impl From<KaskListeningPostsSettingsContent> for KaskListeningPostsSettings {
+    fn from(c: KaskListeningPostsSettingsContent) -> Self {
+        Self {
+            version: c.version.unwrap_or(1),
+            posts: c.posts.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<KaskListeningPostContent> for KaskListeningPostSettings {
+    fn from(c: KaskListeningPostContent) -> Self {
+        Self {
+            id: c.id,
+            label: c.label,
+            kind: c.kind,
+            domain: c.domain,
+            trust_scope: c.trust_scope.into(),
+            enabled: c.enabled,
+            rotation: c.rotation.into(),
+            auth: c.auth.into(),
+            config: c.config,
+        }
+    }
+}
+
+impl From<KaskListeningTrustScopeContent> for KaskListeningTrustScopeSettings {
+    fn from(c: KaskListeningTrustScopeContent) -> Self {
+        Self {
+            topics: c.topics,
+            level: c.level,
+            note: c.note,
+        }
+    }
+}
+
+impl From<KaskListeningRotationContent> for KaskListeningRotationSettings {
+    fn from(c: KaskListeningRotationContent) -> Self {
+        Self {
+            cadence: c.cadence,
+            weight: c.weight,
+        }
+    }
+}
+
+impl From<KaskListeningAuthContent> for KaskListeningAuthSettings {
+    fn from(c: KaskListeningAuthContent) -> Self {
+        Self {
+            mode: c.mode,
+            credential_ref: c.credential_ref,
+        }
+    }
+}
+
 /// Visibility mode for Git-on-Nostr (NIP-34) repository connections.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -790,9 +904,8 @@ impl Default for KaskModelsSettings {
             // The dedicated RunPod OCR endpoint (D29); one shared literal with
             // the corpus server's own settings layer.
             ocr_model: hkask_inference::model_constants::DEFAULT_OCR_MODEL.to_string(),
-            // DeepInfra Qwen3 reranker (operator ruling 2026-09-11): the
-            // research server's rerank stage defaults to the verified
-            // catalog model instead of failing unconfigured.
+            // The research server's rerank stage defaults to the shared
+            // routable rerank model instead of failing unconfigured.
             rerank_model: hkask_inference::model_constants::DEFAULT_RERANK_MODEL.to_string(),
             decision_model: hkask_inference::model_constants::DEFAULT_DECISION_MODEL.to_string(),
             compact_profile_models: Vec::new(),
@@ -1549,6 +1662,7 @@ impl From<KaskSettingsContent> for KaskSettings {
             models: c.models.map(Into::into).unwrap_or_default(),
             private_inference: c.private_inference.map(Into::into).unwrap_or_default(),
             nostr: c.nostr.map(Into::into).unwrap_or_default(),
+            listening_posts: c.listening_posts.map(Into::into).unwrap_or_default(),
             wallet: c.wallet.map(Into::into).unwrap_or_default(),
             security: c.security.map(Into::into).unwrap_or_default(),
         }
@@ -2243,5 +2357,58 @@ mod tests {
         // The kask-wide override takes precedence over the corpus setting.
         settings.models.embedding_model = "voyage/voyage-3".to_string();
         assert_eq!(settings.effective_embedding_model(), "voyage/voyage-3");
+    }
+
+    #[test]
+    fn listening_posts_settings_convert_and_default() {
+        let defaults = KaskSettings::default();
+        assert_eq!(defaults.listening_posts.version, 1);
+        assert!(defaults.listening_posts.posts.is_empty());
+
+        let content = KaskSettingsContent {
+            listening_posts: Some(KaskListeningPostsSettingsContent {
+                version: Some(1),
+                posts: vec![KaskListeningPostContent {
+                    id: "newsletter-inbox".into(),
+                    label: "Newsletter inbox".into(),
+                    kind: KaskListeningPostKind::NewsletterEmail,
+                    domain: "Subscribed newsletters".into(),
+                    trust_scope: KaskListeningTrustScopeContent {
+                        topics: vec!["technology".into()],
+                        level: KaskListeningTrustLevel::Evidence,
+                        note: None,
+                    },
+                    enabled: true,
+                    rotation: KaskListeningRotationContent {
+                        cadence: KaskListeningCadence::Daily,
+                        weight: 0.2,
+                    },
+                    auth: KaskListeningAuthContent {
+                        mode: KaskListeningAuthMode::MailboxOauth,
+                        credential_ref: Some("kask://credentials/listening_mailbox".into()),
+                    },
+                    config: KaskListeningPostConfigContent {
+                        provider: Some("gmail".into()),
+                        label: Some("Newsletters".into()),
+                        ..Default::default()
+                    },
+                }],
+            }),
+            ..Default::default()
+        };
+        let settings = KaskSettings::from(content);
+        assert_eq!(settings.listening_posts.version, 1);
+        assert_eq!(settings.listening_posts.posts.len(), 1);
+        let post = &settings.listening_posts.posts[0];
+        assert_eq!(post.id, "newsletter-inbox");
+        assert_eq!(post.kind, KaskListeningPostKind::NewsletterEmail);
+        assert_eq!(post.trust_scope.level, KaskListeningTrustLevel::Evidence);
+        assert_eq!(post.rotation.cadence, KaskListeningCadence::Daily);
+        assert_eq!(post.auth.mode, KaskListeningAuthMode::MailboxOauth);
+        assert_eq!(
+            post.auth.credential_ref.as_deref(),
+            Some("kask://credentials/listening_mailbox")
+        );
+        assert_eq!(post.config.provider.as_deref(), Some("gmail"));
     }
 }

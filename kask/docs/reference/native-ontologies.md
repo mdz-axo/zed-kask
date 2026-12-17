@@ -1,8 +1,8 @@
 ---
 title: "Native Ontologies — Comprehensive Inventory"
 audience: [developers, operators, agents]
-last_updated: 2026-12-09
-version: "1.1.1"
+last_updated: 2026-12-16
+version: "1.2.0"
 status: "Active"
 domain: "Ontology"
 mds_categories: [domain, trust, lifecycle]
@@ -30,9 +30,11 @@ and its outcomes are reified in the derived registry — the research record
 itself was deleted 2026-11-01 (git history retains it). This document is the
 inventory.
 
-Current counts: **89 pinned files across 19 source directories** — 18
-indexed vocabularies plus one non-RDF authority pin — and **321 derived
-rulings** in the registry.
+Current counts on `HEAD`: **89 pinned files across 19 source directories** —
+18 indexed vocabularies plus one non-RDF authority pin — and **333 derived
+concepts** in `DERIVED_CONCEPTS` (333 top-level `DerivedConcept` entries).
+The `v0.42.3` tag has 326; the corpus must be re-synced before the release is
+re-cut.
 
 ## 2. The resolution ladder in functional terms
 
@@ -44,7 +46,7 @@ listed in `alternatives` — never dropped.
 | Tier | What it is | What resolving here lets you do |
 |---|---|---|
 | `domain_supplement` | A pinned published domain vocabulary (RDF Data Cube, OMC, PKO, P-Plan, PROV, SEPIO, GOLEM, CIDOC-CRM, LRMoo, ML-Schema, RDF, RDFS, DPV, CSO) | Cite the published source's own definition — the claim is checkable against sha256-pinned bytes, and the resolution names the source file and version |
-| `derived` | A recorded composition over ladder-resolved constituents, with identity and authority (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-3303@DERIVED_CONCEPTS`) | Use an operator ruling or a published standard as the term's authority; the identity is machine-checkable and the violation nameable |
+| `derived` | A recorded composition over ladder-resolved constituents, with identity and authority (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-3438@DERIVED_CONCEPTS`) | Use an operator ruling or a published standard as the term's authority; the identity is machine-checkable and the violation nameable |
 | `upper` | The full SUMO distribution (65 pinned files) | Fall back on a formal upper-ontology category with SUMO's own documentation text |
 | `general_vocabulary` | The full schema.org 30.1 release | Fall back on the general web vocabulary with its definitions |
 | `state_axis` | Dublin Core, BIBO, CiTO | Artifact-typing senses stay visible as alternatives but never outrank a formal category |
@@ -84,15 +86,14 @@ Namespace IRIs and directory bindings are declared in
 ### What each resolves, with live-probed examples
 
 - **SUMO** — the universal formal fallback. `evidence` resolves
-  `sumo:evidence` (Law.kif); `Game` resolves `sumo:Game` (test-pinned).
+  `sumo:evidence` (Law.kif); `Game` resolves `sumo:Game` (test-pinned);
+  `corporation` resolves `sumo:Corporation` ("An Organization that has a
+  special legal status..."), the anchor for corporation terms since the FIBO
+  rung was removed (2026-10-18); `quantity` resolves `sumo:Quantity`.
 - **schema.org** — general terms with definitions. `citation` resolves
   `schema:citation` as primary — a good illustration that the general
   vocabulary outranks the state axis (CiTO's sense appears as the
   alternative).
-- **SUMO** — formal upper ontology. `corporation` resolves
-  `sumo:Corporation` ("An Organization that has a special legal status..."),
-  the anchor for corporation terms since the FIBO rung was removed
-  (2026-10-18). `quantity` resolves `sumo:Quantity`.
 - **RDF Data Cube** — statistical shapes. `observation` resolves
   `qb:Observation`.
 - **OMC** — media production. `service` resolves `omc:Service`;
@@ -151,7 +152,7 @@ Namespace IRIs and directory bindings are declared in
 
 ## 4. The derived registry
 
-321 rulings (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-3311@DERIVED_CONCEPTS`),
+333 concepts (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-3438@DERIVED_CONCEPTS`),
 each a `DerivedConcept` with: canonical `term`, `aliases`, a
 machine-checkable `identity`, a `definition` stating load-bearing
 semantics so a violation is nameable, `constituents` that must themselves
@@ -159,7 +160,7 @@ resolve through the ladder (never a fabricated anchor), and an `authority`
 — an operator ruling with its date, a published standard, or both. The
 `every_entry_cites_authority` test pins the no-fabricated-definitions
 discipline; resolution is exact under the same normalization
-(`resolve_derived`, `kask/crates/hkask-bridge-ontology/src/derived.rs:3380@resolve_derived`).
+(`resolve_derived`, `kask/crates/hkask-bridge-ontology/src/derived.rs:3444@resolve_derived`).
 
 The reference-model corpus was refreshed on 2026-12-09 to sealed run
 `9dcda277e6758724da218da273f2413cfb1581eb0e1db9671e1a2f3f89ba0a1c`

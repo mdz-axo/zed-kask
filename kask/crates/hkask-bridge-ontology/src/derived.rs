@@ -2784,6 +2784,46 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         authority: "operator ruling 2026-11-30; Jaynes, Probability Theory: The Logic of Science (2003), doi:10.1017/cbo9780511790423; Solomonoff, 'A formal theory of inductive inference, Parts I & II', Information and Control 7(1):1–22 & 7(3):224–254 (1964), doi:10.1016/s0019-9958(64)90223-2",
     },
     DerivedConcept {
+        term: "language_of_thought",
+        aliases: &["language of thought", "mentalese"],
+        identity: "a compositional, hierarchical representational system for thought that is not natural language",
+        definition: "Fodor's language-of-thought hypothesis: thoughts are composed of atomic constituents in a structured, hierarchical format, like programs from primitives. Kean et al. (2025) provide evidence that for formal logical reasoning this medium is not natural language: the language network is not engaged and severe aphasia leaves logic intact. In zed-kask it names the design requirement that reasoning run on shared, structurally explicit representations — the ontology bridge, derived concepts, typed tool contracts and deterministic gates — rather than private natural-language formulations. The nameable violation: treating a fluent natural-language rationale as evidence that the reasoning was linguistic, or building a private vocabulary where a published anchor exists.",
+        constituents: &["inference", "knowledge representation", "compositionality"],
+        authority: "operator ruling 2026-12-16; Fodor, The Language of Thought (1975); Kean et al., 'Evidence from Formal Logical Reasoning Reveals that the Language of Thought is not Natural Language' (2025), doi:10.1101/2025.07.26.666979",
+    },
+    DerivedConcept {
+        term: "probabilistic_language_of_thought",
+        aliases: &["probabilistic language of thought", "probabilistic LOT"],
+        identity: "a language-of-thought format in which mental algorithms are symbolic programs over concepts that encode probabilistic knowledge",
+        definition: "Goodman, Tenenbaum & Gerstenberg's probabilistic language of thought: concepts are represented by probabilistic programs, so the same compositional machinery supports domain-specific and domain-general reasoning and captures graded belief. Kean et al. (2025) call it 'perhaps the most promising candidate' for the non-linguistic logical LOT. In zed-kask it names the combination of derived concepts, probabilistic_reasoning, calibrated_forecast and skills — symbolic procedures over anchored concepts whose uncertainty is explicit. The nameable violation: a probabilistic program whose concepts are unanchored or whose confidence is asserted rather than calibrated.",
+        constituents: &[
+            "language_of_thought",
+            "probabilistic_reasoning",
+            "knowledge representation",
+        ],
+        authority: "operator ruling 2026-12-16; Goodman, Tenenbaum & Gerstenberg, Concepts in a Probabilistic Language of Thought (2014); Ellis et al., DreamCoder (2020), arXiv:2006.08381; Rule et al. (2020); Kean et al. (2025), doi:10.1101/2025.07.26.666979",
+    },
+    DerivedConcept {
+        term: "abductive_inference",
+        aliases: &[
+            "abduction",
+            "abductive reasoning",
+            "inference to the best explanation",
+        ],
+        identity: "inference to the best explanation: selecting the hypothesis that, if true, would best explain the evidence",
+        definition: "Peirce's abduction, developed by Harman as inference to the best explanation: from a surprising observation and candidate explanations, infer the one that would, if true, best explain it. It is ampliative and non-monotonic, distinct from deduction (truth-preserving) and induction (generalization from instances). In zed-kask it is the logic skill's abductive mode: named rivals plus a discriminating observation, with LOG-1 refusing a `certain` label. The nameable violation: presenting a preferred explanation as the only possible one, or as deductively settled.",
+        constituents: &["inference", "hypothesis", "explanation"],
+        authority: "operator ruling 2026-12-16; Peirce, Collected Papers; Harman, 'The Inference to the Best Explanation', Philosophical Review 74(1):88-95 (1965); Douven, 'Abduction', Stanford Encyclopedia of Philosophy",
+    },
+    DerivedConcept {
+        term: "compositionality",
+        aliases: &["principle of compositionality", "compositional semantics"],
+        identity: "the property that the meaning of a complex expression is determined by the meanings of its constituents and the rules that combine them",
+        definition: "The principle of compositionality: a complex representation's meaning is a function of the meanings of its parts and its syntactic structure. Fodor & Pylyshyn (1988) made it central to the language-of-thought debate; Szabó (2020) surveys its formulations. Kean et al. (2025) treat compositionality and hierarchy as properties of the logical LOT, not evidence that the LOT is natural language. In zed-kask it grounds skill composition, derived-concept constituents and typed pipeline composition; the ontology graph deliberately records only stated edges, so compositional closure is never assumed. The nameable violation: inferring a whole's meaning or a transitive relation without exhibiting the constituents and the combining rule.",
+        constituents: &["syntax", "semantics", "knowledge representation"],
+        authority: "operator ruling 2026-12-16; Fodor & Pylyshyn, 'Connectionism and cognitive architecture: A critical analysis', Cognition 28(1-2):3-71 (1988), doi:10.1016/0010-0285(88)90031-5; Szabó, 'Compositionality', Stanford Encyclopedia of Philosophy (2020); Kean et al. (2025), doi:10.1101/2025.07.26.666979",
+    },
+    DerivedConcept {
         term: "phase_transition",
         aliases: &[
             "phase transition",
@@ -3347,7 +3387,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "thematic_analysis",
         aliases: &["familiarization", "familiarize"],
         identity: "the phased method for identifying, analyzing and reporting themes in qualitative data — familiarization, coding, theme search, theme review, theme definition and naming, report",
-        definition: "Braun & Clarke (2006): a recursive, six-phase method — familiarizing yourself with the data; generating initial codes; searching for themes; reviewing themes; defining and naming themes; producing the report — where a theme captures a patterned meaning across the dataset rather than a topic label, and the phases are revisited rather than run once. In zed-kask it is the reference model for the listen skill's thematic map: the skill adapts the phases under its own evidence bounds (TSV-pointer provenance, D/P split), so a run that omits reviewing candidate themes against the dataset is a named adaptation gap, not silent conformance.",
+        definition: "Braun & Clarke (2006): a recursive, six-phase method — familiarizing yourself with the data; generating initial codes; searching for themes; reviewing themes; defining and naming themes; producing the report — where a theme captures a patterned meaning across the dataset rather than a topic label, and the phases are revisited rather than run once. In zed-kask it is the reference model for the listening skill's offline_chat profile: the profile adapts the phases under its own evidence bounds (TSV-pointer provenance, D/P split), so a run that omits reviewing candidate themes against the dataset is a named adaptation gap, not silent conformance.",
         constituents: &["familiarization", "coding", "theme", "report"],
         authority: "operator ruling 2026-12-10 (the listen skill's anchor ruling, card 340197d4); Braun & Clarke, 'Using thematic analysis in psychology', Qualitative Research in Psychology 3(2), 2006",
     },
@@ -3370,6 +3410,30 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         definition: "Albert Bandura, 'Toward a Psychology of Human Agency', Perspectives on Psychological Science 1(2):164-180 (2006), and Leo XIV, Magnifica Humanitas (2026, V1 ontological dignity, V3 accountability, V6 dignity of work): the human person's capacity for intentionality, forethought, self-reactiveness, and moral accountability that cannot be delegated to or simulated by software. In zed-kask it grounds native human ActionChoice goal closure, spend/signing approval gates, and the co-researcher charter ('the human holds the question, the judgment, and the veto').",
         constituents: &["decision", "human", "action"],
         authority: "operator ruling 2026-12-13; Bandura, Perspectives on Psychological Science 1(2):164-180 (2006); Leo XIV, Magnifica Humanitas (2026)",
+    },
+    DerivedConcept {
+        term: "listening_post",
+        aliases: &["listening post", "listening posts"],
+        identity: "an operator-authorized source of items for a listening session, carrying a domain and a trust scope",
+        definition: "A source the operator has chosen to check for a listening session, with a named domain, a scoped trust decision, a rotation policy, and an auth reference. Trust is scoped: a post may be trusted for discovery or evidence within its domain, never as a blanket claim of reliability. In zed-kask it is the unit of the kask.listening_posts registry and the listening skill's rotation.",
+        constituents: &["source", "domain", "provenance"],
+        authority: "operator ruling 2026-12-16 (listening-posts design)",
+    },
+    DerivedConcept {
+        term: "trusted_source",
+        aliases: &["trusted source", "trusted sources"],
+        identity: "a source for which the operator has recorded a scoped trust decision",
+        definition: "The general relation behind a listening post: a source with a named domain and a scope of trust (discovery, evidence, or authoritative), recorded by the operator rather than inferred by the agent. It records a decision, not objective reliability.",
+        constituents: &["source", "domain", "provenance"],
+        authority: "operator ruling 2026-12-16 (listening-posts design)",
+    },
+    DerivedConcept {
+        term: "semantic_graph",
+        aliases: &["semantic graph", "semantic graphs"],
+        identity: "an evidence-linked graph of concepts and relations extracted from a corpus",
+        definition: "A graph whose nodes and edges carry resolvable evidence pointers and whose inferred edges are labeled separately from observed ones. In zed-kask it is the research artifact that maps people, projects, and ideas to zed-kask surfaces; it is not a claim that every relation is true.",
+        constituents: &["graph", "evidence", "provenance"],
+        authority: "operator ruling 2026-12-16 (listening-posts design)",
     },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase Unicode
@@ -4010,6 +4074,27 @@ mod tests {
                 "{} must cite its authority",
                 concept.term
             );
+        }
+    }
+
+    #[test]
+    fn listening_research_derived_concepts_resolve_above_core_with_authority() {
+        for (query, expected_term) in [
+            ("listening post", "listening_post"),
+            ("trusted source", "trusted_source"),
+            ("semantic graph", "semantic_graph"),
+        ] {
+            let concept = resolve_derived(query)
+                .unwrap_or_else(|| panic!("{query} must resolve in DERIVED_CONCEPTS"));
+            assert_eq!(concept.term, expected_term);
+            assert!(!concept.authority.is_empty());
+            for constituent in concept.constituents {
+                assert_ne!(
+                    crate::term_resolution::resolve_term(constituent).tier,
+                    "core",
+                    "{expected_term} constituent {constituent} must resolve above core"
+                );
+            }
         }
     }
 
@@ -5263,6 +5348,37 @@ mod tests {
         }
     }
 
+    fn assert_derived_cases_resolve(cases: &[(&str, &[&str])], authority: Option<&str>) {
+        for (expected_term, candidates) in cases {
+            for candidate in *candidates {
+                let resolved = crate::term_resolution::resolve_term(candidate);
+                assert_eq!(
+                    (
+                        resolved.tier.as_str(),
+                        resolved.namespace.as_str(),
+                        resolved.concept.as_str()
+                    ),
+                    ("derived", "derived", *expected_term),
+                    "{candidate} must resolve on the derived rung: {resolved:?}"
+                );
+            }
+            let concept = resolve_derived(expected_term).expect("canonical term resolves");
+            if let Some(authority) = authority {
+                assert!(
+                    concept.authority.contains(authority),
+                    "{expected_term} must cite the {authority}"
+                );
+            }
+            for constituent in concept.constituents {
+                let resolved = crate::term_resolution::resolve_term(constituent);
+                assert_ne!(
+                    resolved.tier, "core",
+                    "constituent {constituent:?} of {expected_term} fell to core"
+                );
+            }
+        }
+    }
+
     #[test]
     fn co_composition_rulings_resolve_above_core() {
         let cases: &[(&str, &[&str])] = &[
@@ -5280,28 +5396,7 @@ mod tests {
             ("prose", &["prose", "prose craft"]),
             ("plot", &["plot", "syuzhet"]),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} fell to core"
-                );
-            }
-        }
+        assert_derived_cases_resolve(cases, None);
     }
 
     #[test]
@@ -5342,32 +5437,7 @@ mod tests {
                 &["procedural trust", "expert-mediated procedural trust"],
             ),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            assert!(
-                concept.authority.contains("operator ruling 2026-11-25"),
-                "{expected_term} must cite the 2026-11-25 operator ruling"
-            );
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to core"
-                );
-            }
-        }
+        assert_derived_cases_resolve(cases, Some("operator ruling 2026-11-25"));
     }
 
     #[test]
@@ -5390,32 +5460,7 @@ mod tests {
                 ],
             ),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            assert!(
-                concept.authority.contains("operator ruling 2026-11-28"),
-                "{expected_term} must cite the 2026-11-28 operator ruling"
-            );
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to core"
-                );
-            }
-        }
+        assert_derived_cases_resolve(cases, Some("operator ruling 2026-11-28"));
     }
 
     #[test]
@@ -5431,31 +5476,61 @@ mod tests {
                 &["inductive inference", "induction", "ampliative inference"],
             ),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            assert!(
-                concept.authority.contains("operator ruling 2026-11-30"),
-                "{expected_term} must cite the 2026-11-30 operator ruling"
+        assert_derived_cases_resolve(cases, Some("operator ruling 2026-11-30"));
+    }
+
+    #[test]
+    fn lot_ruling_2026_12_16_resolves_above_core_with_authority() {
+        let cases: &[(&str, &[&str])] = &[
+            ("language_of_thought", &["language of thought", "mentalese"]),
+            (
+                "probabilistic_language_of_thought",
+                &["probabilistic language of thought", "probabilistic LOT"],
+            ),
+            (
+                "abductive_inference",
+                &[
+                    "abduction",
+                    "abductive reasoning",
+                    "inference to the best explanation",
+                ],
+            ),
+            (
+                "compositionality",
+                &["principle of compositionality", "compositional semantics"],
+            ),
+        ];
+        assert_derived_cases_resolve(cases, Some("operator ruling 2026-12-16"));
+    }
+
+    #[test]
+    fn lot_ruling_does_not_shadow_neighboring_senses() {
+        let cases: &[(&str, &str, &str)] = &[
+            ("language", "domain_supplement", "crm:E56_Language"),
+            ("composition", "domain_supplement", "omc:Composition"),
+            ("inference", "domain_supplement", "cso:inference"),
+            ("hypothesis", "domain_supplement", "SEPIO:0000432"),
+            ("semantics", "derived", "semantics"),
+            ("syntax", "derived", "syntax"),
+            (
+                "knowledge representation",
+                "domain_supplement",
+                "cso:knowledge_representation",
+            ),
+            (
+                "probabilistic reasoning",
+                "derived",
+                "probabilistic_reasoning",
+            ),
+            ("explanation", "domain_supplement", "pko:Explanation"),
+        ];
+        for (term, expected_tier, expected_concept) in cases {
+            let resolved = crate::term_resolution::resolve_term(term);
+            assert_eq!(
+                (resolved.tier.as_str(), resolved.concept.as_str()),
+                (*expected_tier, *expected_concept),
+                "{term} must keep its pre-ruling sense: {resolved:?}"
             );
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to core"
-                );
-            }
         }
     }
 
@@ -5512,32 +5587,7 @@ mod tests {
                 ],
             ),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            assert!(
-                concept.authority.contains("operator ruling 2026-12-01"),
-                "{expected_term} must cite the 2026-12-01 operator ruling"
-            );
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to core"
-                );
-            }
-        }
+        assert_derived_cases_resolve(cases, Some("operator ruling 2026-12-01"));
     }
 
     #[test]
@@ -5550,32 +5600,7 @@ mod tests {
             ("nostr", &["nostr", "Nostr", "nostr protocol"]),
             ("blossom", &["blossom", "Blossom", "blossom protocol"]),
         ];
-        for (expected_term, candidates) in cases {
-            for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
-                assert_eq!(
-                    (
-                        resolved.tier.as_str(),
-                        resolved.namespace.as_str(),
-                        resolved.concept.as_str()
-                    ),
-                    ("derived", "derived", *expected_term),
-                    "{candidate} must resolve on the derived rung: {resolved:?}"
-                );
-            }
-            let concept = resolve_derived(expected_term).expect("canonical term resolves");
-            assert!(
-                concept.authority.contains("operator ruling 2026-11-28"),
-                "{expected_term} must cite the 2026-11-28 operator ruling"
-            );
-            for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to core"
-                );
-            }
-        }
+        assert_derived_cases_resolve(cases, Some("operator ruling 2026-11-28"));
     }
 
     /// The reference models the magic-number audit relied on resolve on the

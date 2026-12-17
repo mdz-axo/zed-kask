@@ -62,7 +62,10 @@ use settings::{
 };
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
-use std::{cell::RefCell, ops::ControlFlow};
+use std::{
+    cell::{Cell, RefCell},
+    ops::ControlFlow,
+};
 use std::{
     collections::BTreeMap,
     marker::PhantomData,
@@ -95,6 +98,12 @@ const TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE: &str = "Tool call was interru
 /// tool call but before the tool input completed. Distinct from user
 /// cancellation and output truncation so the model does not infer either.
 const TOOL_PROVIDER_STREAM_FAILED_MESSAGE: &str = "Tool call was interrupted because the provider's response stream failed before the tool input was complete; the call did not run. The user canceled nothing. Re-issue the tool call.";
+/// Used when the provider's stream ended cleanly (no error, no terminal Stop
+/// event) while a tool call's input was still incomplete. Distinct from user
+/// cancellation, output truncation, and a provider stream error: the call did
+/// not run because the stream stopped arriving, not because the user stopped
+/// it or the model hit a limit.
+const TOOL_STREAM_ENDED_MESSAGE: &str = "Tool call was interrupted because the provider's response stream ended before the tool input was complete; the call did not run. The user canceled nothing. Re-issue the tool call.";
 pub(crate) const FOLLOW_UP_PERMISSION_DENIED_OPTION_ID: &str = "follow_up_permission_denied";
 
 /// The error string `ToolInput::recv()` returns when the channel closes without
@@ -131,6 +140,7 @@ fn pending_tool_interruption_message(cause: PendingToolInterruption) -> &'static
         PendingToolInterruption::OutputTruncated => TOOL_TRUNCATED_MESSAGE,
         PendingToolInterruption::SiblingToolFailed => TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE,
         PendingToolInterruption::ProviderStreamFailed => TOOL_PROVIDER_STREAM_FAILED_MESSAGE,
+        PendingToolInterruption::StreamEnded => TOOL_STREAM_ENDED_MESSAGE,
     }
 }
 pub const MAX_TOOL_NAME_LENGTH: usize = 64;
@@ -1307,11 +1317,11 @@ pub trait ThreadEnvironment {
     fn resume_subagent(
         &self,
         _session_id: acp_v2::SessionId,
-        _cx: &mut App,
-    ) -> Result<Rc<dyn SubagentHandle>> {
-        Err(anyhow::anyhow!(
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<Rc<dyn SubagentHandle>>> {
+        Task::ready(Err(anyhow::anyhow!(
             "Resuming subagent sessions is not supported"
-        ))
+        )))
     }
 
     /// Load the native-approved bundle persisted on a durable child thread.
@@ -1320,15 +1330,19 @@ pub trait ThreadEnvironment {
     fn load_subagent_delegation(
         &self,
         _session_id: acp_v2::SessionId,
-        _cx: &mut App,
-    ) -> Result<Option<hkask_kata_kanban::ApprovedDelegation>> {
-        Ok(None)
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<Option<hkask_kata_kanban::ApprovedDelegation>>> {
+        Task::ready(Ok(None))
     }
 
     /// Whether the child has no running turn. Resume must not start a second
     /// concurrent turn on a still-running child.
-    fn is_subagent_idle(&self, _session_id: acp_v2::SessionId, _cx: &mut App) -> Result<bool> {
-        Ok(true)
+    fn is_subagent_idle(
+        &self,
+        _session_id: acp_v2::SessionId,
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<bool>> {
+        Task::ready(Ok(true))
     }
 
     /// Resume a durable child with its exact approved authority binding.
@@ -1339,19 +1353,23 @@ pub trait ThreadEnvironment {
         _session_id: acp_v2::SessionId,
         _delegation: hkask_kata_kanban::ApprovedDelegation,
         _runtime: crate::delegation_boundary::DelegationRuntime,
-        _cx: &mut App,
-    ) -> Result<Rc<dyn SubagentHandle>> {
-        Err(anyhow::anyhow!(
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<Rc<dyn SubagentHandle>>> {
+        Task::ready(Err(anyhow::anyhow!(
             "Resuming an approved durable delegation is not supported"
-        ))
+        )))
     }
 
     /// Cancel an active child by session id. Used by supersession and
     /// revocation; the default refuses rather than silently leaving it running.
-    fn cancel_subagent(&self, _session_id: acp_v2::SessionId, _cx: &mut App) -> Result<()> {
-        Err(anyhow::anyhow!(
+    fn cancel_subagent(
+        &self,
+        _session_id: acp_v2::SessionId,
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<()>> {
+        Task::ready(Err(anyhow::anyhow!(
             "Cancelling a durable subagent is not supported"
-        ))
+        )))
     }
 
     /// Creates an independent sibling thread visible in the agent sidebar.
@@ -2477,6 +2495,7 @@ impl Thread {
             || message == TOOL_TRUNCATED_MESSAGE
             || message == TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE
             || message == TOOL_PROVIDER_STREAM_FAILED_MESSAGE
+            || message == TOOL_STREAM_ENDED_MESSAGE
     }
 
     /// A synthetic interruption result is model-facing only: the tool never
@@ -2583,6 +2602,7 @@ impl Thread {
             kask.set_private_inference(true);
         }
         kask.restore_request_provenance(db_thread.request_provenance);
+        kask.set_private_history_seen(db_thread.private_history_seen);
         rehydrate_spillover_vault_from_db_messages(&kask, &db_thread.messages);
         let model = if kask.is_private_inference() {
             match &model {
@@ -2781,6 +2801,7 @@ impl Thread {
             sandboxed_terminal_temp_dir: self.sandboxed_terminal_temp_dir.clone(),
             sandbox_grants: self.sandbox_grants.borrow().to_db(),
             private_inference_marked: self.kask.is_private_inference(),
+            private_history_seen: self.kask.private_history_seen(),
             agent_id: self.kask.agent_id().clone(),
             request_provenance: self.kask.request_provenance_map().clone(),
         };
@@ -3652,7 +3673,6 @@ impl Thread {
         let Some(last_user_message) = self.last_user_message() else {
             return;
         };
-
         self.request_token_usage
             .insert(last_user_message.id.clone(), usage);
         cx.emit(TokenUsageUpdated(self.latest_token_usage()));
@@ -3683,14 +3703,27 @@ impl Thread {
 
     fn remove_messages_from(&mut self, ix: usize) {
         let ix = ix.min(self.messages.len());
+        let mut removed_user_message_ids = HashSet::default();
+        let mut removed_tool_use_ids = HashSet::default();
         for message in self.messages.drain(ix..) {
             match &*message {
                 Message::User(message) => {
                     self.request_token_usage.remove(&message.id);
+                    removed_user_message_ids.insert(message.id.clone());
                 }
-                Message::Agent(_) | Message::Resume | Message::Compaction(_) => {}
+                Message::Agent(message) => {
+                    for content in &message.content {
+                        if let AgentMessageContent::ToolUse(tool_use) = content {
+                            removed_tool_use_ids.insert(tool_use.id.clone());
+                        }
+                    }
+                    removed_tool_use_ids.extend(message.tool_results.keys().cloned());
+                }
+                Message::Resume | Message::Compaction(_) => {}
             }
         }
+        self.kask
+            .prune_for_removed_messages(&removed_user_message_ids, &removed_tool_use_ids);
         self.context_usage = context_usage_from_history(&self.messages, &self.request_token_usage);
     }
 
@@ -4200,14 +4233,21 @@ impl Thread {
                 if let Ok(Some(runtime)) =
                     this.read_with(cx, |this, _| this.kask.delegation_runtime_snapshot())
                 {
-                    if let Ok(merged) =
-                        crate::delegation_runtime::persist_runtime(&runtime, cx).await
-                    {
-                        let _ = this.update(cx, |this, _| {
-                            if let Some(runtime) = this.kask.delegation_runtime_mut().as_mut() {
-                                runtime.execution = merged;
-                            }
-                        });
+                    match crate::delegation_runtime::persist_runtime(&runtime, cx).await {
+                        Ok(merged) => {
+                            let _ = this.update(cx, |this, _| {
+                                if let Some(runtime) =
+                                    this.kask.delegation_runtime_mut().as_mut()
+                                {
+                                    runtime.execution = merged;
+                                }
+                            });
+                        }
+                        Err(error) => {
+                            log::warn!(
+                                "failed to persist delegation runtime teardown state: {error}"
+                            );
+                        }
                     }
                 }
 
@@ -4234,7 +4274,12 @@ impl Thread {
                 match turn_result {
                     Ok(()) => {
                         log::debug!("Turn execution completed");
-                        event_stream.send_stop(acp_v2::StopReason::EndTurn);
+                        // The inner turn loop may already have sent a specific
+                        // terminal stop (e.g. MaxTurnRequests). Emit EndTurn only
+                        // when it did not, so the UI sees one terminal reason.
+                        if !event_stream.stop_was_sent() {
+                            event_stream.send_stop(acp_v2::StopReason::EndTurn);
+                        }
 
                         // Turn-end hooks: native-first sensor, claim gate, title pragma.
                         // Hooks fire for every terminal state (Completed here;
@@ -6846,6 +6891,21 @@ impl Thread {
         self.pending_message.get_or_insert_default()
     }
 
+    /// Whether the pending message carries a tool use whose input never
+    /// completed — the state a stream leaves behind when it ends mid-tool-call
+    /// (whether the tool streams input or not). A complete tool use awaiting
+    /// execution is not interrupted: its turn continues to the tool result.
+    pub(crate) fn has_incomplete_tool_use(&self) -> bool {
+        self.pending_message.as_ref().is_some_and(|message| {
+            message.content.iter().any(|content| match content {
+                AgentMessageContent::ToolUse(tool_use) => {
+                    !tool_use.is_input_complete && !message.tool_results.contains_key(&tool_use.id)
+                }
+                _ => false,
+            })
+        })
+    }
+
     pub(crate) fn flush_pending_message(&mut self, cx: &mut Context<Self>) {
         let Some(mut message) = self.pending_message.take() else {
             return;
@@ -8750,18 +8810,14 @@ fn extend_request_history_until(
         return;
     };
 
-    if matches!(
-        &*messages[compaction_ix],
-        Message::Compaction(CompactionInfo::Summary(_))
-    ) {
-        request_messages.extend(retained_user_request_messages_before(
-            messages,
-            compaction_ix,
-        ));
-    }
-
     for message in &messages[compaction_ix..end_ix] {
         request_messages.extend(message.to_request());
+        if matches!(&**message, Message::Compaction(CompactionInfo::Summary(_))) {
+            request_messages.extend(retained_user_request_messages_before(
+                messages,
+                compaction_ix,
+            ));
+        }
     }
 }
 
@@ -8803,6 +8859,7 @@ fn retained_user_request_messages_before(
 ) -> Vec<LanguageModelRequestMessage> {
     let mut remaining_bytes = COMPACTION_RETAINED_USER_MESSAGES_BYTE_BUDGET;
     let mut retained_messages = Vec::new();
+    let mut is_newest_user = true;
 
     for message in messages[..compaction_ix].iter().rev() {
         let Message::User(user_message) = &**message else {
@@ -8814,6 +8871,12 @@ fn retained_user_request_messages_before(
 
         let request_message = user_message.to_request();
         let byte_count = user_message_byte_len(&request_message);
+        if is_newest_user {
+            is_newest_user = false;
+            // The newest user message is the current instruction. Preserve it
+            // verbatim even when it exceeds the older-history budget.
+            remaining_bytes = remaining_bytes.max(byte_count);
+        }
         if let Some(bytes) = remaining_bytes.checked_sub(byte_count) {
             remaining_bytes = bytes;
             retained_messages.push(request_message);
@@ -9370,6 +9433,10 @@ pub(crate) struct ThreadEventStream {
     sender: mpsc::UnboundedSender<Result<ThreadEvent>>,
     active_compaction: Rc<RefCell<Option<acp_thread::ContextCompactionId>>>,
     lisp_completions: Rc<RefCell<Vec<oneshot::Receiver<()>>>>,
+    /// Set once a terminal Stop has been sent on this per-turn stream, so the
+    /// outer turn wrapper does not append a second EndTurn after a specific
+    /// stop reason (e.g. MaxTurnRequests).
+    stop_sent: Rc<Cell<bool>>,
 }
 
 /// The user-visible memory leg for automatic turn ingestion. Private
@@ -9447,6 +9514,7 @@ impl ThreadEventStream {
             sender,
             active_compaction: Rc::default(),
             lisp_completions: Rc::default(),
+            stop_sent: Rc::default(),
         }
     }
 
@@ -9610,9 +9678,14 @@ impl ThreadEventStream {
     }
 
     pub(crate) fn send_stop(&self, reason: acp_v2::StopReason) {
+        self.stop_sent.set(true);
         self.sender
             .unbounded_send(Ok(ThreadEvent::Stop(reason)))
             .ok();
+    }
+
+    pub(crate) fn stop_was_sent(&self) -> bool {
+        self.stop_sent.get()
     }
 
     fn send_canceled(&self) {
@@ -9790,7 +9863,7 @@ pub(crate) fn rehydrate_spillover_vault_from_db_messages(
 /// id, never from tool arguments, so a model cannot spoof it. The agent
 /// dimension makes metering/regulation identity agent-scoped; the session
 /// dimension preserves per-thread attribution.
-fn native_thread_calling_actor(
+pub(crate) fn native_thread_calling_actor(
     session_id: &acp_v2::SessionId,
     agent_id: &AgentId,
 ) -> hkask_types::WebID {
@@ -13074,9 +13147,9 @@ mod tests {
         assert_eq!(
             request_texts(&summary_request.messages),
             vec![
+                summary_request_text("latest summary"),
                 "old user".to_string(),
                 "between user".to_string(),
-                summary_request_text("latest summary"),
                 "after user".to_string(),
                 "after assistant".to_string(),
                 SUMMARIZE_THREAD_DETAILED_PROMPT.to_string(),
@@ -13110,9 +13183,9 @@ mod tests {
         assert_eq!(
             request_texts(&request.messages),
             vec![
+                summary_request_text("latest summary"),
                 "old user".to_string(),
                 "between user".to_string(),
-                summary_request_text("latest summary"),
                 "after user".to_string(),
                 "after assistant".to_string(),
                 SUMMARIZE_THREAD_PROMPT.to_string(),
@@ -13849,8 +13922,8 @@ mod tests {
         assert_eq!(
             request_texts_after_system(&final_request.messages),
             vec![
-                "old user".to_string(),
                 summary_request_text("compacted old context"),
+                "old user".to_string(),
                 "new prompt".to_string(),
             ]
         );
@@ -14777,6 +14850,16 @@ mod tests {
             "Preserve negations, conditions, genuine uncertainty, and decision rationale"
         ));
         assert!(COMPACTION_PROMPT.contains("Prefer clarity over brevity"));
+        assert!(
+            COMPACTION_PROMPT.contains("Preserve the user's requested deliverable and non-goals")
+        );
+        assert!(COMPACTION_PROMPT.contains(
+            "A request to author a prompt, plan, or handoff is not authorization to execute its contents"
+        ));
+        assert!(
+            COMPACTION_PROMPT
+                .contains("Preserve methodological constraints and later user corrections")
+        );
         assert!(COMPACTION_PROMPT.contains("later corrections override earlier claims"));
         assert!(
             COMPACTION_PROMPT
@@ -16648,8 +16731,9 @@ mod tests {
 
         let request_texts = request_texts_after_system(&request_messages);
         assert_eq!(request_texts.len(), 5);
+        assert_eq!(request_texts[0], summary_request_text("summary context"));
         assert_eq!(
-            request_texts[0],
+            request_texts[1],
             format!(
                 "START{}",
                 "x".repeat(
@@ -16657,13 +16741,60 @@ mod tests {
                 )
             )
         );
-        assert_eq!(request_texts[1], "new");
-        assert_eq!(request_texts[2], summary_request_text("summary context"));
+        assert_eq!(request_texts[2], "new");
         assert_eq!(request_texts[3], "after assistant");
         assert_eq!(request_texts[4], "after user");
         assert!(request_texts.iter().all(
             |text| !text.contains("dropped older user") && !text.contains("dropped assistant")
         ));
+    }
+
+    #[test]
+    fn test_mid_turn_user_instruction_follows_conflicting_summary() {
+        let messages = vec![
+            user_text_message(
+                ClientUserMessageId::new(),
+                "compose a continuation prompt; do not execute the work",
+            ),
+            agent_text_message("pre-compaction work"),
+            summary_compaction("goal: audit, edit, validate, and commit the work"),
+            agent_text_message("post-compaction continuation"),
+        ];
+        let mut request_messages = Vec::new();
+        extend_request_history_until(&messages, &mut request_messages, messages.len());
+
+        assert_eq!(
+            request_texts(&request_messages),
+            vec![
+                summary_request_text("goal: audit, edit, validate, and commit the work"),
+                "compose a continuation prompt; do not execute the work".to_string(),
+                "post-compaction continuation".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_latest_user_message_is_not_truncated_by_retained_budget() {
+        let mut latest = "START".to_string();
+        latest.push_str(&"x".repeat(COMPACTION_RETAINED_USER_MESSAGES_BYTE_BUDGET));
+        latest.push_str("END");
+        let messages = vec![
+            user_text_message(ClientUserMessageId::new(), "older"),
+            user_text_message(ClientUserMessageId::new(), &latest),
+            summary_compaction("summary context"),
+            agent_text_message("after assistant"),
+        ];
+        let mut request_messages = Vec::new();
+        extend_request_history_until(&messages, &mut request_messages, messages.len());
+
+        assert_eq!(
+            request_texts(&request_messages),
+            vec![
+                summary_request_text("summary context"),
+                latest,
+                "after assistant".to_string(),
+            ]
+        );
     }
 
     #[test]
@@ -18979,6 +19110,7 @@ mod tests {
             TOOL_TRUNCATED_MESSAGE,
             TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE,
             TOOL_PROVIDER_STREAM_FAILED_MESSAGE,
+            TOOL_STREAM_ENDED_MESSAGE,
         ] {
             let result = LanguageModelToolResult {
                 tool_use_id: LanguageModelToolUseId::from("interrupted-tool-id"),
@@ -19324,9 +19456,9 @@ mod tests {
             }
         }
         assert_eq!(
-            stop_reasons.first(),
-            Some(&acp_v2::StopReason::MaxTurnRequests),
-            "the turn must stop at the request budget instead of continuing"
+            stop_reasons,
+            vec![acp_v2::StopReason::MaxTurnRequests],
+            "the turn must stop at the request budget with exactly one terminal stop"
         );
         assert!(
             fake.pending_completions_for(&model).is_empty(),

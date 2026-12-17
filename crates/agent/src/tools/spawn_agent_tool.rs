@@ -214,7 +214,9 @@ async fn supersede_predecessor(
         ));
     }
     if let Some(child) = predecessor.child_thread_id.clone() {
-        cx.update(|cx| environment.cancel_subagent(acp_v2::SessionId::new(child), cx))
+        environment
+            .cancel_subagent(acp_v2::SessionId::new(child), cx)
+            .await
             .map_err(|error| error.to_string())?;
     }
     let now = Utc::now();
@@ -794,48 +796,50 @@ impl AgentTool for SpawnAgentTool {
                 }
                 _ => None,
             };
-            let (subagent, session_info) = cx
-                .update(|cx| {
-                    let subagent = match (session_id, model) {
-                        (Some(_), Some(_)) => Err(anyhow::anyhow!(
-                            "model cannot be changed when resuming a subagent session"
-                        )),
-                        (Some(session_id), None) => {
-                            self.environment.resume_subagent(session_id, cx)
-                        }
-                        (None, model) => self.environment.create_subagent_with_delegation(
-                            label,
-                            model.map(AgentModelId::from),
-                            prompt_variant,
-                            isolate_memory,
-                            approved_delegation.clone(),
-                            durable_runtime,
-                            cx,
-                        ),
-                    };
-                    let subagent = subagent.map_err(|err| {
-                        Box::new(SpawnAgentToolOutput::Error {
-                            session_id: None,
-                            error: err.to_string(),
-                            session_info: None,
-                        })
-                    })?;
-                    let session_info = SubagentSessionInfo {
-                        session_id: subagent.id(),
-                        message_start_index: subagent.num_entries(cx),
-                        message_end_index: None,
-                    };
-
-                    event_stream.update_fields(|update| {
-                        update.meta(acp_v2::Meta::from_iter([(
-                            SUBAGENT_SESSION_INFO_META_KEY.into(),
-                            serde_json::json!(&session_info),
-                        )]))
+            let subagent = match (session_id, model) {
+                (Some(_), Some(_)) => {
+                    return Err(SpawnAgentToolOutput::Error {
+                        session_id: None,
+                        error: "model cannot be changed when resuming a subagent session".into(),
+                        session_info: None,
                     });
+                }
+                (Some(session_id), None) => {
+                    self.environment.resume_subagent(session_id, cx).await
+                }
+                (None, model) => cx.update(|cx| {
+                    self.environment.create_subagent_with_delegation(
+                        label,
+                        model.map(AgentModelId::from),
+                        prompt_variant,
+                        isolate_memory,
+                        approved_delegation.clone(),
+                        durable_runtime,
+                        cx,
+                    )
+                }),
+            }
+            .map_err(|err| SpawnAgentToolOutput::Error {
+                session_id: None,
+                error: err.to_string(),
+                session_info: None,
+            })?;
+            let session_info = cx.update(|cx| {
+                let session_info = SubagentSessionInfo {
+                    session_id: subagent.id(),
+                    message_start_index: subagent.num_entries(cx),
+                    message_end_index: None,
+                };
 
-                    Ok::<_, Box<SpawnAgentToolOutput>>((subagent, session_info))
-                })
-                .map_err(|error| *error)?;
+                event_stream.update_fields(|update| {
+                    update.meta(acp_v2::Meta::from_iter([(
+                        SUBAGENT_SESSION_INFO_META_KEY.into(),
+                        serde_json::json!(&session_info),
+                    )]))
+                });
+
+                session_info
+            });
 
             if let (Some(database), Some(execution), Some(approved)) =
                 (&database, &mut execution, &approved_delegation)
@@ -1538,11 +1542,10 @@ impl SpawnAgentTool {
             .await
             .map_err(|message| fail(None, message.to_string()))?;
         if execution.is_none() {
-            let persisted = cx
-                .update(|cx| {
-                    self.environment
-                        .load_subagent_delegation(session_id.clone(), cx)
-                })
+            let persisted = self
+                .environment
+                .load_subagent_delegation(session_id.clone(), cx)
+                .await
                 .map_err(|message| fail(None, message.to_string()))?
                 .ok_or_else(|| {
                     fail(
@@ -1675,11 +1678,10 @@ impl SpawnAgentTool {
             Some(json) => {
                 serde_json::from_str(json).map_err(|message| fail(None, message.to_string()))?
             }
-            None => cx
-                .update(|cx| {
-                    self.environment
-                        .load_subagent_delegation(session_id.clone(), cx)
-                })
+            None => self
+                .environment
+                .load_subagent_delegation(session_id.clone(), cx)
+                .await
                 .map_err(|message| fail(None, message.to_string()))?
                 .ok_or_else(|| {
                     fail(
@@ -1746,8 +1748,10 @@ impl SpawnAgentTool {
                 .map_err(|message| fail(Some(session_id.clone()), message.to_string()))?;
         }
 
-        if !cx
-            .update(|cx| self.environment.is_subagent_idle(session_id.clone(), cx))
+        if !self
+            .environment
+            .is_subagent_idle(session_id.clone(), cx)
+            .await
             .map_err(|message| fail(Some(session_id.clone()), message.to_string()))?
         {
             return Err(fail(
@@ -1790,15 +1794,10 @@ impl SpawnAgentTool {
         let runtime =
             crate::delegation_boundary::DelegationRuntime::new(execution.clone(), approved.clone())
                 .map_err(|error| fail(Some(session_id.clone()), error))?;
-        let subagent = cx
-            .update(|cx| {
-                self.environment.resume_subagent_with_delegation(
-                    session_id.clone(),
-                    approved.clone(),
-                    runtime,
-                    cx,
-                )
-            })
+        let subagent = self
+            .environment
+            .resume_subagent_with_delegation(session_id.clone(), approved.clone(), runtime, cx)
+            .await
             .map_err(|message| fail(Some(session_id.clone()), message.to_string()))?;
         let session_info = cx.update(|cx| SubagentSessionInfo {
             session_id: subagent.id(),
@@ -1875,10 +1874,10 @@ impl SpawnAgentTool {
                 result = send_task => result,
                 _ = timer => {
                     timed_out = true;
-                    let _ = cx.update(|cx| {
-                        self.environment
-                            .cancel_subagent(session_info.session_id.clone(), cx)
-                    });
+                    let _ = self
+                        .environment
+                        .cancel_subagent(session_info.session_id.clone(), cx)
+                        .await;
                     Err(anyhow::anyhow!(
                         "durable delegation wall-clock budget exhausted"
                     ))

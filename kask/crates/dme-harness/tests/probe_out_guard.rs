@@ -7,7 +7,7 @@
 
 // expectation-contract: dme-probe-out-guard
 // contract-source: kask/crates/dme-harness/src/probe.rs
-// contract-sha256: c15f74249e0bb98185c77cd4379a2da73d67feb6d2b588673b016ef897f17ffd
+// contract-sha256: 9a3422dce9c8d0a1dba8a3dd9d2a21555299f1518f47a5dd16be11e2b7eb67a9
 // expectation: probe refuses a non-empty --out without --append and leaves its bytes untouched; fresh, empty, and explicit-append outputs succeed.
 // falsifier: A non-empty output is truncated or appended without opt-in, or the refusal omits the path, size, or --append guidance.
 // oracle: Real filesystem bytes and CLI exit status/stderr, independent of probe internals.
@@ -71,6 +71,9 @@ fn probe_run_refuses_non_empty_out_before_connecting() {
         seed_base: 1,
         budget_secs: 10,
         append: false,
+        lora_adapter: None,
+        lora_scale: 1.0,
+        lora_composition: None,
     };
 
     let err = probe::run(args).expect_err("probe::run must refuse non-empty --out without append");

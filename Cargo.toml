@@ -220,6 +220,7 @@ members = [
     "crates/vim",
     "crates/vim_mode_setting",
     "crates/watch",
+    "crates/web_murmur",
     "crates/web_search",
     "crates/which_key",
     "crates/windows_resources",
@@ -260,6 +261,7 @@ members = [
     # See kask/docs/architecture/zed-host-architecture-plan.md
     #
     "kask/crates/hkask-types",
+    "kask/crates/web_wire",
     "kask/crates/hkask-ipc-wire",
     "kask/crates/kask_bridge",
     "kask/crates/hkask-keystore",
@@ -333,7 +335,7 @@ default-members = ["crates/zed"]
 publish = false
 edition = "2024"
 # hKask crates and the zed-kask application inherit these; upstream libraries set their own.
-version = "0.42.2"
+version = "0.42.3"
 license = "MIT"
 
 [workspace.dependencies]
@@ -569,6 +571,7 @@ util_macros = { path = "crates/util_macros" }
 vim = { path = "crates/vim" }
 vim_mode_setting = { path = "crates/vim_mode_setting" }
 watch = { path = "crates/watch" }
+web_murmur = { path = "crates/web_murmur" }
 web_search = { path = "crates/web_search" }
 which_key = { path = "crates/which_key" }
 windows_resources = { path = "crates/windows_resources" }
@@ -938,6 +941,7 @@ serde_yaml_ng = "0.10"
 sha2 = "0.10"
 blake3 = "1"
 hkask-types = { path = "kask/crates/hkask-types" }
+web_wire = { path = "kask/crates/web_wire" }
 hkask-keystore = { path = "kask/crates/hkask-keystore" }
 hkask-forecast = { path = "kask/crates/hkask-forecast" }
 hkask-inference = { path = "kask/crates/hkask-inference" }
@@ -1142,6 +1146,10 @@ zstd = { version = "0.13", default-features = false, features = ["legacy", "arra
 # Only deps not already defined above in the root [workspace.dependencies].
 r2d2 = "0.8"
 r2d2_sqlite = "0.25"
+# dme-harness's optional capture producer: low-level llama.cpp bindings
+# (the safe wrapper does not expose cb_eval). Pinned to the same release
+# whose bundled llama.cpp carries the panel's Nanbeige/Gemma4/Prism models.
+llama-cpp-sys-2 = "=0.1.161"
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher", "blob", "backup"] }
 # Single-source-of-truth for kask-only third-party crates consumed by hKask crates.
 sqlite-vec = "0.1"

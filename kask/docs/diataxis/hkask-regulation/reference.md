@@ -1,8 +1,8 @@
 ---
 title: "hkask-regulation — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
-version: "2.5.1"
+last_updated: 2026-12-16
+version: "2.6.0"
 status: "Active"
 domain: "Regulation"
 mds_categories: [domain, trust]
@@ -18,15 +18,17 @@ Law of Requisite Variety.[^ashby]
 ## Module inventory
 
 The crate root declares the current inventory at
-`kask/crates/hkask-regulation/src/hkask_regulation.rs:9-22`.
+`kask/crates/hkask-regulation/src/hkask_regulation.rs:12-27`.
 
 | Module | Responsibility | Evidence |
 |---|---|---|
-| `algedonic` | runtime alerts and escalation sink traits | `kask/crates/hkask-regulation/src/algedonic.rs:22-119` |
+| `algedonic` | runtime alerts, escalation sink traits, and outcome reconciliation | `kask/crates/hkask-regulation/src/algedonic.rs:22-119` |
+| `calibration` | baseline climatology, Brier/reliability reports, and shadow forecast records | `kask/crates/hkask-regulation/src/calibration.rs` |
 | `cybernetics_loop` | sense→compare→compute→act orchestration | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:120-320,520-750` |
 | `alert_ledger` | per-condition pending-alert ledger (emission once per transition, bounded board retry, archive retention) | `kask/crates/hkask-regulation/src/cybernetics_loop/alert_ledger.rs:1-398` |
 | `dampener` | directive deduplication and dampening | `kask/crates/hkask-regulation/src/dampener.rs:100-110,181-225` |
 | `energy` | per-agent governed-call caps | `kask/crates/hkask-regulation/src/energy.rs:26-134` |
+| `forecast` | EWMA inference-health forecasting and timeout/saturation event extraction | `kask/crates/hkask-regulation/src/forecast.rs` |
 | `inference_resilience` | typed snapshots, receipts, and observation source | `kask/crates/hkask-regulation/src/inference_resilience.rs:8-80` |
 | `metacognition` | health observation of the regulator itself and S4 label-validity divergence sensing | `kask/crates/hkask-regulation/src/metacognition.rs:78-171,339-510` |
 | `regulation_policy` | metric-to-disposition rules | `kask/crates/hkask-regulation/src/regulation_policy.rs:18-63,117-350` |
@@ -38,11 +40,12 @@ The crate root declares the current inventory at
 ## Public surface
 
 The crate root re-exports its supported cross-crate surface at
-`kask/crates/hkask-regulation/src/hkask_regulation.rs:23-50`.
+`kask/crates/hkask-regulation/src/hkask_regulation.rs:28-67`.
 
 | Cluster | Public items |
 |---|---|
-| Alerts | `AlertDeliveryOutcome`, `AlertEscalationSink`, `AlertPersistError`, `RuntimeAlert` |
+| Alerts | `AlertDeliveryOutcome`, `AlertEscalationSink`, `AlertPersistError`, `ObservedOutcome`, `OpenConditionCard`, `OutcomeEvidence`, `OutcomeObservation`, `OutcomeProbe`, `Reconciliation`, `RuntimeAlert` |
+| Calibration and forecast | `BaselineClimatology`, `CalibrationReport`, `ShadowForecast`, `EwmaForecaster`, `InferenceHealthForecast`, `brier_score`, `calibration_report`, `reliability_bins`, `DEFAULT_HORIZON_SECS` |
 | Loop | `CyberneticsLoop` |
 | Loop views | `LivenessTrust`, `LoopModel`, `LoopView`, `OutcomeTrust`, `Reading`, `SenseReading`, `SensorCoverage`, `SignalMetric`, `StageActions`, `TriggerOrigin` |
 | Call caps | `CallMeterOutcome`, `DEFAULT_RUNAWAY_CALL_CEILING` |
@@ -194,7 +197,7 @@ check does not establish.
 | Authority | Local invariant | Executable evidence | Not established |
 |---|---|---|---|
 | Wiener (1948); Ashby (1956) — cybernetic feedback loop | A sensor metric has one typed identity; comparison yields a deviation; an action tied to that metric is re-sensed on a later observation before recovery can be claimed | `loops/signals/tests.rs::from_signal_returns_none_at_set_point_equality`; `loops/core/tests.rs::loop_view_composes_four_modules_into_reading`; `loops/core/tests.rs::loop_view_stale_does_not_mask_live_defects`; `cybernetics_loop/cycle/tests.rs::memory_observations_report_all_metrics_and_recovery` | Stability, gain, damping, or causal action efficacy |
-| Ashby (1956), Ch. 11 — requisite variety; Beer (1972) — algedonic channel | Each sensed deviation receives a typed disposition; computed-but-undelivered dispositions are failures; unresolved conditions reach a durable review surface and cannot self-verify Done | `sensor_provider/tests.rs::variety_sensor_emits_live_deficit_for_active_rut`; `cybernetics_loop/cycle/tests.rs::delivery_tally_separates_retained_from_lost`; `kask_bridge/src/algedonic_board.rs::repeated_skill_condition_reuses_card_and_redegrades_to_in_progress` | That the response repertoire covers every real disturbance |
+| Ashby (1956), Ch. 11 — requisite variety; Beer (1972) — algedonic channel | Each sensed deviation receives a typed disposition; computed-but-undelivered dispositions are failures; unresolved conditions reach a durable review surface and cannot self-verify Done | `sensor_provider/tests.rs::variety_sensor_emits_live_deficit_for_active_rut`; `cybernetics_loop/cycle/tests.rs::delivery_tally_separates_retained_from_lost`; `kask_bridge/src/algedonic_board.rs::repeated_skill_condition_reuses_card_and_redegrades_once` | That the response repertoire covers every real disturbance |
 | Conant & Ashby (1970) — the regulator embodies a model of the system | `RegulationHealth` carries the latest demand, disposition, delivery, and liveness state; `LoopView` refuses to turn missing or stale state into health | `metacognition/tests.rs::loop_view_reads_the_live_cycle_demand`; `metacognition/tests.rs::loop_view_treats_delivery_failure_as_broken` | That the internal model is adequate for every operational disturbance |
 | Nygard, *Release It!* — circuit breaker | Closed/open/half-open transitions and observation gaps are explicit; only handled events advance the observation cursor | `cybernetics_loop/cycle/tests.rs::open_circuit_snapshot_holds_recovery_signal_without_new_receipts`; `cybernetics_loop/cycle/tests.rs::failed_inference_escalation_does_not_advance_cursor` | Provider reliability, deployed failover, or recovery under production load |
 | Shewhart/Deming/LEI PDCA; Rother (2010) — independent Check | Worker judgment, independent assessment, and authenticated human closure are separate records; the executor's own verdict is not the Check | `kask/mcp-servers/hkask-mcp-kata-kanban/tests/goal_lifecycle.rs::declaration_and_worker_progress_preserve_exact_criterion_obligations`; `kask/mcp-servers/hkask-mcp-kata-kanban/tests/goal_lifecycle.rs::failed_assessment_retries_and_only_fetched_ids_can_support` | That a reviewed change improved outcomes; efficacy needs its own evidence |

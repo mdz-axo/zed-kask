@@ -58,7 +58,7 @@ pub(crate) fn acp_subagent_card(
     else {
         return None;
     };
-    let subagent = thread.subagent(recipient)?.clone();
+    let subagent = thread.subagent(recipient)?;
     let MessageIdentity::Keyed(message_id) = &message.identity else {
         return None;
     };

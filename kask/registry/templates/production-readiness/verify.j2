@@ -1,4 +1,4 @@
-{# goal: Reconcile audit rows, the capacity model, and test and clippy results into a verification record and the remaining open findings; this is an LLM-bearing prompt and the render itself is deterministic. #}
+{# goal: Reconcile audit rows, the capacity model, and test and clippy results against the recorded pre-hardening baseline into a verification record and the remaining open findings; this is an LLM-bearing prompt and the render itself is deterministic. #}
 [inference]
 contract:
   input:
@@ -61,7 +61,14 @@ the model.
 {% endfor %}
 {% set deps_audited = coverage.deps_audited %}
 {% set open_critical = open_findings | selectattr("severity", "equalto", "critical") | list | length %}
-{% set tests_passed = test_results.tests_passed if test_results.tests_passed is sameas 0 or test_results.tests_passed is sameas 1 else 0 %}
+{% set baseline_failures = test_results.baseline_failures | default([], true) %}
+{% set final_failures = test_results.final_failures | default([], true) %}
+{% set new_failure_count = namespace(value=0) %}
+{% for f in final_failures %}
+  {% if f not in baseline_failures %}
+    {% set new_failure_count.value = new_failure_count.value + 1 %}
+  {% endif %}
+{% endfor %}
 {% set clippy_exit = test_results.clippy_exit | default(-1) %}
 
 ## Task
@@ -70,7 +77,10 @@ the model.
    is closed only when its code change and test evidence exist. An audit
    row is `audited` only when all six stability decisions are recorded
    with evidence; an absent or unknown decision is still an audited row
-   and remains an open finding until hardening closes it.
+   and remains an open finding until hardening closes it. For every
+   change that named `replaces`, read the diff and confirm the
+   superseded code is gone; a partial or missing removal is an open
+   finding — passing tests do not establish removal.
 2. Confirm the capacity model carries the inputs and the rendered
    average QPS, peak QPS, and storage, and that PR-2 returned true. A
    capacity model with nulls is incomplete and belongs in the open
@@ -78,7 +88,8 @@ the model.
 3. Carry the remaining open findings into the output. Do not drop a
    finding because it is inconvenient, and do not invent new ones here.
 4. PR-1 is evaluated over `integration_points` and `audit_rows` plus the
-   `verification` object's `tests_passed` and `clippy_exit`; PR-2 over the
+   recorded `baseline_failures` and `final_failures` (no new failure
+   against the baseline) and `clippy_exit`; PR-2 over the
    capacity inputs and the mapped `reported_*` values. PR-3 is evaluated
    separately over the `open_findings` array and the iteration; this render
    does not branch the loop. `integration_point_names_valid` and
@@ -98,7 +109,9 @@ Emit `verification` and `open_findings`:
     "audit_rows_total": {{ audit_rows_total }},
     "deps_audited": {{ deps_audited }},
     "open_critical": {{ open_critical }},
-    "tests_passed": {{ tests_passed }},
+    "baseline_failures_total": {{ baseline_failures | length }},
+    "final_failures_total": {{ final_failures | length }},
+    "new_failures_total": {{ new_failure_count.value }},
     "clippy_exit": {{ clippy_exit }},
     "capacity_model": {{ capacity_model | tojson }},
     "iteration": {{ iteration }},

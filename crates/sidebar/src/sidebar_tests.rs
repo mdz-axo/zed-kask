@@ -5838,7 +5838,9 @@ async fn test_subagent_permission_request_marks_parent_sidebar_thread_waiting(
         .await
         .expect("subagent session");
     parent_thread.update(cx, |thread: &mut AcpThread, cx| {
-        thread.register_subagent(subagent, cx);
+        // The registry holds the child weakly; keep this owner alive until
+        // the conversation's SubagentSpawned handler has created its view.
+        thread.register_subagent(subagent.clone(), cx);
     });
     cx.run_until_parked();
 
@@ -18525,4 +18527,56 @@ fn updated_entries(sidebar: &Entity<Sidebar>, cx: &mut gpui::VisualTestContext) 
     sidebar.update(cx, |sidebar, cx| sidebar.update_entries(cx));
     cx.run_until_parked();
     visible_entries_as_strings(sidebar, cx)
+}
+
+#[gpui::test]
+async fn test_thread_switcher_virtualizes_entries(cx: &mut TestAppContext) {
+    init_test(cx);
+    let entries: Vec<_> = (0..5000)
+        .map(|i| {
+            let metadata = ThreadMetadata {
+                thread_id: ThreadId::new(),
+                session_id: Some(acp::SessionId::new(Arc::from(format!("switcher-{i}")))),
+                agent_id: agent::ZED_AGENT_ID.clone(),
+                title: Some(format!("Thread {i}").into()),
+                title_override: None,
+                updated_at: Utc::now(),
+                created_at: Some(Utc::now()),
+                interacted_at: None,
+                worktree_paths: WorktreePaths::default(),
+                archived: false,
+                remote_connection: None,
+            };
+            ThreadSwitcherEntry::Thread(ThreadSwitcherThreadEntry {
+                title: format!("Thread {i}").into(),
+                icon: IconName::ZedAgent,
+                status: AgentThreadStatus::default(),
+                metadata,
+                workspace: ThreadEntryWorkspace::Closed {
+                    folder_paths: PathList::default(),
+                    project_group_key: ProjectGroupKey::new(None, PathList::default()),
+                },
+                project_name: Some("project".into()),
+                worktrees: Vec::new(),
+                diff_stats: DiffStats::default(),
+                is_draft: false,
+                is_title_generating: false,
+                notified: false,
+                timestamp: "now".into(),
+            })
+        })
+        .collect();
+    let (switcher, cx) =
+        cx.add_window_view(|window, cx| ThreadSwitcher::new(entries, false, window, cx));
+    cx.run_until_parked();
+
+    switcher.update(cx, |switcher, _| switcher.rendered_entries = 0);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let rendered = switcher.read_with(cx, |switcher, _| switcher.rendered_entries);
+
+    assert!(
+        rendered <= 100,
+        "thread switcher rendered {rendered} of 5000 entries; \
+         only the visible window should be rendered"
+    );
 }

@@ -176,7 +176,7 @@ section only defines the resolution precedence.
 `KaskSettings::mcp_env()` emits both `HKASK_DATA_DIR` and
 `HKASK_ARTIFACTS_DIR`; `build_mcp_server_env` filters them through each
 `BuiltinMcpServer.config_env` allowlist before child launch
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:661-679@filter_config_env_for_server`, allowlists at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`). Servers therefore
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:661-679@filter_config_env_for_server`, allowlists at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`). Servers therefore
 receive only the roots they actually resolve.
 
 ## 2. Artifact-class → path mapping
@@ -207,7 +207,7 @@ status: VERIFIED
 |---|---|---|---|---|
 | MCP servers | `{data_dir}` | `mcp/{server_id}/` | `server_id` matches `BUILT_IN_MCP_SERVERS[].id` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26@BUILT_IN_MCP_SERVERS`); files named `{purpose}.db` | `mcp_server_db(server_id, purpose)` (`kask/crates/hkask-types/src/agent_paths.rs:169`) or `mcp_server_subdir(server_id, subdir)` (`kask/crates/hkask-types/src/agent_paths.rs:188`) |
 | User skills | `{data_dir}` | `skills/{skill_name}/` | `skill_name` sanitized via `sanitize_name()` (`kask/crates/hkask-types/src/agent_paths.rs:237-267`); files: `SKILL.md`, `*.j2` | `resolve_under_data_dir(Path::new("skills/{skill_name}/"))` |
-| User agent files | `{data_dir}` | `agents/{agent_name}/` | `agent_name` via `sanitize_name()`; DB file is `{agent_name}.db` (e.g., `agents/curator/curator.db`, plus `agents/curator/curator-private.db` for private-thread memory) | `agent_dir(name)` (`kask/crates/hkask-types/src/agent_paths.rs:159`) + `agent_db(name)` (`kask/crates/hkask-types/src/agent_paths.rs:227`) |
+| User agent files | `{data_dir}` | `agents/{agent_name}/` | `agent_name` via `sanitize_name()`; the path helper computes `{agent_name}.db`, but the runtime opens only `agents/curator/curator.db` and `curator-private.db`, not a per-user memory DB | `agent_dir(name)` (`kask/crates/hkask-types/src/agent_paths.rs:159`) + `agent_db(name)` (`kask/crates/hkask-types/src/agent_paths.rs:227`) |
 | Archived chat threads | `{data_dir}` | `threads/` | files: `threads.db` (SQLite) | `resolve_under_data_dir(Path::new("threads/threads.db"))` |
 | User-facing MCP outputs | `{artifacts_dir}` | `{server}-mcp/{artifact-type}/` | readable purpose names such as `reports`, `cache`, `image-cache`, `generated`, `bundles` | `resolve_under_artifacts_dir(mcp_artifacts_subdir(server_id, artifact_type))` (`kask/crates/hkask-types/src/agent_paths.rs:154-156,211`) |
 
@@ -222,9 +222,12 @@ consumes this artifact?**
 The system has three agent classes:
 
 1. **User agent** — the human user. Provisioned by `provision_agent`.
-   Has `agents/{username}/` with `{username}.db` (sovereign DB) and
-   `memory.db` (episodic + semantic memory). The user is the sovereign
-   party — all kask artifacts ultimately serve the user's agency.
+   Has an `agents/{username}/` directory for agent-scoped artifacts. The
+   former per-user memory DB is not a runtime store: `crates/zed/src/main.rs:1573-1578`
+   discards the provisioning DB path and opens `agents/curator/curator.db`
+   independently. `agent_paths.rs` may still compute a legacy path shape,
+   but no memory subsystem uses it. The user is the sovereign party — all
+   kask artifacts ultimately serve the user's agency.
 
 2. **Curator agent** — the system's cybernetic regulator. Hardcoded name
    `"curator"`. Has `agents/curator/curator.db` (memory + regulation +
@@ -236,9 +239,11 @@ The system has three agent classes:
    not assign a future canonical location that the current resolvers do not
    enforce.
 
-The `agent_db(name)` function (`kask/crates/hkask-types/src/agent_paths.rs:227`) produces `{name}.db` — for the user, that's
-`{username}.db`; for the curator, that's `curator.db` (alongside `curator-private.db` for private-thread memory). The name always
-matches the agent, making the DB identifiable at a glance.
+The `agent_db(name)` path helper (`kask/crates/hkask-types/src/agent_paths.rs:227`)
+computes `{name}.db`. The runtime's live memory stores are the curator's
+`agents/curator/curator.db` and `curator-private.db`; the historical per-user
+`{username}.db` path is not opened by `crates/zed/src/main.rs` and must not be
+documented as a memory location.
 
 ### Ownership rules
 
@@ -300,7 +305,7 @@ under `mcp/{server_id}/`.
 
 | Class | Decision | Rationale |
 |---|---|---|
-| MCP servers | Parallel within class (`mcp/{server_id}/`) | Each server owns distinct DBs and credentials — per-entry `credentials`/`config_env` allowlists on `BUILT_IN_MCP_SERVERS` (`mcp_servers/catalog.rs:26-443`); server-ID segment enables browse-by-server. |
+| MCP servers | Parallel within class (`mcp/{server_id}/`) | Each server owns distinct DBs and credentials — per-entry `credentials`/`config_env` allowlists on `BUILT_IN_MCP_SERVERS` (`mcp_servers/catalog.rs:26-488`); server-ID segment enables browse-by-server. |
 | User skills | Shared (flat `skills/{skill_name}/`) | Skills are user-owned, not server-scoped. The skill tool resolves them through the D28 `GLOBAL_SKILLS_DIR_OVERRIDE` hook (`crates/agent_skills/agent_skills.rs:1314-1324`). |
 | User agent files | Shared (flat `agents/{agent_name}/`) | Agents are user-scoped, not server-scoped (`agent_paths.rs:159`). |
 | Archived chat threads | Shared (flat `threads/`) | Threads are user chat history, not server-scoped. |

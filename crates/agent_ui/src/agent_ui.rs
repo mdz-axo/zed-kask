@@ -73,8 +73,8 @@ use workspace::Workspace;
 use crate::agent_configuration::ManageProfilesModal;
 pub use crate::agent_connection_store::AgentConnectionStore;
 pub use crate::agent_panel::{
-    AgentPanel, AgentPanelEvent, AgentPanelSiblingHost, AgentPanelTerminalInfo, TerminalId,
-    ThreadTitleRegenerationResult,
+    AgentPanel, AgentPanelEvent, AgentPanelSiblingHost, AgentPanelTerminalInfo,
+    CreateThreadOptions, TerminalId, ThreadTitleRegenerationResult,
 };
 pub use crate::inline_assistant::InlineAssistant;
 pub use crate::message_editor::MessageEditorEvent;

@@ -19,15 +19,17 @@ mod condenser;
 mod curator;
 mod data_services;
 mod general;
+mod listening_posts;
 mod security;
 
 pub(crate) use {
     condenser::render_condenser_page, corpus::render_corpus_page, curator::render_curator_page,
     data_services::render_data_services_page, general::render_general_page,
-    mcp_servers::render_mcp_servers_page, media::render_media_page, memory::render_memory_page,
-    models::render_models_page, nostr::render_nostr_page,
-    private_inference::render_private_inference_page, research::render_research_page,
-    scenarios::render_scenarios_page, security::render_security_page, wallet::render_wallet_page,
+    listening_posts::render_listening_posts_page, mcp_servers::render_mcp_servers_page,
+    media::render_media_page, memory::render_memory_page, models::render_models_page,
+    nostr::render_nostr_page, private_inference::render_private_inference_page,
+    research::render_research_page, scenarios::render_scenarios_page,
+    security::render_security_page, wallet::render_wallet_page,
 };
 mod corpus;
 mod mcp_servers;
@@ -732,6 +734,31 @@ pub(crate) fn kask_page() -> SettingsPage {
             render: render_nostr_page,
         }),
         SettingsPageItem::SubPageLink(SubPageLink {
+            title: "Listening Posts".into(),
+            r#type: Default::default(),
+            json_path: Some("kask.listening_posts"),
+            description: Some(
+                "Configure the operator-authorized sources the listening skill \
+                 rotates through: Nostr follow sets, Brainstorm web-of-trust, \
+                 Substack RSS, newsletter email, and web sources. Secrets stay \
+                 in the keychain; only credential references are stored here."
+                    .into(),
+            ),
+            search_aliases: &[
+                "listening",
+                "listening post",
+                "trusted source",
+                "substack",
+                "rss",
+                "newsletter",
+                "brainstorm",
+                "rotation",
+            ],
+            in_json: true,
+            files: USER,
+            render: render_listening_posts_page,
+        }),
+        SettingsPageItem::SubPageLink(SubPageLink {
             title: "Wallet".into(),
             r#type: Default::default(),
             json_path: Some("kask.wallet"),
@@ -813,6 +840,24 @@ mod tests {
                 "tavily",
             ]
         );
+    }
+
+    #[test]
+    fn listening_posts_page_is_registered() {
+        let page = kask_page();
+        let link = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                SettingsPageItem::SubPageLink(link) if link.title == "Listening Posts" => {
+                    Some(link)
+                }
+                _ => None,
+            })
+            .expect("Listening Posts sub-page");
+        assert_eq!(link.json_path, Some("kask.listening_posts"));
+        assert!(link.search_aliases.contains(&"substack"));
+        assert!(link.search_aliases.contains(&"trusted source"));
     }
 
     /// zed-kask: pinning test for the credential-write → MCP-restart wiring.

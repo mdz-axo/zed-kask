@@ -243,7 +243,16 @@ pub(crate) async fn authorize_tool_action(
     }
     let boundary = ToolBoundaryRequest::for_builtin_tool(&tool_name, &input)?;
     if let Err(reason) = runtime.policy.check_tool(&boundary, &roots) {
-        let _ = record_tool_denied(&runtime.execution, &tool_name, &tool_use_id, &reason, cx).await;
+        if let Err(error) =
+            record_tool_denied(&runtime.execution, &tool_name, &tool_use_id, &reason, cx).await
+        {
+            // The denial itself is returned to the caller; the ledger write
+            // is the durable record of it, so a persistence failure must not
+            // disappear silently.
+            log::warn!(
+                "failed to record denied tool call {tool_name} in the delegation ledger: {error}"
+            );
+        }
         return Err(reason);
     }
 

@@ -8,10 +8,10 @@
 //! `lisp_eval` at decision time over these receipts — the instrument
 //! measures, the gates decide.
 
-use crate::config::RunConfig;
+use crate::config::{ConformanceArm, RunConfig};
 use crate::problems::ProblemSet;
 use crate::receipt::{self, Counts, RunRow, StageSummary};
-use crate::serving::{CompletionRequest, Serving};
+use crate::serving::{CompletionRequest, LoraAdapterRef, Serving};
 use crate::{gguf, gguf_writer};
 use anyhow::{Context, Result, bail};
 use std::io::{BufRead as _, Write};
@@ -50,6 +50,18 @@ pub struct ProbeArgs {
     /// By default (`false`), `probe` refuses a non-empty output file so a
     /// relaunched leg cannot silently mix receipts across server sessions.
     pub append: bool,
+    /// Optional LoRA adapter GGUF already loaded by the server. When set,
+    /// the probe resolves its server id by path and binds id, per-request
+    /// scale, and the adapter file's SHA-256 into every row.
+    pub lora_adapter: Option<PathBuf>,
+    /// Per-request adapter scale. `0` is the sham; the server's global
+    /// scale is not used.
+    pub lora_scale: f32,
+    /// Optional composition manifest (from `dme-harness compose`). When
+    /// set, every member is resolved to its server id and applied in one
+    /// request; the manifest's composite binding is the row's model
+    /// identity.
+    pub lora_composition: Option<PathBuf>,
 }
 
 /// Refuse a non-empty `--out` JSONL path unless `append` is explicitly set.
@@ -103,6 +115,7 @@ pub fn open_rows_file(path: &Path, append: bool) -> Result<std::fs::File> {
 pub fn run(args: ProbeArgs) -> Result<()> {
     check_rows_output(&args.out_jsonl, args.append)?;
     let cfg = RunConfig::load(&args.config)?;
+    let config_sha256 = gguf_writer::sha256_file(&args.config)?;
     let config_file: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&args.config)?)?;
     let set = ProblemSet::load(&args.problems, args.seed_base)?;
@@ -122,6 +135,74 @@ pub fn run(args: ProbeArgs) -> Result<()> {
     // The route: the operator's running server, bound to the artifact.
     let serving = Serving::connect(&args.endpoint, artifact)
         .with_context(|| "connect to the llama.cpp server")?;
+    // Optional adapter binding: resolve the server's id by the path it
+    // loaded, and hash the file the rows will name. No adapter means no
+    // lookup and no adapter keys on the rows.
+    let mut lora_file_sha256: Option<String> = None;
+    let lora = if let Some(manifest_path) = &args.lora_composition {
+        let raw = std::fs::read_to_string(manifest_path)
+            .with_context(|| format!("read composition manifest {}", manifest_path.display()))?;
+        let manifest: serde_json::Value =
+            serde_json::from_str(&raw).context("parse composition manifest")?;
+        let members = manifest["members"]
+            .as_array()
+            .context("the composition manifest carries members")?;
+        let mut adapters = Vec::with_capacity(members.len());
+        for member in members {
+            let path = member["path"]
+                .as_str()
+                .context("a composition member carries path")?;
+            let scale = member["scale"]
+                .as_f64()
+                .context("a composition member carries scale")? as f32;
+            let id = serving.lora_adapter_id(Path::new(path))?;
+            adapters.push(LoraAdapterRef { id, scale });
+        }
+        let binding = manifest["output_sha256"]
+            .as_str()
+            .context("the composition manifest carries output_sha256")?
+            .to_string();
+        eprintln!(
+            "probe: composition {} members={} binding={binding}",
+            manifest_path.display(),
+            adapters.len()
+        );
+        // A composition has no single adapter file; its composite binding
+        // is the row's adapter identity.
+        lora_file_sha256 = Some(binding.clone());
+        Some((adapters, binding))
+    } else {
+        match &args.lora_adapter {
+            Some(path) => {
+                let sha256 = gguf_writer::sha256_file(path)?;
+                let id = serving.lora_adapter_id(path)?;
+                let binding =
+                    crate::lora::binding_sha256(&gguf_sha256, std::slice::from_ref(&sha256));
+                lora_file_sha256 = Some(sha256.clone());
+                eprintln!(
+                    "probe: lora adapter {} id={id} scale={} sha256={sha256}",
+                    path.display(),
+                    args.lora_scale
+                );
+                Some((
+                    vec![LoraAdapterRef {
+                        id,
+                        scale: args.lora_scale,
+                    }],
+                    binding,
+                ))
+            }
+            None => None,
+        }
+    };
+    let lora_adapters = lora.as_ref().map(|binding| binding.0.clone());
+    let lora_binding = lora.as_ref().map(|binding| binding.1.clone());
+    // Runtime-verification path binding: a single adapter's own path. The
+    // composition manifest is the path-level evidence for multi-adapter runs.
+    let lora_adapter_path = args
+        .lora_adapter
+        .as_ref()
+        .map(|path| path.display().to_string());
     let n_ctx = serving.n_ctx;
     let required = args.cap + PROMPT_HEADROOM_TOKENS;
     if n_ctx < required {
@@ -182,6 +263,20 @@ pub fn run(args: ProbeArgs) -> Result<()> {
                 param_count: meta.param_count,
                 engine_version: serving.engine_version.clone(),
                 config_file: config_file.clone(),
+                lora_adapters: lora_adapters.clone(),
+                lora_adapter_id: lora_adapters
+                    .as_ref()
+                    .and_then(|adapters| adapters.first())
+                    .map(|adapter| adapter.id),
+                lora_adapter_scale: lora_adapters
+                    .as_ref()
+                    .and_then(|adapters| adapters.first())
+                    .map(|adapter| adapter.scale),
+                lora_adapter_sha256: lora_file_sha256.clone(),
+                model_binding_sha256: lora_binding.clone(),
+                lora_adapter_path: lora_adapter_path.clone(),
+                config_sha256: config_sha256.clone(),
+                conformance_arm: cfg.conformance_arm,
             },
         )
         .with_context(|| format!("probe {problem_id}"))?;
@@ -252,6 +347,14 @@ struct RunFacts {
     param_count: u64,
     engine_version: String,
     config_file: serde_json::Value,
+    lora_adapters: Option<Vec<LoraAdapterRef>>,
+    lora_adapter_id: Option<u32>,
+    lora_adapter_scale: Option<f32>,
+    lora_adapter_sha256: Option<String>,
+    model_binding_sha256: Option<String>,
+    lora_adapter_path: Option<String>,
+    config_sha256: String,
+    conformance_arm: Option<ConformanceArm>,
 }
 
 /// Running row aggregates: the one accumulation rule shared by the summary
@@ -314,11 +417,18 @@ fn probe_row(
     gold: &str,
     facts: &RunFacts,
 ) -> Result<RunRow> {
-    let user_msg = format!("{question}{}", PROMPT_SUFFIX);
-    let prompt = serving.render_prompt(&user_msg, cfg.enable_thinking)?;
+    let suffix = cfg.prompt_suffix.as_deref().unwrap_or(PROMPT_SUFFIX);
+    let prefix = cfg.prompt_prefix.as_deref().unwrap_or("");
+    let user_msg = format!("{prefix}{question}{suffix}");
+    let observed = serving.render_prompt_observed(&user_msg, cfg.enable_thinking)?;
+    let prompt_sha256 = hkask_types::hashing::sha256_bytes(observed.prompt.as_bytes());
+    let token_ids = serving.tokenize(&observed.prompt, true)?;
+    let rendered_prompt_tokens =
+        u32::try_from(token_ids.len()).context("rendered prompt token count fits u32")?;
+    let token_ids_sha256 = receipt::token_ids_sha256(&token_ids);
 
     let request = CompletionRequest {
-        prompt,
+        prompt: observed.prompt.clone(),
         n_predict: facts.cap,
         temperature: f64::from(cfg.temperature),
         top_p: f64::from(cfg.top_p),
@@ -331,6 +441,23 @@ fn probe_row(
         // context — pinned on the request, echoed by the server,
         // verified per row.
         repeat_last_n: facts.n_ctx as i32,
+        // A scale-0 member is a sham: omit it from the request so the
+        // server leaves the adapter unapplied. Sending an explicit
+        // scale-0 entry is NOT a no-op on llama.cpp b12977 — it changed
+        // answers in the 2026-12-16 composition probe — while an
+        // unspecified adapter defaults to unapplied.
+        lora: facts.lora_adapters.as_ref().and_then(|adapters| {
+            let active: Vec<LoraAdapterRef> = adapters
+                .iter()
+                .filter(|adapter| adapter.scale != 0.0)
+                .cloned()
+                .collect();
+            if active.is_empty() {
+                None
+            } else {
+                Some(active)
+            }
+        }),
     };
     let t0 = Instant::now();
     let response = serving.complete(&request)?;
@@ -377,7 +504,9 @@ fn probe_row(
         tail_distinct_ratio: receipt::tail_distinct_ratio(&response.content, 256),
         cap: facts.cap,
         seed: facts.seed,
-        enable_thinking_applied: true,
+        enable_thinking_requested: cfg.enable_thinking,
+        enable_thinking_applied: observed.applied,
+        enable_thinking_evidence: observed.evidence,
         presence_penalty_applied: f64::from(cfg.presence_penalty),
         model: facts.model.clone(),
         dtype: facts.dtype.clone(),
@@ -396,6 +525,18 @@ fn probe_row(
         n_ctx: facts.n_ctx,
         engine_version: facts.engine_version.clone(),
         server_generation_settings: response.generation_settings.clone(),
+        lora_adapter_id: facts.lora_adapter_id,
+        lora_adapter_scale: facts.lora_adapter_scale,
+        lora_adapter_sha256: facts.lora_adapter_sha256.clone(),
+        model_binding_sha256: facts.model_binding_sha256.clone(),
+        lora_adapter_path: facts.lora_adapter_path.clone(),
+        rendered_prompt: Some(observed.prompt),
+        rendered_prompt_sha256: Some(prompt_sha256),
+        rendered_prompt_tokens: Some(rendered_prompt_tokens),
+        rendered_prompt_token_ids: Some(token_ids),
+        rendered_prompt_token_ids_sha256: Some(token_ids_sha256),
+        config_sha256: Some(facts.config_sha256.clone()),
+        conformance_arm: facts.conformance_arm,
     })
 }
 

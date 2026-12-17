@@ -33,7 +33,7 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   Toyota Kata (Rother 2010); WIP limits on Anderson (2010); the task
   lifecycle on the PKO procedure mapping
   (`kask/mcp-servers/hkask-mcp-kata-kanban/src/ontology.rs`) and
-  `kask/docs/diagrams/kanban.md`. `kanban_task_spawn` (in-tree
+  `kask/docs/diagrams/ui-widgets.md#kanban-state-diagrams`. `kanban_task_spawn` (in-tree
   delegation contract: D33, `crates/agent/src/delegation_authority.rs`)
   is complemented by the approved bounded-delegation method: durable teams
   require a confirmed goal, board, and task cards; ephemeral low-consequence
@@ -155,6 +155,66 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
     300 s (`kask/crates/kask_bridge/src/inference_ipc_server.rs:69`), so a
     wedged workspace cannot leave the child's request pending after its own IPC
     deadline.
+
+## NIP-100 import/export
+
+`kanban_board_export_nip100` and `kanban_board_import_nip100` keep the local
+server offline. The export path applies the codec/leak gate: local-default
+boards, `Algedonic review`, verification-gated boards, canonical goal
+citations, reserved tasks, and local-path deliverables are excluded.
+Signed publication is performed by `nostr-client`'s `nostr_publish_kanban`
+after editor approval; there is no relay I/O or signing dependency in this
+server.
+
+```mermaid
+flowchart TD
+    UI[kanban_panel / settings_ui]
+    KMCP[hkask-mcp-kata-kanban
+Local SQLCipher Only
+No Network, No Signer]
+    NMCP[hkask-mcp-nostr-client
+Relays and NIP-100 publish
+No Signer]
+    NREL[hkask-mcp-nostr-relay
+Loopback LMDB]
+    KDOM[hkask-kata-kanban
+Board, Task, Kata, Mermaid]
+    KNOS[hkask-kanban-nostr
+Pure NIP-100 Codec +
+Privacy/Path Leak Gate]
+    CORE[hkask-nostr-core
+NIP-01 ID, BIP-340 Verify, NIP-19]
+    BRDG[kask_bridge
+IPC + Operator Approval Prompt]
+    SIGN[hkask-nostr-signer
+Editor Process Only]
+
+    UI --> KMCP
+    UI --> NMCP
+    KMCP --> KDOM
+    KMCP -. export/import .-> KNOS
+    NMCP --> KNOS
+    NMCP --> CORE
+    NMCP --> NREL
+    NMCP -->|host/sign_nostr_note IPC| BRDG
+    KNOS --> CORE
+    KNOS --> KDOM
+    BRDG --> SIGN
+```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-PLAN-NIP100-001
+verified_date: 2026-12-16
+verified_against: kask/crates/hkask-kanban-nostr/Cargo.toml; kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs; kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs
+status: VERIFIED
+-->
+
+Imported boards are `BoardMode::ReadOnlyMirror` records. The service seam
+refuses board/task mutations and `kanban_task_claim_next` skips them. There is
+no `nostr_fetch_kanban_board` tool and no automatic sync; the panel uses the
+operator clipboard to move exported/signed event JSON between the two
+servers. Multi-author behavior is deferred to the
+[Proposed Phase 2 plan](../../plans/nostr-kanban-phase-2-2026-12-16.md).
 
 ## Assessment and recall
 

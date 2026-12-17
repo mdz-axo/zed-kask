@@ -81,9 +81,10 @@ below exist to make those category errors mechanically visible.
 
 - `pragmatic-semantics` — IS/OUGHT triage and modality before any mode is entered
 - `onto-anchor` — resolve every load-bearing domain term before use; the
-  three operator-ruled anchors for this skill are `deductive_logic`,
+  operator-ruled anchors for this skill are `deductive_logic`,
   `category_theory`, `inductive_inference` (derived rung, ruling
-  2026-11-30); `description_logic` resolves to `cso:description_logic`
+  2026-11-30) and `abductive_inference` (derived rung, ruling
+  2026-12-16); `description_logic` resolves to `cso:description_logic`
 - `region-routing` — when the *task* (not the inference) needs 2×2 routing
 - `falsifiability` — empirical elimination once a claim is testable
 - `lean-prover` — proof obligations, axiom audits, refutations
@@ -514,9 +515,10 @@ Copyable `render_template` context blocks (field names and types verified agains
   a previous run.
 - **Ontology honesty.** `deductive_logic`, `category_theory`,
   `inductive_inference` are derived-rung concepts (operator ruling
-  2026-11-30). `abductive_inference` and `non_monotonic_logic` remain on
-  the coarse `5w1h_core` anchor until a separate ruling — do not cite them
-  as anchored terms. `description_logic` resolves to `cso:description_logic`.
+  2026-11-30), and `abductive_inference` is derived (operator ruling
+  2026-12-16). `non_monotonic_logic` remains on the coarse `5w1h_core`
+  anchor until a separate ruling — do not cite it as an anchored term.
+  `description_logic` resolves to `cso:description_logic`.
 - The gates verify structure (modes, acyclicity, composability). They say
   nothing about whether the content is wise; that is the operator's.
 

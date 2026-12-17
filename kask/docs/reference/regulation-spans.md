@@ -2,7 +2,7 @@
 title: "Regulation Span Registry — Reference"
 audience: [developers, operators, agents]
 last_updated: 2026-12-11
-version: "0.42.2"
+version: "0.42.3"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, curation]

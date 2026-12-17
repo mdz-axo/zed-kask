@@ -2853,6 +2853,21 @@ async fn dispatch_preview_binds_digest_and_scripted_replay_spends_once() {
     assert_eq!(dispatched["receipt"]["mode"], "scripted");
     assert_eq!(dispatched["receipt"]["result_text"], "A");
     assert_eq!(dispatched["receipt"]["request_digest"], digest);
+    // Scripted replies have no provider usage: the schema carries the keys,
+    // and absence stays null/false rather than a fabricated zero.
+    assert_eq!(
+        dispatched["receipt"]["prompt_tokens"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        dispatched["receipt"]["completion_tokens"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        dispatched["receipt"]["total_tokens"],
+        serde_json::Value::Null
+    );
+    assert_eq!(dispatched["receipt"]["usage_reported"], false);
 
     // Replaying the same step returns the existing receipt without a second spend.
     let mut replay = request(false, Some(digest.clone()));
@@ -2872,4 +2887,76 @@ async fn dispatch_preview_binds_digest_and_scripted_replay_spends_once() {
     );
     assert_eq!(read["receipt"]["id"], dispatched["receipt"]["id"]);
     assert_eq!(read["receipt"]["run_count"], 1);
+}
+
+#[tokio::test]
+async fn lineage_review_exposes_enforcement_budget_components() {
+    let server = make_server();
+    let proposed = propose(&server, "skill").await;
+    let experiment_id = proposed["experiment"]["id"]
+        .as_str()
+        .expect("experiment id")
+        .to_string();
+    let baseline =
+        register_variant_with_role(&server, &experiment_id, "baseline", None, Some("baseline"))
+            .await;
+    let variant_id = baseline["variant"]["id"]
+        .as_str()
+        .expect("variant id")
+        .to_string();
+
+    let request = |dry_run: bool, approved_digest: Option<String>| ExperimentDispatchRequest {
+        experiment_id: experiment_id.clone(),
+        variant_id: variant_id.clone(),
+        step_id: "budget-step".to_string(),
+        model: "OpenRouter/test-model".to_string(),
+        messages: vec![DispatchMessage {
+            role: "user".to_string(),
+            content: "Reply with A".to_string(),
+        }],
+        temperature: None,
+        top_p: None,
+        run_count: Some(2),
+        dry_run,
+        approved_digest,
+        scripted_reply: None,
+    };
+    let preview = invoke_tool!(server, experiment_dispatch, request(true, None));
+    let digest = preview["request_digest"]
+        .as_str()
+        .expect("digest")
+        .to_string();
+    let mut execute = request(false, Some(digest));
+    execute.scripted_reply = Some("A".to_string());
+    let dispatched = invoke_tool!(server, experiment_dispatch, execute);
+    assert_eq!(dispatched["receipt"]["run_count"], 2);
+
+    invoke_tool!(
+        server,
+        fitness_record,
+        FitnessRecordRequest {
+            experiment_id: experiment_id.clone(),
+            variant_id: variant_id.clone(),
+            runs: vec!["baseline report".to_string()],
+            run_count: 3,
+            scores: AnyJsonValue(serde_json::json!({"pass_rate": 0.5})),
+            seal_id: None,
+            declared_assumptions: Vec::new(),
+            kind: None,
+        }
+    );
+
+    let lineage = invoke_tool!(
+        server,
+        lineage_read,
+        LineageReadRequest {
+            artifact_ref: experiment_id.clone(),
+        }
+    );
+    let budget = &lineage["review"]["budget"];
+    assert_eq!(budget["max_runs"], 18);
+    assert_eq!(budget["fitness_final_runs"], 3);
+    assert_eq!(budget["dispatch_runs"], 2);
+    assert_eq!(budget["recorded_runs"], 5);
+    assert_eq!(budget["remaining_runs"], 13);
 }

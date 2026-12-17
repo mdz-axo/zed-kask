@@ -117,7 +117,7 @@ remains.
 ## Canonical nextest runner, `test-fixture` isolation, and MCP test support
 
 - **Canonical kask runner (`kask/scripts/test`):** wraps `cargo nextest run --profile kask` over the workspace's kask crates and MCP servers (falling back to `cargo test` only when `cargo-nextest` is absent) with `-p` package filtering, `--list`, and a zero-test guard. `.config/nextest.toml` defines `[profile.kask]` (`fail-fast = { max-fail = 1, terminate = "wait" }`, `slow-timeout` grace period, and `[test-groups] sequential-db-tests` for SQLite/SQLCipher suites); `.github/workflows/kask-invariants.yml` invokes it in the `kask-tests` job.
-- **`hkask-keystore` lane contention (bare parallel `cargo test` is unsupported for this crate):** the keychain lane is process-global and every operation's 5s budget includes queue wait, so the 27-test suite in one process under default parallelism is an artificial thundering herd. Measured 2026-12-10: `cargo test -p hkask-keystore` passes 27/27 idle but fails 3–8 tests under 24-way CPU load, all `KeychainError::Timeout { timeout_secs: 5 }`; `--test-threads=1` passes 27/27 under the same load. This is test-harness contention, not a production defect — the lane and its timeout are unchanged. Use `kask/scripts/test -p hkask-keystore` (nextest, process per test) or its `--cargo` fallback, which is already serial (`--test-threads=1`).
+- **`hkask-keystore` lane contention (bare parallel `cargo test` is unsupported for this crate):** the keychain lane is process-global and every operation's 5s budget includes queue wait, so the 29-test suite in one process under default parallelism is an artificial thundering herd. Measured 2026-12-10: `cargo test -p hkask-keystore` passed 27/27 idle but failed 3–8 tests under 24-way CPU load, all `KeychainError::Timeout { timeout_secs: 5 }`; `--test-threads=1` passed 27/27 under the same load. The source tree now has 29 test functions; the measurement is dated, not a current count claim. This is test-harness contention, not a production defect — the lane and its timeout are unchanged. Use `kask/scripts/test -p hkask-keystore` (nextest, process per test) or its `--cargo` fallback, which is already serial (`--test-threads=1`).
 - **Production rlib hygiene (`test-fixture` gating):** cross-crate test helpers (`hkask-memory::test_support`, `hkask-mcp-server::test_support`, `hkask-kata-kanban` / `hkask-mcp-kata-kanban` test helpers) are gated behind `#[cfg(any(test, feature = "test-fixture"))]` and activated only via `[dev-dependencies]` so zero `test_support` symbols ship in production `.rlib` artifacts; crate-private helpers stay `#[cfg(test)]`.
 - **Shared MCP contract-test harness (`kask/crates/hkask-mcp-test-support`):** provides `invoke_tool!` (drives public `Parameters<T>` tool methods and parses the JSON response), `parse_envelope`, and `NoopInferencePort` so server `tests/tool_behavior.rs` suites share one seam harness without duplicating envelope boilerplate.
 
@@ -171,9 +171,10 @@ remains.
   harness set and its runner lines were removed 2026-09-19 (commit
   `5b4799bcad`); the `hkask-mcp-training` case and its five decision-core
   harnesses were removed 2026-10-17 with the training server (model training
-  is out of scope for the co-researcher mandate). The one remaining in-tree
-  harness set is
-  `kask/crates/hkask-types/src/json_extract.rs:231-269`.
+  is out of scope for the co-researcher mandate). The in-tree harness set has two source surfaces:
+  `kask/crates/hkask-types/src/json_extract.rs:231-269` and
+  `kask/crates/hkask-types/src/net_guard.rs:703-822`. The runner covers two
+  JSON-extraction harnesses and five IP-classification harnesses.
   Evidence: exit code, per-harness logs, source
   identity (sha256), manifest. Classify outcomes explicitly: a counterexample
   is a failure; resource exhaustion,
@@ -272,7 +273,7 @@ a real faulty Rust fixture, observes a corrective disposition, corrects the
 implementation under an unchanged contract/oracle, and remeasures. It also
 accepts an equivalent implementation. This demonstrates the local workflow,
 not measured improvement in the production product. See the
-[core and MCP repair plan](../plans/hkask-core-mcp-repair-improvement-plan.md)
+[core and MCP repair program](../architecture/repair-program.md)
 — P2 (invocation/outcome contract) and P3 (persistence and recovery) —
 for the authority, activation, and recovery work that remains distinct from testing.
 
@@ -446,3 +447,147 @@ check, not a claim of an independent before/after oracle.
 [^mutation]: Yue Jia and Mark Harman, "An Analysis and Survey of the Development of Mutation Testing," IEEE TSE 37(5), 2011, https://doi.org/10.1109/TSE.2010.62 — fault-based test adequacy.
 [^coverage-effectiveness]: Laura Inozemtseva and Reid Holmes, "Coverage Is Not Strongly Correlated with Test Suite Effectiveness," ICSE 2014, https://doi.org/10.1145/2568225.2568271 — coverage is not an effectiveness target.
 [^lean-proofs]: Jeremy Avigad, Leonardo de Moura, Soonho Kong, Sebastian Ullrich, and the Lean community, "Theorem Proving in Lean 4 — Propositions and Proofs," https://lean-lang.org/theorem_proving_in_lean4/Propositions-and-Proofs — propositions as types and kernel-checked proof terms.
+
+## almost.green nightly dogfood adapter
+
+`kask/scripts/dogfood-almost-green.sh` runs the existing zed-kask validation
+commands through an independent CTest script-mode **Nightly** client. It can
+submit standard CTest `Update`, `Build`, `Test`, and `Done` parts to an
+explicitly configured almost.green project.
+
+The dashboard is **advisory evidence only**. It is not a merge gate, an
+approval, or a substitute for the canonical command exit statuses and human
+review. No almost.green project id or credential is shipped in this repository.
+
+## Default: local Nightly, no submission
+
+From the repository root:
+
+```bash
+bash kask/scripts/dogfood-almost-green.sh
+```
+
+With no `ALMOST_GREEN_SUBMIT_URL`, the adapter makes no dashboard submission.
+Its production defaults are exactly:
+
+- CTest `Build`: `bash kask/scripts/check-clippy.sh && cargo check -p zed`
+- CTest `Test`: `bash kask/scripts/test`
+
+These commands can be expensive. The adapter wraps them; it does not replace
+or reimplement their package selection, lint profile, or test runner.
+
+The CTest `Update` part records the currently checked-out Git revision with
+`CTEST_UPDATE_VERSION_ONLY=TRUE`; it does not pull, checkout, or update the
+source to another revision. Generated CTest drivers and state, and
+`CARGO_TARGET_DIR`, are placed in a scratch binary directory outside the
+repository. The adapter does not create a second clone, worktree, or source
+copy.
+
+By default, that scratch directory is a fresh
+`${TMPDIR:-/tmp}/kask-almost-green.XXXXXX` directory and is removed on exit.
+Set `KASK_CTEST_BINARY_DIR` to retain the local XML and logs for inspection.
+
+## Cheap no-submit smoke
+
+Select cheaper commands only for a smoke run; this does not change the
+production defaults. Unsetting the submission variables guarantees that this
+example makes no dashboard request:
+
+```bash
+env -u ALMOST_GREEN_SUBMIT_URL -u ALMOST_GREEN_BEARER_TOKEN \
+  KASK_CTEST_BUILD_COMMAND='bash -n kask/scripts/check-clippy.sh' \
+  KASK_CTEST_TEST_COMMAND='bash -n kask/scripts/test' \
+  bash kask/scripts/dogfood-almost-green.sh
+```
+
+A successful smoke is evidence for the adapter path only, not evidence that
+the full clippy, Zed check, or canonical test suite passed.
+
+## Explicit live submission
+
+Live submission requires an operator-provisioned almost.green project and
+operator authorization to send build metadata and logs to that service. The
+operator must supply the full HTTPS submission URL, including a nonempty
+`project` query parameter:
+
+```bash
+ALMOST_GREEN_SUBMIT_URL='https://almost.green/api/submit?project=OPERATOR_PROJECT' \
+  bash kask/scripts/dogfood-almost-green.sh
+```
+
+`OPERATOR_PROJECT` is a placeholder, not a bundled project id. Replace it with
+the separately provisioned value only when authorizing a live run.
+
+If the provisioned project requires a bearer token, provide it through the
+environment. For example, to avoid putting the token in the command history:
+
+```bash
+read -rsp 'almost.green bearer token: ' ALMOST_GREEN_BEARER_TOKEN; echo
+export ALMOST_GREEN_BEARER_TOKEN
+ALMOST_GREEN_SUBMIT_URL='https://almost.green/api/submit?project=OPERATOR_PROJECT' \
+  bash kask/scripts/dogfood-almost-green.sh
+```
+
+The token is optional when the server policy permits unauthenticated
+submission. A token by itself does **not** enable submission. When enabled,
+the adapter submits `Update`, `Build`, `Test`, and `Done` in that order using
+`CTEST_SUBMIT_URL` and, when present, an `Authorization: Bearer …` header.
+The wrapper exports the token only for an enabled submission. The CTest script
+captures it for that header and removes it from the environment before local
+operations; the generated Build and Test drivers also explicitly unset it.
+The token is never placed in the `ctest` process command line or printed by the wrapper.
+
+Provisioning, project selection, token custody, and authorization for the
+network request and disclosed source revision/platform/build logs remain
+operator responsibilities. The local selftest does not establish that any
+project or credential exists or that a live submission would be accepted.
+
+## Environment inputs
+
+| Variable | Default and behavior |
+|---|---|
+| `ALMOST_GREEN_SUBMIT_URL` | Empty: no dashboard submission. To opt in, require an HTTPS URL with a nonempty host, no whitespace or URL credentials, and a nonempty `project` query value. A port must be numeric; bracketed IPv6 authorities such as `[2001:db8::1]:443` are accepted. |
+| `ALMOST_GREEN_BEARER_TOKEN` | Empty/unset: no authorization header. Used only with a submission URL; a token-only run does not submit and does not pass the token to Build/Test drivers. When submission is enabled, an explicitly empty token or characters outside the bearer-token set are rejected. Never logged by the adapter. |
+| `KASK_CTEST_BUILD_COMMAND` | `bash kask/scripts/check-clippy.sh && cargo check -p zed`. An operator-supplied shell command override intended for local smoke/selftests. |
+| `KASK_CTEST_TEST_COMMAND` | `bash kask/scripts/test`. An operator-supplied shell command override intended for local smoke/selftests. |
+| `KASK_CTEST_BINARY_DIR` | A fresh external directory under `TMPDIR`, removed on exit. An override must be absolute and outside the repository; an explicitly supplied directory is retained. Use a dedicated directory. |
+| `TMPDIR` | `/tmp`. Selects the parent for the default scratch directory and must be absolute. |
+| `CARGO_TARGET_DIR` | Forced by the adapter to `<scratch>/cargo-target` so Cargo build artifacts do not land in the repository; a caller-provided value is overridden. |
+
+The wrapper also exports `KASK_CTEST_SOURCE_DIR` and the command/scratch
+settings to `kask/scripts/ctest-nightly.cmake`. These are internal adapter
+inputs, not additional operator configuration.
+
+## Results and failures
+
+CTest writes local `Update.xml`, `Build.xml`, and `Test.xml` under the scratch
+directory's `Testing/` tree. With no submission URL, the adapter does not call
+`ctest_submit`. With submission enabled, it also submits `Done` after the
+other parts.
+
+Update, Build, Test, and enabled submission failures are surfaced. Build and
+Test are both attempted so a Build failure does not hide Test evidence; the
+final client exit is nonzero if any step or enabled submission failed. A
+nonzero result is never reported as a successful dashboard dogfood.
+
+## Local selftest
+
+```bash
+bash kask/scripts/test-ctest-almost-green.sh
+```
+
+The selftest uses a fake `ctest` process for submission configuration and
+process-failure propagation, and real CTest only with no submission URL and
+cheap command overrides. The fake process is not a controlled submission
+transport. A separate local CMake harness includes the actual `submit_part`
+helper and overrides only the `ctest_submit` command boundary to check header
+construction, no-submit behavior, and result/error failure marking without a
+socket. Real CTest also probes that Build and Test do not inherit a token when
+one is set without a URL.
+
+The selftest checks canonical command construction, the no-submit default,
+URL/token validation (including empty hosts and bracketed IPv6), credential
+non-disclosure, failure propagation, external scratch/Cargo paths, local CTest
+result parts, and unchanged source status. It makes no live dashboard request,
+produces no live dashboard result, and does not run the full canonical
+validation suite.

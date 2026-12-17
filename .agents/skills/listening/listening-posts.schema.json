@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zed-kask.local/schemas/listening-posts-v1.json",
+  "title": "Listening Posts",
+  "type": "object",
+  "required": ["version", "posts"],
+  "properties": {
+    "version": {"const": 1},
+    "posts": {"type": "array", "items": {"$ref": "#/$defs/post"}}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "post": {
+      "type": "object",
+      "required": ["id", "label", "kind", "domain", "trust_scope", "enabled", "rotation", "auth", "config"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"},
+        "label": {"type": "string", "minLength": 1},
+        "kind": {
+          "enum": [
+            "nostr_follow_set",
+            "nostr_author",
+            "nostr_wot",
+            "substack_rss",
+            "newsletter_email",
+            "rss",
+            "web",
+            "offline_chat"
+          ]
+        },
+        "domain": {"type": "string", "minLength": 1},
+        "trust_scope": {
+          "type": "object",
+          "required": ["topics", "level"],
+          "properties": {
+            "topics": {"type": "array", "items": {"type": "string", "minLength": 1}},
+            "level": {"enum": ["discovery", "evidence", "authoritative"]},
+            "note": {"type": "string"}
+          },
+          "additionalProperties": false
+        },
+        "enabled": {"type": "boolean"},
+        "rotation": {
+          "type": "object",
+          "required": ["cadence", "weight"],
+          "properties": {
+            "cadence": {"enum": ["manual", "hourly", "daily", "weekly"]},
+            "weight": {"type": "number", "minimum": 0, "maximum": 1}
+          },
+          "additionalProperties": false
+        },
+        "auth": {
+          "type": "object",
+          "required": ["mode"],
+          "properties": {
+            "mode": {"enum": ["none", "keychain", "mailbox_oauth", "nostr_signer"]},
+            "credential_ref": {"type": "string", "pattern": "^kask://credentials/[a-z0-9_/-]+$"}
+          },
+          "additionalProperties": false
+        },
+        "config": {"type": "object"}
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,8 +1,8 @@
 ---
 title: "media_panel — Reference: Media Viewer Interaction Model"
 audience: [developers extending the media panel or media widget]
-last_updated: 2026-12-14
-version: "3.5.2"
+last_updated: 2026-12-16
+version: "3.5.3"
 status: "Active"
 domain: "Media"
 mds_categories: [domain, composition, lifecycle]
@@ -59,9 +59,9 @@ activity-layer model.
 
 The cross-domain Steer conversation drives ingestion, organization, research
 annotations, retrieval, transcription, and source-linked excerpt/reel extraction.
-Tool advertising derives from the server's generated `TOOL_NAMES`; the approved
-integration target is 91 (102 − 20 retired creative tools + 9 annotation/search
-tools), not evidence of a running deployment. No creative image/video/TTS models
+Tool advertising derives from the server's generated `TOOL_NAMES`; the current
+surface is 81 tools, pinned by `tool_surface_is_exactly_81_registered_tools`,
+not evidence of a running deployment. No creative image/video/TTS models
 or generation recipes are offered. Settings → Kask → Media retains STT/vision
 only; explicit empty values disable the selected pipeline visibly.
 
@@ -145,6 +145,7 @@ classDiagram
         Transcript
         TranscriptListing
         VisualEvents
+        Export
     }
     MediaPanel --> MediaViewer
     MediaViewer --> RequestLifecycle : one per resource
@@ -153,8 +154,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEDIA-PANEL-001
-verified_date: 2026-12-09
-verified_against: crates/media_panel/src/media_panel.rs:97-118 (MediaPanel fields); crates/media_panel/src/media_viewer.rs:107-117 (RequestOwner — ten variants); crates/media_panel/src/media_viewer.rs:565-577 (ResourceState, RequestLifecycle); crates/media_panel/src/media_viewer.rs:773-1004 (MediaViewer fields incl. thread, concat_queue, live_jobs, inspector/activity state, the S2 drag-selection state at :909,:914, the selection popover at :920, the S3 transcript search at :927, and the ten request lifecycles at :803,:819,:823,:833,:839,:844,:862,:895,:972,:987)
+verified_date: 2026-12-16
+verified_against: crates/media_panel/src/media_panel.rs:97-118 (MediaPanel fields); crates/media_panel/src/media_viewer.rs:112-128 (RequestOwner — eleven variants); crates/media_panel/src/media_viewer.rs:565-577 (ResourceState, RequestLifecycle); crates/media_panel/src/media_viewer.rs:773-1157 (MediaViewer fields and request lifecycles, including export_request)
 status: VERIFIED
 -->
 
@@ -207,7 +208,7 @@ measured the installed server refusing the reel-compose, correction, tag and
 redaction builders: they send `layer` and `payload` as JSON objects and the
 server decoded JSON text only ("invalid type: map, expected a string"); the
 server accepts both forms since `a41c7e0fa7`, pinned on both sides. Two
-server-side changes the panel inherits without a code change: all 91 request
+server-side changes the panel inherits without a code change: all 81 request
 schemas are now closed (an argument the server does not declare is refused as
 `invalid_argument`, not dropped — the builders send no undeclared key,
 measured by `panel-args.sh` over every `call_tool` site), and Trim-to-Marks

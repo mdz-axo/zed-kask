@@ -1,4 +1,4 @@
-{# goal: Apply confirmed audit decisions at real code seams — timeouts, bounded retries with backoff, circuit breakers, bulkheads, and health checks — with tests that fail before the fix and pass after; this is an LLM-bearing prompt and the render itself is deterministic. #}
+{# goal: Apply confirmed audit decisions at real code seams — timeouts, bounded retries with backoff, circuit breakers, bulkheads, and health checks — after a clean-tree check and a recorded baseline run, deleting superseded code in the same change, with tests that fail before the fix and pass after; this is an LLM-bearing prompt and the render itself is deterministic. #}
 [inference]
 contract:
   input:
@@ -6,6 +6,7 @@ contract:
     code_context: string
     test_context: string
   output:
+    baseline_failures: array
     changes: array
     tests: array
 ---
@@ -26,7 +27,14 @@ before the fix and passes after.
 
 ## Task
 
-1. For each audit row whose decision is confirmed, apply the minimal
+1. **Preconditions.** Confirm the working tree carries no unrelated
+   uncommitted changes (`git status`): a tree holding others' edits is
+   reported and hardening waits — never stash, restore, or revert
+   around it. Then run `cargo test` for the touched crates and
+   transcribe the failing test names verbatim into `baseline_failures`
+   (empty when green); this is the regression baseline the verify
+   phase gates on.
+2. For each audit row whose decision is confirmed, apply the minimal
    change at the real code seam:
    - **Timeout:** set explicit finite connect/read/write deadlines.
    - **Bounded retry with backoff:** cap attempts, add backoff (and
@@ -38,23 +46,30 @@ before the fix and passes after.
      pool, or queue.
    - **Health check:** make liveness and readiness reflect the real
      dependency state.
-2. Add observability only where the audit row named it: latency, errors,
+3. When a confirmed decision replaces an existing mechanism, delete the
+   superseded code, its imports, references, and helpers in the same
+   change and name it in the change record (`replaces`). The old path
+   does not stay alive beside the new one.
+4. Add observability only where the audit row named it: latency, errors,
    saturation, retry attempts, and breaker state.
-3. Write the test first at a confirmed seam (the `tdd` skill owns the
+5. Write the test first at a confirmed seam (the `tdd` skill owns the
    red→green discipline). The test must fail before the fix and pass
    after. It asserts the stability behavior — the call times out, the
    retry budget is bounded, the breaker opens, the bulkhead rejects —
-   not that a mock was called.
-4. Do not execute chaos experiments or failure injection. Do not
+   not that a mock was called, and never only that an interface is
+   absent or present: the pre-existing suite is the primary oracle,
+   agent-written tests are secondary evidence.
+6. Do not execute chaos experiments or failure injection. Do not
    redesign the data layer or perform a security audit. Do not refactor
    unrelated code.
 
 ## Output
 
-Emit `changes` and `tests`:
+Emit `baseline_failures`, `changes`, and `tests`:
 
 ```json
 {
+  "baseline_failures": ["<failing test name from the pre-edit run>"],
   "changes": [
     {
       "integration_point": "<name>",
@@ -62,6 +77,7 @@ Emit `changes` and `tests`:
       "file": "<file>",
       "line": "<line or range>",
       "change": "<what changed and why>",
+      "replaces": "<superseded mechanism with file:line, or 'none'>",
       "decision_evidence": "<audit row evidence this implements>"
     }
   ],
@@ -81,6 +97,8 @@ Emit `changes` and `tests`:
 
 - Only confirmed audit decisions are implemented; an unconfirmed
   decision is a finding for the next audit, not a guess.
+- A change that adds beside superseded code without deleting it is
+  incomplete; removal is part of the decision.
 - Every test records observed red and observed green evidence.
 - Keep the change set consistent with the surrounding code and the
   repo's `.rules`.

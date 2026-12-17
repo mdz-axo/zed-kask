@@ -221,6 +221,7 @@ util.workspace = true
 uuid.workspace = true
 vim.workspace = true
 vim_mode_setting.workspace = true
+web_murmur.workspace = true
 web_search.workspace = true
 which_key.workspace = true
 workspace.workspace = true

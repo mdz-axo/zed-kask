@@ -1,8 +1,8 @@
 ---
 title: "hkask-types — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
-version: "2.6.1"
+last_updated: 2026-12-16
+version: "2.7.0"
 status: "Active"
 domain: "Foundation"
 mds_categories: [domain, trust]
@@ -35,6 +35,7 @@ classDiagram
     class hashing
     class hmem_ontology
     class id
+    class ifc
     class json_extract
     class net_guard
     class kanban_status
@@ -42,7 +43,9 @@ classDiagram
     class model_names
     class ocr_health
     class regulation
+    class render_probe
     class secret
+    class similarity
     class server_env
     class template
     class ports
@@ -63,6 +66,7 @@ classDiagram
     hkask_types o-- hashing
     hkask_types o-- hmem_ontology
     hkask_types o-- id
+    hkask_types o-- ifc
     hkask_types o-- json_extract
     hkask_types o-- net_guard
     hkask_types o-- kanban_status
@@ -70,7 +74,9 @@ classDiagram
     hkask_types o-- model_names
     hkask_types o-- ocr_health
     hkask_types o-- regulation
+    hkask_types o-- render_probe
     hkask_types o-- secret
+    hkask_types o-- similarity
     hkask_types o-- server_env
     hkask_types o-- template
     hkask_types o-- ports
@@ -107,11 +113,14 @@ items are re-exported; `sql_impls` is feature-gated
 | `hashing` | `sha256_bytes`, `sha256_file` hex digest helpers | `kask/crates/hkask-types/src/hashing.rs:1-35` |
 | `hmem_ontology` | `HMemOntology` | `kask/crates/hkask-types/src/hmem_ontology.rs:35-75` |
 | `id` | sealed `Id<T>` aliases and `WebID` | `kask/crates/hkask-types/src/id/core.rs:8-178`; `kask/crates/hkask-types/src/id/webid.rs:9-107` |
+| `ifc` | information-flow labels, marks, and provenance-carrying values | `kask/crates/hkask-types/src/ifc.rs` |
 | `json_extract` | balanced JSON extraction from model output; property tests and Kani proofs (2026-09-16) cover the extraction core | `kask/crates/hkask-types/src/json_extract.rs:47,187-269` |
 | `kanban_status` / `kanban_wire` / `media_wire` / `nostr_wire` | task lifecycle and server/tool wire constants for panels | `kask/crates/hkask-types/src/kanban_status.rs:11-71`; `kask/crates/hkask-ipc-wire/src/kanban_wire.rs:17-36`; `kask/crates/hkask-ipc-wire/src/media_wire.rs:1-15`; `kask/crates/hkask-ipc-wire/src/nostr_wire.rs:1-45` |
 | `maybe_string` | numeric-string-tolerant serde deserializers for `Option<u64>`, `Option<u32>`, `Option<f64>` | `kask/crates/hkask-types/src/maybe_string.rs:20,47,74` |
 | `model_names` | `strip_provider_prefix` and provider-qualified model-name helpers | `kask/crates/hkask-types/src/model_names.rs:1-40` |
 | `net_guard` | canonical SSRF classification (IPv4/IPv6/hostname, IPv4-mapped/NAT64/6to4, NAT64 local-use and Teredo fail-closed, public-FQDN-only host admission) shared by every network-reaching server; `relay_url_key` canonicalizes relay identity and returns `None` for uncanonicalizable tunneled forms (`kask/crates/hkask-types/src/net_guard.rs:17-40`, `:198-232`, `:277-291`) | `kask/crates/hkask-types/src/net_guard.rs` |
+| `render_probe` | widget re-ask probe request/response contracts | `kask/crates/hkask-types/src/render_probe.rs` |
+| `similarity` | cosine-similarity primitives | `kask/crates/hkask-types/src/similarity.rs` |
 | `secret` | `SecretRef` — declarative env/keychain secret-source reference | `kask/crates/hkask-types/src/secret.rs:14-35` |
 | `template` | `LLMParameters` | `kask/crates/hkask-types/src/template.rs:14-85` |
 | `time` | RFC 3339 timestamp helpers | `kask/crates/hkask-types/src/time.rs:18-20` |
@@ -228,11 +237,11 @@ status: VERIFIED
 |---|---|---|
 | Environment | `INFERENCE_SOCKET_ENV`, `TOOL_GRANT_ENV`, `INFERENCE_TIMEOUT_ENV` | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:53-73` |
 | Request envelope | `InferenceRequest { id, method, params }` | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:87-94` |
-| Methods | Generate, GenerateWithModel, GenerateWithMessages, GenerateVision, Embed, ListModels, CreateWorktreeThread, Rerank, Decision, SignNostrNote, SignBlossomUpload | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:99-156` |
-| Parameters | prompts/messages/images/model/tools, embedding (model, texts, and the MRL `embed_dimensions` width), worktree, rerank, decision, and Nostr/Blossom signing fields | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:159-253` |
-| Response envelope | `InferenceResponse { id, outcome }` | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:255-264` |
-| Outcomes | Result, Embeddings, ModelList, WorktreeThread, RerankScores, DecisionAnswers, NostrSignedEvent, Error | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:266-345` |
-| Auxiliary payloads | `RerankScoreEntry`, `ModelListEntry`, `WorktreeThreadInfo`, `InferenceErrorPayload` | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:254-298` |
+| Methods (28) | Generate, GenerateWithModel, GenerateWithMessages, GenerateVision, Embed, ListModels, CreateWorktreeThread, Rerank, Decision, SignNostrNote, SignBlossomUpload, SignNostrZapRequest, SignNostrNutzap, SignNostrReaction, SignNostrDeletion, SignNostrReply, SignNostrRepost, SignNostrFollows, SignNostrArticle, SignNostrProfile, SignNostrHighlight, SignNostrGitNip34, SignNostrKanban, SignNostrWon, SignNostrList, WalletSpendApprove, WalletNwcQuery, WalletToolCall | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:126-262` |
+| Parameters | prompts/messages/images/model/tools, embedding (model, texts, and the MRL `embed_dimensions` width), worktree, rerank, decision, Nostr/Blossom signing, and wallet fields | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:266-423` |
+| Response envelope | `InferenceResponse { id, outcome }` | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:424-430` |
+| Outcomes (11) | Result, Embeddings, ModelList, WorktreeThread, RerankScores, DecisionAnswers, NostrSignedEvent, WalletSpendApproved, WalletNwcResult, WalletToolResult, Error | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:435-504` |
+| Auxiliary payloads | `RerankScoreEntry` (`kask/crates/hkask-types/src/ports/embedding.rs:6-12`), `ModelListEntry`, `WorktreeThreadInfo`, `InferenceErrorPayload` (`inference_ipc.rs:520-549`) | `kask/crates/hkask-types/src/ports/embedding.rs`; `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:520-549` |
 
 There are no batch companion envelopes in the current IPC surface. Multi-text
 embedding and multi-document reranking are fields on `InferenceParams`, preserving

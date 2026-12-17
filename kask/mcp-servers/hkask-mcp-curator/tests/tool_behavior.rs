@@ -15,7 +15,7 @@
 
 // expectation-contract: curator-tool-behavior
 // contract-source: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs
-// contract-sha256: e3a00a631d208b39422252d4a7a8048dc852e5312c375758a7d50a8eb4df0f7d
+// contract-sha256: d8c8fecbd436c6e8929fc6e2ebad2804884fbc04f6a529fb0cb1820088649bc0
 // expectation: Curator MCP tools preserve their public JSON envelopes, error kinds, and durable memory/regulation semantics through the Parameters<T> seam.
 // falsifier: A tool response, error kind, persisted memory row, or regulation record changes without an authorized contract update.
 // oracle: Real in-memory SqliteDriver and RegulationArchive state plus parsed tool envelopes, independent of handler internals.
@@ -4056,6 +4056,7 @@ async fn reg_query_pages_past_private_rows_to_fill_the_admitted_limit() {
             namespace: Some("reg.curation".to_string()),
             window_seconds: Some(3600),
             limit: Some(10),
+            max_bytes: None,
         }
     );
     assert_eq!(response["count"].as_u64(), Some(10), "{response}");
@@ -4106,6 +4107,7 @@ async fn reg_query_filters_namespace_in_sql_before_limit() {
             namespace: Some("reg.skill".to_string()),
             window_seconds: Some(3600),
             limit: Some(10),
+            max_bytes: None,
         }
     );
     assert_eq!(skill_response["count"].as_u64(), Some(2));
@@ -4125,6 +4127,7 @@ async fn reg_query_filters_namespace_in_sql_before_limit() {
             namespace: Some("reg.skill.program-manager".to_string()),
             window_seconds: Some(3600),
             limit: Some(1),
+            max_bytes: None,
         }
     );
     assert_eq!(exact_response["count"].as_u64(), Some(1));
@@ -4141,6 +4144,7 @@ async fn reg_query_filters_namespace_in_sql_before_limit() {
             namespace: None,
             window_seconds: Some(3600),
             limit: Some(10),
+            max_bytes: None,
         }
     );
     let all_events = all_response["events"].as_array().expect("events array");
@@ -4170,6 +4174,7 @@ async fn reg_query_rejects_scopeless_arguments_instead_of_defaulting() {
             namespace: None,
             window_seconds: None,
             limit: None,
+            max_bytes: None,
         }))
         .await
         .expect_err("scopeless arguments must be rejected, not defaulted");
@@ -4197,6 +4202,7 @@ async fn reg_query_surfaces_unavailable_archive_as_typed_error() {
             namespace: Some("reg.skill".to_string()),
             window_seconds: Some(3600),
             limit: Some(10),
+            max_bytes: None,
         }))
         .await
         .expect_err("missing RegulationArchive must be visible");
@@ -5350,6 +5356,7 @@ async fn reg_query_exact_limit_reports_bound_truthfully() {
             namespace: Some("reg.curation".to_string()),
             window_seconds: Some(3600),
             limit: Some(256),
+            max_bytes: None,
         }
     );
     assert_eq!(exact["count"], 256, "{exact}");
@@ -5371,6 +5378,7 @@ async fn reg_query_exact_limit_reports_bound_truthfully() {
             namespace: Some("reg.curation".to_string()),
             window_seconds: Some(3600),
             limit: Some(256),
+            max_bytes: None,
         }
     );
     assert_eq!(over["count"], 256, "{over}");
@@ -5379,6 +5387,84 @@ async fn reg_query_exact_limit_reports_bound_truthfully() {
         over["events"].as_array().expect("events array").len(),
         256,
         "the extra record is not returned"
+    );
+}
+
+/// `reg_query` bounds the serialized response, not just the event count:
+/// one observation can carry an arbitrary payload, so a large `limit`
+/// alone could flood the caller's context. The bound is explicit in the
+/// response and an event larger than the budget is never emitted.
+#[tokio::test]
+async fn reg_query_bounds_response_bytes_and_reports_truncation() {
+    let (server, archive) = make_server_with_regulation_archive();
+    let base = chrono::Utc::now() - chrono::Duration::minutes(5);
+    for index in 0..5u32 {
+        archive
+            .persist(&regulation_record(
+                "reg.curation",
+                "byte_bound",
+                base + chrono::Duration::milliseconds(i64::from(index)),
+                &"0123456789".repeat(20),
+            ))
+            .expect("seed byte-bound record");
+    }
+
+    let bounded = invoke_tool!(
+        server,
+        reg_query,
+        RegQueryRequest {
+            namespace: Some("reg.curation".to_string()),
+            window_seconds: Some(3600),
+            limit: Some(5),
+            max_bytes: Some(512),
+        }
+    );
+    assert_eq!(bounded["response_truncated"], true, "{bounded}");
+    assert_eq!(bounded["limit_reached"], true, "{bounded}");
+    assert!(
+        bounded["events_bytes"].as_u64().expect("events_bytes") <= 512,
+        "the events array must stay within the budget: {bounded}"
+    );
+    assert!(
+        bounded["count"].as_u64().expect("count") < 5,
+        "a bounded response must drop events: {bounded}"
+    );
+
+    let complete = invoke_tool!(
+        server,
+        reg_query,
+        RegQueryRequest {
+            namespace: Some("reg.curation".to_string()),
+            window_seconds: Some(3600),
+            limit: Some(5),
+            max_bytes: Some(64 * 1024),
+        }
+    );
+    assert_eq!(complete["response_truncated"], false, "{complete}");
+    assert_eq!(complete["count"], 5, "{complete}");
+
+    archive
+        .persist(&regulation_record(
+            "reg.curation",
+            "byte_bound",
+            base + chrono::Duration::seconds(1),
+            &"x".repeat(2048),
+        ))
+        .expect("seed oversized record");
+    let oversized = invoke_tool!(
+        server,
+        reg_query,
+        RegQueryRequest {
+            namespace: Some("reg.curation".to_string()),
+            window_seconds: Some(3600),
+            limit: Some(10),
+            max_bytes: Some(256),
+        }
+    );
+    assert_eq!(oversized["response_truncated"], true, "{oversized}");
+    assert_eq!(
+        oversized["count"], 0,
+        "an event larger than the budget must not be emitted: {oversized}"
     );
 }
 

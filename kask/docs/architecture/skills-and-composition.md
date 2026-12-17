@@ -1,7 +1,7 @@
 ---
 title: "Agent System and Skills — Prompt Surfaces, Skill Anatomy, and Composition"
 audience: [architects, developers, agents]
-last_updated: 2026-12-15
+last_updated: 2026-12-16
 version: "2.6.3"
 status: "Active"
 domain: "architecture"
@@ -15,9 +15,10 @@ principles, testing).
 
 # Part I — The Agent System Prompt
 
-> **Scope:** the agent system prompt only. Verified against zed-kask `HEAD`
-> (`e510ec4a92`) and upstream Zed `upstream/main` (`e3adf43f37`) on
-> 2026-08-28. Every claim here is traceable to a `file:line` or a named test.
+> **Scope:** the agent system prompt only. Re-verified against the current
+> working tree and `upstream/main` on 2026-12-16. Every claim here is
+> traceable to a `file:line` or a named test; the older commit pair in the
+> original scope note is historical, not the current verification frame.
 
 ## 1. Purpose
 
@@ -85,7 +86,7 @@ local-harness profile (`qwen-code`, `deepseek-tui`, `minimal`) renders the full
 Curator overlay, while the compact 6-tool profile renders
 `CURATOR_COMPACT_CONTEXT`, which keeps the identity and values and states the
 tool limit honestly. The same threads are offered only six file and search
-tools and no MCP server tools (see `kask/docs/diagrams/mcp-dispatch.md`). Pinned by
+tools and no MCP server tools (see `kask/docs/diagrams/architecture.md`). Pinned by
 `test_compact_system_prompt_is_small_and_self_contained`,
 `curator_static_context_survives_local_harness_profiles` and
 `small_local_model_gets_the_compact_prompt_and_tools`.
@@ -204,7 +205,7 @@ matrix over §5's divergences and the template's own headings; it decides nothin
 ## 5. Divergences from upstream
 
 `git diff upstream/main -- crates/agent/src/templates/system_prompt.hbs` reports
-**101 insertions, 4 deletions** (verified 2026-11-18). Each is catalogued below with its
+**125 insertions, 5 deletions** (verified 2026-12-16). Each is catalogued below with its
 D-seam and its pinning test, except the structured tool-call bullet (`:46`, a
 single added line in `## Tool Use` instructing the model to emit tool calls via
 the structured tool-call mechanism rather than narrating parameters as text).
@@ -297,11 +298,11 @@ The live execution path is project-aware rather than filesystem-only:
 - `NativeAgent::register_session` constructs `SkillTool::with_body_resolver`
   with `skill_body_resolver_for_project` (`crates/agent/src/agent.rs:1211@NativeAgent::register_session`).
 - Project-local skill bodies are opened through the project buffer, so remote
-  workspaces and unsaved buffer edits are visible (`crates/agent/src/agent.rs:5681-5747@skill_body_resolver_for_project`).
+  workspaces and unsaved buffer edits are visible (`crates/agent/src/agent.rs:5820-5886@skill_body_resolver_for_project`).
 - Global skills still resolve through `agent_skills::read_skill_body` on the
-  filesystem (`crates/agent/src/agent.rs:5681-5747@skill_body_resolver_for_project`).
+  filesystem (`crates/agent/src/agent.rs:5820-5886@skill_body_resolver_for_project`).
 - Slash activation uses the same resolver, preventing tool and slash invocation
-  from reading different bodies (`crates/agent/src/agent.rs:2633-2728@NativeAgent::send_skill_invocation`).
+  from reading different bodies (`crates/agent/src/agent.rs:2648-2743@NativeAgent::send_skill_invocation`).
 
 `test_project_skill_body_resolves_through_buffer` proves the distinction by
 changing a buffer without saving it and asserting that the resolver returns the
@@ -400,7 +401,7 @@ operator's authority instead of inspectable grounds.
 ## 6. Shared upstream structure and seam boundary
 
 `system_prompt.hbs` remains an upstream-shared file, but it is not byte-identical:
-the current fork diff is 101 inserted and 4 deleted lines. Kask changes include
+the current fork diff is 125 inserted and 5 deleted lines. Kask changes include
 the opening Z-K identity and runtime provenance clause, ontology/tool guidance, media display hints,
 failure-mode warnings, the expectation-led-inquiry section (D75), native goal-tool wiring (D58), and
 session context. Unchanged regions should still
@@ -481,7 +482,7 @@ cargo test -p markdown --lib mermaid
 
 # Skills and Composition
 
-Design, invoke, audit, and compose hKask skills. Skills execute via **upstream Zed body injection**: `SkillTool::run` resolves the current catalog and reads the selected `SKILL.md` through an injected body resolver (`crates/agent/src/tools/skill_tool.rs:194-240`). Session registration supplies the project-aware resolver, so project-local bodies come through project buffers—including remote workspaces and unsaved edits—while global bodies come through the filesystem (`crates/agent/src/agent.rs:5681-5747@skill_body_resolver_for_project`; registration at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`). The model reads the resulting `render_skill_envelope`; the agent is the executor.[^anthropic-skills]
+Design, invoke, audit, and compose hKask skills. Skills execute via **upstream Zed body injection**: `SkillTool::run` resolves the current catalog and reads the selected `SKILL.md` through an injected body resolver (`crates/agent/src/tools/skill_tool.rs:194-240`). Session registration supplies the project-aware resolver, so project-local bodies come through project buffers—including remote workspaces and unsaved edits—while global bodies come through the filesystem (`crates/agent/src/agent.rs:5820-5886@skill_body_resolver_for_project`; registration at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`). The model reads the resulting `render_skill_envelope`; the agent is the executor.[^anthropic-skills]
 
 This guide also covers building MCP servers that provide tool surfaces for skills and agents — in zed-kask, MCP servers are launched as child processes over stdio by the in-process governed `McpRuntime` (D3 — single spawn authority since 2026-08-29; kask servers are no longer registered with zed's per-project `ContextServerStore`); the standalone `kask mcp start <id>` CLI is deleted.
 
@@ -501,7 +502,7 @@ A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kas
     - `name` (required, matches directory name) and `description` (required, ≤ 1024 bytes).
     - `audience` (required on all shipped skills): `user` (42), `platform` (19), or `curator` (7). Labels purpose without gating availability; Settings > Skills groups skills into ordered non-empty sections (`User`, `Platform`, `Curator`, `Other`) via `crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`.
     - `core: true` (optional, bare boolean): marks the 9 system-critical Curator/infrastructure skills (`algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`), compiled into `CORE_SKILL_NAMES`. Core skills are re-seeded and content-verified on startup, unshadowable by project-local or user-global skills, pre-authorized in `SkillTool::run`, and locked in Settings > Skills.
-    - `dependencies: [...]` (optional YAML list): skill names composed by this skill (currently declared on 23/68 skills). Validated at build time in `build.rs` for target existence, uniqueness, no self-dependencies, and **core delegation closure** (every dependency of a `core: true` skill must also be `core: true`), and checked fail-fast at invocation time by `SkillTool::run`.
+    - `dependencies: [...]` (optional YAML list): skill names composed by this skill (currently declared on 22/69 skills). Validated at build time in `build.rs` for target existence, uniqueness, no self-dependencies, and **core delegation closure** (every dependency of a `core: true` skill must also be `core: true`), and checked fail-fast at invocation time by `SkillTool::run`.
     - `disable-model-invocation: true` (optional): prevents autonomous model invocation while keeping explicit user invocation available.
 - **Template crates** under `kask/registry/templates/<name>/` are optional companion resources. A skill body may instruct the model to call the `render_template` tool to render a Jinja2 template from a template crate. The template crate is not required for skill execution — it is a resource the skill body may reference.
 - **Development skill identity:** when this checkout exists, discovery reads authored skills directly from `.agents/skills/<name>/` as global catalog entries and skips those files in project discovery. Redundant global copies of authored skills are removed, not linked or archived. The model and `skill` tool therefore see one body per authored skill name; global-only user skills remain separate. Installed binaries without a source checkout seed a disk body from the bundled payload.
@@ -511,7 +512,7 @@ A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kas
 When the agent invokes the `skill` tool with a skill name:
 
 1. `SkillTool::run` (`crates/agent/src/tools/skill_tool.rs:194-240`) receives the skill name from `SkillToolInput` and snapshots the current project catalog.
-2. It selects the skill and invokes the injected body resolver (`crates/agent/src/tools/skill_tool.rs:214-235`). In production that is `skill_body_resolver_for_project` (`crates/agent/src/agent.rs:5681-5747@skill_body_resolver_for_project`), shared by tool and slash activation (`crates/agent/src/agent.rs:1211@NativeAgent::register_session`, `crates/agent/src/agent.rs:2633-2728@NativeAgent::send_skill_invocation`).
+2. It selects the skill and invokes the injected body resolver (`crates/agent/src/tools/skill_tool.rs:214-235`). In production that is `skill_body_resolver_for_project` (`crates/agent/src/agent.rs:5820-5886@skill_body_resolver_for_project`), shared by tool and slash activation (`crates/agent/src/agent.rs:1211@NativeAgent::register_session`, `crates/agent/src/agent.rs:2648-2743@NativeAgent::send_skill_invocation`).
 3. It calls `render_skill_envelope(&skill, &body)` (`crates/agent/src/tools/skill_tool.rs:48-74`), which wraps the resolved body in a structured envelope.
 4. The envelope is returned to the agent as `SkillToolOutput::Found { rendered }` (`crates/agent/src/tools/skill_tool.rs:235`).
 5. The agent reads the envelope content (the skill body) and follows the instructions — calling `lisp_eval` for deterministic computation, `render_template` for structured prompt scaffolding, and MCP tools for external capabilities.
@@ -522,7 +523,7 @@ The model is the executor. Convergence is the model's judgment, optionally check
 
 | Tool | Location | Purpose |
 |------|----------|---------|
-| `lisp_eval` | `crates/agent/src/tools/lisp_eval_tool.rs` | Sandboxed Lisp for skill-directed convergence, invariants and scoring; no I/O/`eval`/network. Defaults 100000 steps / depth 1024 (`lisp_eval_tool.rs:301@default_max_steps`, `:305@default_max_depth`). Native typed decode/evaluation run in the background with one cooperative cancellation flag, mandatory teardown, cleanup join and publication/weak pending-owner guards (`lisp_eval_tool.rs:384@LispEvalTool::run`; `crates/agent/src/thread.rs:5414@Thread::process_tool_result`). Raw/pure APIs are unchanged; raw-output copying/display remain foreground. H8 direct/routed corpus queries share one body; only Lisp-option work is offloaded and observes request-context cancellation, not later inference/retrieval/generation (`kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:108-244`). Explicit rmcp cancel reaches the worker; plain EOF does not immediately signal it (tested context cancellation follows service-owner teardown after drain). No immediate disconnect or service-shutdown-worker-join promise. [Bounds, transport evidence and nonpreemptible phases](../reference/lisp-eval-dialect.md#numeric-admission-and-limits); H4C measurements remain deferred, H6 native Stop validation not performed, installed live build `1c247be309` predates H7/H8. No hard time/heap/concurrency quota or new runtime/service/dependency/cache/configuration. |
+| `lisp_eval` | `crates/agent/src/tools/lisp_eval_tool.rs` | Sandboxed Lisp for skill-directed convergence, invariants and scoring; no I/O/`eval`/network. Defaults 100000 steps / depth 1024 (`lisp_eval_tool.rs:301@default_max_steps`, `:305@default_max_depth`). Native typed decode/evaluation run in the background with one cooperative cancellation flag, mandatory teardown, cleanup join and publication/weak pending-owner guards (`lisp_eval_tool.rs:384@LispEvalTool::run`; `crates/agent/src/thread.rs:5459@Thread::process_tool_result`). Raw/pure APIs are unchanged; raw-output copying/display remain foreground. H8 direct/routed corpus queries share one body; only Lisp-option work is offloaded and observes request-context cancellation, not later inference/retrieval/generation (`kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:108-244`). Explicit rmcp cancel reaches the worker; plain EOF does not immediately signal it (tested context cancellation follows service-owner teardown after drain). No immediate disconnect or service-shutdown-worker-join promise. [Bounds, transport evidence and nonpreemptible phases](../reference/lisp-eval-dialect.md#numeric-admission-and-limits); H4C measurements remain deferred, H6 native Stop validation not performed, installed live build `1c247be309` predates H7/H8. No hard time/heap/concurrency quota or new runtime/service/dependency/cache/configuration. |
 | `render_template` | `crates/agent/src/tools/render_template_tool.rs` | Renders Jinja2 templates from `kask/registry/templates/` using `minijinja`. Strips the `[inference]`-keyed header. Path traversal protection via `canonicalize` + `starts_with` check. Template base path wired via `agent::set_template_base_path()` in `crates/zed/src/main.rs:711-729`. Accepts `context_path` (a JSON file holding the context object) so large contexts cross the model boundary as a file reference rather than one tool-call argument; inline `context` merges over the file's object. |
 | `unfold_plan` | `crates/agent/src/tools/unfold_plan_tool.rs` | Decomposes an unfolded plan into fan-out waves (independent tasks that may run in parallel) and budgeted reconsolidate batches (MapReduce map/reduce, reusing the compaction pipeline's reduce-round batching). Validates the DAG — acyclic, unique IDs, known dependencies, ≤ 7 items — and reports the critical path. Deterministic; no model call. |
 
@@ -553,13 +554,13 @@ Invoke the skill-listing surface from the agent panel. The output shows the skil
 
 ### Skill Auditing
 
-Run the on-disk skill verification suite to check all **68 skills** and **259 `.j2` templates** (65/68 skills carry **214** executable `lisp-receipts` fences across the skill bodies; the on-disk checker parses **327** Lisp candidates with 0 defects; the 3 skills without a fenced Lisp gate in `SKILL.md` are `elicit-rubric`, `grill-me`, and `program-manager`):
+Run the on-disk skill verification suite to check all **69 skills** and **259 `.j2` templates** (65/69 skills carry **214** executable `lisp-receipts` fences — 209 in `SKILL.md` bodies and 5 in the `listening` skill's `offline_chat` profile; the on-disk checker parses **337** Lisp candidates with 0 defects; the 4 skills without a fenced Lisp gate are `elicit-rubric`, `grill-me`, `program-manager`, and `speaking`):
 - `kask/scripts/check-skill-lisp-forms.sh` — parses every Lisp candidate and evaluates every `lisp-receipts` block against `hkask-lisp`
 - `kask/scripts/check-skill-crossrefs.sh` — verifies skill↔template and retired-skill cross-references
 - `kask/scripts/check-skill-crate-refs.sh` — verifies crate references against the workspace
 - `kask/scripts/audit/skill-corpus-contract-audit.sh` — validates `[inference]` headers on standalone `.j2` templates
 - `kask/scripts/audit/skill-corpus-prescreen.sh` — enforces D/P labelling, D regime markers, and initial/target condition statements
-- `kask/scripts/audit/skill-corpus-s9-s10-sweep.sh` — sweeps S9/S10 structural constraints across all 66 `SKILL.md` files
+- `kask/scripts/audit/skill-corpus-s9-s10-sweep.sh` — sweeps S9/S10 structural constraints across all 69 `SKILL.md` files
 
 ---
 
@@ -665,14 +666,14 @@ Open the zed-kask agent panel and invoke a skill:
 /skill diagnose "My application crashes on startup"
 ```
 
-Model tool invocation uses `SkillTool::run`; `/skill` slash activation uses `send_skill_invocation`. Both execute in-process and share `skill_body_resolver_for_project`, so they resolve the same project-local body (`crates/agent/src/agent.rs:1211@NativeAgent::register_session`, `crates/agent/src/agent.rs:2633-2728@NativeAgent::send_skill_invocation`, `crates/agent/src/agent.rs:5681-5747@skill_body_resolver_for_project`).
+Model tool invocation uses `SkillTool::run`; `/skill` slash activation uses `send_skill_invocation`. Both execute in-process and share `skill_body_resolver_for_project`, so they resolve the same project-local body (`crates/agent/src/agent.rs:1211@NativeAgent::register_session`, `crates/agent/src/agent.rs:2648-2743@NativeAgent::send_skill_invocation`, `crates/agent/src/agent.rs:5820-5886@skill_body_resolver_for_project`).
 
 ### What Happens During Execution
 
 When a skill is invoked in-process:
 
 1. **Lookup** — The skill name is resolved against the current loaded catalog (`crates/agent/src/tools/skill_tool.rs:205-235`).
-2. **Body resolution** — The injected resolver obtains the body; production tool and slash activation share `skill_body_resolver_for_project`, so project-local unsaved/remote content is authoritative (`crates/agent/src/agent.rs:5681-5747@skill_body_resolver_for_project`).
+2. **Body resolution** — The injected resolver obtains the body; production tool and slash activation share `skill_body_resolver_for_project`, so project-local unsaved/remote content is authoritative (`crates/agent/src/agent.rs:5820-5886@skill_body_resolver_for_project`).
 3. **Envelope rendering** — `render_skill_envelope(&skill, &body)` (`crates/agent/src/tools/skill_tool.rs:48-74`) wraps the body in a structured envelope and returns `SkillToolOutput::Found { rendered }` (`crates/agent/src/tools/skill_tool.rs:235`).
 4. **Agent follows instructions** — The agent reads the envelope content and calls `lisp_eval`, `render_template`, and MCP tools as the skill directs.
 5. **Regulation feedback** — activation success or resolver/dependency failure is persisted as `reg.skill.<skill-id>.outcome`; direct ratings persist `reg.skill.<skill-id>.operator_feedback` (`kask/crates/hkask-regulation/src/runtime.rs:45-93`; wiring at `crates/zed/src/main.rs:978-1015@main`, `crates/zed/src/main.rs:3360-3378@upgrade_regulation_archive`).
@@ -690,7 +691,7 @@ The convergence signal is typically produced by a `lisp_eval` call that determin
 
 ### Skill Inventory and Composition Topology (68 Skills)
 
-Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (23 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (259 `.j2` resources across 63 namespaces) and `lisp_eval` (65/68 skills with 214 executable `lisp-receipts` fences) as deterministic scaffolding:
+Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (22 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (259 `.j2` resources across 63 namespaces) and `lisp_eval` (65/69 skills with 214 executable `lisp-receipts` fences) as deterministic scaffolding:
 
 ```mermaid
 flowchart TD
@@ -880,19 +881,19 @@ Routing and discovery are model-coordinated skill behavior; they do not emit ded
 | Record key | Producer |
 |---|---|
 | `reg.skill.<skill-id>.outcome` | `SkillTool::run` records successful envelope delivery and dependency/body-resolution failures, stamped with `invoker` (`Curator`, `Zed Agent`); not-found and authorization denial remain request errors (`crates/agent/src/tools/skill_tool.rs:194-310`; `crates/zed/src/main.rs:1029-1060`). |
-| `reg.skill.<skill-id>.tool_failure` | `Thread::run_tool` records a non-`skill` tool failure while that skill is the thread's active skill (authorization failures excluded) — unclassified evidence (`crates/agent/src/thread.rs:6283@Thread::run_tool`, `:6283-6645@Thread::run_tool`, `crates/agent/src/agent.rs:5953@record_skill_tool_failure`; `crates/zed/src/main.rs:3304-3326`). |
+| `reg.skill.<skill-id>.tool_failure` | `Thread::run_tool` records a non-`skill` tool failure while that skill is the thread's active skill (authorization failures excluded) — unclassified evidence (`crates/agent/src/thread.rs:6283@Thread::run_tool`, `:6283-6645@Thread::run_tool`, `crates/agent/src/agent.rs:6087@record_skill_tool_failure`; `crates/zed/src/main.rs:3304-3326`). |
 | `reg.skill.<skill-id>.operator_feedback` | `record_skill_feedback` (Curator sessions only — the operator's evaluation during the algedonic review, separated from execution) is the only producer; it feeds the process-global recorder (applying curator advice records no verdict) (`crates/zed/src/main.rs:3401-3428`). The payload is labeled `provenance: "model_reported"` with an optional `verdict_ref`: the Curator reports the verdict, but the tool does not natively authenticate a human. |
 
 ---
 
 ## Building MCP Servers
 
-zed-kask owns one managed `McpRuntime` in the editor process. It spawns the 11
+zed-kask owns one managed `McpRuntime` in the editor process. It spawns the 12
 registered `hkask-mcp-*` binaries as child processes over stdio, performs the MCP
 handshake and tool discovery, and owns child shutdown/reconnect
 (`kask/crates/hkask-mcp/src/runtime.rs`). The canonical
 server-id/binary/env mapping is `BUILT_IN_MCP_SERVERS`
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).[^mcp-spec-build][^ousterhout-mcp-build]
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`).[^mcp-spec-build][^ousterhout-mcp-build]
 
 ### Current crate shape
 
@@ -1045,3 +1046,225 @@ builds and copies the child binary.
 
 [^ousterhout-mcp-build]: Ousterhout, J. (2018). *A Philosophy of Software Design*. Yakny Press.
     Cited for the deep-module principle that the composition root wires individual components directly instead of a `KaskCore` singleton.
+
+
+# Part III — Skill Registry
+
+> **Execution model (verified 2026-08-28):** Skills execute via **upstream Zed body injection**.
+> `SkillTool::run` (`crates/agent/src/tools/skill_tool.rs:194`) reads the `SKILL.md` body from disk
+> and injects it into the agent's context via `render_skill_envelope`. The model reads the body
+> and follows the instructions. The agent is the executor.
+>
+> **Two tools support skill execution:**
+> - `lisp_eval` — sandboxed Lisp for skill-directed deterministic checks; no I/O/`eval`/network.
+>   Native background decode/evaluation uses `eval_sandboxed_with_cancellation`, one monotonic
+>   flag, mandatory teardown, cleanup join and publication/weak pending-owner guards; raw/pure
+>   APIs are unchanged (`kask/crates/hkask-lisp/src/hkask_lisp.rs:2634@eval_sandboxed_with_cancellation`;
+>   `crates/agent/src/tools/lisp_eval_tool.rs:384@LispEvalTool::run`). Defaults remain 100000 steps /
+>   depth 1024 (`crates/agent/src/tools/lisp_eval_tool.rs:301@default_max_steps`, `crates/agent/src/tools/lisp_eval_tool.rs:305@default_max_depth`). Titles read
+>   form only; copying/display stay foreground. [Bounds and nonpreemptible phases](../reference/lisp-eval-dialect.md#numeric-admission-and-limits)
+>   are not hard time/heap/concurrency guarantees. No host/IPC lisp surface exists —
+>   decode/evaluation runs in-process (the public shared `evaluate_lisp_controlled`,
+>   `crates/agent/src/tools/lisp_eval_tool.rs:497@evaluate_lisp_controlled`).
+>   H8 direct/routed corpus queries share one body; only Lisp options are offloaded and
+>   observe request-context cancellation, leaving downstream inference/retrieval/generation alone
+>   (`kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:175-249@corpus_query_inner`). Explicit rmcp cancel
+>   reaches the worker; plain EOF does not immediately signal it (tested context cancellation
+>   follows service-owner teardown after drain). No immediate disconnect or shutdown-worker-join promise.
+>   H4C measurements remain deferred; H6 native Stop validation was not performed;
+>   installed live build `1c247be309` predates H7/H8. No new runtime/service/dependency/cache/configuration.
+> - `render_template` — renders Jinja2 templates from `kask/registry/templates/` using `minijinja`.
+>   Strips the `[inference]`-keyed header. Path traversal protection via `canonicalize` + `starts_with` check.
+>   Template base path wired via `agent::set_template_base_path()` (OnceLock) in `crates/zed/src/main.rs` at startup.
+>
+> **PDCA loops are model-coordinated, not machine-enforced.** The SKILL.md body describes
+> convergence criteria; the model self-iterates using `lisp_eval` for deterministic checks and
+> `render_template` for structured prompt scaffolding. There is no runtime that drives the loop.
+>
+> **Layout:** A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kask/`)
+> containing a `SKILL.md` file with YAML frontmatter (`name`, `description`, required `audience` in
+> `{user, platform, curator}`, optional `core: true`, optional `dependencies: [...]`, and optional
+> `disable-model-invocation: true`) plus a markdown body of process instructions. **69 skills** are
+> authored here and available in every zed-kask install. **259 Jinja2 templates across 63
+> template namespaces** remain under `kask/registry/templates/` for use by `render_template`; these
+> are companion resources, not the source of truth for skill execution.
+
+**Skill lifecycle:** A skill is activated when the agent invokes the `skill` tool with a skill
+name. `SkillTool::run` resolves the skill directory, reads `SKILL.md`, and injects the body via
+`render_skill_envelope`. The model reads the instructions and follows them — calling `lisp_eval`
+for deterministic computation, `render_template` for structured prompt scaffolding, and MCP tools
+for external capabilities.
+
+**Composition law:** every skill's SKILL.md body carries its core process — including at least
+one PDCA (Plan→Do→Check→Act) self-improvement loop with a clear improvement dimension (the
+Check step's measurable signal, a threshold or convergence criterion, and a bound). Templates
+are leaves: steps of that loop, rendered at the points the SKILL.md directs — never the
+carrier of the loop itself.
+
+---
+
+## Registry counts (re-verified 2026-12-16)
+
+| Surface | Count | Notes |
+|---------|-------|-------|
+| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **69** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
+| Core skills (`core: true` → `CORE_SKILL_NAMES`) | **9** | Derived at build time in `crates/agent_skills/build.rs`: `algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`. Runtime-locked (re-seeded on startup, unshadowable, pre-authorized, non-editable in UI) and closed under `dependencies:` (Rule 3). |
+| Audience breakdown (`audience:`) | **43 `user` · 19 `platform` · 7 `curator`** | Enforced on all 69 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
+| Declared composition edges (`dependencies:`) | **22 / 69 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
+| Template namespaces (`kask/registry/templates/*/`) | **63** (**259** `.j2` templates) | Companion Jinja2 resources for `render_template` (61 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
+| Executable Lisp gate receipts (`lisp-receipts`) | **65 / 69 skills** (**214** fenced blocks: 209 in `SKILL.md` + 5 in the `listening` offline profile; checker parses **337** candidates) | Re-verified 2026-12-16 by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 333 files scanned) and `skill-corpus-s9-s10-sweep.sh` (69 SKILL.md files; 0 flagged). The 4 skills without a fenced gate are `elicit-rubric`, `grill-me`, `program-manager`, and `speaking`. |
+
+**The SKILL.md is the source of truth.** A skill is its `SKILL.md`. Template crates are
+read-only resources the skill body may reference via `render_template`.
+
+**Two template populations under `kask/registry/templates/`:** Almost all `.j2` files carry the `[inference]` contract header (`contract.input` / `contract.output` terminated by `---`) validated by the agent-side `render_template` tool (`crates/agent/src/tools/render_template_tool.rs`), including the standalone `experimentation/experiment-protocol.j2` resource. Two exceptions bypass standalone agent contract parsing by design: `coding-guidelines/anti-patterns.j2` is an `{% include %}`-only shared fragment, and `docproc/` is a server-rendered population loaded by `hkask-mcp-corpus` via its `HKASK_TEMPLATE_ROOT` cached `minijinja` environment (`docproc/adjudicate-passages.j2` is dual-consumed by both the corpus server and `build-corpus-pipeline`, so it carries the `[inference]` header).
+
+**Skills are evolving drafts (operator ruling 2026-09-26).** Every skill in `.agents/skills/`
+is available to every install and every user. Skills and templates have no release state,
+draft flag or developer-only tier: they change weekly or monthly through measured proposals,
+not releases. Release vocabulary belongs to the Rust code, whose cadence is quarterly or
+annual. The embedded seed payload equals the authored tree (pinned in
+`crates/agent_skills/agent_skills.rs`). Marking a skill `core: true` locks it at runtime
+against local edits and project-local shadowing (not in git); `audience` labels purpose for
+discovery and Settings > Skills grouping without gating availability.
+
+---
+
+## Skills (69)
+
+### Capabilities you invoke (43)
+
+The bench instruments — what a zed-kask user (the principal investigator) invokes for their research, coding, and creative work.
+
+#### Research, markets and forecasting
+
+| Skill | Purpose |
+|-------|---------|
+| `experimental-design` | Design discriminating hypothesis tests before scientific spend: normalize provenance-carrying hypotheses, compare materially different candidate designs, gate validity and information, bind an executor, and produce versioned DesignSpec and FindingsSpec artifacts |
+| `hypothesis-testing` | Orchestrate one human-gated hypothesis-testing lifecycle: framing, falsifiability, experimental design, preregistration, executor-backed measurement, sealed findings, independent grounding audit, and human review |
+| `eureka-cycle` | Run one human-chaired discovery cycle over the Open Questions board: intake and routing, recall-cited candidate generation, the PI funding gate, delegated lifecycles, sealed pre-registered experiments, resolution at the algedonic review, and a study report — a loop orchestrator and router that owns no lifecycle |
+| `superforecasting` | Calibrated probability forecasting (Tetlock's Good Judgment Project) |
+| `scenario-planning` | Complete scenario project: Schwartz framing, forces and divergent 2x2 narratives with a quality gate and early-warning indicators, Tetlock quantification and propagation, Brier-scored resolution, Chermack assessment |
+| `eqm` | Explanation Quality Markers: score forecast rationales against the predictive 12 of the 60 EQMs via `market_score_rationale`, validate against realized outcomes (Brier), and improve a rationale in-session without changing its probability |
+
+#### Media, writing and diagrams
+
+| Skill | Purpose |
+|-------|---------|
+| `transcript-reel` | Source-linked research recordings: transcribe, correct, annotate, search lexically with citations, select highlights, render excerpts/reels, and export |
+| `listening` | Rotate through operator-authorized listening posts (Nostr follow sets and authors, Substack RSS, gated Brainstorm/newsletter/RSS/web sources, and authorized offline chats) and produce an evidence-linked session archive. Read-only: no publishing, reactions, zaps, follow changes, payments, or configuration changes. The `offline_chat` profile preserves the former standalone listen skill's approval gate, immutable copy, evidence map, and manual reply drafts |
+| `speaking` | Compose destination-specific publications from selected listening-archive items or outputs, preserve evidence links, show the exact payload, and require native approval per destination. Nostr uses the existing editor-signed article/note/highlight/list tools; Substack starts as a manual draft handoff. Listening never publishes |
+| `writing-style` | Compose or rewrite prose from curated style corpora and validate the result against measured style centroids |
+| `co-composition` | Author-directed co-composition for narrative fiction and expository prose: GOLEM v1.1 post-draft state extraction preserving human-authored codex lines, advisory epistemic-leak and continuity instruments (`CC-1`), blocking privacy/preservation/accepted-edit gates (`CC-2`/`CC-4`/`CC-5`), decoupled craft review, and optional delegation to `writing-style` |
+| `composition-partner` | Author-directed composition partner for planning, drafting, revision, review, and graph maintenance; the author sets scope and accepts or rejects edits while the agent may write prose, propose options, run revision passes, and maintain the graph at whatever scope the author delegates |
+| `story-craft` | Author-directed fiction co-composition and editorial critique anchored in GOLEM v1.1, Flower & Hayes, Genette, Phelan, Reza et al., and VeriForge mixed-initiative domain discovery, with advisory prose-budget instruments, citation-grounding gates, and author-declared convergence |
+| `diataxis-diagram` | Generate Mermaid diagrams from code using Diataxis methodology |
+
+#### Decisions, research and evidence
+
+| Skill | Purpose |
+|-------|---------|
+| `mcda` | Multi-Criteria Decision Analysis with compensation masking |
+| `wardley-mapper` | Generic Wardley mapping: inventory components, classify evolution, map value chain, derive strategy |
+| `hypothesis-framer` | Research question framing via FINER + PICO |
+| `structured-extraction` | Extract structured data from unstructured text |
+| `grounding-verify` | Verify factual claims in text against source data: extract claims, assign provenance, scan narrative, compute fact_score |
+| `elicit-rubric` | Bounded discovery interview that builds a DomainProfile, then elicits an expert's standard into a reviewable draft rubric pack with typed criteria, evidence/authority bindings, a standard-setting record, a non-compensatory decision rule, an evidence-linked decision-rationale and improvement-guidance contract, independent validation, and optional expert-vetoed Fermi/EQM probes. Draft-first: never activates a rubric or writes a board without explicit approval |
+| `build-corpus-pipeline` | 10-stage corpus pipeline: convert → chunk → tag → embed → query → build_prompts → ingest_qa → assemble_dataset |
+| `direct-model-edit` | Direct weight-space model editing: check a run against a named vendor-card row, route blocker vs capability gap, localize a candidate direction by contrast, test it by intervention (random-direction control, strength series), edit under a surface budget, and attribute the measured change from paired answers (anchored on MIT CSAIL's "Sparks of Weight-Space Programming", 2026-11-02; added 2026-11-06) |
+
+#### Working with the agent
+
+| Skill | Purpose |
+|-------|---------|
+| `adhd-mode` | Session-scoped output mode shaping responses for a reader with ADHD: next-action-first, numbered steps, state restated across turns, capped lists, deterministic pre-send gate (render_template + lisp_eval), optional caveman compression variant (absorbed 2026-09-09) |
+| `grill-me` | Socratic questioning to stress-test understanding |
+| `improv` | Agent interaction grammar (Plussing, Yes And, Freestyling, Riffing) |
+| `task-breakdown` | Convergent planning: vertical task slicing with acceptance criteria, checkpoints, and skill_match_query routing |
+| `kanban-task-management` | Unified kanban task management across the full task lifecycle |
+| `prompt-enhance` | General-purpose prompt enhancement: 7-type taxonomy routing with 3-tier effort knob |
+
+#### Coding in your project
+
+| Skill | Purpose |
+|-------|---------|
+| `code-review` | Convergent code review of a change against its stated spec: scope → multi-axis perspectives → adjudicate → report → optional implement |
+| `diagnose` | Disciplined diagnosis loop: anchor → reproduce → hypothesise → instrument → fix → regression-test |
+| `tdd` | Test-driven development: red → green, one vertical slice at a time, tests only at agreed seams; refactoring is not in the loop (code-review owns it) |
+| `bug-hunt` | Bug hunting expeditions against target crates using Weinberg, Beizer, Bach, Hendrickson methodologies |
+| `refactor-architecture` | End-to-end architecture refactoring: discover friction, rank candidates, walk design tree, audit duplication, plan strangler-fig migration, verify integrity |
+| `idiomatic-rust` | Type-driven Rust design through eight design principles, grounded by rust-analyzer and clippy: library/application routing, a source-cited GPUI annex, compile-clean bug-class checks, a drift-checked example harness, and a behavioral eval |
+| `data-systems-correctness` | Design and verify data-layer correctness — model access patterns and invariants, choose isolation/replication/partitioning deliberately, reproduce write skew/lost-update/phantom anomalies, and prove conflict-safe behavior with tests |
+| `production-readiness` | Audit and harden a service for real production — integration-point timeouts, bounded retries/backoff, circuit breakers, bulkheads, health checks, observability, honest capacity estimates, deploy/rollback verification |
+
+#### Disciplines and methods for your work
+
+| Skill | Purpose |
+|-------|---------|
+| `deep-module` | Module design via Ousterhout's depth criteria (kask-operationalized deletion test, depth score, ≤7 surface cap) |
+| `falsifiability` | Eliminative inference: Popper falsifiability gate, Chamberlin multiple hypotheses, Platt strong inference, Pearl counterfactuals |
+| `gradient-hunter` | Find steep gradients between populated and unpopulated regions of a codebase/telemetry/test field |
+| `lean-prover` | Machine-checked proof construction through Curry-Howard/de Bruijn/Carneiro lens. Sibling to falsifiability |
+| `logic` | Multi-modal formal reasoning: route the problem to deductive, inferential, description-logic or categorical mode; gate outputs with lisp_eval; delegate proofs to lean-prover and falsification to falsifiability |
+| `patterns` | Structural diagnosis of organized behavior via reference dynamical patterns: critical transitions, first-order transitions, scale invariance, self-organized criticality, period doubling, flocking, Turing patterns, Kuramoto synchronization |
+| `onto-anchor` | Resolve domain terms through the published-ontology fallback ladder before naming, classifying, or computing with them |
+
+### Platform machinery (agent/operator-facing) (26)
+
+These maintain the platform itself — the skill system, the Curator role, this fork's codebase, and this machine. They ship to every install like everything else (P5.1); this section labels their purpose, not their availability.
+
+#### Fork-codebase development
+
+| Skill | Purpose |
+|-------|---------|
+| `kask-seam-audit` | Convergent multi-skill audit of the zed-kask Kask-Zed seam (`DIVERGENCE.md` is the current numbered-seam authority); its measured-layout loop also runs standalone for GPUI cards and panels |
+| `security-audit` | Target-scoped deep security audit of zed-kask code — a change, crate, MCP server, or named surface — against the OWASP LLM Top-10 (2025), MITRE ATLAS v5.1 and NIST SSDF SP 800-218A: deterministic evidence sweeps first, falsifier-backed findings citing file:line with verbatim evidence, defense-layer coverage verdicts, coverage honesty, and a hardening loop proposing ratchet entries for operator ratification, each pairing its positive-violation check with a mutation-validated legitimate-work check (or a recorded scope limit) (added 2026-10-24 with its four templates) |
+| `mcp-tool-review` | Anchor a built-in MCP server's tools to published reference models and audit their functionality and quality — inventory reconciliation, fidelity-labeled checks, measured probes, bounded passes, and a findings artifact whose file:line citations are script-verified and routed to actuators |
+| `provider-audit` | Two-directional provider contract audit over kask-adopted vendors: inbound (provider alignment with principles P1–P4 and values V1–V8) and outbound (our code's alignment with provider capabilities), over the profile layer at `kask/registry/providers/`; carries the provider lifecycle — adoption gate, drift trigger, scheduled cadence, announcement trigger, retirement pass |
+| `upstream-rebase` | Manage upstream Zed rebases for zed-kask: per-D-seam-file strategy, mapped re-application, test-pin, DIVERGENCE.md update |
+| `doc-update` | Realign the kask/docs tree with the code: condensation triage (<80 cap, working target 70), ground-compare-recompose per docs-set, file:line citation gates, corpus-tool decision point |
+| `gpui-bench` | Design, write, review, run, and interpret production-shaped GPUI Criterion benchmarks (renderer/task benches, responsiveness, hang regressions, before/after evidence) |
+| `verification-compression` | Compress a verification workflow without losing expectation coverage, falsifiers, failure visibility, provenance, or fault-detection signal; Lean-checked graph preservation |
+| `zk-ref-open-sync` | Synchronize the `zk-ref-open` reference-model corpus with codebase citation changes: delta census, operator D10 licensing and commentary gate, incremental purge/re-embed/reseal, and Stage 11 bundle export verification |
+
+#### Machine maintenance
+
+| Skill | Purpose |
+|-------|---------|
+| `system-maintenance` | Weekly system maintenance for this machine over the `~/system-maintenance/` scripts: run the health check, interpret warnings, preview and classify cleanups with probe-before-delete, execute the disposable class only, surface manual-review items, verify with reconciled measurements, and report a ledger |
+
+#### Governance and roles
+
+| Skill | Purpose |
+|-------|---------|
+| `program-manager` | The agent's side of the Division of Responsibilities: recover the spec before building, design before coding, execute surgically, verify against a real definition of done |
+| `product-manager` | The operator's side of the Division of Responsibilities: requirements as falsifiable outcome claims, spec provenance, acceptance criteria that can fail, ground-truth confirmation |
+| `algedonic-review` | Human-in-the-loop review with the operator and Curator: alert triage, then the gemba walk — the only place skills are evaluated |
+
+#### Curator methods and memory
+
+| Skill | Purpose |
+|-------|---------|
+| `metacognition` | Improvement-Kata self-reflection: grasp, target, predict, experiment (including branching inquiry with delegation), measure the gap; predictions recorded for operator scoring |
+| `pragmatic-cybernetics` | Feedback loops, variety engineering, system homeostasis |
+| `pragmatic-semantics` | Classify statements by certainty, constraint force, provenance; route computation steps to deterministic or probabilistic machines (D/P labelling, P8.4) |
+| `therapy` | Memory therapy session — scan curator memory for contradictions, fragmentation, and miscalibrated confidence; resolve, then reify lessons as skills/templates/rules |
+
+#### Skill-system meta
+
+| Skill | Purpose |
+|-------|---------|
+| `create-skill` | Author or translate a skill: ontology research, PDCA derivation, scaffold under the artifact contract, prescreen, validate |
+| `skill-maintenance` | Validate and audit existing skills, including the template-goal audit of `.j2` goals and callsites and the prescreen's body-side D/P labelling presence and label-vs-tool checks (P8.4); compare designs and file proposals for the algedonic review |
+| `skill-discovery` | Route tasks to installed skills (fit-scored recommendations), detect capability gaps, evaluate candidates before installation |
+| `skill-bundler` | Merge peer-level skill outputs into one grounded unified report (per-skill summaries, cross-skill insights, explicit conflicts, one bounded correction) |
+| `self-improvement` | Unified self-induced update operator: nested PDCA + outer Improvement Kata across two pathways — Foundation Model (θ) and Scaffolding (Σ), including the GEPA prompt-evolution sub-loop |
+
+#### Agent behavioral disciplines
+
+| Skill | Purpose |
+|-------|---------|
+| `coding-guidelines` | Enforce Karpathy's four coding principles: Think Before Coding, Simplicity First, Surgical Changes, Goal-Driven Execution |
+| `essentialist` | Recursive eliminative interrogation (Exist → Surface → Contract) |
+| `region-routing` | Route task steps across the syntax-semantic x deterministic-probabilistic 2x2 regions: named tools per step, a deterministic gate per generating step, role checkpoints at semantic and dependency boundaries |
+| `kata-improvement` | 4-step Improvement Kata PDCA pattern, the five-question Coaching Kata (coach role), and beginner_mode drills |

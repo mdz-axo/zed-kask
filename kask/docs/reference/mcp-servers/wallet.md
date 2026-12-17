@@ -2,7 +2,7 @@
 title: "Wallet MCP Server (`hkask-mcp-wallet`) — Reference"
 audience: [developers, architects, operators, agents]
 last_updated: 2026-12-14
-version: "0.42.2"
+version: "0.42.3"
 status: "Active"
 domain: "Wallet / Payments"
 mds_categories: [domain, composition, trust, security]

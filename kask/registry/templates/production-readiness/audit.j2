@@ -1,4 +1,4 @@
-{# goal: Audit each in-scope integration point for explicit timeouts, bounded retries with backoff, circuit breakers, bulkheads, health checks, and observability, emitting findings and audit rows with file:line evidence; this is an LLM-bearing prompt and the render itself is deterministic. #}
+{# goal: Audit each in-scope integration point for explicit timeouts, bounded retries with backoff, circuit breakers, bulkheads, health checks, and observability, emitting findings and audit rows with file:line evidence and naming superseded mechanisms (`replaces`) the confirmed decision will delete; this is an LLM-bearing prompt and the render itself is deterministic. #}
 [inference]
 contract:
   input:
@@ -54,6 +54,13 @@ true only when all six decisions are recorded with evidence; an absent or
 unknown decision is still an audited row and remains an open finding until
 hardening closes it.
 
+When a gap exists because an ad-hoc mechanism already does the job
+badly — an unbounded retry loop, a hand-rolled timeout — name that
+mechanism in the finding's `replaces` field with its file:line. The
+harden phase deletes it and the verify phase checks that it is gone; a
+gap with no existing mechanism to supersede carries `"replaces":
+"none"`.
+
 ## Output
 
 Emit `findings` and `audit_rows`:
@@ -67,6 +74,7 @@ Emit `findings` and `audit_rows`:
       "pattern": "timeout | retry | circuit_breaker | bulkhead | health_check | observability",
       "severity": "critical | high | medium | low",
       "status": "open",
+      "replaces": "<superseded mechanism with file:line, or 'none'>",
       "summary": "<what is missing or wrong>",
       "evidence": "<file:line plus verbatim snippet>"
     }

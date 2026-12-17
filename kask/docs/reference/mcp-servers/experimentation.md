@@ -11,7 +11,7 @@ mds_categories: [domain, composition, lifecycle, trust]
 # Experimentation MCP Server Reference
 
 **Crate:** `kask/mcp-servers/hkask-mcp-experimentation`
-**Auto-start:** Yes by default with the full built-in set; `kask.mcp.load_default=false` disables the fleet and `kask.mcp.overrides.experimentation=false` disables this server (server id `experimentation`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:332-354@BUILT_IN_MCP_SERVERS`).
+**Auto-start:** Yes by default with the full built-in set; `kask.mcp.load_default=false` disables the fleet and `kask.mcp.overrides.experimentation=false` disables this server (server id `experimentation`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:334-365@BUILT_IN_MCP_SERVERS`).
 
 The experimentation server is the **experiment registry** for the sharded
 experimentation program (the repair plan §P8, extended by the
@@ -44,7 +44,7 @@ around storage tables:
 
 **Tools:** 10 — `experiment_propose`, `variant_register`, `experiment_seal`, `fitness_record`, `final_evaluation_record`, `selection_record`, `lineage_read`, `population_query`, `experiment_dispatch`, `experiment_dispatch_receipt`.
 
-`experiment_dispatch` records `status: "uncertain"` on a Timeout/Connection and does **not** auto-retry: the provider outcome may be unknown, and replaying the same `step_id` returns the stored receipt without re-dispatch. Re-dispatch with a new `step_id` when a fresh attempt is intended (`kask/mcp-servers/hkask-mcp-experimentation/src/server.rs:1033-1104`).
+`experiment_dispatch` records `status: "uncertain"` on a Timeout/Connection and does **not** auto-retry: the provider outcome may be unknown, and replaying the same `step_id` returns the stored receipt without re-dispatch. Re-dispatch with a new `step_id` when a fresh attempt is intended (`kask/mcp-servers/hkask-mcp-experimentation/src/server.rs:1033-1120`). Receipts carry `prompt_tokens`, `completion_tokens`, `total_tokens`, and `usage_reported`; when the provider reports no usage, the token fields stay null and `usage_reported` is false — never a fabricated zero (`server.rs:1085-1091`).
 
 ## Settings
 
@@ -203,10 +203,13 @@ ratified/provisional `kask.experimentation.reliability` settings.
 
 Both id forms also carry the deterministic, read-only `review` block:
 `contract` (seal state, fingerprint, headroom), `budget` (`max_runs`,
-`recorded_runs`, `remaining_runs`), `variants` (role, parent, stage counts,
-latest scores), `evidence` (`evaluator_report_refs` separate from
-`declared_assumptions`), and `resolution` (typed outcome and human review
-reference). A variant read returns its parent experiment's review, matching
+`recorded_runs`, `remaining_runs`, plus `fitness_final_runs` and
+`dispatch_runs`), `variants` (role, parent, stage counts, latest scores),
+`evidence` (`evaluator_report_refs` separate from `declared_assumptions`), and
+`resolution` (typed outcome and human review reference). `recorded_runs` is
+the dispatch-inclusive enforcement total: fitness/final runs plus dispatch
+runs, with `remaining_runs` measured against the same ceiling
+(`kask/crates/hkask-experimentation/src/read_model.rs:21-64`). A variant read returns its parent experiment's review, matching
 reliability semantics. The snapshot does not rank a winner, recommend
 adoption, authenticate report references, or turn declared assumptions into
 verified facts. Population summaries add only `continues_experiment_id`.
@@ -258,7 +261,26 @@ measurement that was declared.
   `lineage_read` and reliability project that same model; the pure
   `review.rs` projection adds the deterministic `review` block. The read-model
   module is crate-private and the MCP adapter stays a thin serializer.
-- **Write transactions**: each of `variant_register`, `fitness_record`,
+
+```mermaid
+erDiagram
+    EXPERIMENTATION_STORE ||--|| EXPERIMENT_READ_MODEL : "loads"
+    EXPERIMENT_READ_MODEL ||--|| REVIEW_SNAPSHOT : "projects"
+    EXPERIMENT_READ_MODEL ||--|| RELIABILITY_FEATURES : "projects"
+    MCP_LINEAGE_READ ||--|| EXPERIMENT_READ_MODEL : "reads"
+    MCP_LINEAGE_READ ||--|| REVIEW_SNAPSHOT : "exposes"
+    MCP_SELECTION_RECORD ||--|| SELECTION_INVARIANTS : "delegates"
+    EXPERIMENTATION_STORE ||--|| SELECTION_INVARIANTS : "enforces"
+```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-PLAN-EXPERIMENTATION-READMODEL-001
+verified_date: 2026-12-16
+verified_against: kask/crates/hkask-experimentation/src/read_model.rs:79; kask/crates/hkask-experimentation/src/review.rs:90; kask/crates/hkask-experimentation/src/reliability.rs:122; kask/crates/hkask-experimentation/src/store.rs:1361; kask/mcp-servers/hkask-mcp-experimentation/src/server.rs:577,647
+status: VERIFIED
+-->
+
+- **Write transactions**:  each of `variant_register`, `fitness_record`,
   `final_evaluation_record` and `selection_record` re-reads what its insert
   depends on (the experiment is open, one baseline, the seal state, run-ref
   overlap, the run budget) inside the same immediate write transaction as
@@ -332,11 +354,13 @@ reads. These are regression/conformance tests, not efficacy evidence.
 
 ## Reference models
 
-The repair plan §P8 and the experimentation reference model
-(`kask/docs/research/experimentation-reference-model.md` — design authority);
-the capability recomposition plan
-(`kask/docs/plans/experimentation-mcp-capability-refactor-2026-12-09.md` —
-read model, continuation, measurement stages, review snapshot); its
+The experimentation reference model
+(`kask/docs/research/experimentation-reference-model.md` — design authority,
+P8 execution history, and the current repair record); the implemented
+capability recomposition (read model, continuation, measurement stages,
+review snapshot), whose remaining executor-math work is the Proposed,
+blocked Slice M plan
+(`kask/docs/plans/experimentation-mcp-capability-refactor-2026-12-09.md`); its
 predecessor reliability/readback plan was retired into git history on
 2026-12-11;
 the agentic-scientist-v3 integration (landed 2026-10-15 — the D1–D4 operator

@@ -341,7 +341,9 @@ pub async fn revoke_delegation_approval(
         return Err("delegation execution does not match the revocation".into());
     }
     if let Some(child) = execution.child_thread_id.clone() {
-        cx.update(|cx| environment.cancel_subagent(acp::SessionId::new(child), cx))
+        environment
+            .cancel_subagent(acp::SessionId::new(child), cx)
+            .await
             .map_err(|error| error.to_string())?;
     }
     execution.state = crate::delegation_ledger::DelegationExecutionState::Revoked;

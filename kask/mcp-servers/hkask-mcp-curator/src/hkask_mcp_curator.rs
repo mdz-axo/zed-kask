@@ -1554,7 +1554,7 @@ impl CuratorServer {
     // ── Regulation Query (for platform governance transparency) ────────────────
 
     #[tool(
-        description = "Query Regulation records across namespaces within a time window, oldest first. An optional namespace prefix matches that path or dot-delimited descendants before the result limit is applied. At least one of `namespace` or `window_seconds` must be provided — a request with neither is rejected as invalid_argument (the truncated-argument signature), not defaulted to all records. limit_reached is true when the window may hold more than `limit`."
+        description = "Query Regulation records across namespaces within a time window, oldest first. An optional namespace prefix matches that path or dot-delimited descendants before the result limit is applied. At least one of `namespace` or `window_seconds` must be provided — a request with neither is rejected as invalid_argument (the truncated-argument signature), not defaulted to all records. limit_reached is true when the window may hold more than `limit`; response_truncated is true when the max_bytes budget stopped the events array, so a large `limit` cannot flood the caller."
     )]
     pub async fn reg_query(
         &self,
@@ -1579,6 +1579,10 @@ impl CuratorServer {
             if limit == 0 {
                 return Err(McpToolError::invalid_argument("limit must be positive"));
             }
+            let max_bytes = req.max_bytes.unwrap_or(64 * 1024);
+            if max_bytes == 0 {
+                return Err(McpToolError::invalid_argument("max_bytes must be positive"));
+            }
             let since = lookback_start(
                 "window_seconds",
                 i64::try_from(window_secs)
@@ -1602,7 +1606,7 @@ impl CuratorServer {
                 None
             };
             let mut page = limit.max(256).min(i64::MAX as u64);
-            let (admitted_records, excluded_private, limit_reached) = loop {
+            let (admitted_records, excluded_private, mut limit_reached) = loop {
                 let public_records = store
                     .query_records(since, req.namespace.as_deref(), page)
                     .map_err(|e| map_infra_error(&e, "Regulation query failed"))?;
@@ -1644,18 +1648,31 @@ impl CuratorServer {
                 }
                 page = next_page;
             };
-            let events: Vec<serde_json::Value> = admitted_records
-                .into_iter()
-                .map(|event| {
-                    json!({
-                        "timestamp": event.timestamp.to_rfc3339(),
-                        "namespace": event.span.namespace.as_str(),
-                        "path": event.span.path,
-                        "phase": event.phase.as_str(),
-                        "observation": event.observation,
-                    })
-                })
-                .collect();
+            // Bound the response by serialized bytes, not only by event count:
+            // one observation can carry an arbitrary payload, so a large
+            // `limit` alone can flood the caller's context.
+            let mut events: Vec<serde_json::Value> = Vec::new();
+            let mut events_bytes = 2usize; // the enclosing `[]`
+            let mut response_truncated = false;
+            for event in admitted_records {
+                let value = json!({
+                    "timestamp": event.timestamp.to_rfc3339(),
+                    "namespace": event.span.namespace.as_str(),
+                    "path": event.span.path,
+                    "phase": event.phase.as_str(),
+                    "observation": event.observation,
+                });
+                let event_bytes = value.to_string().len() + usize::from(!events.is_empty());
+                if events_bytes + event_bytes > max_bytes {
+                    response_truncated = true;
+                    break;
+                }
+                events_bytes += event_bytes;
+                events.push(value);
+            }
+            if response_truncated {
+                limit_reached = true;
+            }
 
             let namespace_info = req.namespace.as_deref().unwrap_or("all");
             // Telemetry breadcrumb, not a persisted event (emit is tracing::info!).
@@ -1672,6 +1689,9 @@ impl CuratorServer {
                 "ordering": "oldest_first",
                 "count": events.len(),
                 "limit_reached": limit_reached,
+                "response_truncated": response_truncated,
+                "max_bytes": max_bytes,
+                "events_bytes": events_bytes,
                 "events": events
             });
             if excluded_private > 0 {

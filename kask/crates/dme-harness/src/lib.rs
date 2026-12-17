@@ -9,26 +9,34 @@
 //! terminated). Tests import `dme_harness::*`; the bin is a thin CLI
 //! over the same modules.
 //!
-//! The harness links no inference engine. The probe leg talks to a
-//! llama.cpp server the operator runs (`serving`); the converter, the
-//! contrast leg and the edit leg are pure math over files. Activation
-//! captures — the input of `contrast` and `convert` — are produced
-//! outside this crate.
+//! The probe and adapter-serving legs talk to a llama.cpp server the
+//! operator runs (`serving`); the converter, contrast, direct-edit and
+//! adapter-producer legs are pure math over files. The separate
+//! `dme-capture` binary (feature `capture`) is the activation-capture
+//! producer; `contrast` and `convert` continue to consume its
+//! manifest/f32 contract.
 //!
 //! **Reference model:** Takehi, Teoh, Zhang & Khattab, *Sparks of
 //! Weight-Space Programming* (MIT CSAIL, 2026), held as operator-owned
 //! own-words commentary in `zk-ref-open`
 //! `weight-space-programming-commentary.md`.
 
+pub mod adapter_capture;
+pub mod capture_manifest;
 pub mod config;
+pub mod conformance;
 pub mod contrast;
 pub mod convert;
 pub mod edit;
+pub mod gate;
 pub mod gguf;
 pub mod gguf_writer;
+pub mod hf_map;
+pub mod lora;
 pub mod mt;
 pub mod probe;
 pub mod problems;
+pub mod prompt_export;
 pub mod receipt;
 pub mod serving;
 

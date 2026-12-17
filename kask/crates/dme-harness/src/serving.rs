@@ -22,8 +22,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::receipt::{AppliedMode, ModeEvidence};
 
 /// The environment variable carrying the server's API key, when the
 /// server was started with one (llama-server's own variable name). The
@@ -49,6 +51,22 @@ pub struct Serving {
     client: reqwest::blocking::Client,
 }
 
+/// One per-request LoRA selection. The server applies
+/// `request_scale * B(Ax) * adapter_alpha / rank`; scale 0 is the sham.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LoraAdapterRef {
+    pub id: u32,
+    pub scale: f32,
+}
+
+/// One adapter as reported by `GET /lora-adapters`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct LoraAdapterInfo {
+    pub id: u32,
+    pub path: String,
+    pub scale: f32,
+}
+
 /// The pinned sampling contract for one completion (the field names are
 /// the server's own).
 #[derive(Debug, Clone, Serialize)]
@@ -65,6 +83,10 @@ pub struct CompletionRequest {
     /// The presence-penalty window, pinned to the whole context (the
     /// card semantics — `penalty_last_n = n_ctx`).
     pub repeat_last_n: i32,
+    /// Per-request LoRA selection. Omitted when no adapter is used, so the
+    /// request body is identical to the pre-adapter route.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora: Option<Vec<LoraAdapterRef>>,
 }
 
 /// One completion's outcome: the generated text, the token counts, and
@@ -75,6 +97,37 @@ pub struct CompletionResponse {
     pub tokens_predicted: u64,
     pub tokens_evaluated: u64,
     pub generation_settings: Value,
+}
+
+/// One rendered prompt with the server-side A/B evidence for the applied
+/// thinking mode.
+#[derive(Debug, Clone)]
+pub struct ObservedPrompt {
+    pub prompt: String,
+    pub applied: AppliedMode,
+    pub evidence: ModeEvidence,
+}
+
+/// The mode decision from an A/B render pair. This is the only place an
+/// applied mode is derived, and it is deliberately not a function of the
+/// requested configuration alone.
+pub fn resolve_applied_mode(
+    requested: bool,
+    requested_prompt: &str,
+    alternate_prompt: &str,
+) -> (AppliedMode, ModeEvidence) {
+    let evidence = ModeEvidence {
+        method: "llama-server /apply-template A/B render with enable_thinking true/false".into(),
+        requested_prompt_sha256: hkask_types::hashing::sha256_bytes(requested_prompt.as_bytes()),
+        alternate_prompt_sha256: hkask_types::hashing::sha256_bytes(alternate_prompt.as_bytes()),
+        template_sensitive: requested_prompt != alternate_prompt,
+    };
+    let applied = if evidence.template_sensitive {
+        AppliedMode::known(requested)
+    } else {
+        AppliedMode::unresolved()
+    };
+    (applied, evidence)
 }
 
 /// The receipts a `/props` body must carry.
@@ -182,6 +235,24 @@ impl Serving {
         Ok(body)
     }
 
+    /// Tokenize through the server's own tokenizer. The probe records these
+    /// ids so a capture can decode the exact same token sequence even when
+    /// its linked llama.cpp build tokenizes special tokens differently.
+    pub fn tokenize(&self, content: &str, add_special: bool) -> Result<Vec<i32>> {
+        let body = json!({ "content": content, "add_special": add_special });
+        let out = self.post("/tokenize", &body)?;
+        let tokens = out["tokens"]
+            .as_array()
+            .context("the /tokenize response carries tokens")?;
+        tokens
+            .iter()
+            .map(|token| {
+                let id = token.as_i64().context("a token id is an integer")?;
+                i32::try_from(id).context("a token id fits in i32")
+            })
+            .collect()
+    }
+
     /// Render the chat prompt under a config's thinking mode — the
     /// GGUF's own template through the server's `/apply-template`
     /// (the DME-0 mechanism: `enable_thinking` in
@@ -196,6 +267,69 @@ impl Serving {
             .as_str()
             .map(str::to_string)
             .context("the apply-template response carries the rendered prompt")
+    }
+
+    /// Render the prompt and establish the applied mode from server-side
+    /// evidence: the same message is rendered with `enable_thinking` and its
+    /// negation. A template-sensitive render shows the output depends on the
+    /// flag; the applied value then follows the template's documented
+    /// contract. An identical render is an explicit `unresolved` mode,
+    /// never a copy of the requested configuration.
+    pub fn render_prompt_observed(
+        &self,
+        user_content: &str,
+        enable_thinking: bool,
+    ) -> Result<ObservedPrompt> {
+        let prompt = self.render_prompt(user_content, enable_thinking)?;
+        let alternate = self.render_prompt(user_content, !enable_thinking)?;
+        let (applied, evidence) = resolve_applied_mode(enable_thinking, &prompt, &alternate);
+        Ok(ObservedPrompt {
+            prompt,
+            applied,
+            evidence,
+        })
+    }
+
+    /// The adapters the server has loaded (`GET /lora-adapters`).
+    pub fn lora_adapters(&self) -> Result<Vec<LoraAdapterInfo>> {
+        let url = format!("{}/lora-adapters", self.endpoint);
+        let mut request = self.client.get(&url);
+        if let Some(token) = &self.token {
+            request = request.bearer_auth(token);
+        }
+        let resp = request.send().with_context(|| format!("GET {url}"))?;
+        let status = resp.status();
+        let body: Value = resp
+            .json()
+            .with_context(|| format!("read the {url} body"))?;
+        if !status.is_success() {
+            bail!("GET {url} -> HTTP {status}: {body}");
+        }
+        serde_json::from_value(body).context("parse the /lora-adapters response")
+    }
+
+    /// Resolve a loaded adapter's server id by its file path. The server
+    /// assigns ids in load order, so the probe binds the path it was given
+    /// to the id the server reports rather than guessing.
+    pub fn lora_adapter_id(&self, path: &Path) -> Result<u32> {
+        let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let want = canonical(path);
+        let adapters = self.lora_adapters()?;
+        adapters
+            .iter()
+            .find(|adapter| canonical(Path::new(&adapter.path)) == want)
+            .map(|adapter| adapter.id)
+            .with_context(|| {
+                let loaded = adapters
+                    .iter()
+                    .map(|adapter| adapter.path.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "the server has no LoRA adapter loaded from {} (loaded: {loaded})",
+                    path.display()
+                )
+            })
     }
 
     /// One completion under the pinned sampling contract; the echo is
@@ -214,8 +348,43 @@ impl Serving {
             generation_settings: out["generation_settings"].clone(),
         };
         verify_sampling_parity(req, &response.generation_settings)?;
+        verify_lora_echo(req, &response.generation_settings)?;
         Ok(response)
     }
+}
+
+/// Verify the per-request LoRA selection against the server's
+/// `generation_settings` echo. No adapter requested means no check.
+pub fn verify_lora_echo(req: &CompletionRequest, echo: &Value) -> Result<()> {
+    let Some(requested) = &req.lora else {
+        return Ok(());
+    };
+    let echoed = echo
+        .get("lora")
+        .and_then(|value| value.as_array())
+        .context("the server's generation_settings echo carries the lora selection")?;
+    for want in requested {
+        let found = echoed
+            .iter()
+            .find(|entry| {
+                entry.get("id").and_then(|value| value.as_u64()) == Some(u64::from(want.id))
+            })
+            .with_context(|| format!("the server's lora echo is missing adapter id {}", want.id))?;
+        let scale = found
+            .get("scale")
+            .and_then(|value| value.as_f64())
+            .with_context(|| {
+                format!("the server's lora echo for id {} carries a scale", want.id)
+            })?;
+        if (scale - f64::from(want.scale)).abs() >= 1e-6 {
+            bail!(
+                "lora parity FAILED — adapter id {} requested scale {}, echoed {scale}",
+                want.id,
+                want.scale
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Verify every sampling knob against the server's echo, per row. A
@@ -283,6 +452,7 @@ mod tests {
             repeat_penalty: 1.0,
             seed: 7,
             repeat_last_n: 8192,
+            lora: None,
         }
     }
 
@@ -292,6 +462,35 @@ mod tests {
             "presence_penalty": 1.5, "repeat_penalty": 1.0, "seed": 7,
             "n_predict": 64, "repeat_last_n": 8192
         })
+    }
+
+    #[test]
+    fn applied_mode_is_derived_from_template_evidence_not_configuration() {
+        let (applied, evidence) =
+            resolve_applied_mode(true, "<think>on</think>", "<think></think>");
+        assert_eq!(applied, AppliedMode::known(true));
+        assert!(evidence.template_sensitive);
+        assert_ne!(
+            evidence.requested_prompt_sha256,
+            evidence.alternate_prompt_sha256
+        );
+
+        let (applied, _) = resolve_applied_mode(false, "<think></think>", "<think>on</think>");
+        assert_eq!(applied, AppliedMode::known(false));
+
+        // A template that ignores the flag cannot expose the applied mode.
+        let (applied, evidence) = resolve_applied_mode(true, "same", "same");
+        assert_eq!(applied, AppliedMode::unresolved());
+        assert!(applied.is_unresolved());
+        assert!(!evidence.template_sensitive);
+        assert_eq!(
+            serde_json::to_value(applied).unwrap(),
+            serde_json::json!("unresolved")
+        );
+        assert_eq!(
+            serde_json::to_value(AppliedMode::known(false)).unwrap(),
+            serde_json::json!(false)
+        );
     }
 
     #[test]
@@ -314,6 +513,35 @@ mod tests {
             err.contains("missing knobs") && err.contains("min_p"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn lora_request_is_omitted_when_absent_and_verified_when_present() {
+        let plain = serde_json::to_value(request()).expect("serialize");
+        assert!(plain.get("lora").is_none(), "no adapter means no lora key");
+
+        let mut with_adapter = request();
+        with_adapter.lora = Some(vec![LoraAdapterRef { id: 2, scale: 0.5 }]);
+        let body = serde_json::to_value(&with_adapter).expect("serialize");
+        assert_eq!(body["lora"], json!([{"id": 2, "scale": 0.5}]));
+
+        let mut echoed = echo();
+        echoed["lora"] = json!([{"id": 2, "scale": 0.5}]);
+        verify_lora_echo(&with_adapter, &echoed).expect("a matching lora echo passes");
+
+        let mut wrong_scale = echoed.clone();
+        wrong_scale["lora"] = json!([{"id": 2, "scale": 1.0}]);
+        let err = verify_lora_echo(&with_adapter, &wrong_scale)
+            .expect_err("a diverged scale fails")
+            .to_string();
+        assert!(err.contains("requested scale 0.5"), "{err}");
+
+        let mut missing_id = echoed;
+        missing_id["lora"] = json!([]);
+        let err = verify_lora_echo(&with_adapter, &missing_id)
+            .expect_err("a missing adapter id fails")
+            .to_string();
+        assert!(err.contains("missing adapter id 2"), "{err}");
     }
 
     #[test]

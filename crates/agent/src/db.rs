@@ -45,6 +45,41 @@ pub struct MessageCompactionStats {
     pub compressed_messages: usize,
     pub bytes_before: u64,
     pub bytes_after: u64,
+    /// Threads left untouched because they matched the exclusion set.
+    pub excluded_threads: usize,
+}
+
+/// Threads an offline compaction must leave untouched.
+///
+/// The compactor runs with the editor closed, so "currently being worked on"
+/// is expressed as a recency window over `threads.updated_at` plus any exact
+/// ids the operator names. A thread whose timestamp cannot be parsed is
+/// excluded: compaction must not touch a row it cannot classify.
+#[derive(Debug, Clone, Default)]
+pub struct CompactionExclusions {
+    pub thread_ids: std::collections::HashSet<String>,
+    pub updated_since: Option<DateTime<Utc>>,
+}
+
+impl CompactionExclusions {
+    fn excludes(&self, id: &str, updated_at: &str) -> bool {
+        if self.thread_ids.contains(id) {
+            return true;
+        }
+        let Some(cutoff) = self.updated_since else {
+            return false;
+        };
+        match DateTime::parse_from_rfc3339(updated_at) {
+            Ok(updated_at) => updated_at.with_timezone(&Utc) >= cutoff,
+            Err(error) => {
+                log::warn!(
+                    "thread compaction could not parse updated_at {updated_at:?} for \
+                     {id}: {error:#}; excluding it"
+                );
+                true
+            }
+        }
+    }
 }
 
 impl From<&DbThreadMetadata> for acp_thread::AgentSessionInfo {
@@ -160,6 +195,11 @@ pub struct DbThread {
     /// fail-open (the routing gate fails closed on load).
     #[serde(default)]
     pub private_inference_marked: bool,
+    /// Monotonic: any private provenance has touched this thread. Separate
+    /// from the current routing mark so the one-way private latch survives
+    /// truncation and reload.
+    #[serde(default)]
+    pub private_history_seen: bool,
     /// Per-turn verified execution provenance (`provider`, `model`, `private`,
     /// optional `memory_status`), keyed by user message ID.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -219,6 +259,8 @@ pub struct SharedThread {
     /// gate on load instead of silently running on a public provider.
     #[serde(default)]
     pub private_inference_marked: bool,
+    #[serde(default)]
+    pub private_history_seen: bool,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub request_provenance: HashMap<acp_thread::ClientUserMessageId, acp_thread::RequestProvenance>,
     pub version: String,
@@ -235,6 +277,7 @@ impl SharedThread {
             model: thread.model.clone(),
             delegation_authority: thread.delegation_authority.clone(),
             private_inference_marked: thread.private_inference_marked,
+            private_history_seen: thread.private_history_seen,
             request_provenance: thread.request_provenance.clone(),
             version: Self::VERSION.to_string(),
         }
@@ -267,6 +310,7 @@ impl SharedThread {
             sandbox_grants: DbSandboxGrants::default(),
             delegation_authority: self.delegation_authority,
             private_inference_marked: self.private_inference_marked,
+            private_history_seen: self.private_history_seen,
             request_provenance: self.request_provenance,
         }
     }
@@ -461,6 +505,7 @@ impl DbThread {
             // zed-kask: D100 — the agent-1 legacy format predates the
             // privacy mark; an upgraded thread starts unmarked.
             private_inference_marked: false,
+            private_history_seen: false,
             request_provenance: HashMap::default(),
         })
     }
@@ -1338,17 +1383,29 @@ impl ThreadsDatabase {
         Ok((messages, compressed_messages, bytes_before, bytes_after))
     }
 
-    fn compact_message_storage_sync(connection: &Connection) -> Result<MessageCompactionStats> {
+    fn compact_message_storage_sync(
+        connection: &Connection,
+        exclusions: &CompactionExclusions,
+    ) -> Result<MessageCompactionStats> {
         let mut stats = MessageCompactionStats::default();
 
         // Convert any legacy whole-thread blobs first; the backfill writes
         // format-2 rows through the production row writer.
         let legacy_ids = {
-            let mut select = connection
-                .select_bound::<(), Arc<str>>("SELECT id FROM threads WHERE format = 0")?;
+            let mut select = connection.select_bound::<(), (Arc<str>, String)>(
+                "SELECT id, updated_at FROM threads WHERE format = 0",
+            )?;
             select(())?
         };
-        for id in legacy_ids {
+        for (id, updated_at) in legacy_ids {
+            // Exclusions protect an active thread from the compression
+            // rewrite, but a legacy format-0 blob must still be backfilled:
+            // verification and the normal read path have no legacy decoder.
+            // Backfill writes the per-message format; the format-1 pass below
+            // is what performs the expensive compression.
+            if exclusions.excludes(&id, &updated_at) {
+                stats.excluded_threads += 1;
+            }
             let id = acp_v2::SessionId::new(id);
             match Self::backfill_legacy_thread(connection, &id) {
                 Ok(()) => stats.threads += 1,
@@ -1357,11 +1414,16 @@ impl ThreadsDatabase {
         }
 
         let ids = {
-            let mut select = connection
-                .select_bound::<(), Arc<str>>("SELECT id FROM threads WHERE format = 1")?;
+            let mut select = connection.select_bound::<(), (Arc<str>, String)>(
+                "SELECT id, updated_at FROM threads WHERE format = 1",
+            )?;
             select(())?
         };
-        for id in ids {
+        for (id, updated_at) in ids {
+            if exclusions.excludes(&id, &updated_at) {
+                stats.excluded_threads += 1;
+                continue;
+            }
             let id = acp_v2::SessionId::new(id);
             match Self::compress_thread_message_rows(connection, &id) {
                 Ok((messages, compressed, before, after)) => {
@@ -1385,10 +1447,11 @@ impl ThreadsDatabase {
     pub(crate) fn compact_path(
         path: &std::path::Path,
         vacuum: bool,
+        exclusions: &CompactionExclusions,
     ) -> Result<MessageCompactionStats> {
         let connection = Connection::open_file(&path.to_string_lossy());
         Self::ensure_message_compression_column(&connection)?;
-        let stats = Self::compact_message_storage_sync(&connection)?;
+        let stats = Self::compact_message_storage_sync(&connection, exclusions)?;
         if vacuum {
             connection.exec("VACUUM")?()?;
         }
@@ -1753,6 +1816,7 @@ mod tests {
                 "a/read".into()
             ])),
             private_inference_marked: false,
+            private_history_seen: false,
             request_provenance: HashMap::default(),
             version: SharedThread::VERSION.to_string(),
         };
@@ -1976,6 +2040,7 @@ mod tests {
             sandbox_grants: DbSandboxGrants::default(),
             delegation_authority: None,
             private_inference_marked: false,
+            private_history_seen: false,
             request_provenance: HashMap::default(),
         }
     }
@@ -2146,7 +2211,23 @@ mod tests {
         title: &str,
         message_count: usize,
     ) {
-        let mut thread = make_thread(title, Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap());
+        insert_legacy_blob_at(
+            database,
+            thread_id,
+            title,
+            message_count,
+            Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap(),
+        );
+    }
+
+    fn insert_legacy_blob_at(
+        database: &ThreadsDatabase,
+        thread_id: &acp_v2::SessionId,
+        title: &str,
+        message_count: usize,
+        updated_at: DateTime<Utc>,
+    ) {
+        let mut thread = make_thread(title, updated_at);
         thread.messages = resume_messages(message_count);
         #[derive(Serialize)]
         struct LegacySerializedThread<'a> {
@@ -2301,7 +2382,8 @@ mod tests {
             connection.backup_main(&destination).unwrap();
         }
 
-        let stats = ThreadsDatabase::compact_path(&path, false).unwrap();
+        let stats =
+            ThreadsDatabase::compact_path(&path, false, &CompactionExclusions::default()).unwrap();
         assert!(stats.threads >= 1);
         assert!(stats.compressed_messages >= 1);
         assert!(stats.bytes_after < stats.bytes_before);
@@ -2321,6 +2403,114 @@ mod tests {
             .unwrap()
             .expect("migrated thread should load");
         assert_eq!(reloaded.messages.len(), 1);
+    }
+
+    #[test]
+    fn compaction_exclusions_match_ids_and_cutoff() {
+        let cutoff = Utc.with_ymd_and_hms(2024, 6, 1, 0, 0, 0).unwrap();
+        let exclusions = CompactionExclusions {
+            thread_ids: ["named".to_string()].into_iter().collect(),
+            updated_since: Some(cutoff),
+        };
+        assert!(exclusions.excludes("named", "2020-01-01T00:00:00+00:00"));
+        assert!(exclusions.excludes("other", "2024-06-01T00:00:00+00:00"));
+        assert!(!exclusions.excludes("other", "2024-05-31T23:59:59+00:00"));
+        // An unclassifiable timestamp is excluded, never compressed blind.
+        assert!(exclusions.excludes("other", "not-a-timestamp"));
+        assert!(!CompactionExclusions::default().excludes("other", "not-a-timestamp"));
+    }
+
+    #[gpui::test]
+    async fn test_compaction_excludes_active_threads(cx: &mut TestAppContext) {
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let active_id = session_id("compact-active");
+        let legacy_active_id = session_id("compact-legacy-active");
+        let idle_id = session_id("compact-idle");
+
+        for (id, title) in [(&active_id, "Active"), (&idle_id, "Idle")] {
+            let mut thread = make_thread(title, Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap());
+            thread.messages = resume_messages(1);
+            database
+                .save_thread(id.clone(), thread, PathList::default())
+                .await
+                .unwrap();
+        }
+        // Simulate format-1 rows: plain JSON in `data`, no `data_zstd`.
+        for id in [&active_id, &idle_id] {
+            let connection = database.connection.lock();
+            let mut select = connection
+                .select_bound::<Arc<str>, (String, Option<Vec<u8>>)>(
+                    "SELECT data, data_zstd FROM thread_messages WHERE thread_id = ?",
+                )
+                .unwrap();
+            let (plain, compressed) = select(id.0.clone()).unwrap()[0].clone();
+            let json = match compressed {
+                Some(compressed) => {
+                    String::from_utf8(zstd::decode_all(compressed.as_slice()).unwrap()).unwrap()
+                }
+                None => plain,
+            };
+            let mut update = connection
+                .exec_bound::<(String, Arc<str>)>(
+                    "UPDATE thread_messages SET data = ?1, data_zstd = NULL \
+                     WHERE thread_id = ?2",
+                )
+                .unwrap();
+            update((json, id.0.clone())).unwrap();
+            let mut mark = connection
+                .exec_bound::<Arc<str>>("UPDATE threads SET format = 1 WHERE id = ?")
+                .unwrap();
+            mark(id.0.clone()).unwrap();
+        }
+        // A legacy thread updated inside the recency window.
+        insert_legacy_blob_at(&database, &legacy_active_id, "Legacy active", 1, Utc::now());
+
+        let temp = tempfile::Builder::new()
+            .prefix("zed-agent-threads-compact-exclude-")
+            .tempdir()
+            .unwrap();
+        let path = temp.path().join("threads.db");
+        {
+            let connection = database.connection.lock();
+            let destination = ThreadsDatabase::open_threads_file_connection(&path).unwrap();
+            connection.backup_main(&destination).unwrap();
+        }
+
+        let exclusions = CompactionExclusions {
+            thread_ids: [active_id.0.to_string()].into_iter().collect(),
+            updated_since: Some(Utc::now() - chrono::Duration::hours(1)),
+        };
+        let stats = ThreadsDatabase::compact_path(&path, false, &exclusions).unwrap();
+        assert_eq!(stats.excluded_threads, 2, "named active + recent legacy");
+
+        let file_database = ThreadsDatabase {
+            executor: cx.executor(),
+            connection: Arc::new(Mutex::new(
+                ThreadsDatabase::open_threads_file_connection(&path).unwrap(),
+            )),
+            write_gate: Mutex::new(None),
+            save_count: Default::default(),
+        };
+        assert_eq!(
+            thread_format(&file_database, &active_id),
+            1,
+            "named active thread stays plain"
+        );
+        assert_eq!(
+            thread_format(&file_database, &legacy_active_id),
+            2,
+            "recent legacy thread is backfilled to the readable format, not compressed"
+        );
+        assert_eq!(
+            ThreadsDatabase::verify_path(&path).unwrap(),
+            3,
+            "the verified count includes the excluded legacy thread"
+        );
+        assert_eq!(
+            thread_format(&file_database, &idle_id),
+            2,
+            "idle thread is compressed"
+        );
     }
 
     #[gpui::test]

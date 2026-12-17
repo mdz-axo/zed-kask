@@ -176,6 +176,7 @@ mod tests {
             sandbox_grants: Default::default(),
             delegation_authority: None,
             private_inference_marked: false,
+            private_history_seen: false,
             request_provenance: Default::default(),
         }
     }

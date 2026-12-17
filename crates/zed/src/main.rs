@@ -804,6 +804,18 @@ fn main() {
             hkask_mcp::McpRuntime::new()
                 .with_governance(cybernetics_loop, event_sink),
         );
+        // Per-thread metering entries are removed when their session is
+        // released; the hook keeps the agent crate free of a direct
+        // dependency on the governed runtime.
+        {
+            let runtime = mcp_runtime.clone();
+            agent::set_thread_release_hook(std::sync::Arc::new(move |webid, cx| {
+                let runtime = runtime.clone();
+                gpui_tokio::Tokio::handle(cx).spawn(async move {
+                    runtime.release_agent_cap(webid).await;
+                });
+            }));
+        }
         // The runtime's on-demand reconnect (`call_tool_inner → try_reconnect`)
         // spawns a child process, which requires a tokio reactor. Callers on
         // the tokio runtime carry one; a caller on a GPUI executor does not

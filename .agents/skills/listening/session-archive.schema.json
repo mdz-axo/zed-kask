@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zed-kask.local/schemas/listening-session-archive-v1.json",
+  "title": "Listening Session Archive",
+  "type": "object",
+  "required": ["version", "session_id", "started_at", "posts", "window", "collection", "items", "processing", "outputs", "provenance", "publication"],
+  "properties": {
+    "version": {"const": 1},
+    "session_id": {"type": "string", "minLength": 1},
+    "started_at": {"type": "string", "format": "date-time"},
+    "ended_at": {"type": ["string", "null"], "format": "date-time"},
+    "operator": {"type": ["object", "null"]},
+    "posts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "domain", "trust_scope"],
+        "properties": {
+          "id": {"type": "string"},
+          "kind": {"type": "string"},
+          "domain": {"type": "string"},
+          "trust_scope": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "window": {
+      "type": "object",
+      "required": ["start", "end"],
+      "properties": {
+        "start": {"type": "string", "format": "date-time"},
+        "end": {"type": "string", "format": "date-time"}
+      },
+      "additionalProperties": false
+    },
+    "collection": {
+      "type": "object",
+      "required": ["tool", "relays", "items", "duplicates", "gaps"],
+      "properties": {
+        "tool": {"type": "string"},
+        "relays": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["address", "state", "events"],
+            "properties": {
+              "address": {"type": "string"},
+              "state": {"type": "string"},
+              "events": {"type": "integer", "minimum": 0}
+            },
+            "additionalProperties": false
+          }
+        },
+        "items": {"type": "integer", "minimum": 0},
+        "duplicates": {"type": "integer", "minimum": 0},
+        "gaps": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "source_post_id", "kind", "evidence_ref"],
+        "properties": {
+          "id": {"type": "string"},
+          "source_post_id": {"type": "string"},
+          "kind": {"type": ["integer", "string"]},
+          "author": {"type": ["string", "null"]},
+          "created_at": {"type": ["integer", "string", "null"]},
+          "url": {"type": ["string", "null"]},
+          "content_hash": {"type": ["string", "null"]},
+          "evidence_ref": {"type": "string"},
+          "text_excerpt": {"type": ["string", "null"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "processing": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["step", "tool", "input_hash", "output_hash", "timestamp"],
+        "properties": {
+          "step": {"type": "string"},
+          "tool": {"type": "string"},
+          "input_hash": {"type": ["string", "null"]},
+          "output_hash": {"type": ["string", "null"]},
+          "timestamp": {"type": "string", "format": "date-time"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type", "path", "sha256"],
+        "properties": {
+          "type": {"type": "string"},
+          "path": {"type": "string"},
+          "sha256": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "required": ["anchors", "note"],
+      "properties": {
+        "anchors": {"type": "array", "items": {"type": "string"}},
+        "note": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "publication": {
+      "type": "object",
+      "required": ["status", "destinations"],
+      "properties": {
+        "status": {"enum": ["local", "approved", "published"]},
+        "destinations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "ref", "approved_at"],
+            "properties": {
+              "kind": {"enum": ["nostr", "substack", "file"]},
+              "ref": {"type": "string"},
+              "approved_at": {"type": ["string", "null"], "format": "date-time"}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

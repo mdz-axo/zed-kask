@@ -69,14 +69,14 @@ impl<'a> OpCtx<'a> {
 
     pub fn progress(&self, message: impl Into<String>) {
         let message = message.into();
-        let _ = self.engine.store.update(self.op_id, |record| {
+        self.engine.store.update_logged(self.op_id, |record| {
             record.push_progress(message);
         });
     }
 
     pub fn stage(&self, name: &str, state: StageState, detail: Option<String>) {
         let name = name.to_string();
-        let _ = self.engine.store.update(self.op_id, |record| {
+        self.engine.store.update_logged(self.op_id, |record| {
             record.set_stage(&name, state, detail);
         });
     }
@@ -93,7 +93,7 @@ impl<'a> OpCtx<'a> {
         let event_id = outcome.event_id.clone();
         let relays = outcome.relays.clone();
         let read_back = outcome.read_back.clone();
-        let _ = self.engine.store.update(self.op_id, |record| {
+        self.engine.store.update_logged(self.op_id, |record| {
             if !record.event_ids.contains(&event_id) {
                 record.event_ids.push(event_id);
             }
@@ -117,7 +117,7 @@ impl Engine {
             return;
         };
         if record.cancel_requested || cancel.is_cancelled() {
-            let _ = self.store.update(op_id, |record| {
+            self.store.update_logged(op_id, |record| {
                 record.state = OperationState::Cancelled;
                 record.finished_at = Some(hkask_types::time::now_rfc3339());
                 record.push_progress("cancelled before start");
@@ -125,7 +125,7 @@ impl Engine {
             return;
         }
         let kind = record.kind.clone();
-        let _ = self.store.update(op_id, |record| {
+        self.store.update_logged(op_id, |record| {
             record.state = OperationState::Running;
             record.started_at = Some(hkask_types::time::now_rfc3339());
             record.attempts = record.attempts.saturating_add(1);
@@ -171,7 +171,7 @@ impl Engine {
                 .any(|stage| stage.name == "object_push" && stage.state == StageState::Failed)
         });
         let cancelled = cancel.is_cancelled();
-        let _ = self.store.update(op_id, |record| {
+        self.store.update_logged(op_id, |record| {
             record.finished_at = Some(hkask_types::time::now_rfc3339());
             match result {
                 Ok(value) => {

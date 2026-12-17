@@ -11,9 +11,87 @@
 //! retired instrument's string-normalization equality is NOT the
 //! grader — `2.0` vs gold `2` grades CORRECT numerically.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize)]
+use crate::config::ConformanceArm;
+
+/// The string a template-insensitive runtime carries in
+/// `enable_thinking_applied`: the runtime cannot expose the mode that was
+/// actually applied, so mode-sensitive comparisons are blocked rather than
+/// inferred from configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnresolvedMode {
+    #[serde(rename = "unresolved")]
+    Unresolved,
+}
+
+/// The applied thinking mode: a measured boolean, or an explicit
+/// `"unresolved"` when the server/template evidence cannot distinguish the
+/// two modes. Never a value copied from configuration alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AppliedMode {
+    Known(bool),
+    Unresolved(UnresolvedMode),
+}
+
+fn default_applied_mode() -> AppliedMode {
+    AppliedMode::unresolved()
+}
+
+/// Canonical SHA-256 of a token-id sequence (little-endian i32), the
+/// probe/capture token-parity binding.
+pub fn token_ids_sha256(ids: &[i32]) -> String {
+    let mut bytes = Vec::with_capacity(ids.len() * 4);
+    for id in ids {
+        bytes.extend_from_slice(&id.to_le_bytes());
+    }
+    hkask_types::hashing::sha256_bytes(&bytes)
+}
+
+impl AppliedMode {
+    pub fn known(value: bool) -> Self {
+        Self::Known(value)
+    }
+
+    pub fn unresolved() -> Self {
+        Self::Unresolved(UnresolvedMode::Unresolved)
+    }
+
+    pub fn is_unresolved(self) -> bool {
+        matches!(self, Self::Unresolved(_))
+    }
+}
+
+/// The server/template evidence behind one applied-mode observation.
+///
+/// The probe renders the same message twice through `/apply-template`, once
+/// with the requested `enable_thinking` and once with its negation. Equal
+/// renders mean the template does not expose the mode; the applied mode is
+/// then unresolved. Different renders show the output depends on the flag;
+/// the applied value then follows the template's documented
+/// `enable_thinking` contract (an explicit semantic assumption, not a
+/// second observation).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeEvidence {
+    pub method: String,
+    pub requested_prompt_sha256: String,
+    pub alternate_prompt_sha256: String,
+    pub template_sensitive: bool,
+}
+
+impl Default for ModeEvidence {
+    fn default() -> Self {
+        Self {
+            method: "not-recorded".into(),
+            requested_prompt_sha256: String::new(),
+            alternate_prompt_sha256: String::new(),
+            template_sensitive: false,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RunRow {
     // --- the archived schema (the emission order) ---
     pub ts: f64,
@@ -35,7 +113,16 @@ pub struct RunRow {
     pub tail_distinct_ratio: f64,
     pub cap: u32,
     pub seed: u64,
-    pub enable_thinking_applied: bool,
+    /// The mode the config asked for and the mode the server/template
+    /// evidence shows was applied. They are distinct: a template that
+    /// ignores `enable_thinking` yields `"unresolved"`, not a copy of the
+    /// request.
+    #[serde(default)]
+    pub enable_thinking_requested: bool,
+    #[serde(default = "default_applied_mode")]
+    pub enable_thinking_applied: AppliedMode,
+    #[serde(default)]
+    pub enable_thinking_evidence: ModeEvidence,
     pub presence_penalty_applied: f64,
     pub model: String,
     pub dtype: String,
@@ -64,6 +151,46 @@ pub struct RunRow {
     /// sampling-parity receipt: every knob was verified against it
     /// (a mismatch is a typed leg failure, never an approximation).
     pub server_generation_settings: serde_json::Value,
+    // --- optional adapter binding (absent when no adapter was used) ---
+    /// The server-assigned id of the LoRA adapter applied to this row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora_adapter_id: Option<u32>,
+    /// The per-request scale applied to that adapter (0 is the sham).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora_adapter_scale: Option<f32>,
+    /// SHA-256 of the adapter GGUF the row names (or the composition's
+    /// composite identity).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora_adapter_sha256: Option<String>,
+    /// The model identity the DME gates compare: base GGUF hash alone, or
+    /// the composite base+adapter binding when an adapter was applied.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_binding_sha256: Option<String>,
+    /// The loaded adapter's file path, for the runtime-verification receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lora_adapter_path: Option<String>,
+    /// The rendered prompt and its SHA-256 — the probe→capture parity
+    /// binding. Capture prompt rows exported from these fields carry the
+    /// same bytes, seed and cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_prompt_sha256: Option<String>,
+    /// The server tokenizer's count and ids for the rendered prompt — the
+    /// token-for-token probe/capture binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_prompt_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_prompt_token_ids: Option<Vec<i32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_prompt_token_ids_sha256: Option<String>,
+    /// SHA-256 of the config file embedded in this row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_sha256: Option<String>,
+    /// The zero-shot/few-shot conformance arm this row belongs to, when the
+    /// run is a conformance-probe arm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conformance_arm: Option<ConformanceArm>,
 }
 
 #[derive(Debug, Serialize)]

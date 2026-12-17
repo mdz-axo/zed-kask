@@ -411,8 +411,10 @@ impl TerminalView {
                         displayed_lines = displayed_lines.min(*max_lines)
                     }
 
+                    // Inline layout also sizes the PTY. An empty or one-line output
+                    // must not give running commands a one-row terminal (procps warns about it).
                     ContentMode::Inline {
-                        displayed_lines,
+                        displayed_lines: displayed_lines.max(2),
                         total_lines,
                     }
                 }
@@ -3764,6 +3766,51 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn test_inline_terminal_keeps_two_rows_for_empty_and_short_output(
+        cx: &mut TestAppContext,
+    ) {
+        let (project, workspace) = init_test(cx).await;
+        let terminal = cx.new(|cx| {
+            terminal::TerminalBuilder::new_display_only(
+                CursorShape::default(),
+                terminal::terminal_settings::AlternateScroll::On,
+                None,
+                0,
+                cx.background_executor(),
+                PathStyle::local(),
+            )
+            .subscribe(cx)
+        });
+        let (terminal_view, cx) = cx.add_window_view(|window, cx| {
+            TerminalView::new(
+                terminal.clone(),
+                workspace.downgrade(),
+                None,
+                project.downgrade(),
+                window,
+                cx,
+            )
+        });
+
+        for output in [b"".as_slice(), b"short output".as_slice()] {
+            terminal.update(cx, |terminal, cx| terminal.write_output(output, cx));
+            for max_lines in [None, Some(1)] {
+                terminal_view.update(cx, |view, cx| view.set_embedded_mode(max_lines, cx));
+                for _ in 0..2 {
+                    cx.draw(
+                        gpui::Point::default(),
+                        gpui::size(px(400.), px(100.)),
+                        |_, _| terminal_view.clone().into_any_element(),
+                    );
+                }
+                terminal.read_with(cx, |terminal, _| {
+                    assert_eq!(terminal.viewport_lines(), 2);
+                });
+            }
+        }
+    }
+
+    #[gpui::test]
     async fn test_inline_terminal_displays_all_of_its_lines(cx: &mut TestAppContext) {
         let (project, workspace) = init_test(cx).await;
         let terminal = cx.new(|cx| {
@@ -3855,8 +3902,8 @@ mod tests {
             );
         }
         terminal.read_with(cx, |terminal, _| {
-            assert_eq!(terminal.total_lines(), 1);
-            assert_eq!(terminal.viewport_lines(), 1);
+            assert_eq!(terminal.total_lines(), 2);
+            assert_eq!(terminal.viewport_lines(), 2);
         });
     }
 

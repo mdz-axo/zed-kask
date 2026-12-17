@@ -244,6 +244,15 @@ fn scan_corpus(skills_dir: &Path, templates_dir: &Path) -> Result<ScanStats, Str
     for path in files {
         stats.files += 1;
         let is_skill = path.file_name() == Some(OsStr::new("SKILL.md"));
+        // A source profile is a skill surface too: the listening skill's
+        // `profiles/*.md` carry executable gates (the offline_chat
+        // profile absorbed the former listen skill's WL-* receipts).
+        // They are scanned and receipt-checked like SKILL.md, but only
+        // SKILL.md counts toward the loader-facing skill total and the
+        // loader size cap.
+        let is_profile = path.extension() == Some(OsStr::new("md"))
+            && path.parent().and_then(Path::file_name) == Some(OsStr::new("profiles"));
+        let is_gate_surface = is_skill || is_profile;
         if is_skill {
             stats.skill_files += 1;
         }
@@ -260,11 +269,11 @@ fn scan_corpus(skills_dir: &Path, templates_dir: &Path) -> Result<ScanStats, Str
             }
         };
         let candidates = extract_candidates(&content);
-        if is_skill && content.contains("lisp_eval") && candidates.is_empty() {
+        if is_gate_surface && content.contains("lisp_eval") && candidates.is_empty() {
             stats.findings.push(Finding {
                 path: path.clone(),
                 line: 1,
-                message: "SKILL.md names lisp_eval but exposes no parseable Lisp candidate to the checker"
+                message: "skill surface names lisp_eval but exposes no parseable Lisp candidate to the checker"
                     .into(),
             });
         }
@@ -288,15 +297,16 @@ fn scan_corpus(skills_dir: &Path, templates_dir: &Path) -> Result<ScanStats, Str
             });
         }
 
-        // Receipts are a SKILL.md mechanism: every `lisp-receipts` fence is
+        // Receipts are a skill-surface mechanism: every `lisp-receipts` fence is
         // evaluated against the form candidate it was authored under. The
         // fence carries its rows inline or names a sibling receipts file —
         // the large-table placement that keeps fixture data out of the
         // load-time SKILL.md. Rows from a named file report against that
-        // file's path. The templates corpus carries no receipts, and a
-        // green corpus reports nothing here, so the scan's summary line is
+        // file's path. Source profiles carry the same gate contract as
+        // SKILL.md. The templates corpus carries no receipts, and a green
+        // corpus reports nothing here, so the scan's summary line is
         // unchanged.
-        if is_skill {
+        if is_gate_surface {
             let skill_dir = path.parent().unwrap_or_else(|| Path::new(""));
             let (receipts, malformed) = extract_receipts(&content, skill_dir);
             for (line, source, message) in malformed {
@@ -374,7 +384,11 @@ fn collect_files(dir: &Path, kind: CorpusKind, files: &mut Vec<PathBuf>) -> Resu
 
 fn should_scan(path: &Path, kind: CorpusKind) -> bool {
     match kind {
-        CorpusKind::Skills => path.file_name() == Some(OsStr::new("SKILL.md")),
+        CorpusKind::Skills => {
+            path.file_name() == Some(OsStr::new("SKILL.md"))
+                || (path.extension() == Some(OsStr::new("md"))
+                    && path.parent().and_then(Path::file_name) == Some(OsStr::new("profiles")))
+        }
         CorpusKind::Templates => {
             matches!(path.extension().and_then(OsStr::to_str), Some("j2" | "md"))
         }
