@@ -10612,8 +10612,8 @@ async fn test_subagent_auto_compaction(cx: &mut TestAppContext) {
             .map(|message| message.string_contents())
             .collect::<Vec<_>>(),
         vec![
-            "subagent task prompt",
             "The previous conversation was compacted. Use this summary as context:\n\nsubagent summary",
+            "subagent task prompt",
         ],
     );
     test.fake

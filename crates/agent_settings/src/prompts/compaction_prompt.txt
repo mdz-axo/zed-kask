@@ -33,6 +33,8 @@ Rules:
 - Keep every section, even when empty.
 - Use terse bullets, not prose paragraphs. Remove filler, articles, and redundant phrasing only where meaning remains unambiguous.
 - Preserve negations, conditions, genuine uncertainty, and decision rationale. Prefer clarity over brevity.
+- Preserve the user's requested deliverable and non-goals. A request to author a prompt, plan, or handoff is not authorization to execute its contents.
+- Preserve methodological constraints and later user corrections even when tool activity does not reflect them; later user corrections override earlier agent interpretations.
 - When merging chronological summaries, later corrections override earlier claims. Retain unresolved conflicts rather than guessing.
 - Preserve exact file paths, commands, error strings, and identifiers when known.
 - The Relevant Files section is a VERBATIM list: copy every file path and command that appeared in the tool results character-for-character, including the file extension and the directory separator. Do not paraphrase, abbreviate, normalize, or drop extensions. If a path appeared multiple times, list it once. An entry that appeared in a tool result must appear here exactly as written.

@@ -121,6 +121,22 @@ former D37 lowest-effort branch for reasoning-only compaction models; that
 branch is retired, not a fallback. D37's surviving title-generation and
 commit-message retry handling is unrelated to compaction.
 
+**Post-compaction request order.** `extend_request_history_until`
+(`crates/agent/src/thread.rs`) emits the summary first, then retained
+user-authored messages, then post-summary history. The summary is context; it
+never appears after the user instruction it summarizes. The newest non-empty
+user message is preserved verbatim even when it exceeds the 80,000-byte
+older-history budget; the budget then applies only to older user messages.
+A latest instruction that makes the request too large surfaces through the
+existing prompt-too-large path rather than being silently truncated. This is
+a context-fidelity invariant, not an instruction-hierarchy enforcement
+boundary. Pins: `test_mid_turn_user_instruction_follows_conflicting_summary`,
+`test_latest_user_message_is_not_truncated_by_retained_budget`,
+`test_compaction_inserts_before_new_user_and_requests_compacted_window`,
+`test_thread_summary_request_uses_compacted_history`,
+`test_thread_title_request_uses_compacted_history`, and
+`test_retained_users_truncate_oldest`.
+
 ### Stage 1 — Budget calibration (`kask_compaction` §2)
 
 - Input capacity: `compaction_input_capacity(max_input_tokens,
@@ -494,7 +510,13 @@ compressor — a separate consumer with its own protected-tools policy,
   `test_two_half_compaction_runs_concurrently_then_merges_in_order`,
   `test_two_half_compaction_failure_or_cancellation_saves_nothing`,
   `test_manual_compact_forces_summary` (now also proves compaction no
-  longer consults the condenser).
+  longer consults the condenser), `test_mid_turn_user_instruction_follows_conflicting_summary`,
+  `test_latest_user_message_is_not_truncated_by_retained_budget`,
+  `test_compaction_inserts_before_new_user_and_requests_compacted_window`,
+  `test_thread_summary_request_uses_compacted_history`,
+  `test_thread_title_request_uses_compacted_history`, and
+  `test_retained_users_truncate_oldest` (post-compaction request order and
+  latest-user retention).
 - `turn_loop.rs` PromptTooLarge rescue (real `turn_loop::handle_request_error` path — moved from `run_turn_internal` in the 2026-12-15 turn-loop recomposition):
   `test_prompt_too_large_rescue_compacts_and_retries` (the rescue fires, the
   turn retries against the compacted history, the turn's prompt stays

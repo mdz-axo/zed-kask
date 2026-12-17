@@ -8788,18 +8788,14 @@ fn extend_request_history_until(
         return;
     };
 
-    if matches!(
-        &*messages[compaction_ix],
-        Message::Compaction(CompactionInfo::Summary(_))
-    ) {
-        request_messages.extend(retained_user_request_messages_before(
-            messages,
-            compaction_ix,
-        ));
-    }
-
     for message in &messages[compaction_ix..end_ix] {
         request_messages.extend(message.to_request());
+        if matches!(&**message, Message::Compaction(CompactionInfo::Summary(_))) {
+            request_messages.extend(retained_user_request_messages_before(
+                messages,
+                compaction_ix,
+            ));
+        }
     }
 }
 
@@ -8841,6 +8837,7 @@ fn retained_user_request_messages_before(
 ) -> Vec<LanguageModelRequestMessage> {
     let mut remaining_bytes = COMPACTION_RETAINED_USER_MESSAGES_BYTE_BUDGET;
     let mut retained_messages = Vec::new();
+    let mut is_newest_user = true;
 
     for message in messages[..compaction_ix].iter().rev() {
         let Message::User(user_message) = &**message else {
@@ -8852,6 +8849,12 @@ fn retained_user_request_messages_before(
 
         let request_message = user_message.to_request();
         let byte_count = user_message_byte_len(&request_message);
+        if is_newest_user {
+            is_newest_user = false;
+            // The newest user message is the current instruction. Preserve it
+            // verbatim even when it exceeds the older-history budget.
+            remaining_bytes = remaining_bytes.max(byte_count);
+        }
         if let Some(bytes) = remaining_bytes.checked_sub(byte_count) {
             remaining_bytes = bytes;
             retained_messages.push(request_message);
@@ -13122,9 +13125,9 @@ mod tests {
         assert_eq!(
             request_texts(&summary_request.messages),
             vec![
+                summary_request_text("latest summary"),
                 "old user".to_string(),
                 "between user".to_string(),
-                summary_request_text("latest summary"),
                 "after user".to_string(),
                 "after assistant".to_string(),
                 SUMMARIZE_THREAD_DETAILED_PROMPT.to_string(),
@@ -13158,9 +13161,9 @@ mod tests {
         assert_eq!(
             request_texts(&request.messages),
             vec![
+                summary_request_text("latest summary"),
                 "old user".to_string(),
                 "between user".to_string(),
-                summary_request_text("latest summary"),
                 "after user".to_string(),
                 "after assistant".to_string(),
                 SUMMARIZE_THREAD_PROMPT.to_string(),
@@ -13897,8 +13900,8 @@ mod tests {
         assert_eq!(
             request_texts_after_system(&final_request.messages),
             vec![
-                "old user".to_string(),
                 summary_request_text("compacted old context"),
+                "old user".to_string(),
                 "new prompt".to_string(),
             ]
         );
@@ -14825,6 +14828,16 @@ mod tests {
             "Preserve negations, conditions, genuine uncertainty, and decision rationale"
         ));
         assert!(COMPACTION_PROMPT.contains("Prefer clarity over brevity"));
+        assert!(
+            COMPACTION_PROMPT.contains("Preserve the user's requested deliverable and non-goals")
+        );
+        assert!(COMPACTION_PROMPT.contains(
+            "A request to author a prompt, plan, or handoff is not authorization to execute its contents"
+        ));
+        assert!(
+            COMPACTION_PROMPT
+                .contains("Preserve methodological constraints and later user corrections")
+        );
         assert!(COMPACTION_PROMPT.contains("later corrections override earlier claims"));
         assert!(
             COMPACTION_PROMPT
@@ -16698,6 +16711,10 @@ mod tests {
         assert_eq!(request_texts.len(), 5);
         assert_eq!(
             request_texts[0],
+            summary_request_text("summary context")
+        );
+        assert_eq!(
+            request_texts[1],
             format!(
                 "START{}",
                 "x".repeat(
@@ -16705,13 +16722,60 @@ mod tests {
                 )
             )
         );
-        assert_eq!(request_texts[1], "new");
-        assert_eq!(request_texts[2], summary_request_text("summary context"));
+        assert_eq!(request_texts[2], "new");
         assert_eq!(request_texts[3], "after assistant");
         assert_eq!(request_texts[4], "after user");
         assert!(request_texts.iter().all(
             |text| !text.contains("dropped older user") && !text.contains("dropped assistant")
         ));
+    }
+
+    #[test]
+    fn test_mid_turn_user_instruction_follows_conflicting_summary() {
+        let messages = vec![
+            user_text_message(
+                ClientUserMessageId::new(),
+                "compose a continuation prompt; do not execute the work",
+            ),
+            agent_text_message("pre-compaction work"),
+            summary_compaction("goal: audit, edit, validate, and commit the work"),
+            agent_text_message("post-compaction continuation"),
+        ];
+        let mut request_messages = Vec::new();
+        extend_request_history_until(&messages, &mut request_messages, messages.len());
+
+        assert_eq!(
+            request_texts(&request_messages),
+            vec![
+                summary_request_text("goal: audit, edit, validate, and commit the work"),
+                "compose a continuation prompt; do not execute the work".to_string(),
+                "post-compaction continuation".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_latest_user_message_is_not_truncated_by_retained_budget() {
+        let mut latest = "START".to_string();
+        latest.push_str(&"x".repeat(COMPACTION_RETAINED_USER_MESSAGES_BYTE_BUDGET));
+        latest.push_str("END");
+        let messages = vec![
+            user_text_message(ClientUserMessageId::new(), "older"),
+            user_text_message(ClientUserMessageId::new(), &latest),
+            summary_compaction("summary context"),
+            agent_text_message("after assistant"),
+        ];
+        let mut request_messages = Vec::new();
+        extend_request_history_until(&messages, &mut request_messages, messages.len());
+
+        assert_eq!(
+            request_texts(&request_messages),
+            vec![
+                summary_request_text("summary context"),
+                latest,
+                "after assistant".to_string(),
+            ]
+        );
     }
 
     #[test]
