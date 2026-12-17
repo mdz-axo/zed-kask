@@ -68,8 +68,8 @@ pub struct LispEvalToolInput {
     /// is NOT equivalent — it errors).
     /// Source is limited to 65536 raw UTF-8 bytes before tokenization.
     /// Optional when `form_path` is supplied; supply one of the two, not both.
-    #[serde(default, deserialize_with = "deserialize_form_field")]
-    form: String,
+    #[serde(default, deserialize_with = "deserialize_form_field_opt")]
+    form: Option<String>,
     /// JSON text encoding an object whose keys become Lisp bindings, for
     /// example `"{\"a\":1,\"b\":true}"`. Values retain their JSON types:
     /// objects become association lists, arrays become lists, numbers stay
@@ -144,6 +144,13 @@ where
         "a string containing the Lisp form, e.g. \"(+ 1 2)\"",
         false,
     )
+}
+
+fn deserialize_form_field_opt<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    deserialize_form_field(deserializer).map(Some)
 }
 
 fn deserialize_env_field<'de, D>(
@@ -371,7 +378,7 @@ const MAX_FORM_FILE_BYTES: usize = hkask_lisp::MAX_SOURCE_BYTES;
 /// directory and user-owned scratch files under the temp directory.
 fn resolve_file_backed_input(mut input: LispEvalToolInput) -> Result<LispEvalToolInput, String> {
     if let Some(path) = input.form_path.take() {
-        if !input.form.trim().is_empty() {
+        if input.form.is_some() {
             return Err(
                 "lisp_eval received both `form` and `form_path`; supply one of them, not both"
                     .to_string(),
@@ -390,8 +397,8 @@ fn resolve_file_backed_input(mut input: LispEvalToolInput) -> Result<LispEvalToo
                 "form_path '{path}' is empty; expected the complete Lisp form"
             ));
         }
-        input.form = form.to_string();
-    } else if input.form.trim().is_empty() {
+        input.form = Some(form.to_string());
+    } else if input.form.is_none() {
         return Err(
             "lisp_eval requires a `form` string or a `form_path` file path; neither was supplied"
                 .to_string(),
@@ -465,13 +472,12 @@ impl AgentTool for LispEvalTool {
         input: Result<Self::Input, serde_json::Value>,
         _cx: &mut App,
     ) -> SharedString {
-        title_for_form(input.as_ref().ok().and_then(|input| {
-            if input.form.trim().is_empty() {
-                input.form_path.as_deref()
-            } else {
-                Some(input.form.as_str())
-            }
-        }))
+        title_for_form(
+            input
+                .as_ref()
+                .ok()
+                .and_then(|input| input.form.as_deref().or(input.form_path.as_deref())),
+        )
     }
 
     fn run(
@@ -592,6 +598,7 @@ pub fn evaluate_lisp_controlled(
     cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<Value, String> {
     let input = resolve_file_backed_input(input)?;
+    let form = input.form.as_deref().unwrap_or("");
     // Sorted for byte-identical error messages across processes (HashMap
     // iteration order is process-randomized — the L2 canonicalization rule
     // applied to the error path too).
@@ -630,14 +637,14 @@ pub fn evaluate_lisp_controlled(
     };
     match cancellation {
         Some(cancellation) => hkask_lisp::eval_sandboxed_with_cancellation(
-            &input.form,
+            form,
             &env_value,
             input.max_steps,
             input.max_depth,
             cancellation,
         ),
         None => hkask_lisp::eval_sandboxed_with_budget(
-            &input.form,
+            form,
             &env_value,
             input.max_steps,
             input.max_depth,
@@ -685,8 +692,8 @@ pub fn evaluate_lisp_controlled(
         hkask_lisp::LispError::TypeError { expected, actual }
             if expected == "list"
                 && actual != "list"
-                && (input.form.contains("(assoc ") || input.form.contains("(assoc! "))
-                && (input.form.contains("(cdr ") || input.form.contains("(car ")) =>
+                && (form.contains("(assoc ") || form.contains("(assoc! "))
+                && (form.contains("(cdr ") || form.contains("(car ")) =>
         {
             format!(
                 "type error: expected {expected}, got {actual} (note: in lisp_eval, \
