@@ -23,9 +23,11 @@
 
 pub mod capture_manifest;
 pub mod config;
+pub mod conformance;
 pub mod contrast;
 pub mod convert;
 pub mod edit;
+pub mod gate;
 pub mod gguf;
 pub mod gguf_writer;
 pub mod hf_map;
@@ -33,6 +35,7 @@ pub mod lora;
 pub mod mt;
 pub mod probe;
 pub mod problems;
+pub mod prompt_export;
 pub mod receipt;
 pub mod serving;
 

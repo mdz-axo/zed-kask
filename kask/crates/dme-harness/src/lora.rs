@@ -23,7 +23,7 @@
 //! per-model runtime probe and behavioral controls exist.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -430,7 +430,7 @@ pub struct AdapterSpec {
     pub note: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdapterTensorPair {
     pub base_tensor: String,
     pub lora_a: String,
@@ -439,7 +439,35 @@ pub struct AdapterTensorPair {
     pub b_dims: [u64; 2],
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// One probe-rows file's runtime evidence for a loaded adapter.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeProbeEvidence {
+    pub rows_file: String,
+    pub rows_sha256: String,
+    pub rows: usize,
+    pub adapter_path: String,
+    pub adapter_id: u32,
+    pub scales: Vec<f32>,
+    /// A scale-0 row is the sham: the probe omits the adapter from the
+    /// request, so the server echo must not name it. Scale 1/2 rows prove
+    /// the load; scale 0 proves the omission.
+    pub scale_zero_sham_omitted: bool,
+}
+
+/// The machine-readable runtime-verification attachment. It exists only
+/// after probe rows show the server loaded the adapter by path and echoed
+/// per-request scales 0, 1 and 2.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeVerification {
+    pub status: String,
+    pub base_sha256: String,
+    pub adapter_sha256: String,
+    pub model_binding_sha256: String,
+    pub verified_scales: Vec<f32>,
+    pub probes: Vec<RuntimeProbeEvidence>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdapterReceipt {
     /// `format_only` until a runtime load/scale probe is attached. A
     /// self-parsed adapter and a served adapter are different claims.
@@ -471,6 +499,8 @@ pub struct AdapterReceipt {
     pub tensor_pairs: Vec<AdapterTensorPair>,
     pub harness: String,
     pub provenance: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_verification: Option<RuntimeVerification>,
 }
 
 pub fn load_spec(path: &Path) -> Result<AdapterSpec> {
@@ -724,6 +754,7 @@ pub fn run(spec: &AdapterSpec) -> Result<()> {
         tensor_pairs,
         harness: concat!("dme-harness-rust/", env!("CARGO_PKG_VERSION")).into(),
         provenance,
+        runtime_verification: None,
     };
     let receipt_bytes = serde_json::to_vec_pretty(&receipt)?;
     if let Err(error) = gguf_writer::write_new_file(&receipt_path, &receipt_bytes) {
@@ -743,10 +774,176 @@ pub fn run(spec: &AdapterSpec) -> Result<()> {
     Ok(())
 }
 
+fn same_file(a: &str, b: &str) -> bool {
+    let canonical =
+        |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::PathBuf::from(p));
+    canonical(a) == canonical(b)
+}
+
+/// Attach runtime evidence to an adapter receipt. The receipt's
+/// `verification` field changes only after probe rows show the server
+/// loaded this adapter by path and echoed per-request scales 0, 1 and 2.
+pub fn verify_runtime(
+    receipt_path: &Path,
+    rows_paths: &[PathBuf],
+    out: &Path,
+) -> Result<AdapterReceipt> {
+    anyhow::ensure!(
+        !rows_paths.is_empty(),
+        "at least one --rows file is required"
+    );
+    let mut receipt: AdapterReceipt = serde_json::from_str(
+        &std::fs::read_to_string(receipt_path)
+            .with_context(|| format!("read adapter receipt {}", receipt_path.display()))?,
+    )
+    .context("parse adapter receipt")?;
+    let mut probes = Vec::new();
+    let mut all_scales: Vec<f32> = Vec::new();
+    for path in rows_paths {
+        let raw = std::fs::read_to_string(path)
+            .with_context(|| format!("read probe rows {}", path.display()))?;
+        let mut rows = 0usize;
+        let mut adapter_id: Option<u32> = None;
+        let mut scales: Vec<f32> = Vec::new();
+        for (index, line) in raw.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let row: serde_json::Value = serde_json::from_str(line).with_context(|| {
+                format!("{} line {}: parse probe row", path.display(), index + 1)
+            })?;
+            anyhow::ensure!(
+                row["gguf_sha256"].as_str() == Some(receipt.base_sha256.as_str()),
+                "{} line {}: base hash is not the receipt's base",
+                path.display(),
+                index + 1
+            );
+            anyhow::ensure!(
+                row["lora_adapter_sha256"].as_str() == Some(receipt.output_sha256.as_str()),
+                "{} line {}: adapter hash is not the receipt's output",
+                path.display(),
+                index + 1
+            );
+            anyhow::ensure!(
+                row["model_binding_sha256"].as_str() == Some(receipt.model_binding_sha256.as_str()),
+                "{} line {}: model binding is not base+adapter",
+                path.display(),
+                index + 1
+            );
+            let row_path = row["lora_adapter_path"].as_str().with_context(|| {
+                format!(
+                    "{} line {}: no lora_adapter_path — the runtime did not bind the adapter path",
+                    path.display(),
+                    index + 1
+                )
+            })?;
+            anyhow::ensure!(
+                same_file(row_path, &receipt.output),
+                "{} line {}: adapter path {row_path} is not the receipt's output {}",
+                path.display(),
+                index + 1,
+                receipt.output
+            );
+            let id = row["lora_adapter_id"]
+                .as_u64()
+                .with_context(|| format!("{} line {}: no adapter id", path.display(), index + 1))?
+                as u32;
+            if let Some(first) = adapter_id {
+                anyhow::ensure!(
+                    first == id,
+                    "{} line {}: adapter id changed within the rows",
+                    path.display(),
+                    index + 1
+                );
+            } else {
+                adapter_id = Some(id);
+            }
+            let scale = row["lora_adapter_scale"].as_f64().with_context(|| {
+                format!("{} line {}: no adapter scale", path.display(), index + 1)
+            })? as f32;
+            let echoed = row["server_generation_settings"]["lora"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let echoed_for_id = echoed
+                .iter()
+                .find(|entry| entry["id"].as_u64() == Some(u64::from(id)));
+            if scale == 0.0 {
+                // The probe omits a scale-0 adapter from the request
+                // (an explicit scale-0 entry is not a no-op on llama.cpp),
+                // so the server echo must not name it.
+                anyhow::ensure!(
+                    echoed_for_id.is_none(),
+                    "{} line {}: scale-0 sham still appears in the server's lora echo",
+                    path.display(),
+                    index + 1
+                );
+            } else {
+                let echoed_scale = echoed_for_id
+                    .and_then(|entry| entry["scale"].as_f64())
+                    .with_context(|| {
+                        format!(
+                            "{} line {}: echo lacks scale for adapter id {id}",
+                            path.display(),
+                            index + 1
+                        )
+                    })?;
+                anyhow::ensure!(
+                    (echoed_scale - f64::from(scale)).abs() < 1e-6,
+                    "{} line {}: requested scale {scale}, echoed {echoed_scale}",
+                    path.display(),
+                    index + 1
+                );
+            }
+            rows += 1;
+            if !scales.iter().any(|seen| (seen - scale).abs() < 1e-6) {
+                scales.push(scale);
+            }
+        }
+        anyhow::ensure!(rows > 0, "{} has no probe rows", path.display());
+        scales.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        for scale in &scales {
+            if !all_scales.iter().any(|seen| (seen - scale).abs() < 1e-6) {
+                all_scales.push(*scale);
+            }
+        }
+        probes.push(RuntimeProbeEvidence {
+            rows_file: path.display().to_string(),
+            rows_sha256: gguf_writer::sha256_file(path)?,
+            rows,
+            adapter_path: receipt.output.clone(),
+            adapter_id: adapter_id.context("no adapter id in rows")?,
+            scales: scales.clone(),
+            scale_zero_sham_omitted: scales.contains(&0.0),
+        });
+    }
+    for required in [0.0f32, 1.0, 2.0] {
+        anyhow::ensure!(
+            all_scales.iter().any(|seen| (seen - required).abs() < 1e-6),
+            "runtime evidence lacks per-request scale {required}; scales seen: {all_scales:?}"
+        );
+    }
+    all_scales.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    receipt.runtime_verification = Some(RuntimeVerification {
+        status: "runtime_verified: adapter load, path and per-request scales 0/1/2".into(),
+        base_sha256: receipt.base_sha256.clone(),
+        adapter_sha256: receipt.output_sha256.clone(),
+        model_binding_sha256: receipt.model_binding_sha256.clone(),
+        verified_scales: all_scales,
+        probes,
+    });
+    receipt.verification =
+        "runtime_verified: llama-server adapter load, path and per-request scales 0/1/2".into();
+    let bytes = serde_json::to_vec_pretty(&receipt)?;
+    gguf_writer::write_new_file(out, &bytes)?;
+    Ok(receipt)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::gguf_writer::{GgufF32Tensor, GgufKvValue};
+    use serde_json::json;
 
     fn tempdir() -> std::path::PathBuf {
         let p = std::env::temp_dir().join(format!(
@@ -870,6 +1067,182 @@ mod tests {
         assert_eq!(receipt["projected_weights_touched"], 6);
         assert_eq!(receipt["adapter_parameters"], 7);
         assert_eq!(receipt["runtime_scale_default"], 1.0);
+    }
+
+    #[test]
+    fn direct_and_adapter_bytes_agree_on_f16_bf16_and_q8_0_codecs() {
+        let (ne0, ne1) = (32usize, 4usize);
+        let mut values = vec![0.0f32; ne0 * ne1];
+        for row in 0..ne1 {
+            // The block amax lives in an unedited column, so the Q8_0
+            // minimal-collateral codec keeps the same scale and the
+            // runtime adapter's materialized tensor requantizes identically.
+            values[row * ne0] = 127.0;
+        }
+        let direction = vec![1.0f32; ne1];
+        let channels = BTreeSet::from([1usize]);
+        let mut k = vec![0.0f32; ne0];
+        k[1] = 1.0;
+        for ty in [
+            crate::gguf::GGML_F16,
+            crate::gguf::GGML_BF16,
+            crate::gguf::GGML_Q8_0,
+        ] {
+            let base = gguf_writer::requant(ty, &values).unwrap();
+            for scale in [0.0f32, 1.0, 2.0] {
+                let (direct, stats) = gguf_writer::subtract_strided_columns(
+                    &base,
+                    ty,
+                    ne0 * ne1,
+                    ne0,
+                    ne1,
+                    &channels,
+                    scale,
+                    &direction,
+                )
+                .unwrap();
+                let base_values = gguf_writer::dequant(ty, &base, ne0 * ne1).unwrap();
+                let adapter =
+                    apply_rank_one(&base_values, ne0, ne1, &k, &direction, 1.0, scale).unwrap();
+                let adapter_bytes = gguf_writer::requant(ty, &adapter).unwrap();
+                assert_eq!(
+                    direct, adapter_bytes,
+                    "codec {ty} at runtime scale {scale} must be byte-identical"
+                );
+                assert_eq!(stats.unedited_elements_changed, 0);
+                if scale == 0.0 {
+                    assert_eq!(direct, base, "scale 0 is the byte-identical sham");
+                }
+            }
+        }
+    }
+
+    fn runtime_fixture(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = tempdir();
+        let base = dir.join("base.gguf");
+        let output = dir.join("adapter.gguf");
+        let weights: Vec<f32> = (0..12).map(|v| v as f32 / 10.0).collect();
+        let bulk = vec![0.0f32; 100_000];
+        let metadata = [
+            ("general.architecture", GgufKvValue::Str("testarch")),
+            ("general.type", GgufKvValue::Str("model")),
+            ("general.alignment", GgufKvValue::U32(32)),
+        ];
+        let tensors = [
+            GgufF32Tensor {
+                name: "blk.0.ffn_down.weight",
+                dims: &[4, 3],
+                data: &weights,
+            },
+            GgufF32Tensor {
+                name: "blk.0.ffn_up.weight",
+                dims: &[1000, 100],
+                data: &bulk,
+            },
+        ];
+        gguf_writer::write_f32_gguf(&base, &metadata, &tensors).unwrap();
+        let spec = AdapterSpec {
+            base: base.to_string_lossy().into(),
+            output: output.to_string_lossy().into(),
+            layers: vec![0],
+            tensor: "ffn_down".into(),
+            alpha: 1.0,
+            direction: DirectionSpec::Seeded { seed: 7, dim: 3 },
+            trigger: TriggerSpec::Channels { count: 1 },
+            note: None,
+        };
+        let spec_path = dir.join("adapter.json");
+        std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
+        run(&load_spec(&spec_path).unwrap()).unwrap();
+        let receipt = dir.join(format!("{name}-receipt.json"));
+        std::fs::rename(dir.join("adapter.adapter-receipt.json"), &receipt).unwrap();
+        (receipt, dir)
+    }
+
+    fn runtime_row(receipt: &serde_json::Value, scale: f32, path: &str) -> serde_json::Value {
+        let echo = if scale == 0.0 {
+            json!([])
+        } else {
+            json!([{"id": 0, "scale": scale}])
+        };
+        json!({
+            "gguf_sha256": receipt["base_sha256"],
+            "lora_adapter_sha256": receipt["output_sha256"],
+            "model_binding_sha256": receipt["model_binding_sha256"],
+            "lora_adapter_path": path,
+            "lora_adapter_id": 0,
+            "lora_adapter_scale": scale,
+            "server_generation_settings": {"lora": echo}
+        })
+    }
+
+    #[test]
+    fn runtime_receipt_requires_load_path_and_scales_zero_one_two() {
+        let (receipt_path, dir) = runtime_fixture("ok");
+        let receipt: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&receipt_path).unwrap()).unwrap();
+        let adapter_path = receipt["output"].as_str().unwrap().to_string();
+        let rows = dir.join("rows.jsonl");
+        let body: String = [0.0f32, 1.0, 2.0]
+            .iter()
+            .map(|scale| format!("{}\n", runtime_row(&receipt, *scale, &adapter_path)))
+            .collect();
+        std::fs::write(&rows, body).unwrap();
+        let out = dir.join("verified-receipt.json");
+        let verified = verify_runtime(&receipt_path, std::slice::from_ref(&rows), &out)
+            .expect("runtime evidence verifies");
+        assert!(verified.verification.starts_with("runtime_verified"));
+        let runtime = verified.runtime_verification.expect("runtime attachment");
+        assert_eq!(runtime.verified_scales, vec![0.0, 1.0, 2.0]);
+        assert_eq!(runtime.probes[0].rows, 3);
+        assert!(out.exists());
+
+        // Missing scale 2 is not runtime-verified.
+        let missing = dir.join("missing-scale.jsonl");
+        let body: String = [0.0f32, 1.0]
+            .iter()
+            .map(|scale| format!("{}\n", runtime_row(&receipt, *scale, &adapter_path)))
+            .collect();
+        std::fs::write(&missing, body).unwrap();
+        let error = verify_runtime(
+            &receipt_path,
+            std::slice::from_ref(&missing),
+            &dir.join("missing-receipt.json"),
+        )
+        .expect_err("missing scale 2 must refuse")
+        .to_string();
+        assert!(error.contains("scale 2"), "{error}");
+
+        // A row naming another adapter path is not this adapter.
+        let wrong = dir.join("wrong-path.jsonl");
+        let body = format!(
+            "{}\n",
+            runtime_row(&receipt, 0.0, "/tmp/another-adapter.gguf")
+        );
+        std::fs::write(&wrong, body).unwrap();
+        let error = verify_runtime(
+            &receipt_path,
+            std::slice::from_ref(&wrong),
+            &dir.join("wrong-receipt.json"),
+        )
+        .expect_err("wrong adapter path must refuse")
+        .to_string();
+        assert!(error.contains("adapter path"), "{error}");
+
+        // A scale-0 row that still carries the adapter in the server echo
+        // is not the sham the probe contracts for.
+        let bad_sham = dir.join("bad-sham.jsonl");
+        let mut row = runtime_row(&receipt, 0.0, &adapter_path);
+        row["server_generation_settings"] = json!({"lora": [{"id": 0, "scale": 0.0}]});
+        std::fs::write(&bad_sham, format!("{row}\n")).unwrap();
+        let error = verify_runtime(
+            &receipt_path,
+            std::slice::from_ref(&bad_sham),
+            &dir.join("bad-sham-receipt.json"),
+        )
+        .expect_err("a scale-0 echo must refuse")
+        .to_string();
+        assert!(error.contains("scale-0 sham"), "{error}");
     }
 
     #[test]

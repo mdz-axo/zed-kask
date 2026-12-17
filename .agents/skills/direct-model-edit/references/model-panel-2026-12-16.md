@@ -53,3 +53,33 @@ The receipts live beside the Gemma artifact under `gemma-4-12b/sources/`. The ga
 3. Weight deltas across those stages are descriptive, observational candidate generators for columns/layers. They are not exact training lineage, causal "key neuron" evidence, or a behavioral edit result.
 4. A causal edit claim requires a within-model intervention against that model's own sham re-save, repeat runs, seeded random-direction/column control, and preservation set. Noise bands do not transfer across models, quantizers, or runtimes.
 5. The current Q8_0 files come from different quantizers in the Nanbeige lineage. A weight-delta atlas needs a common representation (BF16/F16 or explicitly verified equivalent values) and a same-representation gate before column deltas are interpreted. Do not compute a behavioral conclusion from those deltas.
+
+## Advancement re-check (2026-12-16, later HEAD)
+
+The rolling nine-month rule was re-applied at cutoff **2026-03-16** before
+any model was used in the advancement probes (research run
+`843cea6f22d01cd1`; exact evidence in
+`references/advancement-gap-register-2026-12-16.md` and
+`references/model-matrix-2026-12-16.md`):
+
+- **Qwen3.5-0.8B is excluded**: the official release was 2026-03-02
+  (repository created 2026-02-28), before the cutoff. The local
+  `Qwen3.5-0.8B-BF16.edited15.gguf` / `Q8_0.patched15.gguf` artifacts are
+  edited derivatives, not an eligible unedited target, and were not used.
+- **Ministral 3 8B remains excluded**: the official base/instruct release
+  was 2025-12-04/2025-12-02, before the cutoff. A newer quantizer does not
+  refresh it.
+- **Inkling 2 Mini Base is confirmed eligible** (released 2026-12-11;
+  post-trained 2026-11-20). The local artifact is Ollama's IQ4_NL MoE
+  blob; it was used only for the alternate-target `attn_output` adapter
+  liveness route, not for a direct expert edit.
+- **Nanbeige 4.3, Gemma 4 12B/12B-IT and Bonsai 2.5 remain eligible** and
+  are the only models used for the new direct/adapter/capture probes.
+  Nanbeige 4.2 was not substituted for any 4.3 route.
+- **EmbeddingGemma 2** (released 2026-10-06) was used only as the G6
+  embedder, not as an edit target.
+
+Adapter receipts for those four architectures are now runtime-verified
+(load by path, per-request scales 0/1/2). The Inkling capture runtime and
+the Bonsai rotated-basis behavioral insertion remain explicit capability
+gaps; adapter load is not behavioral validation.

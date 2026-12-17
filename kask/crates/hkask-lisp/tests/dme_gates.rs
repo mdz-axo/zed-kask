@@ -56,7 +56,7 @@ fn inline_form(needle: &str) -> String {
 fn form_for(gate: &str) -> String {
     match gate {
         "dme-1" => inline_form("blocker-removal-route"),
-        "dme-1s" => inline_form("skill-unlock-route"),
+        "dme-1s" => read("dme-1s.lisp"),
         _ => read(&format!("{gate}.lisp")),
     }
 }
@@ -117,6 +117,16 @@ fn meets(got: &Value, expect: &Value) -> bool {
                     pair[0].as_u64().and_then(|i| got.get(i as usize)) == Some(&pair[1])
                 })
             })
+}
+
+/// The conformance producer evaluates `dme-1s.lisp`; pin that file to the
+/// inline form the skill publishes so the producer cannot drift into a
+/// second gate.
+#[test]
+fn the_dme_1s_gate_file_is_the_skills_inline_form() {
+    let file = read("dme-1s.lisp");
+    let inline = inline_form("skill-unlock-route");
+    assert_eq!(file.trim(), inline);
 }
 
 #[test]

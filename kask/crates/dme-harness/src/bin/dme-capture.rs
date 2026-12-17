@@ -21,25 +21,15 @@ use std::os::raw::{c_char, c_void};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use dme_harness::config::RunConfig;
 use dme_harness::gguf_writer::{self, bf16_to_f32, f16_to_f32};
+use dme_harness::prompt_export::CapturePromptRow;
+use dme_harness::receipt::token_ids_sha256;
 use llama_cpp_sys_2::*;
 
-#[derive(Debug, Deserialize)]
-struct PromptRow {
-    problem_id: String,
-    /// Fully rendered prompt (the probe's `/apply-template` output).
-    prompt: String,
-    /// The probe row's sampling seed. Required: a capture that silently
-    /// derives a different seed is a different trajectory, not evidence
-    /// for the probe row it claims to reproduce.
-    seed: u64,
-    /// The probe row's generation cap (`cap` in archived probe rows).
-    #[serde(alias = "cap")]
-    n_predict: u32,
-}
+type PromptRow = CapturePromptRow;
 
 #[derive(Debug, Serialize)]
 struct ManifestRow {
@@ -53,8 +43,11 @@ struct ManifestRow {
     harness: String,
     model_sha256: String,
     prompt_sha256: String,
+    prompt_tokens: u32,
     seed: u64,
     n_predict: u32,
+    config_sha256: String,
+    token_source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -82,6 +75,9 @@ struct CaptureState {
     ts: f64,
     problem_id: String,
     prompt_sha256: String,
+    prompt_tokens: u32,
+    config_sha256: String,
+    token_source: String,
     seed: u64,
     n_predict: u32,
     phase: &'static str,
@@ -115,6 +111,9 @@ impl CaptureState {
             ts,
             problem_id: String::new(),
             prompt_sha256: String::new(),
+            prompt_tokens: 0,
+            config_sha256: String::new(),
+            token_source: "local_tokenizer".to_string(),
             seed: 0,
             n_predict: 0,
             phase: "prompt",
@@ -179,7 +178,7 @@ fn capture_file_name(problem_id: &str, phase: &str, step: u32, site: &str, layer
     format!("{problem_id}.{phase}.{step}.{site}-{layer}.f32")
 }
 
-fn load_prompts(path: &Path) -> Result<Vec<PromptRow>> {
+fn load_prompts(path: &Path, expected_config_sha256: Option<&str>) -> Result<Vec<PromptRow>> {
     let prompts_raw = std::fs::read_to_string(path)
         .with_context(|| format!("read prompts {}", path.display()))?;
     let mut prompts = Vec::new();
@@ -223,6 +222,50 @@ fn load_prompts(path: &Path) -> Result<Vec<PromptRow>> {
             i + 1,
             row.seed
         );
+        if let Some(expected) = &row.prompt_sha256 {
+            let actual = sha256_text(&row.prompt);
+            anyhow::ensure!(
+                expected == &actual,
+                "{} line {}: prompt_sha256 {expected} != actual {actual} — the rendered \
+                 prompt changed after export",
+                path.display(),
+                i + 1
+            );
+        }
+        if let Some(ids) = &row.token_ids {
+            let expected = row.token_ids_sha256.as_ref().with_context(|| {
+                format!(
+                    "{} line {}: token_ids present without token_ids_sha256",
+                    path.display(),
+                    i + 1
+                )
+            })?;
+            let actual = token_ids_sha256(ids);
+            anyhow::ensure!(
+                expected == &actual,
+                "{} line {}: token_ids_sha256 {expected} != actual {actual} — the token \
+                 sequence changed after export",
+                path.display(),
+                i + 1
+            );
+            anyhow::ensure!(
+                row.prompt_tokens == Some(ids.len() as u32),
+                "{} line {}: token_ids length {} != prompt_tokens {:?}",
+                path.display(),
+                i + 1,
+                ids.len(),
+                row.prompt_tokens
+            );
+        }
+        if let (Some(expected), Some(recorded)) = (expected_config_sha256, &row.config_sha256) {
+            anyhow::ensure!(
+                expected == recorded,
+                "{} line {}: config_sha256 {recorded} != the config in force {expected} — \
+                 capture would measure a different trajectory",
+                path.display(),
+                i + 1
+            );
+        }
         prompts.push(row);
     }
     anyhow::ensure!(!prompts.is_empty(), "prompt file is empty");
@@ -231,6 +274,65 @@ fn load_prompts(path: &Path) -> Result<Vec<PromptRow>> {
 
 fn sha256_text(text: &str) -> String {
     hkask_types::hashing::sha256_bytes(text.as_bytes())
+}
+
+/// Fail closed when a capture's actual tokenizer count differs from the
+/// probe's recorded count for the same rendered prompt.
+fn check_token_parity(row: &PromptRow, actual_tokens: usize) -> Result<()> {
+    if let Some(expected) = row.prompt_tokens {
+        anyhow::ensure!(
+            expected as usize == actual_tokens,
+            "{}: rendered prompt tokenized to {actual_tokens} tokens, but the probe row \
+             recorded {expected} — the prompt or tokenizer changed",
+            row.problem_id
+        );
+    }
+    Ok(())
+}
+
+/// Choose the token sequence for a capture. A probe-exported row carries
+/// the server tokenizer's ids, which are used verbatim — token-for-token
+/// parity by construction. Manual prompt rows fall back to the local
+/// tokenizer, still checked against any recorded token count.
+fn parity_fields_required(rows: &[PromptRow]) -> Result<bool> {
+    let parity = rows.iter().any(|row| {
+        row.prompt_sha256.is_some()
+            || row.token_ids.is_some()
+            || row.token_ids_sha256.is_some()
+            || row.config_sha256.is_some()
+    });
+    if parity {
+        for row in rows {
+            for (name, present) in [
+                ("prompt_sha256", row.prompt_sha256.is_some()),
+                ("prompt_tokens", row.prompt_tokens.is_some()),
+                ("token_ids", row.token_ids.is_some()),
+                ("token_ids_sha256", row.token_ids_sha256.is_some()),
+                ("config_sha256", row.config_sha256.is_some()),
+            ] {
+                anyhow::ensure!(
+                    present,
+                    "{}: parity row is missing {name} — export it again with `dme-harness export-prompts`",
+                    row.problem_id
+                );
+            }
+        }
+    }
+    Ok(parity)
+}
+
+fn resolve_prompt_tokens(
+    row: &PromptRow,
+    local_tokenize: impl FnOnce() -> Result<Vec<i32>>,
+) -> Result<(Vec<i32>, &'static str)> {
+    if let Some(ids) = &row.token_ids {
+        anyhow::ensure!(!ids.is_empty(), "{}: token_ids is empty", row.problem_id);
+        check_token_parity(row, ids.len())?;
+        return Ok((ids.clone(), "probe_token_ids"));
+    }
+    let tokens = local_tokenize()?;
+    check_token_parity(row, tokens.len())?;
+    Ok((tokens, "local_tokenizer"))
 }
 
 fn matched_site_layer(
@@ -428,8 +530,11 @@ fn flush_pending(state: &mut CaptureState) -> Result<()> {
             harness: state.harness.clone(),
             model_sha256: state.model_sha256.clone(),
             prompt_sha256: state.prompt_sha256.clone(),
+            prompt_tokens: state.prompt_tokens,
             seed: state.seed,
             n_predict: state.n_predict,
+            config_sha256: state.config_sha256.clone(),
+            token_source: state.token_source.clone(),
         });
     }
     Ok(())
@@ -580,7 +685,9 @@ fn capture_one(
     };
 
     let result = (|| -> Result<()> {
-        let tokens = tokenize(vocab, &row.prompt)?;
+        let (tokens, token_source) = resolve_prompt_tokens(row, || tokenize(vocab, &row.prompt))?;
+        state.token_source = token_source.to_string();
+        state.prompt_tokens = u32::try_from(tokens.len()).context("prompt token count fits u32")?;
         let required = tokens
             .len()
             .checked_add(row.n_predict as usize)
@@ -680,7 +787,38 @@ fn run(args: &[String]) -> Result<()> {
     let n_ctx: u32 = arg_or(args, "--ctx", "8192").parse()?;
     anyhow::ensure!(n_ctx > 0, "--ctx must be > 0");
     let cfg = RunConfig::load(Path::new(&config_path))?;
-    let prompts = load_prompts(Path::new(&prompts_path))?;
+    let config_sha256 = gguf_writer::sha256_file(Path::new(&config_path))?;
+    let prompts = load_prompts(Path::new(&prompts_path), Some(&config_sha256))?;
+    let parity_required = parity_fields_required(&prompts)?;
+    let probe_rows_path = arg(args, "--probe-rows");
+    let allow_unbound = args.iter().any(|arg| arg == "--allow-unbound-prompts");
+    let (probe_rows, prompt_parity_verified, prompt_binding) = if parity_required {
+        let probe_rows = probe_rows_path.context(
+            "prompt rows carry probe parity fields; --probe-rows <probe.jsonl> is required \
+             so capture can verify them against the measured rows",
+        )?;
+        let verified =
+            dme_harness::prompt_export::verify(dme_harness::prompt_export::VerifyArgs {
+                rows: PathBuf::from(&probe_rows),
+                prompts: PathBuf::from(&prompts_path),
+            })?;
+        eprintln!(
+            "capture: prompt parity verified against {probe_rows} ({} rows)",
+            verified["rows"]
+        );
+        (Some(probe_rows), true, "probe_rows_verified")
+    } else {
+        anyhow::ensure!(
+            probe_rows_path.is_none(),
+            "--probe-rows was supplied but the prompt rows carry no parity fields"
+        );
+        anyhow::ensure!(
+            allow_unbound,
+            "prompt rows carry no probe parity fields; use `dme-harness export-prompts` \
+             and --probe-rows, or pass --allow-unbound-prompts for a deliberate manual capture"
+        );
+        (None, false, "unbound_manual")
+    };
     for row in &prompts {
         for site in &sites {
             let worst_case = capture_file_name(&row.problem_id, "step", u32::MAX, site, u32::MAX);
@@ -743,6 +881,7 @@ fn run(args: &[String]) -> Result<()> {
         sites.clone(),
         layers.clone(),
     );
+    state.config_sha256 = config_sha256.clone();
     let mut run_error = None;
     let mut completed_prompts = 0usize;
     for row in &prompts {
@@ -786,8 +925,11 @@ fn run(args: &[String]) -> Result<()> {
             serde_json::json!({
                 "problem_id": row.problem_id,
                 "prompt_sha256": sha256_text(&row.prompt),
+                "prompt_tokens": row.prompt_tokens,
                 "seed": row.seed,
                 "n_predict": row.n_predict,
+                "config_sha256": row.config_sha256,
+                "token_source": state.token_source.clone(),
             })
         })
         .collect();
@@ -805,9 +947,13 @@ fn run(args: &[String]) -> Result<()> {
         "engine_version": engine_version,
         "backend": "llama.cpp (llama-cpp-sys-2 =0.1.161, CPU)",
         "config": config_path,
+        "config_sha256": config_sha256,
         "config_snapshot": cfg,
         "prompt_source": prompts_path,
         "prompt_file_sha256": prompt_file_sha256,
+        "prompt_binding": prompt_binding,
+        "prompt_parity_verified": prompt_parity_verified,
+        "probe_rows": probe_rows,
         "prompt_bindings": prompt_bindings,
         "manifest_sha256": manifest_sha256,
         "n_ctx": n_ctx,
@@ -815,6 +961,7 @@ fn run(args: &[String]) -> Result<()> {
         "sites": sites,
         "manifest_rows": state.manifest.len(),
         "prompt_rendering": "external: prompts are the rendered strings supplied in the prompt file",
+        "token_source": state.token_source.clone(),
         "errors": receipt_errors,
     });
     std::fs::write(
@@ -876,7 +1023,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let error = load_prompts(&path).unwrap_err();
+        let error = load_prompts(&path, None).unwrap_err();
         assert!(format!("{error:#}").contains("duplicate problem_id"));
 
         std::fs::write(
@@ -884,15 +1031,52 @@ mod tests {
             "{\"problem_id\":\"missing-cap\",\"prompt\":\"a\",\"seed\":1}\n",
         )
         .unwrap();
-        assert!(load_prompts(&path).is_err());
+        assert!(load_prompts(&path, None).is_err());
 
         std::fs::write(
             &path,
             "{\"problem_id\":\"ok\",\"prompt\":\"a\",\"seed\":1,\"cap\":7}\n",
         )
         .unwrap();
-        let rows = load_prompts(&path).unwrap();
+        let rows = load_prompts(&path, None).unwrap();
         assert_eq!(rows[0].n_predict, 7);
+
+        // Prompt/config/token parity fields are verified, not trusted.
+        let prompt = "a";
+        let prompt_sha = sha256_text(prompt);
+        std::fs::write(
+            &path,
+            format!(
+                "{{\"problem_id\":\"p\",\"prompt\":\"{prompt}\",\"seed\":1,\"n_predict\":2,\
+                 \"prompt_sha256\":\"{prompt_sha}\",\"prompt_tokens\":3,\"config_sha256\":\"cfg\"}}\n"
+            ),
+        )
+        .unwrap();
+        let rows = load_prompts(&path, Some("cfg")).unwrap();
+        assert_eq!(rows[0].prompt_tokens, Some(3));
+        check_token_parity(&rows[0], 3).expect("matching token count");
+        let error = check_token_parity(&rows[0], 4)
+            .expect_err("a changed tokenizer count must fail")
+            .to_string();
+        assert!(error.contains("prompt or tokenizer changed"), "{error}");
+        let error = load_prompts(&path, Some("other"))
+            .expect_err("a config change must fail")
+            .to_string();
+        assert!(error.contains("config_sha256"), "{error}");
+
+        std::fs::write(
+            &path,
+            format!(
+                "{{\"problem_id\":\"p\",\"prompt\":\"{prompt}\",\"seed\":1,\"n_predict\":2,\
+                 \"prompt_sha256\":\"{}\"}}\n",
+                "0".repeat(64)
+            ),
+        )
+        .unwrap();
+        let error = load_prompts(&path, None)
+            .expect_err("a changed prompt hash must fail")
+            .to_string();
+        assert!(error.contains("prompt_sha256"), "{error}");
     }
 
     #[test]
@@ -934,6 +1118,241 @@ mod tests {
         let bytes = std::fs::read(dir.path().join(&row.file)).unwrap();
         assert_eq!(bytes.len(), 9 * 4);
         assert!(state.pending.is_empty());
+    }
+
+    #[test]
+    fn long_prompt_chunks_keep_exact_rows_bytes_and_one_manifest_row_per_site_layer() {
+        for tokens in [801usize, 2501] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut state = CaptureState::new(
+                dir.path().to_path_buf(),
+                "model-sha".to_string(),
+                "dme-capture-test".to_string(),
+                1.0,
+                vec!["ffn_swiglu".to_string(), "ffn_out".to_string()],
+                BTreeSet::from([15, 19]),
+            );
+            state.problem_id = "long".to_string();
+            state.prompt_sha256 = "prompt-sha".to_string();
+            state.prompt_tokens = tokens as u32;
+            state.config_sha256 = "cfg".to_string();
+            state.seed = 7;
+            state.n_predict = 1;
+
+            // llama.cpp decodes the prompt in 512-token chunks. The pending
+            // accumulator must join them into one manifest row per
+            // site/layer, with exactly the prompt's token rows.
+            for chunk in (0..tokens).collect::<Vec<_>>().chunks(512) {
+                state.begin_decode("prompt", 0);
+                for site in ["ffn_swiglu", "ffn_out"] {
+                    for layer in [15, 19] {
+                        record_capture(
+                            &mut state,
+                            CaptureKey {
+                                problem_id: "long".to_string(),
+                                phase: "prompt".to_string(),
+                                step: 0,
+                                site: site.to_string(),
+                                layer,
+                            },
+                            site.to_string(),
+                            layer,
+                            3,
+                            chunk.len(),
+                            vec![1.0; chunk.len() * 3],
+                        );
+                    }
+                }
+            }
+            flush_pending(&mut state).unwrap();
+            // One generated step row per site/layer.
+            state.begin_decode("step", 1);
+            for site in ["ffn_swiglu", "ffn_out"] {
+                for layer in [15, 19] {
+                    record_capture(
+                        &mut state,
+                        CaptureKey {
+                            problem_id: "long".to_string(),
+                            phase: "step".to_string(),
+                            step: 1,
+                            site: site.to_string(),
+                            layer,
+                        },
+                        site.to_string(),
+                        layer,
+                        3,
+                        1,
+                        vec![1.0; 3],
+                    );
+                }
+            }
+            flush_pending(&mut state).unwrap();
+
+            let prompt_rows: Vec<_> = state
+                .manifest
+                .iter()
+                .filter(|row| row.file.contains(".prompt."))
+                .collect();
+            let step_rows: Vec<_> = state
+                .manifest
+                .iter()
+                .filter(|row| row.file.contains(".step."))
+                .collect();
+            assert_eq!(prompt_rows.len(), 4, "one prompt row per site/layer");
+            assert_eq!(step_rows.len(), 4, "one step row per site/layer");
+            assert_eq!(state.manifest.len(), 8);
+            for row in prompt_rows {
+                assert_eq!(row.rows, tokens);
+                assert_eq!(row.row_elements, 3);
+                assert_eq!(row.prompt_tokens, tokens as u32);
+                assert_eq!(row.config_sha256, "cfg");
+                let bytes = std::fs::read(dir.path().join(&row.file)).unwrap();
+                assert_eq!(bytes.len(), tokens * 3 * 4);
+            }
+            for row in step_rows {
+                assert_eq!(row.rows, 1);
+                let bytes = std::fs::read(dir.path().join(&row.file)).unwrap();
+                assert_eq!(bytes.len(), 3 * 4);
+            }
+        }
+    }
+
+    #[test]
+    fn callback_failure_discards_pending_and_failed_receipt_is_not_consumable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = test_state(dir.path());
+        state.problem_id = "p1".to_string();
+        state.prompt_sha256 = "prompt-sha".to_string();
+        state.prompt_tokens = 801;
+        state.config_sha256 = "cfg".to_string();
+        state.seed = 42;
+        state.n_predict = 1;
+        state.begin_decode("prompt", 0);
+        record_capture(
+            &mut state,
+            key("p1", "prompt", 0),
+            "ffn_out".to_string(),
+            15,
+            3,
+            801,
+            vec![1.0; 801 * 3],
+        );
+        // A callback error aborts before publication. The producer's
+        // failure path clears pending tensors and writes a failed receipt
+        // beside whatever earlier phase files exist.
+        state.fail("ambiguous capture: ffn_out-15 appeared more than once");
+        state.pending.clear();
+        assert!(state.manifest.is_empty());
+        let manifest_path = dir.path().join("manifest.jsonl");
+        std::fs::write(&manifest_path, b"").unwrap();
+        let manifest_sha = gguf_writer::sha256_file(&manifest_path).unwrap();
+        std::fs::write(
+            dir.path().join("capture-receipt.json"),
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "status": "failed",
+                "run_error": state.errors.join("; "),
+                "manifest_sha256": manifest_sha,
+                "manifest_rows": 0,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let error = dme_harness::capture_manifest::read_manifest(&manifest_path)
+            .expect_err("a failed receipt is not consumable")
+            .to_string();
+        assert!(error.contains("not admitted"), "{error}");
+    }
+
+    #[test]
+    fn parity_fields_are_all_or_nothing_and_require_probe_rows() {
+        let manual = CapturePromptRow {
+            problem_id: "manual".to_string(),
+            prompt: "x".to_string(),
+            seed: 1,
+            n_predict: 1,
+            prompt_sha256: None,
+            prompt_tokens: None,
+            token_ids: None,
+            token_ids_sha256: None,
+            config_sha256: None,
+        };
+        assert!(!parity_fields_required(std::slice::from_ref(&manual)).unwrap());
+
+        let mut partial = manual;
+        partial.token_ids = Some(vec![1]);
+        let error = parity_fields_required(std::slice::from_ref(&partial))
+            .expect_err("partial parity fields must refuse")
+            .to_string();
+        assert!(error.contains("missing prompt_sha256"), "{error}");
+
+        let full = CapturePromptRow {
+            problem_id: "full".to_string(),
+            prompt: "x".to_string(),
+            seed: 1,
+            n_predict: 1,
+            prompt_sha256: Some(sha256_text("x")),
+            prompt_tokens: Some(1),
+            token_ids: Some(vec![1]),
+            token_ids_sha256: Some(token_ids_sha256(&[1])),
+            config_sha256: Some("cfg".to_string()),
+        };
+        assert!(parity_fields_required(std::slice::from_ref(&full)).unwrap());
+    }
+
+    #[test]
+    fn probe_token_ids_are_used_verbatim_and_count_checked() {
+        let row = CapturePromptRow {
+            problem_id: "p1".to_string(),
+            prompt: "ignored".to_string(),
+            seed: 1,
+            n_predict: 2,
+            prompt_sha256: None,
+            prompt_tokens: Some(3),
+            token_ids: Some(vec![11, 22, 33]),
+            token_ids_sha256: Some(token_ids_sha256(&[11, 22, 33])),
+            config_sha256: None,
+        };
+        let (tokens, source) = resolve_prompt_tokens(&row, || {
+            panic!("the local tokenizer must not run when probe ids are present")
+        })
+        .expect("probe ids are used");
+        assert_eq!(tokens, vec![11, 22, 33]);
+        assert_eq!(source, "probe_token_ids");
+
+        let mut wrong = row;
+        wrong.prompt_tokens = Some(4);
+        assert!(resolve_prompt_tokens(&wrong, || Ok(vec![1, 2, 3])).is_err());
+
+        let mut tampered = wrong;
+        tampered.prompt_tokens = Some(3);
+        tampered.token_ids_sha256 = Some("0".repeat(64));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prompts.jsonl");
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string(&tampered).unwrap()),
+        )
+        .unwrap();
+        let error = load_prompts(&path, None)
+            .expect_err("a changed token-id hash must fail")
+            .to_string();
+        assert!(error.contains("token_ids_sha256"), "{error}");
+
+        let manual = CapturePromptRow {
+            problem_id: "p2".to_string(),
+            prompt: "local".to_string(),
+            seed: 1,
+            n_predict: 2,
+            prompt_sha256: None,
+            prompt_tokens: Some(2),
+            token_ids: None,
+            token_ids_sha256: None,
+            config_sha256: None,
+        };
+        let (tokens, source) =
+            resolve_prompt_tokens(&manual, || Ok(vec![7, 8])).expect("local tokenizer");
+        assert_eq!(tokens, vec![7, 8]);
+        assert_eq!(source, "local_tokenizer");
     }
 
     #[test]

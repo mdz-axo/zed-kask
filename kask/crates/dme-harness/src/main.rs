@@ -27,8 +27,12 @@
 //! The pure-math legs link no inference engine. `dme-capture` is the
 //! separately built capture producer.
 
-use anyhow::{Result, bail};
-use dme_harness::{contrast, convert, edit, gguf, gguf_writer, lora, probe};
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use dme_harness::{
+    conformance, contrast, convert, edit, gate, gguf, gguf_writer, lora, probe, prompt_export,
+};
 
 fn main() {
     if let Err(e) = run() {
@@ -55,11 +59,24 @@ fn has_flag(args: &[String], name: &str) -> bool {
     args.iter().any(|a| a == name)
 }
 
+fn flag_all(args: &[String], name: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if arg == name {
+            if let Some(value) = it.next() {
+                values.push(value.clone());
+            }
+        }
+    }
+    values
+}
+
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).ok_or_else(|| {
         anyhow::anyhow!(
-            "usage: dme-harness <probe|contrast|convert|edit|lora|compose|gguf-info|summary> ..."
+            "usage: dme-harness <probe|conformance|export-prompts|verify-prompts|contrast|convert|edit|lora|lora-verify|compose|gate|gguf-info|summary> ..."
         )
     })?;
     let rest: &[String] = if args.is_empty() { &[] } else { &args[1..] };
@@ -181,10 +198,110 @@ fn run() -> Result<()> {
             let parsed = lora::load_spec(std::path::Path::new(&spec))?;
             lora::run(&parsed)
         }
+        "lora-verify" => {
+            let receipt =
+                flag(rest, "--receipt").ok_or_else(|| anyhow::anyhow!("--receipt required"))?;
+            let out = flag(rest, "--out").ok_or_else(|| anyhow::anyhow!("--out required"))?;
+            let rows: Vec<std::path::PathBuf> = flag_all(rest, "--rows")
+                .into_iter()
+                .map(std::path::PathBuf::from)
+                .collect();
+            let verified =
+                lora::verify_runtime(std::path::Path::new(&receipt), &rows, Path::new(&out))?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    verified
+                        .runtime_verification
+                        .as_ref()
+                        .context("runtime verification was not attached")?
+                )?
+            );
+            Ok(())
+        }
         "compose" => {
             let spec = flag(rest, "--spec").ok_or_else(|| anyhow::anyhow!("--spec required"))?;
             let parsed = lora::load_compose_spec(std::path::Path::new(&spec))?;
             lora::compose(&parsed)?;
+            Ok(())
+        }
+        "export-prompts" => {
+            let rows = flag(rest, "--rows").ok_or_else(|| anyhow::anyhow!("--rows required"))?;
+            let out = flag(rest, "--out").ok_or_else(|| anyhow::anyhow!("--out required"))?;
+            let n = prompt_export::export(prompt_export::ExportArgs {
+                rows: rows.into(),
+                out: out.into(),
+            })?;
+            println!("{n} prompt rows exported");
+            Ok(())
+        }
+        "verify-prompts" => {
+            let rows = flag(rest, "--rows").ok_or_else(|| anyhow::anyhow!("--rows required"))?;
+            let prompts =
+                flag(rest, "--prompts").ok_or_else(|| anyhow::anyhow!("--prompts required"))?;
+            let verified = prompt_export::verify(prompt_export::VerifyArgs {
+                rows: rows.into(),
+                prompts: prompts.into(),
+            })?;
+            println!("{}", serde_json::to_string_pretty(&verified)?);
+            Ok(())
+        }
+        "conformance" => {
+            let zero =
+                flag(rest, "--zero-rows").ok_or_else(|| anyhow::anyhow!("--zero-rows required"))?;
+            let few =
+                flag(rest, "--few-rows").ok_or_else(|| anyhow::anyhow!("--few-rows required"))?;
+            let out = flag(rest, "--out").ok_or_else(|| anyhow::anyhow!("--out required"))?;
+            let report = conformance::run(conformance::ConformanceArgs {
+                zero_shot_rows: zero.into(),
+                few_shot_rows: few.into(),
+                out: out.into(),
+                gates_dir: flag(rest, "--gates-dir")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(gate::default_gates_dir),
+            })?;
+            println!("{}", serde_json::to_string_pretty(&report.route)?);
+            Ok(())
+        }
+        "gate" => {
+            if let Some(receipt) = flag(rest, "--verify") {
+                let verified = gate::verify(std::path::Path::new(&receipt))?;
+                println!("{}", serde_json::to_string_pretty(&verified)?);
+                return Ok(());
+            }
+            let name = flag(rest, "--gate").ok_or_else(|| anyhow::anyhow!("--gate required"))?;
+            let kind = gate::GateKind::parse(&name)?;
+            let receipt_out = flag(rest, "--out")
+                .map(std::path::PathBuf::from)
+                .ok_or_else(|| anyhow::anyhow!("--out <receipt.json> required"))?;
+            let env_out = flag(rest, "--env-out")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| {
+                    std::path::PathBuf::from(format!("{}.env.json", receipt_out.display()))
+                });
+            let mut inputs = std::collections::BTreeMap::new();
+            for binding in flag_all(rest, "--input") {
+                let (role, path) = binding
+                    .split_once('=')
+                    .with_context(|| format!("--input expects role=path, got {binding:?}"))?;
+                if inputs
+                    .insert(role.to_string(), std::path::PathBuf::from(path))
+                    .is_some()
+                {
+                    bail!("duplicate --input role {role:?}");
+                }
+            }
+            let request = gate::GateRequest {
+                gate: kind,
+                inputs,
+                gates_dir: flag(rest, "--gates-dir")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(gate::default_gates_dir),
+                env_out,
+                receipt_out,
+            };
+            let result = gate::run(&request)?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
             Ok(())
         }
         other => bail!("unknown mode {other:?}"),

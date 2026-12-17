@@ -50,6 +50,42 @@ The working tree contains the `lora.rs` producer and the optional `dme-capture` 
 
 Remaining checks before an efficacy experiment: a byte-level direct-vs-adapter comparison on the F16/BF16 or Q8_0 direct-edit codecs (the current synthetic check is formula-level because the direct editor does not accept F32); adapter load and activation-capture coverage on each target architecture/site; `convert` end-to-end with embedder vectors; probe/capture token parity on the same rendered prompts; and an Ollama measurement path. None of these is implied by the format probes above. Only after the per-model controls qualify may the comparisons be registered through the experimentation MCP.
 
+## Advancement verification (2026-12-16, later HEAD)
+
+The remaining checks named above were closed or bounded as follows; none is
+an efficacy result.
+
+- **Runtime adapter verification:** `lora-verify` attaches
+  `runtime_verification` only when probe rows bind the adapter path/hash,
+  the base hash and per-request scales 0/1/2 (scale 0 is the omitted sham).
+  Verified receipts: Nanbeige 4.3 layer-15 `ffn_down`, Gemma 4 12B-IT
+  layer-0 `ffn_down`, Bonsai Q2_0 layer-0 `ffn_down`, and Inkling
+  `attn_output`. Inkling's 3-D `ffn_down_exps` remains unsupported.
+- **Byte-level codec comparison:** `lora::tests::direct_and_adapter_bytes_agree_on_f16_bf16_and_q8_0_codecs`
+  compares the direct writer's bytes with the materialized adapter
+  re-encoded through the same F16/BF16/Q8_0 codecs at scales 0/1/2,
+  asserting zero unedited changes and byte identity for the constructed
+  representable values.
+- **Long-prompt capture:** in-tree tests cover 512/2048-token chunk
+  boundaries, exact row/byte counts and one row per site/layer; a live
+  Nanbeige capture produced 802- and 2,502-token prompt rows with 8 rows
+  per prompt and exact bytes.
+- **Probe/capture token parity:** `export-prompts` carries the server
+  tokenizer's ids/count and hash plus the prompt/seed/cap/config hash;
+  `verify-prompts` checks them, and `dme-capture` decodes the exported ids
+  verbatim. A live capture used `token_source: probe_token_ids`; the prior
+  67-vs-63 local-tokenizer mismatch is no longer silently admissible.
+- **Convert:** ran on EmbeddingGemma-2 vectors and an admitted live capture
+  set; u/k/covdiag/capture/column hashes verified, the column-list
+  manifest passed pre-emit, and the dense over-cap manifest was refused
+  by DME-2.
+- **Ollama:** 0.40.21 rejects `ADAPTER`; `/api/chat` has no per-row
+  sampling/adapter echo. This is a capability gap, not a transferred
+  llama-server result.
+- **Model matrix:** `references/model-matrix-2026-12-16.md` and
+  `references/advancement-gap-register-2026-12-16.md` carry the current
+  recency decisions and per-model evidence.
+
 ## Sources
 
 Run `3a903befc64c356c` holds the extractions and resolved LoRA paper (`arXiv:2106.09685`, `cso:low-rank_adaptation`). Key URLs:

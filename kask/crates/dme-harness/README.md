@@ -19,6 +19,10 @@ own measured receipts.
 | `compose` | sequential runtime composition of already-written rank-one adapters into one rank-N adapter GGUF + a composition manifest (composite base+member binding, DME-2 projection); same-base only, no training |
 | `gguf-info` | GGUF metadata/tensor dump + sha256 |
 | `summary` | recompute a stage summary from a JSONL |
+| `gate` | run `dme-measure.jq` and a selected Lisp gate together over evidence files, retaining the env and a hash-bound receipt; `gate --verify` refuses a hand-edited env, changed inputs or a changed gate form/result |
+| `conformance` | label zero-shot/few-shot probe rows (`correct_complete-v1`), count samples and run the DME-1S gate over the measured shares; rows must carry `conformance_arm` |
+| `export-prompts` / `verify-prompts` | export capture prompt rows from probe rows (rendered prompt, seed, cap, server token ids/count and config hash) and verify an existing prompt file against them |
+| `lora-verify` | attach a machine-readable runtime receipt only after probe rows show adapter load by path and per-request scales 0/1/2 (scale 0 is the omitted sham) |
 
 The DME gates are **not** in this crate: DME-0 (config), DME-1 (route),
 DME-2 (budget), DME-3 (attribution), DME-4 (convergence) run in `lisp_eval`
@@ -67,9 +71,17 @@ server. The optional `dme-capture` binary is the one exception: it links
   dme-harness probe --gguf /path/to/model.gguf --endpoint http://127.0.0.1:8080 \
     --config config-B.json --problems gsm8k-train.jsonl --out rows.jsonl
   ```
-  The probe uses llama-server's native `/props`, `/apply-template` and
-  `/completion` routes; Ollama does not serve them. If the server was
-  started with an API key, export it as `LLAMA_API_KEY`.
+  The probe uses llama-server's native `/props`, `/apply-template`,
+  `/tokenize` and `/completion` routes; Ollama does not serve them. It
+  records requested and applied thinking modes separately (an A/B render
+  with `enable_thinking` true/false; `"unresolved"` when the template is
+  insensitive), the rendered prompt, the server tokenizer's ids/count and
+  hash, and the config hash. If the server was started with an API key,
+  export it as `LLAMA_API_KEY`. Ollama 0.40.21 rejects Modelfile
+  `ADAPTER` (`LoRA adapters are no longer supported`), and `/api/chat`
+  returns no per-row sampling/adapter echo, so the runtime-adapter
+  measurement route is a named capability gap, not a llama-server
+  equivalent.
 - **Edit** and **gguf-info** use the crate's own GGUF reader and writer
   (`src/gguf.rs`, `src/gguf_writer.rs`; single-file GGUFs).
 - **Contrast** and **convert** read activation-capture sets
@@ -92,6 +104,16 @@ server. The optional `dme-capture` binary is the one exception: it links
   ```
   `prompts.jsonl` rows look like
   `{"problem_id":"p1","prompt":"<rendered>","seed":42,"n_predict":64}`.
+  Rows produced by `export-prompts` additionally carry `prompt_sha256`,
+  `prompt_tokens`, the server `token_ids`, `token_ids_sha256` and
+  `config_sha256`. Capture of such rows requires
+  `--probe-rows <probe.jsonl>`: `dme-capture` runs the same parity
+  verification before decoding, so a changed prompt/seed/cap/token-id
+  sequence or hash fails closed even if the prompt file was re-hashed.
+  It then decodes the exported ids verbatim (`probe_token_ids`). A
+  deliberate manual capture must say so with `--allow-unbound-prompts`;
+  it records `prompt_binding: unbound_manual` and `local_tokenizer`, and
+  is not probe-parity evidence.
 - **LoRA** writes a new adapter GGUF; it does not modify the base. The
   adapter's self-parse and a llama-server load/scale probe are separate
   claims: verify `/lora-adapters`, the adapter path/hash and the

@@ -25,6 +25,8 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::receipt::{AppliedMode, ModeEvidence};
+
 /// The environment variable carrying the server's API key, when the
 /// server was started with one (llama-server's own variable name). The
 /// key reaches the harness from the environment, never argv.
@@ -95,6 +97,37 @@ pub struct CompletionResponse {
     pub tokens_predicted: u64,
     pub tokens_evaluated: u64,
     pub generation_settings: Value,
+}
+
+/// One rendered prompt with the server-side A/B evidence for the applied
+/// thinking mode.
+#[derive(Debug, Clone)]
+pub struct ObservedPrompt {
+    pub prompt: String,
+    pub applied: AppliedMode,
+    pub evidence: ModeEvidence,
+}
+
+/// The mode decision from an A/B render pair. This is the only place an
+/// applied mode is derived, and it is deliberately not a function of the
+/// requested configuration alone.
+pub fn resolve_applied_mode(
+    requested: bool,
+    requested_prompt: &str,
+    alternate_prompt: &str,
+) -> (AppliedMode, ModeEvidence) {
+    let evidence = ModeEvidence {
+        method: "llama-server /apply-template A/B render with enable_thinking true/false".into(),
+        requested_prompt_sha256: hkask_types::hashing::sha256_bytes(requested_prompt.as_bytes()),
+        alternate_prompt_sha256: hkask_types::hashing::sha256_bytes(alternate_prompt.as_bytes()),
+        template_sensitive: requested_prompt != alternate_prompt,
+    };
+    let applied = if evidence.template_sensitive {
+        AppliedMode::known(requested)
+    } else {
+        AppliedMode::unresolved()
+    };
+    (applied, evidence)
 }
 
 /// The receipts a `/props` body must carry.
@@ -202,6 +235,24 @@ impl Serving {
         Ok(body)
     }
 
+    /// Tokenize through the server's own tokenizer. The probe records these
+    /// ids so a capture can decode the exact same token sequence even when
+    /// its linked llama.cpp build tokenizes special tokens differently.
+    pub fn tokenize(&self, content: &str, add_special: bool) -> Result<Vec<i32>> {
+        let body = json!({ "content": content, "add_special": add_special });
+        let out = self.post("/tokenize", &body)?;
+        let tokens = out["tokens"]
+            .as_array()
+            .context("the /tokenize response carries tokens")?;
+        tokens
+            .iter()
+            .map(|token| {
+                let id = token.as_i64().context("a token id is an integer")?;
+                i32::try_from(id).context("a token id fits in i32")
+            })
+            .collect()
+    }
+
     /// Render the chat prompt under a config's thinking mode — the
     /// GGUF's own template through the server's `/apply-template`
     /// (the DME-0 mechanism: `enable_thinking` in
@@ -216,6 +267,26 @@ impl Serving {
             .as_str()
             .map(str::to_string)
             .context("the apply-template response carries the rendered prompt")
+    }
+
+    /// Render the prompt and establish the applied mode from server-side
+    /// evidence: the same message is rendered with `enable_thinking` and its
+    /// negation. A template-sensitive render proves the flag was consumed;
+    /// an identical render is an explicit `unresolved` mode, never a copy of
+    /// the requested configuration.
+    pub fn render_prompt_observed(
+        &self,
+        user_content: &str,
+        enable_thinking: bool,
+    ) -> Result<ObservedPrompt> {
+        let prompt = self.render_prompt(user_content, enable_thinking)?;
+        let alternate = self.render_prompt(user_content, !enable_thinking)?;
+        let (applied, evidence) = resolve_applied_mode(enable_thinking, &prompt, &alternate);
+        Ok(ObservedPrompt {
+            prompt,
+            applied,
+            evidence,
+        })
     }
 
     /// The adapters the server has loaded (`GET /lora-adapters`).
@@ -390,6 +461,35 @@ mod tests {
             "presence_penalty": 1.5, "repeat_penalty": 1.0, "seed": 7,
             "n_predict": 64, "repeat_last_n": 8192
         })
+    }
+
+    #[test]
+    fn applied_mode_is_derived_from_template_evidence_not_configuration() {
+        let (applied, evidence) =
+            resolve_applied_mode(true, "<think>on</think>", "<think></think>");
+        assert_eq!(applied, AppliedMode::known(true));
+        assert!(evidence.template_sensitive);
+        assert_ne!(
+            evidence.requested_prompt_sha256,
+            evidence.alternate_prompt_sha256
+        );
+
+        let (applied, _) = resolve_applied_mode(false, "<think></think>", "<think>on</think>");
+        assert_eq!(applied, AppliedMode::known(false));
+
+        // A template that ignores the flag cannot expose the applied mode.
+        let (applied, evidence) = resolve_applied_mode(true, "same", "same");
+        assert_eq!(applied, AppliedMode::unresolved());
+        assert!(applied.is_unresolved());
+        assert!(!evidence.template_sensitive);
+        assert_eq!(
+            serde_json::to_value(applied).unwrap(),
+            serde_json::json!("unresolved")
+        );
+        assert_eq!(
+            serde_json::to_value(AppliedMode::known(false)).unwrap(),
+            serde_json::json!(false)
+        );
     }
 
     #[test]

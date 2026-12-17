@@ -8,7 +8,7 @@
 //! `lisp_eval` at decision time over these receipts — the instrument
 //! measures, the gates decide.
 
-use crate::config::RunConfig;
+use crate::config::{ConformanceArm, RunConfig};
 use crate::problems::ProblemSet;
 use crate::receipt::{self, Counts, RunRow, StageSummary};
 use crate::serving::{CompletionRequest, LoraAdapterRef, Serving};
@@ -115,6 +115,7 @@ pub fn open_rows_file(path: &Path, append: bool) -> Result<std::fs::File> {
 pub fn run(args: ProbeArgs) -> Result<()> {
     check_rows_output(&args.out_jsonl, args.append)?;
     let cfg = RunConfig::load(&args.config)?;
+    let config_sha256 = gguf_writer::sha256_file(&args.config)?;
     let config_file: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&args.config)?)?;
     let set = ProblemSet::load(&args.problems, args.seed_base)?;
@@ -137,6 +138,7 @@ pub fn run(args: ProbeArgs) -> Result<()> {
     // Optional adapter binding: resolve the server's id by the path it
     // loaded, and hash the file the rows will name. No adapter means no
     // lookup and no adapter keys on the rows.
+    let mut lora_file_sha256: Option<String> = None;
     let lora = if let Some(manifest_path) = &args.lora_composition {
         let raw = std::fs::read_to_string(manifest_path)
             .with_context(|| format!("read composition manifest {}", manifest_path.display()))?;
@@ -165,6 +167,9 @@ pub fn run(args: ProbeArgs) -> Result<()> {
             manifest_path.display(),
             adapters.len()
         );
+        // A composition has no single adapter file; its composite binding
+        // is the row's adapter identity.
+        lora_file_sha256 = Some(binding.clone());
         Some((adapters, binding))
     } else {
         match &args.lora_adapter {
@@ -173,6 +178,7 @@ pub fn run(args: ProbeArgs) -> Result<()> {
                 let id = serving.lora_adapter_id(path)?;
                 let binding =
                     crate::lora::binding_sha256(&gguf_sha256, std::slice::from_ref(&sha256));
+                lora_file_sha256 = Some(sha256.clone());
                 eprintln!(
                     "probe: lora adapter {} id={id} scale={} sha256={sha256}",
                     path.display(),
@@ -191,6 +197,12 @@ pub fn run(args: ProbeArgs) -> Result<()> {
     };
     let lora_adapters = lora.as_ref().map(|binding| binding.0.clone());
     let lora_binding = lora.as_ref().map(|binding| binding.1.clone());
+    // Runtime-verification path binding: a single adapter's own path. The
+    // composition manifest is the path-level evidence for multi-adapter runs.
+    let lora_adapter_path = args
+        .lora_adapter
+        .as_ref()
+        .map(|path| path.display().to_string());
     let n_ctx = serving.n_ctx;
     let required = args.cap + PROMPT_HEADROOM_TOKENS;
     if n_ctx < required {
@@ -260,8 +272,11 @@ pub fn run(args: ProbeArgs) -> Result<()> {
                     .as_ref()
                     .and_then(|adapters| adapters.first())
                     .map(|adapter| adapter.scale),
-                lora_adapter_sha256: lora_binding.clone(),
+                lora_adapter_sha256: lora_file_sha256.clone(),
                 model_binding_sha256: lora_binding.clone(),
+                lora_adapter_path: lora_adapter_path.clone(),
+                config_sha256: config_sha256.clone(),
+                conformance_arm: cfg.conformance_arm,
             },
         )
         .with_context(|| format!("probe {problem_id}"))?;
@@ -337,6 +352,9 @@ struct RunFacts {
     lora_adapter_scale: Option<f32>,
     lora_adapter_sha256: Option<String>,
     model_binding_sha256: Option<String>,
+    lora_adapter_path: Option<String>,
+    config_sha256: String,
+    conformance_arm: Option<ConformanceArm>,
 }
 
 /// Running row aggregates: the one accumulation rule shared by the summary
@@ -400,11 +418,17 @@ fn probe_row(
     facts: &RunFacts,
 ) -> Result<RunRow> {
     let suffix = cfg.prompt_suffix.as_deref().unwrap_or(PROMPT_SUFFIX);
-    let user_msg = format!("{question}{suffix}");
-    let prompt = serving.render_prompt(&user_msg, cfg.enable_thinking)?;
+    let prefix = cfg.prompt_prefix.as_deref().unwrap_or("");
+    let user_msg = format!("{prefix}{question}{suffix}");
+    let observed = serving.render_prompt_observed(&user_msg, cfg.enable_thinking)?;
+    let prompt_sha256 = hkask_types::hashing::sha256_bytes(observed.prompt.as_bytes());
+    let token_ids = serving.tokenize(&observed.prompt, true)?;
+    let rendered_prompt_tokens =
+        u32::try_from(token_ids.len()).context("rendered prompt token count fits u32")?;
+    let token_ids_sha256 = receipt::token_ids_sha256(&token_ids);
 
     let request = CompletionRequest {
-        prompt,
+        prompt: observed.prompt.clone(),
         n_predict: facts.cap,
         temperature: f64::from(cfg.temperature),
         top_p: f64::from(cfg.top_p),
@@ -480,7 +504,9 @@ fn probe_row(
         tail_distinct_ratio: receipt::tail_distinct_ratio(&response.content, 256),
         cap: facts.cap,
         seed: facts.seed,
-        enable_thinking_applied: true,
+        enable_thinking_requested: cfg.enable_thinking,
+        enable_thinking_applied: observed.applied,
+        enable_thinking_evidence: observed.evidence,
         presence_penalty_applied: f64::from(cfg.presence_penalty),
         model: facts.model.clone(),
         dtype: facts.dtype.clone(),
@@ -503,6 +529,14 @@ fn probe_row(
         lora_adapter_scale: facts.lora_adapter_scale,
         lora_adapter_sha256: facts.lora_adapter_sha256.clone(),
         model_binding_sha256: facts.model_binding_sha256.clone(),
+        lora_adapter_path: facts.lora_adapter_path.clone(),
+        rendered_prompt: Some(observed.prompt),
+        rendered_prompt_sha256: Some(prompt_sha256),
+        rendered_prompt_tokens: Some(rendered_prompt_tokens),
+        rendered_prompt_token_ids: Some(token_ids),
+        rendered_prompt_token_ids_sha256: Some(token_ids_sha256),
+        config_sha256: Some(facts.config_sha256.clone()),
+        conformance_arm: facts.conformance_arm,
     })
 }
 

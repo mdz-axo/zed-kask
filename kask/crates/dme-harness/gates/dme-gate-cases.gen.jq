@@ -300,5 +300,11 @@ c("F36";"dme-3";tr([[61,"H","C"],[40,"C","H"],[99,"C","C"]]);{equals:["mostly-un
 # A single-adapter receipt carries base_sha256, not input_sha256; the chain must still link.
 c("AD9";"dme-3";(R(OKB;"base") as $b | (R(OKE;"ed") | map(. + {model_binding_sha256:"adapter",lora_adapter_id:0,lora_adapter_scale:1.0,lora_adapter_sha256:"adapter"})) as $e | gate_dme3($b; SM($b); $e; SM($e); [ARC | del(.input_sha256) | .base_sha256 = "base"]));{head:"mostly-unblocking"}),
 # The chain prefers the receipt's model_binding_sha256 over the adapter file hash.
-c("AD10";"dme-3";(R(OKB;"base") as $b | (R(OKE;"ed") | map(. + {model_binding_sha256:"adapter",lora_adapter_id:0,lora_adapter_scale:1.0,lora_adapter_sha256:"adapter"})) as $e | gate_dme3($b; SM($b); $e; SM($e); [ARC | .output_sha256 = "file" | .model_binding_sha256 = "adapter"]));{head:"mostly-unblocking"})
+c("AD10";"dme-3";(R(OKB;"base") as $b | (R(OKE;"ed") | map(. + {model_binding_sha256:"adapter",lora_adapter_id:0,lora_adapter_scale:1.0,lora_adapter_sha256:"adapter"})) as $e | gate_dme3($b; SM($b); $e; SM($e); [ARC | .output_sha256 = "file" | .model_binding_sha256 = "adapter"]));{head:"mostly-unblocking"}),
+# G1: applied-mode evidence and prompt-hash parity. Unresolved/mismatched mode blocks
+# mode-sensitive comparisons; a prompt-hash difference blocks pairing.
+c("M1";"dme-0";(d0({}; VLN) | .in.run.mode_unresolved = true);{equals:"mode-unresolved-blocks-mode-sensitive-comparison"}),
+c("M2";"dme-0";(d0({}; VLN) | .in.run.mode_mismatch = true);{equals:"mode-application-mismatch"}),
+c("M3";"dme-3";(OK3 | .in.edited.vs_base.prompt_hash_mismatch = 1);{equals:"rows-not-paired"}),
+c("M4";"dme-3";(OK3 | .in.base.mode_unresolved = true);{equals:["base-run","mode-unresolved-blocks-mode-sensitive-comparison"]})
 ]

@@ -178,7 +178,7 @@ pub struct LayerFidelity {
 /// which source produced it, its dimension, the sha256 of its resolved
 /// little-endian f32 bytes, and its mean component. dme-measure.jq's
 /// `like` reads exactly these four fields.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DirectionReceipt {
     pub source: String,
     pub dim: usize,
@@ -188,7 +188,7 @@ pub struct DirectionReceipt {
 
 /// The trigger record on the edit receipt: the kind, the input dim it
 /// lives on, and the effective per-column weight stats after whitening.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TriggerReceipt {
     pub kind: String,
     pub dim: usize,

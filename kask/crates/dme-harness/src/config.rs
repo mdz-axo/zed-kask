@@ -11,6 +11,16 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// The arm of a zero-shot/few-shot conformance probe. It is part of the run
+/// config (embedded in every row), so a conformance producer cannot relabel
+/// an arbitrary row file after the fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConformanceArm {
+    ZeroShot,
+    FewShot,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RunConfig {
     pub name: String,
@@ -29,6 +39,15 @@ pub struct RunConfig {
     /// pin a shorter instruction, but it must be identical across arms.
     #[serde(default)]
     pub prompt_suffix: Option<String>,
+    /// Optional few-shot/instruction prefix prepended before the question.
+    /// It changes the rendered prompt, so it is part of the run facts and
+    /// of the probe→capture parity binding.
+    #[serde(default)]
+    pub prompt_prefix: Option<String>,
+    /// Conformance arm label for the DME-1S producer. `None` is an ordinary
+    /// probe run, not a conformance arm.
+    #[serde(default)]
+    pub conformance_arm: Option<ConformanceArm>,
 }
 
 impl RunConfig {

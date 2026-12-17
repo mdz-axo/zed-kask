@@ -20,6 +20,8 @@
    ((not (eq (fld "summary_agrees" r) true)) (quote rows-disagree-with-harness-summary))
    ((not (and (numberp (fld "fact_sets" r)) (= (fld "fact_sets" r) 1) (is_null (fld "differs_within" r)))) (list (quote run-facts-mixed-within-a-run) (names (fld "differs_within" r))))
    ((not (and (zero (fld "facts_missing_count" r)) (is_null (fld "facts_missing" r)))) (list (quote run-facts-incomplete) (names (fld "facts_missing" r))))
+   ((eq (fld "mode_unresolved" r) true) (quote mode-unresolved-blocks-mode-sensitive-comparison))
+   ((eq (fld "mode_mismatch" r) true) (quote mode-application-mismatch))
    ((not (and (one (fld "model_files" r)) (stringp (car (fld "model_files" r))))) (quote model-file-hash-missing-or-mixed))
    ((not (counts-ok r)) (quote measurement-inconsistent))
    (t true))))

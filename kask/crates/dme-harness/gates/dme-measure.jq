@@ -4,7 +4,7 @@
 #   rows     a probe rows file (JSONL), slurped
 #   summary  the object `dme-harness summary --rows <file>` prints for that file
 #   receipts the edit receipts leading from the base file to an arm's file, in order
-def per_row: ["ts","problem_id","gold","prompt_tokens","new_tokens","wall_secs","tok_per_sec","hit_limit","extracted","extraction_via","correct","label","tail_distinct_ratio","seed","model","gguf_sha256","lora_adapter_id","lora_adapter_scale","lora_adapter_sha256","model_binding_sha256"];
+def per_row: ["ts","problem_id","gold","prompt_tokens","new_tokens","wall_secs","tok_per_sec","hit_limit","extracted","extraction_via","correct","label","tail_distinct_ratio","seed","model","gguf_sha256","lora_adapter_id","lora_adapter_scale","lora_adapter_sha256","model_binding_sha256","lora_adapter_path","rendered_prompt","rendered_prompt_sha256","enable_thinking_evidence"];
 def need: ["cap","n_ctx","dtype","param_count","engine_version","harness","penalty_last_n","config_file","server_generation_settings"];
 def cls: if .hit_limit == true and .correct == false then "h" elif .hit_limit == false and .correct == false then "w" elif .hit_limit == false and .correct == true then "c" else "x" end;
 def good: type == "object" and (.problem_id | type) == "string" and (.seed | type) == "number" and cls != "x" and .label == ({h: "hit_limit", w: "wrong_complete", c: "correct_complete"}[cls]);
@@ -34,14 +34,20 @@ def run($rows; $summary):
       differs_within: (if ($f | length) > 1 then differ($f[0]; $f[1]) else [] end),
       facts_missing: (need | map(select(. as $k | ($f[0] // {})[$k] == null))),
       model_files: $bind,
-      adapter_bindings: ([$ok[] | {id: .lora_adapter_id?, scale: .lora_adapter_scale?, sha256: .lora_adapter_sha256?} | select(.id != null)] | unique) }
+      adapter_bindings: ([$ok[] | {id: .lora_adapter_id?, scale: .lora_adapter_scale?, sha256: .lora_adapter_sha256?} | select(.id != null)] | unique),
+      # Applied-mode evidence, never the config-requested mode alone. Rows
+      # predating the A/B evidence have neither key and do not block; new
+      # rows block mode-sensitive comparisons when unresolved or mismatched.
+      mode_unresolved: ([$ok[] | select((has("enable_thinking_requested") or has("enable_thinking_evidence")) and (((.enable_thinking_requested | type) != "boolean") or ((.enable_thinking_applied | type) != "boolean")))] | length > 0),
+      mode_mismatch: ([$ok[] | select((has("enable_thinking_requested") or has("enable_thinking_evidence")) and (.enable_thinking_requested | type) == "boolean" and (.enable_thinking_applied | type) == "boolean" and .enable_thinking_requested != .enable_thinking_applied)] | length > 0) }
   | .facts_missing_count = (.facts_missing | length);
-def idx: rowlist | map(select(good)) | map({key: .problem_id, value: {s: .seed, c: cls, g: .gold, p: .prompt_tokens}}) | from_entries;
+def idx: rowlist | map(select(good)) | map({key: .problem_id, value: {s: .seed, c: cls, g: .gold, p: .prompt_tokens, h: .rendered_prompt_sha256?}}) | from_entries;
 def pair($ra; $rb): ($ra | idx) as $a | ($rb | idx) as $b | [$a | keys_unsorted[] | select($b[.] != null)] as $both
   | { paired: ($both | length),
       seed_mismatch: ([$both[] | select($a[.].s != $b[.].s)] | length),
       gold_mismatch: ([$both[] | select($a[.].g != $b[.].g)] | length),
       prompt_mismatch: ([$both[] | select($a[.].p != $b[.].p)] | length),
+      prompt_hash_mismatch: ([$both[] | select(($a[.].h | type) == "string" and ($b[.].h | type) == "string" and $a[.].h != $b[.].h)] | length),
       table: (reduce $both[] as $k ({hh:0,hw:0,hc:0,wh:0,ww:0,wc:0,ch:0,cw:0,cc:0}; .[$a[$k].c + $b[$k].c] += 1)) };
 def receipt: if type != "object" then {} else { input_sha256: (.input_sha256 // .base_sha256), output_sha256, alpha: (.alpha // 1), kind: (try .trigger.kind catch null), weight_min: (try .trigger.weight_min catch null), weight_max: (try .trigger.weight_max catch null), direction: (.direction | if type == "object" then {source, dim, sha256, mean} else null end), site: {layers, tensor, trigger},
     delta_l2: [.per_layer[]? | .edit_delta_l2?], collateral: (if (.adapter_parameters | type) == "number" then 0 else ([.per_layer[]? | .unedited_elements_changed?] | if length == 0 or any(.[]; type != "number") then null else add end) end),
@@ -100,7 +106,7 @@ def typed($t): if . == null then null elif type == $t then . else "mistyped" end
 # What the server applied (its echoed generation settings), the mode the config asked for, and the row's cap and penalty window.
 def settings($rows): ($rows | facts) as $f | if ($f | length) != 1 then {} else $f[0]
   | (.config_file | if type == "object" then . else {} end) as $c | (.server_generation_settings | if type == "object" then . else {} end) as $e
-  | { settings: { enable_thinking: $c.enable_thinking, temperature: $e.temperature, top_p: $e.top_p, top_k: $e.top_k, min_p: $e.min_p, presence_penalty: $e.presence_penalty, repetition_penalty: $e.repeat_penalty, cap: .cap, penalty_last_n: .penalty_last_n },
+  | { settings: { enable_thinking: $c.enable_thinking, enable_thinking_requested: (.enable_thinking_requested? // null), enable_thinking_applied: (.enable_thinking_applied? // null), temperature: $e.temperature, top_p: $e.top_p, top_k: $e.top_k, min_p: $e.min_p, presence_penalty: $e.presence_penalty, repetition_penalty: $e.repeat_penalty, cap: .cap, penalty_last_n: .penalty_last_n },
       card_row: ($c.card_row | if type == "object" then { row: (.row | typed("string")), source_quote: (.source_quote | typed("string")), enable_thinking: (.enable_thinking | typed("boolean")), default_enable_thinking: (.default_enable_thinking | typed("boolean")), cap: (.cap | typed("number")), penalty_last_n: (.penalty_last_n | typed("number")) } else null end) } end;
 # The value the quoted card text gives a sampling setting: `name = number` or `name: number`.
 # null when the quote does not state it; "ambiguous" when it states more than one value.

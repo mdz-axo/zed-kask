@@ -19,10 +19,16 @@ reqwest = { workspace = true, features = ["blocking", "json"] }
 thiserror = { workspace = true }
 # Same-directory temporary files for atomic no-clobber GGUF/receipt writes.
 tempfile = { workspace = true }
+# The measured-gate runner executes the same Lisp forms as `lisp_eval`.
+# dme-harness stays engine-free; hkask-lisp is the gate oracle, not a
+# parallel gate system.
+hkask-lisp.workspace = true
+# The gate runner's jq subprocess (workspace lint forbids blocking
+# std::process::Command::output).
+smol.workspace = true
 # Optional capture producer only. The library keeps `#![forbid(unsafe_code)]`;
 # the `dme-capture` binary owns the narrow FFI callback surface.
 llama-cpp-sys-2 = { workspace = true, optional = true }
-
 [features]
 capture = ["dep:llama-cpp-sys-2"]
 
@@ -31,10 +37,8 @@ name = "dme-capture"
 path = "src/bin/dme-capture.rs"
 required-features = ["capture"]
 
+
 [dev-dependencies]
-# The F030 gate-acceptance test evaluates the dme-2c/dme-2d gate functions
-# over the real receipt's dme-measure.jq `like` measurement.
-hkask-lisp.workspace = true
 
 [[bin]]
 name = "dme-harness"

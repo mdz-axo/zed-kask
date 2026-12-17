@@ -1206,6 +1206,153 @@ mod tests {
         );
     }
 
+    fn pre_emit_verdict(manifest: &serde_json::Value) -> String {
+        let form = std::fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("gates/pre-emit.lisp"),
+        )
+        .unwrap();
+        let result = hkask_lisp::eval_sandboxed_with_budget(
+            &form,
+            manifest,
+            crate::gate::MAX_STEPS,
+            crate::gate::MAX_DEPTH,
+        )
+        .expect("pre-emit form evaluates");
+        result.as_str().unwrap_or("").to_string()
+    }
+
+    /// G6: the full convert leg on an admitted capture set — exact u/k/
+    /// covdiag/capture/column hashes, the edit spec, and the pre-emit gate
+    /// accepting the real manifest and refusing each tampered shape.
+    #[test]
+    fn convert_manifest_binds_artifacts_and_passes_the_pre_emit_gate() {
+        let fixture = ConvertFixture::new(
+            "pre-emit-e2e",
+            &[
+                ("a0", vec![1.0, 0.0, 1.0]),
+                ("a1", vec![0.0, 1.0, 1.0]),
+                ("a2", vec![3.0, 1.0, 4.0]),
+            ],
+            &[1.0, 0.0, 0.0, 1.0, 3.0, 1.0],
+        );
+        let dummy_gguf = fixture.dir().join("target.gguf");
+        std::fs::write(&dummy_gguf, b"dummy").unwrap();
+        let args = fixture.write_config(serde_json::json!({
+            "vectors_dim": 2,
+            "anchors": [
+                {"id": "a0", "split": "train"},
+                {"id": "a1", "split": "train"},
+                {"id": "a2", "split": "held_out"}
+            ],
+            "site": "l_out", "layer": 12,
+            "layers": [12], "tensor": "ffn_down",
+            "alpha": 1.0, "ridge_lambda": 1.0,
+            "target_anchor_id": "a2",
+            "trigger": {"site": "l_out", "layer": 12, "problem_ids": ["a2"],
+                         "calibration_problem_ids": null},
+            "dims": {"hidden": 3, "trigger": 3},
+            "total_weights": 1000000,
+            "control": {"seed": 20261106},
+            "input_gguf": dummy_gguf.display().to_string(),
+            "output_gguf": fixture.dir().join("edited.gguf").display().to_string()
+        }));
+        run(args).expect("convert runs");
+        let out = fixture.dir().join("out");
+        let manifest: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(out.join("convert-manifest.json")).unwrap(),
+        )
+        .unwrap();
+        let gate_dir = fixture.dir().join("pre-emit-gate");
+        std::fs::create_dir_all(&gate_dir).unwrap();
+        let request = crate::gate::GateRequest {
+            gate: crate::gate::GateKind::PreEmit,
+            inputs: std::collections::BTreeMap::from([(
+                "manifest".to_string(),
+                out.join("convert-manifest.json"),
+            )]),
+            gates_dir: crate::gate::default_gates_dir(),
+            env_out: gate_dir.join("pre-emit.env.json"),
+            receipt_out: gate_dir.join("pre-emit.receipt.json"),
+        };
+        let result = crate::gate::run(&request).expect("pre-emit gate runs");
+        assert!(
+            result.as_str().is_some_and(|v| v.starts_with("ACCEPT")),
+            "the real convert manifest passes pre-emit through the gate runner"
+        );
+        assert!(
+            crate::gate::verify(&gate_dir.join("pre-emit.receipt.json")).is_ok(),
+            "the pre-emit receipt verifies"
+        );
+        // u.f32, k.f32, covdiag.f32 hashes are the files on disk.
+        for (pointer, file) in [
+            ("/u/sha256", "u.f32"),
+            ("/trigger/k/sha256", "k.f32"),
+            ("/trigger/covdiag/sha256", "covdiag.f32"),
+        ] {
+            assert_eq!(
+                manifest.pointer(pointer).and_then(|v| v.as_str()),
+                Some(gguf_writer::sha256_file(&out.join(file)).unwrap().as_str()),
+                "{pointer} must bind {file}"
+            );
+        }
+        // capture/manifest hashes and the capture file hashes.
+        assert_eq!(
+            manifest["inputs"]["capture_manifest"]["sha256"].as_str(),
+            Some(
+                gguf_writer::sha256_file(&fixture.manifest_path)
+                    .unwrap()
+                    .as_str()
+            )
+        );
+        for entry in manifest["inputs"]["capture_files"].as_array().unwrap() {
+            let file = entry["file"].as_str().unwrap();
+            assert_eq!(
+                entry["sha256"].as_str(),
+                Some(
+                    gguf_writer::sha256_file(&fixture.capture_dir.join(file))
+                        .unwrap()
+                        .as_str()
+                ),
+                "capture file {file} hash"
+            );
+        }
+        // the edit spec is the convert-emitted spec and parses.
+        let spec = crate::edit::load_spec(&out.join("edit-spec.json")).expect("spec parses");
+        assert_eq!(spec.layers, vec![12]);
+
+        for (pointer, value, needle) in [
+            ("/projected_edited_share", serde_json::json!(0.5), "DME-2"),
+            (
+                "/inputs/capture_manifest/sha256",
+                serde_json::json!(""),
+                "required sha256",
+            ),
+            (
+                "/trigger/k/sha256",
+                serde_json::json!(""),
+                "dense trigger's k or covdiag",
+            ),
+            ("/u/dim", serde_json::json!(4), "u.dim"),
+        ] {
+            let mut tampered = manifest.clone();
+            let mut parts = pointer
+                .trim_start_matches('/')
+                .split('/')
+                .collect::<Vec<_>>();
+            let last = parts.pop().unwrap();
+            let mut target = &mut tampered;
+            for part in parts {
+                target = &mut target[part];
+            }
+            target[last] = value;
+            let verdict = pre_emit_verdict(&tampered);
+            assert!(
+                verdict.contains(needle),
+                "{pointer} tamper must refuse with {needle}, got {verdict}"
+            );
+        }
+    }
+
     /// Corrective phase S2 — the explicit column-list trigger path: a
     /// ranked list round-trips into the sha-bound columns file + the
     /// spec, the manifest carries the projection (layers x hidden x
