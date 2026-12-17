@@ -97,8 +97,8 @@ narrative generation loop.
      thread recall all use `semantic_passage_for_h_mem`, including object values;
      keyword fallback remains thread-only and does not include other knowledge
      entities. Mutable rows without a supported `recall_text` remain excluded
-   - Merging, ranking by relevance only (`hkask_memory::rank_by_relevance`),
-     and injecting the top results into the model's context
+   - Merging, ranking by relevance × confidence × connectedness, and
+     injecting the top results into the model's context
    (`kask/crates/kask_bridge/src/memory.rs`)
 3. **Consolidates** on a background timer — confidence-floor cleanup only
    (`kask/crates/hkask-memory/src/consolidation_service.rs::MemoryConsolidator::consolidate`;
@@ -241,7 +241,7 @@ creation (`kask/crates/hkask-storage/src/hmem.rs:141-149`).
 | `perspective` | TEXT    | The WebID of the agent who wrote this          |
 | `visibility`  | TEXT    | `private` / `shared` / `public` (default `private`) |
 | `owner_webid` | TEXT    | The owning WebID                               |
-| `ontology`    | TEXT    | JSON blob: dual-axis anchoring (PKO process + DC state). `NOT NULL` with a CHECK mirroring `HMemOntology::is_tagged`: at least one 5W1H dimension, a `dc_type`, and a `dc_source`; `HMemStore` refuses untagged writes |
+| `ontology`    | TEXT    | JSON blob: dual-axis anchoring (PKO process + DC state) |
 | `provenance`  | TEXT    | How the value was obtained (`NOT NULL DEFAULT 'model_inference'`): `tool_observed` or `model_inference`. Surfaced in `curator_memory_recall` / `curator_semantic_search` output. |
 | `inference_provenance` | TEXT | Privacy routing mark (`NOT NULL DEFAULT 'public_provider'`): `public_provider` or `private_inference` (D100 / FR-4). |
 
@@ -272,6 +272,14 @@ stores `int8[$DIM]` exclusively (one byte per dimension, quantized via
 because a read-write open of a sealed SQLCipher database rewrites its header
 page and invalidates the seal's byte digest — bind the seal after the last
 read-write open, which federated consumers never perform: they open read-only.
+
+### `memory_links` (co-occurrence — `schema.sql:21-29`)
+
+`entity_a`, `entity_b`, `co_count`, `last_linked`, `PRIMARY KEY (entity_a,
+entity_b) WITHOUT ROWID`. Populated by `record_co_occurrence`
+(`kask/crates/hkask-memory/src/memory_store.rs`), called from the context injector after every
+non-empty recall (`kask/crates/kask_bridge/src/context_injector.rs:555@BridgeContextInjector::inject_context`, isolated per store lane so private co-occurrences land in `curator-private.db`). Read by `connectedness`
+(`kask/crates/hkask-memory/src/memory_store.rs`) as the recall-ranking salience signal.
 
 ### The entity_ref invariant
 
@@ -383,16 +391,17 @@ used two date formats and both string and object values):
 
 ### Memory Store ERD
 
-Entity-relationship diagram of the three SQLCipher tables that form the
+Entity-relationship diagram of the four SQLCipher tables that form the
 unified `MemoryStore` — the relational EAV side (`hmems`), the embedding
-metadata side (`embeddings`), and the KNN virtual table
-(`vec_embeddings`). The join key between the relational and vector sides is
-the `entity_ref` / `entity` string.
+metadata side (`embeddings`), the KNN virtual table (`vec_embeddings`), and
+the co-occurrence side (`memory_links`). The join key between the relational
+and vector sides is the `entity_ref` / `entity` string.
 
 ```mermaid
 erDiagram
     hmems ||--o{ embeddings : "entity == entity_ref"
     embeddings ||--|| vec_embeddings : "rowid"
+    hmems ||--o{ memory_links : "entity == entity_a or entity_b"
 
     hmems {
         TEXT id PK
@@ -420,6 +429,12 @@ erDiagram
     vec_embeddings {
         INTEGER rowid PK
         INT8 embedding
+    }
+    memory_links {
+        TEXT entity_a PK
+        TEXT entity_b PK
+        INTEGER co_count
+        TEXT last_linked
     }
 ```
 
