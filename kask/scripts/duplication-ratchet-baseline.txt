@@ -1,4 +1,4 @@
-3975
+4050
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -151,3 +151,23 @@
 # pair's fragments are present verbatim in the export. Reproduced by the
 # ratchet's symmetric re-scan (3975, 3975) and an independent jscpd 5.4.0
 # --absolute run with added-line overlap and fragment-presence checks.
+#
+# 2026-12-17 (batch 14): 3975 -> 4050 across the 14 commits
+# e7ad8b449a..faf169d289. This is scan-set expansion, not new duplicated
+# source. The batch modified two files that had been identical to the
+# scan base at origin/main and therefore absent from the scan set:
+# crates/terminal_view/src/terminal_view.rs (f5127e13a4) and
+# crates/workspace/src/persistence.rs (8870c0b5ed). They now enter the
+# scan set carrying their pre-existing clones. A git-archive export of
+# origin/main (scan set without those two files) reads 3975; the pair-level
+# diff against it accounts for the +75 exactly:
+# +22 terminal_view self, +53 persistence self, +1 agent_panel x
+# terminal_view, +1 command_palette x persistence, +1
+# composition_panel x persistence, +2 agent x agent-tests, -4 agent-tests
+# self, -1 kask memory/tests self. Fragment-presence checks of all 13
+# clone pairs overlapping added lines found both fragments verbatim in
+# origin/main — zero new duplicated source. Reproduced by the ratchet's
+# symmetric re-scan (4050, 4050), an independent jscpd 5.4.0 --absolute
+# run, and a scan of a git-archive export of the committed HEAD, which
+# also reads 4050 (so the reading is independent of the shared working
+# tree's in-flight edits).

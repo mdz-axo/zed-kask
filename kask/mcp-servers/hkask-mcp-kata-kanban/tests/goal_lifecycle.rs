@@ -905,7 +905,12 @@ fn retired_verdict_fields_fail_decode_and_leave_stored_bytes_unchanged() {
     let key = format!("retired-{field}");
     let store = f.store();
     store
-        .insert(&HMem::new_fixture("kanban:goal", &key, value.clone(), f.owner))
+        .insert(&HMem::new_fixture(
+            "kanban:goal",
+            &key,
+            value.clone(),
+            f.owner,
+        ))
         .expect("retired-field fixture");
     let listed = f
         .service

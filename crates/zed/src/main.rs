@@ -296,7 +296,6 @@ fn main() {
     install_panic_hook();
     STARTUP_TIME.get_or_init(|| Instant::now());
 
-
     // If this process was re-executed as a Linux sandbox helper, run that mode
     // without returning. Must run before argument parsing: the wrapped command's
     // args are appended verbatim and would otherwise be misinterpreted as Zed's

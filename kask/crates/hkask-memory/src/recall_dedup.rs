@@ -100,7 +100,12 @@ mod tests {
     use hkask_types::WebID;
 
     fn hash_of(value: serde_json::Value) -> [u8; 32] {
-        eav_hash(&HMem::new_fixture("dedup:entity", "finding", value, WebID::new()))
+        eav_hash(&HMem::new_fixture(
+            "dedup:entity",
+            "finding",
+            value,
+            WebID::new(),
+        ))
     }
 
     /// F049: canonicalization must preserve JSON types and escape string
