@@ -94,13 +94,22 @@ pub(super) fn bind_cycles(cx: &mut App, batch: bool) {
                         .await;
                 };
                 const WARM_UP: usize = 3;
-                const MEASURED: usize = 20;
+                const DEFAULT_MEASURED: usize = 20;
                 // Declared fixed idle window between the post-cycle and quiesced
                 // samples: the event loop runs freely with no audit-driven work.
                 // This is not an executor-drain witness; GPUI exposes none publicly.
                 const QUIESCENT_WINDOW: Duration = Duration::from_millis(2_000);
-                let mut sessions = std::collections::HashSet::with_capacity(3 * (WARM_UP + MEASURED));
-                let cycles = if batch { WARM_UP + MEASURED } else { 1 };
+                // Longer retention runs override the measured count with
+                // HKASK_MEMORY_AUDIT_MEASURED_CYCLES; the warm-up count is fixed.
+                let measured: usize = match std::env::var("HKASK_MEMORY_AUDIT_MEASURED_CYCLES") {
+                    Ok(value) => value
+                        .parse()
+                        .with_context(|| format!("invalid HKASK_MEMORY_AUDIT_MEASURED_CYCLES: {value}"))?,
+                    Err(std::env::VarError::NotPresent) => DEFAULT_MEASURED,
+                    Err(error) => anyhow::bail!("invalid HKASK_MEMORY_AUDIT_MEASURED_CYCLES: {error}"),
+                };
+                let mut sessions = std::collections::HashSet::with_capacity(3 * (WARM_UP + measured));
+                let cycles = if batch { WARM_UP + measured } else { 1 };
                 for cycle in 1..=cycles {
                     let phase = match (batch, cycle <= WARM_UP) {
                         (false, _) => "smoke",
