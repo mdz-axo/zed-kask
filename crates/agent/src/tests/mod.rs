@@ -326,25 +326,29 @@ impl crate::ThreadEnvironment for FakeThreadEnvironment {
     fn resume_subagent(
         &self,
         _session_id: acp_v2::SessionId,
-        _cx: &mut App,
-    ) -> Result<Rc<dyn SubagentHandle>> {
-        Ok(self
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<Rc<dyn SubagentHandle>>> {
+        Task::ready(Ok(self
             .subagent_handle
             .clone()
             .expect("Subagent handle not available on FakeThreadEnvironment")
-            as Rc<dyn SubagentHandle>)
+            as Rc<dyn SubagentHandle>))
     }
 
-    fn is_subagent_idle(&self, _session_id: acp_v2::SessionId, _cx: &mut App) -> Result<bool> {
-        Ok(!self.subagent_running.get())
+    fn is_subagent_idle(
+        &self,
+        _session_id: acp_v2::SessionId,
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<bool>> {
+        Task::ready(Ok(!self.subagent_running.get()))
     }
 
     fn load_subagent_delegation(
         &self,
         _session_id: acp_v2::SessionId,
-        _cx: &mut App,
-    ) -> Result<Option<hkask_kata_kanban::ApprovedDelegation>> {
-        Ok(self.approved_delegations.borrow().first().cloned())
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<Option<hkask_kata_kanban::ApprovedDelegation>>> {
+        Task::ready(Ok(self.approved_delegations.borrow().first().cloned()))
     }
 
     fn resume_subagent_with_delegation(
@@ -352,20 +356,24 @@ impl crate::ThreadEnvironment for FakeThreadEnvironment {
         _session_id: acp_v2::SessionId,
         delegation: hkask_kata_kanban::ApprovedDelegation,
         runtime: crate::delegation_boundary::DelegationRuntime,
-        _cx: &mut App,
-    ) -> Result<Rc<dyn SubagentHandle>> {
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<Rc<dyn SubagentHandle>>> {
         self.resumed_delegations.borrow_mut().push(delegation);
         self.delegation_runtimes.borrow_mut().push(runtime);
-        Ok(self
+        Task::ready(Ok(self
             .subagent_handle
             .clone()
             .expect("Subagent handle not available on FakeThreadEnvironment")
-            as Rc<dyn SubagentHandle>)
+            as Rc<dyn SubagentHandle>))
     }
 
-    fn cancel_subagent(&self, session_id: acp_v2::SessionId, _cx: &mut App) -> Result<()> {
+    fn cancel_subagent(
+        &self,
+        session_id: acp_v2::SessionId,
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<()>> {
         self.cancelled_subagents.borrow_mut().push(session_id);
-        Ok(())
+        Task::ready(Ok(()))
     }
 }
 
@@ -9232,7 +9240,7 @@ async fn test_subagent_tool_call_end_to_end(cx: &mut TestAppContext) {
     acp_thread.read_with(cx, |parent, _| {
         assert_eq!(
             parent.subagent(&subagent_session_id),
-            Some(&subagent_thread),
+            Some(subagent_thread.clone()),
             "the parent thread owns the spawned subagent"
         );
     });
@@ -9754,8 +9762,8 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
     });
     acp_thread.read_with(cx, |parent, _| {
         assert_eq!(
-            parent.subagents().collect::<Vec<_>>(),
-            [&subagent_acp_thread],
+            parent.subagents().collect::<Vec<_>>().as_slice(),
+            std::slice::from_ref(&subagent_acp_thread),
             "resuming keeps the one registered subagent"
         );
     });
@@ -9832,7 +9840,7 @@ async fn delegation_native_creation_and_resume(cx: &mut TestAppContext) {
         })
         .await
         .unwrap();
-    cx.update(|cx| {
+    let (root_id, other_id, parent) = cx.update(|cx| {
         let root_id = root.read(cx).session_id().clone();
         let other_id = other.read(cx).session_id().clone();
         let parent = agent.read(cx).sessions[&root_id].thread.clone();
@@ -9843,57 +9851,72 @@ async fn delegation_native_creation_and_resume(cx: &mut TestAppContext) {
                 DelegationAuthority::default()
             );
         });
-        let environment = NativeThreadEnvironment {
-            agent: agent.downgrade(),
-            thread: parent.downgrade(),
-            acp_thread: root.downgrade(),
-        };
-        assert!(
-            environment
-                .resume_subagent_thread(root_id.clone(), cx)
-                .is_err()
-        );
-        assert!(
-            environment
-                .resume_subagent_thread(other_id.clone(), cx)
-                .is_err()
-        );
-        let child = environment
-            .create_subagent_thread(
+        (root_id, other_id, parent)
+    });
+    let environment = NativeThreadEnvironment {
+        agent: agent.downgrade(),
+        thread: parent.downgrade(),
+        acp_thread: root.downgrade(),
+    };
+    let mut async_cx = cx.to_async();
+    assert!(
+        environment
+            .resume_subagent_thread(root_id.clone(), &mut async_cx)
+            .await
+            .is_err()
+    );
+    assert!(
+        environment
+            .resume_subagent_thread(other_id.clone(), &mut async_cx)
+            .await
+            .is_err()
+    );
+    let child = cx
+        .update(|cx| {
+            environment.create_subagent_thread(
                 "child".into(),
                 None,
                 crate::harness_profile::PromptVariant::Full,
                 false,
                 cx,
             )
-            .unwrap();
-        let child_thread = agent.read(cx).sessions[&child.id()].thread.clone();
-        assert_eq!(child_thread.read(cx).parent_thread_id(), Some(root_id));
-        let child_authority = child_thread.read(cx).delegation_for_child(cx);
-        assert_ne!(child_authority, DelegationAuthority::default());
-        let mut inherited = child_authority.clone();
-        inherited.intersect(&parent.read(cx).delegation_for_child(cx));
-        assert_eq!(child_authority, inherited);
-        parent.update(cx, |thread, cx| {
-            thread.restrict_delegation(DelegationAuthority::default(), cx);
-        });
-        assert!(environment.resume_subagent_thread(child.id(), cx).is_ok());
-        assert_eq!(
-            child_thread.read(cx).delegation_for_child(cx),
-            DelegationAuthority::default()
-        );
-        let other_parent = agent.read(cx).sessions[&other_id].thread.clone();
-        let other_environment = NativeThreadEnvironment {
-            agent: agent.downgrade(),
-            thread: other_parent.downgrade(),
-            acp_thread: other.downgrade(),
-        };
-        assert!(
-            other_environment
-                .resume_subagent_thread(child.id(), cx)
-                .is_err()
-        );
+        })
+        .unwrap();
+    let child_thread = agent.read_with(cx, |agent, _| agent.sessions[&child.id()].thread.clone());
+    assert_eq!(
+        child_thread.read_with(cx, |thread, _| thread.parent_thread_id()),
+        Some(root_id)
+    );
+    let child_authority = child_thread.read_with(cx, |thread, cx| thread.delegation_for_child(cx));
+    assert_ne!(child_authority, DelegationAuthority::default());
+    let mut inherited = child_authority.clone();
+    inherited.intersect(&parent.read_with(cx, |thread, cx| thread.delegation_for_child(cx)));
+    assert_eq!(child_authority, inherited);
+    parent.update(cx, |thread, cx| {
+        thread.restrict_delegation(DelegationAuthority::default(), cx);
     });
+    assert!(
+        environment
+            .resume_subagent_thread(child.id(), &mut async_cx)
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        child_thread.read_with(cx, |thread, cx| thread.delegation_for_child(cx)),
+        DelegationAuthority::default()
+    );
+    let other_parent = agent.read_with(cx, |agent, _| agent.sessions[&other_id].thread.clone());
+    let other_environment = NativeThreadEnvironment {
+        agent: agent.downgrade(),
+        thread: other_parent.downgrade(),
+        acp_thread: other.downgrade(),
+    };
+    assert!(
+        other_environment
+            .resume_subagent_thread(child.id(), &mut async_cx)
+            .await
+            .is_err()
+    );
 }
 
 /// expect: [P1] sibling host receives actual parent authority, not request-supplied grants.
@@ -10622,11 +10645,11 @@ async fn test_subagent_auto_compaction(cx: &mut TestAppContext) {
     assert_eq!(send.await.unwrap(), "subagent answer");
     test.assert_stopped(cx);
 
-    let handle = cx
-        .update(|cx| {
-            test.environment
-                .resume_subagent_thread(test.handle.id(), cx)
-        })
+    let mut async_cx = cx.to_async();
+    let handle = test
+        .environment
+        .resume_subagent_thread(test.handle.id(), &mut async_cx)
+        .await
         .unwrap();
     assert_eq!(handle.id(), test.handle.id());
     let send = cx.update(|cx| handle.send("follow-up task".to_string(), &cx.to_async()));
@@ -10799,13 +10822,26 @@ async fn test_subagent_context_window_warning(cx: &mut TestAppContext) {
         "tool call should have Failed status, got:\n{markdown}"
     );
 
-    // Verify the subagent session still exists (can be resumed)
-    agent.read_with(cx, |agent, _cx| {
-        assert!(
-            agent.sessions.contains_key(&subagent_session_id),
-            "subagent session should still exist for potential resume"
-        );
-    });
+    // The subagent's AcpThread was released with the tool call's handle, so
+    // the session is no longer resident. It must still be resumable from the
+    // threads database.
+    assert!(
+        !agent.read_with(cx, |agent, _cx| agent
+            .sessions
+            .contains_key(&subagent_session_id)),
+        "subagent session should be released with its last strong owner"
+    );
+    let environment = NativeThreadEnvironment {
+        agent: agent.downgrade(),
+        thread: thread.downgrade(),
+        acp_thread: acp_thread.downgrade(),
+    };
+    let mut async_cx = cx.to_async();
+    let handle = environment
+        .resume_subagent_thread(subagent_session_id.clone(), &mut async_cx)
+        .await
+        .expect("subagent session should be resumable after release");
+    assert_eq!(handle.id(), subagent_session_id);
 }
 
 #[gpui::test]

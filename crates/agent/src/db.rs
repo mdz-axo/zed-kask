@@ -195,6 +195,11 @@ pub struct DbThread {
     /// fail-open (the routing gate fails closed on load).
     #[serde(default)]
     pub private_inference_marked: bool,
+    /// Monotonic: any private provenance has touched this thread. Separate
+    /// from the current routing mark so the one-way private latch survives
+    /// truncation and reload.
+    #[serde(default)]
+    pub private_history_seen: bool,
     /// Per-turn verified execution provenance (`provider`, `model`, `private`,
     /// optional `memory_status`), keyed by user message ID.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -254,6 +259,8 @@ pub struct SharedThread {
     /// gate on load instead of silently running on a public provider.
     #[serde(default)]
     pub private_inference_marked: bool,
+    #[serde(default)]
+    pub private_history_seen: bool,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub request_provenance: HashMap<acp_thread::ClientUserMessageId, acp_thread::RequestProvenance>,
     pub version: String,
@@ -270,6 +277,7 @@ impl SharedThread {
             model: thread.model.clone(),
             delegation_authority: thread.delegation_authority.clone(),
             private_inference_marked: thread.private_inference_marked,
+            private_history_seen: thread.private_history_seen,
             request_provenance: thread.request_provenance.clone(),
             version: Self::VERSION.to_string(),
         }
@@ -302,6 +310,7 @@ impl SharedThread {
             sandbox_grants: DbSandboxGrants::default(),
             delegation_authority: self.delegation_authority,
             private_inference_marked: self.private_inference_marked,
+            private_history_seen: self.private_history_seen,
             request_provenance: self.request_provenance,
         }
     }
@@ -496,6 +505,7 @@ impl DbThread {
             // zed-kask: D100 — the agent-1 legacy format predates the
             // privacy mark; an upgraded thread starts unmarked.
             private_inference_marked: false,
+            private_history_seen: false,
             request_provenance: HashMap::default(),
         })
     }
@@ -1806,6 +1816,7 @@ mod tests {
                 "a/read".into()
             ])),
             private_inference_marked: false,
+            private_history_seen: false,
             request_provenance: HashMap::default(),
             version: SharedThread::VERSION.to_string(),
         };
@@ -2029,6 +2040,7 @@ mod tests {
             sandbox_grants: DbSandboxGrants::default(),
             delegation_authority: None,
             private_inference_marked: false,
+            private_history_seen: false,
             request_provenance: HashMap::default(),
         }
     }

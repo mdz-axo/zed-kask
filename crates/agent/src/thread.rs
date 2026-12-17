@@ -1317,11 +1317,11 @@ pub trait ThreadEnvironment {
     fn resume_subagent(
         &self,
         _session_id: acp_v2::SessionId,
-        _cx: &mut App,
-    ) -> Result<Rc<dyn SubagentHandle>> {
-        Err(anyhow::anyhow!(
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<Rc<dyn SubagentHandle>>> {
+        Task::ready(Err(anyhow::anyhow!(
             "Resuming subagent sessions is not supported"
-        ))
+        )))
     }
 
     /// Load the native-approved bundle persisted on a durable child thread.
@@ -1330,15 +1330,19 @@ pub trait ThreadEnvironment {
     fn load_subagent_delegation(
         &self,
         _session_id: acp_v2::SessionId,
-        _cx: &mut App,
-    ) -> Result<Option<hkask_kata_kanban::ApprovedDelegation>> {
-        Ok(None)
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<Option<hkask_kata_kanban::ApprovedDelegation>>> {
+        Task::ready(Ok(None))
     }
 
     /// Whether the child has no running turn. Resume must not start a second
     /// concurrent turn on a still-running child.
-    fn is_subagent_idle(&self, _session_id: acp_v2::SessionId, _cx: &mut App) -> Result<bool> {
-        Ok(true)
+    fn is_subagent_idle(
+        &self,
+        _session_id: acp_v2::SessionId,
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<bool>> {
+        Task::ready(Ok(true))
     }
 
     /// Resume a durable child with its exact approved authority binding.
@@ -1349,19 +1353,23 @@ pub trait ThreadEnvironment {
         _session_id: acp_v2::SessionId,
         _delegation: hkask_kata_kanban::ApprovedDelegation,
         _runtime: crate::delegation_boundary::DelegationRuntime,
-        _cx: &mut App,
-    ) -> Result<Rc<dyn SubagentHandle>> {
-        Err(anyhow::anyhow!(
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<Rc<dyn SubagentHandle>>> {
+        Task::ready(Err(anyhow::anyhow!(
             "Resuming an approved durable delegation is not supported"
-        ))
+        )))
     }
 
     /// Cancel an active child by session id. Used by supersession and
     /// revocation; the default refuses rather than silently leaving it running.
-    fn cancel_subagent(&self, _session_id: acp_v2::SessionId, _cx: &mut App) -> Result<()> {
-        Err(anyhow::anyhow!(
+    fn cancel_subagent(
+        &self,
+        _session_id: acp_v2::SessionId,
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<()>> {
+        Task::ready(Err(anyhow::anyhow!(
             "Cancelling a durable subagent is not supported"
-        ))
+        )))
     }
 
     /// Creates an independent sibling thread visible in the agent sidebar.
@@ -2594,6 +2602,7 @@ impl Thread {
             kask.set_private_inference(true);
         }
         kask.restore_request_provenance(db_thread.request_provenance);
+        kask.set_private_history_seen(db_thread.private_history_seen);
         rehydrate_spillover_vault_from_db_messages(&kask, &db_thread.messages);
         let model = if kask.is_private_inference() {
             match &model {
@@ -2792,6 +2801,7 @@ impl Thread {
             sandboxed_terminal_temp_dir: self.sandboxed_terminal_temp_dir.clone(),
             sandbox_grants: self.sandbox_grants.borrow().to_db(),
             private_inference_marked: self.kask.is_private_inference(),
+            private_history_seen: self.kask.private_history_seen(),
             agent_id: self.kask.agent_id().clone(),
             request_provenance: self.kask.request_provenance_map().clone(),
         };
@@ -3663,7 +3673,6 @@ impl Thread {
         let Some(last_user_message) = self.last_user_message() else {
             return;
         };
-
         self.request_token_usage
             .insert(last_user_message.id.clone(), usage);
         cx.emit(TokenUsageUpdated(self.latest_token_usage()));
@@ -3694,14 +3703,27 @@ impl Thread {
 
     fn remove_messages_from(&mut self, ix: usize) {
         let ix = ix.min(self.messages.len());
+        let mut removed_user_message_ids = HashSet::default();
+        let mut removed_tool_use_ids = HashSet::default();
         for message in self.messages.drain(ix..) {
             match &*message {
                 Message::User(message) => {
                     self.request_token_usage.remove(&message.id);
+                    removed_user_message_ids.insert(message.id.clone());
                 }
-                Message::Agent(_) | Message::Resume | Message::Compaction(_) => {}
+                Message::Agent(message) => {
+                    for content in &message.content {
+                        if let AgentMessageContent::ToolUse(tool_use) = content {
+                            removed_tool_use_ids.insert(tool_use.id.clone());
+                        }
+                    }
+                    removed_tool_use_ids.extend(message.tool_results.keys().cloned());
+                }
+                Message::Resume | Message::Compaction(_) => {}
             }
         }
+        self.kask
+            .prune_for_removed_messages(&removed_user_message_ids, &removed_tool_use_ids);
         self.context_usage = context_usage_from_history(&self.messages, &self.request_token_usage);
     }
 
@@ -9841,7 +9863,7 @@ pub(crate) fn rehydrate_spillover_vault_from_db_messages(
 /// id, never from tool arguments, so a model cannot spoof it. The agent
 /// dimension makes metering/regulation identity agent-scoped; the session
 /// dimension preserves per-thread attribution.
-fn native_thread_calling_actor(
+pub(crate) fn native_thread_calling_actor(
     session_id: &acp_v2::SessionId,
     agent_id: &AgentId,
 ) -> hkask_types::WebID {
@@ -16709,10 +16731,7 @@ mod tests {
 
         let request_texts = request_texts_after_system(&request_messages);
         assert_eq!(request_texts.len(), 5);
-        assert_eq!(
-            request_texts[0],
-            summary_request_text("summary context")
-        );
+        assert_eq!(request_texts[0], summary_request_text("summary context"));
         assert_eq!(
             request_texts[1],
             format!(

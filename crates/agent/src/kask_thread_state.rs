@@ -41,7 +41,7 @@ use std::task::{Context as TaskContext, Poll};
 
 use acp_thread::{ClientUserMessageId, RequestProvenance};
 use agent_client_protocol::v2::schema as acp_v2;
-use collections::HashMap;
+use collections::{HashMap, HashSet};
 use futures::channel::oneshot;
 use gpui::SharedString;
 use hkask_types::ifc::{IfcCallContext, IngressMark, TaintSource, ToolOrigin, TurnTaint};
@@ -123,6 +123,10 @@ pub(crate) struct KaskThreadState {
     // the most recent turn's provenance for direct inspection.
     request_provenance: HashMap<ClientUserMessageId, RequestProvenance>,
     latest_provenance: Option<RequestProvenance>,
+    /// Monotonic: any private provenance has touched this thread. Kept
+    /// separate from the prunable map so the one-way private latch survives
+    /// truncation and reload.
+    private_history_seen: bool,
 
     // Session-scoped RAII elicitation hold barrier: serializes overlapping
     // human ActionChoice / Elicitation / mandatory PermissionGrant modals in
@@ -150,6 +154,8 @@ pub(crate) struct KaskThreadState {
     // unquarantined planner turns.
     ifc_provenance_prototype: bool,
     ifc_prototype_session: bool,
+    /// Tool-result values persist across turns so their handles stay
+    /// resolvable; injected-memory values are dropped at each turn start.
     ifc_values: ValueStore,
 
     // S3 durable-delegation runtime. Present only on a child that was
@@ -191,6 +197,7 @@ impl KaskThreadState {
             private_inference: false,
             request_provenance: HashMap::default(),
             latest_provenance: None,
+            private_history_seen: false,
             elicitation_barrier: ElicitationHoldBarrier::new(),
             spillover_vault: hkask_condenser::spillover::SpilloverVault::new(),
             ifc_enabled: false,
@@ -247,6 +254,7 @@ impl KaskThreadState {
         self.ifc_enabled = enabled;
         self.ifc_provenance_prototype = false;
         self.ifc_turn_taint.clear();
+        self.ifc_values.clear_memory_values();
     }
 
     /// Begin a turn for the N1 experimental path. The prototype is
@@ -324,6 +332,22 @@ impl KaskThreadState {
 
     pub(crate) fn ifc_value_store_snapshot(&self) -> ValueStore {
         self.ifc_values.clone()
+    }
+
+    /// Drop provenance/IFC state for messages and tool uses that were removed
+    /// from the transcript. Called by `Thread::remove_messages_from`.
+    pub(crate) fn prune_for_removed_messages(
+        &mut self,
+        user_message_ids: &HashSet<ClientUserMessageId>,
+        tool_use_ids: &HashSet<LanguageModelToolUseId>,
+    ) {
+        self.request_provenance
+            .retain(|id, _| !user_message_ids.contains(id));
+        self.ifc_tool_marks
+            .retain(|id, _| !tool_use_ids.contains(id));
+        self.ifc_tool_origins
+            .retain(|id, _| !tool_use_ids.contains(id));
+        self.ifc_values.remove_tool_results(tool_use_ids);
     }
 
     /// Attach a label to a stored tool result. Storing does not taint.
@@ -696,8 +720,17 @@ impl KaskThreadState {
     }
 
     /// Whether any recorded turn provenance on this thread was private.
+    pub(crate) fn private_history_seen(&self) -> bool {
+        self.private_history_seen
+    }
+
+    pub(crate) fn set_private_history_seen(&mut self, seen: bool) {
+        self.private_history_seen |= seen;
+    }
+
     pub(crate) fn has_private_history(&self) -> bool {
-        self.request_provenance.values().any(|p| p.private)
+        self.private_history_seen
+            || self.request_provenance.values().any(|p| p.private)
             || self.latest_provenance.as_ref().is_some_and(|p| p.private)
     }
 
@@ -728,6 +761,9 @@ impl KaskThreadState {
         user_message_id: Option<&ClientUserMessageId>,
         provenance: RequestProvenance,
     ) {
+        if provenance.private {
+            self.private_history_seen = true;
+        }
         if let Some(id) = user_message_id {
             self.request_provenance
                 .insert(id.clone(), provenance.clone());
@@ -784,6 +820,7 @@ impl KaskThreadState {
         &mut self,
         map: HashMap<ClientUserMessageId, RequestProvenance>,
     ) {
+        self.private_history_seen |= map.values().any(|provenance| provenance.private);
         self.latest_provenance = map.values().last().cloned();
         self.request_provenance = map;
     }
@@ -833,6 +870,7 @@ impl KaskThreadState {
             state.agent_static_context = parent.agent_static_context.clone();
         }
         state.private_inference = parent.private_inference;
+        state.private_history_seen = parent.private_history_seen;
         state.spillover_vault = parent.spillover_vault.clone();
         state
     }

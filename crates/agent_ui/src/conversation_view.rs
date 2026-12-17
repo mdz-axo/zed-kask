@@ -304,11 +304,16 @@ impl ProfileProvider for Entity<agent::Thread> {
 
 #[derive(Default)]
 pub(crate) struct Conversation {
+    /// Strong, but explicitly lifecycle-managed: `unregister_thread` removes
+    /// the entry when the session's UI is released. Permission requests borrow
+    /// from these entities, so the map cannot hold weak references.
     threads: HashMap<acp_v2::SessionId, Entity<AcpThread>>,
     permission_requests: IndexMap<acp_v2::SessionId, Vec<PermissionRequestId>>,
     permission_selections: HashMap<PermissionRequestId, thread_view::PermissionSelection>,
     elicitation_requests: IndexMap<acp_v2::SessionId, Vec<ElicitationEntryId>>,
-    subscriptions: Vec<Subscription>,
+    /// One subscription per registered thread, so a released thread's
+    /// subscription can be dropped with it.
+    subscriptions: HashMap<acp_v2::SessionId, Subscription>,
     updated_at: Option<Instant>,
 }
 
@@ -379,8 +384,22 @@ impl Conversation {
                 this.updated_at = Some(Instant::now());
             }
         });
-        self.subscriptions.push(subscription);
+        self.subscriptions.insert(session_id.clone(), subscription);
         self.threads.insert(session_id, thread);
+        cx.notify();
+    }
+
+    /// Drop a thread's routing state and subscription. Called when the
+    /// session's UI is released; the session registry owns the thread itself.
+    pub fn unregister_thread(&mut self, session_id: &acp_v2::SessionId, cx: &mut Context<Self>) {
+        self.threads.remove(session_id);
+        self.subscriptions.remove(session_id);
+        if let Some(request_ids) = self.permission_requests.shift_remove(session_id) {
+            for request_id in request_ids {
+                self.permission_selections.remove(&request_id);
+            }
+        }
+        self.elicitation_requests.shift_remove(session_id);
         cx.notify();
     }
 
@@ -967,11 +986,22 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(connected) = self.as_connected_mut() else {
-            return;
+        let previous_id = {
+            let Some(connected) = self.as_connected_mut() else {
+                return;
+            };
+            let previous_id = connected.active_id.clone();
+            connected.navigate_to_thread(session_id.clone());
+            previous_id
         };
-
-        connected.navigate_to_thread(session_id);
+        // Leaving an idle subagent releases its view; the active view itself
+        // is never removed out from under the user.
+        if let Some(previous_id) = previous_id
+            && previous_id != session_id
+            && self.is_idle_subagent(&previous_id, cx)
+        {
+            self.remove_subagent_thread(&previous_id, cx);
+        }
         if let Some(view) = self.active_thread() {
             view.read(cx).activation_focus_handle(cx).focus(window, cx);
         }
@@ -1007,6 +1037,9 @@ pub struct ConnectedServerState {
     deferred_start: Option<DeferredSessionStart>,
     active_id: Option<acp_v2::SessionId>,
     pub(crate) threads: HashMap<acp_v2::SessionId, Entity<ThreadView>>,
+    /// Per-subagent idle subscriptions. Removed with the ThreadView so a
+    /// released subagent's AcpThread can drop.
+    thread_subscriptions: HashMap<acp_v2::SessionId, Subscription>,
     connection: Rc<dyn AgentConnection>,
     conversation: Entity<Conversation>,
     _request_elicitation_subscription: Option<Subscription>,
@@ -1600,6 +1633,7 @@ impl ConversationView {
                                 deferred_start: None,
                                 active_id: Some(root_session_id.clone()),
                                 threads: HashMap::from_iter([(root_session_id, current)]),
+                                thread_subscriptions: HashMap::default(),
                                 conversation,
                                 _request_elicitation_subscription: request_elicitation_subscription,
                             }),
@@ -1948,6 +1982,7 @@ impl ConversationView {
                         deferred_start,
                         active_id: None,
                         threads: HashMap::default(),
+                        thread_subscriptions: HashMap::default(),
                         connection,
                         conversation: cx.new(|_cx| Conversation::default()),
                         _request_elicitation_subscription: request_elicitation_subscription,
@@ -2150,7 +2185,7 @@ impl ConversationView {
                 }
             }
             AcpThreadEvent::SubagentSpawned(subagent_session_id) => {
-                if let Some(subagent) = thread.read(cx).subagent(subagent_session_id).cloned() {
+                if let Some(subagent) = thread.read(cx).subagent(subagent_session_id) {
                     self.add_subagent_thread_view(subagent, window, cx);
                 }
             }
@@ -2630,11 +2665,7 @@ impl ConversationView {
         else {
             return;
         };
-        let subagents = parent_thread
-            .read(cx)
-            .subagents()
-            .cloned()
-            .collect::<Vec<_>>();
+        let subagents = parent_thread.read(cx).subagents().collect::<Vec<_>>();
         for subagent in subagents {
             self.add_subagent_thread_view(subagent, window, cx);
         }
@@ -2643,7 +2674,7 @@ impl ConversationView {
                 .cloned()
                 .collect::<Vec<_>>();
         for subagent_id in referenced_subagent_ids {
-            self.load_subagent_session(subagent_id, parent_session_id.clone(), cx);
+            self.load_subagent_session(subagent_id, parent_session_id.clone(), window, cx);
         }
     }
 
@@ -2664,10 +2695,60 @@ impl ConversationView {
         conversation.update(cx, |conversation, cx| {
             conversation.register_thread(subagent.clone(), cx);
         });
+        let subscription = cx.subscribe(&subagent, move |this, thread, event, cx| {
+            if matches!(event, AcpThreadEvent::ActivityConfirmedIdle) {
+                let (session_id, idle) = {
+                    let thread = thread.read(cx);
+                    (thread.session_id().clone(), thread.is_idle_for_retention())
+                };
+                if idle {
+                    // The subscription already holds the ConversationView
+                    // update; re-entering it through a weak handle panics.
+                    this.remove_subagent_thread(&session_id, cx);
+                }
+            }
+        });
         let view = self.new_thread_view(subagent, conversation, false, None, window, cx);
         if let Some(connected) = self.as_connected_mut() {
-            connected.threads.insert(subagent_session_id, view);
+            connected.threads.insert(subagent_session_id.clone(), view);
+            connected
+                .thread_subscriptions
+                .insert(subagent_session_id, subscription);
         }
+    }
+
+    fn is_idle_subagent(&self, session_id: &acp_v2::SessionId, cx: &App) -> bool {
+        let Some(connected) = self.as_connected() else {
+            return false;
+        };
+        // Read the AcpThread from the conversation map, not through the
+        // ThreadView: navigation can run while that view is being updated.
+        let conversation = connected.conversation.read(cx);
+        let Some(thread) = conversation.threads.get(session_id) else {
+            return false;
+        };
+        let thread = thread.read(cx);
+        thread.subagent_association().is_some() && thread.is_idle_for_retention()
+    }
+
+    /// Drop a subagent's ThreadView and routing state. The session registry
+    /// releases the underlying Thread; the card falls back to its tool-call
+    /// data once the live view is gone. The active view is kept until the
+    /// user navigates away from it.
+    fn remove_subagent_thread(&mut self, session_id: &acp_v2::SessionId, cx: &mut Context<Self>) {
+        let Some(connected) = self.as_connected_mut() else {
+            return;
+        };
+        if connected.active_id.as_ref() == Some(session_id) {
+            return;
+        }
+        connected.threads.remove(session_id);
+        connected.thread_subscriptions.remove(session_id);
+        let conversation = connected.conversation.clone();
+        conversation.update(cx, |conversation, cx| {
+            conversation.unregister_thread(session_id, cx)
+        });
+        cx.notify();
     }
 
     /// Restores a child session that a tool call references but its parent does not
@@ -2679,6 +2760,7 @@ impl ConversationView {
         &mut self,
         subagent_id: acp_v2::SessionId,
         parent_session_id: acp_v2::SessionId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(connected) = self.as_connected() else {
@@ -2715,14 +2797,21 @@ impl ConversationView {
         );
 
         let parent_thread = parent_thread.downgrade();
-        cx.spawn(async move |_, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let subagent_thread = subagent_thread_task.await?;
-            let registered = parent_thread.update(cx, |parent_thread, cx| {
-                parent_thread.register_subagent(subagent_thread, cx);
-            });
-            if registered.is_err() {
-                log::debug!("Subagent parent was released while its session loaded");
-            }
+            this.update_in(cx, |this, window, cx| {
+                let registered = parent_thread.update(cx, |parent_thread, cx| {
+                    parent_thread.register_subagent(subagent_thread.clone(), cx);
+                });
+                if registered.is_err() {
+                    log::debug!("Subagent parent was released while its session loaded");
+                    return;
+                }
+                // The parent registry is weak, so the loaded child needs the
+                // view's strong ownership immediately; the SubagentSpawned
+                // event alone can arrive after this local handle is dropped.
+                this.add_subagent_thread_view(subagent_thread, window, cx);
+            })?;
             anyhow::Ok(())
         })
         .detach_and_log_err(cx);
@@ -7651,6 +7740,62 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
+    async fn test_idle_subagent_view_is_kept_while_active_and_released_on_navigation(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+        let connection = StubAgentConnection::new();
+        let (conversation_view, cx) =
+            setup_conversation_view(StubAgentServer::new(connection.clone()), cx).await;
+        let root =
+            active_thread(&conversation_view, cx).read_with(cx, |view, _| view.thread.clone());
+        let root_session_id = root.read_with(cx, |thread, _| thread.session_id().clone());
+        let child_session_id = acp_v2::SessionId::new("child");
+        let child = conversation_view.update(cx, |view, cx| {
+            let child = create_test_acp_thread(
+                Some(root_session_id.clone()),
+                "child",
+                Rc::new(connection.clone()),
+                view.project.clone(),
+                cx,
+            );
+            child.update(cx, |child, _| {
+                child.set_subagent_association(Default::default());
+            });
+            child
+        });
+        root.update(cx, |root, cx| root.register_subagent(child.clone(), cx));
+        cx.run_until_parked();
+
+        conversation_view.update_in(cx, |view, window, cx| {
+            view.navigate_to_thread(child_session_id.clone(), window, cx);
+        });
+        cx.run_until_parked();
+        assert!(
+            conversation_view
+                .read_with(cx, |view, _| view.thread_view(&child_session_id).is_some())
+        );
+
+        child.update(cx, |_, cx| cx.emit(AcpThreadEvent::ActivityConfirmedIdle));
+        cx.run_until_parked();
+        assert!(
+            conversation_view
+                .read_with(cx, |view, _| view.thread_view(&child_session_id).is_some()),
+            "the active subagent view must not be removed out from under the user"
+        );
+
+        conversation_view.update_in(cx, |view, window, cx| {
+            view.navigate_to_thread(root_session_id, window, cx);
+        });
+        cx.run_until_parked();
+        assert!(
+            conversation_view
+                .read_with(cx, |view, _| view.thread_view(&child_session_id).is_none()),
+            "leaving an idle subagent should release its view"
+        );
+    }
+
+    #[gpui::test]
     async fn test_subagent_card_state_follows_the_spawn_tool_call(cx: &mut TestAppContext) {
         use super::subagent_card::{SubagentCardState, SubagentEntries, SubagentStatus};
 
@@ -8005,8 +8150,8 @@ pub(crate) mod tests {
             let root_session_id = active_thread(&conversation_view, cx)
                 .read_with(cx, |view, _| view.session_id.clone());
             let referenced = acp_v2::SessionId::new("referenced");
-            conversation_view.update(cx, |view, cx| {
-                view.load_subagent_session(referenced.clone(), root_session_id, cx);
+            conversation_view.update_in(cx, |view, window, cx| {
+                view.load_subagent_session(referenced.clone(), root_session_id, window, cx);
             });
             cx.run_until_parked();
             assert_eq!(
@@ -8040,11 +8185,12 @@ pub(crate) mod tests {
             })
         });
 
-        conversation_view.update(cx, |view, cx| {
+        conversation_view.update_in(cx, |view, window, cx| {
             for _ in 0..2 {
                 view.load_subagent_session(
                     subagent_session_id.clone(),
                     root_session_id.clone(),
+                    window,
                     cx,
                 );
             }
@@ -8082,8 +8228,13 @@ pub(crate) mod tests {
             active_thread(&conversation_view, cx).read_with(cx, |view, _| view.thread.clone());
         let root_session_id = root_thread.read_with(cx, |thread, _| thread.session_id().clone());
         let other_session_id = acp_v2::SessionId::new("other-session");
-        conversation_view.update(cx, |view, cx| {
-            view.load_subagent_session(other_session_id.clone(), root_session_id.clone(), cx);
+        conversation_view.update_in(cx, |view, window, cx| {
+            view.load_subagent_session(
+                other_session_id.clone(),
+                root_session_id.clone(),
+                window,
+                cx,
+            );
         });
         cx.run_until_parked();
 

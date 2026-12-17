@@ -653,6 +653,11 @@ impl CyberneticsLoop {
             .await
     }
 
+    /// Remove an agent's call cap and override when its session is released.
+    pub async fn release_call_cap(&self, agent: WebID) {
+        self.call_cap_manager.read().await.remove(&agent).await;
+    }
+
     /// Called during sense() so directives are applied before computing actions.
     ///
     /// expect: "The system enforces homeostatic self-regulation through the five-phase cybernetic cycle"

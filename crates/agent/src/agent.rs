@@ -54,6 +54,18 @@ pub fn verify_threads_database(path: &std::path::Path) -> anyhow::Result<usize> 
 pub use global_skills::*;
 use hkask_types::process_global::ProcessGlobal;
 use itertools::Itertools;
+
+/// Called when a native session is released, with the per-thread WebID it used
+/// for metering and IFC context. The composition root wires this to the
+/// governed runtime so per-thread call-cap entries are removed with the
+/// session. Re-settable like the other composition-root hooks.
+pub type ThreadReleaseHook =
+    std::sync::Arc<dyn Fn(hkask_types::WebID, &mut App) + Send + Sync + 'static>;
+static THREAD_RELEASE_HOOK: ProcessGlobal<ThreadReleaseHook> = ProcessGlobal::new();
+
+pub fn set_thread_release_hook(hook: ThreadReleaseHook) {
+    THREAD_RELEASE_HOOK.set(Some(hook));
+}
 pub use native_agent_server::NativeAgentServer;
 use parking_lot::Mutex;
 pub use pattern_extraction::*;
@@ -579,6 +591,10 @@ pub trait SiblingThreadHost {
 pub struct NativeAgent {
     /// Session ID -> Session mapping
     sessions: HashMap<acp_v2::SessionId, Session>,
+    /// Final saves of released sessions. A reopen or resume awaits the
+    /// matching entry so it cannot read the database before the release's
+    /// last snapshot lands.
+    pending_releases: HashMap<acp_v2::SessionId, Shared<Task<Result<(), Arc<anyhow::Error>>>>>,
     pending_sessions: HashMap<acp_v2::SessionId, PendingSession>,
     thread_store: Entity<ThreadStore>,
     /// Project-specific state keyed by project EntityId
@@ -818,6 +834,7 @@ impl NativeAgent {
 
             Self {
                 sessions: HashMap::default(),
+                pending_releases: HashMap::default(),
                 pending_sessions: HashMap::default(),
                 thread_store,
                 projects: HashMap::default(),
@@ -2054,8 +2071,14 @@ impl NativeAgent {
         project: Entity<Project>,
         cx: &mut Context<Self>,
     ) -> Task<Result<Entity<Thread>>> {
+        let pending_release = self.pending_releases.get(&id).cloned();
         let database_future = ThreadsDatabase::connect(cx);
         cx.spawn(async move |this, cx| {
+            // A released session's final save may still be in flight. Wait for
+            // it so the load observes the released thread, not stale rows.
+            if let Some(save) = pending_release {
+                save.await.log_err();
+            }
             let database = database_future.await.map_err(|err| anyhow!(err))?;
             let db_thread = database
                 .load_thread(id.clone())
@@ -2231,7 +2254,35 @@ impl NativeAgent {
             return;
         };
         let project_id = session.project_id;
-        session.save_worker.detach_and_log_err(cx);
+
+        // Keep the save worker alive until it drains the final snapshot, and
+        // publish it so a concurrent reopen/resume awaits the write instead of
+        // racing it. Dropping the session closes `save_wake`, which ends the
+        // worker after the drain.
+        let save_worker = session.save_worker;
+        let save_worker = cx
+            .spawn(async move |_, _| save_worker.await.map_err(Arc::new))
+            .shared();
+        self.pending_releases
+            .insert(session_id.clone(), save_worker.clone());
+        cx.spawn({
+            let session_id = session_id.clone();
+            async move |this, cx| {
+                save_worker.await.log_err();
+                this.update(cx, |this, _| {
+                    this.pending_releases.remove(&session_id);
+                })
+                .ok();
+            }
+        })
+        .detach();
+
+        let agent_id = session.thread.read(cx).agent_id().clone();
+        let caller = crate::thread::native_thread_calling_actor(session_id, &agent_id);
+        hkask_types::ifc::clear_call_context(&caller);
+        if let Some(hook) = THREAD_RELEASE_HOOK.get() {
+            hook(caller, cx);
+        }
 
         let has_remaining = self.sessions.values().any(|s| s.project_id == project_id);
         if !has_remaining {
@@ -2375,6 +2426,7 @@ impl NativeAgent {
         cx: &mut Context<Self>,
     ) -> impl Future<Output = ()> + use<> {
         let database_future = ThreadsDatabase::connect(cx);
+        let pending_releases = self.pending_releases.values().cloned().collect::<Vec<_>>();
 
         let mut saves = Vec::new();
         for session in self.sessions.values() {
@@ -2383,6 +2435,11 @@ impl NativeAgent {
         }
 
         async move {
+            // Released sessions are no longer in `sessions`; their final
+            // saves are already queued, so wait for those workers first.
+            for save in pending_releases {
+                save.await.log_err();
+            }
             let Some(database) = database_future.await.map_err(|err| anyhow!(err)).log_err() else {
                 return;
             };
@@ -4645,10 +4702,136 @@ impl acp_thread::AgentSessionTruncate for NativeAgentSessionTruncate {
     }
 }
 
+#[derive(Clone)]
 pub struct NativeThreadEnvironment {
     agent: WeakEntity<NativeAgent>,
     thread: WeakEntity<Thread>,
     acp_thread: WeakEntity<AcpThread>,
+}
+
+impl NativeThreadEnvironment {
+    /// Load a subagent thread for resume: the live session registry first,
+    /// then `open_thread`, which dedupes concurrent loads through
+    /// `pending_sessions` and registers the session before returning.
+    fn load_subagent_thread_for_resume(
+        &self,
+        session_id: &acp_v2::SessionId,
+        cx: &mut AsyncApp,
+    ) -> Task<Result<(Entity<Thread>, Entity<AcpThread>)>> {
+        let agent = self.agent.clone();
+        let parent_thread = self.thread.clone();
+        let session_id = session_id.clone();
+        cx.spawn(async move |cx| {
+            let parent = parent_thread
+                .upgrade()
+                .context("Parent thread no longer exists")?;
+            let parent_id = parent.read_with(cx, |parent, _| parent.id().clone());
+            if let Some((thread, acp_thread)) = agent.read_with(cx, |agent, _| {
+                agent.sessions.get(&session_id).and_then(|session| {
+                    Some((session.thread.clone(), session.acp_thread.upgrade()?))
+                })
+            })? {
+                let thread_parent = thread.read_with(cx, |thread, _| thread.parent_thread_id());
+                anyhow::ensure!(
+                    thread_parent.as_ref() == Some(&parent_id),
+                    "Cannot resume a root thread or another parent's subagent"
+                );
+                return Ok((thread, acp_thread));
+            }
+            let project = parent.read_with(cx, |parent, _| parent.project.clone());
+            let acp_thread = agent
+                .update(cx, |agent, cx| {
+                    agent.open_thread(session_id.clone(), project, cx)
+                })?
+                .await?;
+            let thread = agent
+                .read_with(cx, |agent, _| {
+                    agent
+                        .sessions
+                        .get(&session_id)
+                        .map(|session| session.thread.clone())
+                })?
+                .context("Subagent session was released")?;
+            let thread_parent = thread.read_with(cx, |thread, _| thread.parent_thread_id());
+            anyhow::ensure!(
+                thread_parent.as_ref() == Some(&parent_id),
+                "Cannot resume a root thread or another parent's subagent"
+            );
+            Ok((thread, acp_thread))
+        })
+    }
+
+    fn resume_subagent_inner(
+        &self,
+        session_id: acp_v2::SessionId,
+        delegation: Option<(
+            hkask_kata_kanban::ApprovedDelegation,
+            crate::delegation_boundary::DelegationRuntime,
+        )>,
+        cx: &mut AsyncApp,
+    ) -> Task<Result<Rc<dyn SubagentHandle>>> {
+        let this = self.clone();
+        cx.spawn(async move |cx| {
+            let (subagent_thread, acp_thread) = this
+                .load_subagent_thread_for_resume(&session_id, cx)
+                .await?;
+            this.acp_thread.update(cx, |parent, cx| {
+                parent.register_subagent(acp_thread.clone(), cx)
+            })?;
+            let parent = this
+                .thread
+                .upgrade()
+                .context("Parent thread no longer exists")?;
+            if let Some((delegation, runtime)) = delegation {
+                let parent_authority =
+                    parent.read_with(cx, |parent, cx| parent.delegation_for_child(cx));
+                ensure_delegation_within_parent_authority(&parent_authority, &delegation.contract)?;
+                let authority = crate::DelegationAuthority::from_identities(
+                    delegation
+                        .contract
+                        .authority
+                        .tools
+                        .iter()
+                        .map(delegated_tool_identity),
+                );
+                anyhow::ensure!(
+                    subagent_thread
+                        .read_with(cx, |thread, _| thread.approved_delegation().is_some()),
+                    "durable child has no approved delegation context"
+                );
+                anyhow::ensure!(
+                    runtime.execution.contract_digest
+                        == delegation
+                            .contract
+                            .digest()
+                            .map_err(|e| anyhow!(e.to_string()))?,
+                    "durable runtime does not match the resumed delegation"
+                );
+                subagent_thread.update(cx, |thread, cx| {
+                    thread.replace_delegation_authority(authority, cx);
+                    thread.set_approved_delegation(delegation);
+                    thread.set_delegation_runtime(runtime);
+                });
+            } else {
+                let authority = parent.read_with(cx, |parent, cx| parent.delegation_for_child(cx));
+                subagent_thread.update(cx, |thread, cx| thread.restrict_delegation(authority, cx));
+            }
+            let depth = subagent_thread.read_with(cx, |thread, _| thread.depth());
+            telemetry::event!(
+                "Subagent Started",
+                session = parent.read_with(cx, |parent, _| parent.id().to_string()),
+                subagent_session = session_id.to_string(),
+                depth,
+                is_resumed = true,
+            );
+            Ok(Rc::new(NativeSubagentHandle::new(
+                session_id,
+                subagent_thread,
+                acp_thread,
+                parent,
+            )) as _)
+        })
+    }
 }
 
 fn delegated_tool_identity(
@@ -4823,125 +5006,42 @@ impl NativeThreadEnvironment {
         self.prompt_subagent(session_id, subagent_thread, acp_thread)
     }
 
-    fn subagent_session_for_resume(
-        &self,
-        session_id: &acp_v2::SessionId,
-        cx: &mut App,
-    ) -> Result<(Entity<Thread>, Entity<acp_thread::AcpThread>)> {
+    #[cfg(test)]
+    fn thread_environment(&self, cx: &AsyncApp) -> Result<NativeThreadEnvironment> {
         let parent = self
             .thread
             .upgrade()
             .context("Parent thread no longer exists")?;
-        let parent_id = parent.read(cx).id().clone();
-        self.agent.update(cx, |agent, cx| {
-            let session = agent
-                .sessions
-                .get(session_id)
-                .ok_or_else(|| anyhow!("No subagent session found with id {session_id}"))?;
-            anyhow::ensure!(
-                session.thread.read(cx).parent_thread_id().as_ref() == Some(&parent_id),
-                "Cannot resume a root thread or another parent's subagent"
-            );
-            let acp_thread = session
-                .acp_thread
-                .upgrade()
-                .ok_or_else(|| anyhow!("Subagent session {session_id} was released"))?;
-            anyhow::Ok((session.thread.clone(), acp_thread))
-        })?
+        let parent_id = parent.read_with(cx, |parent, _| parent.id().clone());
+        let acp_thread = self
+            .agent
+            .read_with(cx, |agent, _| {
+                agent
+                    .sessions
+                    .get(&parent_id)
+                    .and_then(|session| session.acp_thread.upgrade())
+            })?
+            .context("Parent AcpThread no longer exists")?;
+        Ok(NativeThreadEnvironment {
+            agent: self.agent.clone(),
+            thread: self.thread.clone(),
+            acp_thread: acp_thread.downgrade(),
+        })
     }
 
+    #[cfg(test)]
     pub(crate) fn resume_subagent_thread(
         &self,
         session_id: acp_v2::SessionId,
-        cx: &mut App,
-    ) -> Result<Rc<dyn SubagentHandle>> {
-        let parent = self
-            .thread
-            .upgrade()
-            .context("Parent thread no longer exists")?;
-        let authority = parent.read(cx).delegation_for_child(cx);
-        let (subagent_thread, acp_thread) = self.subagent_session_for_resume(&session_id, cx)?;
-
-        subagent_thread.update(cx, |thread, cx| thread.restrict_delegation(authority, cx));
-        let depth = subagent_thread.read(cx).depth();
-
-        if let Some(parent_thread_entity) = self.thread.upgrade() {
-            telemetry::event!(
-                "Subagent Started",
-                session = parent_thread_entity.read(cx).id().to_string(),
-                subagent_session = session_id.to_string(),
-                depth,
-                is_resumed = true,
-            );
-        }
-
-        self.prompt_subagent(session_id, subagent_thread, acp_thread)
-    }
-
-    pub(crate) fn resume_subagent_thread_with_delegation(
-        &self,
-        session_id: acp_v2::SessionId,
-        delegation: hkask_kata_kanban::ApprovedDelegation,
-        runtime: crate::delegation_boundary::DelegationRuntime,
-        cx: &mut App,
-    ) -> Result<Rc<dyn SubagentHandle>> {
-        let parent = self
-            .thread
-            .upgrade()
-            .context("Parent thread no longer exists")?;
-        let parent_authority = parent.read(cx).delegation_for_child(cx);
-        ensure_delegation_within_parent_authority(&parent_authority, &delegation.contract)?;
-        let authority = crate::DelegationAuthority::from_identities(
-            delegation
-                .contract
-                .authority
-                .tools
-                .iter()
-                .map(delegated_tool_identity),
-        );
-        let (subagent_thread, acp_thread) = self.subagent_session_for_resume(&session_id, cx)?;
-        anyhow::ensure!(
-            subagent_thread.read(cx).approved_delegation().is_some(),
-            "durable child has no approved delegation context"
-        );
-        anyhow::ensure!(
-            runtime.execution.contract_digest
-                == delegation
-                    .contract
-                    .digest()
-                    .map_err(|e| anyhow!(e.to_string()))?,
-            "durable runtime does not match the resumed delegation"
-        );
-        subagent_thread.update(cx, |thread, cx| {
-            thread.replace_delegation_authority(authority, cx);
-            thread.set_approved_delegation(delegation);
-            thread.set_delegation_runtime(runtime);
-        });
-        let depth = subagent_thread.read(cx).depth();
-
-        if let Some(parent_thread_entity) = self.thread.upgrade() {
-            telemetry::event!(
-                "Subagent Started",
-                session = parent_thread_entity.read(cx).id().to_string(),
-                subagent_session = session_id.to_string(),
-                depth,
-                is_resumed = true,
-            );
-        }
-
-        self.prompt_subagent(session_id, subagent_thread, acp_thread)
-    }
-
-    pub(crate) fn cancel_subagent_thread(
-        &self,
-        session_id: acp_v2::SessionId,
-        cx: &mut App,
-    ) -> Result<()> {
-        let (subagent_thread, _) = self.subagent_session_for_resume(&session_id, cx)?;
-        subagent_thread
-            .update(cx, |thread, cx| thread.request_cancel(cx))
-            .detach();
-        Ok(())
+        cx: &mut AsyncApp,
+    ) -> Task<Result<Rc<dyn SubagentHandle>>> {
+        let this = self.clone();
+        cx.spawn(async move |cx| {
+            let environment = this.thread_environment(cx)?;
+            environment
+                .resume_subagent_inner(session_id, None, cx)
+                .await
+        })
     }
 
     fn prompt_subagent(
@@ -5106,23 +5206,43 @@ impl ThreadEnvironment for NativeThreadEnvironment {
     fn resume_subagent(
         &self,
         session_id: acp_v2::SessionId,
-        cx: &mut App,
-    ) -> Result<Rc<dyn SubagentHandle>> {
-        self.resume_subagent_thread(session_id, cx)
+        cx: &mut AsyncApp,
+    ) -> Task<Result<Rc<dyn SubagentHandle>>> {
+        self.resume_subagent_inner(session_id, None, cx)
     }
 
-    fn is_subagent_idle(&self, session_id: acp_v2::SessionId, cx: &mut App) -> Result<bool> {
-        let (thread, _) = self.subagent_session_for_resume(&session_id, cx)?;
-        Ok(thread.read(cx).is_turn_complete())
+    fn is_subagent_idle(
+        &self,
+        session_id: acp_v2::SessionId,
+        cx: &mut AsyncApp,
+    ) -> Task<Result<bool>> {
+        let agent = self.agent.clone();
+        cx.spawn(async move |cx| {
+            let thread = agent.read_with(cx, |agent, _| {
+                agent
+                    .sessions
+                    .get(&session_id)
+                    .map(|session| session.thread.clone())
+            })?;
+            match thread {
+                Some(thread) => Ok(thread.read_with(cx, |thread, _| thread.is_turn_complete())),
+                None => Ok(true),
+            }
+        })
     }
 
     fn load_subagent_delegation(
         &self,
         session_id: acp_v2::SessionId,
-        cx: &mut App,
-    ) -> Result<Option<hkask_kata_kanban::ApprovedDelegation>> {
-        let (thread, _) = self.subagent_session_for_resume(&session_id, cx)?;
-        Ok(thread.read(cx).approved_delegation().cloned())
+        cx: &mut AsyncApp,
+    ) -> Task<Result<Option<hkask_kata_kanban::ApprovedDelegation>>> {
+        let this = self.clone();
+        cx.spawn(async move |cx| {
+            let (thread, _) = this
+                .load_subagent_thread_for_resume(&session_id, cx)
+                .await?;
+            Ok(thread.read_with(cx, |thread, _| thread.approved_delegation().cloned()))
+        })
     }
 
     fn resume_subagent_with_delegation(
@@ -5130,13 +5250,31 @@ impl ThreadEnvironment for NativeThreadEnvironment {
         session_id: acp_v2::SessionId,
         delegation: hkask_kata_kanban::ApprovedDelegation,
         runtime: crate::delegation_boundary::DelegationRuntime,
-        cx: &mut App,
-    ) -> Result<Rc<dyn SubagentHandle>> {
-        self.resume_subagent_thread_with_delegation(session_id, delegation, runtime, cx)
+        cx: &mut AsyncApp,
+    ) -> Task<Result<Rc<dyn SubagentHandle>>> {
+        self.resume_subagent_inner(session_id, Some((delegation, runtime)), cx)
     }
 
-    fn cancel_subagent(&self, session_id: acp_v2::SessionId, cx: &mut App) -> Result<()> {
-        self.cancel_subagent_thread(session_id, cx)
+    fn cancel_subagent(
+        &self,
+        session_id: acp_v2::SessionId,
+        cx: &mut AsyncApp,
+    ) -> Task<Result<()>> {
+        let agent = self.agent.clone();
+        cx.spawn(async move |cx| {
+            let thread = agent.read_with(cx, |agent, _| {
+                agent
+                    .sessions
+                    .get(&session_id)
+                    .map(|session| session.thread.clone())
+            })?;
+            if let Some(thread) = thread {
+                thread
+                    .update(cx, |thread, cx| thread.request_cancel(cx))
+                    .detach();
+            }
+            Ok(())
+        })
     }
 
     fn create_sibling_thread(
@@ -13389,23 +13527,30 @@ mod internal_tests {
                 )
             })
             .unwrap();
-        cx.update(|cx| environment.resume_subagent_thread(child.id(), cx))
+        let mut async_cx = cx.to_async();
+        environment
+            .resume_subagent_thread(child.id(), &mut async_cx)
+            .await
             .expect("resume the child");
         // zed-kask: D23/P1a — resume rejects roots and another parent's
         // children (the fork's native-delegation security rule), so the
         // upstream expectations (both succeed) invert: both now refuse,
         // and neither makes the parent own the session.
-        let unrelated =
-            cx.update(|cx| environment.resume_subagent_thread(unrelated_session_id, cx));
+        let unrelated = environment
+            .resume_subagent_thread(unrelated_session_id, &mut async_cx)
+            .await;
         assert!(
             unrelated.is_err(),
             "unrelated sessions must not be resumable"
         );
-        let own_root = cx.update(|cx| environment.resume_subagent_thread(parent_session_id, cx));
+        let own_root = environment
+            .resume_subagent_thread(parent_session_id, &mut async_cx)
+            .await;
         assert!(
             own_root.is_err(),
             "the parent's own root must not be resumable"
         );
+        drop(async_cx);
 
         parent.read_with(cx, |parent, cx| {
             assert_eq!(

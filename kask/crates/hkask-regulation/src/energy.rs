@@ -326,6 +326,16 @@ impl CallCapManager {
             .collect()
     }
 
+    /// Remove an agent's cap and any override. Called when the agent's session
+    /// is released so per-thread WebIDs do not accumulate for the process
+    /// lifetime. Lock order matches `register_call_cap` (overrides, then caps).
+    pub async fn remove(&self, agent: &WebID) {
+        let mut overrides = self.overrides.write().await;
+        let mut caps = self.caps.write().await;
+        overrides.remove(agent);
+        caps.remove(agent);
+    }
+
     /// Curation override: install a new ceiling for an agent. The override
     /// survives window refills until `clear_override` is called, which restores
     /// the agent's original ceiling. A second override replaces the first and

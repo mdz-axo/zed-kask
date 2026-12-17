@@ -5838,7 +5838,9 @@ async fn test_subagent_permission_request_marks_parent_sidebar_thread_waiting(
         .await
         .expect("subagent session");
     parent_thread.update(cx, |thread: &mut AcpThread, cx| {
-        thread.register_subagent(subagent, cx);
+        // The registry holds the child weakly; keep this owner alive until
+        // the conversation's SubagentSpawned handler has created its view.
+        thread.register_subagent(subagent.clone(), cx);
     });
     cx.run_until_parked();
 
