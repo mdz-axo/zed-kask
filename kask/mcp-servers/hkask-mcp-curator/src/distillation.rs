@@ -800,8 +800,9 @@ pub(crate) async fn distill_store(
                     break;
                 }
             };
-            // Recover model-corrupted evidence IDs against the batch's actual
-            // turn IDs before validating and preparing the durable records.
+            // Recover model-formatted and character-corrupted evidence IDs
+            // against the batch's actual turn IDs before validating and
+            // preparing the durable records.
             for candidate in &mut candidates {
                 recover_evidence_ids(candidate, batch);
             }
@@ -1096,22 +1097,42 @@ fn parse_lessons(text: &str) -> Result<Vec<LessonCandidate>, LessonParseError> {
 }
 
 /// Recover model-corrupted evidence IDs against the batch's actual turn IDs.
-/// The model corrupts UUIDs at the character level (dropped hyphens, truncated
-/// groups — observed ~1.3% of lessons, e.g. `4d56f468f7` for a 36-char id).
-/// A recovery replaces the corrupted id
-/// only when exactly one turn id in the batch is within
-/// [`EVIDENCE_RECOVERY_MAX_DISTANCE`] edits — an ambiguous or absent
+///
+/// The extraction prompt exposes each passage as `{"h_mem_id": "<uuid>", ...}`.
+/// A model may echo the JSON key as a label on the value
+/// (`h_mem_id:<uuid>`); strip exactly that known wrapper first. The model also
+/// corrupts UUIDs at the character level (dropped hyphens, truncated groups —
+/// observed ~1.3% of lessons, e.g. `4d56f468f7` for a 36-char id). A recovery
+/// replaces the corrupted id only when exactly one turn id in the batch is
+/// within [`EVIDENCE_RECOVERY_MAX_DISTANCE`] edits — an ambiguous or absent
 /// match leaves the id untouched and validation rejects as before.
+///
+/// The returned payload is still only an untrusted candidate:
+/// `prepare_lesson` must parse it as a UUID and resolve it to a turn in this
+/// batch before any lesson can publish.
+fn evidence_id_payload(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    match trimmed.strip_prefix("h_mem_id:") {
+        Some(payload) => payload.trim(),
+        None => trimmed,
+    }
+}
+
 fn recover_evidence_ids(candidate: &mut LessonCandidate, batch: &[&HMem]) {
     for evidence in &mut candidate.evidence {
-        if evidence.parse::<hkask_storage::HMemId>().is_ok() {
+        let payload = evidence_id_payload(evidence);
+        if payload.parse::<hkask_storage::HMemId>().is_ok() {
+            if evidence.as_str() != payload {
+                let canonical = payload.to_string();
+                *evidence = canonical;
+            }
             continue;
         }
         let mut recovered: Option<String> = None;
         let mut match_count = 0usize;
         for turn in batch {
             let id = turn.id.to_string();
-            if levenshtein(evidence, &id) <= EVIDENCE_RECOVERY_MAX_DISTANCE {
+            if levenshtein(payload, &id) <= EVIDENCE_RECOVERY_MAX_DISTANCE {
                 match_count += 1;
                 recovered = Some(id);
             }
@@ -1130,8 +1151,8 @@ fn recover_evidence_ids(candidate: &mut LessonCandidate, batch: &[&HMem]) {
 }
 
 /// Levenshtein edit distance (insert/delete/substitute) over chars.
-/// Evidence ids are ≤ 36 chars, so the two-row DP is trivially cheap —
-/// no early-exit cleverness.
+/// Canonical turn ids are 36-char UUIDs; the two-row DP is bounded by the
+/// candidate payload length times 36.
 fn levenshtein(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
@@ -1440,7 +1461,7 @@ fn build_distillation_prompt(
          commit, version, or verification date. Mark it mutable_state=true and \
          carry those values in state_provenance; otherwise omit it. Durable \
          lessons use mutable_state=false and state_provenance=null. Each lesson \
-         must cite at least one h_mem_id from the passages above as evidence.\n\n\
+         must cite at least one passage UUID from the h_mem_id values above as evidence. Evidence array values are BARE UUID strings only — never include the `h_mem_id:` key or any other prefix.\n\n\
          Return ONLY a JSON array, no prose, no code fences:\n\
          [{{\"entity\": \"<short-stable-subject-slug — lowercase [a-z0-9-]: no spaces, no pipes, no uppercase>\", \
          \"attribute\": \"<what-is-remembered — the same canonical slug form>\", \
@@ -2849,6 +2870,72 @@ pub(crate) mod tests {
             evidence[0].as_str().expect("evidence id"),
             full_id,
             "the stored lesson must cite the recovered real turn id"
+        );
+    }
+
+    /// The extractor sees passage objects keyed by `h_mem_id` and may echo
+    /// that key as a prefix on the UUID value. Recovery must unwrap exactly
+    /// this model-added label before matching against the batch; validation
+    /// still resolves the resulting bare UUID against the batch membership
+    /// gate, so a prefixed out-of-batch UUID stays rejected.
+    #[tokio::test]
+    async fn h_mem_id_prefixed_evidence_is_unwrapped_against_the_batch() {
+        let store = test_store();
+        let webid = WebID::from_persona(b"curator");
+        let now = chrono::Utc::now();
+        let turns = seed_turns(&store, "t-prefixed-evidence", 2, webid, now);
+        let prefixed = format!("h_mem_id:{}", turns[0]);
+        let prefixed_out_of_batch = "h_mem_id:00000000-0000-0000-0000-000000000000".to_string();
+        assert!(prefixed.parse::<hkask_storage::HMemId>().is_err());
+        let response = serde_json::json!([
+            {
+                "entity": "prefixed-evidence-entity",
+                "attribute": "prefixed-evidence-attribute",
+                "text": "lesson whose citation carries the JSON key as a prefix",
+                "evidence": [prefixed],
+                "mutable_state": false,
+                "state_provenance": null,
+            },
+            {
+                "entity": "prefixed-out-of-batch-entity",
+                "attribute": "prefixed-evidence-attribute",
+                "text": "lesson whose prefixed citation is outside the batch",
+                "evidence": [prefixed_out_of_batch],
+                "mutable_state": false,
+                "state_provenance": null,
+            }
+        ])
+        .to_string();
+        let port = scripted_port(response);
+        let outcome = distill_default(&store, &port, webid, now).await;
+        assert_eq!(
+            outcome.lessons_inserted, 1,
+            "the in-batch prefixed citation must be recovered and inserted: {outcome:?}"
+        );
+        assert_eq!(
+            outcome.lessons_skipped, 1,
+            "the out-of-batch prefixed citation must stay rejected: {outcome:?}"
+        );
+        let stored = store
+            .h_mems_by_entity_prefix("prefixed-evidence-entity")
+            .expect("query");
+        assert_eq!(stored.len(), 1);
+        let evidence = stored[0]
+            .value
+            .get("evidence")
+            .and_then(|value| value.as_array())
+            .expect("evidence array");
+        assert_eq!(
+            evidence[0].as_str().expect("evidence id"),
+            turns[0].to_string(),
+            "the stored lesson must cite the bare canonical turn id"
+        );
+        assert!(
+            store
+                .h_mems_by_entity_prefix("prefixed-out-of-batch-entity")
+                .expect("query out-of-batch entity")
+                .is_empty(),
+            "prefix normalization must not bypass the batch-membership gate"
         );
     }
 
