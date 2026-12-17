@@ -129,9 +129,11 @@ pub fn read_manifest(manifest_path: &Path) -> Result<Vec<CaptureRow>> {
                     "capture {} has an invalid LoRA adapter binding",
                     row.file
                 );
-                adapter_bindings.insert((sha.as_str(), scale.to_bits()));
+                adapter_bindings.insert(Some((sha.as_str(), scale.to_bits())));
             }
-            (None, None) => {}
+            (None, None) => {
+                adapter_bindings.insert(None);
+            }
             _ => anyhow::bail!(
                 "capture {} has an incomplete LoRA adapter binding",
                 row.file
@@ -236,5 +238,13 @@ mod tests {
         );
         seal(dir.path(), &mixed, "ok");
         assert!(read_manifest(&dir.path().join("manifest.jsonl")).is_err());
+
+        for mixed in [
+            format!("{}{}", complete, row(None, None)),
+            format!("{}{}", row(None, None), complete),
+        ] {
+            seal(dir.path(), &mixed, "ok");
+            assert!(read_manifest(&dir.path().join("manifest.jsonl")).is_err());
+        }
     }
 }

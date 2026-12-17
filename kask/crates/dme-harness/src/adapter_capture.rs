@@ -8,8 +8,9 @@
 //! * both manifests must describe the same model, prompts, seeds, caps and
 //!   adapter binding, and the input tensor files must be byte-identical;
 //! * for every captured row, the output difference must equal
-//!   `scale * alpha/rank * B(Ax)`, computed from the adapter GGUF and the
-//!   captured input tensor in GGUF's `ne0`-contiguous layout.
+//!   `(scale - base_scale) * factor * B(Ax)` in GGUF's `ne0`-contiguous
+//!   layout, where factor is `alpha/rank` for nonzero alpha and 1 for
+//!   missing/zero alpha, matching llama.cpp's runtime semantics.
 //!
 //! A match is format-level evidence that the adapter consumes the captured
 //! input basis. It is not behavioral efficacy evidence. A mismatch is a
@@ -342,6 +343,7 @@ pub fn verify(args: VerifyArgs) -> Result<InsertionReport> {
     );
     ensure_same_keys(&base_inputs, &adapter_inputs, "input")?;
     ensure_same_keys(&base_outputs, &adapter_outputs, "output")?;
+    ensure_same_keys(&base_inputs, &base_outputs, "input/output")?;
     for key in base_inputs.keys() {
         ensure_row_binding(base_inputs[key], adapter_inputs[key])?;
     }
@@ -377,6 +379,7 @@ pub fn verify(args: VerifyArgs) -> Result<InsertionReport> {
             .with_context(|| format!("adapter capture lacks input row {key:?}"))?;
         anyhow::ensure!(
             base_output.rows == adapter_output.rows
+                && base_input.rows == base_output.rows
                 && base_input.rows == adapter_input.rows
                 && base_output.row_elements == output_dim
                 && base_input.row_elements == input_dim
@@ -883,6 +886,47 @@ mod tests {
             .expect_err("rank mismatch must fail")
             .to_string();
         assert!(error.contains("rank"), "{error}");
+    }
+
+    #[test]
+    fn refuses_surplus_input_rows_and_trajectories() {
+        for extra_trajectory in [false, true] {
+            let dir = TempDir::new("adapter-capture-surplus-input");
+            let (base, adapted, adapter) = fixture(&dir, &Binding::new());
+            for capture in [&base, &adapted] {
+                let manifest = std::fs::read_to_string(capture.join("manifest.jsonl")).unwrap();
+                let mut rows: Vec<serde_json::Value> = manifest
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                let file = rows[0]["file"].as_str().unwrap().to_string();
+                let mut bytes = std::fs::read(capture.join(&file)).unwrap();
+                if extra_trajectory {
+                    let mut extra = rows[0].clone();
+                    let extra_file = "p1.step.1.ffn_swiglu-0.f32";
+                    extra["file"] = json!(extra_file);
+                    std::fs::write(capture.join(extra_file), &bytes).unwrap();
+                    rows.push(extra);
+                } else {
+                    rows[0]["rows"] = json!(2);
+                    bytes.extend_from_within(..);
+                    std::fs::write(capture.join(file), bytes).unwrap();
+                }
+                let manifest: String = rows.iter().map(|row| format!("{row}\n")).collect();
+                seal(capture, &manifest, "ok");
+            }
+            let error = verify(args(&base, &adapted, &adapter))
+                .expect_err("surplus input must not pass on the output subset")
+                .to_string();
+            assert!(
+                error.contains(if extra_trajectory {
+                    "input/output"
+                } else {
+                    "shape mismatch"
+                }),
+                "{error}"
+            );
+        }
     }
 
     #[test]

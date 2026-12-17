@@ -232,3 +232,38 @@ exact commands remain in `references/model-matrix-2026-12-16.md`; the
 scale-0 evidence is `matrix/bonsai-adapter-capture-s0-v2/` (260 rows,
 `status: ok`, manifest
 `566bc84c6efccd978061d13bd9a719edb10653005904e73e0d7e67fa5e71bda9`).
+
+### Continuation audit (2026-12-17)
+
+Audited on `e7ad8b449a`, a descendant of the handoff HEAD `5e66dc4d26`.
+The intervening DME test-contract hash refresh was preserved. No new
+scale-1 authorization was received; no live or substitute probe, or efficacy
+experiment, was run. The blocked record and Bonsai falsifier above stand.
+
+Two synthetic regressions reproduced admission defects (each rc 101 before
+fixes, rc 0 after): mixed bound/unbound adapter rows were admitted, and
+surplus input rows could return `verified: true` on an output subset.
+The existing binding set now includes the unbound state; insertion checks
+require equal input/output trajectory keys and all four row counts. The
+fixture also covers surplus trajectories. The formula comment now states
+base-scale subtraction and missing/zero-alpha runtime semantics.
+Lesson: cross-capture equality alone does not establish input/output coverage.
+No unused import/field or duplicate production helper was identified in the
+three requested source files by inspection and the scoped clippy check.
+
+Logs, exact commands and exit files: `validation/2026-12-17-continuation-audit/`.
+
+| Command | Result |
+|---|---|
+| `cargo fmt -p dme-harness -- --check` | rc 0 |
+| `cargo clippy -p dme-harness --features capture --all-targets -- -D warnings` | rc 0 |
+| `cargo test -p dme-harness --no-fail-fast` | rc 0: 89 lib, 1 mt, 5 probe-guard; live-writer fixture explicitly skipped (confirmed with `--nocapture`, `DME_HARNESS_ARTIFACT_DIR` unset) |
+| `cargo test -p dme-harness --features capture --bin dme-capture --no-fail-fast` | rc 0: 7 tests |
+| `cargo test -p hkask-lisp --test dme_gates` | rc 0: 7 tests |
+
+Independent read-only review `dd0ac5b4-f60c-4c8e-9943-9ed58c43d42c`
+returned **NO_BLOCKERS** within 12 tool calls. Static review only: no second
+execution or live-model qualification. Required logs/receipts and both
+invalid-report files were retained; only the empty Inkling failed-start
+capture directory was removed, retaining `matrix/inkling-capture.log`.
+Inkling runtime, Ollama adapter/echo, Bonsai basis and efficacy gaps remain.
