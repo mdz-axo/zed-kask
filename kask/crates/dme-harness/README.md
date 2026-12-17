@@ -23,6 +23,7 @@ own measured receipts.
 | `conformance` | label zero-shot/few-shot probe rows (`correct_complete-v1`), count samples and run the DME-1S gate over the measured shares; rows must carry `conformance_arm` |
 | `export-prompts` / `verify-prompts` | export capture prompt rows from probe rows (rendered prompt, seed, cap, server token ids/count and config hash) and verify an existing prompt file against them |
 | `lora-verify` | attach a machine-readable runtime receipt only after probe rows show adapter load by path and per-request scales 0/1/2 (scale 0 is the omitted sham) |
+| `verify-adapter-capture` | compare a base/scale-0 capture with an adapter capture: enforce model/prompt/seed/cap/adapter bindings and require the observed output delta to equal `scale·alpha/rank·B(Ax)` from the adapter GGUF in GGUF's `ne0`-contiguous layout; a mismatch or zero predicted delta is never a pass |
 
 The DME gates are **not** in this crate: DME-0 (config), DME-1 (route),
 DME-2 (budget), DME-3 (attribution), DME-4 (convergence) run in `lisp_eval`
@@ -114,6 +115,15 @@ server. The optional `dme-capture` binary is the one exception: it links
   deliberate manual capture must say so with `--allow-unbound-prompts`;
   it records `prompt_binding: unbound_manual` and `local_tokenizer`, and
   is not probe-parity evidence.
+  With `--lora-adapter <path> --lora-scale <s>`, `dme-capture` loads the
+  adapter once, applies it to every capture context, records its hash and
+  scale in every manifest row and in the receipt, and frees it before the
+  model. `verify-adapter-capture --base-capture <dir> --adapter-capture
+  <dir> --adapter <path> --scale <s> [--base-scale 0] [--out receipt.json]`
+  checks that the two admitted capture sets share model, prompt, seed,
+  cap, token source and adapter bindings, that input tensors are
+  byte-identical, and that the output delta matches the adapter tensors.
+  It is format/insertion evidence only, never behavioral efficacy.
 - **LoRA** writes a new adapter GGUF; it does not modify the base. The
   adapter's self-parse and a llama-server load/scale probe are separate
   claims: verify `/lora-adapters`, the adapter path/hash and the

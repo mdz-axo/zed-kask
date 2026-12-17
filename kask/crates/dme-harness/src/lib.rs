@@ -21,6 +21,7 @@
 //! own-words commentary in `zk-ref-open`
 //! `weight-space-programming-commentary.md`.
 
+pub mod adapter_capture;
 pub mod capture_manifest;
 pub mod config;
 pub mod conformance;

@@ -89,9 +89,28 @@ their format-only predecessors are retained beside them as
   (`build_lora_mm` in the native-capture run `3a903befc64c356c`), while a
   rotated/Hadamard-folded base may consume transformed input. Loading and
   scaling the adapter does not establish that its input basis matches the
-  original-basis edit. **Behavioral insertion is unresolved.** The next
-  falsifier is an adapter-aware capture of the adapter input (`x` vs
-  `Rx`) and a basis-matched sham/random control.
+  original-basis edit. **Behavioral insertion is unresolved.**
+- Adapter-aware capture (2026-12-17 follow-up): `dme-capture` now loads the
+  adapter once, applies it to each capture context, and records its hash
+  and scale in every manifest row and in the receipt. A fresh scale-0
+  capture, `matrix/bonsai-adapter-capture-s0-v2/`, completed with 260 rows,
+  `status: ok`, and manifest SHA-256
+  `566bc84c6efccd978061d13bd9a719edb10653005904e73e0d7e67fa5e71bda9`;
+  its payload files are byte-identical to the earlier scale-0 capture and
+  the manifests differ only in `ts`. `dme-harness verify-adapter-capture`
+  now checks model/prompt/seed/cap/token-source/adapter bindings and the
+  observed delta against `scale·alpha/rank·B(Ax)` in GGUF's
+  `ne0`-contiguous layout. The rank-2 unit fixture fails under the
+  transposed layout, so rank-1-only probes no longer hide that defect.
+  The scale-1 capture needed to qualify Bonsai insertion was interrupted
+  and remains **not run pending operator authorization to resume**. The
+  earlier `bonsai-insertion-report.json` was produced by a binary built
+  before adapter loading existed; it is invalid evidence and is retained
+  only as `bonsai-insertion-report.invalid-pre-adapter-binary.json`.
+  **Next falsifier:** a freshly built scale-1 capture, admitted by the
+  shared manifest gate, whose per-row delta either matches the adapter
+  tensors (insertion consumes the captured `cur`) or does not (basis or
+  insertion mismatch), followed by a basis-matched sham/random control.
 
 ## 4. Inkling 2 Mini
 
@@ -136,6 +155,21 @@ llama-server -m <base.gguf> -c 4608 -np 1 --port 8080 \
 ./target/debug/dme-capture --model <base.gguf> --prompts site-prompt.jsonl \
   --out-dir <capture-dir> --config probe-config.json --layers 0 \
   --sites ffn_swiglu,ffn_out,ffn_down --ctx 4096
+
+# adapter-aware capture + insertion check (Bonsai; scale 0 and 1)
+./target/debug/dme-capture --model <base.gguf> --prompts bonsai-prompts.jsonl \
+  --out-dir bonsai-adapter-capture-s0 --config probe-config.json --layers 0 \
+  --sites ffn_swiglu,ffn_out --ctx 4096 --probe-rows bonsai-rows-scale-0.jsonl \
+  --lora-adapter bonsai-l0-ffn-down.gguf --lora-scale 0
+./target/debug/dme-capture --model <base.gguf> --prompts bonsai-prompts.jsonl \
+  --out-dir bonsai-adapter-capture-s1 --config probe-config.json --layers 0 \
+  --sites ffn_swiglu,ffn_out --ctx 4096 --probe-rows bonsai-rows-scale-0.jsonl \
+  --lora-adapter bonsai-l0-ffn-down.gguf --lora-scale 1
+./target/debug/dme-harness verify-adapter-capture \
+  --base-capture bonsai-adapter-capture-s0-v2 \
+  --adapter-capture bonsai-adapter-capture-s1 \
+  --adapter bonsai-l0-ffn-down.gguf --scale 1 --base-scale 0 \
+  --out bonsai-insertion-report.json
 
 # Ollama route
 ollama create dme-ollama-adapter-probe -f ollama-adapter.Modelfile

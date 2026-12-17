@@ -29,9 +29,19 @@ pub struct CaptureRow {
     #[serde(default)]
     pub prompt_sha256: Option<String>,
     #[serde(default)]
+    pub prompt_tokens: Option<u32>,
+    #[serde(default)]
     pub seed: Option<u64>,
     #[serde(default)]
     pub n_predict: Option<u32>,
+    #[serde(default)]
+    pub config_sha256: Option<String>,
+    #[serde(default)]
+    pub token_source: Option<String>,
+    #[serde(default)]
+    pub lora_adapter_sha256: Option<String>,
+    #[serde(default)]
+    pub lora_adapter_scale: Option<f32>,
 }
 
 fn safe_capture_file(file: &str) -> bool {
@@ -97,6 +107,7 @@ pub fn read_manifest(manifest_path: &Path) -> Result<Vec<CaptureRow>> {
     }
 
     let mut model_hashes = BTreeSet::new();
+    let mut adapter_bindings = BTreeSet::new();
     for row in &rows {
         anyhow::ensure!(
             row.rows > 0 && row.row_elements > 0,
@@ -111,10 +122,29 @@ pub fn read_manifest(manifest_path: &Path) -> Result<Vec<CaptureRow>> {
         if let Some(hash) = &row.model_sha256 {
             model_hashes.insert(hash.as_str());
         }
+        match (&row.lora_adapter_sha256, row.lora_adapter_scale) {
+            (Some(sha), Some(scale)) => {
+                anyhow::ensure!(
+                    !sha.is_empty() && scale.is_finite(),
+                    "capture {} has an invalid LoRA adapter binding",
+                    row.file
+                );
+                adapter_bindings.insert((sha.as_str(), scale.to_bits()));
+            }
+            (None, None) => {}
+            _ => anyhow::bail!(
+                "capture {} has an incomplete LoRA adapter binding",
+                row.file
+            ),
+        }
     }
     anyhow::ensure!(
         model_hashes.len() <= 1,
         "capture manifest mixes model_sha256 values"
+    );
+    anyhow::ensure!(
+        adapter_bindings.len() <= 1,
+        "capture manifest mixes LoRA adapter bindings"
     );
     Ok(rows)
 }
@@ -173,5 +203,38 @@ mod tests {
         assert!(!safe_capture_file("../escape.f32"));
         assert!(!safe_capture_file("nested/file.f32"));
         assert!(!safe_capture_file(".hidden.f32"));
+    }
+
+    #[test]
+    fn rejects_incomplete_or_mixed_adapter_bindings() {
+        let dir = tempfile::tempdir().unwrap();
+        let row = |sha: Option<&str>, scale: Option<f32>| {
+            let mut value = serde_json::json!({
+                "problem_id": "p1", "site": "ffn_out", "layer": 15,
+                "rows": 1, "row_elements": 2, "file": "p1.step.1.ffn_out-15.f32",
+                "model_sha256": "model-a"
+            });
+            if let Some(sha) = sha {
+                value["lora_adapter_sha256"] = serde_json::json!(sha);
+            }
+            if let Some(scale) = scale {
+                value["lora_adapter_scale"] = serde_json::json!(scale);
+            }
+            format!("{value}\n")
+        };
+        let complete = row(Some("adapter-a"), Some(1.0));
+        seal(dir.path(), &complete, "ok");
+        assert!(read_manifest(&dir.path().join("manifest.jsonl")).is_ok());
+
+        seal(dir.path(), &row(Some("adapter-a"), None), "ok");
+        assert!(read_manifest(&dir.path().join("manifest.jsonl")).is_err());
+
+        let mixed = format!(
+            "{}{}",
+            row(Some("adapter-a"), Some(1.0)),
+            row(Some("adapter-b"), Some(1.0))
+        );
+        seal(dir.path(), &mixed, "ok");
+        assert!(read_manifest(&dir.path().join("manifest.jsonl")).is_err());
     }
 }

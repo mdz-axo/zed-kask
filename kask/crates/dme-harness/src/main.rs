@@ -31,7 +31,8 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use dme_harness::{
-    conformance, contrast, convert, edit, gate, gguf, gguf_writer, lora, probe, prompt_export,
+    adapter_capture, conformance, contrast, convert, edit, gate, gguf, gguf_writer, lora, probe,
+    prompt_export,
 };
 
 fn main() {
@@ -76,7 +77,7 @@ fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).ok_or_else(|| {
         anyhow::anyhow!(
-            "usage: dme-harness <probe|conformance|export-prompts|verify-prompts|contrast|convert|edit|lora|lora-verify|compose|gate|gguf-info|summary> ..."
+            "usage: dme-harness <probe|conformance|export-prompts|verify-prompts|verify-adapter-capture|contrast|convert|edit|lora|lora-verify|compose|gate|gguf-info|summary> ..."
         )
     })?;
     let rest: &[String] = if args.is_empty() { &[] } else { &args[1..] };
@@ -223,6 +224,37 @@ fn run() -> Result<()> {
             let spec = flag(rest, "--spec").ok_or_else(|| anyhow::anyhow!("--spec required"))?;
             let parsed = lora::load_compose_spec(std::path::Path::new(&spec))?;
             lora::compose(&parsed)?;
+            Ok(())
+        }
+        "verify-adapter-capture" => {
+            let base = flag(rest, "--base-capture")
+                .ok_or_else(|| anyhow::anyhow!("--base-capture required"))?;
+            let adapted = flag(rest, "--adapter-capture")
+                .ok_or_else(|| anyhow::anyhow!("--adapter-capture required"))?;
+            let adapter =
+                flag(rest, "--adapter").ok_or_else(|| anyhow::anyhow!("--adapter required"))?;
+            let report = adapter_capture::verify(adapter_capture::VerifyArgs {
+                base_capture: base.into(),
+                adapter_capture: adapted.into(),
+                adapter: adapter.into(),
+                tensor: flag_or(rest, "--tensor", "ffn_down"),
+                layer: flag_or(rest, "--layer", "0").parse()?,
+                input_site: flag_or(rest, "--input-site", "ffn_swiglu"),
+                output_site: flag_or(rest, "--output-site", "ffn_out"),
+                scale: flag_or(rest, "--scale", "1.0").parse()?,
+                base_scale: flag_or(rest, "--base-scale", "0.0").parse()?,
+                tolerance: flag_or(rest, "--tolerance", "0.0001").parse()?,
+                out: flag(rest, "--out").map(Into::into),
+            })?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            // A mismatch or zero-predicted-delta report is still a
+            // failure for shell/CI consumers; the JSON receipt alone must
+            // not be the only place the verdict appears.
+            anyhow::ensure!(
+                report.verified,
+                "adapter insertion verification failed: {}",
+                report.verification
+            );
             Ok(())
         }
         "export-prompts" => {

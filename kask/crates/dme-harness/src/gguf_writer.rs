@@ -329,6 +329,17 @@ pub fn read_tensor_bytes(
     Ok(raw)
 }
 
+/// Read one named tensor and dequantize it to f32 values in GGUF's
+/// `ne0`-contiguous order.
+pub fn read_f32_tensor(path: &Path, meta: &GgufMeta, name: &str) -> Result<Vec<f32>, GgufError> {
+    let tensor = meta.tensor(name).ok_or_else(|| GgufError::Tensor {
+        name: name.to_string(),
+        reason: "tensor not found".into(),
+    })?;
+    let bytes = read_tensor_bytes(path, meta, tensor)?;
+    dequant(tensor.ggml_type, &bytes, tensor.nelements() as usize)
+}
+
 /// Write `bytes` over one tensor's region of an existing copy of the
 /// file. Byte-identity outside the written region holds by construction
 /// (an in-place overwrite — spike 2's primitive).

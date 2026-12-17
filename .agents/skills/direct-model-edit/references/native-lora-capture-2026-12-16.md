@@ -82,6 +82,24 @@ an efficacy result.
 - **Ollama:** 0.40.21 rejects `ADAPTER`; `/api/chat` has no per-row
   sampling/adapter echo. This is a capability gap, not a transferred
   llama-server result.
+- **Adapter-aware capture (2026-12-17 follow-up):** `dme-capture` loads a
+  LoRA once, applies it to every capture context, records its hash/scale
+  in the manifest and receipt, and frees it before the model. The shared
+  `capture_manifest` gate now refuses incomplete or mixed adapter
+  bindings. `verify-adapter-capture` requires matching model, prompt,
+  seed, cap, token source and adapter bindings, byte-identical inputs, and
+  an observed output delta equal to `scale·alpha/rank·B(Ax)` in GGUF's
+  `ne0`-contiguous layout. A rank-2 fixture catches the transposed-layout
+  defect that rank-1 adapters cannot expose; wrong adapter hash/scale,
+  model/prompt/trajectory mismatch, duplicate rows, failed/incomplete
+  receipts, wrong geometry and vacuous scales all fail closed. A fresh
+  Bonsai scale-0 capture (`matrix/bonsai-adapter-capture-s0-v2/`, 260
+  rows, `status: ok`, manifest
+  `566bc84c6efccd978061d13bd9a719edb10653005904e73e0d7e67fa5e71bda9`)
+  has payload bytes identical to the prior scale-0 capture and differs
+  only in `ts`. The scale-1 Bonsai capture remains unrun pending operator
+  authorization after the interrupted probe; the earlier insertion
+  report was produced before adapter loading existed and is invalid.
 - **Model matrix:** `references/model-matrix-2026-12-16.md` and
   `references/advancement-gap-register-2026-12-16.md` carry the current
   recency decisions and per-model evidence.

@@ -114,18 +114,6 @@ pub fn binding_sha256(base_sha256: &str, member_sha256s: &[String]) -> String {
     hkask_types::hashing::sha256_bytes(material.as_bytes())
 }
 
-fn read_f32_tensor(path: &Path, meta: &gguf::GgufMeta, name: &str) -> Result<Vec<f32>> {
-    let tensor = meta
-        .tensor(name)
-        .with_context(|| format!("tensor {name} not found in {}", path.display()))?;
-    let bytes = gguf_writer::read_tensor_bytes(path, meta, tensor)?;
-    Ok(gguf_writer::dequant(
-        tensor.ggml_type,
-        &bytes,
-        tensor.nelements() as usize,
-    )?)
-}
-
 fn kv_f32(meta: &gguf::GgufMeta, key: &str) -> Option<f32> {
     match meta.kv.get(key) {
         Some(GgufValue::F32(value)) => Some(*value),
@@ -205,8 +193,8 @@ pub fn compose(spec: &ComposeSpec) -> Result<CompositionManifest> {
             tensors.insert(
                 base_name.to_string(),
                 MemberTensor {
-                    a: read_f32_tensor(path, &meta, &tensor.name)?,
-                    b: read_f32_tensor(path, &meta, &b_name)?,
+                    a: gguf_writer::read_f32_tensor(path, &meta, &tensor.name)?,
+                    b: gguf_writer::read_f32_tensor(path, &meta, &b_name)?,
                     rank,
                     input,
                     output,

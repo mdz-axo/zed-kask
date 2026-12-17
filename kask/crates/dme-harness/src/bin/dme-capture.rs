@@ -31,6 +31,20 @@ use llama_cpp_sys_2::*;
 
 type PromptRow = CapturePromptRow;
 
+#[derive(Debug, Clone)]
+struct CaptureAdapter {
+    path: String,
+    sha256: String,
+    scale: f32,
+    c_path: CString,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveAdapter {
+    ptr: *mut llama_adapter_lora,
+    scale: f32,
+}
+
 #[derive(Debug, Serialize)]
 struct ManifestRow {
     problem_id: String,
@@ -48,6 +62,10 @@ struct ManifestRow {
     n_predict: u32,
     config_sha256: String,
     token_source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lora_adapter_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lora_adapter_scale: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -78,6 +96,8 @@ struct CaptureState {
     prompt_tokens: u32,
     config_sha256: String,
     token_source: String,
+    lora_adapter_sha256: Option<String>,
+    lora_adapter_scale: Option<f32>,
     seed: u64,
     n_predict: u32,
     phase: &'static str,
@@ -114,6 +134,8 @@ impl CaptureState {
             prompt_tokens: 0,
             config_sha256: String::new(),
             token_source: "local_tokenizer".to_string(),
+            lora_adapter_sha256: None,
+            lora_adapter_scale: None,
             seed: 0,
             n_predict: 0,
             phase: "prompt",
@@ -535,6 +557,8 @@ fn flush_pending(state: &mut CaptureState) -> Result<()> {
             n_predict: state.n_predict,
             config_sha256: state.config_sha256.clone(),
             token_source: state.token_source.clone(),
+            lora_adapter_sha256: state.lora_adapter_sha256.clone(),
+            lora_adapter_scale: state.lora_adapter_scale,
         });
     }
     Ok(())
@@ -649,6 +673,7 @@ fn capture_one(
     n_ctx: u32,
     n_vocab: i32,
     state: &mut CaptureState,
+    lora_adapter: Option<ActiveAdapter>,
 ) -> Result<()> {
     state.problem_id = row.problem_id.clone();
     state.prompt_sha256 = sha256_text(&row.prompt);
@@ -684,6 +709,22 @@ fn capture_one(
         }
     };
 
+    if let Some(adapter) = lora_adapter {
+        let mut ptr = adapter.ptr;
+        let mut scale = adapter.scale;
+        // SAFETY: ctx and the adapter are live; the arrays hold one entry.
+        let rc = unsafe { llama_set_adapters_lora(ctx, &mut ptr, 1, &mut scale) };
+        if rc != 0 {
+            unsafe {
+                llama_sampler_free(sampler);
+                llama_free(ctx);
+            }
+            bail!(
+                "{}: llama_set_adapters_lora failed with {rc}",
+                row.problem_id
+            );
+        }
+    }
     let result = (|| -> Result<()> {
         let (tokens, token_source) = resolve_prompt_tokens(row, || tokenize(vocab, &row.prompt))?;
         state.token_source = token_source.to_string();
@@ -749,6 +790,7 @@ fn capture_one(
         Ok(())
     })();
 
+    // The context references the adapter, so the context is freed first.
     unsafe {
         llama_sampler_free(sampler);
         llama_free(ctx);
@@ -786,6 +828,27 @@ fn run(args: &[String]) -> Result<()> {
     }
     let n_ctx: u32 = arg_or(args, "--ctx", "8192").parse()?;
     anyhow::ensure!(n_ctx > 0, "--ctx must be > 0");
+    let lora_adapter = match arg(args, "--lora-adapter") {
+        Some(path) => {
+            let scale: f32 = arg_or(args, "--lora-scale", "1.0").parse()?;
+            anyhow::ensure!(scale.is_finite(), "--lora-scale must be finite");
+            let c_path = CString::new(path.clone()).context("--lora-adapter path has NUL")?;
+            let sha256 = gguf_writer::sha256_file(Path::new(&path))?;
+            Some(CaptureAdapter {
+                path,
+                sha256,
+                scale,
+                c_path,
+            })
+        }
+        None => {
+            anyhow::ensure!(
+                arg(args, "--lora-scale").is_none(),
+                "--lora-scale requires --lora-adapter"
+            );
+            None
+        }
+    };
     let cfg = RunConfig::load(Path::new(&config_path))?;
     let config_sha256 = gguf_writer::sha256_file(Path::new(&config_path))?;
     let prompts = load_prompts(Path::new(&prompts_path), Some(&config_sha256))?;
@@ -867,6 +930,23 @@ fn run(args: &[String]) -> Result<()> {
         bail!("llama_model_get_vocab returned null");
     }
     let n_vocab = unsafe { llama_vocab_n_tokens(vocab) };
+    let active_adapter = if let Some(adapter) = &lora_adapter {
+        // SAFETY: the model is live and c_path is NUL-terminated.
+        let ptr = unsafe { llama_adapter_lora_init(model, adapter.c_path.as_ptr()) };
+        if ptr.is_null() {
+            unsafe {
+                llama_model_free(model);
+                llama_backend_free();
+            }
+            bail!("failed to load LoRA adapter {}", adapter.path);
+        }
+        Some(ActiveAdapter {
+            ptr,
+            scale: adapter.scale,
+        })
+    } else {
+        None
+    };
 
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -882,14 +962,33 @@ fn run(args: &[String]) -> Result<()> {
         layers.clone(),
     );
     state.config_sha256 = config_sha256.clone();
+    if let Some(adapter) = &lora_adapter {
+        state.lora_adapter_sha256 = Some(adapter.sha256.clone());
+        state.lora_adapter_scale = Some(adapter.scale);
+    }
     let mut run_error = None;
     let mut completed_prompts = 0usize;
     for row in &prompts {
-        if let Err(e) = capture_one(model, vocab, &cfg, row, n_ctx, n_vocab, &mut state) {
+        if let Err(e) = capture_one(
+            model,
+            vocab,
+            &cfg,
+            row,
+            n_ctx,
+            n_vocab,
+            &mut state,
+            active_adapter,
+        ) {
             run_error = Some(e);
             break;
         }
         completed_prompts += 1;
+    }
+    // Every capture context is gone; release the adapter before the model.
+    if let Some(adapter) = active_adapter {
+        // SAFETY: the adapter was loaded above and is no longer referenced
+        // by any live context.
+        unsafe { llama_adapter_lora_free(adapter.ptr) };
     }
     // Pending tensors from a failed decode are deliberately not published.
     // Earlier phases stay on disk for diagnosis; the failed receipt and its
@@ -962,6 +1061,13 @@ fn run(args: &[String]) -> Result<()> {
         "manifest_rows": state.manifest.len(),
         "prompt_rendering": "external: prompts are the rendered strings supplied in the prompt file",
         "token_source": state.token_source.clone(),
+        "lora_adapter": lora_adapter.as_ref().map(|adapter| {
+            serde_json::json!({
+                "path": adapter.path,
+                "sha256": adapter.sha256,
+                "scale": adapter.scale,
+            })
+        }),
         "errors": receipt_errors,
     });
     std::fs::write(

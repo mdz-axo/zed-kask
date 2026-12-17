@@ -82,4 +82,7 @@ any model was used in the advancement probes (research run
 Adapter receipts for those four architectures are now runtime-verified
 (load by path, per-request scales 0/1/2). The Inkling capture runtime and
 the Bonsai rotated-basis behavioral insertion remain explicit capability
-gaps; adapter load is not behavioral validation.
+gaps; adapter load is not behavioral validation. The 2026-12-17 follow-up
+adds an adapter-aware capture verifier and a byte-stable Bonsai scale-0
+capture; the scale-1 Bonsai insertion probe remains unrun pending
+operator authorization after the interruption.
