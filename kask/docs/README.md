@@ -125,6 +125,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`research/sakanacode-loop-composition-reference-model.md`](research/sakanacode-loop-composition-reference-model.md) | Operator-elevated design authority for the agent-to-model loop recomposition. |
 | [`research/ai-alliance-co-research-transfer.md`](research/ai-alliance-co-research-transfer.md) | Dated AI Alliance research run `f46c5f1b5c9ad8a6`, transfer analysis, recommendations, and falsifiers. |
 | [`research/temporal-bitemporal-and-tbox-reference-models.md`](research/temporal-bitemporal-and-tbox-reference-models.md) | Temporal, bitemporal, and TBox-consistency models backing memory and ontology audit. |
+| [`research/memory-audit.md`](research/memory-audit.md) | Frame-queue attribution, task-timing share, and the background-initializer confound in the opt-in memory audit. |
 | [`.agents/skills/patterns/SKILL.md`](../../.agents/skills/patterns/SKILL.md) | `patterns` skill — eight-pattern set, PD gates, measurement tiers, and routing benchmark. |
 
 ## Diataxis map
