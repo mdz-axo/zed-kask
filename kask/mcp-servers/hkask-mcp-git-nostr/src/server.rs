@@ -138,26 +138,86 @@ pub struct OperationIdRequest {
 
 pub struct OperationRunner {
     engine: Arc<Engine>,
-    repo_locks: Mutex<HashMap<String, Arc<Semaphore>>>,
+    repo_locks: RepoLockMap,
     cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
+}
+
+/// Per-repository semaphores with bounded lifetime. Entries are removed when
+/// their last holder leaves, so a long-lived server does not retain a key for
+/// every repository it ever touched.
+#[derive(Clone, Default)]
+struct RepoLockMap {
+    locks: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
+}
+
+struct RepoLock {
+    locks: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
+    key: String,
+    semaphore: Arc<Semaphore>,
+}
+
+impl RepoLockMap {
+    fn acquire(&self, key: &str) -> RepoLock {
+        let semaphore = self
+            .locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(key.to_string())
+            .or_insert_with(|| Arc::new(Semaphore::new(1)))
+            .clone();
+        RepoLock {
+            locks: Arc::clone(&self.locks),
+            key: key.to_string(),
+            semaphore,
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+}
+
+impl RepoLock {
+    async fn acquire(
+        &self,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, tokio::sync::AcquireError> {
+        self.semaphore.clone().acquire_owned().await
+    }
+}
+
+impl Drop for RepoLock {
+    fn drop(&mut self) {
+        let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(current) = locks.get(&self.key) else {
+            return;
+        };
+        if !Arc::ptr_eq(current, &self.semaphore) {
+            // A different semaphore replaced this entry; leave it alone.
+            return;
+        }
+        // Map + this guard are the only remaining owners: no other holder can
+        // appear while the map lock is held, so the entry is safe to remove.
+        if Arc::strong_count(&self.semaphore) == 2 {
+            locks.remove(&self.key);
+        }
+    }
 }
 
 impl OperationRunner {
     pub fn new(engine: Arc<Engine>) -> Self {
         Self {
             engine,
-            repo_locks: Mutex::new(HashMap::new()),
+            repo_locks: RepoLockMap::default(),
             cancels: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    fn repo_lock(&self, key: &str) -> Arc<Semaphore> {
-        self.repo_locks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(key.to_string())
-            .or_insert_with(|| Arc::new(Semaphore::new(1)))
-            .clone()
+    fn repo_lock(&self, key: &str) -> RepoLock {
+        self.repo_locks.acquire(key)
     }
 
     pub fn enqueue(
@@ -192,7 +252,7 @@ impl OperationRunner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id.clone(), token.clone());
-        let semaphore = self.repo_lock(&record.repo_key);
+        let repo_lock = self.repo_lock(&record.repo_key);
         let engine = self.engine.clone();
         let cancels = self.cancels.clone();
         let request_value = request.value();
@@ -211,7 +271,7 @@ impl OperationRunner {
                         .remove(&task_id);
                     return;
                 }
-                permit = semaphore.acquire_owned() => permit,
+                permit = repo_lock.acquire() => permit,
             };
             let Ok(_permit) = permit else {
                 return;
@@ -885,6 +945,42 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repo_lock_entries_are_reclaimed_after_the_last_holder() {
+        let locks = RepoLockMap::default();
+        let first = locks.acquire("repo");
+        let second = locks.acquire("repo");
+        assert_eq!(locks.len(), 1);
+        drop(first);
+        assert_eq!(locks.len(), 1, "the second holder keeps the entry");
+        drop(second);
+        assert_eq!(locks.len(), 0, "the last holder removes the entry");
+    }
+
+    #[test]
+    fn repo_lock_never_removes_a_replacement_entry() {
+        let locks = RepoLockMap::default();
+        let first = locks.acquire("repo");
+        let replacement = Arc::new(Semaphore::new(1));
+        locks
+            .locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert("repo".to_string(), replacement.clone());
+        drop(first);
+        let current = locks
+            .locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get("repo")
+            .cloned()
+            .expect("replacement entry");
+        assert!(
+            Arc::ptr_eq(&current, &replacement),
+            "dropping a stale guard must not remove the replacement"
+        );
+    }
 
     #[test]
     fn repository_status_path_prefers_explicit_repo_path() {
