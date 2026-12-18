@@ -99,17 +99,30 @@ jobs:
           fi
           archive="dist/zed-kask-${GITHUB_REF_NAME#v}-x86_64-unknown-linux-gnu.tar.gz"
           (cd dist && sha256sum -c "$(basename "$archive").sha256")
+          required_tmp="$(mktemp)"
+          trap 'rm -f "$required_tmp"' EXIT
           for required in LICENSE-APACHE LICENSE-GPL THIRD-PARTY-LICENSES.md README.md; do
             if ! tar -xOf "$archive" \
               "zed-kask-${GITHUB_REF_NAME#v}-x86_64-unknown-linux-gnu/$required" \
-              | grep -q .; then
+              > "$required_tmp"; then
+              echo "required release file is unreadable: $required" >&2
+              exit 1
+            fi
+            if [ ! -s "$required_tmp" ]; then
               echo "required release file is missing or empty: $required" >&2
               exit 1
             fi
           done
-          tar -xOf "$archive" \
+          if ! tar -xOf "$archive" \
             "zed-kask-${GITHUB_REF_NAME#v}-x86_64-unknown-linux-gnu/LICENSE-GPL" \
-            | grep -q '^GNU GENERAL PUBLIC LICENSE$'
+            > "$required_tmp"; then
+            echo "cannot read LICENSE-GPL from the release archive" >&2
+            exit 1
+          fi
+          if ! grep -q '^GNU GENERAL PUBLIC LICENSE$' "$required_tmp"; then
+            echo "LICENSE-GPL is not the full GPL-3.0 text" >&2
+            exit 1
+          fi
 
       - name: Install exact candidate through the public bootstrap
         run: |
@@ -126,14 +139,27 @@ jobs:
             sed -e 's/#.*//' -e '/^[[:space:]]*$/d' \
               kask/scripts/build/mcp-servers.txt
           )
+          initialize='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1.0"}}}'
           for server in "${expected_servers[@]}"; do
             if [ ! -x "$INSTALL_DIR/bin/$server" ]; then
               echo "expected executable MCP server is missing: $server" >&2
               exit 1
             fi
-            if ! timeout 20 "$INSTALL_DIR/bin/$server" </dev/null \
-              >"$home_dir/$server.out" 2>"$home_dir/$server.err"; then
-              echo "MCP server failed its stdio startup smoke: $server" >&2
+            if response="$(printf '%s\n' "$initialize" \
+              | timeout 20 "$INSTALL_DIR/bin/$server" \
+                2>"$home_dir/$server.err")"; then
+              case "$response" in
+                *'"result"'*'"protocolVersion"'*) ;;
+                *)
+                  echo "MCP server returned no initialize result: $server" >&2
+                  printf '%s\n' "$response" >&2
+                  cat "$home_dir/$server.err" >&2
+                  exit 1
+                  ;;
+              esac
+            else
+              rc=$?
+              echo "MCP server failed its stdio startup smoke: $server (rc=$rc)" >&2
               cat "$home_dir/$server.err" >&2
               exit 1
             fi

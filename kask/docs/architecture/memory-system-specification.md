@@ -266,7 +266,7 @@ Keyed on `rowid` (mirrors `embeddings.rowid`). KNN search via the `MATCH`
 operator returns nearest neighbors ordered by cosine distance. `vec_embeddings`
 stores `int8[$DIM]` exclusively (one byte per dimension, quantized via
 `vec_quantize_int8(v, 'unit')` and decoded via
-`hkask-storage/src/vec0.rs:238-250@decode_int8_blob`). Commit `c913fce3d4`
+`hkask-storage/src/vec0.rs:264-274@decode_int8_blob`). Commit `c913fce3d4`
 (2026-11-19) removed the legacy `float[$DIM]` query fallback and
 `convert-vec0-int8` binary. Sealed databases are never migrated on open
 because a read-write open of a sealed SQLCipher database rewrites its header
@@ -1007,12 +1007,12 @@ with sample ids, then emits a `RegulationSpan::Curation`
 ## 7. Decay
 
 **Source:** `kask/crates/hkask-memory/src/bayesian.rs:1-47`,
-`kask/crates/hkask-memory/src/memory_store.rs:827@MemoryStore::decayed`
+`kask/crates/hkask-memory/src/memory_store.rs:838@MemoryStore::decayed`
 
 Confidence decays by the Wozniak-Gorzelanczyk forgetting curve[^wg95]:
 `R(t) = exp(-t / S)` where `S` is `memory_life_days` (default 90) and `t`
 is days since `recalled_at`. Decay is applied at recall time (`decayed`,
-`kask/crates/hkask-memory/src/memory_store.rs:827@MemoryStore::decayed`), not at write time. At recall, `touch_recall`
+`kask/crates/hkask-memory/src/memory_store.rs:838@MemoryStore::decayed`), not at write time. At recall, `touch_recall`
 resets the decay clock (`kask/crates/hkask-memory/src/memory_store.rs:685@MemoryStore::touch_recall`; storage layer at
 `kask/crates/hkask-storage/src/hmem.rs:883`). Only h_mems that survive the
 `recall_limit` truncation are touched — this prevents a write storm under
@@ -1407,7 +1407,7 @@ share one passphrase architecture:
   keychain entry → generate-and-store via the one canonical keystore chain
   (`kask/crates/kask_bridge/src/identity.rs:106-110`, backed by
   `hkask_keystore::provision_db_passphrase_string`,
-  `kask/crates/hkask-keystore/src/keychain.rs:936@provision_db_passphrase_string`). The username-independent
+  `kask/crates/hkask-keystore/src/keychain.rs:945@provision_db_passphrase_string`). The username-independent
   half (`provision_db_passphrase`, `kask/crates/kask_bridge/src/identity.rs:132`) is spawned by
   `build_mcp_server_env_with_sweep` at MCP launch time so servers get a
   passphrase
@@ -1422,7 +1422,7 @@ share one passphrase architecture:
   2-tier chain (credentials map → `resolve_credential`, which for
   `HKASK_DB_PASSPHRASE` delegates to the keystore's env → keychain chain)
   (`kask/crates/hkask-mcp-server/src/server/credentials.rs:80-90`,
-  `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:894-903@resolve_db_passphrase`).
+  `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:903-912@resolve_db_passphrase`).
 - **Rotation ordering invariant:** `run_pending_db_passphrase_rotation`
   (`kask/crates/kask_bridge/src/passphrase_rotation.rs:303`, called at
   startup from `crates/zed/src/main.rs:374@run`) must complete — every
@@ -1476,7 +1476,7 @@ already exposes this field; no UI omission is intended.
 | `HKASK_EMBEDDING_DIM`             | 1024                                  | Embedding vector dimension — the width embed requests ask MRL models for (`kask/crates/hkask-storage/src/core/connection.rs:105-116`) |
 | `HKASK_CURATOR_DB`                | `agents/curator/curator.db` under data dir | Public Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:63-68`) |
 | `HKASK_CURATOR_PRIVATE_DB`        | `agents/curator/curator-private.db` under data dir | Private Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:70-76`) |
-| `HKASK_DB_PASSPHRASE`             | keychain / generated per-install      | SQLCipher passphrase override — the ONE passphrase for every kask SQLCipher DB (`kask/crates/hkask-keystore/src/keychain.rs:894-903@resolve_db_passphrase`) |
+| `HKASK_DB_PASSPHRASE`             | keychain / generated per-install      | SQLCipher passphrase override — the ONE passphrase for every kask SQLCipher DB (`kask/crates/hkask-keystore/src/keychain.rs:903-912@resolve_db_passphrase`) |
 
 ### Settings UI
 
