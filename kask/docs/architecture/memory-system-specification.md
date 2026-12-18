@@ -1407,7 +1407,7 @@ share one passphrase architecture:
   keychain entry → generate-and-store via the one canonical keystore chain
   (`kask/crates/kask_bridge/src/identity.rs:106-110`, backed by
   `hkask_keystore::provision_db_passphrase_string`,
-  `kask/crates/hkask-keystore/src/keychain.rs:945@provision_db_passphrase_string`). The username-independent
+  `kask/crates/hkask-keystore/src/keychain.rs:1205@provision_db_passphrase_string`). The username-independent
   half (`provision_db_passphrase`, `kask/crates/kask_bridge/src/identity.rs:132`) is spawned by
   `build_mcp_server_env_with_sweep` at MCP launch time so servers get a
   passphrase
@@ -1417,12 +1417,24 @@ share one passphrase architecture:
   One passphrase
   key: `hkask_db_passphrase`
   (`kask/crates/hkask-keystore/src/keychain_keys.rs:14`) — no per-DB key exists.
+- **Keychain admission:** every keychain operation runs through a
+  process-wide serial lane (concurrent Secret-Service session negotiation
+  crashed gnome-keyring on 2026-12-06). The lane admits at most
+  `KEYCHAIN_QUEUE_CAPACITY` (32) waiters; a full queue refuses the operation
+  with typed `KeychainError::Busy` before a worker thread is spawned, rather
+  than retaining unbounded 8 MiB worker stacks or misreporting overload as a
+  wedged portal (`kask/crates/hkask-keystore/src/keychain.rs@KEYCHAIN_QUEUE_CAPACITY`).
+  Read operations retry a Busy refusal twice with short backoff; writes
+  report it immediately. The MCP env sweep maps Busy to its own non-missing
+  state (`kask/crates/kask_bridge/src/mcp_servers/env.rs@KeychainCredentialRead`).
+  A caller that gives up cancels its queued waiter; a waiter already handed
+  the lane forwards it without touching execution accounting.
 - **MCP-server resolution:** the canonical helper is
   `hkask_mcp_server::server::resolve_db_passphrase(&credentials)` — a
   2-tier chain (credentials map → `resolve_credential`, which for
   `HKASK_DB_PASSPHRASE` delegates to the keystore's env → keychain chain)
   (`kask/crates/hkask-mcp-server/src/server/credentials.rs:80-90`,
-  `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:903-912@resolve_db_passphrase`).
+  `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:1163-1176@resolve_db_passphrase`).
 - **Rotation ordering invariant:** `run_pending_db_passphrase_rotation`
   (`kask/crates/kask_bridge/src/passphrase_rotation.rs:303`, called at
   startup from `crates/zed/src/main.rs:374@run`) must complete — every
@@ -1476,7 +1488,7 @@ already exposes this field; no UI omission is intended.
 | `HKASK_EMBEDDING_DIM`             | 1024                                  | Embedding vector dimension — the width embed requests ask MRL models for (`kask/crates/hkask-storage/src/core/connection.rs:105-116`) |
 | `HKASK_CURATOR_DB`                | `agents/curator/curator.db` under data dir | Public Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:63-68`) |
 | `HKASK_CURATOR_PRIVATE_DB`        | `agents/curator/curator-private.db` under data dir | Private Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:70-76`) |
-| `HKASK_DB_PASSPHRASE`             | keychain / generated per-install      | SQLCipher passphrase override — the ONE passphrase for every kask SQLCipher DB (`kask/crates/hkask-keystore/src/keychain.rs:903-912@resolve_db_passphrase`) |
+| `HKASK_DB_PASSPHRASE`             | keychain / generated per-install      | SQLCipher passphrase override — the ONE passphrase for every kask SQLCipher DB (`kask/crates/hkask-keystore/src/keychain.rs:1163-1176@resolve_db_passphrase`) |
 
 ### Settings UI
 

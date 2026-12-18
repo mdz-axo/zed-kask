@@ -83,86 +83,258 @@ const KEYCHAIN_WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 /// portal recovery cannot resolve a future waiting on a dead peer — so
 /// outliving a wedged call would hold the lane for the rest of the boot.
 /// Eviction makes one hung call cost its own window.
+/// Maximum number of keychain operations admitted to wait for the lane.
+///
+/// The lane is process-wide because concurrent Secret-Service session
+/// negotiations crash gnome-keyring (the 2026-12-06 incident). Each admitted
+/// waiter owns a dedicated worker thread with an 8 MiB stack, so the queue
+/// itself is a memory bound: unbounded admission would retain threads and
+/// request payloads even though only one operation executes at a time.
+///
+/// Sized from the MCP launch credential sweep, the largest legitimate burst:
+/// `credential_urls_for_mcp()` reads one distinct URL per child credential,
+/// and the bridge sweep dedupes them per pass. The cap keeps at least 2x that
+/// burst in headroom; kask_bridge's
+/// `keychain_queue_capacity_covers_a_full_credential_sweep` pins the
+/// relationship. A normal cold boot never reaches it.
+pub const KEYCHAIN_QUEUE_CAPACITY: usize = 32;
+
+/// Read operations retry a queue-full refusal this many times before
+/// surfacing the typed [`KeychainError::Busy`]. Reads are safe to retry — the
+/// operation may never have executed. Writes are never retried: an
+/// operator-initiated store reports Busy immediately rather than hiding it.
+const KEYCHAIN_BUSY_READ_RETRIES: usize = 2;
+const KEYCHAIN_BUSY_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_millis(20);
+
 struct KeychainLane {
     state: std::sync::Mutex<LaneState>,
+    queue_capacity: usize,
+    /// Operations that passed the execution check and hold the lane right
+    /// now, and the high-water mark — the serialization pin's instrument
+    /// (the maximum must never exceed 1). Only an executing owner touches
+    /// these; a waiter that is cancelled before the execution check never
+    /// increments them.
+    in_flight: std::sync::atomic::AtomicUsize,
+    in_flight_max: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Default)]
 struct LaneState {
     held: bool,
-    waiters: std::collections::VecDeque<std::sync::mpsc::SyncSender<()>>,
+    waiters: std::collections::VecDeque<QueuedWaiter>,
+    next_waiter_id: u64,
 }
 
-static KEYCHAIN_LANE: std::sync::OnceLock<KeychainLane> = std::sync::OnceLock::new();
-
-fn lane() -> &'static KeychainLane {
-    KEYCHAIN_LANE.get_or_init(|| KeychainLane {
-        state: std::sync::Mutex::new(LaneState::default()),
-    })
+/// The queue's ownership of one waiting operation. Dropping this entry drops
+/// the hand-off sender, which is how a still-queued cancellation wakes its
+/// worker with `Disconnected`; the waiter itself must not own the sender, or
+/// removal would leave the channel connected through the caller's clone.
+struct QueuedWaiter {
+    id: u64,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    permit: std::sync::mpsc::SyncSender<()>,
 }
 
-/// Keychain operations holding the lane right now, and the high-water
-/// mark — the serialization pin's instrument (the maximum must never
-/// exceed 1).
-static KEYCHAIN_OPS_IN_FLIGHT: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-static KEYCHAIN_OPS_IN_FLIGHT_MAX: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+/// One admitted operation's place in the lane. `queued=false` means the
+/// caller arrived at a free lane and owns it directly; `queued=true` means
+/// it waits for a direct hand-off. Cancellation sets `cancelled` and removes
+/// a still-queued waiter; a waiter that already owns the lane observes the
+/// flag at the execution check and forwards the lane instead of running.
+struct LaneWaiter {
+    id: u64,
+    queued: bool,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handoff: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+#[derive(Debug)]
+struct LaneBusy;
+
+static KEYCHAIN_LANE: std::sync::OnceLock<std::sync::Arc<KeychainLane>> =
+    std::sync::OnceLock::new();
+
+fn lane() -> std::sync::Arc<KeychainLane> {
+    KEYCHAIN_LANE
+        .get_or_init(|| std::sync::Arc::new(KeychainLane::new(KEYCHAIN_QUEUE_CAPACITY)))
+        .clone()
+}
 
 /// Ownership of the keychain lane. `Drop` hands the lane to the next
 /// waiter (or frees it), so a panicking or dropped operation still
 /// releases — and the in-flight accounting stays paired with ownership.
 struct LaneHold {
-    lane: &'static KeychainLane,
+    lane: std::sync::Arc<KeychainLane>,
 }
 
 impl KeychainLane {
-    /// Become the lane's holder, blocking the calling thread until every
-    /// earlier waiter has taken its turn. Runs on a keychain operation's
-    /// own dedicated thread — never on an async-std worker.
-    fn acquire_hold(&'static self) -> LaneHold {
-        let (permit, handoff) = std::sync::mpsc::sync_channel(1);
-        let already_held = {
-            let mut state = self.state.lock().expect("keychain lane state");
-            if state.held {
-                state.waiters.push_back(permit);
-                true
-            } else {
-                state.held = true;
-                false
-            }
-        };
-        if already_held {
-            // Wait for the direct hand-off. The permit channel has one
-            // slot and `release` fills it exactly once, so this returns
-            // only when this thread owns the lane.
-            let _ = handoff.recv();
+    fn new(queue_capacity: usize) -> Self {
+        Self {
+            state: std::sync::Mutex::new(LaneState::default()),
+            queue_capacity,
+            in_flight: std::sync::atomic::AtomicUsize::new(0),
+            in_flight_max: std::sync::atomic::AtomicUsize::new(0),
         }
-        let in_flight =
-            KEYCHAIN_OPS_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        KEYCHAIN_OPS_IN_FLIGHT_MAX.fetch_max(in_flight, std::sync::atomic::Ordering::SeqCst);
-        LaneHold { lane: self }
     }
 
-    /// Hand the lane to the earliest live waiter, or free it. A waiter
-    /// whose thread died before receiving surfaces as `Disconnected` and
-    /// is skipped — a vanished waiter cannot strand the lane.
-    fn release(&self) {
-        KEYCHAIN_OPS_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    #[cfg(test)]
+    fn in_flight(&self) -> usize {
+        self.in_flight.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    fn in_flight_max(&self) -> usize {
+        self.in_flight_max.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Admit one operation before any worker thread is spawned. A free lane
+    /// is taken directly; a held lane accepts up to `queue_capacity` waiters
+    /// and refuses the next one with `LaneBusy`, so queued payloads and
+    /// worker stacks are bounded. The caller must pass the returned waiter to
+    /// [`Self::acquire_hold`] on its own dedicated thread.
+    fn admit(self: &std::sync::Arc<Self>) -> Result<std::sync::Arc<LaneWaiter>, LaneBusy> {
+        let (permit, handoff) = std::sync::mpsc::sync_channel(1);
+        let mut state = self.state.lock().expect("keychain lane state");
+        let queued = state.held;
+        if queued && state.waiters.len() >= self.queue_capacity {
+            return Err(LaneBusy);
+        }
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let waiter = std::sync::Arc::new(LaneWaiter {
+            id: state.next_waiter_id,
+            queued,
+            cancelled: cancelled.clone(),
+            handoff: std::sync::Mutex::new(Some(handoff)),
+        });
+        state.next_waiter_id = state.next_waiter_id.wrapping_add(1);
+        if queued {
+            state.waiters.push_back(QueuedWaiter {
+                id: waiter.id,
+                cancelled,
+                permit,
+            });
+        } else {
+            state.held = true;
+        }
+        Ok(waiter)
+    }
+
+    /// Become the lane's holder, blocking the calling thread until every
+    /// earlier waiter has taken its turn. Runs on a keychain operation's own
+    /// dedicated thread — never on an async-std worker.
+    ///
+    /// Returns `None` when the caller cancelled first: a still-queued waiter
+    /// exits on the dropped hand-off channel, and a waiter that already owns
+    /// the lane forwards it to the next live waiter. Neither touches the
+    /// in-flight counter — only an executing owner does. Cancellation after
+    /// the execution check is too late; the caller's deadline bounds that
+    /// work.
+    fn acquire_hold(
+        self: &std::sync::Arc<Self>,
+        waiter: &std::sync::Arc<LaneWaiter>,
+    ) -> Option<LaneHold> {
+        if waiter.queued {
+            // Wait for the direct hand-off. The permit channel has one slot
+            // and `hand_off` fills it at most once, so `Ok(())` means this
+            // waiter owns the lane now.
+            let handoff = waiter
+                .handoff
+                .lock()
+                .expect("lane waiter handoff")
+                .take()
+                .expect("acquire_hold called once per waiter");
+            if handoff.recv().is_err() {
+                // Still queued when the caller cancelled: the sender was
+                // dropped by `cancel`, and the lane never reached us.
+                return None;
+            }
+        }
+        if waiter.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+            // Cancelled after the hand-off (or before a direct acquisition
+            // began executing): pass ownership on without counting an
+            // execution that will never happen.
+            self.forward_handoff();
+            return None;
+        }
+        let in_flight = self
+            .in_flight
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        self.in_flight_max
+            .fetch_max(in_flight, std::sync::atomic::Ordering::SeqCst);
+        Some(LaneHold { lane: self.clone() })
+    }
+
+    /// Cancel an operation's admission. A still-queued waiter is removed
+    /// under the lane lock and its sender dropped, so its worker wakes with
+    /// `Disconnected` and exits without executing. If the hand-off already
+    /// happened, the flag tells the worker to forward the lane instead.
+    fn cancel(&self, waiter: &std::sync::Arc<LaneWaiter>) {
+        waiter
+            .cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut state = self.state.lock().expect("keychain lane state");
+        if let Some(index) = state
+            .waiters
+            .iter()
+            .position(|queued| queued.id == waiter.id)
+        {
+            state.waiters.remove(index);
+        }
+    }
+
+    /// Hand the lane to the earliest live waiter, or free it. Cancelled
+    /// waiters are skipped without a send; a waiter whose thread died before
+    /// receiving surfaces as `Disconnected` and is skipped — a vanished
+    /// waiter cannot strand the lane.
+    fn hand_off(&self) {
         let mut state = self.state.lock().expect("keychain lane state");
         while let Some(waiter) = state.waiters.pop_front() {
+            if waiter.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+                continue;
+            }
             // Capacity one and sent at most once, so this never blocks.
-            if waiter.send(()).is_ok() {
+            if waiter.permit.send(()).is_ok() {
                 return;
             }
         }
         state.held = false;
+    }
+
+    /// A cancelled waiter that already received the hand-off transfers the
+    /// lane without touching the execution counter: it never became an
+    /// executing owner, so decrementing would underflow the accounting.
+    fn forward_handoff(&self) {
+        self.hand_off();
+    }
+
+    fn release(&self) {
+        self.in_flight
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.hand_off();
     }
 }
 
 impl Drop for LaneHold {
     fn drop(&mut self) {
         self.lane.release();
+    }
+}
+
+/// Cancels a waiter when the caller's wait ends before the operation can
+/// run. The guard lives with the caller (or the async future), never the
+/// worker: dropping it on timeout or future cancellation removes a
+/// still-queued waiter and wakes its worker with `Disconnected`; if the
+/// hand-off already happened, the flag makes the worker forward the lane
+/// instead. A worker that already passed the execution check is unaffected —
+/// the deadline bounds that work.
+struct LaneCancellation {
+    lane: std::sync::Arc<KeychainLane>,
+    waiter: std::sync::Arc<LaneWaiter>,
+}
+
+impl Drop for LaneCancellation {
+    fn drop(&mut self) {
+        self.lane.cancel(&self.waiter);
     }
 }
 
@@ -181,6 +353,9 @@ impl Drop for LaneHold {
 /// not on the calling thread), and a burst of pinned workers starves the
 /// executor — measured live in this crate's test suite as multi-second
 /// hand-off stalls before this shape was adopted.
+///
+/// Admission happens before the worker is spawned, so a full queue costs
+/// no thread and returns `Busy` immediately.
 fn block_on_laned_with_timeout<F>(
     future: F,
     timeout: std::time::Duration,
@@ -189,13 +364,24 @@ where
     F: std::future::Future + Send + 'static,
     F::Output: Send + 'static,
 {
+    let lane = lane();
+    let waiter = match lane.admit() {
+        Ok(waiter) => waiter,
+        Err(LaneBusy) => return BoundedOutcome::Busy,
+    };
+    let _cancellation = LaneCancellation {
+        lane: lane.clone(),
+        waiter: waiter.clone(),
+    };
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("hkask-keystore-keychain".to_string())
         .stack_size(KEYCHAIN_WORKER_STACK_BYTES)
         .spawn(move || {
+            let Some(_hold) = lane.acquire_hold(&waiter) else {
+                return;
+            };
             let queued_at = std::time::Instant::now();
-            let _hold = lane().acquire_hold();
             let remaining = timeout.saturating_sub(queued_at.elapsed());
             let result = async_std::task::block_on(async_std::future::timeout(remaining, future))
                 .map_err(|_| ());
@@ -236,27 +422,42 @@ where
     F: std::future::Future<Output = Result<T, KeychainError>> + Send + 'static,
     T: Send + 'static,
 {
+    let lane = lane();
+    let admission = lane.admit();
     let (reply, receive) = async_std::channel::bounded(1);
-    std::thread::Builder::new()
-        .name("hkask-keystore-keychain".to_string())
-        .stack_size(KEYCHAIN_WORKER_STACK_BYTES)
-        .spawn(move || {
-            let queued_at = std::time::Instant::now();
-            let _hold = lane().acquire_hold();
-            let remaining = timeout.saturating_sub(queued_at.elapsed());
-            let output =
-                match async_std::task::block_on(async_std::future::timeout(remaining, future)) {
+    if let Ok(waiter) = &admission {
+        let worker_lane = lane.clone();
+        let worker_waiter = waiter.clone();
+        let worker_key = key.clone();
+        std::thread::Builder::new()
+            .name("hkask-keystore-keychain".to_string())
+            .stack_size(KEYCHAIN_WORKER_STACK_BYTES)
+            .spawn(move || {
+                let Some(_hold) = worker_lane.acquire_hold(&worker_waiter) else {
+                    return;
+                };
+                let queued_at = std::time::Instant::now();
+                let remaining = timeout.saturating_sub(queued_at.elapsed());
+                let output = match async_std::task::block_on(async_std::future::timeout(
+                    remaining, future,
+                )) {
                     Ok(result) => result,
                     Err(_elapsed) => Err(KeychainError::Timeout {
-                        key,
+                        key: worker_key,
                         timeout_secs: timeout.as_secs(),
                     }),
                 };
-            let _ = reply.try_send(output);
-            // `_hold` drops here: the lane hands off to the next waiter.
-        })
-        .expect("Failed to spawn keychain thread");
+                let _ = reply.try_send(output);
+                // `_hold` drops here: the lane hands off to the next waiter.
+            })
+            .expect("Failed to spawn keychain thread");
+    }
     async move {
+        let waiter = match admission {
+            Ok(waiter) => waiter,
+            Err(LaneBusy) => return Err(KeychainError::Busy { key }),
+        };
+        let _cancellation = LaneCancellation { lane, waiter };
         match receive.recv().await {
             Ok(output) => output,
             Err(_) => Err(KeychainError::Platform(
@@ -395,6 +596,7 @@ where
 enum BoundedOutcome<T> {
     Answered(T),
     TimedOut,
+    Busy,
     WorkerDied,
 }
 
@@ -454,6 +656,17 @@ where
                 timeout_secs: KEYCHAIN_READ_TIMEOUT_SECS,
             })
         }
+        BoundedOutcome::Busy => {
+            // Queue-full is not a wedged portal: the keyring session is
+            // healthy, so do not poison the epoch. The operation is
+            // retryable and may never have executed.
+            warn!(
+                key = %key,
+                operation,
+                "Keychain queue full — credential service busy; retry"
+            );
+            Err(KeychainError::Busy { key })
+        }
         BoundedOutcome::WorkerDied => {
             warn!(
                 key = %key,
@@ -500,6 +713,15 @@ pub enum KeychainError {
         "Keychain read for '{key}' did not answer within {timeout_secs}s — the secret portal may be wedged; set the credential via its env var to bypass"
     )]
     Timeout { key: String, timeout_secs: u64 },
+    /// The process-wide keychain queue is full. This is a transient
+    /// overload, not a wedged portal or a missing key: the operation was
+    /// refused before execution and is safe to retry. Distinct from
+    /// `Timeout` so callers do not tell the user to bypass a healthy
+    /// keychain with an env var.
+    #[error(
+        "Credential service is busy — too many keychain operations are queued; retry '{key}'. The key is not missing and the secret portal is not wedged"
+    )]
+    Busy { key: String },
 }
 
 impl From<NotFound> for KeychainError {
@@ -514,6 +736,26 @@ impl From<oo7::Error> for KeychainError {
         // results return an empty Vec, not an error. Any error here is a
         // platform-level failure (D-Bus, I/O, etc.).
         KeychainError::Platform(err.to_string())
+    }
+}
+
+/// Bounded retry for read operations refused by a full queue. The retry is
+/// deliberately here, at the read seam, and not in the lane: the lane's job
+/// is to refuse excess work; the caller's job is to smooth a transient
+/// burst. Writes do not use this — an operator-initiated store reports Busy
+/// immediately.
+fn retry_on_busy<T>(
+    mut operation: impl FnMut() -> Result<T, KeychainError>,
+) -> Result<T, KeychainError> {
+    let mut retries = 0;
+    loop {
+        match operation() {
+            Err(KeychainError::Busy { .. }) if retries < KEYCHAIN_BUSY_READ_RETRIES => {
+                retries += 1;
+                std::thread::sleep(KEYCHAIN_BUSY_RETRY_BACKOFF * retries as u32);
+            }
+            result => return result,
+        }
     }
 }
 
@@ -614,6 +856,10 @@ impl Keychain {
     /// pre:  key is non-empty
     /// post: returns Ok(secret) if stored, Err(NotFound) if not
     pub fn retrieve_by_key(&self, key: &str) -> Result<Zeroizing<Vec<u8>>, KeychainError> {
+        retry_on_busy(|| self.retrieve_by_key_once(key))
+    }
+
+    fn retrieve_by_key_once(&self, key: &str) -> Result<Zeroizing<Vec<u8>>, KeychainError> {
         let url = credential_url(key);
         let key = key.to_string();
         let keyring = open_keyring();
@@ -636,6 +882,7 @@ impl Keychain {
                     timeout_secs: KEYCHAIN_READ_TIMEOUT_SECS,
                 })
             }
+            BoundedOutcome::Busy => Err(KeychainError::Busy { key }),
             BoundedOutcome::WorkerDied => {
                 warn!(
                     key = %key,
@@ -751,6 +998,19 @@ impl Keychain {
         &self,
         url: &str,
     ) -> Result<Zeroizing<Vec<u8>>, KeychainError> {
+        let mut retries = 0;
+        loop {
+            match self.retrieve_by_url_once(url).await {
+                Err(KeychainError::Busy { .. }) if retries < KEYCHAIN_BUSY_READ_RETRIES => {
+                    retries += 1;
+                    async_std::task::sleep(KEYCHAIN_BUSY_RETRY_BACKOFF * retries as u32).await;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    async fn retrieve_by_url_once(&self, url: &str) -> Result<Zeroizing<Vec<u8>>, KeychainError> {
         let keyring = open_keyring();
         let key = url.to_string();
         match laned_async(
@@ -1037,6 +1297,16 @@ pub fn resolve(secret_ref: &SecretRef) -> Result<Zeroizing<Vec<u8>>, KeychainErr
 mod integration_tests {
     use super::*;
 
+    /// Take the process-wide lane as a test holder, through the same
+    /// admit/execute path production uses. The returned hold releases on
+    /// drop.
+    fn hold_global_lane_for_test() -> LaneHold {
+        let lane = lane();
+        let waiter = lane.admit().expect("admit test lane holder");
+        lane.acquire_hold(&waiter)
+            .expect("test lane holder acquires")
+    }
+
     /// A future that answers inside the window resolves normally.
     #[test]
     fn bounded_keychain_read_returns_fast_results() {
@@ -1138,7 +1408,7 @@ mod integration_tests {
             thread.join().expect("keychain operation thread");
         }
         assert_eq!(
-            KEYCHAIN_OPS_IN_FLIGHT_MAX.load(std::sync::atomic::Ordering::SeqCst),
+            lane().in_flight_max(),
             1,
             "at most one keychain operation may hold the lane at a time"
         );
@@ -1153,7 +1423,7 @@ mod integration_tests {
     #[test]
     fn a_caller_deadline_covers_the_lane_queue_wait() {
         let holder = std::thread::spawn(|| {
-            let _hold = lane().acquire_hold();
+            let _hold = hold_global_lane_for_test();
             // A plain thread sleep holds the lane across wall-clock — the
             // holder is the lane's semantics, not async-std's.
             std::thread::sleep(std::time::Duration::from_millis(200));
@@ -1233,7 +1503,7 @@ mod integration_tests {
     #[test]
     fn a_queued_operation_flows_through_after_the_holder_releases() {
         let holder = std::thread::spawn(|| {
-            let _hold = lane().acquire_hold();
+            let _hold = hold_global_lane_for_test();
             std::thread::sleep(std::time::Duration::from_millis(150));
             42_u32
         });
@@ -1263,7 +1533,7 @@ mod integration_tests {
     #[test]
     fn the_lane_hands_off_in_arrival_order_without_barging() {
         let holder = std::thread::spawn(|| {
-            let _hold = lane().acquire_hold();
+            let _hold = hold_global_lane_for_test();
             std::thread::sleep(std::time::Duration::from_millis(150));
         });
         // Waiter W parks behind the holder first.
@@ -1303,6 +1573,191 @@ mod integration_tests {
         );
     }
 
+    fn test_lane(capacity: usize) -> std::sync::Arc<KeychainLane> {
+        std::sync::Arc::new(KeychainLane::new(capacity))
+    }
+
+    fn wait_for_queue_len(lane: &KeychainLane, len: usize) {
+        while lane
+            .state
+            .lock()
+            .expect("keychain lane state")
+            .waiters
+            .len()
+            != len
+        {
+            std::thread::yield_now();
+        }
+    }
+
+    /// A waiter cancelled while still queued exits without executing and
+    /// without touching execution accounting. Only the executing owner
+    /// increments `in_flight`, so a cancelled waiter cannot inflate it or
+    /// underflow it on release.
+    #[test]
+    fn a_still_queued_cancellation_never_executes_or_counts() {
+        let lane = test_lane(4);
+        let holder = lane.admit().expect("admit holder");
+        let hold = lane.acquire_hold(&holder).expect("holder acquires");
+        assert_eq!(lane.in_flight(), 1);
+
+        let waiter = lane.admit().expect("admit waiter");
+        assert!(waiter.queued, "the held lane queues this waiter");
+        let worker_lane = lane.clone();
+        let worker_waiter = waiter.clone();
+        let executed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_executed = executed.clone();
+        let worker = std::thread::spawn(move || {
+            if let Some(_hold) = worker_lane.acquire_hold(&worker_waiter) {
+                worker_executed.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        wait_for_queue_len(&lane, 1);
+
+        lane.cancel(&waiter);
+        worker.join().expect("cancelled waiter thread");
+        assert!(
+            !executed.load(std::sync::atomic::Ordering::SeqCst),
+            "a still-queued cancellation must not execute"
+        );
+        assert_eq!(
+            lane.in_flight(),
+            1,
+            "the cancelled waiter never joined execution accounting"
+        );
+        drop(hold);
+        assert_eq!(lane.in_flight(), 0, "the holder's release balances");
+        assert_eq!(lane.in_flight_max(), 1);
+    }
+
+    /// A waiter cancelled after the hand-off has reached it forwards the
+    /// lane to the next live waiter instead of executing or stranding the
+    /// lane. The hand-off channel buffers the permit, so the test can cancel
+    /// deterministically after `hand_off` and before the worker's execution
+    /// check.
+    #[test]
+    fn a_cancelled_handoff_forwards_to_the_next_live_waiter() {
+        let lane = test_lane(4);
+        let holder = lane.admit().expect("admit holder");
+        let hold = lane.acquire_hold(&holder).expect("holder acquires");
+        let first = lane.admit().expect("admit first waiter");
+        let second = lane.admit().expect("admit second waiter");
+        wait_for_queue_len(&lane, 2);
+
+        // Release the holder: the lane hands directly to `first`, whose
+        // permit is now buffered in its channel.
+        drop(hold);
+        lane.cancel(&first);
+
+        let first_lane = lane.clone();
+        let first_worker = std::thread::spawn(move || first_lane.acquire_hold(&first));
+        assert!(
+            first_worker.join().expect("first waiter thread").is_none(),
+            "a cancelled hand-off forwards instead of executing"
+        );
+
+        let hold = lane
+            .acquire_hold(&second)
+            .expect("the next live waiter receives the forwarded lane");
+        assert_eq!(lane.in_flight(), 1);
+        drop(hold);
+        assert_eq!(
+            lane.in_flight(),
+            0,
+            "forwarding does not underflow execution accounting"
+        );
+        assert_eq!(lane.in_flight_max(), 1);
+    }
+
+    /// Admission is bounded: a full queue refuses the next waiter before a
+    /// worker thread is spawned, and cancelling a queued waiter frees its
+    /// slot.
+    #[test]
+    fn a_full_queue_refuses_admission_and_cancellation_frees_a_slot() {
+        let lane = test_lane(1);
+        let holder = lane.admit().expect("admit holder");
+        let hold = lane.acquire_hold(&holder).expect("holder acquires");
+        let queued = lane.admit().expect("admit the one queued waiter");
+        assert!(queued.queued);
+        assert!(
+            matches!(lane.admit(), Err(LaneBusy)),
+            "a full queue refuses excess admission"
+        );
+
+        lane.cancel(&queued);
+        let next = lane
+            .admit()
+            .expect("cancelling the queued waiter frees its slot");
+        drop(hold);
+        let hold = lane
+            .acquire_hold(&next)
+            .expect("the admitted waiter runs after the holder releases");
+        drop(hold);
+        assert_eq!(lane.in_flight(), 0);
+    }
+
+    /// A free lane is taken directly even when the queue capacity is zero —
+    /// capacity bounds waiting, not execution.
+    #[test]
+    fn a_free_lane_admits_directly_at_zero_queue_capacity() {
+        let lane = test_lane(0);
+        let waiter = lane.admit().expect("admit to a free lane");
+        assert!(!waiter.queued);
+        let hold = lane.acquire_hold(&waiter).expect("direct holder acquires");
+        assert_eq!(lane.in_flight(), 1);
+        assert!(matches!(lane.admit(), Err(LaneBusy)));
+        drop(hold);
+        assert_eq!(lane.in_flight(), 0);
+    }
+
+    /// Read retries smooth a transient queue-full refusal and stop at the
+    /// documented bound, preserving the typed Busy error.
+    #[test]
+    fn read_retries_smooth_transient_busy() {
+        let mut attempts = 0;
+        let result: Result<u8, KeychainError> = retry_on_busy(|| {
+            attempts += 1;
+            if attempts < 3 {
+                Err(KeychainError::Busy {
+                    key: "test".to_string(),
+                })
+            } else {
+                Ok(7)
+            }
+        });
+        assert_eq!(result.expect("third attempt succeeds"), 7);
+        assert_eq!(attempts, 3);
+    }
+
+    #[test]
+    fn read_retries_stop_at_the_bound_and_keep_busy() {
+        let mut attempts = 0;
+        let result: Result<u8, KeychainError> = retry_on_busy(|| {
+            attempts += 1;
+            Err(KeychainError::Busy {
+                key: "test".to_string(),
+            })
+        });
+        assert!(matches!(result, Err(KeychainError::Busy { .. })));
+        assert_eq!(attempts, KEYCHAIN_BUSY_READ_RETRIES + 1);
+    }
+
+    /// Queue-full is a retryable overload, not a wedged portal and not a
+    /// missing key: the message must not send the operator to the env-var
+    /// bypass for a healthy keychain.
+    #[test]
+    fn busy_error_message_distinguishes_overload_from_wedged() {
+        let error = KeychainError::Busy {
+            key: "hkask_db_passphrase".to_string(),
+        };
+        let message = error.to_string();
+        assert!(message.contains("busy"), "{message}");
+        assert!(message.contains("hkask_db_passphrase"), "{message}");
+        assert!(message.contains("not missing"), "{message}");
+        assert!(message.contains("not wedged"), "{message}");
+        assert!(!message.contains("may be wedged"), "{message}");
+    }
+
     /// Source-structure pin (mermaid-precedent style): every keychain
     /// operation runs through a lane-carrying runner, and every runner
     /// takes the lane before running its work — a new operation, a dropped
@@ -1314,7 +1769,7 @@ mod integration_tests {
         for (method, runner) in [
             ("store_by_key", "store_by_key_with_replace("),
             ("store_new_by_key", "store_by_key_with_replace("),
-            ("retrieve_by_key", "block_on_laned_with_timeout("),
+            ("retrieve_by_key_once", "block_on_laned_with_timeout("),
             ("delete_by_key", "bounded_keychain_call("),
             ("store_by_url_async", "laned_async("),
             ("retrieve_by_url_async", "laned_async("),
@@ -1374,7 +1829,7 @@ mod integration_tests {
         );
         for (site, timeout_arm) in [
             ("bounded_keychain_call", "BoundedOutcome::TimedOut => {"),
-            ("retrieve_by_key", "BoundedOutcome::TimedOut => {"),
+            ("retrieve_by_key_once", "BoundedOutcome::TimedOut => {"),
             (
                 "retrieve_by_url_async",
                 "Err(error @ KeychainError::Timeout { .. }) => {",
