@@ -1,113 +1,32 @@
+// test-pattern: gpui-fake-invoker
+// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+
 use super::*;
 use crate::model::{EventNodeView, EventTreeView};
 use workspace::item::SerializableItem;
 
-#[derive(Clone)]
-struct FakeInvoker {
-    calls: Arc<std::sync::Mutex<Vec<(String, String, serde_json::Value)>>>,
-    response: Arc<std::sync::Mutex<Result<String, hkask_tool_invoker::InvokeError>>>,
-    fail_followups: bool,
+use hkask_tool_invoker::test_support::FakeToolInvoker;
+
+fn fake_with(response: Result<String, hkask_tool_invoker::InvokeError>) -> FakeToolInvoker {
+    FakeToolInvoker::with_responder(move |_call| response.clone())
 }
 
-impl FakeInvoker {
-    fn new(response: Result<String, hkask_tool_invoker::InvokeError>) -> Self {
-        Self {
-            calls: Arc::new(std::sync::Mutex::new(Vec::new())),
-            response: Arc::new(std::sync::Mutex::new(response)),
-            fail_followups: false,
-        }
-    }
-
-    fn success() -> Self {
-        Self::new(Ok(serde_json::json!({"content": {}}).to_string()))
-    }
-
-    fn success_with_failed_followups() -> Self {
-        Self {
-            fail_followups: true,
-            ..Self::success()
-        }
-    }
+fn fake_success() -> FakeToolInvoker {
+    fake_with(Ok(serde_json::json!({"content": {}}).to_string()))
 }
 
-impl hkask_tool_invoker::ToolInvoker for FakeInvoker {
-    fn invoke_tool(
-        &self,
-        server: &str,
-        tool: &str,
-        args: serde_json::Value,
-    ) -> Task<Result<String, hkask_tool_invoker::InvokeError>> {
-        self.calls
-            .lock()
-            .expect("calls")
-            .push((server.to_string(), tool.to_string(), args));
-        if self.fail_followups && (tool == PROJECT_LIST_TOOL || tool == PROJECT_GET_TOOL) {
-            return Task::ready(Ok(serde_json::json!({
+fn fake_success_with_failed_followups() -> FakeToolInvoker {
+    FakeToolInvoker::with_responder(|call| {
+        if call.tool == PROJECT_LIST_TOOL || call.tool == PROJECT_GET_TOOL {
+            Ok(serde_json::json!({
                 "error": "follow-up refresh disabled in closure test",
                 "kind": "unavailable"
             })
-            .to_string()));
+            .to_string())
+        } else {
+            Ok(serde_json::json!({"content": {}}).to_string())
         }
-        Task::ready(self.response.lock().expect("response").clone())
-    }
-}
-
-struct QueuedInvoker {
-    responses: Arc<
-        std::sync::Mutex<
-            std::collections::VecDeque<Result<String, hkask_tool_invoker::InvokeError>>,
-        >,
-    >,
-}
-
-impl hkask_tool_invoker::ToolInvoker for QueuedInvoker {
-    fn invoke_tool(
-        &self,
-        _server: &str,
-        _tool: &str,
-        _args: serde_json::Value,
-    ) -> Task<Result<String, hkask_tool_invoker::InvokeError>> {
-        let response = self
-            .responses
-            .lock()
-            .expect("responses")
-            .pop_front()
-            .expect("one queued response per invocation");
-        Task::ready(response)
-    }
-}
-
-/// An invoker that returns pre-built tasks, so a test decides exactly when
-/// each response lands — including an older request landing after a newer one.
-struct QueuedTaskInvoker {
-    tasks: Arc<
-        std::sync::Mutex<
-            std::collections::VecDeque<Task<Result<String, hkask_tool_invoker::InvokeError>>>,
-        >,
-    >,
-}
-
-impl QueuedTaskInvoker {
-    fn new(tasks: Vec<Task<Result<String, hkask_tool_invoker::InvokeError>>>) -> Self {
-        Self {
-            tasks: Arc::new(std::sync::Mutex::new(tasks.into())),
-        }
-    }
-}
-
-impl hkask_tool_invoker::ToolInvoker for QueuedTaskInvoker {
-    fn invoke_tool(
-        &self,
-        _server: &str,
-        _tool: &str,
-        _args: serde_json::Value,
-    ) -> Task<Result<String, hkask_tool_invoker::InvokeError>> {
-        self.tasks
-            .lock()
-            .expect("tasks")
-            .pop_front()
-            .expect("one queued task per invocation")
-    }
+    })
 }
 
 fn project_list_response(projects: &[(&str, &str)], changes: u64) -> String {
@@ -176,6 +95,31 @@ fn install_invoker(
     invoker: impl hkask_tool_invoker::ToolInvoker + 'static,
 ) -> hkask_tool_invoker::ScopedToolInvoker {
     hkask_tool_invoker::ScopedToolInvoker::install(Some(Arc::new(invoker)))
+}
+
+/// Install a task-queue fake whose responses the test settles explicitly, in
+/// the order it chooses (including out of order). Returns the senders and the
+/// RAII invoker guard.
+fn install_task_queue(
+    executor: &gpui::BackgroundExecutor,
+    count: usize,
+) -> (
+    Vec<futures::channel::mpsc::UnboundedSender<Result<String, hkask_tool_invoker::InvokeError>>>,
+    hkask_tool_invoker::ScopedToolInvoker,
+) {
+    let mut senders = Vec::with_capacity(count);
+    let mut tasks = Vec::with_capacity(count);
+    for index in 0..count {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        tasks.push(executor.spawn(async move {
+            use futures::StreamExt;
+            rx.next()
+                .await
+                .unwrap_or_else(|| panic!("task sender {index} dropped"))
+        }));
+        senders.push(tx);
+    }
+    (senders, install_invoker(FakeToolInvoker::with_tasks(tasks)))
 }
 
 fn init_test_globals(cx: &mut gpui::TestAppContext) {
@@ -341,8 +285,8 @@ fn async_response_guards_reject_stale_selection_and_board() {
 
 #[gpui::test]
 async fn edit_charter_preserves_unedited_framing_fields(cx: &mut gpui::TestAppContext) {
-    let fake = FakeInvoker::success();
-    let calls = Arc::clone(&fake.calls);
+    let fake = fake_success();
+    let calls = fake.clone();
     let _guard = install_invoker(fake);
     let (panel, cx) = add_test_panel(cx);
     panel.update(cx, |panel, _cx| {
@@ -376,12 +320,12 @@ async fn edit_charter_preserves_unedited_framing_fields(cx: &mut gpui::TestAppCo
     });
     cx.run_until_parked();
 
-    let calls = calls.lock().expect("calls");
+    let calls = calls.calls();
     let frame_call = calls
         .iter()
-        .find(|(_, tool, _)| tool == FRAME_DOCUMENT_TOOL)
+        .find(|call| call.tool == FRAME_DOCUMENT_TOOL)
         .expect("charter mutation");
-    let answers = &frame_call.2["answers"];
+    let answers = &frame_call.args["answers"];
     assert_eq!(answers["in_scope"], serde_json::json!(["product demand"]));
     assert_eq!(answers["out_of_scope"], serde_json::json!(["acquisitions"]));
     assert_eq!(answers["stakeholders"][0]["role"], "operator");
@@ -412,7 +356,7 @@ async fn edit_charter_preserves_unedited_framing_fields(cx: &mut gpui::TestAppCo
 
 #[gpui::test]
 async fn create_project_notice_uses_server_operation(cx: &mut gpui::TestAppContext) {
-    let fake = FakeInvoker::new(Ok(serde_json::json!({
+    let fake = fake_with(Ok(serde_json::json!({
         "content": { "operation": "updated", "project_id": "P1" }
     })
     .to_string()));
@@ -466,8 +410,8 @@ fn mutation_dispatch_invalidates_steer_on_success() {
 async fn dispatch_mutation_success_applies_closure_and_clears_submitting(
     cx: &mut gpui::TestAppContext,
 ) {
-    let fake = FakeInvoker::success();
-    let calls = Arc::clone(&fake.calls);
+    let fake = fake_success();
+    let calls = fake.clone();
     let _guard = install_invoker(fake);
     let (panel, cx) = add_test_panel(cx);
     panel.update(cx, |panel, cx| {
@@ -494,16 +438,16 @@ async fn dispatch_mutation_success_applies_closure_and_clears_submitting(
         assert!(panel.active_form.is_none());
         assert_eq!(panel.last_changes, None);
     });
-    let calls = calls.lock().expect("calls");
+    let calls = calls.calls();
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0, SCENARIOS_SERVER);
-    assert_eq!(calls[0].1, PROJECT_UPDATE_TOOL);
-    assert_eq!(calls[0].2["project_id"], "P1");
+    assert_eq!(calls[0].server, SCENARIOS_SERVER);
+    assert_eq!(calls[0].tool, PROJECT_UPDATE_TOOL);
+    assert_eq!(calls[0].args["project_id"], "P1");
 }
 
 #[gpui::test]
 async fn dispatch_mutation_tool_error_uses_typed_message(cx: &mut gpui::TestAppContext) {
-    let fake = FakeInvoker::new(Ok(serde_json::json!({
+    let fake = fake_with(Ok(serde_json::json!({
         "error": "boom",
         "kind": "unavailable"
     })
@@ -531,7 +475,7 @@ async fn dispatch_mutation_tool_error_uses_typed_message(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 async fn dispatch_mutation_transport_error_uses_prefix(cx: &mut gpui::TestAppContext) {
-    let fake = FakeInvoker::new(Err(hkask_tool_invoker::InvokeError::Unavailable(
+    let fake = fake_with(Err(hkask_tool_invoker::InvokeError::Unavailable(
         "down".into(),
     )));
     let _guard = install_invoker(fake);
@@ -557,11 +501,10 @@ async fn dispatch_mutation_transport_error_uses_prefix(cx: &mut gpui::TestAppCon
 
 #[gpui::test]
 async fn dispatch_mutation_ignores_a_stale_error_response(cx: &mut gpui::TestAppContext) {
-    let responses = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+    let _guard = install_invoker(FakeToolInvoker::with_responses([
         Err(hkask_tool_invoker::InvokeError::Unavailable("down".into())),
         Ok(serde_json::json!({"content": {}}).to_string()),
-    ])));
-    let _guard = install_invoker(QueuedInvoker { responses });
+    ]));
     let (panel, cx) = add_test_panel(cx);
     panel.update(cx, |panel, cx| {
         panel.dispatch_mutation(
@@ -595,11 +538,10 @@ async fn dispatch_mutation_ignores_a_stale_error_response(cx: &mut gpui::TestApp
 
 #[gpui::test]
 async fn dispatch_mutation_ignores_a_stale_success_response(cx: &mut gpui::TestAppContext) {
-    let responses = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+    let _guard = install_invoker(FakeToolInvoker::with_responses([
         Ok(serde_json::json!({"content": {}}).to_string()),
         Ok(serde_json::json!({"content": {}}).to_string()),
-    ])));
-    let _guard = install_invoker(QueuedInvoker { responses });
+    ]));
     let (panel, cx) = add_test_panel(cx);
     panel.update(cx, |panel, cx| {
         panel.dispatch_mutation(
@@ -634,7 +576,7 @@ async fn dispatch_mutation_ignores_a_stale_success_response(cx: &mut gpui::TestA
 
 #[gpui::test]
 async fn dispatch_mutation_without_invoker_is_a_noop(cx: &mut gpui::TestAppContext) {
-    let _guard = install_invoker(FakeInvoker::success());
+    let _guard = install_invoker(fake_success());
     hkask_tool_invoker::set_tool_invoker(None);
     let (panel, cx) = add_test_panel(cx);
     panel.update(cx, |panel, cx| {
@@ -657,7 +599,7 @@ async fn dispatch_mutation_without_invoker_is_a_noop(cx: &mut gpui::TestAppConte
 
 #[gpui::test]
 async fn mutation_success_closures_keep_their_distinct_effects(cx: &mut gpui::TestAppContext) {
-    let _guard = install_invoker(FakeInvoker::success_with_failed_followups());
+    let _guard = install_invoker(fake_success_with_failed_followups());
     let (panel, cx) = add_test_panel(cx);
 
     // delete project: clears last_changes and names the project.
@@ -842,16 +784,7 @@ async fn stale_project_list_response_does_not_replace_newer_selection(
 ) {
     let (panel, cx) = add_test_panel(cx);
     let executor = cx.background_executor.clone();
-    let (tx1, rx1) = futures::channel::oneshot::channel();
-    let (tx2, rx2) = futures::channel::oneshot::channel();
-    let (tx3, rx3) = futures::channel::oneshot::channel();
-    let (tx4, rx4) = futures::channel::oneshot::channel();
-    let _guard = install_invoker(QueuedTaskInvoker::new(vec![
-        executor.spawn(async move { rx1.await.expect("tx1") }),
-        executor.spawn(async move { rx2.await.expect("tx2") }),
-        executor.spawn(async move { rx3.await.expect("tx3") }),
-        executor.spawn(async move { rx4.await.expect("tx4") }),
-    ]));
+    let (tx, _guard) = install_task_queue(&executor, 4);
     panel.update(cx, |panel, _| {
         panel.selected_project_id = Some("P1".into());
         panel.detail = None;
@@ -860,13 +793,15 @@ async fn stale_project_list_response_does_not_replace_newer_selection(
 
     panel.update(cx, |panel, cx| panel.fetch_projects(cx));
     panel.update(cx, |panel, cx| panel.fetch_projects(cx));
-    tx2.send(Ok(project_list_response(&[("P1", "P1"), ("P2", "P2")], 2)))
+    tx[1]
+        .unbounded_send(Ok(project_list_response(&[("P1", "P1"), ("P2", "P2")], 2)))
         .unwrap();
-    tx3.send(Ok(tool_error("skip"))).unwrap();
+    tx[2].unbounded_send(Ok(tool_error("skip"))).unwrap();
     cx.run_until_parked();
-    tx1.send(Ok(project_list_response(&[("P2", "P2")], 1)))
+    tx[0]
+        .unbounded_send(Ok(project_list_response(&[("P2", "P2")], 1)))
         .unwrap();
-    tx4.send(Ok(tool_error("skip"))).unwrap();
+    tx[3].unbounded_send(Ok(tool_error("skip"))).unwrap();
     cx.run_until_parked();
 
     panel.read_with(cx, |panel, _| {
@@ -889,14 +824,7 @@ async fn stale_project_list_response_does_not_replace_newer_selection(
 async fn stale_evidence_commit_does_not_overwrite_newer_status(cx: &mut gpui::TestAppContext) {
     let (panel, cx) = add_test_panel(cx);
     let executor = cx.background_executor.clone();
-    let (tx1, rx1) = futures::channel::oneshot::channel();
-    let (tx2, rx2) = futures::channel::oneshot::channel();
-    let (tx3, rx3) = futures::channel::oneshot::channel();
-    let _guard = install_invoker(QueuedTaskInvoker::new(vec![
-        executor.spawn(async move { rx1.await.expect("tx1") }),
-        executor.spawn(async move { rx2.await.expect("tx2") }),
-        executor.spawn(async move { rx3.await.expect("tx3") }),
-    ]));
+    let (tx, _guard) = install_task_queue(&executor, 3);
     panel.update(cx, |panel, _| {
         panel.selected_project_id = Some("P1".into());
         panel.detail = Some(sample_detail());
@@ -912,11 +840,14 @@ async fn stale_evidence_commit_does_not_overwrite_newer_status(cx: &mut gpui::Te
         panel.commit_graph_evidence("P1", items.clone(), cx)
     });
     panel.update(cx, |panel, cx| panel.commit_graph_evidence("P1", items, cx));
-    tx2.send(Ok(serde_json::json!({ "content": {} }).to_string()))
+    tx[1]
+        .unbounded_send(Ok(serde_json::json!({ "content": {} }).to_string()))
         .unwrap();
-    tx3.send(Ok(tool_error("skip"))).unwrap();
+    tx[2].unbounded_send(Ok(tool_error("skip"))).unwrap();
     cx.run_until_parked();
-    tx1.send(Ok(tool_error("first commit failed"))).unwrap();
+    tx[0]
+        .unbounded_send(Ok(tool_error("first commit failed")))
+        .unwrap();
     cx.run_until_parked();
 
     panel.read_with(cx, |panel, _| {
@@ -934,14 +865,7 @@ async fn stale_evidence_commit_does_not_overwrite_newer_status(cx: &mut gpui::Te
 async fn evidence_commit_does_not_strand_a_concurrent_mutation(cx: &mut gpui::TestAppContext) {
     let (panel, cx) = add_test_panel(cx);
     let executor = cx.background_executor.clone();
-    let (tx1, rx1) = futures::channel::oneshot::channel();
-    let (tx2, rx2) = futures::channel::oneshot::channel();
-    let (tx3, rx3) = futures::channel::oneshot::channel();
-    let _guard = install_invoker(QueuedTaskInvoker::new(vec![
-        executor.spawn(async move { rx1.await.expect("tx1") }),
-        executor.spawn(async move { rx2.await.expect("tx2") }),
-        executor.spawn(async move { rx3.await.expect("tx3") }),
-    ]));
+    let (tx, _guard) = install_task_queue(&executor, 3);
     panel.update(cx, |panel, _| {
         panel.selected_project_id = Some("P1".into());
         panel.detail = Some(sample_detail());
@@ -965,11 +889,13 @@ async fn evidence_commit_does_not_strand_a_concurrent_mutation(cx: &mut gpui::Te
         );
     });
     panel.update(cx, |panel, cx| panel.commit_graph_evidence("P1", items, cx));
-    tx2.send(Ok(serde_json::json!({ "content": {} }).to_string()))
+    tx[1]
+        .unbounded_send(Ok(serde_json::json!({ "content": {} }).to_string()))
         .unwrap();
-    tx3.send(Ok(tool_error("skip"))).unwrap();
+    tx[2].unbounded_send(Ok(tool_error("skip"))).unwrap();
     cx.run_until_parked();
-    tx1.send(Ok(serde_json::json!({ "content": {} }).to_string()))
+    tx[0]
+        .unbounded_send(Ok(serde_json::json!({ "content": {} }).to_string()))
         .unwrap();
     cx.run_until_parked();
 
@@ -985,12 +911,7 @@ async fn evidence_commit_does_not_strand_a_concurrent_mutation(cx: &mut gpui::Te
 async fn linked_task_feedback_does_not_leak_into_a_new_project(cx: &mut gpui::TestAppContext) {
     let (panel, cx) = add_test_panel(cx);
     let executor = cx.background_executor.clone();
-    let (tx1, rx1) = futures::channel::oneshot::channel();
-    let (tx2, rx2) = futures::channel::oneshot::channel();
-    let _guard = install_invoker(QueuedTaskInvoker::new(vec![
-        executor.spawn(async move { rx1.await.expect("tx1") }),
-        executor.spawn(async move { rx2.await.expect("tx2") }),
-    ]));
+    let (tx, _guard) = install_task_queue(&executor, 2);
     panel.update(cx, |panel, _| {
         panel.selected_project_id = Some("P1".into());
         let mut detail = sample_detail();
@@ -1012,15 +933,17 @@ async fn linked_task_feedback_does_not_leak_into_a_new_project(cx: &mut gpui::Te
         detail.linked_board_id = Some("B2".into());
         panel.detail = Some(detail);
     });
-    tx1.send(Ok(
-        serde_json::json!({ "content": { "task_id": "t1" } }).to_string()
-    ))
-    .unwrap();
+    tx[0]
+        .unbounded_send(Ok(
+            serde_json::json!({ "content": { "task_id": "t1" } }).to_string()
+        ))
+        .unwrap();
     cx.run_until_parked();
-    tx2.send(Ok(
-        serde_json::json!({ "content": { "tasks": [] } }).to_string()
-    ))
-    .unwrap();
+    tx[1]
+        .unbounded_send(Ok(
+            serde_json::json!({ "content": { "tasks": [] } }).to_string()
+        ))
+        .unwrap();
     cx.run_until_parked();
 
     panel.read_with(cx, |panel, _| {

@@ -8,6 +8,13 @@ description = "Governed widget→MCP dispatch: the ToolInvoker trait + global ac
 [lib]
 path = "src/hkask_tool_invoker.rs"
 
+[features]
+# Cross-crate test support for panel and widget suites. The `cfg(test)` build
+# already sees the module; a dev-dependency on this crate with
+# `features = ["test-support"]` exposes it to another crate's test targets
+# without shipping it in production.
+test-support = []
+
 [dependencies]
 gpui.workspace = true
 hkask-types.workspace = true

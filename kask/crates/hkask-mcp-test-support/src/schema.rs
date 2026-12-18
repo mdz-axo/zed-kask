@@ -159,4 +159,41 @@ mod tests {
         }));
         assert_closed_schemas_at_every_level(&[tool]);
     }
+
+    #[test]
+    fn enum_values_follows_refs_inside_any_of_arms() {
+        let tool = tool_with_input_schema(json!({
+            "type": "object",
+            "properties": {
+                "mode": {"anyOf": [{"$ref": "#/$defs/mode"}, {"type": "null"}]}
+            },
+            "additionalProperties": false,
+            "$defs": {"mode": {"type": "string", "enum": ["fast", "slow"]}}
+        }));
+        assert_eq!(
+            enum_values(&[tool], "nested_schema_probe", &["properties", "mode"]),
+            vec!["fast".to_string(), "slow".to_string()]
+        );
+    }
+
+    #[test]
+    fn closed_schema_check_honors_named_exceptions() {
+        let tool = tool_with_input_schema(json!({
+            "type": "object",
+            "properties": {"anything": {"type": "string"}},
+            "additionalProperties": true
+        }));
+        assert_closed_schemas(std::slice::from_ref(&tool), &["nested_schema_probe"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "must refuse unknown arguments")]
+    fn closed_schema_check_rejects_an_open_tool() {
+        let tool = tool_with_input_schema(json!({
+            "type": "object",
+            "properties": {"anything": {"type": "string"}},
+            "additionalProperties": true
+        }));
+        assert_closed_schemas(&[tool], &[]);
+    }
 }

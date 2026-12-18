@@ -1,3 +1,6 @@
+// test-pattern: postcondition-oracle
+// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+
 //! S049-F02 regression suite: `kanban_board_export` and `kanban_board_import`
 //! preserve structural `done_requires_verification` policy across round-trips
 //! and refuse importing unverified pre-Done tasks onto verification-gated boards.
@@ -6,7 +9,7 @@
 
 use hkask_mcp_kata_kanban::test_support::make_server;
 use hkask_mcp_kata_kanban::types::*;
-use hkask_mcp_test_support::parse_envelope as parse;
+use hkask_mcp_test_support::{Expectation, check_tool_result, parse_envelope as parse};
 use hkask_types::McpErrorKind;
 use rmcp::handler::server::wrapper::Parameters;
 
@@ -112,14 +115,21 @@ async fn export_import_round_trips_done_requires_verification_and_enforces_done_
         .as_str()
         .expect("imported task id")
         .to_string();
-    let move_err = server
+    let move_result = server
         .kanban_task_move(Parameters(TaskMoveRequest {
             task_id: imported_task_id,
             target_status: "done".into(),
         }))
-        .await
-        .expect_err("direct move to Done on imported gated board must be refused");
-    assert_eq!(move_err.kind, McpErrorKind::FailedPrecondition);
+        .await;
+    let _ = check_tool_result(
+        "direct move to Done on imported gated board",
+        "kanban_task_move",
+        &Expectation::Failure {
+            kind: McpErrorKind::FailedPrecondition,
+            message_contains: None,
+        },
+        move_result,
+    );
 }
 
 #[tokio::test]
@@ -144,11 +154,16 @@ kanban
         "board_name": "Algedonic review",
     }))
     .expect("deserialize");
-    let err = server
-        .kanban_board_import(Parameters(req_algedonic))
-        .await
-        .expect_err("Algedonic review import must refuse pre-Done tasks");
-    assert_eq!(err.kind, McpErrorKind::InvalidArgument);
+    let algedonic_result = server.kanban_board_import(Parameters(req_algedonic)).await;
+    let _ = check_tool_result(
+        "Algedonic review import refuses pre-Done tasks",
+        "kanban_board_import",
+        &Expectation::Failure {
+            kind: McpErrorKind::InvalidArgument,
+            message_contains: None,
+        },
+        algedonic_result,
+    );
 
     // 2) Mermaid carrying done_requires_verification: true also refuses pre-Done tasks.
     let gated_markdown = "\
@@ -166,11 +181,16 @@ kanban
         "markdown": gated_markdown,
     }))
     .expect("deserialize");
-    let err2 = server
-        .kanban_board_import(Parameters(req_header))
-        .await
-        .expect_err("header-gated import must refuse pre-Done tasks");
-    assert_eq!(err2.kind, McpErrorKind::InvalidArgument);
+    let header_result = server.kanban_board_import(Parameters(req_header)).await;
+    let _ = check_tool_result(
+        "header-gated import refuses pre-Done tasks",
+        "kanban_board_import",
+        &Expectation::Failure {
+            kind: McpErrorKind::InvalidArgument,
+            message_contains: None,
+        },
+        header_result,
+    );
 
     // Nothing was created in the store.
     let boards = parse(

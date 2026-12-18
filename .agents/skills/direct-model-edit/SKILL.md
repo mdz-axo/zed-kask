@@ -391,7 +391,7 @@ Inline forms are parse-verified by `check_skill_lisp_forms`; their semantics are
 closures and residual capability gaps; `references/model-matrix-2026-12-16.md`
 records the per-model recency, adapter, capture and codec matrix.
 `references/paper-watch.md` is the operator-triggered monthly/at-commissioning
-watch procedure (research server, not `listen`), with exact queries,
+watch procedure (research server, not `listening`), with exact queries,
 providers, dedupe, storage and the `skill-maintenance` handoff. The refreshed,
 unsealed H1–H5 DesignSpec/FindingsSpec drafts are
 `~/Documents/zk-data/skills/direct-model-edit/dme-advancement-design-refresh-2026-12-16.md`.

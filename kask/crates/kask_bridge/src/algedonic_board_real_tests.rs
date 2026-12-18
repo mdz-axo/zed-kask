@@ -1,3 +1,6 @@
+// test-pattern: cross-seam-contract
+// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+
 //! Cross-seam board test over the real kanban tool methods and an in-memory
 //! SqliteDriver. The adapter forwards tool requests; it models no kanban state.
 
@@ -11,9 +14,10 @@ use hkask_ipc_wire::kanban_wire::{ALGEDONIC_BOARD_NAME, KANBAN_SERVER_NAME};
 use hkask_mcp_server::server::McpToolError;
 use hkask_storage::HMemStore;
 use hkask_storage::database::sqlite::SqliteDriver;
+use hkask_tool_invoker::test_support::{InvokeExpectation, check_invoke_result};
 use hkask_tool_invoker::{InvokeError, ToolInvoker};
 use hkask_types::tool_response::parse_tool_response;
-use hkask_types::{InferenceError, WebID, WorktreeSpawnPort};
+use hkask_types::{InferenceError, McpErrorKind, WebID, WorktreeSpawnPort};
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};
 
@@ -36,6 +40,22 @@ impl WorktreeSpawnPort for NoWorktree {
             ))
         })
     }
+}
+
+fn real_kanban_server() -> Arc<KanbanServer> {
+    let driver = SqliteDriver::in_memory_driver();
+    let store = HMemStore::from_driver(driver.clone());
+    let idempotency = Arc::new(
+        hkask_mcp_kata_kanban::idempotency::IdempotencyStore::with_driver(driver)
+            .expect("idempotency store"),
+    );
+    Arc::new(KanbanServer::new(
+        WebID::new(),
+        KanbanService::new(store),
+        Arc::new(NoWorktree),
+        idempotency.clone(),
+        idempotency,
+    ))
 }
 
 struct RealKanbanInvoker {
@@ -86,9 +106,12 @@ impl ToolInvoker for RealKanbanInvoker {
                     });
                 }
             };
-            result.map_err(|error| InvokeError::Failed {
-                message: error.to_string(),
-                kind: None,
+            result.map_err(|error| {
+                let kind = error.kind;
+                InvokeError::Failed {
+                    message: error.to_string(),
+                    kind: Some(kind),
+                }
             })
         })
     }
@@ -96,6 +119,48 @@ impl ToolInvoker for RealKanbanInvoker {
 
 fn tool_content(result: Result<String, McpToolError>) -> Value {
     parse_tool_response(&result.expect("real kanban tool call")).expect("tool content envelope")
+}
+
+/// expect: "The real panel-to-kanban adapter preserves the typed kinds for a
+/// malformed task id and a well-formed but absent task" [P9]
+#[gpui::test]
+async fn real_kanban_invoker_preserves_the_tool_error_kind(cx: &mut gpui::TestAppContext) {
+    let invoker = RealKanbanInvoker {
+        server: real_kanban_server(),
+        executor: cx.background_executor.clone(),
+    };
+    let cases = [
+        (
+            "malformed task id",
+            "not a task id",
+            McpErrorKind::InvalidArgument,
+            "invalid task_id",
+        ),
+        (
+            "absent task",
+            "00000000-0000-0000-0000-000000000000",
+            McpErrorKind::NotFound,
+            "task not found",
+        ),
+    ];
+    for (case, task_id, kind, message) in cases {
+        let result = invoker
+            .invoke_tool(
+                KANBAN_SERVER_NAME,
+                "kanban_task_move",
+                json!({"task_id": task_id, "target_status": "ready"}),
+            )
+            .await;
+        let _ = check_invoke_result(
+            case,
+            "kanban_task_move",
+            &InvokeExpectation::Failure {
+                kind,
+                message_contains: Some(message),
+            },
+            result,
+        );
+    }
 }
 
 /// expect: "One real board keeps a persisting alert on one card without
@@ -107,19 +172,7 @@ async fn alert_to_real_board_persists_recovers_and_requires_verification(
 ) {
     use hkask_regulation::AlertEscalationSink;
 
-    let driver = SqliteDriver::in_memory_driver();
-    let store = HMemStore::from_driver(driver.clone());
-    let idempotency = Arc::new(
-        hkask_mcp_kata_kanban::idempotency::IdempotencyStore::with_driver(driver)
-            .expect("idempotency store"),
-    );
-    let server = Arc::new(KanbanServer::new(
-        WebID::new(),
-        KanbanService::new(store),
-        Arc::new(NoWorktree),
-        idempotency.clone(),
-        idempotency,
-    ));
+    let server = real_kanban_server();
     let invoker: Arc<dyn ToolInvoker> = Arc::new(RealKanbanInvoker {
         server: server.clone(),
         executor: cx.background_executor.clone(),

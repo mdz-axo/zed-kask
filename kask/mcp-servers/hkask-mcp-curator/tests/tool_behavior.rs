@@ -1,3 +1,6 @@
+// test-pattern: mcp-contract-case
+// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+
 //! Tool-behavior contract tests for `hkask-mcp-curator`.
 //!
 //! Drives the real `Parameters<T>` tool seam in-process: the server is
@@ -25,11 +28,11 @@
 
 use hkask_mcp_curator::types::*;
 use hkask_mcp_curator::{CuratorDb, CuratorServer, CuratorStores};
-use hkask_mcp_test_support::{invoke_tool, parse_envelope};
+use hkask_mcp_test_support::{contract_tests, invoke_tool, parse_envelope};
 use hkask_storage::database::sqlite::SqliteDriver;
 use hkask_storage::{EmbeddingStore, HMemStore, RegulationArchive};
 use hkask_types::event::{CyclePhase, Span, SpanNamespace};
-use hkask_types::{RegulationRecord, RegulationSink, WebID};
+use hkask_types::{McpErrorKind, RegulationRecord, RegulationSink, WebID};
 use rmcp::handler::server::wrapper::Parameters;
 use std::future::Future;
 use std::pin::Pin;
@@ -564,55 +567,45 @@ async fn ping_reports_degraded_when_confidence_filtered_read_fails() {
 
 // ── Memory recall — invalid input ──────────────────────────────────────────
 
-/// Naming an `ontology_axis` without an `ontology_value` is a contract
-/// violation — the axis is meaningless without a term to match. Must surface
-/// `invalid_argument`, not a silent empty result.
-#[tokio::test]
-async fn memory_recall_ontology_axis_without_value_is_rejected() {
-    let server = make_server();
-    let error = server
-        .curator_memory_recall(Parameters(MemoryRecallRequest {
-            entity: None,
-            ontology_axis: Some("dc_type".to_string()),
-            ontology_value: None,
-            limit: None,
-        }))
-        .await
-        .expect_err("ontology_axis without ontology_value must be rejected");
-    assert!(
-        matches!(error.kind, hkask_types::McpErrorKind::InvalidArgument),
-        "ontology_axis without ontology_value must be invalid_argument — got: {error:?}",
-    );
-    assert!(
-        error
-            .message
-            .contains("ontology_axis requires ontology_value"),
-        "the error must name the contract violation — got: {error:?}",
-    );
-}
-
-/// An unknown `ontology_axis` value must be rejected with `invalid_argument`,
-/// naming the valid axes, not accepted as a no-op.
-#[tokio::test]
-async fn memory_recall_rejects_unknown_ontology_axis() {
-    let server = make_server();
-    let error = server
-        .curator_memory_recall(Parameters(MemoryRecallRequest {
-            entity: None,
-            ontology_axis: Some("bogus_axis".to_string()),
-            ontology_value: Some("whatever".to_string()),
-            limit: None,
-        }))
-        .await
-        .expect_err("an unknown ontology_axis must be rejected");
-    assert!(
-        matches!(error.kind, hkask_types::McpErrorKind::InvalidArgument),
-        "an unknown ontology_axis must be invalid_argument — got: {error:?}",
-    );
-    assert!(
-        error.message.contains("unknown ontology_axis 'bogus_axis'"),
-        "the error must name the rejected axis — got: {error:?}",
-    );
+// Naming an `ontology_axis` without an `ontology_value` is a contract
+// violation — the axis is meaningless without a term to match. Must surface
+// `invalid_argument`, not a silent empty result.
+contract_tests! {
+    server = make_server;
+    case memory_recall_ontology_axis_without_value_is_rejected {
+        tool: "curator_memory_recall",
+        call: move |server| async move {
+            server
+                .curator_memory_recall(Parameters(MemoryRecallRequest {
+                    entity: None,
+                    ontology_axis: Some("dc_type".to_string()),
+                    ontology_value: None,
+                    limit: None,
+                }))
+                .await
+        },
+        expect: error(
+            McpErrorKind::InvalidArgument,
+            contains: "ontology_axis requires ontology_value"
+        ),
+    }
+    case memory_recall_rejects_unknown_ontology_axis {
+        tool: "curator_memory_recall",
+        call: move |server| async move {
+            server
+                .curator_memory_recall(Parameters(MemoryRecallRequest {
+                    entity: None,
+                    ontology_axis: Some("bogus_axis".to_string()),
+                    ontology_value: Some("whatever".to_string()),
+                    limit: None,
+                }))
+                .await
+        },
+        expect: error(
+            McpErrorKind::InvalidArgument,
+            contains: "unknown ontology_axis 'bogus_axis'"
+        ),
+    }
 }
 
 // ── Memory recall — boundary / happy ───────────────────────────────────────

@@ -1,6 +1,7 @@
 //! Document admission contracts at the public corpus_convert boundary.
 use super::ConvertRequest;
 use crate::CorpusServer;
+use hkask_mcp_test_support::{Expectation, check_tool_output};
 use hkask_types::template::LLMParameters;
 use hkask_types::{ChatToolDefinition, InferenceError, InferencePort, InferenceResult};
 use rmcp::handler::server::wrapper::Parameters;
@@ -277,10 +278,16 @@ async fn pdf_raw_order_rejects_forced_ocr_before_output() -> anyhow::Result<()> 
         .corpus_convert(Parameters(request))
         .await
         .expect_err("raw text order must not be accepted for forced OCR");
-    assert!(
-        error
-            .to_json_string()
-            .contains("OCR does not use PDF text order")
+    let raw = error.to_json_string();
+    assert!(raw.contains("OCR does not use PDF text order"));
+    let _ = check_tool_output(
+        "raw order with forced OCR",
+        "corpus_convert",
+        &Expectation::Failure {
+            kind: hkask_types::McpErrorKind::InvalidArgument,
+            message_contains: Some("OCR does not use PDF text order"),
+        },
+        &raw,
     );
     assert!(!output.exists());
     Ok(())

@@ -1,3 +1,6 @@
+// test-pattern: mcp-contract-case
+// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+
 //! Public-seam `Parameters<T>` contract tests for `hkask-mcp-kata-kanban`
 //! covering NIP-100 export/import (`K1`, `K2`), task assign/unassign/reopen
 //! (`K3`), and deliverable/kata-prompt validation (`K4`).
@@ -6,7 +9,7 @@
 
 use hkask_mcp_kata_kanban::KanbanServer;
 use hkask_mcp_kata_kanban::types::*;
-use hkask_mcp_test_support::parse_envelope as parse;
+use hkask_mcp_test_support::{contract_tests, parse_envelope as parse};
 use hkask_storage::database::sqlite::SqliteDriver;
 use hkask_types::{McpErrorKind, WebID};
 use rmcp::handler::server::wrapper::Parameters;
@@ -49,6 +52,34 @@ async fn create_task(server: &KanbanServer, board_id: &str, title: &str) -> Stri
         .as_str()
         .expect("task_id")
         .to_string()
+}
+
+contract_tests! {
+    server = make_server;
+    case task_move_with_an_unknown_task_is_not_found {
+        tool: "kanban_task_move",
+        call: move |server| async move {
+            server
+                .kanban_task_move(Parameters(TaskMoveRequest {
+                    task_id: "00000000-0000-0000-0000-000000000000".into(),
+                    target_status: "ready".into(),
+                }))
+                .await
+        },
+        expect: error(McpErrorKind::NotFound, contains: "task not found"),
+    }
+    case task_move_with_a_malformed_task_id_is_invalid_argument {
+        tool: "kanban_task_move",
+        call: move |server| async move {
+            server
+                .kanban_task_move(Parameters(TaskMoveRequest {
+                    task_id: "not a task id".into(),
+                    target_status: "ready".into(),
+                }))
+                .await
+        },
+        expect: error(McpErrorKind::InvalidArgument),
+    }
 }
 
 #[tokio::test]

@@ -1,3 +1,6 @@
+// test-pattern: mcp-contract-case
+// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+
 //! Tool-behavior contract tests — every tool invoked through its public
 //! `Parameters<T>` seam (the registry README's testing standard; the CI gate
 //! is `kask/scripts/check-mcp-tool-tests.sh`).
@@ -18,7 +21,7 @@ use hkask_mcp_experimentation::server::{
     FinalEvaluationRecordRequest, FitnessRecordRequest, LineageReadRequest, PopulationQueryRequest,
     SelectionRecordRequest, VariantRegisterRequest,
 };
-use hkask_mcp_test_support::invoke_tool;
+use hkask_mcp_test_support::{contract_tests, invoke_tool};
 use hkask_storage::database::sqlite::SqliteDriver;
 use hkask_types::AnyJsonValue;
 use hkask_types::WebID;
@@ -612,49 +615,58 @@ async fn final_evaluation_record_enforces_disjointness_through_the_tool_seam() {
     );
 }
 
-/// Invalid input is rejected with errors that name the offending field —
-/// the error-specificity half of the contract (an error that does not teach
-/// produces identical retries).
+// Invalid `experiment_propose` input is rejected with a typed
+// `invalid_argument` error that names the offending field — the
+// error-specificity half of the contract (an error that does not teach
+// produces identical retries). One generated test per case keeps the
+// failure isolation nextest provides.
+contract_tests! {
+    server = make_server;
+    case blank_hypothesis_is_rejected {
+        tool: "experiment_propose",
+        call: move |server| async move {
+            let mut request = proposal("skill");
+            request.hypothesis = "   ".to_string();
+            server.experiment_propose(Parameters(request)).await
+        },
+        expect: error(McpErrorKind::InvalidArgument, contains: "hypothesis"),
+    }
+    case unknown_layer_is_rejected {
+        tool: "experiment_propose",
+        call: move |server| async move {
+            server.experiment_propose(Parameters(proposal("genome"))).await
+        },
+        expect: error(McpErrorKind::InvalidArgument, contains: "skill, prompt_template"),
+    }
+    case confidence_out_of_range_is_rejected {
+        tool: "experiment_propose",
+        call: move |server| async move {
+            let mut request = proposal("skill");
+            request.prediction.confidence = 1.5;
+            server.experiment_propose(Parameters(request)).await
+        },
+        expect: error(McpErrorKind::InvalidArgument, contains: "confidence"),
+    }
+    case empty_genotype_refs_are_rejected {
+        tool: "experiment_propose",
+        call: move |server| async move {
+            let mut request = proposal("skill");
+            request.genotype_refs = Vec::new();
+            server.experiment_propose(Parameters(request)).await
+        },
+        expect: error(McpErrorKind::InvalidArgument, contains: "genotype_refs"),
+    }
+}
+
+/// Fitness refuses records without runs and with a zero run_count (§P8.3,
+/// §P8.9 step 2). These cases need a registered experiment first, so they
+/// stay as an explicit test rather than the stateless macro table.
 #[tokio::test]
-async fn invalid_inputs_are_rejected_with_named_errors() {
+async fn fitness_records_require_runs_and_a_positive_run_count() {
     let server = make_server();
 
-    let mut request = proposal("skill");
-    request.hypothesis = "   ".to_string();
-    let error = server
-        .experiment_propose(Parameters(request))
-        .await
-        .expect_err("empty hypothesis rejected");
-    assert!(error.to_string().contains("hypothesis"), "{error}");
-
-    let error = server
-        .experiment_propose(Parameters(proposal("genome")))
-        .await
-        .expect_err("unknown layer rejected");
-    assert!(
-        error.to_string().contains("skill, prompt_template"),
-        "{error}"
-    );
-
-    let mut request = proposal("skill");
-    request.prediction.confidence = 1.5;
-    let error = server
-        .experiment_propose(Parameters(request))
-        .await
-        .expect_err("confidence out of range rejected");
-    assert!(error.to_string().contains("confidence"), "{error}");
-
-    let mut request = proposal("skill");
-    request.genotype_refs = Vec::new();
-    let error = server
-        .experiment_propose(Parameters(request))
-        .await
-        .expect_err("empty genotype refs rejected");
-    assert!(error.to_string().contains("genotype_refs"), "{error}");
-
-    // Fitness with no recorded runs is refused (§P8.3).
     let (experiment_id, variant_id) = propose_with_variant(&server, "skill", "v1").await;
-    let error = server
+    let result = server
         .fitness_record(Parameters(FitnessRecordRequest {
             experiment_id,
             variant_id,
@@ -665,14 +677,19 @@ async fn invalid_inputs_are_rejected_with_named_errors() {
             declared_assumptions: Vec::new(),
             kind: None,
         }))
-        .await
-        .expect_err("empty runs rejected");
-    assert!(error.to_string().contains("runs"), "{error}");
+        .await;
+    let _ = hkask_mcp_test_support::check_tool_result(
+        "fitness without runs",
+        "fitness_record",
+        &hkask_mcp_test_support::Expectation::Failure {
+            kind: McpErrorKind::InvalidArgument,
+            message_contains: Some("runs"),
+        },
+        result,
+    );
 
-    // A zero run_count is refused — a fitness record must state how many
-    // rollouts its reports cover (§P8.9 step 2).
     let (experiment_id, variant_id) = propose_with_variant(&server, "skill", "v2").await;
-    let error = server
+    let result = server
         .fitness_record(Parameters(FitnessRecordRequest {
             experiment_id,
             variant_id,
@@ -683,9 +700,16 @@ async fn invalid_inputs_are_rejected_with_named_errors() {
             declared_assumptions: Vec::new(),
             kind: None,
         }))
-        .await
-        .expect_err("zero run_count rejected");
-    assert!(error.to_string().contains("run_count"), "{error}");
+        .await;
+    let _ = hkask_mcp_test_support::check_tool_result(
+        "fitness with zero run_count",
+        "fitness_record",
+        &hkask_mcp_test_support::Expectation::Failure {
+            kind: McpErrorKind::InvalidArgument,
+            message_contains: Some("run_count"),
+        },
+        result,
+    );
 }
 
 /// Task 52a39301: the canonical eval-set declaration is verified at the

@@ -161,6 +161,19 @@ pub fn shared_tool_invoker() -> Option<Arc<dyn ToolInvoker>> {
 
 static SCOPED_INVOKER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+#[cfg(test)]
+static SERIAL_INVOKER_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+// `ScopedToolInvoker` cannot serialize a read made after its guard drops.
+// Unit tests that assert the restored global hold this outer lock across the
+// drop, while the scoped guard serializes the mutation itself.
+#[cfg(test)]
+fn serial_invoker_test() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL_INVOKER_TEST
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// RAII guard that serializes process-global [`ToolInvoker`] overrides and
 /// restores the previous invoker on drop (including panic unwind).
 #[must_use = "dropping the guard immediately restores the previous tool invoker"]
@@ -188,6 +201,230 @@ impl ScopedToolInvoker {
 impl Drop for ScopedToolInvoker {
     fn drop(&mut self) {
         set_tool_invoker(self.previous.take());
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    //! Shared fakes and per-channel oracles for panel/widget tool-dispatch
+    //! tests.
+    //!
+    //! The fake records every call and answers from one of three sources:
+    //! queued results, caller-controlled GPUI tasks, or a responder closure.
+    //! That covers the three shapes the panel suites previously hand-rolled
+    //! (a response fake, a result queue, and a task queue) while leaving
+    //! behavior-specific assertions in the tests. `ScopedToolInvoker` remains
+    //! the isolation mechanism: installing a fake serializes global overrides
+    //! and restores the previous invoker on drop.
+
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    use gpui::Task;
+    use hkask_types::McpErrorKind;
+    use serde_json::Value;
+
+    use crate::{InvokeError, ScopedToolInvoker, ToolInvoker};
+
+    /// One recorded dispatch through the fake.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct RecordedCall {
+        pub server: String,
+        pub tool: String,
+        pub args: Value,
+    }
+
+    enum Responses {
+        Queue(VecDeque<Result<String, InvokeError>>),
+        Tasks(VecDeque<Task<Result<String, InvokeError>>>),
+        Responder(Box<dyn FnMut(&RecordedCall) -> Result<String, InvokeError> + Send>),
+    }
+
+    /// A recording `ToolInvoker` for panel and widget tests.
+    ///
+    /// Clones share the recorded calls and the response source, so a test can
+    /// keep inspecting the fake after `install()` moves it into the global
+    /// slot.
+    #[derive(Clone)]
+    pub struct FakeToolInvoker {
+        calls: Arc<Mutex<Vec<RecordedCall>>>,
+        responses: Arc<Mutex<Responses>>,
+    }
+
+    impl FakeToolInvoker {
+        /// Answer calls from a queue of results, in order.
+        pub fn with_responses(
+            responses: impl IntoIterator<Item = Result<String, InvokeError>>,
+        ) -> Self {
+            Self {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                responses: Arc::new(Mutex::new(Responses::Queue(
+                    responses.into_iter().collect(),
+                ))),
+            }
+        }
+
+        /// Answer calls from a queue of caller-controlled tasks, in order.
+        ///
+        /// The task does not have to be resolved yet: a test can hold its
+        /// completion and settle responses out of order to exercise
+        /// stale-response handling.
+        pub fn with_tasks(tasks: Vec<Task<Result<String, InvokeError>>>) -> Self {
+            Self {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                responses: Arc::new(Mutex::new(Responses::Tasks(tasks.into()))),
+            }
+        }
+
+        /// Answer calls from `responder`, which sees the recorded call.
+        pub fn with_responder(
+            responder: impl FnMut(&RecordedCall) -> Result<String, InvokeError> + Send + 'static,
+        ) -> Self {
+            Self {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                responses: Arc::new(Mutex::new(Responses::Responder(Box::new(responder)))),
+            }
+        }
+
+        /// A snapshot of every call the fake has received.
+        #[must_use]
+        pub fn calls(&self) -> Vec<RecordedCall> {
+            self.calls
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone()
+        }
+
+        /// Install this fake in the process-global invoker slot.
+        #[must_use = "dropping the guard immediately restores the previous invoker"]
+        pub fn install(self) -> ScopedToolInvoker {
+            ScopedToolInvoker::install(Some(Arc::new(self)))
+        }
+    }
+
+    impl ToolInvoker for FakeToolInvoker {
+        fn invoke_tool(
+            &self,
+            server: &str,
+            tool: &str,
+            args: Value,
+        ) -> Task<Result<String, InvokeError>> {
+            let call = RecordedCall {
+                server: server.to_string(),
+                tool: tool.to_string(),
+                args,
+            };
+            self.calls
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(call.clone());
+            let mut responses = self
+                .responses
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match &mut *responses {
+                Responses::Queue(queue) => Task::ready(queue.pop_front().unwrap_or_else(|| {
+                    panic!(
+                        "FakeToolInvoker has no queued result for `{}` on `{server}`",
+                        call.tool
+                    )
+                })),
+                Responses::Tasks(queue) => queue.pop_front().unwrap_or_else(|| {
+                    panic!(
+                        "FakeToolInvoker has no queued task for `{}` on `{server}`",
+                        call.tool
+                    )
+                }),
+                Responses::Responder(responder) => Task::ready(responder(&call)),
+            }
+        }
+    }
+
+    /// Expected outcome at the `ToolInvoker` seam. `InvokeError::Failed`
+    /// carries the tool's typed kind when the tool produced it; transport and
+    /// pre-dispatch failures do not.
+    #[derive(Debug, Clone, Copy)]
+    pub enum InvokeExpectation {
+        Success {
+            pointer: &'static str,
+        },
+        Failure {
+            kind: McpErrorKind,
+            message_contains: Option<&'static str>,
+        },
+    }
+
+    /// Assert a `ToolInvoker` result and return the unwrapped success body.
+    ///
+    /// This is the `InvokeError` channel, distinct from the direct
+    /// `McpToolError` channel and from raw `{"error", "kind"}` output
+    /// strings. A `Failed` with `kind: None` never satisfies a typed-kind
+    /// expectation — that distinction is what the bridge and panel contracts
+    /// must preserve.
+    #[must_use = "the success body carries postcondition state"]
+    pub fn check_invoke_result(
+        case: &str,
+        tool: &str,
+        expectation: &InvokeExpectation,
+        result: Result<String, InvokeError>,
+    ) -> Value {
+        match expectation {
+            InvokeExpectation::Success { pointer } => match result {
+                Ok(output) => {
+                    let value: Value = serde_json::from_str(&output).unwrap_or_else(|error| {
+                        panic!(
+                            "invoke case `{case}` (tool `{tool}`): success output must be \
+                             JSON: {error}: {output}"
+                        )
+                    });
+                    let body = hkask_types::tool_response::unwrap_tool_envelope(value);
+                    body.pointer(pointer)
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "invoke case `{case}` (tool `{tool}`): success body has \
+                                 no value at `{pointer}`: {body}"
+                            )
+                        })
+                        .clone()
+                }
+                Err(error) => panic!(
+                    "invoke case `{case}` (tool `{tool}`): expected success at \
+                     `{pointer}`, got {error:?}"
+                ),
+            },
+            InvokeExpectation::Failure {
+                kind,
+                message_contains,
+            } => match result {
+                Ok(output) => panic!(
+                    "invoke case `{case}` (tool `{tool}`): expected `{kind}` failure, \
+                     got success: {output}"
+                ),
+                Err(InvokeError::Failed {
+                    message,
+                    kind: actual,
+                }) => {
+                    assert_eq!(
+                        actual,
+                        Some(*kind),
+                        "invoke case `{case}` (tool `{tool}`): expected tool failure \
+                         `{kind}`, got {actual:?}: {message}"
+                    );
+                    if let Some(needle) = message_contains {
+                        assert!(
+                            message.contains(needle),
+                            "invoke case `{case}` (tool `{tool}`): `{kind}` message must \
+                             contain {needle:?}, got {message:?}"
+                        );
+                    }
+                    Value::Null
+                }
+                Err(other) => panic!(
+                    "invoke case `{case}` (tool `{tool}`): expected tool failure \
+                     `{kind}`, got {other:?}"
+                ),
+            },
+        }
     }
 }
 
@@ -284,6 +521,7 @@ mod tests {
 
     #[test]
     fn scoped_tool_invoker_restores_previous_on_drop() {
+        let _serial = serial_invoker_test();
         let _outer = ScopedToolInvoker::install(None);
         assert!(shared_tool_invoker().is_none());
         set_tool_invoker(Some(Arc::new(DummyInvoker)));
@@ -307,9 +545,10 @@ mod tests {
 
     #[test]
     fn global_invoker_is_unwired_until_set_and_replaceable() {
-        // The only test in this binary that touches the process-global
-        // invoker, so no serial harness is needed.
-        set_tool_invoker(None);
+        let _serial = serial_invoker_test();
+        // Hold the override lock for the whole test: sibling tests install
+        // process-global fakes through `ScopedToolInvoker`.
+        let _guard = ScopedToolInvoker::install(None);
         assert!(shared_tool_invoker().is_none());
 
         set_tool_invoker(Some(Arc::new(StubInvoker)));
@@ -321,5 +560,102 @@ mod tests {
 
         set_tool_invoker(None);
         assert!(shared_tool_invoker().is_none());
+    }
+}
+
+#[cfg(test)]
+mod test_support_tests {
+    use super::*;
+    use crate::test_support::{
+        FakeToolInvoker, InvokeExpectation, RecordedCall, check_invoke_result,
+    };
+    use hkask_types::McpErrorKind;
+
+    #[test]
+    fn fake_records_calls_and_answers_from_its_queue() {
+        let _serial = serial_invoker_test();
+        let fake = FakeToolInvoker::with_responses([
+            Ok("{\"content\": {\"ok\": true}}".to_string()),
+            Err(InvokeError::Unavailable("restarting".to_string())),
+        ]);
+        let _guard = fake.clone().install();
+        let invoker = shared_tool_invoker().expect("fake installed");
+        let first = invoker.invoke_tool("srv", "tool_a", serde_json::json!({"n": 1}));
+        let second = invoker.invoke_tool("srv", "tool_b", serde_json::json!({"n": 2}));
+        let _ = first;
+        let _ = second;
+        assert_eq!(
+            fake.calls(),
+            vec![
+                RecordedCall {
+                    server: "srv".into(),
+                    tool: "tool_a".into(),
+                    args: serde_json::json!({"n": 1}),
+                },
+                RecordedCall {
+                    server: "srv".into(),
+                    tool: "tool_b".into(),
+                    args: serde_json::json!({"n": 2}),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn invoke_oracle_accepts_a_typed_tool_failure() {
+        let body = check_invoke_result(
+            "typed failure",
+            "demo",
+            &InvokeExpectation::Failure {
+                kind: McpErrorKind::InvalidArgument,
+                message_contains: Some("bad"),
+            },
+            Err(InvokeError::Failed {
+                message: "bad request".into(),
+                kind: Some(McpErrorKind::InvalidArgument),
+            }),
+        );
+        assert_eq!(body, serde_json::Value::Null);
+    }
+
+    #[test]
+    #[should_panic(expected = "expected tool failure `invalid_argument`, got None")]
+    fn invoke_oracle_rejects_an_erased_tool_kind() {
+        let _ = check_invoke_result(
+            "erased kind",
+            "demo",
+            &InvokeExpectation::Failure {
+                kind: McpErrorKind::InvalidArgument,
+                message_contains: None,
+            },
+            Err(InvokeError::Failed {
+                message: "bad request".into(),
+                kind: None,
+            }),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "expected tool failure `unavailable`, got Unavailable")]
+    fn invoke_oracle_distinguishes_transport_from_tool_failure() {
+        let _ = check_invoke_result(
+            "transport outage",
+            "demo",
+            &InvokeExpectation::Failure {
+                kind: McpErrorKind::Unavailable,
+                message_contains: None,
+            },
+            Err(InvokeError::Unavailable("connection refused".into())),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "FakeToolInvoker has no queued result for `unscripted_tool`")]
+    fn exhausted_fake_queue_names_the_unscripted_tool() {
+        let _serial = serial_invoker_test();
+        let fake = FakeToolInvoker::with_responses([]);
+        let _guard = fake.install();
+        let invoker = shared_tool_invoker().expect("fake installed");
+        let _ = invoker.invoke_tool("srv", "unscripted_tool", serde_json::json!({}));
     }
 }
