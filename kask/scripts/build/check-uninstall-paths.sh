@@ -1,7 +1,7 @@
 #!/bin/bash
 # Regression test: zed-kask uninstall paths.
 #
-# Pins four properties of the installer (uninstall_hkask and the jq
+# Pins five properties of the installer (uninstall_hkask and the jq
 # consumers, now in install-common.sh):
 #
 #   1. HKASK_REMOVE_CONFIG=true removes the REAL runtime dirs
@@ -29,6 +29,8 @@
 #      install-side settings write fails loudly at its actual dependency,
 #      and uninstall degrades loudly (settings cleanup skipped, binaries
 #      still removed).
+#   5. Custom config/data destinations are refused before any deletion when
+#      they resolve into upstream-Zed-owned paths.
 
 set -euo pipefail
 
@@ -290,6 +292,49 @@ grep -q "Cleaned PATH entry" "$log7" \
     || fail "PATH cleanup was skipped after the rm failure (D7-2)"
 [ ! -e "$BIN_DIR/zed-kask" ] \
     || fail "binary removal was skipped after the rm failure (D7-2)"
+
+# --- Test 8: custom config/data destinations cannot bypass the Zed membrane -
+seed_installed_state
+zed_owned_data="$fake_home/.local/share/zed"
+mkdir -p "$zed_owned_data"
+printf 'keep\n' > "$zed_owned_data/sentinel"
+log8="$sandbox/uninstall-zed-owned-data.log"
+if HKASK_DATA_DIR="$zed_owned_data" HKASK_REMOVE_CONFIG=true \
+    uninstall_hkask >"$log8" 2>&1; then
+    fail "uninstall accepted an upstream-Zed-owned HKASK_DATA_DIR"
+fi
+[ -f "$zed_owned_data/sentinel" ] \
+    || fail "uninstall deleted an upstream-Zed-owned custom data directory"
+[ -f "$BIN_DIR/zed-kask" ] \
+    || fail "uninstall removed binaries before refusing the unsafe data destination"
+grep -q "destination is owned by upstream Zed" "$log8" \
+    || fail "the unsafe data destination refusal was not surfaced loudly"
+
+# --- Test 9: recursive deletion refuses catastrophic roots -----------------
+seed_installed_state
+log9="$sandbox/uninstall-home-data.log"
+if HKASK_DATA_DIR="$fake_home" HKASK_REMOVE_CONFIG=true \
+    uninstall_hkask >"$log9" 2>&1; then
+    fail "uninstall accepted HOME as a recursive data-deletion target"
+fi
+[ -f "$XDG_DATA_HOME/zed-kask/db/db.sqlite" ] \
+    || fail "uninstall deleted HOME before refusing the broad data target"
+[ -f "$BIN_DIR/zed-kask" ] \
+    || fail "uninstall removed binaries before refusing the broad data target"
+grep -q "too broad" "$log9" \
+    || fail "the broad data target refusal was not surfaced loudly"
+
+# A custom root remains valid when the operator explicitly selects it; root,
+# HOME, and ancestors of HOME/CWD are never safe recursive-delete targets.
+if ! assert_safe_recursive_delete "$sandbox/custom-kask-data" "test removal" >/dev/null 2>&1; then
+    fail "safe-delete guard refused an explicit custom kask data root"
+fi
+if assert_safe_recursive_delete / "test removal" >/dev/null 2>&1; then
+    fail "safe-delete guard accepted filesystem root"
+fi
+if assert_safe_recursive_delete "$sandbox" "test removal" >/dev/null 2>&1; then
+    fail "safe-delete guard accepted an ancestor of HOME"
+fi
 
 if [ "$errors" -gt 0 ]; then
     echo "REGRESSION: $errors uninstall path failure(s) detected." >&2

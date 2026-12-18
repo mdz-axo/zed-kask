@@ -248,10 +248,7 @@ install_binary_release() {
             return 1
         fi
     done
-    if ! "$HKASK_BINARY_DIR/zed-kask" --help >/dev/null 2>&1; then
-        log_error "Downloaded zed-kask binary failed its --help smoke probe"
-        return 1
-    fi
+    run_cli_smoke_probe "$HKASK_BINARY_DIR/zed-kask" || return 1
     log_success "Binary release extracted to $HKASK_SOURCE_DIR"
 }
 
@@ -459,7 +456,7 @@ build_hkask() {
         # release-mcp (lto=false, codegen-units=16): parallel-friendly, no
         # one-core-per-crate pin. Building every MCP server on `release` was
         # the install CPU-burn defect.
-        log "Building zed binary in release mode (full LTO)..."
+        log "Building zed binary in release mode (thin LTO)..."
         log "Building with at most $jobs concurrent compile jobs..."
         # zed-kask: upstream parity — no default allocator divergence. The
         # 2026-09-29 D85 mimalloc default was removed 2026-09-30: it landed
@@ -822,16 +819,10 @@ verify_installation() {
         log "[installed] Build info: $(tr '\n' ' ' < "$BIN_DIR/.zed-kask-build-info")"
     fi
 
-    # Runtime smoke probe: --help exercises the binary's CLI path (bounded,
-    # no GUI). A presence check cannot catch a wrong-architecture or
+    # Runtime smoke probe: --help exercises the binary's CLI path with a hard
+    # timeout. A presence check cannot catch a wrong-architecture, hung, or
     # otherwise unrunnable binary; this can.
-    local help_rc=0
-    "$BIN_DIR/zed-kask" --help >/dev/null 2>&1 || help_rc=$?
-    if [ "$help_rc" -ne 0 ]; then
-        log_error "[runtime-tested] CLI --help failed (exit $help_rc) — the binary is present but not runnable"
-        return 1
-    fi
-    log "[runtime-tested] CLI --help exited 0"
+    run_cli_smoke_probe "$BIN_DIR/zed-kask" || return 1
 
     local icon_data_root
     if [ "${HKASK_SYSTEM_INSTALL:-false}" = "true" ]; then
@@ -1219,7 +1210,7 @@ main() {
 
     case "$action" in
         ardia-engine)
-            install_ardia_engine "$ardia_engine_dir" || exit 1
+            install_ardia_engine "$ardia_engine_dir"
             ;;
         install)
             log "Starting hKask installation..."
@@ -1228,13 +1219,13 @@ main() {
                 # Binary installs do not compile or link, so the upstream-Zed
                 # build-environment guard does not apply. They still publish
                 # only through the zed-kask-owned path membrane.
-                install_binary_release || exit 1
+                install_binary_release
                 check_runtime_tools
             else
                 # Refuse to build/install from inside the upstream Zed (or
                 # Flatpak Zed) terminal — a contaminated LD_LIBRARY_PATH couples
                 # the build to upstream Zed's libraries.
-                assert_not_zed_contaminated_env "install" || exit 1
+                assert_not_zed_contaminated_env "install"
 
                 # Resolve the source dir early so install_system_dependencies
                 # can find script/linux (which lives at the repo root).
@@ -1255,7 +1246,7 @@ main() {
                 build_hkask
             fi
 
-            install_lean_toolchain || return 1
+            install_lean_toolchain
             install_binaries
             install_icon
             install_desktop_entry
@@ -1265,13 +1256,16 @@ main() {
             # startup by sync_kask_mcp_servers, so the installer does not write them.
 
             if [ "$skip_corpora" = false ]; then
-                # The corpus stage's documented contract: a failure is loud
-                # but NOT fatal to the product install — the editor and MCP
-                # servers are already in place, and re-running retries from
-                # staging (verified assets are not re-downloaded, interrupted
-                # parts resume). The old bare call made the failure fatal
-                # under set -e, contradicting the contract.
-                if ! install_corpus_bundles; then
+                # A corpus failure is loud but NOT fatal to the product install.
+                # Keep errexit active inside the stage with an explicit subshell.
+                # This must be a simple parent command: `if ! ( ... )` would
+                # disable errexit inside the subshell as well.
+                local corpus_rc
+                set +e
+                ( set -e; install_corpus_bundles )
+                corpus_rc=$?
+                set -e
+                if [ "$corpus_rc" -ne 0 ]; then
                     log_error "Corpus bundle installation failed — the editor and MCP servers remain installed; re-run the installer to retry"
                 fi
             else
@@ -1305,7 +1299,7 @@ main() {
             uninstall_hkask
             ;;
         build-only)
-            assert_not_zed_contaminated_env "build" || exit 1
+            assert_not_zed_contaminated_env "build"
             clone_repo
             if [ "$skip_deps" = false ]; then
                 install_system_dependencies "$HKASK_SOURCE_DIR"
@@ -1314,7 +1308,7 @@ main() {
                 install_rust
             fi
             build_hkask
-            install_lean_toolchain || return 1
+            install_lean_toolchain
             ;;
     esac
 }

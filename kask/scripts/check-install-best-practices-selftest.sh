@@ -109,10 +109,23 @@ run_static_probe "fallback" install.sh \
     's/HKASK_ALLOW_FALLBACK:-false/HKASK_ALLOW_FALLBACK:-true/' \
     "fallback"
 
-# M6. The corpus dispatch becomes fatal again (bare call).
-run_static_probe "non-fatal" install.sh \
-    's/if ! install_corpus_bundles/if install_corpus_bundles/' \
-    "not fatal"
+# M6. The corpus stage loses its explicit fail-fast subshell.
+run_static_probe "corpus-errexit" install.sh \
+    's/( set -e; install_corpus_bundles )/( install_corpus_bundles )/' \
+    "explicit fail-fast subshell"
+
+# M6b. A fatal stage moves into another erexit-disabling conditional form.
+run_static_probe "conditional-stage" install.sh \
+    's/install_binary_release$/if ! install_binary_release; then true; fi/' \
+    "install_binary_release must not run in a conditional context"
+
+# M6c/M6d. Compound conditional forms must not evade the same gate.
+run_static_probe "conditional-subshell" install.sh \
+    's/install_binary_release$/if ! (install_binary_release); then true; fi/' \
+    "install_binary_release must not run in a conditional context"
+run_static_probe "conditional-group" install.sh \
+    's/install_binary_release$/if ! { install_binary_release; }; then true; fi/' \
+    "install_binary_release must not run in a conditional context"
 
 # M7. A shellcheck-flagrant line appears in a build script. The construct
 # must be warning-severity (SC2064: a double-quoted trap expands now, not
@@ -163,7 +176,7 @@ else
 fi
 
 if [ "$failures" -eq 0 ]; then
-    echo "SELFTEST OK: install-best-practices gate is alive (7 static probes + behavioral + pristine all pinned)"
+    echo "SELFTEST OK: install-best-practices gate is alive (10 static probes + behavioral + pristine all pinned)"
     exit 0
 fi
 echo "SELFTEST FAIL: $failures case(s) did not behave as expected"

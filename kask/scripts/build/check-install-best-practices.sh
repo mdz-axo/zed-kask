@@ -16,14 +16,12 @@
 #      hardcoded HKASK_VERSION default == the workspace version), no
 #      silent main-branch fallback, non-fatal corpus dispatch, and
 #      registry integrity (every committed bundle.json is well-formed).
-#   B. Behavioral corpus suite — exercises the REAL install_corpus_bundle
-#      (install-common.sh) against a file:// fixture release: fresh
-#      install, idempotent same-run skip, different-run re-download from
-#      its own per-run release tag, partial resume (curl -C - observed
-#      through a recording wrapper), corrupt-partial recovery, transport
-#      failure (partial kept, the working registration preserved), atomic
-#      assembly (an injected cat failure preserves the registered
-#      database), legacy rolling-tag fallback, and malformed-tag refusal.
+#   B. Behavioral suite — exercises the bounded CLI smoke probe and the REAL
+#      corpus functions (install-common.sh) against a file:// fixture release:
+#      fresh install, idempotent same-run skip, different-run re-download,
+#      partial resume, corrupt-partial recovery, transport failure, atomic
+#      assembly, metadata-copy and nested-dispatch failure propagation,
+#      legacy rolling-tag fallback, and malformed-tag refusal.
 #
 # Overrides for the selftest (check-install-best-practices-selftest.sh):
 #   IBP_SCRIPTS_DIR       scripts dir under test (default: this dir)
@@ -125,12 +123,34 @@ if ! grep -q 'HKASK_ALLOW_FALLBACK:-false' "$IBP_SCRIPTS_DIR/install.sh"; then
     fail "install.sh: the main-branch fallback must default to false (HKASK_ALLOW_FALLBACK:-false) — reproducibility"
 fi
 
-# A6. Non-fatal corpus dispatch: a corpus failure is loud but NOT fatal to
-# the product install (the stage's documented contract) — the editor and
-# MCP servers are already in place when it runs.
-if ! grep -q 'if ! install_corpus_bundles' "$IBP_SCRIPTS_DIR/install.sh"; then
-    fail "install.sh: install_corpus_bundles must be dispatched under 'if !' — a corpus failure is loud but not fatal to the product install (documented contract)"
+# A6. Non-fatal corpus dispatch must not disable errexit inside the stage.
+# A subshell in an `if !` context also ignores errexit, so the parent captures
+# the status of a simple subshell command instead. Fatal stages likewise run
+# as simple commands rather than on the left of `||`.
+if ! grep -qF '( set -e; install_corpus_bundles )' "$IBP_SCRIPTS_DIR/install.sh"; then
+    fail "install.sh: corpus stage must run in an explicit fail-fast subshell"
 fi
+if ! grep -qF 'corpus_rc=$?' "$IBP_SCRIPTS_DIR/install.sh"; then
+    fail "install.sh: corpus stage status must be captured before reporting it"
+fi
+if grep -qF 'if ! install_corpus_bundles' "$IBP_SCRIPTS_DIR/install.sh"; then
+    fail "install.sh: conditional corpus dispatch disables errexit inside the stage"
+fi
+if ! grep -qF '( set -e; install_corpus_bundle "$corpus_id" "$bundle_json" )' "$IBP_SCRIPTS_DIR/install-common.sh"; then
+    fail "install-common.sh: each corpus bundle must run in an explicit fail-fast subshell"
+fi
+if ! grep -qF 'bundle_rc=$?' "$IBP_SCRIPTS_DIR/install-common.sh"; then
+    fail "install-common.sh: each corpus bundle status must be captured before continuing"
+fi
+if grep -qF 'if ! install_corpus_bundle' "$IBP_SCRIPTS_DIR/install-common.sh"; then
+    fail "install-common.sh: conditional bundle dispatch disables errexit inside the bundle"
+fi
+for stage in install_binary_release install_lean_toolchain install_ardia_engine assert_not_zed_contaminated_env; do
+    if grep -qE "^[[:space:]]*${stage}([[:space:]]|$).*(\||&&)" "$IBP_SCRIPTS_DIR/install.sh" \
+        || grep -qE "^[[:space:]]*((if|while|until)[[:space:]]+!?[[:space:]]*|![[:space:]]*)[({]?[[:space:]]*${stage}([[:space:];)}]|$)" "$IBP_SCRIPTS_DIR/install.sh"; then
+        fail "install.sh: $stage must not run in a conditional context that disables errexit"
+    fi
+done
 
 # A6b. Binary installs must verify the release checksum before extraction.
 if ! grep -q 'sha256sum -c "$archive_name.sha256"' "$IBP_SCRIPTS_DIR/install.sh"; then
@@ -158,6 +178,16 @@ while IFS= read -r hit; do
         *) fail "install path has an unbounded curl (missing CURL_BOUND_ARGS): $hit" ;;
     esac
 done < <(install_curl_lines)
+
+# A6d. Both CLI smoke probes share the bounded helper; neither may invoke the
+# editor directly without a timeout.
+smoke_calls="$(grep -c 'run_cli_smoke_probe' "$IBP_SCRIPTS_DIR/install.sh" || true)"
+if [ "$smoke_calls" -ne 2 ]; then
+    fail "install.sh: expected 2 bounded CLI smoke-probe call sites, found $smoke_calls"
+fi
+if grep -qF 'zed-kask" --help' "$IBP_SCRIPTS_DIR/install.sh"; then
+    fail "install.sh: a direct zed-kask --help probe bypasses the bounded helper"
+fi
 
 # A7. Registry integrity: every committed bundle.json is well-formed —
 # required fields, a safe per-run release_tag, safe asset names, 64-hex
@@ -227,6 +257,39 @@ export MCP_SERVERS_LIST_FILE="$IBP_SCRIPTS_DIR/mcp-servers.txt"
 
 # shellcheck source=install-common.sh
 source "$IBP_SCRIPTS_DIR/install-common.sh"
+
+# --- B0. CLI smoke probes are bounded and report timeout vs success --------
+printf '#!/bin/bash\nexit 0\n' > "$sandbox/cli-smoke"
+chmod 700 "$sandbox/cli-smoke"
+# shellcheck disable=SC2329
+timeout() {
+    printf '%s\n' "$*" > "$sandbox/timeout-args"
+    return 124
+}
+set +e
+out="$(run_cli_smoke_probe "$sandbox/cli-smoke" 2>&1)"
+rc=$?
+set -e
+unset -f timeout
+if [ "$rc" -eq 0 ]; then
+    fail "B0: CLI smoke probe succeeded despite a timeout"
+fi
+if ! grep -q "failed or timed out (exit 124; limit 15s)" <<<"$out"; then
+    fail "B0: CLI smoke timeout-class status was not reported honestly with its bound"
+fi
+if [ ! -f "$sandbox/timeout-args" ] || ! grep -q -- '-k 5 15 ' "$sandbox/timeout-args"; then
+    fail "B0: CLI smoke probe did not pass the 15-second bound to timeout"
+fi
+set +e
+out="$(run_cli_smoke_probe "$sandbox/cli-smoke" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B0: successful CLI smoke probe returned rc=$rc"
+fi
+if ! grep -q "CLI --help exited 0" <<<"$out"; then
+    fail "B0: successful CLI smoke probe was not reported"
+fi
 
 CID="ibp-fixture"
 SID="ibp-fixture"
@@ -491,6 +554,64 @@ if [ "$(sha256sum "$db" | cut -d' ' -f1)" != "$good_hash" ]; then
 fi
 if [ -e "$db.assembling" ]; then
     fail "B7: the .assembling temp was left behind"
+fi
+
+# --- B7b. Metadata publication failures propagate instead of reporting success
+write_bundle_run "$RUN_C"
+rm -rf "$staging"
+cp_fail_dest="$XDG_DATA_HOME/zed-kask/agents/curator/$CID/run-identity.json"
+# shellcheck disable=SC2329
+cp() {
+    if [ "$2" = "$cp_fail_dest" ]; then
+        echo "injected cp failure" >&2
+        return 1
+    fi
+    command cp "$@"
+}
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+unset -f cp
+if [ "$rc" -eq 0 ]; then
+    fail "B7b: corpus install succeeded despite an injected metadata-copy failure"
+fi
+if ! grep -q "failed copying corpus metadata" <<<"$out"; then
+    fail "B7b: metadata-copy failure was not reported loudly"
+fi
+
+# --- B7c. Nested bundle dispatch preserves fail-fast behavior ---------------
+write_bundle_run "$RUN_C"
+rm -rf "$staging"
+# shellcheck disable=SC2329
+mv() {
+    if [ "$1" = "-f" ] && [ "$2" = "$db.assembling" ]; then
+        echo "injected mv failure" >&2
+        return 1
+    fi
+    command mv "$@"
+}
+set +e
+out="$(install_corpus_bundles 2>&1)"
+rc=$?
+set -e
+unset -f mv
+if [ "$rc" -eq 0 ]; then
+    fail "B7c: nested corpus dispatch succeeded despite an injected assembly-rename failure"
+fi
+
+# --- B7d. Corpus dispatch preserves the caller's shell options --------------
+write_bundle_run "$RUN_C"
+rm -rf "$staging"
+set +e
+install_corpus_bundles >"$sandbox/corpus-errexit.log" 2>&1
+rc=$?
+if [[ "$-" == *e* ]]; then
+    fail "B7d: corpus dispatch enabled errexit in its caller"
+fi
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B7d: valid corpus dispatch returned rc=$rc"
 fi
 
 # --- B8. Legacy manifest (no release_tag) → rolling corpus-<id> tag -------

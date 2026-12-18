@@ -5,6 +5,7 @@
 # (build/check-install-best-practices.sh, which exercises the corpus stage
 # against a file:// fixture). Provides:
 #   - log/log_success/log_warning/log_error
+#   - run_cli_smoke_probe (bounded editor CLI smoke probe)
 #   - MCP_SERVERS array (loaded from mcp-servers.txt — single source of truth)
 #   - publish_binaries (staged, per-file-atomic binary publication)
 #   - add_to_path (symlink-then-shell-config strategy)
@@ -40,6 +41,36 @@ log_error()   { echo -e "${RED}[ERROR]${NC} $1" >&2; }
 # from the staged bytes on the next run, so a stall is retried rather than
 # hanging the installer forever.
 CURL_BOUND_ARGS=(--connect-timeout 20 --speed-time 60 --speed-limit 1024)
+
+CLI_SMOKE_TIMEOUT_SECONDS=15
+
+# Run the editor's CLI probe with a hard bound, including a kill grace for a
+# process that ignores SIGTERM. Callers explicitly propagate the failure because
+# some invoke this helper with errexit disabled.
+run_cli_smoke_probe() {
+    local binary="$1" rc=0
+    if ! command -v timeout >/dev/null 2>&1; then
+        log_error "CLI smoke probe requires timeout (coreutils)"
+        return 1
+    fi
+    timeout -k 5 "$CLI_SMOKE_TIMEOUT_SECONDS" "$binary" --help >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        0)
+            log "[runtime-tested] CLI --help exited 0: $binary"
+            return 0
+            ;;
+        124 | 137)
+            # These can be the command's own exit statuses, so do not claim
+            # to distinguish them from a genuine deadline expiry.
+            log_error "[runtime-tested] CLI --help failed or timed out (exit $rc; limit ${CLI_SMOKE_TIMEOUT_SECONDS}s): $binary"
+            return 1
+            ;;
+        *)
+            log_error "[runtime-tested] CLI --help failed (exit $rc): $binary"
+            return 1
+            ;;
+    esac
+}
 
 # Load MCP server binary names from the canonical list file.
 # Resolves the list path relative to this script (kask/scripts/build/).
@@ -159,20 +190,56 @@ assert_not_zed_owned_path() {
     fi
 
     local canonical_path canonical_home
+    local canonical_data_home canonical_config_home canonical_cache_home canonical_state_home
     canonical_path=$(readlink -m -- "$requested_path") || return 1
     canonical_home=$(readlink -m -- "$HOME") || return 1
+    canonical_data_home=$(readlink -m -- "${XDG_DATA_HOME:-$canonical_home/.local/share}") || return 1
+    canonical_config_home=$(readlink -m -- "${XDG_CONFIG_HOME:-$canonical_home/.config}") || return 1
+    canonical_cache_home=$(readlink -m -- "${XDG_CACHE_HOME:-$canonical_home/.cache}") || return 1
+    canonical_state_home=$(readlink -m -- "${XDG_STATE_HOME:-$canonical_home/.local/state}") || return 1
 
     case "$canonical_path" in
         "$canonical_home/.local/zed.app"|"$canonical_home/.local/zed.app"/*|\
         "$canonical_home/.local"/zed-*.app|"$canonical_home/.local"/zed-*.app/*|\
         "$canonical_home/.local/bin/zed"|\
-        "$canonical_home/.local/share/zed"|"$canonical_home/.local/share/zed"/*|\
-        "$canonical_home/.config/zed"|"$canonical_home/.config/zed"/*|\
-        "$canonical_home/.cache/zed"|"$canonical_home/.cache/zed"/*|\
-        "$canonical_home/.local/state/zed"|"$canonical_home/.local/state/zed"/*|\
-        "$canonical_home/.local/share/applications/dev.zed.Zed.desktop"|\
-        "$canonical_home/.local/share/applications/dev.zed.Zed-"*.desktop)
+        "$canonical_data_home/zed"|"$canonical_data_home/zed"/*|\
+        "$canonical_config_home/zed"|"$canonical_config_home/zed"/*|\
+        "$canonical_cache_home/zed"|"$canonical_cache_home/zed"/*|\
+        "$canonical_state_home/zed"|"$canonical_state_home/zed"/*|\
+        "$canonical_data_home/applications/dev.zed.Zed.desktop"|\
+        "$canonical_data_home/applications/dev.zed.Zed-"*.desktop)
             log_error "$operation refused: destination is owned by upstream Zed: $canonical_path"
+            return 1
+            ;;
+    esac
+}
+
+# Recursive deletion requires both the Zed membrane and a bounded target.
+# An explicit custom HKASK_DATA_DIR plus HKASK_REMOVE_CONFIG=true is the
+# operator's authorization for that custom root; root, HOME, CWD, and their
+# ancestors are never safe targets.
+assert_safe_recursive_delete() {
+    local requested_path="$1" operation="${2:-recursive deletion}"
+    local canonical_path canonical_home canonical_cwd
+    assert_not_zed_owned_path "$requested_path" "$operation" || return 1
+    canonical_path=$(readlink -m -- "$requested_path") || return 1
+    canonical_home=$(readlink -m -- "$HOME") || return 1
+    canonical_cwd=$(readlink -m -- .) || return 1
+
+    if [ "$canonical_path" = "/" ] || [ "$canonical_path" = "$canonical_home" ] \
+        || [ "$canonical_path" = "$canonical_cwd" ]; then
+        log_error "$operation refused: recursive deletion target is too broad: $canonical_path"
+        return 1
+    fi
+    case "$canonical_home" in
+        "$canonical_path"/*)
+            log_error "$operation refused: recursive deletion target contains HOME and is too broad: $canonical_path"
+            return 1
+            ;;
+    esac
+    case "$canonical_cwd" in
+        "$canonical_path"/*)
+            log_error "$operation refused: recursive deletion target contains CWD and is too broad: $canonical_path"
             return 1
             ;;
     esac
@@ -701,6 +768,17 @@ remove_mcp_server_settings() {
 uninstall_hkask() {
     log "Uninstalling zed-kask..."
 
+    # Validate optional recursive deletions before touching anything else.
+    # Custom roots remain operator-authorized, but Zed paths and catastrophic
+    # roots/ancestors are refused.
+    local config_dir data_dir
+    if [ "${HKASK_REMOVE_CONFIG:-false}" = "true" ]; then
+        config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/zed-kask"
+        data_dir="$(kask_data_dir)"
+        assert_safe_recursive_delete "$config_dir" "config removal" || return 1
+        assert_safe_recursive_delete "$data_dir" "data removal" || return 1
+    fi
+
     # Remove system symlink. Capture the result so we log accurately.
     if [ -L "$SYSTEM_BIN/zed-kask" ]; then
         if sudo rm -f "$SYSTEM_BIN/zed-kask" 2>/dev/null || rm -f "$SYSTEM_BIN/zed-kask" 2>/dev/null; then
@@ -836,12 +914,9 @@ uninstall_hkask() {
     # version of this block targeted `hkask`, which does not exist on disk, so
     # HKASK_REMOVE_CONFIG silently no-op'd and left real config/data behind.
     if [ "${HKASK_REMOVE_CONFIG:-false}" = "true" ]; then
-        local config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/zed-kask"
         rm -rf "$config_dir"
         log "Removed config directory: $config_dir"
 
-        local data_dir
-        data_dir="$(kask_data_dir)"
         rm -rf "$data_dir"
         log "Removed data directory: $data_dir"
     fi
@@ -1151,10 +1226,20 @@ install_corpus_bundle() {
     fi
     mv -f "$assembling" "$database"
 
-    # Place the metadata assets and the git-pinned manifest.
-    cp "$staging/run-identity.json" "$home/run-identity.json"
-    cp "$staging/representations-manifest.json" "$home/representations-manifest.json"
-    cp "$bundle_json" "$home/bundle.json"
+    # Place the metadata assets and the git-pinned manifest. These calls are
+    # explicit because callers may invoke this function with errexit disabled.
+    if ! cp "$staging/run-identity.json" "$home/run-identity.json"; then
+        log_error "corpus '$corpus_id': failed copying corpus metadata (run-identity.json)"
+        return 1
+    fi
+    if ! cp "$staging/representations-manifest.json" "$home/representations-manifest.json"; then
+        log_error "corpus '$corpus_id': failed copying corpus metadata (representations-manifest.json)"
+        return 1
+    fi
+    if ! cp "$bundle_json" "$home/bundle.json"; then
+        log_error "corpus '$corpus_id': failed copying corpus metadata (bundle.json)"
+        return 1
+    fi
 
     # The receipt records the verified asset hashes in bundle order and the
     # materialized database path — the provenance chain admission compares.
@@ -1207,16 +1292,24 @@ install_corpus_bundle() {
     return 0
 }
 
-install_corpus_bundles() {
+# Run in a subshell so per-bundle status capture never changes caller options.
+install_corpus_bundles() (
+    set -e
     local registry="$HKASK_SOURCE_DIR/$CORPUS_REGISTRY_RELATIVE"
     if [ ! -d "$registry" ]; then
         log "No corpus registry at $registry — nothing to install"
         return 0
     fi
-    local bundle_json corpus_id failed=0
+    local bundle_json corpus_id bundle_rc failed=0
     while IFS= read -r bundle_json; do
         corpus_id="$(basename "$(dirname "$bundle_json")")"
-        if ! install_corpus_bundle "$corpus_id" "$bundle_json"; then
+        # Continue with later bundles after a failure without disabling
+        # errexit inside the failing bundle itself.
+        set +e
+        ( set -e; install_corpus_bundle "$corpus_id" "$bundle_json" )
+        bundle_rc=$?
+        set -e
+        if [ "$bundle_rc" -ne 0 ]; then
             failed=$((failed + 1))
         fi
     done < <(find "$registry" -name bundle.json | sort)
@@ -1225,4 +1318,4 @@ install_corpus_bundles() {
         return 1
     fi
     return 0
-}
+)
