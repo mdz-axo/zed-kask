@@ -26,6 +26,7 @@ use ui::prelude::*;
 use crate::audio_player::AudioPlayer;
 use crate::media_ref::{
     MediaBlockBody, MediaKind, MediaRef, MediaStorage, PathMediaStorage, ResolvedMedia,
+    approve_gallery_media_path, is_gallery_reauthorization_error,
 };
 use crate::transport::{TransportBar, TransportEvent, TransportState, next_speed};
 use crate::video_decoder::{
@@ -34,6 +35,7 @@ use crate::video_decoder::{
 #[cfg(feature = "bench-support")]
 use crate::video_decoder::{PlaybackState, VideoDeliveryStats};
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -137,6 +139,19 @@ pub struct MediaWidget {
     /// `BlockProvenance::default()` on older blocks → the widget renders without
     /// the dispatch affordance.
     provenance: BlockProvenance,
+    /// Stable gallery Asset identity from the parsed block body, when the
+    /// publisher indexed this media. Lets "Re-open from gallery" restore
+    /// the exact-path approval after it is evicted; without it, an old
+    /// block has no recovery authority.
+    gallery_asset_id: Option<String>,
+    /// The last load failed because the path is not currently approved.
+    /// Recovery is offered only in this state, never for a missing file.
+    needs_gallery_reauthorization: bool,
+    /// Failure from a gallery re-open attempt, surfaced beside the original
+    /// error so the user sees why recovery did not complete.
+    recovery_error: Option<SharedString>,
+    /// A gallery re-open dispatch is in flight.
+    recovery_in_flight: bool,
     /// F — inline drill-down: the explain result text shown inline once the
     /// OMC-driven explain tool completes. `None` = idle.
     explain_result: Option<String>,
@@ -274,6 +289,7 @@ impl MediaWidget {
         let mut widget = Self::with_storage(reference, Arc::new(PathMediaStorage::default()), cx);
         widget.ontology = block.ontology;
         widget.provenance = block.provenance;
+        widget.gallery_asset_id = block.gallery_asset_id;
         widget
     }
 
@@ -313,6 +329,10 @@ impl MediaWidget {
             warning: None,
             ontology: None,
             provenance: BlockProvenance::default(),
+            gallery_asset_id: None,
+            needs_gallery_reauthorization: false,
+            recovery_error: None,
+            recovery_in_flight: false,
             explain_result: None,
             explain_error: None,
             _subscriptions: Vec::new(),
@@ -370,14 +390,19 @@ impl MediaWidget {
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.error = None;
         self.warning = None;
+        self.recovery_error = None;
         // A load replaces the players (fresh rodio `Player` / worker
         // `VideoPlayer`, both at rodio's default 1×) — reset the transport's
         // rate with them so the label never reports a speed the live player
         // left behind.
         self.playback_speed = 1.0;
         match self.storage.resolve(&self.reference) {
-            Ok(resolved) => self.load_resolved(resolved, cx),
+            Ok(resolved) => {
+                self.needs_gallery_reauthorization = false;
+                self.load_resolved(resolved, cx);
+            }
             Err(error) => {
+                self.needs_gallery_reauthorization = is_gallery_reauthorization_error(&error);
                 self.error = Some(SharedString::from(error.to_string()));
             }
         }
@@ -883,6 +908,67 @@ impl MediaWidget {
         .detach();
     }
 
+    /// Recover an evicted gallery authorization through the gallery's stable
+    /// asset identity. The assistant-authored `src` never grants authority;
+    /// the path comes from a fresh `gallery_asset_detail` result and is then
+    /// approved through the same exact-path boundary a gallery listing uses.
+    fn on_reopen_from_gallery(&mut self, cx: &mut Context<Self>) {
+        if self.recovery_in_flight {
+            return;
+        }
+        let Some(asset_id) = self.gallery_asset_id.clone() else {
+            self.recovery_error = Some(SharedString::from(
+                "This media block has no gallery identity. Open the gallery and re-open the item there.",
+            ));
+            cx.notify();
+            return;
+        };
+        let Some(invoker) = shared_tool_invoker() else {
+            self.recovery_error = Some(SharedString::from(hkask_tool_invoker::NOT_WIRED_MESSAGE));
+            cx.notify();
+            return;
+        };
+        self.recovery_in_flight = true;
+        self.recovery_error = None;
+        cx.notify();
+        let task = invoker.invoke_tool(
+            hkask_media::wire::MEDIA_SERVER,
+            "gallery_asset_detail",
+            serde_json::json!({ "image_id": asset_id }),
+        );
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            this.update(cx, |this, cx| {
+                this.recovery_in_flight = false;
+                match outcome {
+                    Ok(text) => match gallery_asset_path(&text) {
+                        Ok(path) => match approve_gallery_media_path(&path) {
+                            Ok(()) => {
+                                this.recovery_error = None;
+                                this.load(cx);
+                            }
+                            Err(error) => {
+                                this.recovery_error = Some(SharedString::from(format!(
+                                    "The gallery still lists this item, but its file cannot be authorized: {error}"
+                                )));
+                            }
+                        },
+                        Err(error) => this.recovery_error = Some(SharedString::from(error)),
+                    },
+                    Err(error) => {
+                        this.recovery_error = Some(SharedString::from(format!(
+                            "Re-opening from the gallery failed: {}",
+                            error.message()
+                        )));
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
     #[cfg(feature = "bench-support")]
     pub fn benchmark_start_playback(&mut self, cx: &mut Context<Self>) {
         if self
@@ -911,6 +997,21 @@ impl MediaWidget {
     }
 }
 
+/// Extract the authoritative file path from a `gallery_asset_detail` tool
+/// result. The gallery's record is the only acceptable source of a recovery
+/// path — the media block's own `src` never is.
+fn gallery_asset_path(text: &str) -> Result<PathBuf, String> {
+    let value = hkask_types::tool_response::parse_tool_response(text)
+        .filter(serde_json::Value::is_object)
+        .ok_or_else(|| "The gallery returned malformed object data.".to_string())?;
+    value
+        .get("image")
+        .and_then(|image| image.get("path"))
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| "The gallery no longer has this media item.".to_string())
+}
+
 impl Focusable for MediaWidget {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -930,7 +1031,7 @@ impl gpui::Render for MediaWidget {
         // navigation affordance (a dead end); Dismiss clears the error so
         // the surrounding surface (transcript text, back button) is usable.
         let main_content = if let Some(message) = &self.error {
-            div()
+            let mut row = div()
                 .p_2()
                 .flex()
                 .flex_wrap()
@@ -947,8 +1048,28 @@ impl gpui::Render for MediaWidget {
                             this.error = None;
                             cx.notify();
                         })),
-                )
-                .into_any_element()
+                );
+            if self.needs_gallery_reauthorization && self.gallery_asset_id.is_some() {
+                let label = if self.recovery_in_flight {
+                    "Re-opening…"
+                } else {
+                    "Re-open from gallery"
+                };
+                row = row.child(
+                    div()
+                        .id("media-widget-reopen-gallery")
+                        .cursor_pointer()
+                        .hover(|el| el.bg(cx.theme().colors().element_hover))
+                        .child(SharedString::from(label))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.on_reopen_from_gallery(cx);
+                        })),
+                );
+            }
+            if let Some(recovery_error) = &self.recovery_error {
+                row = row.child(SharedString::from(format!("Recovery: {recovery_error}")));
+            }
+            row.into_any_element()
         } else {
             {
                 let src = SharedString::from(self.reference.src());
@@ -1982,6 +2103,108 @@ pub(crate) mod tests {
             assert_eq!(calls[0].1, "gallery_analyze");
             assert_eq!(calls[0].2, expected_args);
         }
+    }
+
+    #[gpui::test]
+    async fn gallery_recovery_reauthorizes_an_evicted_path_and_reloads(cx: &mut TestAppContext) {
+        let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = InvokerGuard;
+        let gallery = tempfile::tempdir().expect("temp gallery");
+        let path = gallery.path().join("evicted.png");
+        let pixel: image::Rgba<u8> = image::Rgba([0, 0, 0, 255]);
+        image::ImageBuffer::from_pixel(1, 1, pixel)
+            .save(&path)
+            .expect("write image fixture");
+
+        let mock = Arc::new(MockToolInvoker {
+            calls: Mutex::new(Vec::new()),
+            result: Mutex::new(Ok(serde_json::json!({
+                "image": { "path": path.to_string_lossy() }
+            })
+            .to_string())),
+        });
+        hkask_tool_invoker::set_tool_invoker(Some(mock.clone()));
+
+        let mut block = block_with_provenance("omc:CreativeWork", "image_create_collage", "cat");
+        block.src = path.to_string_lossy().to_string();
+        block.gallery_asset_id = Some("asset-evicted".to_string());
+        let reference = block.to_media_ref().expect("resolves");
+        let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new_with_block(reference, block, cx)));
+        cx.update(|cx| widget.update(cx, |widget, cx| widget.load(cx)));
+
+        let (error, needs_recovery) = cx.update(|cx| {
+            widget.read_with(cx, |widget, _cx| {
+                (widget.error.clone(), widget.needs_gallery_reauthorization)
+            })
+        });
+        assert!(error.is_some(), "the unapproved path fails to load");
+        assert!(
+            needs_recovery,
+            "the failure is recoverable through the gallery"
+        );
+
+        cx.update(|cx| widget.update(cx, |widget, cx| widget.on_reopen_from_gallery(cx)));
+        cx.run_until_parked();
+
+        let calls = mock.calls.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert_eq!(calls.len(), 1, "one gallery re-authorization dispatch");
+        assert_eq!(calls[0].0, hkask_media::wire::MEDIA_SERVER);
+        assert_eq!(calls[0].1, "gallery_asset_detail");
+        assert_eq!(
+            calls[0].2,
+            serde_json::json!({ "image_id": "asset-evicted" })
+        );
+
+        let (error, needs_recovery, recovery_error) = cx.update(|cx| {
+            widget.read_with(cx, |widget, _cx| {
+                (
+                    widget.error.clone(),
+                    widget.needs_gallery_reauthorization,
+                    widget.recovery_error.clone(),
+                )
+            })
+        });
+        assert!(
+            error.is_none(),
+            "the re-authorized path loads, got {error:?}"
+        );
+        assert!(!needs_recovery);
+        assert!(recovery_error.is_none(), "got {recovery_error:?}");
+    }
+
+    #[gpui::test]
+    async fn gallery_recovery_without_an_asset_identity_is_honest(cx: &mut TestAppContext) {
+        let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = InvokerGuard;
+        hkask_tool_invoker::set_tool_invoker(None);
+
+        let block = block_without_provenance();
+        let reference = block.to_media_ref().expect("resolves");
+        let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new_with_block(reference, block, cx)));
+        cx.update(|cx| widget.update(cx, |widget, cx| widget.on_reopen_from_gallery(cx)));
+        cx.run_until_parked();
+
+        let recovery_error =
+            cx.update(|cx| widget.read_with(cx, |widget, _cx| widget.recovery_error.clone()));
+        assert!(
+            recovery_error
+                .as_deref()
+                .is_some_and(|message| message.contains("no gallery identity")),
+            "got {recovery_error:?}"
+        );
+    }
+
+    #[test]
+    fn gallery_asset_path_uses_only_the_gallery_record() {
+        let path = gallery_asset_path(
+            &serde_json::json!({ "image": { "path": "/gallery/a.png" } }).to_string(),
+        )
+        .expect("path present");
+        assert_eq!(path, PathBuf::from("/gallery/a.png"));
+
+        let missing = gallery_asset_path(&serde_json::json!({ "tags": [] }).to_string())
+            .expect_err("missing path is rejected");
+        assert!(missing.contains("no longer has this media item"));
     }
 
     #[gpui::test]
