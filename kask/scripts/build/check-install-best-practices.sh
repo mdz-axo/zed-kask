@@ -16,12 +16,13 @@
 #      hardcoded HKASK_VERSION default == the workspace version), no
 #      silent main-branch fallback, non-fatal corpus dispatch, and
 #      registry integrity (every committed bundle.json is well-formed).
-#   B. Behavioral suite — exercises the bounded CLI smoke probe and the REAL
-#      corpus functions (install-common.sh) against a file:// fixture release:
-#      fresh install, idempotent same-run skip, different-run re-download,
-#      partial resume, corrupt-partial recovery, transport failure, atomic
-#      assembly, metadata-copy and nested-dispatch failure propagation,
-#      legacy rolling-tag fallback, and malformed-tag refusal.
+#   B. Behavioral suite — exercises bounded CLI probes, system-prefix dispatch,
+#      required-preflight and cache-refresh failure paths, and the REAL corpus
+#      functions (install-common.sh) against a file:// fixture release: fresh
+#      install, idempotent same-run skip, different-run re-download, partial
+#      resume, corrupt-partial recovery, transport failure, atomic assembly,
+#      metadata-copy and nested-dispatch failure propagation, legacy rolling-tag
+#      fallback, and malformed-tag refusal.
 #
 # Overrides for the selftest (check-install-best-practices-selftest.sh):
 #   IBP_SCRIPTS_DIR       scripts dir under test (default: this dir)
@@ -189,6 +190,19 @@ if grep -qF 'zed-kask" --help' "$IBP_SCRIPTS_DIR/install.sh"; then
     fail "install.sh: a direct zed-kask --help probe bypasses the bounded helper"
 fi
 
+# A6e. Cache refreshes are connected and never silently discard failures.
+if grep -qE '(gtk-update-icon-cache|update-desktop-database).*\|\|[[:space:]]*true' \
+    "$IBP_SCRIPTS_DIR/install.sh" "$IBP_SCRIPTS_DIR/install-common.sh"; then
+    fail "installer cache refresh still discards failures with || true"
+fi
+for helper in refresh_icon_cache refresh_desktop_database; do
+    install_calls="$(grep -cE "^[[:space:]]*${helper}[[:space:]]" "$IBP_SCRIPTS_DIR/install.sh" || true)"
+    common_calls="$(grep -cE "^[[:space:]]*${helper}[[:space:]]" "$IBP_SCRIPTS_DIR/install-common.sh" || true)"
+    if [ "$install_calls" -ne 1 ] || [ "$common_calls" -ne 1 ]; then
+        fail "$helper is disconnected (install.sh=$install_calls, install-common.sh=$common_calls; expected 1 call in each)"
+    fi
+done
+
 # A7. Registry integrity: every committed bundle.json is well-formed —
 # required fields, a safe per-run release_tag, safe asset names, 64-hex
 # sha256 pins, at least one database part, and exactly one of each metadata
@@ -290,6 +304,84 @@ fi
 if ! grep -q "CLI --help exited 0" <<<"$out"; then
     fail "B0: successful CLI smoke probe was not reported"
 fi
+
+# --- B0b. HKASK_SYSTEM_INSTALL selects the same prefix as --system ----------
+engine_key="$(awk -F'"' '/^ARDIA_ENGINE_KEY=/{print $2; exit}' "$IBP_SCRIPTS_DIR/install.sh")"
+mkdir -p "$sandbox/ardia/ardiacore-linux-x64" "$sandbox/home"
+printf '{"key":"%s"}\n' "$engine_key" > "$sandbox/ardia/ardiacore-linux-x64/manifest.json"
+set +e
+env HOME="$sandbox/home" HKASK_SYSTEM_INSTALL=true \
+    HKASK_ARDIA_ENGINE_DIR="$sandbox/ardia" \
+    bash -x "$IBP_SCRIPTS_DIR/install.sh" --ardia-engine \
+    >"$sandbox/system-env.log" 2>&1
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B0b: system-env ardia early-exit path returned rc=$rc"
+fi
+grep -q 'INSTALL_DIR=/usr/local/libexec/hkask' "$sandbox/system-env.log" \
+    || fail "B0b: HKASK_SYSTEM_INSTALL did not select the system prefix"
+grep -q 'BIN_DIR=/usr/local/libexec/hkask/bin' "$sandbox/system-env.log" \
+    || fail "B0b: HKASK_SYSTEM_INSTALL did not select the system binary directory"
+set +e
+env HOME="$sandbox/home" HKASK_SYSTEM_INSTALL=true \
+    HKASK_ARDIA_ENGINE_DIR="$sandbox/ardia" \
+    bash "$IBP_SCRIPTS_DIR/install.sh" --ardia-engine --install-dir "$sandbox/custom" \
+    >"$sandbox/system-env-conflict.log" 2>&1
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B0b: system env and --install-dir were accepted together"
+fi
+grep -q "mutually exclusive" "$sandbox/system-env-conflict.log" \
+    || fail "B0b: system env/--install-dir conflict was not named"
+
+# --- B0c. Missing required preflight checks stop before cargo ---------------
+mkdir -p "$sandbox/missing-checks-repo" "$sandbox/bin"
+printf 'version = "0.42.3"\n' > "$sandbox/missing-checks-repo/Cargo.toml"
+cat > "$sandbox/bin/cargo" <<'EOF'
+#!/bin/bash
+printf 'called\n' >> "$CARGO_MARKER"
+exit 99
+EOF
+printf '#!/bin/bash\nexit 0\n' > "$sandbox/bin/ps"
+chmod 700 "$sandbox/bin/cargo" "$sandbox/bin/ps"
+set +e
+env PATH="$sandbox/bin:$PATH" HOME="$sandbox/home" LD_LIBRARY_PATH= \
+    CARGO_MARKER="$sandbox/cargo-called" HKASK_SOURCE_DIR="$sandbox/missing-checks-repo" \
+    HKASK_SKIP_CHECKS=false HKASK_BUILD_TRACE="$sandbox/missing-checks-trace.csv" \
+    HKASK_SCCACHE_DIR="$sandbox/no-sccache" \
+    bash "$IBP_SCRIPTS_DIR/install.sh" --build-only --skip-deps --skip-rust \
+    >"$sandbox/missing-checks.log" 2>&1
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B0c: build-only succeeded with required preflight checks missing"
+fi
+grep -q "Required pre-build check is missing" "$sandbox/missing-checks.log" \
+    || fail "B0c: missing preflight check was not named"
+if [ -e "$sandbox/cargo-called" ]; then
+    fail "B0c: cargo ran despite missing required preflight checks"
+fi
+
+# --- B0d. Cache refresh failures warn without aborting best-effort work -----
+mkdir -p "$sandbox/cache-root" "$sandbox/apps"
+gtk-update-icon-cache() { return 1; }
+update-desktop-database() { return 1; }
+set +e
+out="$(refresh_icon_cache "$sandbox/cache-root" 2>&1)"
+icon_rc=$?
+out_desktop="$(refresh_desktop_database "$sandbox/apps" 2>&1)"
+desktop_rc=$?
+set -e
+unset -f gtk-update-icon-cache update-desktop-database
+if [ "$icon_rc" -ne 0 ] || [ "$desktop_rc" -ne 0 ]; then
+    fail "B0d: best-effort cache refresh became fatal (icon=$icon_rc desktop=$desktop_rc)"
+fi
+grep -q "Icon cache refresh failed" <<<"$out" \
+    || fail "B0d: icon cache failure was not surfaced"
+grep -q "Desktop database refresh failed" <<<"$out_desktop" \
+    || fail "B0d: desktop database failure was not surfaced"
 
 CID="ibp-fixture"
 SID="ibp-fixture"

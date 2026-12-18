@@ -36,6 +36,34 @@ log_success() { echo -e "${GREEN}[SUCCESS]${NC} $1"; }
 log_warning() { echo -e "${YELLOW}[WARNING]${NC} $1"; }
 log_error()   { echo -e "${RED}[ERROR]${NC} $1" >&2; }
 
+# Best-effort desktop refreshes stay non-fatal, but absent tools and failures
+# are always visible and name the affected directory.
+refresh_icon_cache() {
+    local root="$1"
+    [ -d "$root" ] || return 0
+    if ! command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        log_warning "gtk-update-icon-cache not found — skipping icon cache refresh for $root"
+        return 0
+    fi
+    if ! gtk-update-icon-cache -f "$root" 2>/dev/null; then
+        log_warning "Icon cache refresh failed for $root; the desktop may keep using the stale cache"
+    fi
+    return 0
+}
+
+refresh_desktop_database() {
+    local apps_dir="$1"
+    [ -d "$apps_dir" ] || return 0
+    if ! command -v update-desktop-database >/dev/null 2>&1; then
+        log_warning "update-desktop-database not found — skipping desktop database refresh for $apps_dir"
+        return 0
+    fi
+    if ! update-desktop-database "$apps_dir" 2>/dev/null; then
+        log_warning "Desktop database refresh failed for $apps_dir; the desktop may keep using stale entries"
+    fi
+    return 0
+}
+
 # Bounded outbound transfer: fail a dead connection in 20s and abort a
 # transfer that delivers under 1 KiB/s for 60s. Large corpus parts resume
 # from the staged bytes on the next run, so a stall is retried rather than
@@ -265,9 +293,8 @@ assert_kask_binary_destination() {
 # Zed's integrated terminal inherits Zed's LD_LIBRARY_PATH (pointing at its
 # bundled-lib dir, e.g. the Flatpak Zed's files/lib) and produces a binary
 # coupled to upstream Zed's libraries — exactly the collision zed-kask exists
-# to avoid. The same contamination also makes gtk-update-icon-cache / gdbus
-# silently load Zed's mismatched libs (the icon-cache refresh then fails
-# silently, so the running gnome-shell never picks up the installed icon).
+# to avoid. The same contamination can make desktop tools load Zed's mismatched
+# libraries; the cache-refresh helpers surface any resulting failure.
 #
 # This is the environmental counterpart of assert_not_zed_owned_path: that
 # guards *paths* from colliding with upstream Zed; this guards the *build
@@ -615,8 +642,8 @@ add_to_path() {
     assert_kask_binary_destination "$BIN_DIR/zed-kask" || return 1
     assert_kask_binary_destination "$SYSTEM_BIN/zed-kask" || return 1
 
-    # Strategy 1: symlink into /usr/local/bin. An explicit --system install
-    # always attempts it (using sudo when needed). A normal per-user install
+    # Strategy 1: symlink into /usr/local/bin. A system install (flag or
+    # environment) always attempts it (using sudo when needed). A per-user install
     # only takes this path when the system bin is already writable — it must
     # never prompt for sudo during a curl|bash install. Custom --install-dir
     # prefixes never touch the system PATH.
@@ -877,11 +904,9 @@ uninstall_hkask() {
                 fi
             fi
         done
-        gtk-update-icon-cache -f "$data_root/icons/hicolor" 2>/dev/null || true
+        refresh_icon_cache "$data_root/icons/hicolor"
+        refresh_desktop_database "$data_root/applications"
     done
-    if command -v update-desktop-database >/dev/null 2>&1; then
-        update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications" 2>/dev/null || true
-    fi
 
     # Remove PATH entries from shell configs (the `# zed-kask` marker
     # written by add_to_path).

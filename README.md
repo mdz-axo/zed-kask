@@ -399,7 +399,7 @@ Optional workflows remain opt-in:
 | `HKASK_REPO_URL` | `https://github.com/mdz-axo/zed-kask.git` | Override the clone URL |
 | `HKASK_ALLOW_FALLBACK` | `false` | Permit fallback to `main` if the tag is missing |
 | `INSTALL_DIR` | `$HOME/.local` | Install prefix; binaries land in `$INSTALL_DIR/bin` |
-| `HKASK_SYSTEM_INSTALL` | `false` | Symlink into `/usr/local/bin` |
+| `HKASK_SYSTEM_INSTALL` | `false` | Force system-wide install (same as `--system`) |
 | `HKASK_REMOVE_CONFIG` | `false` | Remove config and data on uninstall |
 
 Flags: `--binary`, `--source` (default), `--install` (default), `--uninstall`,

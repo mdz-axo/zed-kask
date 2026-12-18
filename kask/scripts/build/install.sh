@@ -31,7 +31,7 @@
 #   HKASK_ALLOW_FALLBACK  Set to "true" to allow silent fallback to main when
 #                       the requested tag is missing (default: false — hard fail)
 #   INSTALL_DIR         Install prefix (default: $HOME/.local)
-#   HKASK_SYSTEM_INSTALL  Set to "true" to symlink into /usr/local/bin
+#   HKASK_SYSTEM_INSTALL  Force system-wide install (same as --system)
 #   HKASK_REMOVE_CONFIG  Remove config and data on uninstall (default: false)
 
 set -euo pipefail
@@ -379,15 +379,17 @@ run_preflight_checks() {
     fi
 
     log "Running fast pre-build hygiene checks..."
-    if [ -f "$workspace_root/kask/scripts/build/check-zed-isolation.sh" ]; then
-        bash "$workspace_root/kask/scripts/build/check-zed-isolation.sh"
-    fi
-    if [ -f "$workspace_root/kask/scripts/check-version-sync.sh" ]; then
-        bash "$workspace_root/kask/scripts/check-version-sync.sh"
-    fi
-    if [ -f "$workspace_root/kask/scripts/check-mcp-servers.sh" ]; then
-        bash "$workspace_root/kask/scripts/check-mcp-servers.sh"
-    fi
+    local check
+    for check in \
+        "$workspace_root/kask/scripts/build/check-zed-isolation.sh" \
+        "$workspace_root/kask/scripts/check-version-sync.sh" \
+        "$workspace_root/kask/scripts/check-mcp-servers.sh"; do
+        if [ ! -f "$check" ]; then
+            log_error "Required pre-build check is missing: $check"
+            return 1
+        fi
+        bash "$check"
+    done
 
     # Warn if the build volume has less than 15 GiB free (post-merge rebuilds
     # recompile most of the workspace). Advisory only — never blocks.
@@ -483,14 +485,35 @@ build_hkask() {
         fi
     fi
 
-    # Stop the sampler before reporting, so the trace covers exactly the
-    # build. `kill` is best-effort: a sampler that already exited (parent
-    # death) must not fail the install.
-    kill "$monitor_pid" 2>/dev/null || true
-    wait "$monitor_pid" 2>/dev/null || true
+    # Stop the sampler before reporting. SIGTERM (wait status 143) is the
+    # expected shutdown; an early exit, kill failure, or missing trace is not.
+    local monitor_rc=0 monitor_kill_rc=0 monitor_was_running=false
+    if kill -0 "$monitor_pid" 2>/dev/null; then
+        monitor_was_running=true
+        kill "$monitor_pid" 2>/dev/null || monitor_kill_rc=$?
+    fi
+    if [ "$monitor_kill_rc" -eq 0 ]; then
+        wait "$monitor_pid" 2>/dev/null || monitor_rc=$?
+    fi
 
     if [ "$build_ok" -ne 1 ]; then
         log_error "Build failed — CPU/RSS trace left at $trace_file"
+        return 1
+    fi
+    if [ "$monitor_kill_rc" -ne 0 ]; then
+        log_error "Build monitor could not be stopped (kill exit $monitor_kill_rc) — trace may be incomplete: $trace_file"
+        return 1
+    fi
+    if [ "$monitor_was_running" = false ]; then
+        log_error "Build monitor exited before shutdown (exit $monitor_rc) — trace may be incomplete: $trace_file"
+        return 1
+    fi
+    if [ "$monitor_rc" -ne 0 ] && [ "$monitor_rc" -ne 143 ]; then
+        log_error "Build monitor failed (exit $monitor_rc) — trace may be incomplete: $trace_file"
+        return 1
+    fi
+    if [ ! -f "$trace_file" ] || [ ! -s "$trace_file" ]; then
+        log_error "Build monitor left no readable trace at $trace_file"
         return 1
     fi
 
@@ -690,11 +713,9 @@ install_icon() {
         fi
     done
 
-    # Best-effort icon cache refresh.
+    # Best-effort icon cache refresh; failures are warned about by the helper.
     local hicolor_root="$data_root/icons/hicolor"
-    if [ -d "$hicolor_root" ]; then
-        gtk-update-icon-cache -f "$hicolor_root" 2>/dev/null || true
-    fi
+    refresh_icon_cache "$hicolor_root"
 }
 
 # install_desktop_entry — install a NoDisplay .desktop entry that binds the
@@ -759,9 +780,7 @@ EOF
 
     # Best-effort: refresh the desktop database so the running GNOME Shell's
     # AppSystem reloads and picks up the new entry (it monitors this dir).
-    if command -v update-desktop-database >/dev/null 2>&1; then
-        update-desktop-database "$apps_dir" 2>/dev/null || true
-    fi
+    refresh_desktop_database "$apps_dir"
 }
 
 setup_environment() {
@@ -971,7 +990,7 @@ Environment Variables:
     HKASK_REPO_URL        Git repository URL
     HKASK_ALLOW_FALLBACK  Allow silent fallback to main if tag missing (default: false)
     INSTALL_DIR           Installation directory (default: $HOME/.local)
-    HKASK_SYSTEM_INSTALL  Force system-wide install (default: false)
+    HKASK_SYSTEM_INSTALL  Force system-wide install (same as --system; default: false)
     HKASK_REMOVE_CONFIG   Remove config and data on uninstall (default: false)
     HKASK_CORPUS_URL_BASE Release URL base for corpus bundles
                           (default: the zed-kask GitHub releases; each corpus
@@ -1062,7 +1081,7 @@ main() {
     local skip_rust=false
     local ardia_engine_dir="${HKASK_ARDIA_ENGINE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/zed-kask/ardia-engine}"
     local skip_corpora=false
-    local saw_system=false
+    local saw_system="${HKASK_SYSTEM_INSTALL:-false}"
     local saw_install_dir=false
     local install_dir_arg=""
 
@@ -1178,18 +1197,26 @@ main() {
             exit 1
             ;;
     esac
+    case "${HKASK_SYSTEM_INSTALL:-false}" in
+        true | false) ;;
+        *)
+            log_error "HKASK_SYSTEM_INSTALL must be 'true' or 'false' (got '${HKASK_SYSTEM_INSTALL:-}')"
+            exit 1
+            ;;
+    esac
     if [ "$HKASK_BINARY_MODE" = "true" ] && [ "$action" != "install" ]; then
         log_error "--binary is only valid with --install"
         exit 1
     fi
 
-    # --system and --install-dir are mutually exclusive: --system installs
-    # to fixed system paths (/usr/local/libexec/hkask); --install-dir
-    # installs to a user-specified prefix. Combining them is a user
-    # error — reject it rather than silently discarding one (BH-19).
+    # System installation (--system or HKASK_SYSTEM_INSTALL=true) and
+    # --install-dir are mutually exclusive: the former uses fixed system paths
+    # (/usr/local/libexec/hkask), while the latter uses a user-specified prefix.
+    # Combining them is a user error — reject it rather than silently
+    # discarding one (BH-19).
     if [ "$saw_system" = true ] && [ "$saw_install_dir" = true ]; then
-        log_error "--system and --install-dir are mutually exclusive"
-        log_error "  --system installs to /usr/local/libexec/hkask (system PATH)"
+        log_error "--system/HKASK_SYSTEM_INSTALL and --install-dir are mutually exclusive"
+        log_error "  System installation uses /usr/local/libexec/hkask (system PATH)"
         log_error "  --install-dir installs to a custom prefix"
         exit 1
     fi
