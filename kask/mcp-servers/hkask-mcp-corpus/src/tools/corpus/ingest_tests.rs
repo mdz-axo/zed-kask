@@ -996,7 +996,7 @@ async fn exact_source_grounded_qa_round_trips_with_manifest() -> anyhow::Result<
         port,
         Default::default(),
         ocr,
-        hkask_storage::DatabaseRegistry::new(),
+        crate::db_scope::CorpusDbScopes::new(),
     );
     let passage = "The measured count is thirty. The duration of 72 hours constrains when the next step can begin.";
     let prompt = PreparedQaPrompt {

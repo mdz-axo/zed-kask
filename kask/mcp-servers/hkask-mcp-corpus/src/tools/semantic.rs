@@ -205,6 +205,7 @@ impl CorpusServer {
         execute_tool(self, "corpus_extract_assertions", async {
             let db_path = crate::helpers::contained_db(&db_path)?;
             let passphrase = resolve_corpus_passphrase()?;
+            let scope = self.db_scopes.begin(&db_path).await;
             AssertionsService::new(Arc::clone(&self.inference_router))
                 .extract(AssertionsRequest {
                     chunks_jsonl,
@@ -214,7 +215,7 @@ impl CorpusServer {
                     passphrase,
                     owner,
                     concurrency,
-                    registry: self.database_registry.clone(),
+                    registry: scope.registry().clone(),
                 })
                 .await
         })
@@ -273,6 +274,8 @@ impl CorpusServer {
         skip_existing: bool,
         write_hmems: bool,
     ) -> Result<serde_json::Value, McpToolError> {
+        // Own this operation's registry; same-path operations serialize.
+        let scope = self.db_scopes.begin(db_path).await;
         // Parse chunks: each line has entity_ref, source, text, word_count
         let chunks_values = read_jsonl_stream::<serde_json::Value>(chunks_path, "chunks_jsonl")?;
         // (entity_ref, original text, embedding input, origin_provider, raw source)
@@ -366,7 +369,7 @@ impl CorpusServer {
             .ok_or_else(crate::helpers::no_embedding_model)?;
 
         let write = self.index.begin_durable(
-            &self.database_registry,
+            scope.registry(),
             db_path,
             passphrase,
             crate::index::PublicationScope::Entities(

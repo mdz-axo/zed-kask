@@ -672,7 +672,7 @@ pub(crate) fn corpus_test_server(
         port,
         Default::default(),
         ocr,
-        hkask_storage::DatabaseRegistry::new(),
+        crate::db_scope::CorpusDbScopes::new(),
     )
 }
 

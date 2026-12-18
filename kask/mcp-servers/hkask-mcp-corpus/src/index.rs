@@ -439,6 +439,26 @@ impl PassageIndex {
         Ok(count)
     }
 
+    /// Signal cancellation to in-flight publications for one DB/prefix
+    /// without opening the database. `corpus_purge_qa` calls this before it
+    /// waits for the operation scope: the in-flight writer must learn it is
+    /// cancelled, finish, and release the scope, or the purge would deadlock
+    /// behind the very work it is trying to stop.
+    pub fn cancel_for_purge(&self, path: &str, prefix: &str) -> Result<(), McpToolError> {
+        let mut state = self.lock()?;
+        let origin = database_origin(path)?;
+        Self::cancel_matching(&mut state, &origin, prefix);
+        Ok(())
+    }
+
+    fn cancel_matching(state: &mut IndexState, origin: &Origin, prefix: &str) {
+        for publication in state.active.iter().filter_map(Weak::upgrade) {
+            if &publication.origin == origin && publication.scope.overlaps(prefix) {
+                publication.cancelled.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
     /// expect: Purging one DB/prefix stops its warm results without losing other corpora.
     /// [P8] Motivating: provenance-aware invalidation.
     /// pre: DB opens; post: matching cache and pending publications are invalidated
@@ -456,11 +476,7 @@ impl PassageIndex {
         state.passages.retain(|(entry_origin, entity_ref), _| {
             entry_origin != &origin || !entity_ref.starts_with(prefix)
         });
-        for publication in state.active.iter().filter_map(Weak::upgrade) {
-            if publication.origin == origin && publication.scope.overlaps(prefix) {
-                publication.cancelled.store(true, Ordering::Relaxed);
-            }
-        }
+        Self::cancel_matching(&mut state, &origin, prefix);
         let before = store.embedding_count().map_err(|error| {
             map_memory_store_error(
                 error,

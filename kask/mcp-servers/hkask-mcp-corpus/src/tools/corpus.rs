@@ -384,8 +384,9 @@ impl CorpusServer {
             // Store h_mems as research-corpus records; this path does not
             // generate embeddings or feed a training executor. The output file
             // and individual DB inserts are not one atomic transaction.
+            let scope = self.db_scopes.begin(&db_path).await;
             let store = crate::helpers::open_memory_store(
-                &self.database_registry,
+                scope.registry(),
                 &db_path,
                 &crate::helpers::resolve_corpus_passphrase()?,
             )?;

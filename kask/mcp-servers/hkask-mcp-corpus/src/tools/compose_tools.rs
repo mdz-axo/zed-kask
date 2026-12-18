@@ -213,7 +213,9 @@ impl crate::CorpusServer {
                 generation_model: gen_model,
                 no_validate: params.no_validate,
                 read_only: true,
-                registry: self.database_registry.clone(),
+                // Read-only opens never consult the registry; a fresh empty
+                // one keeps this request independent of any other operation.
+                registry: hkask_storage::DatabaseRegistry::new(),
             };
 
             let result = crate::compose::ComposeService::compose(request)
@@ -261,6 +263,7 @@ impl crate::CorpusServer {
             // (error-precedence pinned by
             // centroid_refs_file_containment_and_empty_selection).
             let db_path = crate::helpers::existing_db(&params.db_path)?;
+            let scope = self.db_scopes.begin(&db_path).await;
             let result = crate::compose::ComposeService::style_centroid(
                 crate::compose::CentroidComputeRequest {
                     db_path: PathBuf::from(db_path),
@@ -270,7 +273,7 @@ impl crate::CorpusServer {
                     entity_refs,
                     model: embed_model,
                     dim: hkask_storage::embedding_dim(),
-                    registry: self.database_registry.clone(),
+                    registry: scope.registry().clone(),
                 },
             )
             .map_err(|error| {
@@ -319,7 +322,9 @@ impl crate::CorpusServer {
                 generation_model: gen_model,
                 no_validate: false,
                 read_only: true,
-                registry: self.database_registry.clone(),
+                // Read-only opens never consult the registry; a fresh empty
+                // one keeps this request independent of any other operation.
+                registry: hkask_storage::DatabaseRegistry::new(),
             };
 
             let result = crate::compose::ComposeService::compose(request)
