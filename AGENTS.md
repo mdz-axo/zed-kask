@@ -51,6 +51,7 @@ templates under `kask/registry/templates/<skill>/` are rendered through
 - **Project-local:** `.agents/skills/<name>/SKILL.md`. **Global:** `{data_dir}/skills/<name>/SKILL.md` (resolve `kask.data_dir` per Local Settings) — seeded at startup; core skills are always overwritten, non-core skills are seed-if-missing; retired copies are removed unless the directory holds extra user files.
 - **Templates:** `kask/registry/templates/<skill>/*.j2` in dev; in production the effective `kask.corpus.template_root`, or `{data_dir}/skills/registry/templates/` by default.
 - `skill-discovery` routes a task to installed skills and detects/evaluates gaps; it does not author skills.
+- **Artifact placement:** durable companion resources belong in skill source only when referenced by a live consumer (`SKILL.md`, code, tests, docs, or a receipt fence). Generated run output goes to `{artifacts_dir}/skills/<name>/{date}-{run}/` with `manifest.json`; never into `.agents/skills/`, `{data_dir}/skills/`, or the top level of the artifacts tree. Canonical layout, cleanup, and logging: `kask/docs/architecture/standardized-artifact-storage.md`. Source gate: `bash kask/scripts/check-skill-artifact-hygiene.sh`; local audit: `bash kask/scripts/audit/zk-data-layout-audit.sh`.
 
 ## Divergence & Upstream Seam
 

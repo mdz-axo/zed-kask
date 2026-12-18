@@ -1,8 +1,8 @@
 ---
 title: "Standardized Artifact Storage"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-09
-version: "2.6.1"
+last_updated: 2026-12-18
+version: "2.7.0"
 status: "Active"
 domain: "Lifecycle"
 mds_categories: [lifecycle, composition, trust]
@@ -63,7 +63,21 @@ Nothing is written at the top level of the tree or in an agent-invented folder.
 
 **Readable names (operator ruling 2026-09-26).** Every folder a server or skill creates under this tree has a functional name that says what it holds and when it was made — `{YYYY-MM-DD}-{subject}` (e.g. `2026-09-26-viridien`, `2026-09-18-what-if-staging-drill`) — never a UUID, hash or random id. Machine ids belong inside the artifact's metadata. Servers build names with `agent_paths::functional_dir_name` and de-duplicate same-day names with `agent_paths::unique_child_name` (`-2`, `-3`). Media files the gallery indexes still carry id-based file names inside `media-mcp/generated/`; the gallery, not the folder, is how media is found.
 
+**Skill source companions.** `.agents/skills/<name>/` is source, not a run
+folder. A non-`SKILL.md` companion belongs there only when a live consumer
+references it (`SKILL.md`, code, tests, docs, or a receipt fence); runtime residue and
+unreferenced companions fail `check-skill-artifact-hygiene.sh`. Registry `.j2`
+templates belong under `kask/registry/templates/<name>/`, not beside the skill.
+The operational `{data_dir}/skills/` tree holds seeded skills and registry
+state, not agent run output.
+
 **Cleanup (operator ruling 2026-09-26).** A skill run cleans up after itself before it reports done. Durable results go only to the folders above. Temporary state the run creates — kanban boards, scratch files, `/tmp` staging, partial or cancelled jobs — is deleted by the run; anything deliberately kept is listed in the run's report with the reason. A superseded run's folder is deleted once its successor is recorded, not left in place. Each deletion inside this tree is appended to `INDEX-moves-2026-09-24.log`.
+**Cleanup evidence.** Build directories are removed only with their rebuild
+instructions recorded; PID files only after a process-liveness check; empty
+directories only after verifying they have no entries. Legacy runs without a
+`manifest.json` are reported for owner review, never backfilled with invented
+metadata.
+
 The Algedonic review kanban board is the single worklist and review record for
 alerts and skill proposals. Executing skills file proposal cards; only the
 operator (or Curator under a recorded grant) decides and verifies them. The
@@ -96,16 +110,25 @@ its producer. The pre-ruling corpus runs and their sealed reference were
 deleted 2026-09-29 under the operator's replan: the capabilities-reasoner
 corpus is rebuilt fresh from the 88-file Researcher library, and its runs
 follow this ruling from the start.
+**Legacy top-level entries.** Entries created before the producer-named ruling,
+or before the write-path checks existed, are indexed in `INDEX.md` with their
+producer and status. They stay in place when moving would break absolute
+references, sealed manifests, media indexes, or user ownership; this is not
+permission for new top-level or agent-invented folders. The local audit reports
+them without mutating them.
+
 `INDEX-moves-2026-09-24.log` records every move that was made.
 
-The classification test for any new artifact: **would the user ever want
- to open this file, copy it elsewhere, or back it up by hand?** If yes, it
- is an artifact and MUST go under `{server}-mcp/{artifact-type}/` in the
- visible tree. If it is a database or machine-maintained state that only
- the system reads and writes, it is infrastructure and stays in the hidden
- tree. When in doubt, the artifact goes in the visible tree — hiding
- user-facing output is the failure mode this requirement exists to
- prevent.
+The classification test for any new artifact produced by an MCP server:
+**would the user ever want to open this file, copy it elsewhere, or back it
+up by hand?** If yes, it is an artifact and MUST go under
+`{server}-mcp/{artifact-type}/` in the visible tree. Skill runs instead use
+`skills/{skill-name}/{date}-{run}/` as specified above; agent files and
+archived threads use their own routes in §2. If the output is a database or
+machine-maintained state that only the system reads and writes, it is
+infrastructure and stays in the hidden tree. When in doubt, the artifact goes
+in the visible tree — hiding user-facing output is the failure mode this
+requirement exists to prevent.
 
 **Self-healing (the chosen protection posture):** every code path that
 resolves an artifact or DB location MUST `create_dir_all` its parent before
@@ -142,6 +165,19 @@ Because the MCP servers run as the same user, no filesystem permission
 scheme can distinguish server writes from user writes — this is why the
 posture decision is a trade-off rather than a hard guarantee.
 
+## 0.1 Operational checks
+
+- `bash kask/scripts/check-skill-artifact-hygiene.sh` — project skill source:
+  referenced companions only; no runtime residue or misplaced `.j2` templates.
+- `bash kask/scripts/check-skill-artifact-hygiene-selftest.sh` — real-tree
+  positive control plus temporary negative fixtures. CI discovers it through
+  the `check-*-selftest.sh` loop in `.github/workflows/kask-invariants.yml`.
+- `bash kask/scripts/audit/zk-data-layout-audit.sh` — read-only report of
+  noncanonical top-level entries, direct skill-family files, missing run
+  manifests, runtime residue, and empty directories under the effective
+  artifacts root. It never moves or deletes. `ZK_DATA_DIR` is a test-only
+  override; production resolution follows §1.
+
 ## 1. Root
 
 All kask internal data (databases, traces, MCP state, skills, threads) lives under a single data root, resolved by
@@ -158,15 +194,23 @@ All kask internal data (databases, traces, MCP state, skills, threads) lives und
 macOS: `~/Library/Application Support/zed-kask`. Windows: `%LOCALAPPDATA%\zed-kask`.
 
 User-facing artifacts (reports, screens, exports, transaction files,
-corpus cache files) are stored separately in a visible directory via
-`resolve_artifacts_dir()`:
+corpus cache files) are stored separately in a visible directory. The
+effective editor/agent resolution is `KaskSettings::resolved_artifacts_dir()`:
+
+| Precedence | Source |
+|---|---|
+| 1 | non-empty `kask.artifacts_dir` setting |
+| 2 | `HKASK_ARTIFACTS_DIR` |
+| 3 | `hkask_types::agent_paths::resolve_artifacts_dir()` |
+
+The low-level resolver used by step 3 has its own precedence:
 
 | Precedence | Path (Linux) |
 |---|---|
-| 1 | `$HKASK_ARTIFACTS_DIR` |
-| 2 | `$XDG_DOCUMENTS_DIR/zk-data` |
-| 3 | `$HOME/Documents/zk-data` |
-| 4 | `$HOME/zk-data` (fallback) |
+| 1 | `HKASK_ARTIFACTS_DIR`, only when absolute or `.`-prefixed |
+| 2 | `dirs::document_dir()/zk-data` (`XDG_DOCUMENTS_DIR` or the platform documents directory) |
+| 3 | `$HOME/Documents/zk-data` when `document_dir()` is unavailable and `HOME` is set |
+| 4 | current working directory + `zk-data` (warns) |
 
 The two roots, the classification rule (databases = hidden infrastructure;
 artifact files and outputs = visible `{server}-mcp/` routes), and the
