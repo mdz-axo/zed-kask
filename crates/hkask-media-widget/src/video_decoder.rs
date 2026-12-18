@@ -1349,13 +1349,66 @@ mod ffmpeg_impl {
         /// Playback rate, mirroring the rodio Player's speed so `consumed()`
         /// can convert its wall-equivalent `get_pos()` back to media time.
         speed: f32,
-        /// Media-time duration of each appended chunk, in append order. With
-        /// rodio's `len()` (sources still queued) and `get_pos()` (position in
-        /// the current source), this yields the consumed-audio time — the
-        /// MASTER CLOCK. Wall time cannot serve: tick callbacks run late in a
-        /// busy editor, every starvation drains the queue, and consumed audio
-        /// falls permanently behind wall time (accumulating desync).
-        appended_durations: std::collections::VecDeque<Duration>,
+        /// Rolling audio clock: completed media time plus the small set of
+        /// chunk durations still queued on the player.
+        audio_clock: AudioClock,
+    }
+
+    /// Bounded audio-clock state. Completed chunks collapse into one
+    /// accumulator; only the live queue retains per-chunk durations, so a
+    /// long playback does not keep an ever-growing history. Interior
+    /// mutability keeps the existing `&self` position/audio-clock reads.
+    #[derive(Default)]
+    pub(super) struct AudioClock {
+        completed: std::cell::Cell<Duration>,
+        queued: std::cell::RefCell<std::collections::VecDeque<Duration>>,
+    }
+
+    impl AudioClock {
+        pub(super) fn push(&self, duration: Duration) {
+            self.queued.borrow_mut().push_back(duration);
+        }
+
+        pub(super) fn clear(&self) {
+            self.completed.set(Duration::ZERO);
+            self.queued.borrow_mut().clear();
+        }
+
+        /// Move chunks the player has finished out of the live queue.
+        fn sync_completed(&self, queued_sources: usize) {
+            let mut queued = self.queued.borrow_mut();
+            while queued.len() > queued_sources {
+                let Some(completed) = queued.pop_front() else {
+                    break;
+                };
+                self.completed
+                    .set(self.completed.get().saturating_add(completed));
+            }
+        }
+
+        pub(super) fn consumed(&self, queued_sources: usize, position: Duration) -> Duration {
+            self.sync_completed(queued_sources);
+            let mut consumed = self.completed.get();
+            if queued_sources > 0 {
+                consumed = consumed.saturating_add(position);
+            }
+            consumed
+        }
+
+        #[cfg(test)]
+        pub(super) fn appended_total(&self) -> Duration {
+            self.queued
+                .borrow()
+                .iter()
+                .fold(self.completed.get(), |total, duration| {
+                    total.saturating_add(*duration)
+                })
+        }
+
+        #[cfg(test)]
+        pub(super) fn queued_len(&self) -> usize {
+            self.queued.borrow().len()
+        }
     }
 
     impl VideoDecoderInner {
@@ -1758,7 +1811,7 @@ mod ffmpeg_impl {
                 input_eof: false,
                 decoder_eof: false,
                 speed: 1.0,
-                appended_durations: std::collections::VecDeque::new(),
+                audio_clock: AudioClock::default(),
             })
         }
 
@@ -1777,20 +1830,20 @@ mod ffmpeg_impl {
             )
         }
 
-        /// Consumed audio time: completed chunks (appended minus still
-        /// queued) plus the position within the currently-playing chunk.
-        /// This is the master playback clock while audio is live.
+        /// Consumed audio time: completed chunks plus the position within the
+        /// currently-playing chunk. This is the master playback clock while
+        /// audio is live.
         fn consumed(&self) -> Duration {
             let queued_sources = self.player.len();
-            let completed = self.appended_durations.len().saturating_sub(queued_sources);
-            let mut consumed: Duration = self.appended_durations.iter().take(completed).sum();
-            if queued_sources > 0 {
-                // get_pos() is wall-equivalent under rodio's Speed wrapper
-                // (media / rate): scale back to media time so the master
-                // clock stays a media clock at any rate.
-                consumed += media_elapsed(self.player.get_pos(), self.speed);
-            }
-            consumed
+            // get_pos() is wall-equivalent under rodio's Speed wrapper
+            // (media / rate): scale back to media time so the master clock
+            // stays a media clock at any rate.
+            let position = if queued_sources > 0 {
+                media_elapsed(self.player.get_pos(), self.speed)
+            } else {
+                Duration::ZERO
+            };
+            self.audio_clock.consumed(queued_sources, position)
         }
 
         /// Set the playback rate on the output player and mirror it for
@@ -1805,7 +1858,7 @@ mod ffmpeg_impl {
         /// output player, consumed or not.
         #[cfg(test)]
         fn appended_total(&self) -> Duration {
-            self.appended_durations.iter().sum()
+            self.audio_clock.appended_total()
         }
 
         fn reset_after_seek(&mut self, target: Duration) {
@@ -1820,7 +1873,7 @@ mod ffmpeg_impl {
             self.pending_samples.clear();
             self.input_eof = false;
             self.decoder_eof = false;
-            self.appended_durations.clear();
+            self.audio_clock.clear();
             // Rebuild the resampler from the decoder's (unchanged)
             // parameters — swr has no reset, and stale buffered samples
             // from before the seek would play as a glitch.
@@ -1847,7 +1900,7 @@ mod ffmpeg_impl {
                             self.decoder_eof = true;
                             flush_pending_samples(
                                 &mut self.pending_samples,
-                                &mut self.appended_durations,
+                                &mut self.audio_clock,
                                 &self.player,
                             );
                             return Ok(());
@@ -1909,7 +1962,7 @@ mod ffmpeg_impl {
                 .map_err(|error| anyhow::anyhow!("audio resample error: {error}"))?;
             append_frame(
                 &mut self.pending_samples,
-                &mut self.appended_durations,
+                &mut self.audio_clock,
                 &self.player,
                 &resampled,
             );
@@ -1923,7 +1976,7 @@ mod ffmpeg_impl {
                     .map_err(|error| anyhow::anyhow!("audio resample flush error: {error}"))?;
                 append_frame(
                     &mut self.pending_samples,
-                    &mut self.appended_durations,
+                    &mut self.audio_clock,
                     &self.player,
                     &drained,
                 );
@@ -1944,7 +1997,7 @@ mod ffmpeg_impl {
     /// self` method would conflict with the iterator's borrow.
     fn append_frame(
         pending_samples: &mut Vec<f32>,
-        appended_durations: &mut std::collections::VecDeque<Duration>,
+        audio_clock: &mut AudioClock,
         player: &rodio::Player,
         frame: &ffmpeg::frame::Audio,
     ) {
@@ -1960,13 +2013,13 @@ mod ffmpeg_impl {
             // Also flush when no source is queued: `Player::empty()` remains
             // true until playback starts and would split a fast decode burst
             // into dozens of tiny sources.
-            flush_pending_samples(pending_samples, appended_durations, player);
+            flush_pending_samples(pending_samples, audio_clock, player);
         }
     }
 
     fn flush_pending_samples(
         pending_samples: &mut Vec<f32>,
-        appended_durations: &mut std::collections::VecDeque<Duration>,
+        audio_clock: &mut AudioClock,
         player: &rodio::Player,
     ) {
         if pending_samples.is_empty() {
@@ -1974,7 +2027,7 @@ mod ffmpeg_impl {
         }
         let samples = std::mem::take(pending_samples);
         let duration = Duration::from_secs_f64(samples.len() as f64 / 2.0 / AUDIO_RATE as f64);
-        appended_durations.push_back(duration);
+        audio_clock.push(duration);
         player.append(rodio::buffer::SamplesBuffer::new(
             std::num::NonZero::new(2).expect("nonzero channel count"),
             std::num::NonZero::new(AUDIO_RATE).expect("nonzero sample rate"),
@@ -3084,5 +3137,33 @@ mod tests {
             player.position() > Duration::from_millis(50),
             "the audio-master clock must advance with consumed streamed audio"
         );
+    }
+
+    /// expect: completed chunks collapse into one accumulator; only the live
+    /// queue retains per-chunk durations, so a long playback does not keep
+    /// an ever-growing history.
+    #[test]
+    fn audio_clock_keeps_completed_time_without_a_chunk_history() {
+        let clock = ffmpeg_impl::AudioClock::default();
+        clock.push(Duration::from_secs(1));
+        clock.push(Duration::from_secs(2));
+        clock.push(Duration::from_secs(3));
+
+        // The player still has one source queued: the first two are done.
+        assert_eq!(
+            clock.consumed(1, Duration::from_millis(500)),
+            Duration::from_millis(3500)
+        );
+        assert_eq!(clock.queued_len(), 1);
+        assert_eq!(clock.appended_total(), Duration::from_secs(6));
+
+        // The queue drains; every chunk is now in the accumulator.
+        assert_eq!(clock.consumed(0, Duration::ZERO), Duration::from_secs(6));
+        assert_eq!(clock.queued_len(), 0);
+        assert_eq!(clock.appended_total(), Duration::from_secs(6));
+
+        clock.clear();
+        assert_eq!(clock.consumed(0, Duration::ZERO), Duration::ZERO);
+        assert_eq!(clock.appended_total(), Duration::ZERO);
     }
 }
