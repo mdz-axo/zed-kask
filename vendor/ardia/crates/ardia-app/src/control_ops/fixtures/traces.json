@@ -1,0 +1,2236 @@
+[
+ {
+  "name": "full",
+  "params": {
+   "trace": [
+    {
+     "name": "thread_name",
+     "ph": "M",
+     "pid": 10,
+     "tid": 20,
+     "ts": 0,
+     "args": {
+      "name": "CrRendererMain"
+     }
+    },
+    {
+     "name": "TracingStartedInBrowser",
+     "ts": 999995000,
+     "ph": "I",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "frames": [
+        {
+         "frame": "FRAME1",
+         "processId": 10,
+         "url": "https://site.test/"
+        },
+        {
+         "frame": "CHILD",
+         "parent": "FRAME1"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "name": "navigationStart",
+     "ts": 1000000000,
+     "ph": "R",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "documentLoaderURL": "https://site.test/#top",
+       "navigationId": "NAV1",
+       "isLoadingMainFrame": true
+      }
+     }
+    },
+    {
+     "name": "ResourceSendRequest",
+     "ts": 1000001000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "NAV1",
+       "url": "https://site.test/",
+       "frame": "FRAME1",
+       "priority": "VeryHigh"
+      }
+     }
+    },
+    {
+     "name": "ResourceReceiveResponse",
+     "ts": 1000300000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "NAV1",
+       "statusCode": 200,
+       "mimeType": "text/html",
+       "timing": {
+        "requestTime": 1000.001,
+        "receiveHeadersEnd": 950
+       }
+      }
+     }
+    },
+    {
+     "name": "ResourceFinish",
+     "ts": 1000400000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "NAV1",
+       "finishTime": 1000.4,
+       "encodedDataLength": 12000
+      }
+     }
+    },
+    {
+     "name": "ResourceSendRequest",
+     "ts": 1000410000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "CSS",
+       "url": "https://site.test/a.css",
+       "frame": "FRAME1",
+       "renderBlocking": "blocking",
+       "priority": "VeryHigh"
+      }
+     }
+    },
+    {
+     "name": "ResourceFinish",
+     "ts": 1000900000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "CSS",
+       "encodedDataLength": 900000
+      }
+     }
+    },
+    {
+     "name": "ResourceSendRequest",
+     "ts": 1000420000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "IMG",
+       "url": "https://cdn.test/hero.jpg#x",
+       "frame": "CHILD"
+      }
+     }
+    },
+    {
+     "name": "ResourceReceiveResponse",
+     "ts": 1000800000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "IMG",
+       "statusCode": 200,
+       "mimeType": "image/jpeg"
+      }
+     }
+    },
+    {
+     "name": "ResourceFinish",
+     "ts": 1002500000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "IMG",
+       "finishTime": 1002.5,
+       "encodedDataLength": 700000
+      }
+     }
+    },
+    {
+     "name": "ResourceSendRequest",
+     "ts": 1000430000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "FONT",
+       "url": "https://site.test/f.woff2",
+       "frame": "FRAME1"
+      }
+     }
+    },
+    {
+     "name": "ResourceReceiveResponse",
+     "ts": 1000500000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "FONT",
+       "statusCode": 404,
+       "mimeType": "font/woff2"
+      }
+     }
+    },
+    {
+     "name": "ResourceFinish",
+     "ts": 1001200000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "FONT",
+       "didFail": true
+      }
+     }
+    },
+    {
+     "name": "ResourceSendRequest",
+     "ts": 1000440000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "OTHER",
+       "url": "https://ads.test/x",
+       "frame": "ELSEWHERE"
+      }
+     }
+    },
+    {
+     "name": "firstContentfulPaint",
+     "ts": 1001100000,
+     "ph": "R",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "navigationId": "NAV1"
+      }
+     }
+    },
+    {
+     "name": "LargestImagePaint::Candidate",
+     "ts": 1002600000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "DOMNodeId": 42,
+       "imageUrl": "https://cdn.test/hero.jpg"
+      }
+     }
+    },
+    {
+     "name": "largestContentfulPaint::Candidate",
+     "ts": 1001500000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "candidateIndex": 1,
+       "nodeId": 7,
+       "type": "text",
+       "size": 100,
+       "navigationId": "NAV1"
+      }
+     }
+    },
+    {
+     "name": "largestContentfulPaint::Candidate",
+     "ts": 1002700000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "candidateIndex": 2,
+       "nodeId": 42,
+       "type": "image",
+       "size": 9000,
+       "navigationId": "NAV1"
+      }
+     }
+    },
+    {
+     "name": "largestContentfulPaint::Candidate",
+     "ts": 1002800000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "candidateIndex": 1,
+       "nodeId": 9,
+       "navigationId": "NAV1"
+      }
+     }
+    },
+    {
+     "name": "LayoutShift",
+     "ts": 1001250000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "weighted_score_delta": 0.05,
+       "impacted_nodes": [
+        {
+         "node_id": 3
+        },
+        {
+         "node_id": 4
+        }
+       ]
+      }
+     }
+    },
+    {
+     "name": "LayoutShift",
+     "ts": 1001300000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "score": 0.12,
+       "had_recent_input": false
+      }
+     }
+    },
+    {
+     "name": "LayoutShift",
+     "ts": 1001350000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "score": 0.5,
+       "had_recent_input": true
+      }
+     }
+    },
+    {
+     "name": "LayoutShift",
+     "ts": 1004000000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "score": 0.02
+      }
+     }
+    },
+    {
+     "name": "RunTask",
+     "ts": 1001200000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 180000,
+     "args": {}
+    },
+    {
+     "name": "FunctionCall",
+     "ts": 1001210000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 120000,
+     "args": {
+      "data": {
+       "url": "https://site.test/app.js",
+       "functionName": "boot"
+      }
+     }
+    },
+    {
+     "name": "EvaluateScript",
+     "ts": 1001215000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 30000,
+     "args": {
+      "data": {
+       "url": "https://site.test/b.js"
+      }
+     }
+    },
+    {
+     "name": "RunTask",
+     "ts": 1003000000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 75000,
+     "args": {}
+    },
+    {
+     "name": "RunTask",
+     "ts": 1003200000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 40000,
+     "args": {}
+    },
+    {
+     "name": "RunTask",
+     "ts": 1003300000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 99,
+     "dur": 90000,
+     "args": {}
+    },
+    {
+     "name": "EventTiming",
+     "ts": 1003500000,
+     "ph": "b",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "interactionId": 5,
+       "duration": 240,
+       "type": "click",
+       "timeStamp": 3500,
+       "processingStart": 3530.24,
+       "processingEnd": 3700.55,
+       "nodeId": 11,
+       "frame": "FRAME1"
+      }
+     }
+    },
+    {
+     "name": "EventTiming",
+     "ts": 1003500100,
+     "ph": "b",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "interactionId": 5,
+       "duration": 120,
+       "type": "pointerup"
+      }
+     }
+    },
+    {
+     "name": "EventTiming",
+     "ts": 1003600000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "interactionId": 6,
+       "duration": 64,
+       "type": "keydown"
+      }
+     }
+    },
+    {
+     "name": "EventTiming",
+     "ts": 1003600000,
+     "ph": "e",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "interactionId": 7,
+       "duration": 999
+      }
+     }
+    },
+    {
+     "name": "navigationStart",
+     "ts": 1009000000,
+     "ph": "R",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "documentLoaderURL": "https://site.test/next",
+       "navigationId": "NAV2"
+      }
+     }
+    },
+    {
+     "name": "RunTask",
+     "ts": 1009100000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 500000,
+     "args": {}
+    }
+   ]
+  },
+  "result": {
+   "navigation": {
+    "url": "https://site.test/#top",
+    "navigationId": "NAV1"
+   },
+   "metrics": {
+    "fcp": {
+     "ms": 1100,
+     "rating": "good"
+    },
+    "lcp": {
+     "ms": 2700,
+     "rating": "needs-improvement"
+    },
+    "ttfb": {
+     "ms": 951,
+     "rating": "needs-improvement"
+    },
+    "tbt": {
+     "ms": 155,
+     "rating": "good"
+    },
+    "inp": {
+     "ms": 240,
+     "rating": "needs-improvement"
+    },
+    "cls": {
+     "value": 0.17,
+     "rating": "needs-improvement"
+    }
+   },
+   "insights": [
+    {
+     "id": "network-bottlenecks",
+     "title": "Network bottlenecks before LCP",
+     "rating": "poor",
+     "summary": "4 requests before LCP: 1 took over a second, 2 were over 500 KB, 1 failed.",
+     "savingsMs": null,
+     "details": {
+      "slowest": [
+       {
+        "requestId": "IMG",
+        "url": "https://cdn.test/hero.jpg#x",
+        "priority": null,
+        "renderBlocking": null,
+        "mimeType": "image/jpeg",
+        "status": 200,
+        "startMs": 420,
+        "endMs": 2500,
+        "durationMs": 2080,
+        "encodedBytes": 700000,
+        "failed": false
+       },
+       {
+        "requestId": "FONT",
+        "url": "https://site.test/f.woff2",
+        "priority": null,
+        "renderBlocking": null,
+        "mimeType": "font/woff2",
+        "status": 404,
+        "startMs": 430,
+        "endMs": 1200,
+        "durationMs": 770,
+        "encodedBytes": null,
+        "failed": true
+       },
+       {
+        "requestId": "CSS",
+        "url": "https://site.test/a.css",
+        "priority": "VeryHigh",
+        "renderBlocking": "blocking",
+        "mimeType": null,
+        "status": null,
+        "startMs": 410,
+        "endMs": 900,
+        "durationMs": 490,
+        "encodedBytes": 900000,
+        "failed": false
+       },
+       {
+        "requestId": "NAV1",
+        "url": "https://site.test/",
+        "priority": "VeryHigh",
+        "renderBlocking": null,
+        "mimeType": "text/html",
+        "status": 200,
+        "startMs": 1,
+        "endMs": 400,
+        "durationMs": 399,
+        "encodedBytes": 12000,
+        "failed": false
+       }
+      ],
+      "slowCount": 1,
+      "largeCount": 2,
+      "failedCount": 1
+     }
+    },
+    {
+     "id": "lcp-breakdown",
+     "title": "Largest Contentful Paint breakdown",
+     "rating": "needs-improvement",
+     "summary": "LCP at 2700 ms (image); the largest phase is loadDuration. The LCP resource takes long to download: compress it, serve a smaller size or a modern format, or use a CDN.",
+     "savingsMs": 200,
+     "details": {
+      "element": {
+       "nodeId": 42,
+       "type": "image",
+       "size": 9000,
+       "url": "https://cdn.test/hero.jpg"
+      },
+      "phases": {
+       "ttfbMs": 951,
+       "loadDelayMs": 0,
+       "loadDurationMs": 1549,
+       "renderDelayMs": 200
+      },
+      "resource": {
+       "requestId": "IMG",
+       "url": "https://cdn.test/hero.jpg#x",
+       "priority": null,
+       "renderBlocking": null,
+       "mimeType": "image/jpeg",
+       "status": 200,
+       "startMs": 420,
+       "endMs": 2500,
+       "durationMs": 2080,
+       "encodedBytes": 700000,
+       "failed": false
+      }
+     }
+    },
+    {
+     "id": "cls-culprits",
+     "title": "Layout shift culprits",
+     "rating": "needs-improvement",
+     "summary": "CLS 0.17 from 2 shifts in its worst window. Give images and embeds explicit sizes, reserve space for late content, and use font-display with matched fallback metrics.",
+     "savingsMs": null,
+     "details": {
+      "windowStartMs": 1250,
+      "culprits": [
+       {
+        "atMs": 1300,
+        "score": 0.12,
+        "nodeIds": [],
+        "likelyCauses": [
+         {
+          "kind": "web-font",
+          "url": "https://site.test/f.woff2"
+         }
+        ]
+       },
+       {
+        "atMs": 1250,
+        "score": 0.05,
+        "nodeIds": [
+         3,
+         4
+        ],
+        "likelyCauses": [
+         {
+          "kind": "web-font",
+          "url": "https://site.test/f.woff2"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "inp-breakdown",
+     "title": "Interaction to Next Paint breakdown",
+     "rating": "needs-improvement",
+     "summary": "INP 240 ms (click, 2 interactions). The event handlers themselves are slow: do less work in them or yield before non-urgent work.",
+     "savingsMs": 40,
+     "details": {
+      "interaction": {
+       "type": "click",
+       "atMs": 3500,
+       "nodeId": 11,
+       "durationMs": 240
+      },
+      "phases": {
+       "inputDelayMs": 30.2,
+       "processingMs": 170.3,
+       "presentationMs": 39.4
+      }
+     }
+    },
+    {
+     "id": "document-latency",
+     "title": "Document request latency",
+     "rating": "needs-improvement",
+     "summary": "The server sent the document's first byte after 951 ms. Cache the HTML at the edge, avoid redirects, and speed up server work.",
+     "savingsMs": 151,
+     "details": {
+      "request": {
+       "requestId": "NAV1",
+       "url": "https://site.test/",
+       "priority": "VeryHigh",
+       "renderBlocking": null,
+       "mimeType": "text/html",
+       "status": 200,
+       "startMs": 1,
+       "endMs": 400,
+       "durationMs": 399,
+       "encodedBytes": 12000,
+       "failed": false
+      },
+      "ttfbMs": 951,
+      "redirected": false
+     }
+    },
+    {
+     "id": "long-tasks",
+     "title": "Long main-thread tasks",
+     "rating": "good",
+     "summary": "2 tasks over 50 ms; 155 ms total blocking time after first paint. Split work into smaller chunks, defer non-critical scripts and move heavy work off the main thread.",
+     "savingsMs": 155,
+     "details": {
+      "tasks": [
+       {
+        "startMs": 1200,
+        "durationMs": 180,
+        "attribution": {
+         "activity": "FunctionCall",
+         "url": "https://site.test/app.js",
+         "functionName": "boot",
+         "durationMs": 120
+        }
+       },
+       {
+        "startMs": 3000,
+        "durationMs": 75,
+        "attribution": null
+       }
+      ]
+     }
+    },
+    {
+     "id": "render-blocking",
+     "title": "Render-blocking requests",
+     "rating": "good",
+     "summary": "1 request blocks the first paint for 0 ms. Inline critical CSS, defer or async scripts, and load the rest later.",
+     "savingsMs": 0,
+     "details": {
+      "requests": [
+       {
+        "requestId": "CSS",
+        "url": "https://site.test/a.css",
+        "priority": "VeryHigh",
+        "renderBlocking": "blocking",
+        "mimeType": null,
+        "status": null,
+        "startMs": 410,
+        "endMs": 900,
+        "durationMs": 490,
+        "encodedBytes": 900000,
+        "failed": false
+       }
+      ]
+     }
+    }
+   ],
+   "counts": {
+    "events": 33,
+    "requests": 4,
+    "layoutShifts": 3,
+    "interactions": 2,
+    "longTasks": 2
+   },
+   "truncated": false,
+   "rating": "poor"
+  }
+ },
+ {
+  "name": "wrapped",
+  "params": {
+   "trace": {
+    "traceEvents": [
+     {
+      "name": "thread_name",
+      "ph": "M",
+      "pid": 10,
+      "tid": 20,
+      "ts": 0,
+      "args": {
+       "name": "CrRendererMain"
+      }
+     },
+     {
+      "name": "TracingStartedInBrowser",
+      "ts": 999995000,
+      "ph": "I",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "frames": [
+         {
+          "frame": "FRAME1",
+          "processId": 10,
+          "url": "https://site.test/"
+         },
+         {
+          "frame": "CHILD",
+          "parent": "FRAME1"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "name": "navigationStart",
+      "ts": 1000000000,
+      "ph": "R",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "frame": "FRAME1",
+       "data": {
+        "documentLoaderURL": "https://site.test/#top",
+        "navigationId": "NAV1",
+        "isLoadingMainFrame": true
+       }
+      }
+     },
+     {
+      "name": "ResourceSendRequest",
+      "ts": 1000001000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "requestId": "NAV1",
+        "url": "https://site.test/",
+        "frame": "FRAME1",
+        "priority": "VeryHigh"
+       }
+      }
+     },
+     {
+      "name": "ResourceReceiveResponse",
+      "ts": 1000300000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "requestId": "NAV1",
+        "statusCode": 200,
+        "mimeType": "text/html",
+        "timing": {
+         "requestTime": 1000.001,
+         "receiveHeadersEnd": 950
+        }
+       }
+      }
+     },
+     {
+      "name": "ResourceFinish",
+      "ts": 1000400000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "requestId": "NAV1",
+        "finishTime": 1000.4,
+        "encodedDataLength": 12000
+       }
+      }
+     },
+     {
+      "name": "ResourceSendRequest",
+      "ts": 1000410000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "requestId": "CSS",
+        "url": "https://site.test/a.css",
+        "frame": "FRAME1",
+        "renderBlocking": "blocking",
+        "priority": "VeryHigh"
+       }
+      }
+     },
+     {
+      "name": "ResourceFinish",
+      "ts": 1000900000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "requestId": "CSS",
+        "encodedDataLength": 900000
+       }
+      }
+     },
+     {
+      "name": "ResourceSendRequest",
+      "ts": 1000420000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "requestId": "IMG",
+        "url": "https://cdn.test/hero.jpg#x",
+        "frame": "CHILD"
+       }
+      }
+     },
+     {
+      "name": "ResourceReceiveResponse",
+      "ts": 1000800000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "requestId": "IMG",
+        "statusCode": 200,
+        "mimeType": "image/jpeg"
+       }
+      }
+     },
+     {
+      "name": "ResourceFinish",
+      "ts": 1002500000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "requestId": "IMG",
+        "finishTime": 1002.5,
+        "encodedDataLength": 700000
+       }
+      }
+     },
+     {
+      "name": "ResourceSendRequest",
+      "ts": 1000430000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "requestId": "FONT",
+        "url": "https://site.test/f.woff2",
+        "frame": "FRAME1"
+       }
+      }
+     },
+     {
+      "name": "ResourceReceiveResponse",
+      "ts": 1000500000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "requestId": "FONT",
+        "statusCode": 404,
+        "mimeType": "font/woff2"
+       }
+      }
+     },
+     {
+      "name": "ResourceFinish",
+      "ts": 1001200000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "requestId": "FONT",
+        "didFail": true
+       }
+      }
+     },
+     {
+      "name": "ResourceSendRequest",
+      "ts": 1000440000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "requestId": "OTHER",
+        "url": "https://ads.test/x",
+        "frame": "ELSEWHERE"
+       }
+      }
+     },
+     {
+      "name": "firstContentfulPaint",
+      "ts": 1001100000,
+      "ph": "R",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "frame": "FRAME1",
+       "data": {
+        "navigationId": "NAV1"
+       }
+      }
+     },
+     {
+      "name": "LargestImagePaint::Candidate",
+      "ts": 1002600000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "frame": "FRAME1",
+       "data": {
+        "DOMNodeId": 42,
+        "imageUrl": "https://cdn.test/hero.jpg"
+       }
+      }
+     },
+     {
+      "name": "largestContentfulPaint::Candidate",
+      "ts": 1001500000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "frame": "FRAME1",
+       "data": {
+        "candidateIndex": 1,
+        "nodeId": 7,
+        "type": "text",
+        "size": 100,
+        "navigationId": "NAV1"
+       }
+      }
+     },
+     {
+      "name": "largestContentfulPaint::Candidate",
+      "ts": 1002700000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "frame": "FRAME1",
+       "data": {
+        "candidateIndex": 2,
+        "nodeId": 42,
+        "type": "image",
+        "size": 9000,
+        "navigationId": "NAV1"
+       }
+      }
+     },
+     {
+      "name": "largestContentfulPaint::Candidate",
+      "ts": 1002800000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "frame": "FRAME1",
+       "data": {
+        "candidateIndex": 1,
+        "nodeId": 9,
+        "navigationId": "NAV1"
+       }
+      }
+     },
+     {
+      "name": "LayoutShift",
+      "ts": 1001250000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "frame": "FRAME1",
+       "data": {
+        "weighted_score_delta": 0.05,
+        "impacted_nodes": [
+         {
+          "node_id": 3
+         },
+         {
+          "node_id": 4
+         }
+        ]
+       }
+      }
+     },
+     {
+      "name": "LayoutShift",
+      "ts": 1001300000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "frame": "FRAME1",
+       "data": {
+        "score": 0.12,
+        "had_recent_input": false
+       }
+      }
+     },
+     {
+      "name": "LayoutShift",
+      "ts": 1001350000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "frame": "FRAME1",
+       "data": {
+        "score": 0.5,
+        "had_recent_input": true
+       }
+      }
+     },
+     {
+      "name": "LayoutShift",
+      "ts": 1004000000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "frame": "FRAME1",
+       "data": {
+        "score": 0.02
+       }
+      }
+     },
+     {
+      "name": "RunTask",
+      "ts": 1001200000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 180000,
+      "args": {}
+     },
+     {
+      "name": "FunctionCall",
+      "ts": 1001210000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 120000,
+      "args": {
+       "data": {
+        "url": "https://site.test/app.js",
+        "functionName": "boot"
+       }
+      }
+     },
+     {
+      "name": "EvaluateScript",
+      "ts": 1001215000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 30000,
+      "args": {
+       "data": {
+        "url": "https://site.test/b.js"
+       }
+      }
+     },
+     {
+      "name": "RunTask",
+      "ts": 1003000000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 75000,
+      "args": {}
+     },
+     {
+      "name": "RunTask",
+      "ts": 1003200000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 40000,
+      "args": {}
+     },
+     {
+      "name": "RunTask",
+      "ts": 1003300000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 99,
+      "dur": 90000,
+      "args": {}
+     },
+     {
+      "name": "EventTiming",
+      "ts": 1003500000,
+      "ph": "b",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "interactionId": 5,
+        "duration": 240,
+        "type": "click",
+        "timeStamp": 3500,
+        "processingStart": 3530.24,
+        "processingEnd": 3700.55,
+        "nodeId": 11,
+        "frame": "FRAME1"
+       }
+      }
+     },
+     {
+      "name": "EventTiming",
+      "ts": 1003500100,
+      "ph": "b",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "interactionId": 5,
+        "duration": 120,
+        "type": "pointerup"
+       }
+      }
+     },
+     {
+      "name": "EventTiming",
+      "ts": 1003600000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "interactionId": 6,
+        "duration": 64,
+        "type": "keydown"
+       }
+      }
+     },
+     {
+      "name": "EventTiming",
+      "ts": 1003600000,
+      "ph": "e",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "data": {
+        "interactionId": 7,
+        "duration": 999
+       }
+      }
+     },
+     {
+      "name": "navigationStart",
+      "ts": 1009000000,
+      "ph": "R",
+      "pid": 10,
+      "tid": 20,
+      "dur": 0,
+      "args": {
+       "frame": "FRAME1",
+       "data": {
+        "documentLoaderURL": "https://site.test/next",
+        "navigationId": "NAV2"
+       }
+      }
+     },
+     {
+      "name": "RunTask",
+      "ts": 1009100000,
+      "ph": "X",
+      "pid": 10,
+      "tid": 20,
+      "dur": 500000,
+      "args": {}
+     }
+    ]
+   },
+   "insight": "lcp-breakdown"
+  },
+  "result": {
+   "navigation": {
+    "url": "https://site.test/#top",
+    "navigationId": "NAV1"
+   },
+   "metrics": {
+    "fcp": {
+     "ms": 1100,
+     "rating": "good"
+    },
+    "lcp": {
+     "ms": 2700,
+     "rating": "needs-improvement"
+    },
+    "ttfb": {
+     "ms": 951,
+     "rating": "needs-improvement"
+    },
+    "tbt": {
+     "ms": 155,
+     "rating": "good"
+    },
+    "inp": {
+     "ms": 240,
+     "rating": "needs-improvement"
+    },
+    "cls": {
+     "value": 0.17,
+     "rating": "needs-improvement"
+    }
+   },
+   "insights": [
+    {
+     "id": "lcp-breakdown",
+     "title": "Largest Contentful Paint breakdown",
+     "rating": "needs-improvement",
+     "summary": "LCP at 2700 ms (image); the largest phase is loadDuration. The LCP resource takes long to download: compress it, serve a smaller size or a modern format, or use a CDN.",
+     "savingsMs": 200,
+     "details": {
+      "element": {
+       "nodeId": 42,
+       "type": "image",
+       "size": 9000,
+       "url": "https://cdn.test/hero.jpg"
+      },
+      "phases": {
+       "ttfbMs": 951,
+       "loadDelayMs": 0,
+       "loadDurationMs": 1549,
+       "renderDelayMs": 200
+      },
+      "resource": {
+       "requestId": "IMG",
+       "url": "https://cdn.test/hero.jpg#x",
+       "priority": null,
+       "renderBlocking": null,
+       "mimeType": "image/jpeg",
+       "status": 200,
+       "startMs": 420,
+       "endMs": 2500,
+       "durationMs": 2080,
+       "encodedBytes": 700000,
+       "failed": false
+      }
+     }
+    }
+   ],
+   "counts": {
+    "events": 33,
+    "requests": 4,
+    "layoutShifts": 3,
+    "interactions": 2,
+    "longTasks": 2
+   },
+   "truncated": false,
+   "rating": "poor"
+  }
+ },
+ {
+  "name": "no navigation",
+  "params": {
+   "trace": [
+    {
+     "name": "thread_name",
+     "ph": "M",
+     "pid": 10,
+     "tid": 20,
+     "ts": 0,
+     "args": {
+      "name": "CrRendererMain"
+     }
+    },
+    {
+     "name": "ResourceSendRequest",
+     "ts": 1000001000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "NAV1",
+       "url": "https://site.test/",
+       "frame": "FRAME1",
+       "priority": "VeryHigh"
+      }
+     }
+    },
+    {
+     "name": "ResourceReceiveResponse",
+     "ts": 1000300000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "NAV1",
+       "statusCode": 200,
+       "mimeType": "text/html",
+       "timing": {
+        "requestTime": 1000.001,
+        "receiveHeadersEnd": 950
+       }
+      }
+     }
+    },
+    {
+     "name": "ResourceFinish",
+     "ts": 1000400000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "NAV1",
+       "finishTime": 1000.4,
+       "encodedDataLength": 12000
+      }
+     }
+    },
+    {
+     "name": "ResourceSendRequest",
+     "ts": 1000410000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "CSS",
+       "url": "https://site.test/a.css",
+       "frame": "FRAME1",
+       "renderBlocking": "blocking",
+       "priority": "VeryHigh"
+      }
+     }
+    },
+    {
+     "name": "ResourceFinish",
+     "ts": 1000900000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "CSS",
+       "encodedDataLength": 900000
+      }
+     }
+    },
+    {
+     "name": "ResourceSendRequest",
+     "ts": 1000420000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "IMG",
+       "url": "https://cdn.test/hero.jpg#x",
+       "frame": "CHILD"
+      }
+     }
+    },
+    {
+     "name": "ResourceReceiveResponse",
+     "ts": 1000800000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "IMG",
+       "statusCode": 200,
+       "mimeType": "image/jpeg"
+      }
+     }
+    },
+    {
+     "name": "ResourceFinish",
+     "ts": 1002500000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "IMG",
+       "finishTime": 1002.5,
+       "encodedDataLength": 700000
+      }
+     }
+    },
+    {
+     "name": "ResourceSendRequest",
+     "ts": 1000430000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "FONT",
+       "url": "https://site.test/f.woff2",
+       "frame": "FRAME1"
+      }
+     }
+    },
+    {
+     "name": "ResourceReceiveResponse",
+     "ts": 1000500000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "FONT",
+       "statusCode": 404,
+       "mimeType": "font/woff2"
+      }
+     }
+    },
+    {
+     "name": "ResourceFinish",
+     "ts": 1001200000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "FONT",
+       "didFail": true
+      }
+     }
+    },
+    {
+     "name": "ResourceSendRequest",
+     "ts": 1000440000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "requestId": "OTHER",
+       "url": "https://ads.test/x",
+       "frame": "ELSEWHERE"
+      }
+     }
+    },
+    {
+     "name": "firstContentfulPaint",
+     "ts": 1001100000,
+     "ph": "R",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "navigationId": "NAV1"
+      }
+     }
+    },
+    {
+     "name": "LargestImagePaint::Candidate",
+     "ts": 1002600000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "DOMNodeId": 42,
+       "imageUrl": "https://cdn.test/hero.jpg"
+      }
+     }
+    },
+    {
+     "name": "largestContentfulPaint::Candidate",
+     "ts": 1001500000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "candidateIndex": 1,
+       "nodeId": 7,
+       "type": "text",
+       "size": 100,
+       "navigationId": "NAV1"
+      }
+     }
+    },
+    {
+     "name": "largestContentfulPaint::Candidate",
+     "ts": 1002700000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "candidateIndex": 2,
+       "nodeId": 42,
+       "type": "image",
+       "size": 9000,
+       "navigationId": "NAV1"
+      }
+     }
+    },
+    {
+     "name": "largestContentfulPaint::Candidate",
+     "ts": 1002800000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "candidateIndex": 1,
+       "nodeId": 9,
+       "navigationId": "NAV1"
+      }
+     }
+    },
+    {
+     "name": "LayoutShift",
+     "ts": 1001250000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "weighted_score_delta": 0.05,
+       "impacted_nodes": [
+        {
+         "node_id": 3
+        },
+        {
+         "node_id": 4
+        }
+       ]
+      }
+     }
+    },
+    {
+     "name": "LayoutShift",
+     "ts": 1001300000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "score": 0.12,
+       "had_recent_input": false
+      }
+     }
+    },
+    {
+     "name": "LayoutShift",
+     "ts": 1001350000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "score": 0.5,
+       "had_recent_input": true
+      }
+     }
+    },
+    {
+     "name": "LayoutShift",
+     "ts": 1004000000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "frame": "FRAME1",
+      "data": {
+       "score": 0.02
+      }
+     }
+    },
+    {
+     "name": "RunTask",
+     "ts": 1001200000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 180000,
+     "args": {}
+    },
+    {
+     "name": "FunctionCall",
+     "ts": 1001210000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 120000,
+     "args": {
+      "data": {
+       "url": "https://site.test/app.js",
+       "functionName": "boot"
+      }
+     }
+    },
+    {
+     "name": "EvaluateScript",
+     "ts": 1001215000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 30000,
+     "args": {
+      "data": {
+       "url": "https://site.test/b.js"
+      }
+     }
+    },
+    {
+     "name": "RunTask",
+     "ts": 1003000000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 75000,
+     "args": {}
+    },
+    {
+     "name": "RunTask",
+     "ts": 1003200000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 40000,
+     "args": {}
+    },
+    {
+     "name": "RunTask",
+     "ts": 1003300000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 99,
+     "dur": 90000,
+     "args": {}
+    },
+    {
+     "name": "EventTiming",
+     "ts": 1003500000,
+     "ph": "b",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "interactionId": 5,
+       "duration": 240,
+       "type": "click",
+       "timeStamp": 3500,
+       "processingStart": 3530.24,
+       "processingEnd": 3700.55,
+       "nodeId": 11,
+       "frame": "FRAME1"
+      }
+     }
+    },
+    {
+     "name": "EventTiming",
+     "ts": 1003500100,
+     "ph": "b",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "interactionId": 5,
+       "duration": 120,
+       "type": "pointerup"
+      }
+     }
+    },
+    {
+     "name": "EventTiming",
+     "ts": 1003600000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "interactionId": 6,
+       "duration": 64,
+       "type": "keydown"
+      }
+     }
+    },
+    {
+     "name": "EventTiming",
+     "ts": 1003600000,
+     "ph": "e",
+     "pid": 10,
+     "tid": 20,
+     "dur": 0,
+     "args": {
+      "data": {
+       "interactionId": 7,
+       "duration": 999
+      }
+     }
+    },
+    {
+     "name": "RunTask",
+     "ts": 1009100000,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 500000,
+     "args": {}
+    }
+   ]
+  },
+  "result": {
+   "navigation": null,
+   "metrics": {
+    "fcp": {
+     "ms": 1099,
+     "rating": "good"
+    },
+    "lcp": {
+     "ms": 2699,
+     "rating": "needs-improvement"
+    },
+    "ttfb": null,
+    "tbt": {
+     "ms": 605,
+     "rating": "poor"
+    },
+    "inp": {
+     "ms": 240,
+     "rating": "needs-improvement"
+    },
+    "cls": {
+     "value": 0.17,
+     "rating": "needs-improvement"
+    }
+   },
+   "insights": [
+    {
+     "id": "long-tasks",
+     "title": "Long main-thread tasks",
+     "rating": "poor",
+     "summary": "3 tasks over 50 ms; 605 ms total blocking time after first paint. Split work into smaller chunks, defer non-critical scripts and move heavy work off the main thread.",
+     "savingsMs": 605,
+     "details": {
+      "tasks": [
+       {
+        "startMs": 9099,
+        "durationMs": 500,
+        "attribution": null
+       },
+       {
+        "startMs": 1199,
+        "durationMs": 180,
+        "attribution": {
+         "activity": "FunctionCall",
+         "url": "https://site.test/app.js",
+         "functionName": "boot",
+         "durationMs": 120
+        }
+       },
+       {
+        "startMs": 2999,
+        "durationMs": 75,
+        "attribution": null
+       }
+      ]
+     }
+    },
+    {
+     "id": "render-blocking",
+     "title": "Render-blocking requests",
+     "rating": "poor",
+     "summary": "1 request blocks the first paint for 490 ms. Inline critical CSS, defer or async scripts, and load the rest later.",
+     "savingsMs": 490,
+     "details": {
+      "requests": [
+       {
+        "requestId": "CSS",
+        "url": "https://site.test/a.css",
+        "priority": "VeryHigh",
+        "renderBlocking": "blocking",
+        "mimeType": null,
+        "status": null,
+        "startMs": 409,
+        "endMs": 899,
+        "durationMs": 490,
+        "encodedBytes": 900000,
+        "failed": false
+       }
+      ]
+     }
+    },
+    {
+     "id": "network-bottlenecks",
+     "title": "Network bottlenecks before LCP",
+     "rating": "poor",
+     "summary": "4 requests before LCP: 1 took over a second, 2 were over 500 KB, 1 failed.",
+     "savingsMs": null,
+     "details": {
+      "slowest": [
+       {
+        "requestId": "IMG",
+        "url": "https://cdn.test/hero.jpg#x",
+        "priority": null,
+        "renderBlocking": null,
+        "mimeType": "image/jpeg",
+        "status": 200,
+        "startMs": 419,
+        "endMs": 2499,
+        "durationMs": 2080,
+        "encodedBytes": 700000,
+        "failed": false
+       },
+       {
+        "requestId": "FONT",
+        "url": "https://site.test/f.woff2",
+        "priority": null,
+        "renderBlocking": null,
+        "mimeType": "font/woff2",
+        "status": 404,
+        "startMs": 429,
+        "endMs": 1199,
+        "durationMs": 770,
+        "encodedBytes": null,
+        "failed": true
+       },
+       {
+        "requestId": "CSS",
+        "url": "https://site.test/a.css",
+        "priority": "VeryHigh",
+        "renderBlocking": "blocking",
+        "mimeType": null,
+        "status": null,
+        "startMs": 409,
+        "endMs": 899,
+        "durationMs": 490,
+        "encodedBytes": 900000,
+        "failed": false
+       },
+       {
+        "requestId": "NAV1",
+        "url": "https://site.test/",
+        "priority": "VeryHigh",
+        "renderBlocking": null,
+        "mimeType": "text/html",
+        "status": 200,
+        "startMs": 0,
+        "endMs": 399,
+        "durationMs": 399,
+        "encodedBytes": 12000,
+        "failed": false
+       }
+      ],
+      "slowCount": 1,
+      "largeCount": 2,
+      "failedCount": 1
+     }
+    },
+    {
+     "id": "lcp-breakdown",
+     "title": "Largest Contentful Paint breakdown",
+     "rating": "needs-improvement",
+     "summary": "LCP at 2699 ms (image); the largest phase is loadDuration. The LCP resource takes long to download: compress it, serve a smaller size or a modern format, or use a CDN.",
+     "savingsMs": 199,
+     "details": {
+      "element": {
+       "nodeId": 42,
+       "type": "image",
+       "size": 9000,
+       "url": "https://cdn.test/hero.jpg"
+      },
+      "phases": {
+       "ttfbMs": null,
+       "loadDelayMs": 419,
+       "loadDurationMs": 2080,
+       "renderDelayMs": 200
+      },
+      "resource": {
+       "requestId": "IMG",
+       "url": "https://cdn.test/hero.jpg#x",
+       "priority": null,
+       "renderBlocking": null,
+       "mimeType": "image/jpeg",
+       "status": 200,
+       "startMs": 419,
+       "endMs": 2499,
+       "durationMs": 2080,
+       "encodedBytes": 700000,
+       "failed": false
+      }
+     }
+    },
+    {
+     "id": "cls-culprits",
+     "title": "Layout shift culprits",
+     "rating": "needs-improvement",
+     "summary": "CLS 0.17 from 2 shifts in its worst window. Give images and embeds explicit sizes, reserve space for late content, and use font-display with matched fallback metrics.",
+     "savingsMs": null,
+     "details": {
+      "windowStartMs": 1249,
+      "culprits": [
+       {
+        "atMs": 1299,
+        "score": 0.12,
+        "nodeIds": [],
+        "likelyCauses": [
+         {
+          "kind": "web-font",
+          "url": "https://site.test/f.woff2"
+         }
+        ]
+       },
+       {
+        "atMs": 1249,
+        "score": 0.05,
+        "nodeIds": [
+         3,
+         4
+        ],
+        "likelyCauses": [
+         {
+          "kind": "web-font",
+          "url": "https://site.test/f.woff2"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "inp-breakdown",
+     "title": "Interaction to Next Paint breakdown",
+     "rating": "needs-improvement",
+     "summary": "INP 240 ms (click, 2 interactions). The event handlers themselves are slow: do less work in them or yield before non-urgent work.",
+     "savingsMs": 40,
+     "details": {
+      "interaction": {
+       "type": "click",
+       "atMs": 3499,
+       "nodeId": 11,
+       "durationMs": 240
+      },
+      "phases": {
+       "inputDelayMs": 30.2,
+       "processingMs": 170.3,
+       "presentationMs": 39.4
+      }
+     }
+    }
+   ],
+   "counts": {
+    "events": 33,
+    "requests": 5,
+    "layoutShifts": 3,
+    "interactions": 2,
+    "longTasks": 3
+   },
+   "truncated": false,
+   "rating": "poor"
+  }
+ },
+ {
+  "name": "tiny",
+  "params": {
+   "trace": [
+    {
+     "name": "RunTask",
+     "ts": 5,
+     "ph": "X",
+     "pid": 10,
+     "tid": 20,
+     "dur": 10,
+     "args": {}
+    },
+    {
+     "name": "",
+     "ts": 1
+    },
+    {
+     "ts": 2
+    },
+    null,
+    7
+   ]
+  },
+  "result": {
+   "navigation": null,
+   "metrics": {
+    "fcp": null,
+    "lcp": null,
+    "ttfb": null,
+    "tbt": {
+     "ms": 0,
+     "rating": "good"
+    },
+    "inp": null,
+    "cls": {
+     "value": 0,
+     "rating": "good"
+    }
+   },
+   "insights": [],
+   "counts": {
+    "events": 1,
+    "requests": 0,
+    "layoutShifts": 0,
+    "interactions": 0,
+    "longTasks": 0
+   },
+   "truncated": false,
+   "rating": "good"
+  }
+ },
+ {
+  "name": "empty",
+  "params": {
+   "trace": []
+  },
+  "error": "trace must be a list of trace events or an object with traceEvents."
+ },
+ {
+  "name": "bad",
+  "params": {
+   "trace": {
+    "nope": 1
+   }
+  },
+  "error": "trace must be a list of trace events or an object with traceEvents."
+ }
+]

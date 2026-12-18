@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Gate: the workspace is rustfmt-clean — `cargo fmt --all -- --check` exits 0.
+# Gate: the zed-kask workspace is rustfmt-clean. Path dependencies under
+# vendor/ are excluded from the root workspace and are not part of this
+# check — D144 keeps Ardia's vendored source byte-faithful rather than
+# reformatting it with zed-kask's style.
 #
 # This is the CI check job's Formatting step
 # (.github/workflows/kask-invariants.yml) moved to the pre-push point: fmt
@@ -34,11 +37,23 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 
-out="$(cargo fmt --all -- --check 2>&1)" || {
+# `cargo fmt --all` follows local path dependencies, including the
+# vendored Ardia workspace. Format the root workspace members instead:
+# `cargo metadata --no-deps` lists exactly those members, so the check
+# never touches vendor/ardia.
+mapfile -t packages < <(
+  cargo metadata --no-deps --format-version 1 \
+    | jq -r '.packages[].name'
+)
+fmt_args=()
+for package in "${packages[@]}"; do
+  fmt_args+=(-p "$package")
+done
+out="$(cargo fmt "${fmt_args[@]}" -- --check 2>&1)" || {
   printf '%s\n' "$out" >&2
-  echo "rustfmt gate: the files above are not rustfmt-clean (cargo fmt --all -- --check)." >&2
-  echo "Format ONLY the listed files — a bare 'cargo fmt --all' reformats every parallel stream's in-flight files (.rules shared-tree trap)." >&2
+  echo "rustfmt gate: the files above are not rustfmt-clean." >&2
+  echo "Format ONLY the listed files — a bare 'cargo fmt --all' reformats every parallel stream's in-flight files and the vendored Ardia sources (.rules shared-tree trap; D144)." >&2
   exit 1
 }
 
-echo "rustfmt gate: cargo fmt --all -- --check clean"
+echo "rustfmt gate: all zed-kask workspace members clean (vendored Ardia sources excluded)"

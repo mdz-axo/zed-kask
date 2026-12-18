@@ -1,0 +1,1004 @@
+{
+ "specificity": [
+  [
+   "div",
+   [
+    0,
+    0,
+    1
+   ]
+  ],
+  [
+   "#a.b > p:hover::before",
+   [
+    1,
+    2,
+    2
+   ]
+  ],
+  [
+   ".x .y[data-z='1']",
+   [
+    0,
+    3,
+    0
+   ]
+  ],
+  [
+   ":where(.q) a",
+   [
+    0,
+    0,
+    1
+   ]
+  ],
+  [
+   "a\\:b.c",
+   [
+    0,
+    1,
+    1
+   ]
+  ],
+  [
+   "ul li:not(.x)",
+   [
+    0,
+    2,
+    2
+   ]
+  ],
+  [
+   "*",
+   [
+    0,
+    0,
+    0
+   ]
+  ],
+  [
+   "svg|rect",
+   [
+    0,
+    0,
+    1
+   ]
+  ],
+  [
+   "h1 + h2 ~ h3",
+   [
+    0,
+    0,
+    3
+   ]
+  ],
+  [
+   "::slotted(span)",
+   [
+    0,
+    0,
+    1
+   ]
+  ],
+  [
+   "input[type=\"text\"]:focus-visible",
+   [
+    0,
+    2,
+    1
+   ]
+  ]
+ ],
+ "declared": [
+  "width",
+  "color",
+  "margin-top",
+  "font-size",
+  "margin",
+  "--brand"
+ ],
+ "cascade": [
+  {
+   "property": "color",
+   "computed": "rgb(0, 128, 128)",
+   "winner": {
+    "value": "teal",
+    "important": true,
+    "origin": "regular",
+    "selector": ".e",
+    "specificity": [
+     0,
+     1,
+     0
+    ],
+    "source": {
+     "styleSheetId": "s1",
+     "url": "https://x.test/a.css",
+     "line": 3,
+     "column": 2,
+     "inline": false
+    },
+    "inheritedFrom": 0,
+    "shorthand": null
+   },
+   "overridden": [
+    {
+     "value": "red",
+     "important": false,
+     "origin": "regular",
+     "selector": "element.style",
+     "specificity": null,
+     "source": {
+      "styleSheetId": null,
+      "url": null,
+      "line": 1,
+      "column": 1,
+      "inline": true
+     },
+     "inheritedFrom": 0,
+     "shorthand": null,
+     "reason": "the winner is !important"
+    },
+    {
+     "value": "pink",
+     "important": false,
+     "origin": "regular",
+     "selector": ".d",
+     "specificity": [
+      0,
+      1,
+      0
+     ],
+     "source": {
+      "styleSheetId": "s1",
+      "url": "https://x.test/a.css",
+      "line": 3,
+      "column": 2,
+      "inline": false
+     },
+     "inheritedFrom": 0,
+     "shorthand": null,
+     "reason": "the winner is !important"
+    },
+    {
+     "value": "green",
+     "important": false,
+     "origin": "regular",
+     "selector": "#b",
+     "specificity": [
+      1,
+      0,
+      0
+     ],
+     "source": {
+      "styleSheetId": "s1",
+      "url": "https://x.test/a.css",
+      "line": 3,
+      "column": 2,
+      "inline": false
+     },
+     "inheritedFrom": 0,
+     "shorthand": null,
+     "reason": "the winner is !important"
+    },
+    {
+     "value": "blue",
+     "important": true,
+     "origin": "regular",
+     "selector": ".a",
+     "specificity": [
+      0,
+      1,
+      0
+     ],
+     "source": {
+      "styleSheetId": "s1",
+      "url": "https://x.test/a.css",
+      "line": 3,
+      "column": 2,
+      "inline": false
+     },
+     "inheritedFrom": 0,
+     "shorthand": null,
+     "reason": "an earlier @layer's !important wins"
+    }
+   ],
+   "overriddenOmitted": 0
+  },
+  {
+   "property": "margin-top",
+   "computed": "4px",
+   "winner": {
+    "value": "4px",
+    "important": false,
+    "origin": "regular",
+    "selector": ".a",
+    "specificity": [
+     0,
+     1,
+     0
+    ],
+    "source": {
+     "styleSheetId": "s1",
+     "url": "https://x.test/a.css",
+     "line": 3,
+     "column": 2,
+     "inline": false
+    },
+    "inheritedFrom": 0,
+    "shorthand": null
+   },
+   "overridden": [
+    {
+     "value": "8px",
+     "important": false,
+     "origin": "regular",
+     "selector": ".c",
+     "specificity": [
+      0,
+      1,
+      0
+     ],
+     "source": {
+      "styleSheetId": "s1",
+      "url": "https://x.test/a.css",
+      "line": 3,
+      "column": 2,
+      "inline": false
+     },
+     "inheritedFrom": 0,
+     "shorthand": "margin",
+     "reason": "its @media or @supports condition doesn't apply"
+    },
+    {
+     "value": "0",
+     "important": false,
+     "origin": "user-agent",
+     "selector": "div",
+     "specificity": [
+      0,
+      0,
+      1
+     ],
+     "source": {
+      "styleSheetId": null,
+      "url": null,
+      "line": null,
+      "column": null,
+      "inline": false
+     },
+     "inheritedFrom": 0,
+     "shorthand": "margin",
+     "reason": "browser default overridden by the page"
+    }
+   ],
+   "overriddenOmitted": 0
+  },
+  {
+   "property": "margin-left",
+   "computed": null,
+   "winner": null,
+   "overridden": [
+    {
+     "value": "8px",
+     "important": false,
+     "origin": "regular",
+     "selector": ".c",
+     "specificity": [
+      0,
+      1,
+      0
+     ],
+     "source": {
+      "styleSheetId": "s1",
+      "url": "https://x.test/a.css",
+      "line": 3,
+      "column": 2,
+      "inline": false
+     },
+     "inheritedFrom": 0,
+     "shorthand": "margin",
+     "reason": "its @media or @supports condition doesn't apply"
+    }
+   ],
+   "overriddenOmitted": 0
+  },
+  {
+   "property": "font-family",
+   "computed": "serif",
+   "winner": {
+    "value": "serif",
+    "important": false,
+    "origin": "regular",
+    "selector": "element.style",
+    "specificity": null,
+    "source": {
+     "styleSheetId": null,
+     "url": null,
+     "line": null,
+     "column": null,
+     "inline": true
+    },
+    "inheritedFrom": 1,
+    "shorthand": null
+   },
+   "overridden": [],
+   "overriddenOmitted": 0
+  },
+  {
+   "property": "line-height",
+   "computed": null,
+   "winner": {
+    "value": "2",
+    "important": false,
+    "origin": "regular",
+    "selector": "body",
+    "specificity": [
+     0,
+     0,
+     1
+    ],
+    "source": {
+     "styleSheetId": "s1",
+     "url": "https://x.test/a.css",
+     "line": 3,
+     "column": 2,
+     "inline": false
+    },
+    "inheritedFrom": 1,
+    "shorthand": null
+   },
+   "overridden": [],
+   "overriddenOmitted": 0
+  },
+  {
+   "property": "width",
+   "computed": null,
+   "winner": {
+    "value": "10px",
+    "important": false,
+    "origin": "regular",
+    "selector": "presentational attributes",
+    "specificity": [
+     0,
+     0,
+     0
+    ],
+    "source": {
+     "styleSheetId": null,
+     "url": null,
+     "line": null,
+     "column": null,
+     "inline": false
+    },
+    "inheritedFrom": 0,
+    "shorthand": null
+   },
+   "overridden": [],
+   "overriddenOmitted": 0
+  },
+  {
+   "property": "padding",
+   "computed": null,
+   "winner": null,
+   "overridden": [
+    {
+     "value": "1px",
+     "important": false,
+     "origin": "regular",
+     "selector": ".a",
+     "specificity": [
+      0,
+      1,
+      0
+     ],
+     "source": {
+      "styleSheetId": "s1",
+      "url": "https://x.test/a.css",
+      "line": 3,
+      "column": 2,
+      "inline": false
+     },
+     "inheritedFrom": 0,
+     "shorthand": null,
+     "reason": "disabled"
+    }
+   ],
+   "overriddenOmitted": 0
+  },
+  {
+   "property": "font-size",
+   "computed": null,
+   "winner": null,
+   "overridden": [
+    {
+     "value": "bogus",
+     "important": false,
+     "origin": "regular",
+     "selector": "#b",
+     "specificity": [
+      1,
+      0,
+      0
+     ],
+     "source": {
+      "styleSheetId": "s1",
+      "url": "https://x.test/a.css",
+      "line": 3,
+      "column": 2,
+      "inline": false
+     },
+     "inheritedFrom": 0,
+     "shorthand": null,
+     "reason": "invalid value"
+    }
+   ],
+   "overriddenOmitted": 0
+  },
+  {
+   "property": "--brand",
+   "computed": null,
+   "winner": {
+    "value": "#f00",
+    "important": false,
+    "origin": "regular",
+    "selector": ".d",
+    "specificity": [
+     0,
+     1,
+     0
+    ],
+    "source": {
+     "styleSheetId": "s1",
+     "url": "https://x.test/a.css",
+     "line": 3,
+     "column": 2,
+     "inline": false
+    },
+    "inheritedFrom": 0,
+    "shorthand": null
+   },
+   "overridden": [],
+   "overriddenOmitted": 0
+  },
+  {
+   "property": "--quiet",
+   "computed": null,
+   "winner": null,
+   "overridden": [],
+   "overriddenOmitted": 0
+  },
+  {
+   "property": "display",
+   "computed": null,
+   "winner": {
+    "value": "block",
+    "important": false,
+    "origin": "user-agent",
+    "selector": "div",
+    "specificity": [
+     0,
+     0,
+     1
+    ],
+    "source": {
+     "styleSheetId": null,
+     "url": null,
+     "line": null,
+     "column": null,
+     "inline": false
+    },
+    "inheritedFrom": 0,
+    "shorthand": null
+   },
+   "overridden": [],
+   "overriddenOmitted": 0
+  },
+  {
+   "property": "color",
+   "computed": "rgb(0, 128, 128)",
+   "winner": {
+    "value": "teal",
+    "important": true,
+    "origin": "regular",
+    "selector": ".e",
+    "specificity": [
+     0,
+     1,
+     0
+    ],
+    "source": {
+     "styleSheetId": "s1",
+     "url": "https://x.test/a.css",
+     "line": 3,
+     "column": 2,
+     "inline": false
+    },
+    "inheritedFrom": 0,
+    "shorthand": null
+   },
+   "overridden": [
+    {
+     "value": "red",
+     "important": false,
+     "origin": "regular",
+     "selector": "element.style",
+     "specificity": null,
+     "source": {
+      "styleSheetId": null,
+      "url": null,
+      "line": 1,
+      "column": 1,
+      "inline": true
+     },
+     "inheritedFrom": 0,
+     "shorthand": null,
+     "reason": "the winner is !important"
+    },
+    {
+     "value": "pink",
+     "important": false,
+     "origin": "regular",
+     "selector": ".d",
+     "specificity": [
+      0,
+      1,
+      0
+     ],
+     "source": {
+      "styleSheetId": "s1",
+      "url": "https://x.test/a.css",
+      "line": 3,
+      "column": 2,
+      "inline": false
+     },
+     "inheritedFrom": 0,
+     "shorthand": null,
+     "reason": "the winner is !important"
+    },
+    {
+     "value": "green",
+     "important": false,
+     "origin": "regular",
+     "selector": "#b",
+     "specificity": [
+      1,
+      0,
+      0
+     ],
+     "source": {
+      "styleSheetId": "s1",
+      "url": "https://x.test/a.css",
+      "line": 3,
+      "column": 2,
+      "inline": false
+     },
+     "inheritedFrom": 0,
+     "shorthand": null,
+     "reason": "the winner is !important"
+    },
+    {
+     "value": "blue",
+     "important": true,
+     "origin": "regular",
+     "selector": ".a",
+     "specificity": [
+      0,
+      1,
+      0
+     ],
+     "source": {
+      "styleSheetId": "s1",
+      "url": "https://x.test/a.css",
+      "line": 3,
+      "column": 2,
+      "inline": false
+     },
+     "inheritedFrom": 0,
+     "shorthand": null,
+     "reason": "an earlier @layer's !important wins"
+    }
+   ],
+   "overriddenOmitted": 0
+  },
+  {
+   "property": "nope",
+   "computed": null,
+   "winner": null,
+   "overridden": [],
+   "overriddenOmitted": 0
+  }
+ ],
+ "matched": {
+  "inlineStyle": {
+   "cssProperties": [
+    {
+     "name": "color",
+     "value": "red",
+     "range": {
+      "startLine": 0,
+      "startColumn": 0
+     }
+    }
+   ]
+  },
+  "attributesStyle": {
+   "cssProperties": [
+    {
+     "name": "width",
+     "value": "10px"
+    }
+   ]
+  },
+  "matchedCSSRules": [
+   {
+    "rule": {
+     "selectorList": {
+      "selectors": [
+       {
+        "text": "div"
+       }
+      ]
+     },
+     "origin": "user-agent",
+     "style": {
+      "cssProperties": [
+       {
+        "name": "display",
+        "value": "block"
+       },
+       {
+        "name": "margin",
+        "value": "0",
+        "longhandProperties": [
+         {
+          "name": "margin-top",
+          "value": "0"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   {
+    "rule": {
+     "selectorList": {
+      "selectors": [
+       {
+        "text": ".a"
+       }
+      ],
+      "text": ".a"
+     },
+     "origin": "regular",
+     "style": {
+      "styleSheetId": "s1",
+      "cssProperties": [
+       {
+        "name": "color",
+        "value": "blue",
+        "important": true
+       },
+       {
+        "name": "margin-top",
+        "value": "4px"
+       },
+       {
+        "name": "padding",
+        "value": "1px",
+        "disabled": true
+       }
+      ],
+      "range": {
+       "startLine": 2,
+       "startColumn": 1
+      }
+     }
+    },
+    "matchingSelectors": [
+     0
+    ]
+   },
+   {
+    "rule": {
+     "selectorList": {
+      "selectors": [
+       {
+        "text": "#b"
+       }
+      ],
+      "text": "#b"
+     },
+     "origin": "regular",
+     "style": {
+      "styleSheetId": "s1",
+      "cssProperties": [
+       {
+        "name": "color",
+        "value": "green"
+       },
+       {
+        "name": "font-size",
+        "value": "bogus",
+        "parsedOk": false
+       }
+      ],
+      "range": {
+       "startLine": 2,
+       "startColumn": 1
+      }
+     }
+    },
+    "matchingSelectors": [
+     0
+    ]
+   },
+   {
+    "rule": {
+     "selectorList": {
+      "selectors": [
+       {
+        "text": ".c"
+       }
+      ],
+      "text": ".c"
+     },
+     "origin": "regular",
+     "style": {
+      "styleSheetId": "s1",
+      "cssProperties": [
+       {
+        "name": "margin",
+        "value": "8px",
+        "longhandProperties": [
+         {
+          "name": "margin-top",
+          "value": "8px"
+         },
+         {
+          "name": "margin-left",
+          "value": "8px"
+         }
+        ]
+       },
+       {
+        "name": "margin-top",
+        "value": "8px",
+        "implicit": true
+       }
+      ],
+      "range": {
+       "startLine": 2,
+       "startColumn": 1
+      }
+     },
+     "media": [
+      {
+       "mediaList": [
+        {
+         "active": false
+        }
+       ]
+      }
+     ]
+    },
+    "matchingSelectors": [
+     0
+    ]
+   },
+   {
+    "rule": {
+     "selectorList": {
+      "selectors": [
+       {
+        "text": ".d"
+       }
+      ],
+      "text": ".d"
+     },
+     "origin": "regular",
+     "style": {
+      "styleSheetId": "s1",
+      "cssProperties": [
+       {
+        "name": "--brand",
+        "value": "#f00"
+       },
+       {
+        "name": "COLOR",
+        "value": "pink"
+       }
+      ],
+      "range": {
+       "startLine": 2,
+       "startColumn": 1
+      }
+     },
+     "layers": [
+      {
+       "text": "base"
+      }
+     ]
+    },
+    "matchingSelectors": [
+     0
+    ]
+   },
+   {
+    "rule": {
+     "selectorList": {
+      "selectors": [
+       {
+        "text": ".e"
+       }
+      ],
+      "text": ".e"
+     },
+     "origin": "regular",
+     "style": {
+      "styleSheetId": "s1",
+      "cssProperties": [
+       {
+        "name": "color",
+        "value": "teal",
+        "important": true
+       }
+      ],
+      "range": {
+       "startLine": 2,
+       "startColumn": 1
+      }
+     },
+     "layers": [
+      {
+       "text": "",
+       "styleSheetId": "s1",
+       "range": {
+        "startLine": 1,
+        "startColumn": 2
+       }
+      }
+     ]
+    },
+    "matchingSelectors": [
+     0
+    ]
+   }
+  ],
+  "inherited": [
+   {
+    "inlineStyle": {
+     "cssProperties": [
+      {
+       "name": "font-family",
+       "value": "serif"
+      }
+     ]
+    },
+    "matchedCSSRules": [
+     {
+      "rule": {
+       "selectorList": {
+        "selectors": [
+         {
+          "text": "body"
+         }
+        ],
+        "text": "body"
+       },
+       "origin": "regular",
+       "style": {
+        "styleSheetId": "s1",
+        "cssProperties": [
+         {
+          "name": "line-height",
+          "value": "2"
+         },
+         {
+          "name": "width",
+          "value": "5px"
+         }
+        ],
+        "range": {
+         "startLine": 2,
+         "startColumn": 1
+        }
+       }
+      },
+      "matchingSelectors": [
+       0
+      ]
+     }
+    ]
+   },
+   {
+    "matchedCSSRules": [
+     {
+      "rule": {
+       "selectorList": {
+        "selectors": [
+         {
+          "text": "html"
+         }
+        ],
+        "text": "html"
+       },
+       "origin": "regular",
+       "style": {
+        "styleSheetId": "s1",
+        "cssProperties": [
+         {
+          "name": "font-family",
+          "value": "sans"
+         },
+         {
+          "name": "--brand",
+          "value": "#0f0"
+         },
+         {
+          "name": "--quiet",
+          "value": "1"
+         }
+        ],
+        "range": {
+         "startLine": 2,
+         "startColumn": 1
+        }
+       }
+      },
+      "matchingSelectors": [
+       0
+      ]
+     }
+    ]
+   }
+  ],
+  "cssPropertyRules": [
+   {
+    "propertyName": {
+     "text": "--quiet"
+    },
+    "style": {
+     "cssProperties": [
+      {
+       "name": "inherits",
+       "value": "false"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "computed": {
+  "computedStyle": [
+   {
+    "name": "color",
+    "value": "rgb(0, 128, 128)"
+   },
+   {
+    "name": "margin-top",
+    "value": "4px"
+   },
+   {
+    "name": "font-family",
+    "value": "serif"
+   }
+  ]
+ },
+ "props": [
+  "color",
+  "margin-top",
+  "margin-left",
+  "font-family",
+  "line-height",
+  "width",
+  "padding",
+  "font-size",
+  "--brand",
+  "--quiet",
+  "display",
+  "Color",
+  "nope"
+ ]
+}

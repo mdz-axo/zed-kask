@@ -1,0 +1,494 @@
+[
+ {
+  "input": "Authorization: Bearer abc.def.ghi",
+  "clipped": false,
+  "text": "Authorization: Bearer [redacted]",
+  "url": "Authorization: Bearer abc.def.ghi"
+ },
+ {
+  "input": "Authorization: Bearer abc.def.ghi",
+  "clipped": true,
+  "text": "Authorization: Bearer [redacted]",
+  "url": "Authorization: Bearer abc.def.ghi"
+ },
+ {
+  "input": "password=hunter2 ok",
+  "clipped": false,
+  "text": "password=[redacted] ok",
+  "url": "password=hunter2 ok"
+ },
+ {
+  "input": "password=hunter2 ok",
+  "clipped": true,
+  "text": "password=[redacted] ok",
+  "url": "password=hunter2 ok"
+ },
+ {
+  "input": "Cookie: a=1; b=2",
+  "clipped": false,
+  "text": "Cookie: a=[redacted]; b=[redacted]",
+  "url": "Cookie: a=1; b=2"
+ },
+ {
+  "input": "Cookie: a=1; b=2",
+  "clipped": true,
+  "text": "Cookie: a=[redacted]; b=[redacted]",
+  "url": "Cookie: a=1; b=2"
+ },
+ {
+  "input": "token eyJhbGciOi.eyJzdWIiOi.sig here",
+  "clipped": false,
+  "text": "token [redacted] here",
+  "url": "[redacted]"
+ },
+ {
+  "input": "token eyJhbGciOi.eyJzdWIiOi.sig here",
+  "clipped": true,
+  "text": "token [redacted] here",
+  "url": "[redacted]"
+ },
+ {
+  "input": "fetch https://x.test/p?q=secret failed",
+  "clipped": false,
+  "text": "fetch https://x.test/p failed",
+  "url": "fetch https://x.test/p"
+ },
+ {
+  "input": "fetch https://x.test/p?q=secret failed",
+  "clipped": true,
+  "text": "fetch https://x.test/p failed",
+  "url": "fetch https://x.test/p"
+ },
+ {
+  "input": "plain words stay",
+  "clipped": false,
+  "text": "plain words stay",
+  "url": "plain words stay"
+ },
+ {
+  "input": "plain words stay",
+  "clipped": true,
+  "text": "plain words stay",
+  "url": "plain words stay"
+ },
+ {
+  "input": "https://u:p@example.com/a?b=1#c",
+  "clipped": false,
+  "text": "https://example.com/a",
+  "url": "https://example.com/a"
+ },
+ {
+  "input": "https://u:p@example.com/a?b=1#c",
+  "clipped": true,
+  "text": "https://example.com/a",
+  "url": "https://example.com/a"
+ },
+ {
+  "input": "https://example.com/files/AbCdEf0123456789AbCdEf0123/x",
+  "clipped": false,
+  "text": "https://example.com/files/[redacted]/x",
+  "url": "https://example.com/files/[redacted]/x"
+ },
+ {
+  "input": "https://example.com/files/AbCdEf0123456789AbCdEf0123/x",
+  "clipped": true,
+  "text": "https://example.com/files/[redacted]/x",
+  "url": "https://example.com/files/[redacted]/x"
+ },
+ {
+  "input": "https://example.com:99999/a",
+  "clipped": false,
+  "text": "https://[redacted]",
+  "url": "https://[redacted]"
+ },
+ {
+  "input": "https://example.com:99999/a",
+  "clipped": true,
+  "text": "https://[redacted]",
+  "url": "https://[redacted]"
+ },
+ {
+  "input": "https://example.com/how-to-make-bread",
+  "clipped": false,
+  "text": "https://example.com/how-to-make-bread",
+  "url": "https://example.com/how-to-make-bread"
+ },
+ {
+  "input": "https://example.com/how-to-make-bread",
+  "clipped": true,
+  "text": "https://example.com/how-to-make-bread",
+  "url": "https://example.com/how-to-make-bread"
+ },
+ {
+  "input": "api_key: 'sk_live_51HxYz'",
+  "clipped": false,
+  "text": "api_key: '[redacted]'",
+  "url": "[redacted]"
+ },
+ {
+  "input": "api_key: 'sk_live_51HxYz'",
+  "clipped": true,
+  "text": "api_key: '[redacted]'",
+  "url": "[redacted]"
+ },
+ {
+  "input": "{\"token\":\"abc\"}",
+  "clipped": false,
+  "text": "{\"token\":\"[redacted]\"}",
+  "url": "{\"token\":\"abc\"}"
+ },
+ {
+  "input": "{\"token\":\"abc\"}",
+  "clipped": true,
+  "text": "{\"token\":\"[redacted]\"}",
+  "url": "{\"token\":\"abc\"}"
+ },
+ {
+  "input": "secret=[redacted]",
+  "clipped": false,
+  "text": "secret=[redacted]",
+  "url": "secret=[redacted]"
+ },
+ {
+  "input": "secret=[redacted]",
+  "clipped": true,
+  "text": "secret=[redacted]",
+  "url": "secret=[redacted]"
+ },
+ {
+  "input": "Basic dXNlcjpwYXNz",
+  "clipped": false,
+  "text": "Basic [redacted]",
+  "url": "Basic dXNlcjpwYXNz"
+ },
+ {
+  "input": "Basic dXNlcjpwYXNz",
+  "clipped": true,
+  "text": "Basic [redacted]",
+  "url": "Basic dXNlcjpwYXNz"
+ },
+ {
+  "input": "Token abcdef12",
+  "clipped": false,
+  "text": "Token [redacted]",
+  "url": "Token abcdef12"
+ },
+ {
+  "input": "Token abcdef12",
+  "clipped": true,
+  "text": "Token [redacted]",
+  "url": "Token abcdef12"
+ },
+ {
+  "input": "Digest x",
+  "clipped": false,
+  "text": "Digest x",
+  "url": "Digest x"
+ },
+ {
+  "input": "Digest x",
+  "clipped": true,
+  "text": "Digest x",
+  "url": "Digest x"
+ },
+ {
+  "input": "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY----- after",
+  "clipped": false,
+  "text": "[redacted] after",
+  "url": "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY----- after"
+ },
+ {
+  "input": "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY----- after",
+  "clipped": true,
+  "text": "[redacted] after",
+  "url": "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY----- after"
+ },
+ {
+  "input": "see (https://a.b/c) and https://a.b/d.",
+  "clipped": false,
+  "text": "see (https://a.b/c) and https://a.b/d.",
+  "url": "see (https://a.b/c) and https://a.b/d."
+ },
+ {
+  "input": "see (https://a.b/c) and https://a.b/d.",
+  "clipped": true,
+  "text": "see (https://a.b/c) and https://a.b/d.",
+  "url": "see (https://a.b/c) and https://a.b/d."
+ },
+ {
+  "input": "x://@y/z",
+  "clipped": false,
+  "text": "x://y/z",
+  "url": "x://y/z"
+ },
+ {
+  "input": "x://@y/z",
+  "clipped": true,
+  "text": "x://y/z",
+  "url": "x://y/z"
+ },
+ {
+  "input": "mailto:a@b.c",
+  "clipped": false,
+  "text": "mailto:a@b.c",
+  "url": "mailto:a@b.c"
+ },
+ {
+  "input": "mailto:a@b.c",
+  "clipped": true,
+  "text": "mailto:a@b.c",
+  "url": "mailto:a@b.c"
+ },
+ {
+  "input": "id 0123456789abcdef0123456789abcdef end",
+  "clipped": false,
+  "text": "id [redacted] end",
+  "url": "[redacted]"
+ },
+ {
+  "input": "id 0123456789abcdef0123456789abcdef end",
+  "clipped": true,
+  "text": "id [redacted] end",
+  "url": "[redacted]"
+ },
+ {
+  "input": "Set-Cookie: sid=abc; Path=/; HttpOnly",
+  "clipped": false,
+  "text": "Set-Cookie: sid=[redacted]; Path=[redacted]; HttpOnly",
+  "url": "Set-Cookie: sid=abc; Path=/; HttpOnly"
+ },
+ {
+  "input": "Set-Cookie: sid=abc; Path=/; HttpOnly",
+  "clipped": true,
+  "text": "Set-Cookie: sid=[redacted]; Path=[redacted]; HttpOnly",
+  "url": "Set-Cookie: sid=abc; Path=/; HttpOnly"
+ },
+ {
+  "input": "session_id=abc123;rest",
+  "clipped": false,
+  "text": "session_id=[redacted];rest",
+  "url": "session_id=abc123;rest"
+ },
+ {
+  "input": "session_id=abc123;rest",
+  "clipped": true,
+  "text": "session_id=[redacted];rest",
+  "url": "session_id=abc123;rest"
+ },
+ {
+  "input": "Proxy-Authorization: \"Basic Zm9vOmJhcg==\"",
+  "clipped": false,
+  "text": "Proxy-Authorization: \"Basic [redacted]\"",
+  "url": "[redacted]"
+ },
+ {
+  "input": "Proxy-Authorization: \"Basic Zm9vOmJhcg==\"",
+  "clipped": true,
+  "text": "Proxy-Authorization: \"Basic [redacted]\"",
+  "url": "[redacted]"
+ },
+ {
+  "input": "authorization='Bearer [redacted]'",
+  "clipped": false,
+  "text": "authorization='Bearer [redacted]'",
+  "url": "authorization='Bearer [redacted]'"
+ },
+ {
+  "input": "authorization='Bearer [redacted]'",
+  "clipped": true,
+  "text": "authorization='Bearer [redacted]'",
+  "url": "authorization='Bearer [redacted]'"
+ },
+ {
+  "input": "https://[::1]:8080/a",
+  "clipped": false,
+  "text": "https://[::1]:8080/a",
+  "url": "https://[::1]:8080/a"
+ },
+ {
+  "input": "https://[::1]:8080/a",
+  "clipped": true,
+  "text": "https://[::1]:8080/a",
+  "url": "https://[::1]:8080/a"
+ },
+ {
+  "input": "http://host:80",
+  "clipped": false,
+  "text": "http://host:80",
+  "url": "http://host:80"
+ },
+ {
+  "input": "http://host:80",
+  "clipped": true,
+  "text": "http://[redacted]",
+  "url": "http://[redacted]"
+ },
+ {
+  "input": "ftp://h/AAAAAAAAAAAAbbbbbbbbbb1234567",
+  "clipped": false,
+  "text": "ftp://h/[redacted]",
+  "url": "ftp://h/[redacted]"
+ },
+ {
+  "input": "ftp://h/AAAAAAAAAAAAbbbbbbbbbb1234567",
+  "clipped": true,
+  "text": "ftp://h/[redacted]",
+  "url": "ftp://h/[redacted]"
+ },
+ {
+  "input": "url=https://h/eyJhbGciOiJ.eyJzdWIiOiI.x",
+  "clipped": false,
+  "text": "url=https://h/[redacted]",
+  "url": "url=https://h/[redacted]"
+ },
+ {
+  "input": "url=https://h/eyJhbGciOiJ.eyJzdWIiOiI.x",
+  "clipped": true,
+  "text": "url=https://h/[redacted]",
+  "url": "url=https://h/[redacted]"
+ },
+ {
+  "input": "café https://é.test/ü?x",
+  "clipped": false,
+  "text": "café https://é.test/ü",
+  "url": "café https://é.test/ü"
+ },
+ {
+  "input": "café https://é.test/ü?x",
+  "clipped": true,
+  "text": "café https://é.test/ü",
+  "url": "café https://é.test/ü"
+ },
+ {
+  "input": "%E0%A4%A x",
+  "clipped": false,
+  "text": "%E0%A4%A x",
+  "url": "%E0%A4%A x"
+ },
+ {
+  "input": "%E0%A4%A x",
+  "clipped": true,
+  "text": "%E0%A4%A x",
+  "url": "%E0%A4%A x"
+ },
+ {
+  "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "clipped": false,
+  "text": "[redacted]",
+  "url": "[redacted]"
+ },
+ {
+  "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "clipped": true,
+  "text": "[redacted]",
+  "url": "[redacted]"
+ },
+ {
+  "input": "pwd: hunter2, next",
+  "clipped": false,
+  "text": "pwd: [redacted], next",
+  "url": "pwd: hunter2, next"
+ },
+ {
+  "input": "pwd: hunter2, next",
+  "clipped": true,
+  "text": "pwd: [redacted], next",
+  "url": "pwd: hunter2, next"
+ },
+ {
+  "input": "the sig=abc and otp:123456",
+  "clipped": false,
+  "text": "the sig=[redacted] and otp:[redacted]",
+  "url": "[redacted]"
+ },
+ {
+  "input": "the sig=abc and otp:123456",
+  "clipped": true,
+  "text": "the sig=[redacted] and otp:[redacted]",
+  "url": "[redacted]"
+ },
+ {
+  "input": "Bearer",
+  "clipped": false,
+  "text": "Bearer",
+  "url": "Bearer"
+ },
+ {
+  "input": "Bearer",
+  "clipped": true,
+  "text": "Bearer",
+  "url": "Bearer"
+ },
+ {
+  "input": "abcdefghijklmnopqrstuvwxyzABCD12",
+  "clipped": false,
+  "text": "[redacted]",
+  "url": "[redacted]"
+ },
+ {
+  "input": "abcdefghijklmnopqrstuvwxyzABCD12",
+  "clipped": true,
+  "text": "[redacted]",
+  "url": "[redacted]"
+ },
+ {
+  "input": "https://h/a%2Fb/ZXlKaGJHY2lPaUpJVXpJMU5pSjk1",
+  "clipped": false,
+  "text": "https://h/a%2Fb/[redacted]",
+  "url": "https://h/a%2Fb/[redacted]"
+ },
+ {
+  "input": "https://h/a%2Fb/ZXlKaGJHY2lPaUpJVXpJMU5pSjk1",
+  "clipped": true,
+  "text": "https://h/a%2Fb/[redacted]",
+  "url": "https://h/a%2Fb/[redacted]"
+ },
+ {
+  "input": "xhttps://h/p",
+  "clipped": false,
+  "text": "xhttps://h/p",
+  "url": "xhttps://h/p"
+ },
+ {
+  "input": "xhttps://h/p",
+  "clipped": true,
+  "text": "xhttps://h/p",
+  "url": "xhttps://h/p"
+ },
+ {
+  "input": "[https://h/p]",
+  "clipped": false,
+  "text": "[https://h/p]",
+  "url": "[https://h/p]"
+ },
+ {
+  "input": "[https://h/p]",
+  "clipped": true,
+  "text": "[https://h/p]",
+  "url": "[https://h/p]"
+ },
+ {
+  "input": "<https://h/p?x>",
+  "clipped": false,
+  "text": "<https://h/p>",
+  "url": "<https://h/p"
+ },
+ {
+  "input": "<https://h/p?x>",
+  "clipped": true,
+  "text": "<https://h/p>",
+  "url": "<https://h/p"
+ },
+ {
+  "input": "ws://h:abc/x",
+  "clipped": false,
+  "text": "ws://[redacted]",
+  "url": "ws://[redacted]"
+ },
+ {
+  "input": "ws://h:abc/x",
+  "clipped": true,
+  "text": "ws://[redacted]",
+  "url": "ws://[redacted]"
+ }
+]

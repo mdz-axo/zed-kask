@@ -1,0 +1,657 @@
+[
+ {
+  "issues": [
+   {
+    "issue": {
+     "code": "CookieIssue",
+     "details": {
+      "cookieIssueDetails": {
+       "cookieExclusionReasons": [
+        "ExcludeSameSiteNoneInsecure",
+        "ExcludeSameSiteLax"
+       ],
+       "cookieWarningReasons": [
+        "WarnThirdPartyPhaseout"
+       ],
+       "cookie": {
+        "name": "sid",
+        "domain": ".x.test",
+        "path": "/",
+        "value": "SECRET"
+       },
+       "request": {
+        "requestId": "r1",
+        "url": "https://x.test/a"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "result": {
+   "issues": [
+    {
+     "code": "CookieIssue",
+     "kind": "cookie",
+     "severity": "error",
+     "title": "A cookie was blocked",
+     "explanation": "The cookie says SameSite=None without Secure, so the browser refused it. The cookie is SameSite=Lax and this request is cross-site, so it wasn't sent. This third-party cookie will be blocked as third-party cookies are phased out.",
+     "fix": "Add the Secure attribute and serve it over HTTPS. Use SameSite=None; Secure if the cookie must travel cross-site. Move to partitioned cookies (CHIPS), the Storage Access API or first-party state.",
+     "reasons": [
+      "ExcludeSameSiteNoneInsecure",
+      "ExcludeSameSiteLax",
+      "WarnThirdPartyPhaseout"
+     ],
+     "affected": {
+      "request": {
+       "requestId": "r1",
+       "url": "https://x.test/a"
+      },
+      "nodeId": null,
+      "frameId": null,
+      "source": null,
+      "cookie": {
+       "name": "sid",
+       "domain": ".x.test",
+       "path": "/"
+      },
+      "resourceUrl": null
+     }
+    }
+   ],
+   "dropped": 0,
+   "byKind": {
+    "cookie": 1
+   }
+  }
+ },
+ {
+  "issues": [
+   {
+    "code": "CookieIssue",
+    "details": {
+     "cookieIssueDetails": {
+      "cookieWarningReasons": [
+       "Mystery"
+      ]
+     }
+    }
+   },
+   {
+    "code": "CookieIssue",
+    "details": {
+     "cookieIssueDetails": {}
+    }
+   }
+  ],
+  "result": {
+   "issues": [
+    {
+     "code": "CookieIssue",
+     "kind": "cookie",
+     "severity": "warning",
+     "title": "A cookie will stop working",
+     "explanation": "Cookie issue: Mystery.",
+     "fix": "Check the cookie's SameSite, Secure, Domain and Partitioned attributes.",
+     "reasons": [
+      "Mystery"
+     ],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": null,
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    },
+    {
+     "code": "CookieIssue",
+     "kind": "cookie",
+     "severity": "warning",
+     "title": "A cookie will stop working",
+     "explanation": "Cookie issue: unknown reason.",
+     "fix": "Check the cookie's SameSite, Secure, Domain and Partitioned attributes.",
+     "reasons": [],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": null,
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    }
+   ],
+   "dropped": 0,
+   "byKind": {
+    "cookie": 2
+   }
+  }
+ },
+ {
+  "issues": [
+   {
+    "code": "CorsIssue",
+    "details": {
+     "corsIssueDetails": {
+      "corsErrorStatus": {
+       "corsError": "AllowOriginMismatch",
+       "failedParameter": "https://a.test"
+      },
+      "isWarning": false,
+      "request": {
+       "requestId": "r2",
+       "url": "https://api.test/x"
+      },
+      "location": {
+       "url": "https://x.test/app.js",
+       "lineNumber": 3,
+       "columnNumber": 9
+      }
+     }
+    }
+   },
+   {
+    "code": "CorsIssue",
+    "details": {
+     "corsIssueDetails": {
+      "corsErrorStatus": {
+       "corsError": "Weird"
+      },
+      "isWarning": true
+     }
+    }
+   }
+  ],
+  "result": {
+   "issues": [
+    {
+     "code": "CorsIssue",
+     "kind": "cors",
+     "severity": "error",
+     "title": "A cross-origin request was blocked",
+     "explanation": "The response's Access-Control-Allow-Origin names a different origin than the page's. Failed value: https://a.test.",
+     "fix": "Have the server send matching Access-Control-Allow-* headers for this origin, method and headers, or fetch it from the same origin.",
+     "reasons": [
+      "AllowOriginMismatch"
+     ],
+     "affected": {
+      "request": {
+       "requestId": "r2",
+       "url": "https://api.test/x"
+      },
+      "nodeId": null,
+      "frameId": null,
+      "source": {
+       "url": "https://x.test/app.js",
+       "line": 3,
+       "column": 9
+      },
+      "cookie": null,
+      "resourceUrl": null
+     }
+    },
+    {
+     "code": "CorsIssue",
+     "kind": "cors",
+     "severity": "warning",
+     "title": "A cross-origin request was blocked",
+     "explanation": "CORS refused the request (Weird).",
+     "fix": "Have the server send matching Access-Control-Allow-* headers for this origin, method and headers, or fetch it from the same origin.",
+     "reasons": [
+      "Weird"
+     ],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": null,
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    }
+   ],
+   "dropped": 0,
+   "byKind": {
+    "cors": 2
+   }
+  }
+ },
+ {
+  "issues": [
+   {
+    "code": "ContentSecurityPolicyIssue",
+    "details": {
+     "contentSecurityPolicyIssueDetails": {
+      "contentSecurityPolicyViolationType": "kInlineViolation",
+      "violatedDirective": "script-src",
+      "blockedURL": "https://evil.test/x.js",
+      "isReportOnly": true,
+      "violatingNodeId": 12,
+      "sourceCodeLocation": {
+       "url": "https://x.test/",
+       "lineNumber": 1,
+       "columnNumber": 2
+      }
+     }
+    }
+   },
+   {
+    "code": "ContentSecurityPolicyIssue",
+    "details": {
+     "contentSecurityPolicyIssueDetails": {}
+    }
+   }
+  ],
+  "result": {
+   "issues": [
+    {
+     "code": "ContentSecurityPolicyIssue",
+     "kind": "csp",
+     "severity": "error",
+     "title": "Content Security Policy blocked this",
+     "explanation": "The Content Security Policy blocked this.",
+     "fix": "Move inline code to files, use nonces or hashes, or add the source to the directive if it is trusted.",
+     "reasons": [
+      "unknown"
+     ],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": null,
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    },
+    {
+     "code": "ContentSecurityPolicyIssue",
+     "kind": "csp",
+     "severity": "warning",
+     "title": "Content Security Policy would block this (report-only)",
+     "explanation": "An inline script or style was blocked by the Content Security Policy. Violated directive: script-src. Blocked: https://evil.test/x.js.",
+     "fix": "Move inline code to files, use nonces or hashes, or add the source to the directive if it is trusted.",
+     "reasons": [
+      "kInlineViolation"
+     ],
+     "affected": {
+      "request": null,
+      "nodeId": 12,
+      "frameId": null,
+      "source": {
+       "url": "https://x.test/",
+       "line": 1,
+       "column": 2
+      },
+      "cookie": null,
+      "resourceUrl": "https://evil.test/x.js"
+     }
+    }
+   ],
+   "dropped": 0,
+   "byKind": {
+    "csp": 2
+   }
+  }
+ },
+ {
+  "issues": [
+   {
+    "code": "MixedContentIssue",
+    "details": {
+     "mixedContentIssueDetails": {
+      "resolutionStatus": "MixedContentBlocked",
+      "insecureURL": "http://x.test/i.png",
+      "frame": {
+       "frameId": "F1"
+      }
+     }
+    }
+   },
+   {
+    "code": "MixedContentIssue",
+    "details": {
+     "mixedContentIssueDetails": {}
+    }
+   }
+  ],
+  "result": {
+   "issues": [
+    {
+     "code": "MixedContentIssue",
+     "kind": "mixed-content",
+     "severity": "error",
+     "title": "Insecure content was blocked on a secure page",
+     "explanation": "The HTTPS page asked for http://x.test/i.png over plain HTTP (MixedContentBlocked).",
+     "fix": "Load the resource over HTTPS.",
+     "reasons": [
+      "MixedContentBlocked"
+     ],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": "F1",
+      "source": null,
+      "cookie": null,
+      "resourceUrl": "http://x.test/i.png"
+     }
+    },
+    {
+     "code": "MixedContentIssue",
+     "kind": "mixed-content",
+     "severity": "warning",
+     "title": "A secure page loaded insecure content",
+     "explanation": "The HTTPS page asked for an http:// resource over plain HTTP (unknown).",
+     "fix": "Load the resource over HTTPS.",
+     "reasons": [
+      "unknown"
+     ],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": null,
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    }
+   ],
+   "dropped": 0,
+   "byKind": {
+    "mixed-content": 2
+   }
+  }
+ },
+ {
+  "issues": [
+   {
+    "code": "DeprecationIssue",
+    "details": {
+     "deprecationIssueDetails": {
+      "type": "Unload"
+     }
+    }
+   },
+   {
+    "code": "HeavyAdIssue",
+    "details": {
+     "heavyAdIssueDetails": {
+      "reason": "NetworkTotalLimit",
+      "frame": {
+       "frameId": "ad"
+      }
+     }
+    }
+   },
+   {
+    "code": "BlockedByResponseIssue",
+    "details": {
+     "blockedByResponseIssueDetails": {
+      "reason": "CorpNotSameOrigin",
+      "blockedURL": "https://b.test/"
+     }
+    }
+   }
+  ],
+  "result": {
+   "issues": [
+    {
+     "code": "BlockedByResponseIssue",
+     "kind": "blocked-by-response",
+     "severity": "error",
+     "title": "A response was blocked by its headers",
+     "explanation": "The response's cross-origin headers blocked it (CorpNotSameOrigin).",
+     "fix": "Send Cross-Origin-Resource-Policy or the matching COEP/COOP headers.",
+     "reasons": [
+      "CorpNotSameOrigin"
+     ],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": null,
+      "source": null,
+      "cookie": null,
+      "resourceUrl": "https://b.test/"
+     }
+    },
+    {
+     "code": "DeprecationIssue",
+     "kind": "deprecation",
+     "severity": "warning",
+     "title": "The page uses a deprecated feature",
+     "explanation": "Deprecated feature: Unload. It may stop working in a future version.",
+     "fix": "Move to the feature's replacement.",
+     "reasons": [
+      "Unload"
+     ],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": null,
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    },
+    {
+     "code": "HeavyAdIssue",
+     "kind": "heavy-ad",
+     "severity": "warning",
+     "title": "An ad used too many resources",
+     "explanation": "The ad frame crossed a resource limit (NetworkTotalLimit) and may be unloaded.",
+     "fix": "Reduce the ad's network and CPU use.",
+     "reasons": [
+      "NetworkTotalLimit"
+     ],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": "ad",
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    }
+   ],
+   "dropped": 0,
+   "byKind": {
+    "deprecation": 1,
+    "heavy-ad": 1,
+    "blocked-by-response": 1
+   }
+  }
+ },
+ {
+  "issues": [
+   {
+    "code": "LowTextContrastIssue",
+    "details": {
+     "lowTextContrastIssueDetails": {
+      "contrastRatio": 2.5,
+      "thresholdAA": 4.5,
+      "violatingNodeId": 3
+     }
+    }
+   },
+   {
+    "code": "LowTextContrastIssue",
+    "details": {
+     "lowTextContrastIssueDetails": {}
+    }
+   },
+   {
+    "code": "QuirksModeIssue",
+    "details": {
+     "quirksModeIssueDetails": {
+      "frameId": "f"
+     }
+    }
+   },
+   {
+    "code": "GenericIssue",
+    "details": {
+     "genericIssueDetails": {
+      "errorType": "FormLabelForNameError",
+      "frameId": "g"
+     }
+    }
+   }
+  ],
+  "result": {
+   "issues": [
+    {
+     "code": "LowTextContrastIssue",
+     "kind": "low-contrast",
+     "severity": "warning",
+     "title": "Text contrast is too low",
+     "explanation": "Contrast ratio 2.5 is below 4.5.",
+     "fix": "Darken the text or lighten its background.",
+     "reasons": [],
+     "affected": {
+      "request": null,
+      "nodeId": 3,
+      "frameId": null,
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    },
+    {
+     "code": "LowTextContrastIssue",
+     "kind": "low-contrast",
+     "severity": "warning",
+     "title": "Text contrast is too low",
+     "explanation": "Contrast ratio ? is below the AA threshold.",
+     "fix": "Darken the text or lighten its background.",
+     "reasons": [],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": null,
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    },
+    {
+     "code": "QuirksModeIssue",
+     "kind": "quirks-mode",
+     "severity": "warning",
+     "title": "The page renders in quirks mode",
+     "explanation": "The document has no or an old doctype, so layout follows legacy rules.",
+     "fix": "Start the document with <!DOCTYPE html>.",
+     "reasons": [],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": "f",
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    },
+    {
+     "code": "GenericIssue",
+     "kind": "generic",
+     "severity": "warning",
+     "title": "The page has a problem DevTools flagged",
+     "explanation": "Issue: FormLabelForNameError.",
+     "fix": "Fix the flagged element or attribute.",
+     "reasons": [
+      "FormLabelForNameError"
+     ],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": "g",
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    }
+   ],
+   "dropped": 0,
+   "byKind": {
+    "low-contrast": 2,
+    "quirks-mode": 1,
+    "generic": 1
+   }
+  }
+ },
+ {
+  "issues": [
+   {
+    "code": "SomethingNew",
+    "details": {
+     "a": 1
+    }
+   },
+   {
+    "code": "bad code"
+   },
+   {
+    "code": 5
+   },
+   null,
+   "x",
+   {
+    "code": "QuirksModeIssue"
+   },
+   {
+    "code": "QuirksModeIssue"
+   }
+  ],
+  "result": {
+   "issues": [
+    {
+     "code": "QuirksModeIssue",
+     "kind": "quirks-mode",
+     "severity": "warning",
+     "title": "The page renders in quirks mode",
+     "explanation": "The document has no or an old doctype, so layout follows legacy rules.",
+     "fix": "Start the document with <!DOCTYPE html>.",
+     "reasons": [],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": null,
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    },
+    {
+     "code": "SomethingNew",
+     "kind": "other",
+     "severity": "info",
+     "title": "DevTools flagged an issue",
+     "explanation": "Issue type SomethingNew.",
+     "fix": "See the issue details.",
+     "reasons": [],
+     "affected": {
+      "request": null,
+      "nodeId": null,
+      "frameId": null,
+      "source": null,
+      "cookie": null,
+      "resourceUrl": null
+     }
+    }
+   ],
+   "dropped": 0,
+   "byKind": {
+    "other": 1,
+    "quirks-mode": 1
+   }
+  }
+ },
+ {
+  "issues": [],
+  "result": {
+   "issues": [],
+   "dropped": 0,
+   "byKind": {}
+  }
+ }
+]

@@ -1,4 +1,5 @@
 [package]
+autobins = false
 description = "The fast, collaborative code editor."
 edition.workspace = true
 name = "zed"
@@ -59,9 +60,13 @@ visual-tests = [
     "title_bar/test-support",
 ]
 
+[lib]
+name = "zed"
+path = "src/main.rs"
+
 [[bin]]
 name = "zed-kask"
-path = "src/main.rs"
+path = "src/bin/zed-kask.rs"
 
 [[bin]]
 name = "zed-visual-test-runner"
@@ -92,6 +97,7 @@ agent_settings.workspace = true
 agent_skills.workspace = true
 agent_ui = { workspace = true, features = ["audio"] }
 anyhow.workspace = true
+ardia_browser.workspace = true
 askpass.workspace = true
 assets.workspace = true
 audio.workspace = true

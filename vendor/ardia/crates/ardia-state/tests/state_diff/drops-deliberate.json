@@ -1,0 +1,40 @@
+{
+  "deliberate": [
+    {
+      "when": {
+        "target": {
+          "hold": "*"
+        }
+      },
+      "reason": "Hold to group is new in GPUI (Settings > Tab hold, default Group): holding on a row makes a group. The old app has no hold to group, so it refuses."
+    },
+    {
+      "when": {
+        "target": {
+          "split": "*"
+        }
+      },
+      "only": "^\\.(windows\\.\\d+\\.(order\\.p\\d+|view)|groups\\.g\\d+\\.tabs)\\.\\d+$",
+      "reason": "After a tab joins a split, the window's tab order follows the pane order (left to right, top to bottom), so ⌘1–9 and next or previous tab go in the order you see. The old app always put the dropped tab right after the anchor, whichever side it joined."
+    },
+    {
+      "when": {
+        "scene": "mixed",
+        "verdict": "gpui-unreachable",
+        "source": {
+          "kind": "row",
+          "t": "t6"
+        },
+        "target": {
+          "gap": {
+            "in": "g:g0",
+            "before": {
+              "group": "g1"
+            }
+          }
+        }
+      },
+      "reason": "Dragging the only tab of a nested group leaves that group with no row, so GPUI draws no slot for it. The old app lets it drop back where the nested group was, and it lands at the end of the parent. In GPUI the end of the parent group is its own drop spot, so the same place is reached there."
+    }
+  ]
+}

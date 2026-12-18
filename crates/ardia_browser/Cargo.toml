@@ -1,0 +1,25 @@
+[package]
+name = "ardia_browser"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/ardia_browser.rs"
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+ardia-app.workspace = true
+ardia-engine.workspace = true
+ardia-state.workspace = true
+ardia-ui.workspace = true
+gpui.workspace = true
+workspace.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

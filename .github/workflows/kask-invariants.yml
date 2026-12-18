@@ -74,7 +74,7 @@ jobs:
           run_gate "Build monitor — tree-attributed interval sampling" bash kask/scripts/build/check-build-monitor.sh
           run_gate "Build profile seam — MCP servers build cheap" bash kask/scripts/build/check-build-profile.sh
           run_gate "Lean dependency — pinned toolchain install" bash kask/scripts/build/check-lean-toolchain.sh
-          run_gate "Formatting — cargo fmt --all -- --check" cargo fmt --all -- --check
+          run_gate "Formatting — zed-kask workspace members (vendored Ardia excluded)" bash kask/scripts/check-rustfmt.sh
           run_gate "Citation gate — docs citations" bash kask/scripts/check-docs-citations.sh
           run_gate "Citation gate — citation drift" bash kask/scripts/check-docs-citation-drift.sh
           run_gate "Citation gate — code->docs citations" bash kask/scripts/check-code-docs-citations.sh

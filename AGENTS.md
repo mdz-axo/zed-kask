@@ -129,7 +129,7 @@ Curator/regulation: `pragmatic-cybernetics`, `pragmatic-semantics`, `metacogniti
 - Build: `cargo build`.
 - Kask tests: `bash kask/scripts/test` (nextest, `[profile.kask]`; `--cargo` is the serial cargo fallback). The default package set is `hkask-*`, `kask_bridge`, `dme-harness`, and every server in `kask/scripts/build/mcp-servers.txt`.
 - Scoped iteration: run the touched crate's tests; before finishing, run the validation appropriate to the change and report the actual command and result.
-- Lint: `bash kask/scripts/check-clippy.sh` (kask CI workspace profile) and `./script/clippy` (local `--deny warnings`, includes kask-scoped `cargo machete`). Format: `cargo fmt --all -- --check`.
+- Lint: `bash kask/scripts/check-clippy.sh` (kask CI workspace profile) and `./script/clippy` (local `--deny warnings`, includes kask-scoped `cargo machete`). Format: `bash kask/scripts/check-rustfmt.sh` (zed-kask workspace members; vendored Ardia sources under `vendor/` are excluded per D144).
 - Main pushes also run `cargo check -p zed`; the workflow defines every other gate.
 
 ## Tooling Policy
