@@ -98,7 +98,7 @@ and `hkask-bridge-ontology` derived rulings (2026-10-13 and 2026-11-18):
 | Stage 4 — Continuity, preservation & context gates (`CC-1` advisory; `CC-2`, `CC-4`, `CC-5` blocking) | D | `lisp_eval` plus the `edit_file` ambiguous-match oracle for accepted edits |
 | Open-thread report (advisory) | D | `lisp_eval` over `thread_updates`; never blocks |
 | Stage 5 — Decoupled craft review (`craft-review.j2`) | D render feeding P | `render_template` (D); local edits accepted or rejected by the author (P) |
-| Convergence | P | Author declares done; no iteration cap |
+| Convergence | P | Author declares done; at most three agent-run revision/review passes per cycle before an author checkpoint |
 
 ## Instructions
 
@@ -430,10 +430,13 @@ a single unseparated pass.
 ## Convergence
 
 The author declares convergence. Control gates (`CC-2`, `CC-4`, `CC-5`) must
-pass before any write; advisory findings (`CC-1`, open-thread reports,
-`continuity_debts`, craft observations) are dispositioned by the author and
-never block. There is no iteration cap: iterate as long as the author finds it
-useful, and stop on request.
+pass before any write; a failed control gate stops that write immediately and
+the agent reports the failing gate. Advisory findings (`CC-1`, open-thread
+reports, `continuity_debts`, craft observations) are dispositioned by the
+author and never block. The agent runs at most three revision/review passes
+per cycle, then pauses and reports the remaining items; the author decides
+whether to continue, narrow scope, or stop, and may raise or lower the
+checkpoint explicitly. The checkpoint is a stall signal, not a quality verdict.
 
 ## Regression case
 
