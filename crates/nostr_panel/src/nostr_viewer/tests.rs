@@ -1086,12 +1086,11 @@ fn with_no_identity_set_the_following_feed_says_so(cx: &mut TestAppContext) {
     });
 }
 
-/// characterize: a Following-feed refresh appends the new page's
-/// media indexes to the prior page's instead of replacing them, and
-/// retains the prior page's embedded video widget. This pins current
-/// behavior, not the behavior a refresh ought to have.
+/// A Following refresh rebuilds media state from the current archive ∪
+/// Following rows. Media whose rows left both sources is dropped, including
+/// its embedded player; media still shown by the archive is retained.
 #[gpui::test]
-fn characterizes_following_refresh_retains_prior_media_state(cx: &mut TestAppContext) {
+fn following_refresh_rebuilds_media_state_from_the_current_union(cx: &mut TestAppContext) {
     cx.update(|cx| {
         if !cx.has_global::<settings::SettingsStore>() {
             settings::init(cx);
@@ -1159,8 +1158,14 @@ fn characterizes_following_refresh_retains_prior_media_state(cx: &mut TestAppCon
         assert!(viewer.video_widgets.contains_key("feed-a-video"));
     });
 
-    // Feed B is disjoint. Mark its image fetched so the refresh does not
-    // start a media fetch; this test is about retained state.
+    // The archive still shows one video; a Following refresh must keep its
+    // media state while dropping rows that left both sources.
+    let archive_widget = cx.new(|cx| {
+        MediaWidget::new(
+            MediaRef::new("/definitely/missing.png".into(), MediaKind::Image),
+            cx,
+        )
+    });
     viewer.update(cx, |viewer, _cx| {
         viewer.fetched_images.insert(
             "feed-b-image".into(),
@@ -1168,6 +1173,28 @@ fn characterizes_following_refresh_retains_prior_media_state(cx: &mut TestAppCon
                 1, 1,
             ))])),
         );
+        viewer.feed = Some(Feed {
+            name: "Archive".into(),
+            origin: FeedOrigin::Archive,
+            rows: vec![wire_row(&authored_event(
+                &friend,
+                1,
+                "archive-video",
+                150,
+                "an archived video",
+                &[&[
+                    "imeta",
+                    "url https://media.example/archive.mp4",
+                    "blurhash 00TSUA",
+                    "dim 2x1",
+                ]],
+            ))],
+            remarks: Vec::new(),
+            complete: true,
+        });
+        viewer
+            .video_widgets
+            .insert("archive-video".into(), archive_widget);
     });
     *response.lock().expect("response") = Ok(json!({
         "content": { "events": [authored_event(
@@ -1196,7 +1223,8 @@ fn characterizes_following_refresh_retains_prior_media_state(cx: &mut TestAppCon
                 .keys()
                 .map(String::as_str)
                 .collect::<Vec<_>>(),
-            ["feed-a-video", "feed-b-image"]
+            ["archive-video", "feed-b-image"],
+            "feed A's media is gone; the archive and feed B remain"
         );
         assert_eq!(
             viewer
@@ -1204,12 +1232,19 @@ fn characterizes_following_refresh_retains_prior_media_state(cx: &mut TestAppCon
                 .keys()
                 .map(String::as_str)
                 .collect::<Vec<_>>(),
-            ["feed-a-video", "feed-b-image"]
+            ["archive-video", "feed-b-image"]
         );
-        assert_eq!(viewer.video_widgets.len(), 1);
         assert!(
-            viewer.video_widgets.contains_key("feed-a-video"),
-            "feed A's retained video widget survives feed B's refresh"
+            !viewer.video_widgets.contains_key("feed-a-video"),
+            "the dropped row's player is released"
+        );
+        assert!(
+            viewer.video_widgets.contains_key("archive-video"),
+            "the archive's player survives a Following refresh"
+        );
+        assert!(
+            viewer.fetched_images.contains_key("feed-b-image"),
+            "the current feed's fetched image is retained"
         );
     });
 }
