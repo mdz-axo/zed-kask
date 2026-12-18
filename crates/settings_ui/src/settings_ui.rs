@@ -932,7 +932,7 @@ fn open_settings_editor_with(
         );
         cx.spawn(async move |cx| {
             let result = async {
-                let settings_window = open_window.await?;
+                let settings_window = open_window?;
                 loop {
                     let requests = cx.update(|cx| {
                         std::mem::take(&mut cx.global_mut::<PendingSettingsOpen>().requests)

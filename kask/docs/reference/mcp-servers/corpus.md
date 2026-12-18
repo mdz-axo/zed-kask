@@ -53,6 +53,32 @@ operator data has been rebuilt, ingested or used for training.
 | | `corpus_clear_index` | Clear warm passages and cancel pending publications; no DB deletion |
 | | `corpus_purge_qa` | Explicitly purge a verified DB/entity prefix and invalidate overlapping warm data; an empty prefix is refused — it would match every entity (clear everything by deleting the DB file) |
 
+## Database lifetime
+
+Writable corpus tools (`corpus_embed`, `corpus_extract_assertions`,
+`corpus_ingest_qa`, `corpus_purge_qa`, `corpus_centroid`) do not share a
+process-lifetime registry. Each canonical `db_path` has one leased registry
+while any operation on that path is active; the registry and its pool are
+dropped when the last operation leaves. Operations on the same path share the
+pool and remain concurrent, so `corpus_purge_qa` can signal an in-flight writer
+(it cancels before waiting for its lease) and different corpus databases never
+block each other. Read-only tools open direct handles and take no lease. The
+scope is verified by a quiesced-open retention oracle in `db_scope.rs`.
+
+## Warm-index admission
+
+The process-local warm index has a byte budget
+(`HKASK_CORPUS_WARM_INDEX_BYTES`, default one eighth of host memory). A durable
+`corpus_embed` reserves its whole publication before the first durable write;
+if the whole set does not fit, the durable rows still land and the response
+carries `warm_status: "not_warmed_budget"` with the `corpus_clear_index` action,
+while the existing warm index is untouched. A fitting publication warms all its
+rows and returns the unused reservation. An ephemeral `corpus_chunk(index=true)`
+has no durable fallback, so an oversized replacement fails with a typed error
+naming `corpus_clear_index` or `index=false` and leaves the previous origin
+complete. `corpus_clear_index` resets the ledger and cancels live publications;
+`corpus_purge_qa` releases the bytes and reservations of the entries it removes.
+
 ## Template deployment
 
 The host seeds templates at startup and injects `HKASK_TEMPLATE_ROOT`. The server

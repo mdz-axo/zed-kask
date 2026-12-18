@@ -49,7 +49,14 @@ fn wire_row(value: &Value) -> Row {
 /// in hkask-mcp-media — the same chain, one link shorter.
 #[test]
 fn dispatched_tools_are_the_servers_own() {
-    for tool in [ARCHIVE_TOOL, STATUS_TOOL, LOG_TOOL, SYNC_TOOL] {
+    for tool in [
+        ARCHIVE_TOOL,
+        STATUS_TOOL,
+        LOG_TOOL,
+        SYNC_TOOL,
+        CACHE_QUERY_TOOL,
+        CACHE_INGEST_TOOL,
+    ] {
         assert!(RELAY_TOOL_NAMES.contains(&tool), "{tool}");
     }
     assert!(CLIENT_TOOL_NAMES.contains(&THREAD_TOOL));
@@ -1076,6 +1083,134 @@ fn with_no_identity_set_the_following_feed_says_so(cx: &mut TestAppContext) {
     viewer.update(cx, |viewer, cx| {
         viewer.load_follows(cx);
         assert_eq!(viewer.follows, Some(Follows::NoIdentity));
+    });
+}
+
+/// characterize: a Following-feed refresh appends the new page's
+/// media indexes to the prior page's instead of replacing them, and
+/// retains the prior page's embedded video widget. This pins current
+/// behavior, not the behavior a refresh ought to have.
+#[gpui::test]
+fn characterizes_following_refresh_retains_prior_media_state(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        if !cx.has_global::<settings::SettingsStore>() {
+            settings::init(cx);
+        }
+    });
+    let friend = "b".repeat(64);
+    let response = std::sync::Arc::new(std::sync::Mutex::new(Ok(json!({
+        "content": { "events": [authored_event(
+            &friend,
+            1,
+            "feed-a-video",
+            200,
+            "a video",
+            &[&[
+                "imeta",
+                "url https://media.example/a.mp4",
+                "blurhash 00TSUA",
+                "dim 2x1",
+            ]],
+        )] }
+    })
+    .to_string())));
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(Some(std::sync::Arc::new(
+        FakePublishInvoker {
+            response: response.clone(),
+            calls,
+        },
+    )));
+    let viewer = cx.new(|_| {
+        let mut viewer = NostrViewer::new();
+        viewer.follows = Some(Follows::Authors(BTreeSet::from([friend.clone()])));
+        viewer
+    });
+    let widget = cx.new(|cx| {
+        MediaWidget::new(
+            MediaRef::new("/definitely/missing.png".into(), MediaKind::Image),
+            cx,
+        )
+    });
+    viewer.update(cx, |viewer, _cx| {
+        viewer.video_widgets.insert("feed-a-video".into(), widget);
+    });
+
+    viewer.update(cx, |viewer, cx| viewer.load_following_feed(cx));
+    cx.run_until_parked();
+
+    viewer.read_with(cx, |viewer, _| {
+        assert_eq!(
+            viewer
+                .media_attachments
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["feed-a-video"]
+        );
+        assert_eq!(
+            viewer
+                .media_previews
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["feed-a-video"]
+        );
+        assert!(viewer.video_widgets.contains_key("feed-a-video"));
+    });
+
+    // Feed B is disjoint. Mark its image fetched so the refresh does not
+    // start a media fetch; this test is about retained state.
+    viewer.update(cx, |viewer, _cx| {
+        viewer.fetched_images.insert(
+            "feed-b-image".into(),
+            Arc::new(RenderImage::new(vec![Frame::new(image::RgbaImage::new(
+                1, 1,
+            ))])),
+        );
+    });
+    *response.lock().expect("response") = Ok(json!({
+        "content": { "events": [authored_event(
+            &friend,
+            1,
+            "feed-b-image",
+            100,
+            "a photo",
+            &[&[
+                "imeta",
+                "url https://media.example/b.jpg",
+                "blurhash 00TSUA",
+                "dim 2x1",
+            ]],
+        )] }
+    })
+    .to_string());
+
+    viewer.update(cx, |viewer, cx| viewer.load_following_feed(cx));
+    cx.run_until_parked();
+
+    viewer.read_with(cx, |viewer, _| {
+        assert_eq!(
+            viewer
+                .media_attachments
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["feed-a-video", "feed-b-image"]
+        );
+        assert_eq!(
+            viewer
+                .media_previews
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["feed-a-video", "feed-b-image"]
+        );
+        assert_eq!(viewer.video_widgets.len(), 1);
+        assert!(
+            viewer.video_widgets.contains_key("feed-a-video"),
+            "feed A's retained video widget survives feed B's refresh"
+        );
     });
 }
 
@@ -2394,6 +2529,14 @@ fn tracker_signed_row(event: &hkask_nostr_core::Event) -> Row {
     wire_row(&tracker_signed_value(event))
 }
 
+fn hex_id(event: &hkask_nostr_core::Event) -> String {
+    event
+        .id()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 fn tracker_tag<const N: usize>(values: [&str; N]) -> Vec<String> {
     values.into_iter().map(str::to_string).collect()
 }
@@ -2772,4 +2915,163 @@ fn tracker_projection_is_rendered_by_the_existing_row_and_detail(cx: &mut TestAp
     cx.run_until_parked();
     assert!(cx.debug_bounds("nostr-tracker-projection-1").is_some());
     assert!(cx.debug_bounds("nostr-tracker-detail").is_some());
+}
+
+#[test]
+fn following_look_back_is_bounded_by_cache_days_and_zero_is_unbounded() {
+    assert_eq!(super::feeds::following_since(0), None);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let since = super::feeds::following_since(30).expect("30-day window");
+    assert!(since <= now.saturating_sub(30 * 86_400));
+    assert!(since + 5 >= now.saturating_sub(30 * 86_400));
+}
+
+#[test]
+fn following_merge_prefers_fresh_rows_and_orders_newest_first() {
+    let key = tracker_key(7);
+    let older = tracker_signed(&key, 1, 100, vec![]);
+    let newer = tracker_signed(&key, 1, 200, vec![]);
+    let older_row = tracker_signed_row(&older);
+    let newer_row = tracker_signed_row(&newer);
+
+    let merged = super::feeds::merge_following_rows(
+        vec![older_row.clone()],
+        vec![newer_row, older_row],
+        200,
+    );
+
+    assert_eq!(merged.len(), 2, "a fresh duplicate replaces the cached row");
+    assert_eq!(merged[0].event.id, hex_id(&newer));
+    assert_eq!(merged[1].event.id, hex_id(&older));
+}
+
+#[derive(Clone, Default)]
+struct FakeToolRouter {
+    responses: std::sync::Arc<
+        std::sync::Mutex<std::collections::BTreeMap<String, Result<String, InvokeError>>>,
+    >,
+    calls: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
+}
+
+impl FakeToolRouter {
+    fn with_response(self, tool: &str, response: serde_json::Value) -> Self {
+        self.responses
+            .lock()
+            .expect("responses")
+            .insert(tool.to_string(), Ok(response.to_string()));
+        self
+    }
+}
+
+impl hkask_tool_invoker::ToolInvoker for FakeToolRouter {
+    fn invoke_tool(
+        &self,
+        _server: &str,
+        tool: &str,
+        args: serde_json::Value,
+    ) -> Task<Result<String, InvokeError>> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .push((tool.to_string(), args));
+        let response = self
+            .responses
+            .lock()
+            .expect("responses")
+            .get(tool)
+            .cloned()
+            .unwrap_or_else(|| Ok(json!({"content": {"events": []}}).to_string()));
+        Task::ready(response)
+    }
+}
+
+/// expect: the Following loader reads the relay cache, asks the client for
+/// complete signed events, ingests them, and shows the merged cache window.
+#[gpui::test]
+fn following_feed_reads_the_cache_and_ingests_complete_signed_events(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        if !cx.has_global::<settings::SettingsStore>() {
+            settings::init(cx);
+        }
+    });
+    let key = tracker_key(7);
+    let author = key.public_key().to_hex();
+    let cached_event = tracker_signed(&key, 1, 100, vec![]);
+    let fresh_event = tracker_signed(&key, 1, 200, vec![]);
+    let raw_fresh: serde_json::Value =
+        serde_json::from_str(&fresh_event.to_json()).expect("raw event JSON");
+    let router = FakeToolRouter::default()
+        .with_response(
+            CACHE_QUERY_TOOL,
+            json!({"content": {"events": [tracker_signed_value(&cached_event)]}}),
+        )
+        .with_response(
+            FETCH_TOOL,
+            json!({"content": {
+                "events": [tracker_signed_value(&fresh_event)],
+                "raw_events": [raw_fresh],
+            }}),
+        )
+        .with_response(
+            CACHE_INGEST_TOOL,
+            json!({"content": {"stored": 1, "invalid": 0}}),
+        );
+    let calls = router.calls.clone();
+    let _invoker =
+        hkask_tool_invoker::ScopedToolInvoker::install(Some(std::sync::Arc::new(router)));
+    let viewer = cx.new(|_| {
+        let mut viewer = NostrViewer::new();
+        viewer.follows = Some(Follows::Authors(std::collections::BTreeSet::from([
+            author.clone()
+        ])));
+        viewer
+    });
+
+    viewer.update(cx, |viewer, cx| viewer.load_following_feed(cx));
+    cx.run_until_parked();
+
+    let calls = calls.lock().expect("calls").clone();
+    let fetch = calls
+        .iter()
+        .find(|(tool, _)| tool == FETCH_TOOL)
+        .map(|(_, args)| args)
+        .expect("client fetch");
+    assert_eq!(fetch["include_raw_events"], true);
+    assert!(
+        fetch["since"].as_u64().is_some(),
+        "the 30-day window is sent"
+    );
+    let ingest = calls
+        .iter()
+        .find(|(tool, _)| tool == CACHE_INGEST_TOOL)
+        .map(|(_, args)| args)
+        .expect("cache ingest");
+    assert_eq!(ingest["events"][0]["pubkey"], author);
+    assert!(
+        ingest["events"][0].get("author").is_none(),
+        "ingest gets canonical NIP-01, not a display row"
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(tool, _)| tool == CACHE_QUERY_TOOL)
+            .count(),
+        2,
+        "the cache is read before and after ingest"
+    );
+
+    viewer.read_with(cx, |viewer, _| {
+        let feed = viewer.following_feed.as_ref().expect("following feed");
+        let ids: Vec<&str> = feed.rows.iter().map(|row| row.event.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                hex_id(&fresh_event).as_str(),
+                hex_id(&cached_event).as_str()
+            ]
+        );
+    });
 }

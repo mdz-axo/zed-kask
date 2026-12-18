@@ -10,25 +10,25 @@ use hkask_types::{HMemOntology, WebID};
 fn txn_reads_see_committed_rows_and_name_missing_keys() -> anyhow::Result<()> {
     let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
     let owner = WebID::new();
-    store.insert(&HMem::new(
+    store.insert(&HMem::new_fixture(
         "guard:index",
         "task-2",
         serde_json::json!("task-2"),
         owner,
     ))?;
-    store.insert(&HMem::new(
+    store.insert(&HMem::new_fixture(
         "guard:index",
         "task-1",
         serde_json::json!("task-1"),
         owner,
     ))?;
-    store.insert(&HMem::new(
+    store.insert(&HMem::new_fixture(
         "guard:task",
         "task-1",
         serde_json::json!({"status": "ready"}),
         owner,
     ))?;
-    store.insert(&HMem::new(
+    store.insert(&HMem::new_fixture(
         "guard:primary",
         "root",
         serde_json::json!({"n": 0}),
@@ -71,19 +71,19 @@ fn txn_reads_see_committed_rows_and_name_missing_keys() -> anyhow::Result<()> {
 #[test]
 fn atomic_key_delete_rolls_back_earlier_rows_on_late_failure() -> anyhow::Result<()> {
     let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
-    let first = HMem::new(
+    let first = HMem::new_fixture(
         "delete:target",
         "first",
         serde_json::json!("one"),
         WebID::new(),
     );
-    let second = HMem::new(
+    let second = HMem::new_fixture(
         "delete:target",
         "second",
         serde_json::json!("two"),
         WebID::new(),
     );
-    let unrelated = HMem::new(
+    let unrelated = HMem::new_fixture(
         "delete:keep",
         "fact",
         serde_json::json!("keep"),
@@ -136,8 +136,8 @@ fn atomic_key_delete_rolls_back_earlier_rows_on_late_failure() -> anyhow::Result
 fn atomic_key_delete_follows_replaced_row_identity() -> anyhow::Result<()> {
     let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
     let owner = WebID::new();
-    let payload = HMem::new("kanban:task", "task-1", serde_json::json!("before"), owner);
-    let index = HMem::new(
+    let payload = HMem::new_fixture("kanban:task", "task-1", serde_json::json!("before"), owner);
+    let index = HMem::new_fixture(
         "kanban:board_tasks:board-1",
         "task-1",
         serde_json::json!("task-1"),
@@ -179,25 +179,22 @@ fn guarded_publication_raced_with_procedure_delete_leaves_no_orphans() -> anyhow
     let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
     let owner = WebID::new();
     let procedure = "board-race";
-    let board = HMem::new(
+    let board = HMem::new_fixture(
         "kanban:board",
         procedure,
         serde_json::json!({"board_id": procedure}),
         owner,
     )
-    .with_ontology(HMemOntology {
-        pko_procedure: Some(procedure.to_string()),
-        ..Default::default()
-    });
+    .with_ontology(HMemOntology::process(procedure, "board", "kanban"));
     store.insert(&board)?;
-    let task = HMem::new(
+    let task = HMem::new_fixture(
         "kanban:task",
         "task-race",
         serde_json::json!({"board_id": procedure}),
         owner,
     )
     .with_ontology(HMemOntology::process(procedure, "task-race", "kanban"));
-    let index = HMem::new(
+    let index = HMem::new_fixture(
         "kanban:board_tasks:board-race",
         "task-race",
         serde_json::json!("task-race"),
@@ -265,11 +262,12 @@ fn procedure_delete_rejects_unanchored_or_mismatched_root_without_deleting_child
     for root_ontology in [None, Some("another-procedure")] {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let owner = WebID::new();
-        let mut root = HMem::new("kanban:board", "board-1", serde_json::json!("board"), owner);
+        let mut root =
+            HMem::new_fixture("kanban:board", "board-1", serde_json::json!("board"), owner);
         if let Some(procedure) = root_ontology {
             root = root.with_ontology(HMemOntology::process(procedure, "root", "kanban"));
         }
-        let child = HMem::new("kanban:task", "task-1", serde_json::json!("task"), owner)
+        let child = HMem::new_fixture("kanban:task", "task-1", serde_json::json!("task"), owner)
             .with_ontology(HMemOntology::process("board-1", "task-1", "kanban"));
         store.insert(&root)?;
         store.insert(&child)?;
@@ -297,7 +295,7 @@ fn goal_value_transitions_serialize_under_immediate_write_lock() -> anyhow::Resu
     use std::time::Duration;
 
     let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
-    let goal = HMem::new("kanban:goal", "goal-1", serde_json::json!([]), WebID::new());
+    let goal = HMem::new_fixture("kanban:goal", "goal-1", serde_json::json!([]), WebID::new());
     store.insert(&goal)?;
     let (entered_tx, entered_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();

@@ -1369,7 +1369,7 @@ async fn goal_listing_surfaces_invalid_current_records_as_tool_errors() {
     create_goal(&server, "Current goal", None).await;
     let store = HMemStore::from_driver(driver);
     store
-        .insert(&hkask_storage::HMem::new(
+        .insert(&hkask_storage::HMem::new_fixture(
             "kanban:goal",
             "malformed-current",
             serde_json::json!({"schema_version":3}),
@@ -1419,7 +1419,7 @@ async fn goal_listing_returns_current_goals_or_errors_without_cross_owner_disclo
     let store = HMemStore::from_driver(driver.clone());
     let unsupported_id = hkask_types::GoalID::new().to_string();
     let raw = serde_json::json!({"schema_version":2,"id":unsupported_id});
-    let row = hkask_storage::HMem::new("kanban:goal", &unsupported_id, raw, owner);
+    let row = hkask_storage::HMem::new_fixture("kanban:goal", &unsupported_id, raw, owner);
     store.insert(&row).expect("unsupported fixture");
     let error = server
         .kanban_goal_list(Parameters(GoalListRequest {

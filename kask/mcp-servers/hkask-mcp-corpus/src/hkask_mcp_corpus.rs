@@ -31,6 +31,7 @@ pub(crate) mod batch;
 pub(crate) mod compose;
 #[cfg(test)]
 mod containment_tests;
+pub(crate) mod db_scope;
 mod helpers;
 mod index;
 #[cfg(test)]
@@ -232,9 +233,9 @@ hkask_mcp_server::mcp_server!(
         pub inference_router: Arc<dyn InferencePort>,
         pub index: Arc<crate::index::PassageIndex>,
         pub llm_ocr: Arc<crate::ocr::llm_ocr::LlmOcrExecutor>,
-        /// The process composition root's shared pool registry: every corpus
-        /// DB opener in this server routes through it.
-        pub database_registry: hkask_storage::DatabaseRegistry,
+        /// Operation-scoped writable registries: each corpus write owns its
+        /// pool, and same-path operations serialize.
+        pub db_scopes: crate::db_scope::CorpusDbScopes,
     } = crate::ontology::annotate;
 );
 
@@ -456,9 +457,9 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
     // closure. `resolve_inference_port` constructs a lazy port; the bridge
     // connection is deferred to each call.
     let inference_port = hkask_inference::resolve_inference_port();
-    // One registry per process: every corpus DB opener shares one pool per
-    // canonical path.
-    let database_registry = hkask_storage::DatabaseRegistry::new();
+    // One scope registry per process: each writable operation gets its own
+    // pool, and same-path operations serialize.
+    let db_scopes = crate::db_scope::CorpusDbScopes::new();
     hkask_mcp_server::run_server(
         "hkask-mcp-corpus",
         env!("CARGO_PKG_VERSION"),
@@ -515,7 +516,7 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
                 inference_port,
                 Arc::default(),
                 llm_ocr,
-                database_registry,
+                db_scopes,
             ))
         },
         credential_requirements(),
@@ -551,7 +552,7 @@ mod smoke {
             inference_port,
             Arc::default(),
             llm_ocr,
-            hkask_storage::DatabaseRegistry::new(),
+            crate::db_scope::CorpusDbScopes::new(),
         )
     }
 

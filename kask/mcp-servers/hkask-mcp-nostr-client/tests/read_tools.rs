@@ -151,6 +151,54 @@ async fn an_event_names_every_relay_that_returned_it_and_the_local_relay_covers_
     assert_eq!(down["events"], 0);
 }
 
+/// expect: a caller that needs signatures can ask for the complete NIP-01
+/// events. The display rows stay bounded; `raw_events` is present only on
+/// request and is the exact signed event, so a cache can verify it.
+#[tokio::test]
+async fn raw_events_are_complete_signed_nip01_objects_when_requested() {
+    let author = Keys::generate();
+    let long_content = "x".repeat(MAX_CONTENT_CHARS + 50);
+    let event = note(&author, 100, &long_content, &[&["t", "cache"]]);
+    let local = TestRelay::start().await.expect("the local relay starts");
+    local.store(event.clone()).await.expect("stored");
+    let reader = reader(None, &[], Some(&local));
+
+    let response = invoke_tool!(
+        reader.server,
+        nostr_fetch_events,
+        FetchEventsRequest {
+            authors: Some(vec![npub(&author)]),
+            include_raw_events: Some(true),
+            ..FetchEventsRequest::default()
+        }
+    );
+
+    let display = events(&response, "events");
+    assert_eq!(display.len(), 1);
+    assert!(
+        display[0].content_truncated,
+        "the display row stays bounded"
+    );
+    let raw: Event = serde_json::from_value(response["raw_events"][0].clone())
+        .expect("raw_events carries a NIP-01 event");
+    assert_eq!(raw.id, event.id);
+    assert_eq!(raw.content, long_content, "the raw event is not truncated");
+    raw.verify().expect("the raw event verifies");
+
+    let default_response = invoke_tool!(
+        reader.server,
+        nostr_fetch_events,
+        FetchEventsRequest {
+            authors: Some(vec![npub(&author)]),
+            ..FetchEventsRequest::default()
+        }
+    );
+    assert!(
+        default_response.get("raw_events").is_none(),
+        "raw events are opt-in"
+    );
+}
+
 /// expect: when no relay answers, the call fails. An empty list would say
 /// "nothing exists", which was not found out.
 /// pre: one seed relay that is not running; no local relay.
@@ -1053,6 +1101,7 @@ async fn fetch_events_with_use_outbox_marks_outbox_role_scope_and_deduplicates_s
             until: None,
             limit: Some(10),
             use_outbox: Some(true),
+            include_raw_events: None,
             search: None,
             relays: None,
         }
@@ -1143,6 +1192,7 @@ async fn fetch_events_with_search_consults_operators_kind_10007_search_relays() 
             until: None,
             limit: Some(10),
             use_outbox: None,
+            include_raw_events: None,
             search: Some("zed-kask".to_string()),
             relays: None,
         }

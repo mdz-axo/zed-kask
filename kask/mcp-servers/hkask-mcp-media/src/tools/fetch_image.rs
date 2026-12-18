@@ -104,6 +104,236 @@ impl CacheMeta {
     }
 }
 
+/// What one retention sweep removed or declined to touch.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct CachePruneOutcome {
+    sidecars_removed: usize,
+    content_removed: usize,
+    entries_skipped: usize,
+}
+
+/// `0` means "keep until explicitly cleared" (the same convention as
+/// `kask.memory.forgetting_days`); any other value is a whole-day age bound.
+fn retention_max_age(retention_days: u32) -> Option<std::time::Duration> {
+    (retention_days > 0).then(|| std::time::Duration::from_secs(u64::from(retention_days) * 86_400))
+}
+
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn is_sidecar_name(name: &str) -> bool {
+    name.strip_suffix(".json").is_some_and(is_sha256_hex)
+}
+
+fn is_content_name(name: &str) -> bool {
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    is_sha256_hex(stem)
+        && !extension.is_empty()
+        && extension.len() <= 8
+        && extension
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+}
+
+fn age_exceeds(
+    metadata: &std::fs::Metadata,
+    now: std::time::SystemTime,
+    max_age: std::time::Duration,
+) -> bool {
+    metadata
+        .modified()
+        .ok()
+        .is_some_and(|modified| now.duration_since(modified).unwrap_or_default() > max_age)
+}
+
+/// Remove expired URL sidecars and content no surviving sidecar references.
+///
+/// The cache is content-addressed, so a content file may be shared by several
+/// URLs: a sidecar is expired on its own age, but content is removed only when
+/// no surviving sidecar names it. A surviving sidecar that cannot be parsed
+/// makes the reference set unknown, so content removal stops (fail closed).
+/// Unknown files and symlinks are left alone; a fetch writes content before
+/// its sidecar, so only aged orphans are collected.
+fn prune_image_cache(
+    dir: &Path,
+    max_age: std::time::Duration,
+    now: std::time::SystemTime,
+) -> std::io::Result<CachePruneOutcome> {
+    let mut outcome = CachePruneOutcome::default();
+    let mut surviving_sidecars = Vec::new();
+    let mut content_candidates: Vec<(PathBuf, std::fs::Metadata)> = Vec::new();
+
+    for entry in std::fs::read_dir(dir)? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => {
+                outcome.entries_skipped += 1;
+                continue;
+            }
+        };
+        let Ok(file_type) = entry.file_type() else {
+            outcome.entries_skipped += 1;
+            continue;
+        };
+        if file_type.is_symlink() || !file_type.is_file() {
+            outcome.entries_skipped += 1;
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            outcome.entries_skipped += 1;
+            continue;
+        };
+        let path = entry.path();
+        if is_sidecar_name(name) {
+            let Ok(metadata) = entry.metadata() else {
+                outcome.entries_skipped += 1;
+                continue;
+            };
+            if age_exceeds(&metadata, now, max_age) {
+                match std::fs::remove_file(&path) {
+                    Ok(()) => outcome.sidecars_removed += 1,
+                    Err(_) => outcome.entries_skipped += 1,
+                }
+            } else {
+                surviving_sidecars.push(path);
+            }
+        } else if is_content_name(name) {
+            match entry.metadata() {
+                Ok(metadata) => content_candidates.push((path, metadata)),
+                Err(_) => outcome.entries_skipped += 1,
+            }
+        } else {
+            outcome.entries_skipped += 1;
+        }
+    }
+
+    let mut referenced = std::collections::HashSet::new();
+    for sidecar in &surviving_sidecars {
+        let Some(meta) = CacheMeta::read(sidecar) else {
+            return Ok(outcome);
+        };
+        referenced.insert(content_file_name(&meta.content_sha256, &meta.content_type));
+    }
+
+    for (path, metadata) in content_candidates {
+        let is_referenced = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| referenced.contains(name));
+        if !is_referenced && age_exceeds(&metadata, now, max_age) {
+            match std::fs::remove_file(&path) {
+                Ok(()) => outcome.content_removed += 1,
+                Err(_) => outcome.entries_skipped += 1,
+            }
+        }
+    }
+    Ok(outcome)
+}
+
+const CACHE_PRUNE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3600);
+static LAST_CACHE_PRUNE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+fn log_prune_outcome(result: std::io::Result<CachePruneOutcome>) {
+    match result {
+        Ok(outcome) => {
+            if outcome.sidecars_removed > 0 || outcome.content_removed > 0 {
+                tracing::info!(
+                    target: "hkask.mcp.media",
+                    sidecars_removed = outcome.sidecars_removed,
+                    content_removed = outcome.content_removed,
+                    entries_skipped = outcome.entries_skipped,
+                    "pruned the reading-image cache"
+                );
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                target: "hkask.mcp.media",
+                %error,
+                "reading-image cache pruning failed"
+            );
+        }
+    }
+}
+
+/// Sweep at most once per [`CACHE_PRUNE_INTERVAL`] per process. A failure is
+/// logged, never propagated: cache cleanup must not fail an image fetch.
+fn prune_image_cache_if_due(dir: &Path, retention_days: u32) {
+    let Some(max_age) = retention_max_age(retention_days) else {
+        return;
+    };
+    let now = std::time::Instant::now();
+    {
+        let mut last = LAST_CACHE_PRUNE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if last.is_some_and(|previous| now.duration_since(previous) < CACHE_PRUNE_INTERVAL) {
+            return;
+        }
+        *last = Some(now);
+    }
+    log_prune_outcome(prune_image_cache(
+        dir,
+        max_age,
+        std::time::SystemTime::now(),
+    ));
+}
+
+/// Startup sweep: the server is request-driven and has no scheduler, so the
+/// process start is one deterministic retention point (the same pattern as
+/// the FFmpeg scratch cleanup). The pre-lookup sweep covers long-running
+/// processes.
+pub(crate) fn prune_image_cache_on_startup(retention_days: u32) {
+    let Some(max_age) = retention_max_age(retention_days) else {
+        return;
+    };
+    match image_cache_dir() {
+        Ok(dir) => {
+            *LAST_CACHE_PRUNE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(std::time::Instant::now());
+            log_prune_outcome(prune_image_cache(
+                &dir,
+                max_age,
+                std::time::SystemTime::now(),
+            ));
+        }
+        Err(error) => {
+            tracing::warn!(
+                target: "hkask.mcp.media",
+                %error,
+                "reading-image cache directory is unavailable for pruning"
+            );
+        }
+    }
+}
+
+/// The effective `kask.media.cache_days`, resolved once per process. A
+/// malformed value warns and falls back to the shared default.
+pub(crate) fn configured_cache_days() -> u32 {
+    static DAYS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *DAYS.get_or_init(|| {
+        hkask_mcp_server::parse_env_warn(
+            "HKASK_MEDIA_CACHE_DAYS",
+            hkask_media::media_limits::DEFAULT_CACHE_DAYS,
+        )
+    })
+}
+
+#[cfg(test)]
+fn reset_cache_prune_guard() {
+    *LAST_CACHE_PRUNE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
+
 /// The file name a fetched image's bytes live at: the hash of those bytes,
 /// so the name is checkable against the content, and the declared type's
 /// subtype as the extension.
@@ -162,6 +392,15 @@ fn persist(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, McpToolError
 /// already there. [`FetchedImage`] is the whole result — the tool adds the
 /// JSON shape, nothing else.
 async fn fetch_image_cached(url: &str) -> Result<FetchedImage, McpToolError> {
+    fetch_image_cached_with_retention(url, configured_cache_days()).await
+}
+
+/// The fetch body, with the retention policy injected so tests can exercise
+/// expiry without waiting days or mutating the process environment.
+async fn fetch_image_cached_with_retention(
+    url: &str,
+    retention_days: u32,
+) -> Result<FetchedImage, McpToolError> {
     require_image_url(url, cfg!(test))?;
     // The public-host preflight (no loopback, private, or link-local
     // destination, host resolves). Its own message names the URL, so the
@@ -181,6 +420,9 @@ async fn fetch_image_cached(url: &str) -> Result<FetchedImage, McpToolError> {
             )
         })?;
     let cache_dir = image_cache_dir()?;
+    // Sweep before the lookup: pruning only after a successful insert would
+    // let an expired URL keep hitting the stale sidecar.
+    prune_image_cache_if_due(&cache_dir, retention_days);
     let url_key = sha256_bytes(url.as_bytes());
     let meta_path = cache_dir.join(format!("{url_key}.json"));
 
@@ -661,5 +903,247 @@ mod tests {
         assert_eq!(body["content_type"], "image/png");
         assert_eq!(body["cached"], false);
         assert_eq!(body["bytes"], png_bytes().len() as u64);
+    }
+
+    fn hex_name(byte: char) -> String {
+        std::iter::repeat(byte).take(64).collect()
+    }
+
+    fn write_aged(path: &Path, bytes: &[u8], mtime: std::time::SystemTime) {
+        std::fs::write(path, bytes).expect("write cache fixture");
+        let file = std::fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("open cache fixture");
+        file.set_modified(mtime).expect("set cache fixture mtime");
+    }
+
+    fn write_sidecar(
+        dir: &Path,
+        url_key: &str,
+        content_sha256: &str,
+        content_type: &str,
+        mtime: std::time::SystemTime,
+    ) -> PathBuf {
+        let path = dir.join(format!("{url_key}.json"));
+        let meta = CacheMeta {
+            content_sha256: content_sha256.to_string(),
+            content_type: content_type.to_string(),
+        };
+        write_aged(
+            &path,
+            serde_json::to_string(&meta)
+                .expect("sidecar json")
+                .as_bytes(),
+            mtime,
+        );
+        path
+    }
+
+    /// expect: an expired URL sidecar and the content only it referenced are
+    /// removed together; the cache does not keep orphans.
+    #[test]
+    fn prune_removes_an_expired_sidecar_and_its_orphaned_content() {
+        let dir = tempfile::tempdir().expect("cache dir");
+        let now = std::time::SystemTime::now();
+        let old = now - std::time::Duration::from_secs(40 * 86_400);
+        let max_age = std::time::Duration::from_secs(30 * 86_400);
+        let content = hex_name('c');
+        let content_path = dir.path().join(format!("{content}.png"));
+        write_aged(&content_path, b"old image", old);
+        let sidecar = write_sidecar(dir.path(), &hex_name('a'), &content, "image/png", old);
+
+        let outcome = prune_image_cache(dir.path(), max_age, now).expect("prune");
+
+        assert_eq!(outcome.sidecars_removed, 1);
+        assert_eq!(outcome.content_removed, 1);
+        assert!(!sidecar.exists());
+        assert!(!content_path.exists());
+    }
+
+    /// expect: fresh entries and files the cache does not own survive a
+    /// sweep; retention never deletes unrelated directory content.
+    #[test]
+    fn prune_keeps_recent_entries_and_unrelated_files() {
+        let dir = tempfile::tempdir().expect("cache dir");
+        let now = std::time::SystemTime::now();
+        let max_age = std::time::Duration::from_secs(30 * 86_400);
+        let content = hex_name('c');
+        let content_path = dir.path().join(format!("{content}.png"));
+        write_aged(&content_path, b"fresh image", now);
+        let sidecar = write_sidecar(dir.path(), &hex_name('a'), &content, "image/png", now);
+        let unrelated = dir.path().join("operator-notes.txt");
+        write_aged(
+            &unrelated,
+            b"keep me",
+            now - std::time::Duration::from_secs(400 * 86_400),
+        );
+
+        let outcome = prune_image_cache(dir.path(), max_age, now).expect("prune");
+
+        assert_eq!(outcome.sidecars_removed, 0);
+        assert_eq!(outcome.content_removed, 0);
+        assert!(sidecar.exists());
+        assert!(content_path.exists());
+        assert!(unrelated.exists());
+    }
+
+    /// expect: content is shared by URL sidecars. Removing one expired URL
+    /// must not delete bytes a fresh URL still references.
+    #[test]
+    fn prune_keeps_content_referenced_by_a_fresh_sidecar() {
+        let dir = tempfile::tempdir().expect("cache dir");
+        let now = std::time::SystemTime::now();
+        let old = now - std::time::Duration::from_secs(40 * 86_400);
+        let max_age = std::time::Duration::from_secs(30 * 86_400);
+        let content = hex_name('c');
+        let content_path = dir.path().join(format!("{content}.png"));
+        write_aged(&content_path, b"shared image", old);
+        let expired = write_sidecar(dir.path(), &hex_name('a'), &content, "image/png", old);
+        let fresh = write_sidecar(dir.path(), &hex_name('b'), &content, "image/png", now);
+
+        let outcome = prune_image_cache(dir.path(), max_age, now).expect("prune");
+
+        assert_eq!(outcome.sidecars_removed, 1);
+        assert_eq!(outcome.content_removed, 0);
+        assert!(!expired.exists());
+        assert!(fresh.exists());
+        assert!(content_path.exists(), "a fresh sidecar still references it");
+    }
+
+    /// expect: a surviving sidecar that cannot be parsed has unknown
+    /// references; content removal stops rather than risking a live image.
+    #[test]
+    fn prune_leaves_content_when_a_surviving_sidecar_is_unreadable() {
+        let dir = tempfile::tempdir().expect("cache dir");
+        let now = std::time::SystemTime::now();
+        let old = now - std::time::Duration::from_secs(40 * 86_400);
+        let max_age = std::time::Duration::from_secs(30 * 86_400);
+        let orphan = dir.path().join(format!("{}.png", hex_name('e')));
+        write_aged(&orphan, b"old orphan", old);
+        let unreadable = dir.path().join(format!("{}.json", hex_name('d')));
+        write_aged(&unreadable, b"{not json", now);
+
+        let outcome = prune_image_cache(dir.path(), max_age, now).expect("prune");
+
+        assert_eq!(outcome.content_removed, 0);
+        assert!(orphan.exists(), "an unknown reference set fails closed");
+        assert!(unreadable.exists());
+    }
+
+    /// expect: a fresh content file whose sidecar has not been written yet
+    /// (or was lost) is not deleted; only aged orphans are collected.
+    #[test]
+    fn prune_collects_only_aged_orphan_content() {
+        let dir = tempfile::tempdir().expect("cache dir");
+        let now = std::time::SystemTime::now();
+        let old = now - std::time::Duration::from_secs(40 * 86_400);
+        let max_age = std::time::Duration::from_secs(30 * 86_400);
+        let fresh = dir.path().join(format!("{}.png", hex_name('f')));
+        write_aged(&fresh, b"in-flight write", now);
+        let aged = dir.path().join(format!("{}.png", hex_name('e')));
+        write_aged(&aged, b"crash orphan", old);
+
+        let outcome = prune_image_cache(dir.path(), max_age, now).expect("prune");
+
+        assert_eq!(outcome.content_removed, 1);
+        assert!(fresh.exists());
+        assert!(!aged.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prune_does_not_follow_symlinks() {
+        let dir = tempfile::tempdir().expect("cache dir");
+        let now = std::time::SystemTime::now();
+        let old = now - std::time::Duration::from_secs(40 * 86_400);
+        let max_age = std::time::Duration::from_secs(30 * 86_400);
+        let target = dir.path().join("target.txt");
+        write_aged(&target, b"outside the cache", old);
+        let link = dir.path().join(format!("{}.json", hex_name('a')));
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+
+        let outcome = prune_image_cache(dir.path(), max_age, now).expect("prune");
+
+        assert_eq!(outcome.sidecars_removed, 0);
+        assert!(link.exists(), "a symlink is not a cache entry");
+        assert_eq!(
+            std::fs::read(&target).expect("target"),
+            b"outside the cache",
+            "retention never follows a symlink"
+        );
+    }
+
+    #[test]
+    fn zero_retention_days_disables_age_eviction() {
+        assert_eq!(retention_max_age(0), None);
+        assert_eq!(
+            retention_max_age(30),
+            Some(std::time::Duration::from_secs(30 * 86_400))
+        );
+    }
+
+    /// expect: the fetch path sweeps before lookup. An expired URL is a miss,
+    /// contacts the network again, and does not serve stale bytes.
+    #[tokio::test]
+    async fn an_expired_entry_is_refetched_instead_of_served_from_cache() {
+        let _lock = crate::ARTIFACTS_ENV_LOCK.lock().await;
+        let artifacts = tempfile::tempdir().expect("artifacts dir");
+        let _env = ArtifactsEnvGuard::set(artifacts.path());
+        reset_cache_prune_guard();
+        let image = ServedImage::start("image/png", png_bytes());
+        let url = image.url("photo.png");
+
+        let first = fetch_image_cached_with_retention(&url, 30)
+            .await
+            .expect("the first fetch");
+        assert!(!first.cached);
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400);
+        for entry in std::fs::read_dir(image_cache_dir().expect("cache dir")).expect("read cache") {
+            let path = entry.expect("entry").path();
+            write_aged(&path, &std::fs::read(&path).expect("read entry"), old);
+        }
+        reset_cache_prune_guard();
+
+        let second = fetch_image_cached_with_retention(&url, 30)
+            .await
+            .expect("the retention fetch");
+
+        assert!(!second.cached, "an expired entry is a miss, not a hit");
+        assert_eq!(image.served.load(Ordering::SeqCst), 2);
+        let files: Vec<_> = std::fs::read_dir(image_cache_dir().expect("cache dir"))
+            .expect("read the cache dir")
+            .collect();
+        assert_eq!(files.len(), 2, "one image file and one fresh sidecar");
+    }
+
+    /// expect: zero disables eviction; the aged entry stays a cache hit and
+    /// no network contact occurs.
+    #[tokio::test]
+    async fn zero_retention_keeps_the_cache_and_serves_a_hit() {
+        let _lock = crate::ARTIFACTS_ENV_LOCK.lock().await;
+        let artifacts = tempfile::tempdir().expect("artifacts dir");
+        let _env = ArtifactsEnvGuard::set(artifacts.path());
+        reset_cache_prune_guard();
+        let image = ServedImage::start("image/png", png_bytes());
+        let url = image.url("photo.png");
+
+        let first = fetch_image_cached_with_retention(&url, 30)
+            .await
+            .expect("the first fetch");
+        assert!(!first.cached);
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400);
+        for entry in std::fs::read_dir(image_cache_dir().expect("cache dir")).expect("read cache") {
+            let path = entry.expect("entry").path();
+            write_aged(&path, &std::fs::read(&path).expect("read entry"), old);
+        }
+        reset_cache_prune_guard();
+
+        let second = fetch_image_cached_with_retention(&url, 0)
+            .await
+            .expect("the retention-disabled fetch");
+
+        assert!(second.cached, "zero keeps the entry as a hit");
+        assert_eq!(image.served.load(Ordering::SeqCst), 1);
     }
 }

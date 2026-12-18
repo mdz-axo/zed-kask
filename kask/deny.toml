@@ -5,6 +5,17 @@
 # (cargo-deny only auto-discovers deny.toml at the workspace root; running
 # bare `cargo deny check` here silently falls back to default config and
 # reports the ignored advisories as errors.)
+#
+# Reviewed 2026-12-18 (security-audit R-01): `cargo deny --config
+# kask/deny.toml check` passes (advisories/bans/licenses/sources ok).
+# `cargo audit` now reports 19 unique advisory IDs:
+# 16 are covered by ignore entries below; RUSTSEC-2026-0523/0524
+# (quinn-proto) and RUSTSEC-2026-0538 (quinn-udp) have no ignore entry and
+# are lockfile-only triage, not matches in the built graph. The zip ignore
+# reasons were refreshed from 2.4.2 to 2.6.1 (pptx-to-md); 8.6.0 (docx-rs)
+# remains the other vulnerable copy and calamine uses patched 9.9.0. Every
+# ignore entry carries its own next re-review (2027-03-17), enforced by
+# kask/scripts/check-deny-review-freshness.sh.
 
 [graph]
 all-features = true
@@ -12,54 +23,55 @@ no-default-features = false
 
 [advisories]
 ignore = [
-    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained but has no safe upgrade; transitive via pulp (← exr ← image ← gpui) and simba (← nalgebra ← manatee git pin). The former utoipa-axum chain is gone. Reviewed 2026-08-04 — re-review 2026-11-04." },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 (Ardia via ed25519-dalek): the vulnerable AVX-512 backend is nightly-only for this version; the repo pins stable 1.100.0 and no curve25519_dalek_backend cfg exists, so the affected backend is not built. Re-review 2027-03-17 or on a toolchain/backend-cfg change." },
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained but has no safe upgrade; transitive via pulp (← exr ← image ← gpui) and simba (← nalgebra ← manatee git pin). The former utoipa-axum chain is gone. Reviewed 2026-12-17 — re-review 2027-03-17." },
     # RUSTSEC-2026-0173 (proc-macro-error2) removed 2026-08-12: cargo-deny reports
     # `advisory-not-detected` and proc-macro-error2 is absent from Cargo.lock
     # (`grep -c 'name = "proc-macro-error2"' Cargo.lock` -> 0). The stacksafe-macro
     # chain it cited no longer pulls it. This was also the line whose doubled quote
     # made the whole config unparsable, so the dead entry was load-bearing for a
     # total policy outage. Re-add only if the advisory is actually detected again.
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained but has no safe upgrade; required transitively by current lopdf and imageproc for PDF/font processing. Reviewed 2026-07-22 — re-review 2026-10-22." },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained but has no safe upgrade; required transitively by current lopdf and imageproc for PDF/font processing. Reviewed 2026-12-17 — re-review 2027-03-17." },
     # Upstream-Zed transitive advisories (verified 2026-08-04: every reverse-dep
     # chain terminates in an upstream Zed crate — rpc, language_models, gpui, agent,
     # xtask, xcb/zed-scap — none introduced by kask crates). Track upstream for
-    # fixes. Re-review the whole block 2026-11-04 (run: cargo deny --config
+    # fixes. Re-review the whole block 2027-03-17 (run: cargo deny --config
     # kask/deny.toml check advisories; drop any `advisory-not-detected` entries).
     # RUSTSEC-2023-0071 (rsa) removed 2026-12-16: cargo-deny reports it
     # advisory-not-detected in the resolved graph. Re-add only if detected.
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained; transitive via xtask (merge/gh-workflow). Not kask-introduced." },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained; transitive via xtask (merge/gh-workflow). Not kask-introduced. Re-review 2027-03-17." },
     # RUSTSEC-2024-0384 (instant) removed 2026-12-04: absent from the
     # resolved graph; re-add only if cargo-deny detects it again.
-    { id = "RUSTSEC-2025-0052", reason = "async-std discontinued; transitive via runtimelib (upstream). Not kask-introduced." },
-    { id = "RUSTSEC-2025-0141", reason = "bincode 1.x unmaintained; transitive via upstream zed crate. Not kask-introduced." },
-    { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile unmaintained; transitive via rustls 0.21 (upstream aws-smithy chain). Not kask-introduced." },
+    { id = "RUSTSEC-2025-0052", reason = "async-std discontinued; transitive via runtimelib (upstream). Not kask-introduced. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2025-0141", reason = "bincode 1.x unmaintained; transitive via upstream zed crate. Not kask-introduced. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile unmaintained; transitive via rustls 0.21 (upstream aws-smithy chain). Not kask-introduced. Re-review 2027-03-17." },
     # NOTE (2026-08-12, kali-audit pass 7): the reason strings on this cluster
     # were mutually swapped — corrected against ~/.cargo/advisory-db
     # (`package =` field of each advisory).
-    { id = "RUSTSEC-2026-0058", reason = "tokio-io unmaintained (advisory-db: package = tokio-io); transitive via futures-util (upstream). Not kask-introduced." },
+    { id = "RUSTSEC-2026-0058", reason = "tokio-io unmaintained (advisory-db: package = tokio-io); transitive via futures-util (upstream). Not kask-introduced. Re-review 2027-03-17." },
     # quick-xml DoS pair (patched >= 0.41.0). The kask-owned XLSX path (corpus via
     # calamine 0.36 -> quick-xml 0.41.0) IS patched. These ignores
     # cover the four sub-0.41 copies that remain transitively: 0.39.3 (zbus_xml <-
     # atspi <- accesskit_unix <- gpui_linux), 0.38.3 (agent + mermaid_render
     # dev-deps), 0.37.5 (wayland-scanner), 0.30.0 (xcb build-dep). The 0.39.3 copy
     # is reachable from the Linux GUI path, not only dev-deps — re-check when
-    # upstream accesskit/zbus bump. Re-review 2026-11-04.
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml quadratic duplicate-attribute check (advisory-db: package = quick-xml, patched >= 0.41.0); four sub-0.41 copies remain transitively via upstream chains. kask corpus path is on 0.41.0. Not kask-introduced." },
-    { id = "RUSTSEC-2026-0195", reason = "quick-xml unbounded namespace-declaration allocation in NsReader (advisory-db: package = quick-xml, patched >= 0.41.0); same four transitive copies as 2026-0194. kask corpus path is on 0.41.0. Not kask-introduced." },
+    # upstream accesskit/zbus bump. Re-review 2027-03-17.
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml quadratic duplicate-attribute check (advisory-db: package = quick-xml, patched >= 0.41.0); four sub-0.41 copies remain transitively via upstream chains. kask corpus path is on 0.41.0. Not kask-introduced. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml unbounded namespace-declaration allocation in NsReader (advisory-db: package = quick-xml, patched >= 0.41.0); same four transitive copies as 2026-0194. kask corpus path is on 0.41.0. Not kask-introduced. Re-review 2027-03-17." },
     # RUSTSEC-2026-0206 (rustybuzz) removed 2026-12-04: absent from the
     # resolved graph; re-add only if cargo-deny detects it again.
     # Surfaced 2026-08-12 once the config parse error on line 16 was fixed — the
     # doubled quote had made cargo-deny abort before reading ANY rule, so this
     # whole file was inert. Every chain below was verified with `cargo tree -i`
     # to terminate in an upstream Zed crate; none is kask-introduced. These are
-    # ignores pending an upstream bump, NOT accepted risk. Re-review 2026-11-04.
+    # ignores pending an upstream bump, NOT accepted risk. Re-review 2027-03-17.
     # 2026-10-27 upstream sync: RUSTSEC-2026-0204 (crossbeam-epoch) dropped —
     # upstream bumped to the patched version, so the ignore entry went unmatched.
-    { id = "RUSTSEC-2026-0253", reason = "lru 0.16.4 potential use-after-free in LruCache::pop; DEV-dependency of upstream crates/agent_ui only — not in the shipped graph. Patched >=0.18.2. Not kask-introduced." },
+    { id = "RUSTSEC-2026-0253", reason = "lru 0.16.4 potential use-after-free in LruCache::pop; DEV-dependency of upstream crates/agent_ui only — not in the shipped graph. Patched >=0.18.2. Not kask-introduced. Re-review 2027-03-17." },
     # 2026-11-20 upstream sync: dropped 7 unmatched advisories resolved by
     # upstream bumps (RUSTSEC-2025-0057 fxhash, RUSTSEC-2026-0386 tokio,
     # RUSTSEC-2026-0414/0433 pulldown-cmark, RUSTSEC-2026-0422/0423/0424 wasmtime).
-    { id = "RUSTSEC-2026-0391", reason = "zstd-safe stream encoder/decoder context carry-over between abandoned streams; upstream graph (rope/compression paths). Not kask-introduced." },
+    { id = "RUSTSEC-2026-0391", reason = "zstd-safe stream encoder/decoder context carry-over between abandoned streams; upstream graph (rope/compression paths). Not kask-introduced. Re-review 2027-03-17." },
     # 2026-12-04 stale-ignore cleanup: RUSTSEC-2026-0398/0403 (zstd-safe)
     # and RUSTSEC-2026-0410 (zstd-sys) are patched in the locked graph
     # (zstd-safe 7.4.0, zstd-sys 2.2.0+zstd.1.6.0). The R6 zstd-safe 7.3.0
@@ -75,34 +87,34 @@ ignore = [
     # RUSTSEC-2026-0105 (core2), RUSTSEC-2026-0523/0524 (quinn-proto),
     # RUSTSEC-2026-0538 (quinn-udp). Re-check if a dependency path appears.
     # (No ignore entries — comments only.)
-    { id = "RUSTSEC-2026-0420", reason = "wasmtime-wasi wasip3 UDP send address confusion; upstream wasm extension host. Not kask-introduced; pending upstream bump." },
-    { id = "RUSTSEC-2026-0429", reason = "zip ZipArchive::extract aborts on a symlink entry with a large declared size; same two copies (8.6.0 via docx-rs, 2.4.2 via pptx-to-md) and same read-only corpus document-conversion usage as the 0367–0369 zip trio — extract() is never called. Not kask-introduced." },
+    { id = "RUSTSEC-2026-0420", reason = "wasmtime-wasi wasip3 UDP send address confusion; upstream wasm extension host. Not kask-introduced; pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0429", reason = "zip ZipArchive::extract aborts on a symlink entry with a large declared size; same two vulnerable copies (8.6.0 via docx-rs, 2.6.1 via pptx-to-md) and same read-only corpus document-conversion usage as the 0367–0369 zip trio; calamine uses patched 9.9.0 — extract() is never called. Not kask-introduced. Re-review 2027-03-17." },
     # calamine 0.39.0 (2026-12-03) patches both RUSTSEC-2026-0436 (CFB/OLE2)
     # and RUSTSEC-2026-0628 (.xls/.xlsb/.ods record parsers); the former 0436
     # ignore is retired with the bump. Corpus conversion tests pass on 0.39.0.
-    { id = "RUSTSEC-2026-0441", reason = "pin-utils unmaintained with no safe upgrade; transitive via upstream graph. Not kask-introduced." },
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils unmaintained with no safe upgrade; transitive via upstream graph. Not kask-introduced. Re-review 2027-03-17." },
     # 2026-11-20 upstream sync: newly published advisories triaged per repo
     # convention (pending upstream/dependency bumps, not accepted risk).
-    { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys 0.30.1 via rusqlite 0.32 (SQLCipher bundled build); pending rusqlite/libsqlite3-sys upgrade." },
+    { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys 0.30.1 via rusqlite 0.32 (SQLCipher bundled build); pending rusqlite/libsqlite3-sys upgrade. Re-review 2027-03-17." },
     # RUSTSEC-2026-0486 (rustix) removed 2026-12-16: cargo-deny reports it
     # advisory-not-detected in the resolved graph. Re-add only if detected.
-    { id = "RUSTSEC-2026-0533", reason = "ammonia 4.1.8 SVG/MathML mutation XSS; transitive under all-features. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0542", reason = "humantime 2.3.0 unmaintained; transitive via upstream pet/env_logger. Not kask-introduced." },
-    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained; workspace-wide upstream dependency. Not kask-introduced." },
-    { id = "RUSTSEC-2026-0545", reason = "zip AES authentication code check on empty/truncated entries; same read-only corpus usage as 0367–0369 — extract()/AES not used. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0546", reason = "zip ZipArchive::extract symlink traversal; same read-only corpus usage as 0367–0369 — extract() is never called. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0547", reason = "zip legacy Shrink/Reduce/Implode preallocation; same read-only corpus usage as 0367–0369. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0548", reason = "zip ZipStreamReader local-header name mismatch; same read-only corpus usage as 0367–0369 — ZipStreamReader not used. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0574", reason = "heapless 0.9.2 FindMutView::pop UAF; transitive via cdk/embedded graph, FindMutView not called. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0575", reason = "heapless 0.9.2 Spsc::peek ordering; transitive via cdk/embedded graph, Spsc not used. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0576", reason = "heapless 0.9.2 IndexMap::truncate; transitive via cdk/embedded graph. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0577", reason = "heapless 0.9.2 panicking Drop UB; transitive via cdk/embedded graph. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0578", reason = "heapless 0.9.2 SortedLinkedList::zeroize; transitive via cdk/embedded graph. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0579", reason = "heapless 0.9.2 Deque TryFrom; transitive via cdk/embedded graph. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0580", reason = "heapless 0.9.2 treiber stack race; transitive via cdk/embedded graph. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0581", reason = "heapless 0.9.2 Deque::make_contiguous; transitive via cdk/embedded graph. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0582", reason = "heapless 0.9.2 IndexMap::insert u16::MAX; transitive via cdk/embedded graph. Pending upstream bump." },
-    { id = "RUSTSEC-2026-0587", reason = "wasmtime-wasi 48.0.7 Windows drive-prefixed path escape; Linux-only fork, upstream wasm extension host. Pending upstream bump." },
+    { id = "RUSTSEC-2026-0533", reason = "ammonia 4.1.8 SVG/MathML mutation XSS; transitive under all-features. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0542", reason = "humantime 2.3.0 unmaintained; transitive via upstream pet/env_logger. Not kask-introduced. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained; workspace-wide upstream dependency. Not kask-introduced. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0545", reason = "zip AES authentication code check on empty/truncated entries; same read-only corpus usage as 0367–0369 — extract()/AES not used. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0546", reason = "zip ZipArchive::extract symlink traversal; same read-only corpus usage as 0367–0369 — extract() is never called. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0547", reason = "zip legacy Shrink/Reduce/Implode preallocation; same read-only corpus usage as 0367–0369. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0548", reason = "zip ZipStreamReader local-header name mismatch; same read-only corpus usage as 0367–0369 — ZipStreamReader not used. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0574", reason = "heapless 0.9.2 FindMutView::pop UAF; transitive via cdk/embedded graph, FindMutView not called. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0575", reason = "heapless 0.9.2 Spsc::peek ordering; transitive via cdk/embedded graph, Spsc not used. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0576", reason = "heapless 0.9.2 IndexMap::truncate; transitive via cdk/embedded graph. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0577", reason = "heapless 0.9.2 panicking Drop UB; transitive via cdk/embedded graph. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0578", reason = "heapless 0.9.2 SortedLinkedList::zeroize; transitive via cdk/embedded graph. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0579", reason = "heapless 0.9.2 Deque TryFrom; transitive via cdk/embedded graph. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0580", reason = "heapless 0.9.2 treiber stack race; transitive via cdk/embedded graph. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0581", reason = "heapless 0.9.2 Deque::make_contiguous; transitive via cdk/embedded graph. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0582", reason = "heapless 0.9.2 IndexMap::insert u16::MAX; transitive via cdk/embedded graph. Pending upstream bump. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0587", reason = "wasmtime-wasi 48.0.7 Windows drive-prefixed path escape; Linux-only fork, upstream wasm extension host. Pending upstream bump. Re-review 2027-03-17." },
     # Triage pass 2026-10-25 (the operator pulled the re-review ahead): after
     # patch-bumping everything fixable in-range (ammonia 4.2.4, rustls 0.23.46
     # + rustls-webpki 0.103.16, rtrb 0.3.5, tokio, wasmtime/wasmtime-wasi 48.0.7,
@@ -111,14 +123,14 @@ ignore = [
     # document-conversion chain — which reads containers and never calls the
     # vulnerable extract() path) and advisories with no released upstream fix
     # plus one unmaintained crate. All tracked, NOT accepted risk — re-review
-    # 2026-11-04.
-    { id = "RUSTSEC-2026-0367", reason = "zip preserves SUID/SGID bits during extraction; two copies (8.6.0 via docx-rs, 2.4.2 via pptx-to-md), kask-reachable through hkask-mcp-corpus's document-conversion chain, which reads zip containers and never calls the vulnerable extract(); major-only fix (>=9.0.0) pending upstream adoption by the doc-conversion crates." },
-    { id = "RUSTSEC-2026-0368", reason = "zip extract creates symlinks with attacker-controlled targets outside the destination; same two copies and same read-only corpus usage as 2026-0367; major-only fix pending upstream." },
-    { id = "RUSTSEC-2026-0369", reason = "zip extract applies Unix permissions through unconfined symlink targets; same two copies and read-only corpus usage; major-only fix pending upstream." },
-    { id = "RUSTSEC-2026-0370", reason = "zvariant advisory, no released fix upstream (cargo-deny: no safe upgrade available; 5.15.1 is the latest 5.x); zbus accessibility stack transitive via upstream gpui-linux. Tracked upstream — re-review when a patched release lands." },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names advisory, no released fix upstream; same zbus accessibility stack via upstream gpui-linux. Tracked upstream." },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive advisory, no released fix upstream; same zbus accessibility stack. Tracked upstream." },
-    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml unmaintained with no safe upgrade; transitive via upstream atspi/accesskit (gpui-linux). Not kask-introduced." },
+    # 2027-03-17.
+    { id = "RUSTSEC-2026-0367", reason = "zip preserves SUID/SGID bits during extraction; two vulnerable copies (8.6.0 via docx-rs, 2.6.1 via pptx-to-md); calamine uses patched 9.9.0; both vulnerable copies are kask-reachable through hkask-mcp-corpus's document-conversion chain, which reads zip containers and never calls the vulnerable extract(); major-only fix (>=9.0.0) pending upstream adoption by the doc-conversion crates. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0368", reason = "zip extract creates symlinks with attacker-controlled targets outside the destination; same two copies and same read-only corpus usage as 2026-0367; major-only fix pending upstream. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0369", reason = "zip extract applies Unix permissions through unconfined symlink targets; same two copies and read-only corpus usage; major-only fix pending upstream. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant advisory, no released fix upstream (cargo-deny: no safe upgrade available; 5.15.1 is the latest 5.x); zbus accessibility stack transitive via upstream gpui-linux. Tracked upstream — re-review when a patched release lands. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names advisory, no released fix upstream; same zbus accessibility stack via upstream gpui-linux. Tracked upstream. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive advisory, no released fix upstream; same zbus accessibility stack. Tracked upstream. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml unmaintained with no safe upgrade; transitive via upstream atspi/accesskit (gpui-linux). Not kask-introduced. Re-review 2027-03-17." },
 # face_id and nom-exif lack Cargo.toml license fields but are functionally
 # permissive (face_id: BSD-style, nom-exif: MIT — verified via repo LICENSE files).
 #

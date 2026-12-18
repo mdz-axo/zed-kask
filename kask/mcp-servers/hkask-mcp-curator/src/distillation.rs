@@ -800,8 +800,9 @@ pub(crate) async fn distill_store(
                     break;
                 }
             };
-            // Recover model-corrupted evidence IDs against the batch's actual
-            // turn IDs before validating and preparing the durable records.
+            // Recover model-formatted and character-corrupted evidence IDs
+            // against the batch's actual turn IDs before validating and
+            // preparing the durable records.
             for candidate in &mut candidates {
                 recover_evidence_ids(candidate, batch);
             }
@@ -887,6 +888,13 @@ pub(crate) async fn distill_store(
                 }),
                 webid,
             )
+            // Write invariant 7: tagged as written — a platform record of one
+            // execution of the distillation procedure (process axis).
+            .with_ontology(hkask_types::HMemOntology::process(
+                "distillation",
+                "distilled_through",
+                "curator-mcp:distillation",
+            ))
             .with_confidence(hkask_types::Confidence::new(0.5))
             .with_visibility(hkask_types::Visibility::Private)
             // A platform record of what was processed — not a synthesis.
@@ -1089,22 +1097,42 @@ fn parse_lessons(text: &str) -> Result<Vec<LessonCandidate>, LessonParseError> {
 }
 
 /// Recover model-corrupted evidence IDs against the batch's actual turn IDs.
-/// The model corrupts UUIDs at the character level (dropped hyphens, truncated
-/// groups — observed ~1.3% of lessons, e.g. `4d56f468f7` for a 36-char id).
-/// A recovery replaces the corrupted id
-/// only when exactly one turn id in the batch is within
-/// [`EVIDENCE_RECOVERY_MAX_DISTANCE`] edits — an ambiguous or absent
+///
+/// The extraction prompt exposes each passage as `{"h_mem_id": "<uuid>", ...}`.
+/// A model may echo the JSON key as a label on the value
+/// (`h_mem_id:<uuid>`); strip exactly that known wrapper first. The model also
+/// corrupts UUIDs at the character level (dropped hyphens, truncated groups —
+/// observed ~1.3% of lessons, e.g. `4d56f468f7` for a 36-char id). A recovery
+/// replaces the corrupted id only when exactly one turn id in the batch is
+/// within [`EVIDENCE_RECOVERY_MAX_DISTANCE`] edits — an ambiguous or absent
 /// match leaves the id untouched and validation rejects as before.
+///
+/// The returned payload is still only an untrusted candidate:
+/// `prepare_lesson` must parse it as a UUID and resolve it to a turn in this
+/// batch before any lesson can publish.
+fn evidence_id_payload(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    match trimmed.strip_prefix("h_mem_id:") {
+        Some(payload) => payload.trim(),
+        None => trimmed,
+    }
+}
+
 fn recover_evidence_ids(candidate: &mut LessonCandidate, batch: &[&HMem]) {
     for evidence in &mut candidate.evidence {
-        if evidence.parse::<hkask_storage::HMemId>().is_ok() {
+        let payload = evidence_id_payload(evidence);
+        if payload.parse::<hkask_storage::HMemId>().is_ok() {
+            if evidence.as_str() != payload {
+                let canonical = payload.to_string();
+                *evidence = canonical;
+            }
             continue;
         }
         let mut recovered: Option<String> = None;
         let mut match_count = 0usize;
         for turn in batch {
             let id = turn.id.to_string();
-            if levenshtein(evidence, &id) <= EVIDENCE_RECOVERY_MAX_DISTANCE {
+            if levenshtein(payload, &id) <= EVIDENCE_RECOVERY_MAX_DISTANCE {
                 match_count += 1;
                 recovered = Some(id);
             }
@@ -1123,8 +1151,8 @@ fn recover_evidence_ids(candidate: &mut LessonCandidate, batch: &[&HMem]) {
 }
 
 /// Levenshtein edit distance (insert/delete/substitute) over chars.
-/// Evidence ids are ≤ 36 chars, so the two-row DP is trivially cheap —
-/// no early-exit cleverness.
+/// Canonical turn ids are 36-char UUIDs; the two-row DP is bounded by the
+/// candidate payload length times 36.
 fn levenshtein(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
@@ -1330,7 +1358,16 @@ fn prepare_lesson(
         .with_visibility(hkask_types::Visibility::Shared)
         // FR-4 (D-2): the batch-derived mark folded with cited chunk provenance.
         .with_inference_provenance(effective_provenance)
-        .with_dimension(hkask_types::Dimension::Why);
+        // Write invariant 7: tagged as written — a distilled assertion (state
+        // axis) sourced from the thread it distilled, answering why.
+        .with_ontology(
+            hkask_types::HMemOntology::state(
+                hkask_bridge_ontology::sepio::ASSERTION,
+                Vec::new(),
+                format!("curator-mcp:distillation:{thread_id}"),
+            )
+            .with_dimension(hkask_types::Dimension::Why),
+        );
     let Some(recall_text) = hkask_memory::semantic_passage_for_h_mem(&h_mem) else {
         tracing::warn!(
             target: "hkask.mcp.curator.distillation",
@@ -1424,7 +1461,7 @@ fn build_distillation_prompt(
          commit, version, or verification date. Mark it mutable_state=true and \
          carry those values in state_provenance; otherwise omit it. Durable \
          lessons use mutable_state=false and state_provenance=null. Each lesson \
-         must cite at least one h_mem_id from the passages above as evidence.\n\n\
+         must cite at least one passage UUID from the h_mem_id values above as evidence. Evidence array values are BARE UUID strings only — never include the `h_mem_id:` key or any other prefix.\n\n\
          Return ONLY a JSON array, no prose, no code fences:\n\
          [{{\"entity\": \"<short-stable-subject-slug — lowercase [a-z0-9-]: no spaces, no pipes, no uppercase>\", \
          \"attribute\": \"<what-is-remembered — the same canonical slug form>\", \
@@ -1510,7 +1547,7 @@ pub(crate) mod tests {
         webid: WebID,
     ) -> hkask_storage::HMemId {
         // The real chunk shape: a plain string with role prefixes inline.
-        let h_mem = HMem::new(
+        let h_mem = HMem::new_fixture(
             &format!("{SHARED_TURN_PREFIX}{thread_id}"),
             "chunk:0",
             serde_json::json!(format!("user: {user_input}\n\nassistant: {agent_response}")),
@@ -2197,7 +2234,7 @@ pub(crate) mod tests {
         let now = chrono::Utc::now();
         let turns = seed_turns(&store, "t-duplicate-markers", 1, webid, now);
         for offset in [700, 650] {
-            let mut watermark = HMem::new(
+            let mut watermark = HMem::new_fixture(
                 "curator:distilled:t-duplicate-markers",
                 "distilled_through",
                 serde_json::json!({
@@ -2424,7 +2461,7 @@ pub(crate) mod tests {
         );
         store
             .store(
-                HMem::new(
+                HMem::new_fixture(
                     "stable-publication-contract",
                     "key-reuse",
                     serde_json::json!({
@@ -2506,7 +2543,7 @@ pub(crate) mod tests {
         // ingest writes for a D100-marked thread. The mark must taint the
         // lesson distilled from it.
         let private_turn = {
-            let h_mem = HMem::new(
+            let h_mem = HMem::new_fixture(
                 &format!("{SHARED_TURN_PREFIX}t-private-origin"),
                 "chunk:0",
                 serde_json::json!(
@@ -2564,7 +2601,7 @@ pub(crate) mod tests {
         let webid = WebID::from_persona(b"curator");
         let now = chrono::Utc::now();
         let private_turn = {
-            let h_mem = HMem::new(
+            let h_mem = HMem::new_fixture(
                 &format!("{SHARED_TURN_PREFIX}t-private-model"),
                 "chunk:0",
                 serde_json::json!("user: private work\n\nassistant: a private lesson follows"),
@@ -2621,7 +2658,7 @@ pub(crate) mod tests {
         let webid = WebID::from_persona(b"curator");
         let now = chrono::Utc::now();
         {
-            let h_mem = HMem::new(
+            let h_mem = HMem::new_fixture(
                 &format!("{SHARED_TURN_PREFIX}t-private-skip"),
                 "chunk:0",
                 serde_json::json!("user: more private work\n\nassistant: another private lesson"),
@@ -2836,6 +2873,72 @@ pub(crate) mod tests {
         );
     }
 
+    /// The extractor sees passage objects keyed by `h_mem_id` and may echo
+    /// that key as a prefix on the UUID value. Recovery must unwrap exactly
+    /// this model-added label before matching against the batch; validation
+    /// still resolves the resulting bare UUID against the batch membership
+    /// gate, so a prefixed out-of-batch UUID stays rejected.
+    #[tokio::test]
+    async fn h_mem_id_prefixed_evidence_is_unwrapped_against_the_batch() {
+        let store = test_store();
+        let webid = WebID::from_persona(b"curator");
+        let now = chrono::Utc::now();
+        let turns = seed_turns(&store, "t-prefixed-evidence", 2, webid, now);
+        let prefixed = format!("h_mem_id:{}", turns[0]);
+        let prefixed_out_of_batch = "h_mem_id:00000000-0000-0000-0000-000000000000".to_string();
+        assert!(prefixed.parse::<hkask_storage::HMemId>().is_err());
+        let response = serde_json::json!([
+            {
+                "entity": "prefixed-evidence-entity",
+                "attribute": "prefixed-evidence-attribute",
+                "text": "lesson whose citation carries the JSON key as a prefix",
+                "evidence": [prefixed],
+                "mutable_state": false,
+                "state_provenance": null,
+            },
+            {
+                "entity": "prefixed-out-of-batch-entity",
+                "attribute": "prefixed-evidence-attribute",
+                "text": "lesson whose prefixed citation is outside the batch",
+                "evidence": [prefixed_out_of_batch],
+                "mutable_state": false,
+                "state_provenance": null,
+            }
+        ])
+        .to_string();
+        let port = scripted_port(response);
+        let outcome = distill_default(&store, &port, webid, now).await;
+        assert_eq!(
+            outcome.lessons_inserted, 1,
+            "the in-batch prefixed citation must be recovered and inserted: {outcome:?}"
+        );
+        assert_eq!(
+            outcome.lessons_skipped, 1,
+            "the out-of-batch prefixed citation must stay rejected: {outcome:?}"
+        );
+        let stored = store
+            .h_mems_by_entity_prefix("prefixed-evidence-entity")
+            .expect("query");
+        assert_eq!(stored.len(), 1);
+        let evidence = stored[0]
+            .value
+            .get("evidence")
+            .and_then(|value| value.as_array())
+            .expect("evidence array");
+        assert_eq!(
+            evidence[0].as_str().expect("evidence id"),
+            turns[0].to_string(),
+            "the stored lesson must cite the bare canonical turn id"
+        );
+        assert!(
+            store
+                .h_mems_by_entity_prefix("prefixed-out-of-batch-entity")
+                .expect("query out-of-batch entity")
+                .is_empty(),
+            "prefix normalization must not bypass the batch-membership gate"
+        );
+    }
+
     #[tokio::test]
     async fn distillation_pass_inserts_lessons_and_watermark() {
         let store = test_store();
@@ -2897,7 +3000,7 @@ pub(crate) mod tests {
         );
         // Seed the store with the lesson a previous pass (or another
         // thread's distillation) already published.
-        let existing = HMem::new(
+        let existing = HMem::new_fixture(
             "user-preference-fix-first",
             "action-orientation",
             serde_json::json!({
@@ -3144,7 +3247,7 @@ pub(crate) mod tests {
         // Pre-existing memories the pass must not touch.
         for entity in ["company:aapl", "company:msft", "note:keep"] {
             store
-                .store(HMem::new(
+                .store(HMem::new_fixture(
                     entity,
                     "fact",
                     serde_json::json!("stable"),
@@ -3370,7 +3473,7 @@ pub(crate) mod tests {
     #[test]
     fn distillation_prompt_reads_chunk_text_as_content() {
         let webid = hkask_types::WebID::new();
-        let h_mem = HMem::new(
+        let h_mem = HMem::new_fixture(
             "curator:thread:t1",
             "chunk:0",
             serde_json::json!("user: please review the design"),
@@ -4023,7 +4126,7 @@ pub(crate) mod tests {
         // MAX_TURNS_PER_PROMPT = 12, so Batch 1 = [0..12] (PrivateInference)
         // and Batch 2 = [12] (PublicProvider).
         for idx in 0..13usize {
-            let mut h_mem = HMem::new(
+            let mut h_mem = HMem::new_fixture(
                 &format!("{SHARED_TURN_PREFIX}t-mixed-batches"),
                 &format!("chunk:{idx}"),
                 serde_json::json!(format!("user: turn {idx}\n\nassistant: reply {idx}")),
@@ -4129,7 +4232,7 @@ pub(crate) mod tests {
         assert_eq!(first.threads_distilled, 1, "{first:?}");
 
         // Written after the pass, but with the watermark's exact timestamp.
-        let mut turn_b = HMem::new(
+        let mut turn_b = HMem::new_fixture(
             &format!("{SHARED_TURN_PREFIX}t-boundary"),
             "chunk:1",
             serde_json::json!("user: second\n\nassistant: reply"),
@@ -4199,7 +4302,7 @@ pub(crate) mod tests {
         let now = chrono::Utc::now();
         let boundary = now - chrono::Duration::seconds(600);
 
-        let mut legacy = HMem::new(
+        let mut legacy = HMem::new_fixture(
             &format!("{WATERMARK_PREFIX}t-legacy"),
             "distilled_through",
             serde_json::json!({"through": boundary.to_rfc3339(), "turns": 1}),
@@ -4209,7 +4312,7 @@ pub(crate) mod tests {
         store.store(legacy).expect("seed legacy watermark");
 
         let turn_a = turn_h_mem(&store, "t-legacy", "first", "reply", boundary, webid);
-        let mut turn_b = HMem::new(
+        let mut turn_b = HMem::new_fixture(
             &format!("{SHARED_TURN_PREFIX}t-legacy"),
             "chunk:1",
             serde_json::json!("user: second\n\nassistant: reply"),
@@ -4279,7 +4382,7 @@ pub(crate) mod tests {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
         let now = chrono::Utc::now();
-        let mut private_turn = HMem::new(
+        let mut private_turn = HMem::new_fixture(
             &format!("{SHARED_TURN_PREFIX}t-private-cloud-refusal"),
             "chunk:0",
             serde_json::json!("user: confidential note\n\nassistant: private reply"),
@@ -4333,7 +4436,7 @@ pub(crate) mod tests {
         ] {
             let ok_store = test_store();
             let thread = format!("t-allowed-{}", allowed.replace(['/', '.', ':', '_'], "-"));
-            let mut turn = HMem::new(
+            let mut turn = HMem::new_fixture(
                 &format!("{SHARED_TURN_PREFIX}{thread}"),
                 "chunk:0",
                 serde_json::json!("user: local note\n\nassistant: local reply"),
@@ -4389,7 +4492,7 @@ pub(crate) mod tests {
         // for thread "t-toggle".
         store
             .store(
-                HMem::new(
+                HMem::new_fixture(
                     "secret-private-slug",
                     "secret-attr",
                     serde_json::json!({
@@ -4405,7 +4508,7 @@ pub(crate) mod tests {
             .expect("seed private prior lesson");
         store
             .store(
-                HMem::new(
+                HMem::new_fixture(
                     "public-prior-slug",
                     "public-attr",
                     serde_json::json!({
@@ -4422,7 +4525,7 @@ pub(crate) mod tests {
         // Batch 1 (12 chunks, chunk 0 PrivateInference) + Batch 2 (1 chunk, PublicProvider).
         let mut batch1_private_id = None;
         for idx in 0..13usize {
-            let mut chunk = HMem::new(
+            let mut chunk = HMem::new_fixture(
                 &format!("{SHARED_TURN_PREFIX}t-toggle"),
                 &format!("chunk:{idx}"),
                 serde_json::json!(format!("user: msg {idx}\n\nassistant: ans {idx}")),
@@ -4493,7 +4596,7 @@ pub(crate) mod tests {
         let webid = WebID::from_persona(b"curator");
         let now = chrono::Utc::now();
 
-        let private_secret = HMem::new(
+        let private_secret = HMem::new_fixture(
             "skill_use_issue:secret-skill",
             "tool_failure:secret",
             serde_json::json!({

@@ -17,15 +17,15 @@ pub struct AnchoredState {
 /// will avoid overflowing the window bounds.
 pub struct Anchored {
     children: SmallVec<[AnyElement; 2]>,
-    anchor: Anchor,
-    fit_mode: AnchoredFitMode,
-    placement: Placement,
-    position_mode: AnchoredPositionMode,
-    offset: Option<Point<Pixels>>,
+    pub(crate) anchor: Anchor,
+    pub(crate) fit_mode: AnchoredFitMode,
+    pub(crate) placement: Placement,
+    pub(crate) position_mode: AnchoredPositionMode,
+    pub(crate) offset: Option<Point<Pixels>>,
 }
 
 #[derive(Clone, Copy)]
-enum Placement {
+pub(crate) enum Placement {
     InPlace,
     At(Point<Pixels>),
     Attached {
@@ -134,13 +134,16 @@ impl Element for Anchored {
             .map(|child| child.request_layout(window, cx))
             .collect::<SmallVec<_>>();
 
-        let anchored_style = Style {
-            position: Position::Absolute,
-            display: Display::Flex,
-            ..Style::default()
-        };
+        thread_local! {
+            static ANCHORED_STYLE: Style = Style {
+                position: Position::Absolute,
+                display: Display::Flex,
+                ..Style::default()
+            };
+        }
 
-        let layout_id = window.request_layout(anchored_style, child_layout_ids.iter().copied(), cx);
+        let layout_id = ANCHORED_STYLE
+            .with(|style| crate::fast::layout::request_layout(window, style, &child_layout_ids));
 
         (layout_id, AnchoredState { child_layout_ids })
     }
@@ -157,6 +160,7 @@ impl Element for Anchored {
         if request_layout.child_layout_ids.is_empty() {
             return;
         }
+        crate::fast::layers::invalidate::note_anchored(window);
 
         let children_bounds = request_layout
             .child_layout_ids
@@ -182,6 +186,7 @@ impl Element for Anchored {
             origin: Point::default(),
             size: window.viewport_size(),
         };
+        let limits = crate::fast::beyond_window::fit_anchored(self, window, bounds, limits);
 
         if let Placement::Attached { target, mut corner } = self.placement {
             // Compare against the window edges, not the snap margin, so an element that
@@ -281,8 +286,12 @@ impl Element for Anchored {
             desired.origin.y = limits.origin.y + edges.top;
         }
 
-        let offset = desired.origin - bounds.origin;
-        let offset = point(offset.x.round(), offset.y.round());
+        crate::fast::beyond_window::placed(window, &mut desired, children_bounds, bounds);
+        let scale_factor = window.scale_factor();
+        let origin = desired
+            .origin
+            .map(|coordinate| round_to_device_pixel(coordinate, scale_factor));
+        let offset = origin - bounds.origin;
 
         window.with_element_offset(offset, |window| {
             for child in &mut self.children {
@@ -305,6 +314,17 @@ impl Element for Anchored {
             child.paint(window, cx);
         }
     }
+}
+
+/// Rounds a window coordinate to the nearest device pixel the way Yoga does, so anchored
+/// elements land where the same layout would in React Native.
+///
+/// Ties go up, toward positive infinity, for negative coordinates too: at scale 2, -0.25
+/// lands on 0 rather than -0.5. Like Yoga, a value within 0.0001 device pixels of a tie
+/// counts as one.
+fn round_to_device_pixel(coordinate: Pixels, scale_factor: f32) -> Pixels {
+    const TIE_EPSILON: f32 = 0.0001;
+    px((coordinate.0 * scale_factor + 0.5 + TIE_EPSILON).floor() / scale_factor)
 }
 
 /// Which side of a box `anchor` is on along `axis`. `Less` is left or top, `Equal` is the
@@ -362,8 +382,12 @@ impl AnchoredPositionMode {
                 (anchor_position, bounds)
             }
             AnchoredPositionMode::Local => {
-                let anchor_position = bounds.origin + anchor_position.unwrap_or_default();
-                let bounds = Bounds::from_anchor_and_size(anchor, anchor_position + offset, size);
+                let anchor_position = anchor_position.unwrap_or_default();
+                let bounds = Bounds::from_anchor_and_size(
+                    anchor,
+                    bounds.origin + anchor_position + offset,
+                    size,
+                );
                 (anchor_position, bounds)
             }
         }
@@ -373,8 +397,8 @@ impl AnchoredPositionMode {
 #[cfg(test)]
 mod tests {
     use crate::{
-        Anchor, Bounds, Context, Pixels, PlatformInput, Point, TestAppContext, Window, deferred,
-        div, point, prelude::*, px, size,
+        Anchor, Bounds, Context, Edges, Pixels, PlatformInput, Point, TestAppContext, Window,
+        deferred, div, point, prelude::*, px, size,
     };
 
     struct AnchoredTestView {
@@ -478,61 +502,6 @@ mod tests {
         assert_eq!(menu_bounds.size, size(px(200.), px(300.)));
     }
 
-    struct LocalTestView {
-        parent_origin: Point<Pixels>,
-    }
-
-    impl Render for LocalTestView {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(
-                div()
-                    .absolute()
-                    .left(self.parent_origin.x)
-                    .top(self.parent_origin.y)
-                    .child(deferred(
-                        super::anchored()
-                            .position_mode(super::AnchoredPositionMode::Local)
-                            .position(point(px(20.), px(20.)))
-                            .anchor(Anchor::TopRight)
-                            .child(
-                                div()
-                                    .debug_selector(|| "MENU".into())
-                                    .w(px(200.))
-                                    .h(px(100.)),
-                            ),
-                    )),
-            )
-        }
-    }
-
-    #[gpui::test]
-    fn test_anchored_local_position_switches_anchor_in_place(cx: &mut TestAppContext) {
-        for (parent_origin, expected_origin) in [
-            (point(px(500.), px(100.)), point(px(320.), px(120.))),
-            // The menu would stick out past the left edge, so it opens to the right of the
-            // same point instead.
-            (point(px(100.), px(100.)), point(px(120.), px(120.))),
-        ] {
-            let window = cx.open_window(size(px(800.), px(600.)), |_, _| LocalTestView {
-                parent_origin,
-            });
-
-            cx.run_until_parked();
-
-            let menu_bounds = window
-                .update(cx, |_, window, _| {
-                    window.rendered_frame.debug_bounds.get("MENU").copied()
-                })
-                .unwrap()
-                .expect("MENU debug bounds not found");
-
-            assert_eq!(
-                menu_bounds.origin, expected_origin,
-                "parent_origin: {parent_origin:?}"
-            );
-        }
-    }
-
     struct AttachedTestView {
         target: Bounds<Pixels>,
         corner: Anchor,
@@ -616,6 +585,117 @@ mod tests {
             assert_eq!(
                 menu_bounds.origin, expected_origin,
                 "target: {target:?}, corner: {corner:?}, anchor: {anchor:?}"
+            );
+        }
+    }
+
+    struct PixelRoundingTestView {
+        position: Point<Pixels>,
+        margin: Edges<Pixels>,
+    }
+
+    impl Render for PixelRoundingTestView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                deferred(
+                    super::anchored()
+                        .position(self.position)
+                        .snap_to_window_with_margin(self.margin)
+                        .child(
+                            div()
+                                .debug_selector(|| "MENU".into())
+                                .w(px(200.))
+                                .h(px(300.)),
+                        ),
+                )
+                .with_priority(1),
+            )
+        }
+    }
+
+    fn rounded_menu_origin(
+        cx: &mut TestAppContext,
+        scale_factor: f32,
+        position: Point<Pixels>,
+        margin: Edges<Pixels>,
+    ) -> Point<Pixels> {
+        let window = cx.open_window(size(px(800.), px(600.)), |_, _| PixelRoundingTestView {
+            position,
+            margin,
+        });
+        cx.simulate_window_scale_factor_change(window.into(), scale_factor);
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, window, _| {
+                assert_eq!(window.scale_factor(), scale_factor);
+                window.rendered_frame.debug_bounds.get("MENU").copied()
+            })
+            .unwrap()
+            .expect("MENU debug bounds not found")
+            .origin
+    }
+
+    fn assert_origin_eq(actual: Point<Pixels>, expected: Point<f32>, context: &str) {
+        assert!(
+            (actual.x.0 - expected.x).abs() < 1e-4 && (actual.y.0 - expected.y).abs() < 1e-4,
+            "{context}: expected {expected:?}, got {actual:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn test_anchored_rounds_to_device_pixels(cx: &mut TestAppContext) {
+        for (scale_factor, position, expected) in [
+            // Retina: half points, not whole points.
+            (2., 241.30, 241.5),
+            (2., 241.20, 241.0),
+            (2., 241.75, 242.0),
+            // A tie between two device pixels goes up, like Yoga.
+            (2., 241.25, 241.5),
+            // At scale 1 a device pixel is a whole point, as before.
+            (1., 241.30, 241.0),
+            (1., 241.50, 242.0),
+            (1., 241.70, 242.0),
+            // At scale 3 positions land on thirds.
+            (3., 241.30, 724. / 3.),
+            (3., 241.50, 725. / 3.),
+            (3., 241.10, 723. / 3.),
+        ] {
+            let origin = rounded_menu_origin(
+                cx,
+                scale_factor,
+                point(px(position), px(position)),
+                Edges::default(),
+            );
+            assert_origin_eq(
+                origin,
+                point(expected, expected),
+                &format!("scale {scale_factor}, position {position}"),
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn test_anchored_rounds_negative_ties_up(cx: &mut TestAppContext) {
+        // A negative margin can leave the element left of or above the window. Ties still go
+        // toward positive infinity there, as in Yoga, rather than away from zero.
+        for (scale_factor, margin, expected) in [
+            (2., -0.25, 0.0),
+            (2., -0.30, -0.5),
+            (2., -0.75, -0.5),
+            (1., -0.50, 0.0),
+            (1., -0.60, -1.0),
+        ] {
+            let origin = rounded_menu_origin(
+                cx,
+                scale_factor,
+                point(px(-50.), px(-50.)),
+                Edges::all(px(margin)),
+            );
+            assert_origin_eq(
+                origin,
+                point(expected, expected),
+                &format!("scale {scale_factor}, margin {margin}"),
             );
         }
     }

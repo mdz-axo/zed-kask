@@ -366,8 +366,8 @@ mod tests {
         let tools = all_tool_names();
         assert_eq!(
             tools.len(),
-            38,
-            "31 client tools, 4 relay tools, and 3 Blossom tools"
+            40,
+            "31 client tools, 6 relay tools, and 3 Blossom tools"
         );
         for tool in tools {
             assert!(prompt.contains(tool), "the prompt never names `{tool}`");

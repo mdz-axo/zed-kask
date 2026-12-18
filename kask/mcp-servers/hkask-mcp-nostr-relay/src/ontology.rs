@@ -17,11 +17,14 @@ use hkask_bridge_ontology::pko::PkoConcept;
 /// The process-axis concept a relay tool's call occupies.
 pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
     match tool_name {
-        // Reading the relay's state, the archive, or the admission log runs
-        // a whole read and changes nothing.
-        "nostr_relay_status" | "nostr_relay_query" | "nostr_relay_log" => Some(PROCEDURE_EXECUTION),
-        // A sync is one step that changes the archive.
-        "nostr_relay_sync" => Some(STEP_EXECUTION),
+        // Reading the relay's state, the archive, the Following cache, or
+        // the admission log runs a whole read and changes nothing.
+        "nostr_relay_status"
+        | "nostr_relay_query"
+        | "nostr_relay_cache_query"
+        | "nostr_relay_log" => Some(PROCEDURE_EXECUTION),
+        // A sync or a cache ingest is one step that changes a store.
+        "nostr_relay_sync" | "nostr_relay_cache_ingest" => Some(STEP_EXECUTION),
         _ => None,
     }
 }
@@ -29,8 +32,11 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
 /// The state-axis concept a relay tool's response occupies.
 pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
     match tool_name {
-        // Stored events and the outcome of a sync are records.
-        "nostr_relay_query" | "nostr_relay_sync" => Some(DATASET),
+        // Stored events and the outcome of a sync or cache ingest are records.
+        "nostr_relay_query"
+        | "nostr_relay_sync"
+        | "nostr_relay_cache_query"
+        | "nostr_relay_cache_ingest" => Some(DATASET),
         // Status and the admission log are compiled readings.
         "nostr_relay_status" | "nostr_relay_log" => Some(REPORT),
         _ => None,

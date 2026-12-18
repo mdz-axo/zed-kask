@@ -64,7 +64,7 @@ queued or running work and releases capacity.
 
 Toggle which of the built-in kask MCP servers are loaded.[^mcp-spec-settings]
 The 12 servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`,
-IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:494@builtin_mcp_server_ids`):
+IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:502@builtin_mcp_server_ids`):
 `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`,
 `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
 The crates live under `kask/mcp-servers/` (12 `hkask-mcp-*` crates).
@@ -322,7 +322,7 @@ file without that prompt.
 | `auto_zap_max_sats` | `u64` | `21` (hard ceiling `1000`) | editor-only | Per-zap safety cap |
 | `auto_zap_daily_cap_sats` | `u64` | `210` (hard ceiling `10000`) | editor-only | Daily cumulative auto-zap cap |
 | `autopublish` | `bool` | `false` | none | Operator ruling 2026-11-13: off, the editor shows each publication the Curator initiates (text, signing `npub`, target relays) in a window prompt and signs only when the operator chooses `Publish`; on, that step is removed. Read in the editor where the signature is made (`kask_bridge/src/nostr_signing.rs`), before any keychain read, and delivered to no MCP server (`nostr_autopublish_reaches_no_mcp_server`, `nostr_autopublish_resolves_off_unless_written_on`). The sign path and the client's publish tool are built (2026-11-14): `nostr_publish_note` sends the signed note to the local relay and the usable seed relays — the local relay only when none is set — reports each relay's answer, and reads the event back by id |
-| `relay` | `KaskNostrRelaySettings` | `{ port: 0, allowed_authors: [], sync_relays: [] }` | `HKASK_NOSTR_RELAY_*` | Local relay policy (see below). `allowed_authors` is also delivered to `nostr-blossom` as `HKASK_NOSTR_BLOSSOM_AUTHORS` |
+| `relay` | `KaskNostrRelaySettings` | `{ port: 0, allowed_authors: [], sync_relays: [], cache_days: 30 }` | `HKASK_NOSTR_RELAY_*` | Local relay policy (see below). `allowed_authors` is also delivered to `nostr-blossom` as `HKASK_NOSTR_BLOSSOM_AUTHORS` |
 | `blossom` | `KaskNostrBlossomSettings` | `{ port: 0, max_bytes: 10737418240, public_base_url: "" }` | `HKASK_NOSTR_BLOSSOM_*` | Local Blossom media sidecar policy (`port`, `max_bytes` 10 GiB default / `0` unlimited, optional `https://` `public_base_url` fronting the sidecar) |
 | `git` | `KaskNostrGitSettings` | `{ default_visibility: "private", default_backing_host: "github", public_relays: [], private_relays: [], announce_state_on_push: false, gitlab_url: "https://gitlab.com", hosting_namespace: "", custom_clone_base_url: "", custom_push_base_url: "", custom_ssh_target: "", custom_repo_root: "" }` | `HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS`, `HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS`, `HKASK_GIT_NOSTR_*` (plus editor-side policy) | D112 Git-on-Nostr (NIP-34) policy: Private-by-default connection visibility, selectable backing Git host (`github` default, `gitlab`, `custom`), public/private Git relays (`public_relays` delivered to `nostr-client` for Public `30617`/`30618` publishes, falling back to `seed_relays` when empty; `private_relays` delivered alongside the local relay for Private `30617`/`30618` publishes), opt-in `kind: 30618` ref-state publishing on push, and custom/self-hosted object-store provisioning (`gitlab_url`, `hosting_namespace`, `custom_clone_base_url`, `custom_push_base_url`, `custom_ssh_target`, `custom_repo_root`). Hosting tokens are Git credential-helper entries, never settings or operation records. |
 
@@ -377,6 +377,7 @@ Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src
 | `relay.port` | `u16` | `0` | `HKASK_NOSTR_RELAY_PORT` | Loopback port; 0 picks a free port at each start |
 | `relay.allowed_authors` | `Vec<String>` | `[]` | `HKASK_NOSTR_RELAY_AUTHORS`, `HKASK_NOSTR_BLOSSOM_AUTHORS` | npubs or 64-character hex keys whose public events the relay archives and whose signed Blossom uploads/deletes the sidecar admits; empty admits nothing (Blossom also includes `nostr.npub` when valid) |
 | `relay.sync_relays` | `Vec<String>` | `[]` | `HKASK_NOSTR_RELAY_SYNC_RELAYS` | Public `wss://` relays that `nostr_relay_sync` reads from |
+| `relay.cache_days` | `u32` | `30` | `HKASK_NOSTR_RELAY_CACHE_DAYS` | Look-back window and retention for the relay's separate Following cache (followed accounts, read by the Nostr panel's Following feed). `0` disables age eviction. Pruning touches only `{data_dir}/mcp/nostr-relay/cache`; the durable archive at `mcp/nostr-relay/events` is untouched |
 | `relay.won_require_funding_proof` | `bool` | `false` | `HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF` | Require structural funding proof for WoN Commits |
 | `relay.won_escalation_limit_per_author` | `u64` | `0` (unlimited) | `HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT` | Maximum admitted WoN Escalations per author |
 | `blossom.port` | `u16` | `0` | `HKASK_NOSTR_BLOSSOM_PORT` | Loopback HTTP port; 0 picks a free port at each start (announced at `mcp/nostr-blossom/listener.json`) |
@@ -443,6 +444,7 @@ in `Default` impls only, sourced from shared inference constants
 | `sound_annotation_model` | `String` | `"OpenRouter/qwen/qwen3.8-omni-flash"` | `HKASK_MEDIA_SOUND_ANNOTATION_MODEL` |
 | `allowed_gallery_roots` | `Vec<String>` | `[]` | `HKASK_MEDIA_ALLOWED_GALLERY_ROOTS` (JSON array) |
 | `stream_max_height` | `u32` | `720` | editor panels only; passed to the widget's yt-dlp format selector |
+| `cache_days` | `u32` | `30` | `HKASK_MEDIA_CACHE_DAYS` (always emitted; `0` disables age eviction) |
 
 An explicitly empty value clears a default (the env var is not injected and
 the pipeline fails visibly). The former creative model settings (`tts_model`,
@@ -455,6 +457,16 @@ setting → NotConfigured — audio-only models never route via the shared
 second-model leg, transcript-reel Phase 1b) is addressed per call via the
 `transcribe_bundle`/`transcribe_and_store` `model` override; the `stt_model`
 remains the default primary.
+
+`cache_days` is the reading-image cache's age bound. The cache lives at
+`{artifacts_dir}/media-mcp/image-cache/` (content-addressed image bytes plus
+per-URL sidecars) and is swept at media-server startup and before a cache
+lookup, at most hourly in a long-running process. Expired sidecars are
+removed; a content file is removed only when no surviving sidecar references
+it, so shared images survive while one of their URLs expires. Unknown files
+and symlinks are never touched. `0` disables age eviction; malformed values
+warn and fall back to 30. This policy never touches `media-mcp/generated/`,
+`gallery.db`, transcripts, annotations, face references, or voice profiles.
 
 ## Models (`KaskModelsSettings`)
 
@@ -508,12 +520,12 @@ installed automatically.
 `classifier_model()`, `embedding_model()`, `ocr_model()`, `rerank_model()` —
 each returning `Option<String>` (`None` = env var not injected; the settings
 layers carry the code defaults and inject these env vars for MCP server
-children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:821-871@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
+children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:842-892@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
 
 ## Private Inference (`KaskPrivateInferenceSettings`)
 
 The private-thread policy (D9, D100)
-(`kask/crates/kask_bridge/src/settings.rs:953-978@KaskPrivateInferenceSettings`). Private inference is
+(`kask/crates/kask_bridge/src/settings.rs:974-999@KaskPrivateInferenceSettings`). Private inference is
 served by the local Ollama or llama.cpp install through the editor's
 built-in providers: kask launches no model server, registers no provider and
 fetches no weights. Install and serve models with Ollama or llama.cpp, and
@@ -669,7 +681,7 @@ action) until the next startup applies it
 ## Environment Variable Reference
 
 All env vars can be set either via the settings UI (keychain) or via shell
-environment. Shell env vars take precedence over keychain values. `KaskSettings::mcp_env` delegates to the environment builder at `kask/crates/kask_bridge/src/settings.rs:1126-1200@KaskSettings::mcp_env` and `kask/crates/kask_bridge/src/mcp_env.rs`; settings defaults determine which optional values are emitted.
+environment. Shell env vars take precedence over keychain values. `KaskSettings::mcp_env` delegates to the environment builder at `kask/crates/kask_bridge/src/settings.rs:1147-1221@KaskSettings::mcp_env` and `kask/crates/kask_bridge/src/mcp_env.rs`; settings defaults determine which optional values are emitted.
 `HKASK_CURATOR_WEBID` → `HKASK_WEBID` when set in the parent environment.
 
 ### Storage
@@ -716,6 +728,7 @@ inventory. The authoritative per-server allowlists are the `credentials` and
 | `HKASK_NOSTR_RELAY_PORT` | nostr-relay | `nostr.relay.port` (always emitted; 0 = a free port at each start) |
 | `HKASK_NOSTR_RELAY_AUTHORS` | nostr-relay | `nostr.relay.allowed_authors`, comma-joined (always emitted; empty admits nothing) |
 | `HKASK_NOSTR_RELAY_SYNC_RELAYS` | nostr-relay | `nostr.relay.sync_relays`, comma-joined (always emitted) |
+| `HKASK_NOSTR_RELAY_CACHE_DAYS` | nostr-relay | `nostr.relay.cache_days` (always emitted; `0` disables age eviction) |
 | `HKASK_NOSTR_CLIENT_NPUB` | nostr-client | `nostr.npub`, trimmed (always emitted; empty = no identity set) |
 | `HKASK_NOSTR_CLIENT_SEED_RELAYS` | nostr-client | `nostr.seed_relays`, comma-joined (always emitted) |
 | `HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS` | nostr-client | `nostr.blossom_servers`, comma-joined (always emitted) |
@@ -750,6 +763,7 @@ inventory. The authoritative per-server allowlists are the `credentials` and
 | `HKASK_MEDIA_VISION_MODEL` | media | `media.vision_model` |
 | `HKASK_MEDIA_SOUND_ANNOTATION_MODEL` | media | `media.sound_annotation_model` |
 | `HKASK_MEDIA_ALLOWED_GALLERY_ROOTS` | media | `media.allowed_gallery_roots` (JSON array) |
+| `HKASK_MEDIA_CACHE_DAYS` | media | `media.cache_days` (always emitted; `0` disables age eviction) |
 | `HKASK_MEDIA_PASS_MODEL` | media | operator env override for shared media analysis passes |
 | `HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF` | nostr-relay | `nostr.relay.won_require_funding_proof` (always emitted) |
 | `HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT` | nostr-relay | `nostr.relay.won_escalation_limit_per_author` (always emitted) |

@@ -351,6 +351,28 @@ uses `release-fast` (no LTO, debug symbols retained). `--skip-deps` skips
 `script/linux`; `--skip-rust` skips the Rust toolchain step. Verify with the
 same commands as step 4 of the binary route.
 
+#### Ardia browser engine (browser panel in development)
+
+The browser panel is being built on the Ardia browser, whose engine is a
+Chromium build that Ardia publishes per engine key. Nothing in the editor
+links the engine yet; this step only fetches and verifies the pinned engine
+so the browser work has it. The installer downloads the archive for the
+pinned Ardia source revision, checks it against its published checksum,
+and unpacks it (about 120 MB downloaded, 380 MB unpacked; no `sudo`):
+
+```bash
+bash kask/scripts/build/install.sh --ardia-engine
+# Or choose where it goes:
+bash kask/scripts/build/install.sh --ardia-engine --ardia-engine-dir /path/to/dir
+```
+
+By default it lands in `~/.cache/zed-kask/ardia-engine` (override with
+`HKASK_ARDIA_ENGINE_DIR`). The pinned engine is `engine-256880bff0f2`
+(Ardia source `9bba5d7d`, Chromium 159.0.8154.107, engine key
+`256880bff0f2fddcd1e32e7e91d05e30d2853eaa`); the pin lives at the top of
+`kask/scripts/build/install.sh`. The engine is licensed under the GPL-3.0;
+see Ardia's `NOTICE` before distributing it.
+
 #### Optional developer tools
 
 `script/linux` installs canonical-gate dependencies, including `mold`,

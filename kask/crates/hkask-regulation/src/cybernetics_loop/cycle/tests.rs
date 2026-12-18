@@ -670,7 +670,7 @@ async fn verified_outcome_moves_coverage_and_decrements_pending_once() {
     let archive = Arc::new(CapturingSink(Mutex::new(Vec::new())));
     let escalation = scripted_outcome_sink(Vec::new(), Vec::new());
     let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
-    let mut regulation_loop = loop_with_sink(&ledger, Some(&archive), escalation.clone());
+    let regulation_loop = loop_with_sink(&ledger, Some(&archive), escalation.clone());
 
     let first = regulation_loop.act(&[fallback_alert_action()]).await;
     assert_eq!(first.outcome.pending, 1);
@@ -736,7 +736,7 @@ async fn restart_adopts_open_condition_cards_once() {
     ];
     let escalation = scripted_outcome_sink(Vec::new(), cards.clone());
     let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
-    let mut regulation_loop = loop_with_sink(&ledger, None, escalation.clone());
+    let regulation_loop = loop_with_sink(&ledger, None, escalation.clone());
 
     regulation_loop.tick().await;
     let health = ledger.read().await.regulation_health().await;
@@ -762,7 +762,7 @@ async fn adopted_card_verified_done_resolves_once() {
         vec![open_card("memory_store_growth", "card-1", "ready")],
     );
     let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
-    let mut regulation_loop = loop_with_sink(&ledger, Some(&archive), escalation.clone());
+    let regulation_loop = loop_with_sink(&ledger, Some(&archive), escalation.clone());
 
     regulation_loop.tick().await;
     let health = ledger.read().await.regulation_health().await;
@@ -788,7 +788,7 @@ async fn archive_only_pending_is_unaffected_by_adoption() {
         open_cards: Mutex::new(Vec::new()),
     });
     let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
-    let mut regulation_loop = loop_with_sink(&ledger, Some(&archive), escalation.clone());
+    let regulation_loop = loop_with_sink(&ledger, Some(&archive), escalation.clone());
 
     let archived = regulation_loop.act(&[fallback_alert_action()]).await;
     assert_eq!(archived.outcome.pending, 1, "archive retained the Escalate");
@@ -810,7 +810,7 @@ async fn archive_only_pending_is_unaffected_by_adoption() {
 async fn unknown_outcome_is_terminal_and_not_coverage_evidence() {
     let escalation = scripted_outcome_sink(Vec::new(), Vec::new());
     let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
-    let mut regulation_loop = loop_with_sink(&ledger, None, escalation.clone());
+    let regulation_loop = loop_with_sink(&ledger, None, escalation.clone());
 
     regulation_loop.act(&[fallback_alert_action()]).await;
     escalation

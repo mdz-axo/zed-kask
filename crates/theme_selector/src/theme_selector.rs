@@ -379,6 +379,7 @@ pub(crate) fn render_compare_button(
         modifiers: Modifiers::none(),
         key: "alt".into(),
         key_char: None,
+        shift_consumed: false,
     });
 
     // `Button` only reports clicks, so pressing and releasing is handled by a

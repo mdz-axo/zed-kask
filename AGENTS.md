@@ -51,6 +51,7 @@ templates under `kask/registry/templates/<skill>/` are rendered through
 - **Project-local:** `.agents/skills/<name>/SKILL.md`. **Global:** `{data_dir}/skills/<name>/SKILL.md` (resolve `kask.data_dir` per Local Settings) — seeded at startup; core skills are always overwritten, non-core skills are seed-if-missing; retired copies are removed unless the directory holds extra user files.
 - **Templates:** `kask/registry/templates/<skill>/*.j2` in dev; in production the effective `kask.corpus.template_root`, or `{data_dir}/skills/registry/templates/` by default.
 - `skill-discovery` routes a task to installed skills and detects/evaluates gaps; it does not author skills.
+- **Artifact placement:** durable companion resources belong in skill source only when referenced by a live consumer (`SKILL.md`, code, tests, docs, or a receipt fence). Generated run output goes to `{artifacts_dir}/skills/<name>/{date}-{run}/` with `manifest.json`; never into `.agents/skills/`, `{data_dir}/skills/`, or the top level of the artifacts tree. Canonical layout, cleanup, and logging: `kask/docs/architecture/standardized-artifact-storage.md`. Source gate: `bash kask/scripts/check-skill-artifact-hygiene.sh`; local audit: `bash kask/scripts/audit/zk-data-layout-audit.sh`.
 
 ## Divergence & Upstream Seam
 
@@ -128,7 +129,7 @@ Curator/regulation: `pragmatic-cybernetics`, `pragmatic-semantics`, `metacogniti
 - Build: `cargo build`.
 - Kask tests: `bash kask/scripts/test` (nextest, `[profile.kask]`; `--cargo` is the serial cargo fallback). The default package set is `hkask-*`, `kask_bridge`, `dme-harness`, and every server in `kask/scripts/build/mcp-servers.txt`.
 - Scoped iteration: run the touched crate's tests; before finishing, run the validation appropriate to the change and report the actual command and result.
-- Lint: `bash kask/scripts/check-clippy.sh` (kask CI workspace profile) and `./script/clippy` (local `--deny warnings`, includes kask-scoped `cargo machete`). Format: `cargo fmt --all -- --check`.
+- Lint: `bash kask/scripts/check-clippy.sh` (kask CI workspace profile) and `./script/clippy` (local `--deny warnings`, includes kask-scoped `cargo machete`). Format: `bash kask/scripts/check-rustfmt.sh` (zed-kask workspace members; vendored Ardia sources under `vendor/` are excluded per D144).
 - Main pushes also run `cargo check -p zed`; the workflow defines every other gate.
 
 ## Tooling Policy

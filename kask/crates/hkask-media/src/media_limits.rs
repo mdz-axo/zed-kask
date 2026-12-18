@@ -25,6 +25,12 @@ pub const MAX_LAYERS_TRANSCRIPT_LIMIT: u32 = 1000;
 /// The media/nostr panels read `kask.media.stream_max_height` and pass it to
 /// the widget's yt-dlp format selector; this is the shared default.
 pub const DEFAULT_STREAM_MAX_HEIGHT: u32 = 720;
+/// Default retention for the media server's reading-image cache, in days.
+///
+/// `0` disables age-based eviction; the cache is then bounded only by
+/// explicit cleanup. Shared by the settings layer and the media server so
+/// the default cannot drift between the GPUI and the child process.
+pub const DEFAULT_CACHE_DAYS: u32 = 30;
 /// Maximum encoded image bytes accepted by the vision loader.
 pub const MAX_VISION_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 /// Maximum source video dimension accepted before scaler/frame allocation.

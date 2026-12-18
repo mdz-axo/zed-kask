@@ -1,6 +1,6 @@
 use std::fmt::Debug;
 
-use gpui_util::collections::FxHashMap;
+use collections::FxHashMap;
 
 use crate::{FocusHandle, FocusId};
 
@@ -102,28 +102,50 @@ impl TabStopMap {
     }
 
     pub fn next(&mut self, focused_id: Option<&FocusId>) -> Option<FocusHandle> {
+        self.next_where(focused_id, |_| true)
+    }
+
+    pub fn prev(&mut self, focused_id: Option<&FocusId>) -> Option<FocusHandle> {
+        self.prev_where(focused_id, |_| true)
+    }
+
+    pub fn next_where(
+        &mut self,
+        focused_id: Option<&FocusId>,
+        mut accept: impl FnMut(&FocusHandle) -> bool,
+    ) -> Option<FocusHandle> {
         self.ensure_sorted();
         let start = focused_id
             .and_then(|id| self.by_id.get(id))
             .map_or(0, |position| position + 1);
-        let node = self.nodes[start..]
+        let history = &self.insertion_history;
+        self.nodes[start..]
             .iter()
             .chain(&self.nodes[..start])
-            .find(|node| node.tab_stop)?;
-        self.focus_handle_for_order(node)
+            .filter(|node| node.tab_stop)
+            .filter_map(|node| history[node.node_insertion_index].focus_handle())
+            .find(|handle| accept(handle))
+            .cloned()
     }
 
-    pub fn prev(&mut self, focused_id: Option<&FocusId>) -> Option<FocusHandle> {
+    pub fn prev_where(
+        &mut self,
+        focused_id: Option<&FocusId>,
+        mut accept: impl FnMut(&FocusHandle) -> bool,
+    ) -> Option<FocusHandle> {
         self.ensure_sorted();
         let end = focused_id
             .and_then(|id| self.by_id.get(id).copied())
             .unwrap_or(self.nodes.len());
-        let node = self.nodes[..end]
+        let history = &self.insertion_history;
+        self.nodes[..end]
             .iter()
             .rev()
             .chain(self.nodes[end..].iter().rev())
-            .find(|node| node.tab_stop)?;
-        self.focus_handle_for_order(node)
+            .filter(|node| node.tab_stop)
+            .filter_map(|node| history[node.node_insertion_index].focus_handle())
+            .find(|handle| accept(handle))
+            .cloned()
     }
 
     fn ensure_sorted(&mut self) {
@@ -164,20 +186,43 @@ impl TabStopMap {
         self.insertion_history.len()
     }
 
+    pub(crate) fn truncate(&mut self, index: usize) {
+        if self.insertion_history.len() <= index {
+            return;
+        }
+        let opened = self.insertion_history[index..]
+            .iter()
+            .fold(0isize, |opened, operation| match operation {
+                TabStopOperation::Group(_) => opened + 1,
+                TabStopOperation::GroupEnd => opened - 1,
+                TabStopOperation::Insert(_) => opened,
+            });
+        for _ in 0..opened.max(0) {
+            self.current_path.0.pop();
+        }
+        self.insertion_history.truncate(index);
+        self.nodes.retain(|node| node.node_insertion_index < index);
+        self.by_id.clear();
+        for (position, node) in self.nodes.iter().enumerate() {
+            let Some(focus_handle) = self
+                .insertion_history
+                .get(node.node_insertion_index)
+                .and_then(TabStopOperation::focus_handle)
+            else {
+                continue;
+            };
+            let latest = self.by_id.entry(focus_handle.id).or_insert(position);
+            if self.nodes[*latest].node_insertion_index < node.node_insertion_index {
+                *latest = position;
+            }
+        }
+    }
+
     pub(crate) fn tab_stop_count(&self) -> usize {
         self.by_id
             .values()
             .filter(|index| self.nodes.get(**index).is_some_and(|node| node.tab_stop))
             .count()
-    }
-
-    fn focus_handle_for_order(&self, order: &TabStopNode) -> Option<FocusHandle> {
-        let handle = self.insertion_history[order.node_insertion_index].focus_handle();
-        debug_assert!(
-            handle.is_some(),
-            "The order node did not correspond to an element, this is a GPUI bug"
-        );
-        handle.cloned()
     }
 }
 

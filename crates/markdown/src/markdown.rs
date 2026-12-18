@@ -260,29 +260,30 @@ impl MarkdownStyle {
             },
             theme: Some(theme.clone()),
             code_block_overflow_x_scroll: true,
-            code_block: StyleRefinement {
-                padding: EdgesRefinement {
+            code_block: {
+                let mut style = StyleRefinement::default();
+                style.padding = EdgesRefinement {
                     top: Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(8.)))),
                     left: Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(8.)))),
                     right: Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(8.)))),
                     bottom: Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(8.)))),
-                },
-                margin: EdgesRefinement {
+                };
+                style.margin = EdgesRefinement {
                     top: Some(Length::Definite(px(8.).into())),
                     left: Some(Length::Definite(px(0.).into())),
                     right: Some(Length::Definite(px(0.).into())),
                     bottom: Some(Length::Definite(px(12.).into())),
-                },
-                border_style: Some(BorderStyle::Solid),
-                border_widths: EdgesRefinement {
+                };
+                style.border_style = Some(BorderStyle::Solid);
+                style.border_widths = EdgesRefinement {
                     top: Some(AbsoluteLength::Pixels(px(1.))),
                     left: Some(AbsoluteLength::Pixels(px(1.))),
                     right: Some(AbsoluteLength::Pixels(px(1.))),
                     bottom: Some(AbsoluteLength::Pixels(px(1.))),
-                },
-                border_color: Some(colors.border_variant),
-                background: Some(colors.editor_background.into()),
-                text: TextStyleRefinement {
+                };
+                style.border_color = Some(colors.border_variant);
+                style.background = Some(colors.editor_background.into());
+                style.text = TextStyleRefinement {
                     font_family: Some(code_font_family.clone()),
                     font_fallbacks: theme_settings.buffer_font.fallbacks.clone(),
                     font_features: Some(theme_settings.buffer_font.features.clone()),
@@ -290,8 +291,8 @@ impl MarkdownStyle {
                     font_weight: Some(buffer_font_weight),
                     line_height: Some(relative(theme_settings.buffer_line_height.value())),
                     ..Default::default()
-                },
-                ..Default::default()
+                };
+                style
             },
             inline_code: TextStyleRefinement {
                 font_family: Some(code_font_family),
@@ -4245,27 +4246,25 @@ impl MarkdownElementBuilder {
 
         if range.start == self.first_block_start {
             // Remove the top margin on the first element.
-            div.style().refine(&StyleRefinement {
-                margin: gpui::EdgesRefinement {
-                    top: Some(Length::Definite(px(0.).into())),
-                    left: None,
-                    right: None,
-                    bottom: None,
-                },
-                ..Default::default()
-            });
+            let mut style = StyleRefinement::default();
+            style.margin = gpui::EdgesRefinement {
+                top: Some(Length::Definite(px(0.).into())),
+                left: None,
+                right: None,
+                bottom: None,
+            };
+            div.style().refine(&style);
         }
 
         if range.end == markdown_end {
-            div.style().refine(&StyleRefinement {
-                margin: gpui::EdgesRefinement {
-                    top: None,
-                    left: None,
-                    right: None,
-                    bottom: Some(Length::Definite(rems(0.).into())),
-                },
-                ..Default::default()
-            });
+            let mut style = StyleRefinement::default();
+            style.margin = gpui::EdgesRefinement {
+                top: None,
+                left: None,
+                right: None,
+                bottom: Some(Length::Definite(rems(0.).into())),
+            };
+            div.style().refine(&style);
         }
 
         self.div_stack.push(DivStackEntry::new(div));
@@ -5930,6 +5929,10 @@ mod tests {
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
             source: gpui::ScrollSource::Pointer,
+            gesture_phase: gpui::ScrollPhase::None,
+            momentum_phase: gpui::ScrollPhase::None,
+            direction_inverted_from_device: false,
+            timestamp: None,
         });
         cx.run_until_parked();
         let rendered = rendered_text
@@ -8732,6 +8735,10 @@ mod tests {
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
             source: gpui::ScrollSource::Pointer,
+            gesture_phase: gpui::ScrollPhase::None,
+            momentum_phase: gpui::ScrollPhase::None,
+            direction_inverted_from_device: false,
+            timestamp: None,
         });
         cx.run_until_parked();
 
@@ -8830,6 +8837,10 @@ mod tests {
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
             source: gpui::ScrollSource::Pointer,
+            gesture_phase: gpui::ScrollPhase::None,
+            momentum_phase: gpui::ScrollPhase::None,
+            direction_inverted_from_device: false,
+            timestamp: None,
         });
         cx.run_until_parked();
 

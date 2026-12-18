@@ -1,0 +1,130 @@
+# Vendored Ardia browser workspace (D144), pinned at
+# 9bba5d7d248be7a3733acef21f3f3f218c64a5e5. Crate sources are kept
+# unchanged; only this workspace binding is adapted for zed-kask.
+[workspace]
+members = [
+    "crates/ardia-theme",
+    "crates/ardia-state",
+    "crates/ardia-engine",
+    "crates/ardia-telemetry",
+    "crates/ardia-profile",
+    "crates/ardia-shell",
+    "crates/ardia-sync-merge",
+    "crates/ardia-browsing-core",
+    "crates/ardia-omnibox",
+    "crates/ardia-content-rules",
+    "crates/ardia-ui",
+    "crates/ardia-sync-protocol",
+    "crates/ardia-app",
+    "crates/ardia-platform",
+    "crates/ardia-fs",
+    "crates/ardia-sync",
+    "crates/ardia-webkit",
+    "crates/ardia-import-readers",
+    "crates/ardia-mobile-sync",
+    "packages/core-rs/crates/ardia-crypto",
+    "packages/core-rs/crates/ardia-sync-core",
+    "packages/core-rs/crates/ardia-import-core",
+    "packages/core-rs/crates/ardia-update-core",
+    "packages/core-rs/crates/ardia-shell-migration",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.3.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+# Ardia path dependencies.
+ardia-theme = { path = "crates/ardia-theme" }
+ardia-state = { path = "crates/ardia-state" }
+ardia-engine = { path = "crates/ardia-engine" }
+ardia-ui = { path = "crates/ardia-ui" }
+ardia-telemetry = { path = "crates/ardia-telemetry" }
+ardia-profile = { path = "crates/ardia-profile" }
+ardia-shell = { path = "crates/ardia-shell" }
+ardia-platform = { path = "crates/ardia-platform" }
+ardia-fs = { path = "crates/ardia-fs" }
+ardia-sync = { path = "crates/ardia-sync" }
+ardia-webkit = { path = "crates/ardia-webkit" }
+ardia-import-readers = { path = "crates/ardia-import-readers" }
+http_client = { path = "../../crates/http_client" }
+reqwest_client = { path = "../../crates/reqwest_client" }
+ardia-dev-dylib = { path = "crates/ardia-dev-dylib" }
+ardia-sync-merge = { path = "crates/ardia-sync-merge" }
+ardia-browsing-core = { path = "crates/ardia-browsing-core" }
+ardia-sync-protocol = { path = "crates/ardia-sync-protocol" }
+ardia-omnibox = { path = "crates/ardia-omnibox" }
+ardia-content-rules = { path = "crates/ardia-content-rules" }
+ardia-sync-core = { path = "packages/core-rs/crates/ardia-sync-core", default-features = false }
+ardia-import-core = { path = "packages/core-rs/crates/ardia-import-core", default-features = false }
+ardia-crypto = { path = "packages/core-rs/crates/ardia-crypto", default-features = false }
+ardia-update-core = { path = "packages/core-rs/crates/ardia-update-core", default-features = false }
+ardia-shell-migration = { path = "packages/core-rs/crates/ardia-shell-migration" }
+
+# zed-kask's single GPUI identity (D143).
+gpui = { path = "../../crates/gpui" }
+gpui_platform = { path = "../../crates/gpui_platform" }
+
+# Shared external dependencies.
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "zeroize"] }
+aes = { version = "0.8", features = ["zeroize"] }
+anyhow = "1"
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+cc = "1"
+ed25519-dalek = { version = "2", default-features = false }
+futures = "0.3"
+getrandom = "0.2"
+hkdf = "0.12"
+hmac = "0.12"
+log = "0.4"
+libsqlite3-sys = { version = "0.30.1", features = ["bundled"] }
+objc2 = "0.6"
+parking_lot = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = { version = "0.10", default-features = false }
+smallvec = "1"
+thiserror = "2"
+url = { version = "2.5", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+zeroize = { version = "1", features = ["zeroize_derive"] }
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("boringssl"))'] }
+clashing_extern_declarations = "deny"
+
+[workspace.lints.clippy]
+perf = { level = "deny", priority = -1 }
+redundant_clone = "deny"
+needless_collect = "deny"
+large_enum_variant = "deny"
+inefficient_to_string = "deny"
+unnecessary_to_owned = "deny"
+manual_memcpy = "deny"
+large_stack_arrays = "deny"
+too_many_arguments = "warn"
+type_complexity = "warn"
+trivially_copy_pass_by_ref = "warn"
+let_underscore_future = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+large_futures = "deny"
+flat_map_option = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+rest_pat_in_fully_bound_structs = "deny"
+rc_mutex = "deny"
+fallible_impl_from = "deny"
+lossy_float_literal = "deny"
+empty_enum_variants_with_brackets = "deny"
+match_wildcard_for_single_variants = "deny"
+
+[patch."https://github.com/longbridge/gpui-fast"]
+gpui = { path = "../../crates/gpui" }
+gpui_platform = { path = "../../crates/gpui_platform" }
+http_client = { path = "../../crates/http_client" }
+reqwest_client = { path = "../../crates/reqwest_client" }

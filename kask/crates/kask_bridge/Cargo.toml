@@ -103,6 +103,8 @@ serde_json_lenient.workspace = true
 # dev-dependency enables the gate for this crate's test targets only — the
 # consumer-side half of the hkask-mcp-server test-fixture precedent.
 hkask-memory = { workspace = true, features = ["test-fixture"] }
+# `HMem::new_fixture` for this crate's test targets (see hkask-storage).
+hkask-storage = { workspace = true, features = ["test-fixture"] }
 # Same consumer-side gate for kata-kanban's `test_support`: goals/tests.rs
 # reaches it through the `use hkask_mcp_kata_kanban::*` glob in goals.rs, so
 # the feature must be on for this crate's test builds only — never on the

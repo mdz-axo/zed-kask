@@ -51,6 +51,9 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             // used as the default for embedding concurrency.
             "HKASK_MAX_CONCURRENCY",
             "HKASK_TEMPLATE_ROOT",
+            // Warm-index byte budget (operator override; default is 1/8 of
+            // host memory). Read by the corpus server's index.
+            "HKASK_CORPUS_WARM_INDEX_BYTES",
             "HKASK_DEFAULT_MODEL",
             "HKASK_CLASSIFIER_MODEL",
             // Dedicated QA generator — no default/chat fallback.
@@ -320,6 +323,9 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             // (kask.media.allowed_gallery_roots, JSON array of paths; empty by
             // default — SEC-01 Option B).
             "HKASK_MEDIA_ALLOWED_GALLERY_ROOTS",
+            // Reading-image cache retention (kask.media.cache_days, default
+            // 30; 0 disables age eviction).
+            "HKASK_MEDIA_CACHE_DAYS",
             // Text-layer pass model override (operator process env — no
             // settings field yet; the media server falls back to the
             // vision/analysis model when unset).
@@ -384,6 +390,9 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             "HKASK_NOSTR_RELAY_SYNC_RELAYS",
             "HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF",
             "HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT",
+            // Following-cache look-back and retention (kask.nostr.relay
+            // cache_days, default 30; 0 disables age eviction).
+            "HKASK_NOSTR_RELAY_CACHE_DAYS",
         ],
     },
     BuiltinMcpServer {

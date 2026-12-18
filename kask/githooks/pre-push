@@ -167,7 +167,12 @@ run_rustfmt_scoped_async() {
   local dir="$RESULTS_DIR/$slot"
   mkdir -p "$dir"
   printf 'rustfmt\n' > "$dir/name"
-  if [ ! -s "$changed_rs_file" ]; then
+  # Vendored Ardia sources (D144) are byte-faithful third-party code, not
+  # first-party formatting surface. Drop them before the scoped check;
+  # CI's check-rustfmt.sh already enumerates root workspace members only.
+  local first_party_rs="$dir/changed-rs-first-party.txt"
+  grep -v '^vendor/' "$changed_rs_file" > "$first_party_rs" || true
+  if [ ! -s "$first_party_rs" ]; then
     printf 'ok\n0.0s\n' > "$dir/meta"
     return 0
   fi
@@ -175,7 +180,7 @@ run_rustfmt_scoped_async() {
     local out t0 ms verdict=ok
     t0="$(now_us)"
     if command -v rustfmt >/dev/null 2>&1; then
-      if ! out="$(cd "$gate_root" && xargs -d '\n' rustfmt --check < "$changed_rs_file" 2>&1)"; then
+      if ! out="$(cd "$gate_root" && xargs -d '\n' rustfmt --check < "$first_party_rs" 2>&1)"; then
         verdict=RED
       fi
     elif [ -f "$gate_root/kask/scripts/check-rustfmt.sh" ]; then

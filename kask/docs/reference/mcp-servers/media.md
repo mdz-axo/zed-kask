@@ -111,6 +111,7 @@ research model settings and remove retired creative model overrides. See the
 | `HKASK_MEDIA_VISION_MODEL` | Vision model (`models::vision_model()`) | not configured — vision calls fail visibly |
 | `HKASK_MEDIA_SOUND_ANNOTATION_MODEL` | Sound-annotation model for the speaker pass's audio source (`models::sound_annotation_model()`) | not configured — audio passes fail visibly (never via `HKASK_MEDIA_PASS_MODEL`) |
 | `HKASK_EMBEDDING_MODEL` | Embedding model for gallery similarity search (`kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:396-408`) | not configured — embedding-dependent calls fail visibly naming `kask.models.embedding_model` |
+| `HKASK_MEDIA_CACHE_DAYS` | Reading-image cache age bound (`kask.media.cache_days`; `0` disables) | 30 days; swept at startup and before a cache lookup |
 | `HKASK_SERPAPI_API_KEY` | SerpApi credential for `youtube_search` metadata | `youtube_search` returns `permission_denied` naming the missing key |
 
 `build_model_list` lists only configured models — an unset modality is absent from the list, never a hidden default (`kask/mcp-servers/hkask-mcp-media/src/tools/models.rs:15-30`).
@@ -118,7 +119,13 @@ research model settings and remove retired creative model overrides. See the
 Settings → Kask → Models and Settings → Kask → Media configure the
 `KaskMediaSettings` fields via `emit_media_env` — the sound-annotation
 role model renders on the Models page per the operator's 2026-10-30
-ruling, and saves through the `"media"` section.
+ruling, and saves through the `"media"` section. Settings → Kask → Media
+also carries the reading-image cache retention (`cache_days`, default 30;
+`0` disables). The cache is
+`{artifacts_dir}/media-mcp/image-cache/`; expired URL sidecars are removed
+at startup and before a cache lookup, and content is removed only when no
+surviving sidecar references it. Durable gallery media, transcripts,
+annotations, face references, and voice profiles are outside this policy.
 Absent settings use settings-layer constants; explicitly empty values clear
 those defaults and fail visibly.
 There is no TTS/image-generation/video-generation setting or hidden fallback.

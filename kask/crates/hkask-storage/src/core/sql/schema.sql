@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS hmems (id TEXT PRIMARY KEY, entity TEXT NOT NULL, attribute TEXT NOT NULL, value TEXT NOT NULL, valid_from TEXT NOT NULL, recalled_at TEXT NOT NULL DEFAULT (datetime('now')), confidence REAL NOT NULL DEFAULT 1.0, perspective TEXT, visibility TEXT NOT NULL DEFAULT 'private', owner_webid TEXT NOT NULL, ontology TEXT, provenance TEXT NOT NULL DEFAULT 'model_inference', inference_provenance TEXT NOT NULL DEFAULT 'public_provider');
+CREATE TABLE IF NOT EXISTS hmems (id TEXT PRIMARY KEY, entity TEXT NOT NULL, attribute TEXT NOT NULL, value TEXT NOT NULL, valid_from TEXT NOT NULL, recalled_at TEXT NOT NULL DEFAULT (datetime('now')), confidence REAL NOT NULL DEFAULT 1.0, perspective TEXT, visibility TEXT NOT NULL DEFAULT 'private', owner_webid TEXT NOT NULL, ontology TEXT NOT NULL CHECK (json_valid(ontology) AND json_type(ontology, '$.dimensions') IS 'array' AND COALESCE(json_array_length(ontology, '$.dimensions'), 0) > 0 AND COALESCE(length(json_extract(ontology, '$.dc_type')), 0) > 0 AND COALESCE(length(json_extract(ontology, '$.dc_source')), 0) > 0), provenance TEXT NOT NULL DEFAULT 'model_inference', inference_provenance TEXT NOT NULL DEFAULT 'public_provider');
 CREATE INDEX IF NOT EXISTS idx_hmems_entity ON hmems(entity);
 CREATE INDEX IF NOT EXISTS idx_hmems_attribute ON hmems(attribute);
 CREATE INDEX IF NOT EXISTS idx_hmems_entity_attribute ON hmems(entity, attribute);
@@ -13,17 +13,3 @@ CREATE TABLE IF NOT EXISTS reg_variety_checkpoint (domain TEXT PRIMARY KEY, vari
 CREATE TABLE IF NOT EXISTS agent_registry (name TEXT PRIMARY KEY, agent_kind TEXT, definition_json TEXT NOT NULL, token_hash TEXT NOT NULL, registered_at TEXT NOT NULL, source_yaml TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_agent_registry_kind ON agent_registry(agent_kind);
 CREATE TABLE IF NOT EXISTS loop_cursors (key TEXT PRIMARY KEY, value INTEGER NOT NULL, updated_at TEXT NOT NULL);
--- Memory co-occurrence links — tracks how often two entities are recalled
--- together. The link count is the `connectedness` signal for recall ranking:
--- a memory referenced by many others has been tested against more contexts.
--- Grounding: Tetlock's dilution effect — connectedness down-weights
--- similar-but-isolated memories (dilution candidates).
-CREATE TABLE IF NOT EXISTS memory_links (
-    entity_a TEXT NOT NULL,
-    entity_b TEXT NOT NULL,
-    co_count INTEGER NOT NULL DEFAULT 1,
-    last_linked TEXT NOT NULL DEFAULT (datetime('now')),
-    PRIMARY KEY (entity_a, entity_b)
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS idx_memory_links_a ON memory_links(entity_a);
-CREATE INDEX IF NOT EXISTS idx_memory_links_b ON memory_links(entity_b);

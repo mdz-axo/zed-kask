@@ -296,16 +296,80 @@ fn jq_args(
 }
 
 fn run_jq(args: &[String]) -> Result<Vec<u8>> {
-    let output = smol::block_on(smol::process::Command::new("jq").args(args).output())
-        .context("run jq — the gate measuring module requires jq on PATH")?;
-    if !output.status.success() {
-        bail!(
-            "jq failed ({}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
+    run_jq_with("jq", args, JQ_TIMEOUT)
+        .context("run jq — the gate measuring module requires jq on PATH")
+}
+
+/// Wall-clock bound for one jq gate evaluation. A wedged jq must not
+/// block the gate runner indefinitely.
+const JQ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Typed failures for one local gate helper. The `anyhow` context belongs to
+/// the caller; these variants preserve which failure actually occurred.
+#[derive(Debug, thiserror::Error)]
+enum JqError {
+    #[error("run {program}: {source}")]
+    Spawn {
+        program: String,
+        source: std::io::Error,
+    },
+    #[error("{program} failed ({status}): {stderr}")]
+    Failed {
+        program: String,
+        status: std::process::ExitStatus,
+        stderr: String,
+    },
+    #[error("{program} timed out after {}s", .timeout.as_secs())]
+    Timeout {
+        program: String,
+        timeout: std::time::Duration,
+    },
+}
+
+/// Run one local gate helper under a wall-clock bound.
+///
+/// The child is `kill_on_drop`, so a timeout drops the output future and
+/// reaps the process rather than leaving it behind. Timeout and non-zero
+/// exits are distinct typed errors — the caller never sees a silent
+/// success or an unbounded hang.
+fn run_jq_with(
+    program: &str,
+    args: &[String],
+    timeout: std::time::Duration,
+) -> std::result::Result<Vec<u8>, JqError> {
+    let mut command = smol::process::Command::new(program);
+    command.args(args).kill_on_drop(true);
+    let output = smol::block_on(smol::future::or(
+        async {
+            let output = command.output().await?;
+            Ok::<_, std::io::Error>(Some(output))
+        },
+        async {
+            // Production wall-clock deadline for the gate subprocess. The
+            // lint's rationale (test-scheduling non-determinism) does not
+            // apply: this is the enforcement timer itself, and the tests
+            // deliberately exercise its real firing behavior.
+            #[allow(clippy::disallowed_methods)]
+            smol::Timer::after(timeout).await;
+            Ok(None)
+        },
+    ))
+    .map_err(|source| JqError::Spawn {
+        program: program.to_string(),
+        source,
+    })?;
+    match output {
+        Some(output) if output.status.success() => Ok(output.stdout),
+        Some(output) => Err(JqError::Failed {
+            program: program.to_string(),
+            status: output.status,
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        }),
+        None => Err(JqError::Timeout {
+            program: program.to_string(),
+            timeout,
+        }),
     }
-    Ok(output.stdout)
 }
 
 fn input_receipts(gate: GateKind, inputs: &BTreeMap<String, PathBuf>) -> Result<Vec<InputReceipt>> {
@@ -695,6 +759,49 @@ mod tests {
                 "case {name}"
             );
         }
+    }
+
+    #[test]
+    fn stalled_jq_times_out_with_typed_error() {
+        let started = std::time::Instant::now();
+        let result = run_jq_with(
+            "sleep",
+            &["30".to_string()],
+            std::time::Duration::from_millis(100),
+        );
+        let error = result.expect_err("stalled child must time out");
+        assert!(
+            matches!(error, JqError::Timeout { ref program, .. } if program == "sleep"),
+            "{error:?}"
+        );
+        let message = format!("{error:#}");
+        assert!(message.contains("timed out"), "{message}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "timeout did not fire promptly: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn nonzero_jq_is_a_typed_failure() {
+        let error = run_jq_with("false", &[], std::time::Duration::from_secs(5))
+            .expect_err("non-zero child must fail");
+        assert!(
+            matches!(error, JqError::Failed { ref program, .. } if program == "false"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn fast_jq_returns_stdout() {
+        let output = run_jq_with(
+            "printf",
+            &["hi".to_string()],
+            std::time::Duration::from_secs(5),
+        )
+        .expect("fast child succeeds");
+        assert_eq!(output, b"hi");
     }
 
     #[test]

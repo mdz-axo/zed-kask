@@ -51,10 +51,11 @@ pub fn main() {
         Assets.load_fonts(cx).unwrap();
 
         cx.activate(true);
-        cx.open_window(WindowOptions::default(), move |_, cx| {
+        if let Err(error) = cx.open_window(WindowOptions::default(), move |_, cx| {
             cx.new(|cx| MarkdownExample::new(MARKDOWN_EXAMPLE.into(), language_registry, cx))
-        })
-        .detach_and_log_err(cx);
+        }) {
+            eprintln!("failed to open markdown example: {error:#}");
+        }
     });
 }
 

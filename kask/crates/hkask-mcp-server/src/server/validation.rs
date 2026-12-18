@@ -208,6 +208,11 @@ impl From<hkask_storage::HMemError> for McpToolError {
             hkask_storage::HMemError::Infra(infra) => {
                 map_infra_error(infra, "h_mem operation failed")
             }
+            // An untagged write is a server-side writer defect (write
+            // invariant 7), never caller input: internal.
+            hkask_storage::HMemError::Untagged { .. } => {
+                McpToolError::internal(format!("h_mem operation failed: {error}"))
+            }
         }
     }
 }
@@ -232,6 +237,11 @@ pub fn map_memory_store_error(
         }
         MemoryStoreError::HMem(hkask_storage::HMemError::Infra(ref infra)) => {
             map_infra_error(infra, context)
+        }
+        // An untagged write is a server-side writer defect (write invariant
+        // 7), never caller input: internal.
+        MemoryStoreError::HMem(hkask_storage::HMemError::Untagged { .. }) => {
+            McpToolError::internal(format!("{context}: {error}"))
         }
         MemoryStoreError::Embedding(hkask_storage::EmbeddingError::NotFound(_)) => {
             McpToolError::not_found(format!("{context}: {error}"))

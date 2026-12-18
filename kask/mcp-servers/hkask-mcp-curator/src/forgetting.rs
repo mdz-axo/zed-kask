@@ -587,7 +587,7 @@ mod tests {
         value: &str,
         observed: chrono::DateTime<chrono::Utc>,
     ) {
-        let h_mem = HMem::new(
+        let h_mem = HMem::new_fixture(
             entity,
             "turn",
             serde_json::Value::String(value.to_string()),
@@ -603,7 +603,7 @@ mod tests {
         thread_id: &str,
         observed: chrono::DateTime<chrono::Utc>,
     ) {
-        let h_mem = HMem::new(
+        let h_mem = HMem::new_fixture(
             &format!("{WATERMARK_PREFIX}{thread_id}"),
             "distilled_through",
             serde_json::json!({"through": observed.to_rfc3339(), "turns": 1}),
@@ -990,7 +990,7 @@ mod tests {
             "some turn",
             through - chrono::Duration::days(1),
         );
-        let h_mem = HMem::new(
+        let h_mem = HMem::new_fixture(
             &format!("{WATERMARK_PREFIX}malformed"),
             "distilled_through",
             serde_json::json!({"not_through": true}),
@@ -1232,7 +1232,7 @@ mod tests {
 
         // 1. Valid citation + valid seam -> NOT flagged.
         memory
-            .store(HMem::new(
+            .store(HMem::new_fixture(
                 "code:valid",
                 "lesson",
                 serde_json::json!({"text": "D28 lives at crates/agent/src/live.rs:3"}),
@@ -1242,7 +1242,7 @@ mod tests {
 
         // 2. Deleted file -> MissingFile.
         memory
-            .store(HMem::new(
+            .store(HMem::new_fixture(
                 "code:deleted_file",
                 "lesson",
                 serde_json::json!({"text": "See crates/agent/src/deleted.rs:42"}),
@@ -1252,7 +1252,7 @@ mod tests {
 
         // 3. Out-of-bounds line -> LineOutOfBounds.
         memory
-            .store(HMem::new(
+            .store(HMem::new_fixture(
                 "code:shifted_line",
                 "lesson",
                 serde_json::json!({"text": "Check crates/agent/src/live.rs:999"}),
@@ -1262,7 +1262,7 @@ mod tests {
 
         // 4. Removed D-seam -> MissingDivergenceSeam.
         memory
-            .store(HMem::new(
+            .store(HMem::new_fixture(
                 "code:removed_seam",
                 "lesson",
                 serde_json::json!({"text": "Retired seam D999 was removed"}),
@@ -1322,7 +1322,7 @@ mod tests {
         let (memory, _driver) = store_with_driver();
         let owner = hkask_types::WebID::from_persona(b"curator");
         memory
-            .store(HMem::new(
+            .store(HMem::new_fixture(
                 "code:json_escaped_and_dir",
                 "lesson",
                 serde_json::json!({

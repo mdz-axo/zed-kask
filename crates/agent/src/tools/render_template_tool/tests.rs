@@ -2233,8 +2233,13 @@ fn context_path_rejects_proc_symlinks_sensitive_and_uncontained_paths() {
     );
 
     // Unbounded virtual reader (st_size == 0 analogue) stops at MAX_CONTEXT_FILE_BYTES + 1.
-    let infinite_err = read_bounded_context_json(std::io::repeat(b' '), "/proc/self/environ")
-        .expect_err("infinite reader must stop at MAX_CONTEXT_FILE_BYTES + 1");
+    let infinite_err = read_bounded_input_text(
+        std::io::repeat(b' '),
+        "/proc/self/environ",
+        "context_path",
+        MAX_CONTEXT_FILE_BYTES,
+    )
+    .expect_err("infinite reader must stop at MAX_CONTEXT_FILE_BYTES + 1");
     assert!(
         infinite_err.contains("exceeds the"),
         "unexpected error: {infinite_err}"
@@ -2305,18 +2310,26 @@ async fn context_path_enforces_worktree_private_files_and_admits_public_worktree
     let project = project::Project::test(fs, [wt_temp.path()], cx).await;
 
     let mut async_cx = cx.to_async();
-    let private_err =
-        resolve_project_context_path(&project, &private_json.to_string_lossy(), &mut async_cx)
-            .await;
+    let private_err = resolve_project_context_path(
+        &project,
+        &private_json.to_string_lossy(),
+        "context_path",
+        &mut async_cx,
+    )
+    .await;
     assert!(
         private_err.is_err(),
         "WorktreeSettings::is_path_private must reject private_secret.json even under temp_dir"
     );
 
-    let public_ok =
-        resolve_project_context_path(&project, &public_json.to_string_lossy(), &mut async_cx)
-            .await
-            .expect("non-private worktree json must resolve");
+    let public_ok = resolve_project_context_path(
+        &project,
+        &public_json.to_string_lossy(),
+        "context_path",
+        &mut async_cx,
+    )
+    .await
+    .expect("non-private worktree json must resolve");
     match public_ok {
         ProjectContextPathResolution::WorktreeFile {
             abs_path,

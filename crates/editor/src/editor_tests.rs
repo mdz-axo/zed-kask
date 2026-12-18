@@ -28349,7 +28349,7 @@ async fn test_following(cx: &mut TestAppContext) {
             move |window, cx| cx.new(|cx| build_editor(buffer, window, cx)),
         )
     });
-    let follower = follower.await.unwrap();
+    let follower = follower.unwrap();
 
     let is_still_following = Rc::new(RefCell::new(true));
     let follower_edit_event_count = Rc::new(RefCell::new(0));

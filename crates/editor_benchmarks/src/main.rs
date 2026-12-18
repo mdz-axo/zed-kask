@@ -138,7 +138,7 @@ fn main() {
         );
 
         cx.spawn(async move |cx| {
-            let window_handle = open_window.await?;
+            let window_handle = open_window?;
             window_handle.update(cx, move |_, window, cx| {
                 cx.spawn_in(
                     window,

@@ -63,7 +63,7 @@ pub use maintenance::{
 pub use memory_store::{
     MemoryStore, MemoryStoreError, is_canonical_entity_key, semantic_passage_for_h_mem,
 };
-pub use ranking::{HeuristicRanker, RankCandidate, RankedCandidate, RecallRanker};
+pub use ranking::rank_by_relevance;
 
 /// Minimum poll cadence for memory maintenance loops.
 ///

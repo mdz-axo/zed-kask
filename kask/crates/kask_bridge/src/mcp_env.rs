@@ -232,7 +232,7 @@ pub(crate) fn emit_scenarios_env(
 
 /// The local Nostr relay's policy, from `kask.nostr.relay`.
 ///
-/// All three keys are emitted for every settings state, empty or zero
+/// All six keys are emitted for every settings state, empty or zero
 /// included. That makes settings the only source: a value left in the
 /// editor's own environment cannot fill in for one the operator cleared,
 /// because `emit_operator_override_env` skips settings-backed keys. The
@@ -257,6 +257,10 @@ pub(crate) fn emit_nostr_relay_env(
     env.insert(
         "HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT".to_string(),
         relay.won_escalation_limit_per_author.to_string(),
+    );
+    env.insert(
+        "HKASK_NOSTR_RELAY_CACHE_DAYS".to_string(),
+        relay.cache_days.to_string(),
     );
 }
 
@@ -459,6 +463,12 @@ pub(crate) fn emit_media_env(
     {
         env.insert("HKASK_MEDIA_ALLOWED_GALLERY_ROOTS".to_string(), encoded);
     }
+    // Always emit the resolved retention: settings is the only source, so an
+    // unset policy still overrides any value in the editor's own environment.
+    env.insert(
+        "HKASK_MEDIA_CACHE_DAYS".to_string(),
+        media.cache_days.to_string(),
+    );
 }
 
 /// Settings-struct-backed `config_env` keys emitted by `KaskSettings::mcp_env`.
@@ -489,6 +499,7 @@ const SETTINGS_BACKED_CONFIG_ENV_VARS: &[&str] = &[
     "HKASK_NOSTR_RELAY_SYNC_RELAYS",
     "HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF",
     "HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT",
+    "HKASK_NOSTR_RELAY_CACHE_DAYS",
     "HKASK_NOSTR_BLOSSOM_PORT",
     "HKASK_NOSTR_BLOSSOM_MAX_BYTES",
     "HKASK_NOSTR_BLOSSOM_PUBLIC_URL",
@@ -519,6 +530,7 @@ const SETTINGS_BACKED_CONFIG_ENV_VARS: &[&str] = &[
     "HKASK_MEDIA_VISION_MODEL",
     "HKASK_MEDIA_SOUND_ANNOTATION_MODEL",
     "HKASK_MEDIA_ALLOWED_GALLERY_ROOTS",
+    "HKASK_MEDIA_CACHE_DAYS",
     "HKASK_DEFAULT_MODEL",
     "HKASK_CLASSIFIER_MODEL",
     hkask_inference::model_constants::DECISION_MODEL_ENV,
@@ -1118,18 +1130,44 @@ mod tests {
         );
     }
 
-    const NOSTR_RELAY_KEYS: [&str; 5] = [
+    /// The reading-image retention policy is settings-backed: default
+    /// settings still emit it, so the editor's own environment cannot
+    /// substitute a different cache lifetime.
+    #[test]
+    fn mcp_env_emits_media_cache_days_even_when_unset() {
+        let env = KaskSettings::default().mcp_env();
+        assert_eq!(
+            env.get("HKASK_MEDIA_CACHE_DAYS").map(String::as_str),
+            Some("30")
+        );
+        assert!(
+            super::SETTINGS_BACKED_CONFIG_ENV_VARS.contains(&"HKASK_MEDIA_CACHE_DAYS"),
+            "cache retention must be settings-backed"
+        );
+
+        let mut settings = KaskSettings::default();
+        settings.media.cache_days = 0;
+        let env = settings.mcp_env();
+        assert_eq!(
+            env.get("HKASK_MEDIA_CACHE_DAYS").map(String::as_str),
+            Some("0"),
+            "an explicit zero disables eviction in the child"
+        );
+    }
+
+    const NOSTR_RELAY_KEYS: [&str; 6] = [
         "HKASK_NOSTR_RELAY_PORT",
         "HKASK_NOSTR_RELAY_AUTHORS",
         "HKASK_NOSTR_RELAY_SYNC_RELAYS",
         "HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF",
         "HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT",
+        "HKASK_NOSTR_RELAY_CACHE_DAYS",
     ];
 
     /// `kask.nostr.relay` is the relay's policy, and settings are its only
-    /// source. Default settings therefore still emit all five keys (port 0,
-    /// two empty lists, WoN policy off/unlimited): a key left out here would
-    /// be filled from the editor's own environment by
+    /// source. Default settings therefore still emit all six keys (port 0,
+    /// two empty lists, WoN policy off/unlimited, 30 cache days): a key left
+    /// out here would be filled from the editor's own environment by
     /// `emit_operator_override_env`, and the operator clearing the allowlist
     /// in settings would not clear it.
     #[test]
@@ -1156,6 +1194,10 @@ mod tests {
             env.get("HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT")
                 .map(String::as_str),
             Some("0")
+        );
+        assert_eq!(
+            env.get("HKASK_NOSTR_RELAY_CACHE_DAYS").map(String::as_str),
+            Some("30")
         );
         for key in NOSTR_RELAY_KEYS {
             assert!(
@@ -1253,7 +1295,8 @@ mod tests {
             r#"{ "nostr": { "relay": {
                 "port": 7447,
                 "allowed_authors": ["npub1aaa"],
-                "sync_relays": ["wss://nos.lol"]
+                "sync_relays": ["wss://nos.lol"],
+                "cache_days": 14
             } } }"#,
         )
         .expect("kask.nostr.relay parses");
@@ -1270,6 +1313,10 @@ mod tests {
         assert_eq!(
             env.get("HKASK_NOSTR_RELAY_SYNC_RELAYS").map(String::as_str),
             Some("wss://nos.lol")
+        );
+        assert_eq!(
+            env.get("HKASK_NOSTR_RELAY_CACHE_DAYS").map(String::as_str),
+            Some("14")
         );
     }
 

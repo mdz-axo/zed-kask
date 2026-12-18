@@ -5,8 +5,9 @@ pub use binding::*;
 pub use context::*;
 
 use crate::{Action, AsKeystroke, Keystroke, Unbind, is_no_action, is_unbind};
-use gpui_util::collections::{FxHashSet, TypeIdHashMap};
+use collections::{HashSet, TypeIdHashMap};
 use smallvec::SmallVec;
+use std::cmp::Reverse;
 
 /// An opaque identifier of which version of the keymap is currently active.
 /// The keymap's version is changed whenever bindings are added or removed.
@@ -17,6 +18,7 @@ pub struct KeymapVersion(usize);
 #[derive(Default)]
 pub struct Keymap {
     bindings: Vec<KeyBinding>,
+    first_key_index: collections::FxHashMap<String, SmallVec<[usize; 4]>>,
     binding_indices_by_action_id: TypeIdHashMap<SmallVec<[usize; 3]>>,
     disabled_binding_indices: Vec<usize>,
     version: KeymapVersion,
@@ -71,6 +73,16 @@ impl Keymap {
                     .or_default()
                     .push(self.bindings.len());
             }
+            if let Some(first) = binding.keystrokes.first() {
+                let key = &first.inner().key;
+                let index = self.bindings.len();
+                if let Some(indices) = self.first_key_index.get_mut(key) {
+                    indices.push(index);
+                } else {
+                    self.first_key_index
+                        .insert(key.clone(), smallvec::smallvec![index]);
+                }
+            }
             self.bindings.push(binding);
         }
 
@@ -80,6 +92,7 @@ impl Keymap {
     /// Reset this keymap to its initial state.
     pub fn clear(&mut self) {
         self.bindings.clear();
+        self.first_key_index.clear();
         self.binding_indices_by_action_id.clear();
         self.disabled_binding_indices.clear();
         self.version.0 += 1;
@@ -167,11 +180,7 @@ impl Keymap {
         input: &[impl AsKeystroke],
         context_stack: &[KeyContext],
     ) -> (SmallVec<[KeyBinding; 1]>, bool) {
-        let (bindings, pending) = self.resolve_bindings_for_input(
-            input,
-            context_stack,
-            self.bindings().enumerate().rev(),
-        );
+        let (bindings, pending) = self.indexed_bindings(input, context_stack);
         (
             bindings
                 .into_iter()
@@ -181,25 +190,71 @@ impl Keymap {
         )
     }
 
-    /// Same as `bindings_for_input`, but only looks at `keymap_bindings` instead of the whole
-    /// keymap, and returns each binding with its keymap index.
-    ///
-    /// `keymap_bindings` must be in reverse keymap order and include every binding that could
-    /// match `input`. For example, leaving out a `null` binding would make the binding it disables
-    /// look like it wins. `bindings_for_input` passes the whole keymap, which always meets this but
-    /// goes through every binding on every call. Passing a pre-filtered list is cheaper when
-    /// resolving many inputs against it.
+    pub(crate) fn winning_binding(&self, binding: &KeyBinding, contexts: &[KeyContext]) -> bool {
+        self.indexed_bindings(&binding.keystrokes, contexts)
+            .0
+            .first()
+            .is_some_and(|(_, found)| found.action.partial_eq(binding.action.as_ref()))
+    }
+
+    fn indexed_bindings(
+        &self,
+        input: &[impl AsKeystroke],
+        contexts: &[KeyContext],
+    ) -> (SmallVec<[(BindingIndex, &KeyBinding); 1]>, bool) {
+        let Some(first) = input.first().map(AsKeystroke::as_keystroke) else {
+            return self.resolve_bindings_for_input(
+                input,
+                contexts,
+                self.bindings().enumerate().rev(),
+            );
+        };
+        let indices = |key: &str| {
+            self.first_key_index
+                .get(key)
+                .map_or(&[][..], SmallVec::as_slice)
+        };
+        let physical = indices(&first.key);
+        let by_index = |&ix: &usize| (ix, &self.bindings[ix]);
+        if let Some(glyph) = first.key_char.as_deref() {
+            let mut candidates = SmallVec::<[usize; 16]>::new();
+            if glyph != first.key {
+                candidates.extend_from_slice(indices(glyph));
+            }
+            if glyph
+                .chars()
+                .any(|c| c.to_lowercase().ne(std::iter::once(c)))
+            {
+                let lower: String = glyph.chars().flat_map(char::to_lowercase).collect();
+                if lower != first.key {
+                    candidates.extend_from_slice(indices(&lower));
+                }
+            }
+            if !candidates.is_empty() {
+                candidates.extend_from_slice(physical);
+                candidates.sort_unstable();
+                return self.resolve_bindings_for_input(
+                    input,
+                    contexts,
+                    candidates.iter().rev().map(by_index),
+                );
+            }
+        }
+        self.resolve_bindings_for_input(input, contexts, physical.iter().rev().map(by_index))
+    }
+
     fn resolve_bindings_for_input<'a>(
         &self,
         input: &[impl AsKeystroke],
         context_stack: &[KeyContext],
         keymap_bindings: impl IntoIterator<Item = (usize, &'a KeyBinding)>,
     ) -> (SmallVec<[(BindingIndex, &'a KeyBinding); 1]>, bool) {
-        let mut matched_bindings = SmallVec::<[(usize, BindingIndex, &KeyBinding); 1]>::new();
+        let mut matched_bindings =
+            SmallVec::<[(usize, KeyMatch, BindingIndex, &KeyBinding); 1]>::new();
         let mut pending_bindings = SmallVec::<[(BindingIndex, &KeyBinding); 1]>::new();
 
         for (ix, binding) in keymap_bindings {
-            let Some(pending) = binding.match_keystrokes(input) else {
+            let Some((pending, key_match)) = binding.key_match(input) else {
                 continue;
             };
             let Some(depth) = self.binding_enabled(binding, context_stack) else {
@@ -207,18 +262,17 @@ impl Keymap {
             };
 
             if !pending {
-                matched_bindings.push((depth, BindingIndex(ix), binding));
+                matched_bindings.push((depth, key_match, BindingIndex(ix), binding));
             } else {
                 pending_bindings.push((BindingIndex(ix), binding));
             }
         }
 
-        matched_bindings.sort_by(|(depth_a, ix_a, _), (depth_b, ix_b, _)| {
-            depth_b.cmp(depth_a).then(ix_b.cmp(ix_a))
-        });
+        if matched_bindings.len() > 1 {
+            matched_bindings.sort_unstable_by_key(|(depth, _, ix, _)| Reverse((*depth, *ix)));
+        }
 
-        let mut bindings: SmallVec<[_; 1]> = SmallVec::new();
-        let mut first_binding_index = None;
+        let mut surviving: SmallVec<[_; 1]> = SmallVec::new();
         let mut unbound_bindings: Vec<&KeyBinding> = Vec::new();
         // A `NoAction` binding suppresses out-ranked bindings from sources with
         // equal or weaker precedence, while bindings from stronger sources (a
@@ -226,7 +280,7 @@ impl Keymap {
         // Bindings without a meta are treated as user bindings.
         let mut no_action_meta: Option<u32> = None;
 
-        for (_, ix, binding) in matched_bindings {
+        for (depth, key_match, ix, binding) in matched_bindings {
             let meta = binding.meta.map_or(0, |meta| meta.0);
             if is_no_action(&*binding.action) {
                 no_action_meta = Some(no_action_meta.map_or(meta, |existing| existing.min(meta)));
@@ -249,11 +303,31 @@ impl Keymap {
                 continue;
             }
 
-            bindings.push((ix, binding));
-            first_binding_index.get_or_insert(ix);
+            surviving.push((depth, key_match, ix, binding));
         }
 
-        let mut pending = FxHashSet::default();
+        let first_binding_index = surviving.first().map(|(_, _, ix, _)| *ix);
+
+        if surviving.len() > 1
+            && surviving.iter().any(|(_, key_match, _, _)| {
+                matches!(
+                    key_match,
+                    KeyMatch::ModifiedText | KeyMatch::ShiftConsumedText
+                )
+            })
+        {
+            surviving.sort_by_key(|(depth, key_match, ix, _)| Reverse((*depth, *key_match, *ix)));
+        }
+
+        let bindings: SmallVec<[_; 1]> = surviving
+            .into_iter()
+            .map(|(_, _, ix, binding)| (ix, binding))
+            .collect();
+
+        if pending_bindings.is_empty() {
+            return (bindings, false);
+        }
+        let mut pending = HashSet::default();
         for (ix, binding) in pending_bindings.into_iter().rev() {
             if let Some(binding_ix) = first_binding_index
                 && binding_ix > ix
@@ -1122,6 +1196,64 @@ mod tests {
         ];
         let (dispatched, _) = keymap.bindings_for_input(&typed_then_a, &[]);
         assert!(dispatched.is_empty());
+    }
+
+    #[test]
+    fn test_no_action_suppresses_exact_and_translated_matches() {
+        let input = [Keystroke::parse("alt-s->ß").unwrap()];
+        let without_disable = Keymap::new(vec![
+            KeyBinding::new("alt-s", ActionAlpha {}, None),
+            KeyBinding::new("alt-ß", ActionBeta {}, None).with_modified_text_key(),
+        ]);
+        let (ordered, _) = without_disable.bindings_for_input(&input, &[]);
+        assert_eq!(ordered.len(), 2);
+        assert!(ordered[0].action.partial_eq(&ActionAlpha {}));
+        assert!(ordered[1].action.partial_eq(&ActionBeta {}));
+
+        let with_no_action = Keymap::new(vec![
+            KeyBinding::new("alt-s", ActionAlpha {}, None),
+            KeyBinding::new("alt-ß", ActionBeta {}, None).with_modified_text_key(),
+            KeyBinding::new("ß", NoAction {}, None),
+        ]);
+        let (suppressed, _) = with_no_action.bindings_for_input(&input, &[]);
+        assert!(suppressed.is_empty());
+
+        let with_unbind = Keymap::new(vec![
+            KeyBinding::new("ß", ActionBeta {}, None),
+            KeyBinding::new("alt-ß", ActionGamma {}, None).with_modified_text_key(),
+            KeyBinding::new("ß", Unbind("test_only::ActionBeta".into()), None),
+        ]);
+        let (unbound, _) = with_unbind.bindings_for_input(&input, &[]);
+        assert_eq!(unbound.len(), 1);
+        assert!(unbound[0].action.partial_eq(&ActionGamma {}));
+    }
+
+    #[test]
+    fn test_translated_key_match_preserves_full_lowercase_expansion() {
+        let keymap = Keymap::new(vec![
+            KeyBinding::new("alt-i\u{307}", ActionAlpha {}, None).with_modified_text_key(),
+        ]);
+        let (matched, _) = keymap.bindings_for_input(&[Keystroke::parse("alt-x->İ").unwrap()], &[]);
+        assert_eq!(matched.len(), 1);
+        assert!(matched[0].action.partial_eq(&ActionAlpha {}));
+
+        let (plain_i, _) = keymap.bindings_for_input(&[Keystroke::parse("alt-x->i").unwrap()], &[]);
+        assert!(plain_i.is_empty());
+    }
+
+    #[test]
+    fn test_translated_match_shadows_older_pending_prefix() {
+        let keymap = Keymap::new(vec![
+            KeyBinding::new("alt-s", ActionAlpha {}, None),
+            KeyBinding::new("ß a", ActionBeta {}, None),
+            KeyBinding::new("alt-ß", ActionGamma {}, None).with_modified_text_key(),
+        ]);
+        let (matched, pending) =
+            keymap.bindings_for_input(&[Keystroke::parse("alt-s->ß").unwrap()], &[]);
+        assert!(!pending);
+        assert_eq!(matched.len(), 2);
+        assert!(matched[0].action.partial_eq(&ActionAlpha {}));
+        assert!(matched[1].action.partial_eq(&ActionGamma {}));
     }
 
     fn describe_bindings(bindings: &[KeyBinding]) -> Vec<(String, &'static str)> {

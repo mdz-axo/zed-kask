@@ -55,6 +55,13 @@ Never state OUGHT as IS.
   (read/list everywhere; writes outside producer-owned `{server}-mcp/` belong
   to that server's tools). Other out-of-root paths (`/tmp`, SQLite files) use
   `terminal` (or `create_directory` when out-of-project creation is enabled).
+* Skill output placement: durable resources stay in skill source only when
+  referenced; run and scratch output never goes in either skill root or at
+  the top level of the artifacts tree. Resolve the effective roots and follow
+  the canonical layout
+  (`AGENTS.md` §Skill System;
+  `kask/docs/architecture/standardized-artifact-storage.md`). The repository
+  source check and the local layout audit are the verification surfaces.
 * Session instruments write beside themselves or to /tmp, never the repo.
   Invoke a run-dir script as `bash <path>/script.sh`; a script that resolves
   itself after `cd`, or is piped through bash, writes to the cwd (caught live

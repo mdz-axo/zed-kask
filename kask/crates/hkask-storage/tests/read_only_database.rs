@@ -33,7 +33,7 @@ fn sealed_store_searches_and_refuses_every_write() -> anyhow::Result<()> {
     {
         let database = hkask_storage::open_database(path_str, PASSPHRASE)?;
         let (h_mems, embeddings) = stores(&database, path_str)?;
-        h_mems.insert(&HMem::new(
+        h_mems.insert(&HMem::new_fixture(
             "corpus:test:1",
             "text",
             serde_json::json!("sealed evidence"),
@@ -69,7 +69,7 @@ fn sealed_store_searches_and_refuses_every_write() -> anyhow::Result<()> {
     );
     assert!(
         h_mems
-            .insert(&HMem::new(
+            .insert(&HMem::new_fixture(
                 &hkask_storage::EntityRef::from("corpus:test:blocked"),
                 "text",
                 serde_json::json!("must fail"),
@@ -114,7 +114,7 @@ fn sweeping_orphaned_vectors_preserves_retrieval() -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("non-UTF-8 test path"))?;
     let database = hkask_storage::open_database(path_str, PASSPHRASE)?;
     let (h_mems, embeddings) = stores(&database, path_str)?;
-    h_mems.insert(&HMem::new(
+    h_mems.insert(&HMem::new_fixture(
         "corpus:test:keep",
         "text",
         serde_json::json!("kept evidence"),

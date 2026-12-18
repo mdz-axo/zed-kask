@@ -42,7 +42,8 @@ pub struct TestApp {
     platform: Rc<TestPlatform>,
     background_executor: BackgroundExecutor,
     foreground_executor: ForegroundExecutor,
-    _dispatcher: TestDispatcher,
+    #[allow(dead_code)]
+    dispatcher: TestDispatcher,
     text_system: Arc<TextSystem>,
 }
 
@@ -100,7 +101,7 @@ impl TestApp {
             platform,
             background_executor,
             foreground_executor,
-            _dispatcher: dispatcher,
+            dispatcher,
             text_system,
         }
     }
@@ -155,7 +156,7 @@ impl TestApp {
     ) -> TestAppWindow<V> {
         let bounds = self.read(|cx| Bounds::maximized(None, cx));
         let handle = self.update(|cx| {
-            cx.open_window_sync(
+            cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
@@ -180,7 +181,7 @@ impl TestApp {
         build_view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> TestAppWindow<V> {
         let handle = self.update(|cx| {
-            cx.open_window_sync(options, |window, cx| cx.new(|cx| build_view(window, cx)))
+            cx.open_window(options, |window, cx| cx.new(|cx| build_view(window, cx)))
                 .unwrap()
         });
 
@@ -278,11 +279,6 @@ impl TestApp {
     /// Get URLs that have been opened via `cx.open_url()`.
     pub fn opened_url(&self) -> Option<String> {
         self.platform.opened_url.borrow().clone()
-    }
-
-    /// Get the path that was opened via `cx.open_with_system()`.
-    pub fn opened_path(&self) -> Option<std::path::PathBuf> {
-        self.platform.opened_path.borrow().clone()
     }
 
     /// Check if a file path prompt is pending.
@@ -457,6 +453,7 @@ impl<V: 'static + Render> TestAppWindow<V> {
             modifiers: Default::default(),
             touch_phase: crate::TouchPhase::Moved,
             source: crate::ScrollSource::Pointer,
+            ..Default::default()
         });
     }
 

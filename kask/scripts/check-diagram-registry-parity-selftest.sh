@@ -46,4 +46,19 @@ if DOCS_ROOT="$tmp/docs" bash "$gate" > /dev/null 2>&1; then
     exit 1
 fi
 
-echo "diagram parity selftest: passes balance, fails on violation"
+# A Proposed plan with no Mermaid fences must not abort the gate under
+# pipefail (regression: the Ardia migration plan has no diagrams).
+mkdir -p "$tmp/docs/plans"
+cat > "$tmp/docs/plans/no-diagrams.md" <<'EOF'
+---
+status: "Proposed"
+---
+
+# Plan without diagrams
+EOF
+rm "$tmp/docs/unregistered.md"
+
+DOCS_ROOT="$tmp/docs" bash "$gate" > /dev/null \
+    || { echo "FAIL: parity gate aborted on a fence-less Proposed plan" >&2; exit 1; }
+
+echo "diagram parity selftest: passes balance, fails on violation, tolerates a fence-less plan"

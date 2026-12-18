@@ -15,9 +15,9 @@ use std::time::Duration;
 use hkask_mcp_nostr_relay::admission::{PATH_SYNC, PATH_WEBSOCKET, Refusal};
 use hkask_mcp_nostr_relay::config::Config;
 use hkask_mcp_nostr_relay::server::{
-    ACCESS_LIMITS, ListenerState, LogRequest, MAX_CONTENT_CHARS, MAX_QUERY_EVENTS,
-    NostrRelayServer, QueryRequest, RelayState, StatusRequest, SyncRequest, open_relay,
-    start_listener,
+    ACCESS_LIMITS, CacheIngestRequest, CacheQueryRequest, ListenerState, LogRequest,
+    MAX_CONTENT_CHARS, MAX_QUERY_EVENTS, NostrRelayServer, QueryRequest, RawEventInput, RelayState,
+    StatusRequest, SyncRequest, open_relay, prune_cache, start_listener,
 };
 use hkask_mcp_nostr_relay::sync;
 use hkask_mcp_test_support::{invoke_tool, parse_envelope};
@@ -90,6 +90,11 @@ fn note(keys: &Keys, kind: Kind, text: &str) -> Event {
     EventBuilder::new(kind, text)
         .finalize(keys)
         .expect("event signs")
+}
+
+fn raw_input(event: &Event) -> RawEventInput {
+    serde_json::from_str(&serde_json::to_string(event).expect("event JSON"))
+        .expect("canonical NIP-01 event")
 }
 
 fn read_sync_state(store_path: &std::path::Path) -> sync::SyncState {
@@ -1588,4 +1593,180 @@ async fn stored_events_are_still_there_when_the_store_is_reopened() {
 fn the_envelope_helper_unwraps_content() {
     let body = parse_envelope(r#"{"content":{"returned":0}}"#);
     assert_eq!(body["returned"], 0);
+}
+
+// ── The separate Following cache ────────────────────────────────────
+
+#[tokio::test]
+async fn cache_ingest_verifies_events_and_query_never_touches_the_archive() {
+    // The cache is user-directed, not allowlist-gated: this author is not in
+    // the relay's archive allowlist, yet a valid signed event is cacheable.
+    let author = Keys::generate();
+    let fx = fixture(&[]).await;
+    let event = note(&author, Kind::TextNote, "cached hello");
+
+    let report = invoke_tool!(
+        fx.server,
+        nostr_relay_cache_ingest,
+        CacheIngestRequest {
+            events: vec![raw_input(&event)],
+        }
+    );
+
+    assert_eq!(report["stored"], 1);
+    assert_eq!(report["invalid"], 0);
+    assert_eq!(report["cache"]["stored_events"], 1);
+    assert_eq!(report["cache"]["retention_days"], 30);
+
+    let cached = invoke_tool!(
+        fx.server,
+        nostr_relay_cache_query,
+        CacheQueryRequest {
+            authors: Some(vec![author.public_key().to_hex()]),
+            kinds: Some(vec![1]),
+            ..CacheQueryRequest::default()
+        }
+    );
+    assert_eq!(cached["returned"], 1);
+    assert_eq!(cached["events"][0]["id"], event.id.to_hex());
+    assert_eq!(cached["events"][0]["content"], "cached hello");
+    assert_eq!(
+        fx.state
+            .store
+            .count(Filter::new())
+            .await
+            .expect("archive count"),
+        0,
+        "a cache ingest must never write the durable archive"
+    );
+
+    let status = invoke_tool!(fx.server, nostr_relay_status, StatusRequest {});
+    assert_eq!(status["cache"]["state"], "available");
+    assert_eq!(status["cache"]["durable"], false);
+}
+
+#[tokio::test]
+async fn cache_ingest_refuses_a_forged_event() {
+    let author = Keys::generate();
+    let fx = fixture(&[]).await;
+    let event = note(&author, Kind::TextNote, "signed");
+    let mut forged = raw_input(&event);
+    forged.content = "forged after signing".to_string();
+
+    let report = invoke_tool!(
+        fx.server,
+        nostr_relay_cache_ingest,
+        CacheIngestRequest {
+            events: vec![forged],
+        }
+    );
+
+    assert_eq!(report["stored"], 0);
+    assert_eq!(report["invalid"], 1);
+    assert_eq!(
+        fx.state
+            .cache
+            .as_ref()
+            .expect("cache")
+            .count(Filter::new())
+            .await
+            .expect("cache count"),
+        0
+    );
+}
+
+#[tokio::test]
+async fn cache_retention_hides_and_prunes_expired_events_only_from_the_cache() {
+    let author = Keys::generate();
+    let fx = fixture(&[&author]).await;
+    let now = Timestamp::now().as_secs();
+    let old = EventBuilder::new(Kind::TextNote, "old")
+        .custom_created_at(Timestamp::from_secs(now - 40 * 86_400))
+        .finalize(&author)
+        .expect("old event signs");
+    let fresh = note(&author, Kind::TextNote, "fresh");
+    // Both events are also in the durable archive.
+    fx.state
+        .relay
+        .add_event(old.clone())
+        .await
+        .expect("archived");
+    fx.state
+        .relay
+        .add_event(fresh.clone())
+        .await
+        .expect("archived");
+    let report = invoke_tool!(
+        fx.server,
+        nostr_relay_cache_ingest,
+        CacheIngestRequest {
+            events: vec![raw_input(&old), raw_input(&fresh)],
+        }
+    );
+    assert_eq!(report["stored"], 2);
+
+    // The read bound applies before any sweep runs.
+    let cached = invoke_tool!(
+        fx.server,
+        nostr_relay_cache_query,
+        CacheQueryRequest::default()
+    );
+    assert_eq!(cached["returned"], 1);
+    assert_eq!(cached["events"][0]["content"], "fresh");
+
+    let pruned = prune_cache(fx.state.cache.as_ref().expect("cache"), 30)
+        .await
+        .expect("prune");
+    assert!(!pruned.disabled);
+    assert_eq!(pruned.remaining, 1);
+    assert_eq!(
+        fx.state
+            .store
+            .count(Filter::new())
+            .await
+            .expect("archive count"),
+        2,
+        "retention must not delete the durable archive"
+    );
+}
+
+#[tokio::test]
+async fn zero_cache_days_disables_age_eviction() {
+    let author = Keys::generate();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = Config {
+        cache_days: 0,
+        ..Config::default()
+    };
+    let state = open_relay(config, &dir.path().join("events"))
+        .await
+        .expect("relay opens");
+    let server = NostrRelayServer::new(WebID::new(), Arc::new(state));
+    let now = Timestamp::now().as_secs();
+    let old = EventBuilder::new(Kind::TextNote, "old")
+        .custom_created_at(Timestamp::from_secs(now - 400 * 86_400))
+        .finalize(&author)
+        .expect("old event signs");
+
+    let report = invoke_tool!(
+        server,
+        nostr_relay_cache_ingest,
+        CacheIngestRequest {
+            events: vec![raw_input(&old)],
+        }
+    );
+    assert_eq!(report["stored"], 1);
+    let cached = invoke_tool!(
+        server,
+        nostr_relay_cache_query,
+        CacheQueryRequest::default()
+    );
+    assert_eq!(cached["returned"], 1, "zero keeps the old event");
+
+    let state = server.state.clone();
+    let pruned = prune_cache(state.cache.as_ref().expect("cache"), 0)
+        .await
+        .expect("prune");
+    assert!(pruned.disabled);
+    assert_eq!(pruned.remaining, 1);
 }

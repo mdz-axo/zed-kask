@@ -69,7 +69,7 @@ mod tests {
         let webid = hkask_types::WebID::new();
         for (entity, text) in [("curator:thread:t1", "one"), ("curator:thread:t2", "two")] {
             store
-                .store(HMem::new(
+                .store(HMem::new_fixture(
                     entity,
                     "chunk:1:0",
                     serde_json::json!(text),
@@ -91,7 +91,7 @@ mod tests {
         let webid = hkask_types::WebID::new();
         for entity in ["curator:thread:t1", "curator:thread:t10"] {
             store
-                .store(HMem::new(
+                .store(HMem::new_fixture(
                     entity,
                     "chunk:1:0",
                     serde_json::json!("x"),
@@ -115,7 +115,7 @@ mod tests {
         let store = store();
         let webid = hkask_types::WebID::new();
         store
-            .store(HMem::new(
+            .store(HMem::new_fixture(
                 "curator:thread:t1",
                 "chunk:0",
                 serde_json::json!("t1 chunk"),
@@ -123,7 +123,7 @@ mod tests {
             ))
             .expect("seed t1");
         store
-            .store(HMem::new(
+            .store(HMem::new_fixture(
                 "curator:thread:t2",
                 "turn",
                 serde_json::json!("t2 shared"),

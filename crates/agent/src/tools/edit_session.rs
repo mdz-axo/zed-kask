@@ -47,8 +47,11 @@ pub(crate) enum EditSessionMode {
 /// Remember to escape special characters like newlines (`\n`) and quotes (`"`) in JSON strings.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Edit {
-    /// The exact text to find in the file. This will be matched using fuzzy matching
-    /// to handle minor differences in whitespace or formatting.
+    /// The text to find in the file, copied verbatim from the latest read.
+    /// Matching is trimmed-exact and contiguous, not fuzzy: each line of
+    /// `old_text` must equal a buffer line once leading and trailing whitespace
+    /// is trimmed, the lines must be contiguous in the buffer, and any other
+    /// deviation is refused as a no-match.
     ///
     /// Be minimal with replacements:
     /// - For unique lines, include only those lines

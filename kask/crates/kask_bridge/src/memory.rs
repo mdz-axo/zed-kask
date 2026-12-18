@@ -114,9 +114,6 @@ pub struct RealMemoryPort {
     /// forgetting leg (both bridge-side, both timer-driven on the one
     /// consolidation cadence).
     pub(crate) private_curator_store: Arc<CuratorStore>,
-    /// Recall ordering policy. Defaults to the deterministic heuristic; tests
-    /// and future experiment harnesses may substitute it via `with_ranker`.
-    ranker: Arc<dyn hkask_memory::RecallRanker>,
     /// `None` when embedding credentials are unavailable — h_mem writes still
     /// work (they're pure SQL), but semantic recall (KNN) is degraded to
     /// keyword-only. This must NOT block the memory pipeline: the curator's
@@ -206,15 +203,6 @@ pub struct RealMemoryPort {
 }
 
 impl RealMemoryPort {
-    /// Substitute the recall ordering policy. The default is the deterministic
-    /// heuristic; this seam exists for tests and future experiment harnesses,
-    /// not for runtime compatibility.
-    #[cfg(test)]
-    pub(crate) fn with_ranker(mut self, ranker: Arc<dyn hkask_memory::RecallRanker>) -> Self {
-        self.ranker = ranker;
-        self
-    }
-
     pub fn goal_projection_store(&self) -> Result<Arc<MemoryStore>, String> {
         self.curator_store
             .get()
@@ -291,7 +279,6 @@ impl RealMemoryPort {
         Self {
             curator_store,
             private_curator_store,
-            ranker: Arc::new(hkask_memory::HeuristicRanker),
             embedding_port,
             embedding_model,
             private_embedding_port,
@@ -599,6 +586,16 @@ impl MemoryPort for RealMemoryPort {
                 &attribute,
                 serde_json::Value::String(trimmed.to_string()),
                 self.curator_webid,
+            )
+            // Write invariant 7: the note is tagged as it is written. It is
+            // the user's own standing assertion (state axis, 5W1H who/what).
+            .with_ontology(
+                hkask_types::HMemOntology::state(
+                    hkask_bridge_ontology::sepio::ASSERTION,
+                    Vec::new(),
+                    format!("chat:{thread_id}:private-note"),
+                )
+                .with_dimension(hkask_types::Dimension::Who),
             )
             .with_visibility(hkask_types::Visibility::Shared)
             .with_inference_provenance(hkask_types::InferenceProvenance::PrivateInference)
@@ -1088,34 +1085,6 @@ impl RealMemoryPort {
         Ok((prompt_snippets, thread_snippets))
     }
 
-    /// Record co-occurrence links between entities recalled in the same
-    /// context. Routes to `private_curator_store` when `private_context` is
-    /// true so private thread entities never cross into `curator.db`.
-    pub async fn record_co_occurrence(&self, entities: Vec<String>, private_context: bool) {
-        let store = if private_context {
-            self.private_curator_store.get()
-        } else {
-            self.curator_store.get()
-        };
-        let Some(store) = store else {
-            return;
-        };
-        let recorded = self
-            .store_work(move || {
-                store
-                    .record_co_occurrence(&entities)
-                    .map_err(|error| MemoryError::Recall(error.to_string()))
-            })
-            .await;
-        if let Err(e) = recorded {
-            tracing::warn!(
-                target: "reg.memory",
-                error = %e,
-                "Failed to record co-occurrence links"
-            );
-        }
-    }
-
     /// Run synchronous store work on the runtime's blocking pool.
     ///
     /// Recall is awaited from the editor's foreground turn task, so a
@@ -1130,30 +1099,6 @@ impl RealMemoryPort {
             .spawn_blocking(work)
             .await
             .map_err(|error| MemoryError::Recall(format!("memory store task failed: {error}")))?
-    }
-
-    /// Get the connectedness score for an entity — the total co-occurrence
-    /// count across all links. Higher = more connected = more salient.
-    /// Returns 0 when the curator store is not configured (documented
-    /// default) or when the lookup fails — and a lookup failure is WARNED
-    /// with the entity and error, never silently swallowed: a store
-    /// outage must not read as "no connections" in recall ranking.
-    pub fn connectedness(&self, entity: &str) -> u64 {
-        self.curator_store
-            .get()
-            .as_ref()
-            .and_then(|store| match store.connectedness(entity) {
-                Ok(count) => Some(count),
-                Err(error) => {
-                    tracing::warn!(
-                        entity = %entity,
-                        error = %error,
-                        "connectedness lookup failed — ranking as 0"
-                    );
-                    None
-                }
-            })
-            .unwrap_or(0)
     }
 
     /// Embed one recall query through `port` (None = no port wired) at the
@@ -1278,7 +1223,6 @@ impl RealMemoryPort {
         };
         let store = Arc::clone(store);
         let query = query.to_string();
-        let ranker = Arc::clone(&self.ranker);
         self.store_work(move || {
             Self::recall_from_blocking(
                 &store,
@@ -1288,13 +1232,12 @@ impl RealMemoryPort {
                 log_label,
                 private_context,
                 &exclude_authors,
-                ranker.as_ref(),
             )
         })
         .await
     }
 
-    /// The store half of `recall_from`: the KNN and keyword legs, ranking,
+    /// The store half of `recall_from`: the KNN and keyword legs, ordering,
     /// and the decay-clock touch. Synchronous — run it through `store_work`.
     fn recall_from_blocking(
         store: &MemoryStore,
@@ -1304,7 +1247,6 @@ impl RealMemoryPort {
         log_label: &'static str,
         private_context: bool,
         exclude_authors: &[String],
-        ranker: &dyn hkask_memory::RecallRanker,
     ) -> Result<Vec<MemorySnippet>, MemoryError> {
         // Author exclusion (curator self-observation attenuation): rows whose
         // ontology author matches an excluded name never become candidates.
@@ -1549,79 +1491,20 @@ impl RealMemoryPort {
             );
         }
 
-        // ── 3. Sort by combined relevance × confidence × connectedness and truncate ─
+        // ── 3. Order by relevance and truncate ───────────────────────────
         //
-        // Precompute connectedness once per unique candidate entity. The
-        // previous implementation called `connectedness` — a live SQLCipher
-        // query — inside the sort comparator, running O(N log N) queries per
-        // recall on every prompt. One query per unique entity is the floor:
-        // the value is a per-entity property, not per-comparison.
-        let mut connectedness_by_entity: std::collections::HashMap<String, u64> =
-            std::collections::HashMap::with_capacity(candidates.len());
-        for candidate in &candidates {
-            if !connectedness_by_entity.contains_key(&candidate.snippet.entity) {
-                // zed-kask: D100/FR-4 — the connectedness comes from the
-                // STORE being recalled (each store carries its own
-                // co-occurrence links): private-store candidates rank on
-                // private-store connectedness, never cross-store.
-                let score = match store.connectedness(&candidate.snippet.entity) {
-                    Ok(score) => score,
-                    Err(e) => {
-                        tracing::warn!(
-                            target: "reg.memory",
-                            error = %e,
-                            entity = %candidate.snippet.entity,
-                            label = log_label,
-                            "connectedness lookup failed during recall — ranking as 0"
-                        );
-                        0
-                    }
-                };
-                connectedness_by_entity.insert(candidate.snippet.entity.clone(), score);
-            }
-        }
-        //
-        // Confidence is the outcome-calibrated signal (Dunning's double
-        // curse: the model can't self-evaluate, but confidence that's been
-        // calibrated by outcomes IS meaningful). Using it as a ranking
-        // multiplier — not just a threshold filter — means a memory that
-        // has been recalled many times and never contradicted outranks a
-        // fresh, untested memory with similar embedding similarity.
-        //
-        // Connectedness is a structural prior: entities that co-occur
-        // frequently across recall contexts are more salient — they've been
-        // tested against more contexts (Tetlock's dilution effect: well-
-        // connected memories resist dilution). The bonus is capped at 50%
-        // so a highly-connected entity can at most boost salience by 1.5×,
-        // preventing a popularity cascade that crowds out fresh memories.
-        //
-        // Corpus evidence: Dunning `138299529:5` (double curse), Tetlock
-        // `Superforecasting_tetlock:71` (Brier = forecast accuracy).
-        // Delegate ordering and truncation to the ranker. The bridge keeps
-        // candidate assembly, privacy/author filters, connectedness lookup,
-        // and the decay-clock touch; only the policy moves.
-        let rank_candidates: Vec<hkask_memory::RankCandidate> = candidates
-            .into_iter()
-            .map(|candidate| {
-                let connectedness = connectedness_by_entity
-                    .get(&candidate.snippet.entity)
-                    .copied()
-                    .unwrap_or(0);
-                hkask_memory::RankCandidate {
-                    snippet: candidate.snippet,
-                    h_mem_id: candidate.h_mem_id,
-                    connectedness,
-                }
-            })
-            .collect();
-        let candidates: Vec<Candidate> = ranker
-            .rank(rank_candidates, limit)
-            .into_iter()
-            .map(|ranked| Candidate {
-                snippet: ranked.snippet,
-                h_mem_id: ranked.h_mem_id,
-            })
-            .collect();
+        // Relevance is the only ordering term: the cosine similarity of the
+        // query to the passage on the semantic leg, the keyword-overlap score
+        // on the keyword leg (capped at 0.5, below a strong semantic match).
+        // This is MemGPT's archival search (Packer et al., 2023, §3.2.1); the
+        // policy and its grounding live in `hkask_memory::rank_by_relevance`.
+        // The semantic leg is assembled first, so it wins a relevance tie.
+        // Confidence does not reorder candidates: the injector's
+        // `recall_min_confidence` threshold gates injection after this.
+        let candidates: Vec<Candidate> =
+            hkask_memory::rank_by_relevance(candidates, limit, |candidate| {
+                candidate.snippet.relevance_score
+            });
 
         // ── 4. Touch only the injected h_mems ────────────────────────
         //

@@ -605,7 +605,6 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
         let media_panel_button = cx.new(|_| media_panel::panel_button());
         let nostr_panel_button = cx.new(|_| nostr_panel::panel_button());
         let scenarios_panel_button = cx.new(|_| scenarios_panel::panel_button());
-        let murmur_button = cx.new(|_| web_murmur::MurmurButton::new(&workspace_handle));
         workspace.status_bar().update(cx, |status_bar, cx| {
             status_bar.add_left_item(search_button, window, cx);
             status_bar.add_left_item(lsp_button, window, cx);
@@ -619,7 +618,6 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
             status_bar.add_right_item(media_panel_button, window, cx);
             status_bar.add_right_item(nostr_panel_button, window, cx);
             status_bar.add_right_item(scenarios_panel_button, window, cx);
-            status_bar.add_right_item(murmur_button, window, cx);
             status_bar.add_right_item(edit_prediction_ui, window, cx);
             status_bar.add_right_item(active_buffer_encoding, window, cx);
             status_bar.add_right_item(active_buffer_language, window, cx);
@@ -1720,7 +1718,7 @@ fn open_about_window(cx: &mut App) {
         },
     );
     cx.spawn(async move |cx| {
-        let result = open_window.await;
+        let result = open_window;
         cx.update(|cx| {
             cx.remove_global::<PendingAboutWindow>();
         });
@@ -6414,6 +6412,9 @@ mod tests {
                 "agent",
                 "agents_sidebar",
                 "app_menu",
+                "ardia_browser",
+                "ardia_input",
+                "ardia_ui",
                 "assistant",
                 "assistant2",
                 "branch_picker",

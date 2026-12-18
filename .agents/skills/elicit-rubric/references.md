@@ -35,7 +35,7 @@ content is examined. No reference above validates the skill as a whole.
 
 ## Bibliography-informed additions
 
-The 2026-12-04 research pass (`~/Documents/zk-data/bibliography-rubrics-contracts-elicitation-2026-12-04.md`)
+The 2026-12-04 research pass (`~/Documents/zk-data/skills/task-breakdown/2026-12-04-literature-discovery-rubrics-contracts-elicitation/bibliography-rubrics-contracts-elicitation-2026-12-04.md`)
 supports augmenting, not replacing, these anchors:
 
 - **Rubric construction and validity:** Brookhart (2018), Dawson (2017),

@@ -1,11 +1,11 @@
 use crate::{PlatformDispatcher, RunnableMeta};
 use async_task::Runnable;
 use futures::channel::oneshot;
+use scheduler::Instant;
 use scheduler::{
     Clock, LocalExecutor, Priority, Scheduler, SessionId, Task, TestScheduler, Timer,
     spawn_dedicated_thread,
 };
-use scheduler::{Instant, SystemTime};
 #[cfg(not(target_family = "wasm"))]
 use std::task::{Context, Poll};
 use std::{
@@ -179,8 +179,8 @@ struct PlatformClock {
 }
 
 impl Clock for PlatformClock {
-    fn utc_now(&self) -> SystemTime {
-        SystemTime::now()
+    fn utc_now(&self) -> scheduler::SystemTime {
+        crate::fast::clock::utc_now()
     }
 
     fn now(&self) -> Instant {
@@ -215,6 +215,48 @@ mod tests {
         fn spawn_realtime(&self, _f: Box<dyn FnOnce() + Send>) {
             panic!("SmokeDispatcher does not implement realtime");
         }
+    }
+
+    // zed-kask: D141
+    #[test]
+    fn block_completes_for_background_spawn_but_times_out_for_foreground_spawn() {
+        use crate::platform::ThreadedDispatcher;
+
+        let scheduler = Arc::new(PlatformScheduler::new(Arc::new(ThreadedDispatcher::new())));
+        let background = BackgroundExecutor::new(scheduler.clone());
+        let foreground = scheduler.foreground_executor();
+        let session_id = Some(SessionId::new(0));
+
+        let background_task = background.spawn(async { 7 });
+        let mut awaits_background = std::pin::pin!(async {
+            let _ = background_task.await;
+        });
+        assert!(
+            scheduler.block(
+                session_id,
+                awaits_background.as_mut(),
+                Some(Duration::from_secs(5)),
+            ),
+            "an awaited background task must complete while the main thread is parked"
+        );
+
+        let foreground_task = foreground.spawn(async { 7 });
+        let mut awaits_foreground = std::pin::pin!(async {
+            let _ = foreground_task.await;
+        });
+        let started = StdInstant::now();
+        assert!(
+            !scheduler.block(
+                session_id,
+                awaits_foreground.as_mut(),
+                Some(crate::SHUTDOWN_TIMEOUT),
+            ),
+            "an awaited foreground task must not complete while the main thread is parked"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the negative control must stop at the shutdown timeout, not the test timeout"
+        );
     }
 
     #[test]

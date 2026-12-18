@@ -6,25 +6,6 @@ pub(crate) fn in_memory_port() -> RealMemoryPort {
     in_memory_port_with_cadence(0, 0.3)
 }
 
-#[test]
-fn connectedness_surfaces_store_errors_instead_of_silent_zero() {
-    // A configured-but-broken curator store must not read as "no
-    // connections" in recall ranking: the swallow site warns with the
-    // entity and the error. Source-structure pin (the D43
-    // concat!-needle precedent — the test's own source cannot satisfy
-    // it, because the needles exist joined only at runtime).
-    let source = include_str!("../memory.rs");
-    let body = source
-        .split(concat!("pub fn connectedne", "ss("))
-        .nth(1)
-        .expect("connectedness exists")
-        .split("pub fn ")
-        .next()
-        .expect("connectedness body ends");
-    assert!(body.contains(concat!("tracing::wa", "rn!")));
-    assert!(body.contains(concat!("lookup fai", "led")));
-}
-
 /// The in-memory curator `MemoryStore` — a separate in-memory driver so
 /// the curator copy lands in a different DB, mirroring production where
 /// the curator has its own `curator.db`.
@@ -52,7 +33,6 @@ fn port_with(
     RealMemoryPort {
         curator_store: Arc::new(CuratorStore::for_tests(Some(curator_store_inner))),
         private_curator_store: Arc::new(CuratorStore::for_tests(Some(in_memory_curator_store()))),
-        ranker: Arc::new(hkask_memory::HeuristicRanker),
         embedding_port: Some(embedding_port),
         embedding_model: "test-model".to_string(),
         // The private pair defaults unwired: every existing test's
@@ -126,7 +106,7 @@ fn write_context<'a>(
 /// The below-floor probe h_mem the consolidation tests seed — it must
 /// survive ingestion untouched and die only on a consolidation pass.
 fn below_floor_probe(webid: WebID) -> hkask_storage::HMem {
-    hkask_storage::HMem::new(
+    hkask_storage::HMem::new_fixture(
         "curator:thread:probe-low",
         "fact",
         serde_json::Value::String("low-confidence probe".to_string()),
@@ -665,7 +645,7 @@ async fn queries_without_rare_terms_keep_the_dense_order() -> anyhow::Result<()>
 
 #[test]
 fn mutable_lesson_projection_requires_and_preserves_provenance_boundary() {
-    let mut lesson = hkask_storage::HMem::new(
+    let mut lesson = hkask_storage::HMem::new_fixture(
         "mutable:lesson",
         "status",
         serde_json::json!({
@@ -1125,7 +1105,7 @@ async fn sheddable_count_excludes_the_additive_knowledge_layer() {
     // Above the old whole-store 4,000 ceiling.
     for i in 0..5_000 {
         let entity = format!("knowledge-tier-{i}");
-        let knowledge = hkask_storage::HMem::new(
+        let knowledge = hkask_storage::HMem::new_fixture(
             entity.as_str(),
             "lesson",
             serde_json::Value::String(format!("knowledge lesson {i}")),
@@ -1146,14 +1126,14 @@ async fn sheddable_count_excludes_the_additive_knowledge_layer() {
     );
 
     // Adding sheddable rows moves the sensed count — both prefixes.
-    let turn = hkask_storage::HMem::new(
+    let turn = hkask_storage::HMem::new_fixture(
         "curator:thread:shed-thread",
         "chunk:0",
         serde_json::Value::String("turn storage row".to_string()),
         webid,
     );
     store.store(turn).expect("seed turn h_mem");
-    let goal = hkask_storage::HMem::new(
+    let goal = hkask_storage::HMem::new_fixture(
         "curator:goal:shed-goal",
         "kanban_goal_create",
         serde_json::json!({"goal_id": "shed-goal"}),
@@ -1538,7 +1518,7 @@ async fn consolidation_timer_respects_cadences_longer_than_one_hour() {
     let store = port.curator_store.get().expect("curator store");
     store
         .store(
-            hkask_storage::HMem::new(
+            hkask_storage::HMem::new_fixture(
                 "curator:thread:probe-long-cadence",
                 "fact",
                 serde_json::json!("low confidence"),
@@ -1639,7 +1619,7 @@ async fn recall_ranks_keyword_episodes_by_overlap() {
     ] {
         store
             .store(
-                hkask_storage::HMem::new(
+                hkask_storage::HMem::new_fixture(
                     entity,
                     "chunk",
                     serde_json::json!(text),
@@ -1766,7 +1746,7 @@ async fn object_thread_memory_uses_one_passage_across_recall_legs() {
     for port in [&semantic_port, &keyword_port] {
         let store = port.curator_store.get().expect("curator store");
         let write = store
-            .prepare_semantic_write(hkask_storage::HMem::new(
+            .prepare_semantic_write(hkask_storage::HMem::new_fixture(
                 "curator:thread:structured",
                 "finding",
                 serde_json::json!({"resolution": "ruby telescope calibration"}),
@@ -1824,7 +1804,7 @@ async fn projected_keyword_recall_keeps_thread_scope_and_mutable_boundary() {
         ),
     ] {
         store
-            .store(hkask_storage::HMem::new(
+            .store(hkask_storage::HMem::new_fixture(
                 entity,
                 attribute,
                 value,
@@ -1987,22 +1967,8 @@ async fn follow_up_question_ranks_expected_thread_chunk_first() {
     assert!(snippets[0].relevance_score > snippets[1].relevance_score);
 }
 
-/// Confidence-weighted ranking test (Priority 1): when two memories
-/// have similar embedding relevance but different confidence scores,
-/// the higher-confidence memory should rank first. Before the fix,
-/// the sort used `relevance_score` only — confidence was a threshold
-/// filter, not a ranking signal.
-///
-/// Grounding: Dunning's double curse (`138299529:5`) — the model
-/// can't self-evaluate, but confidence calibrated by outcomes IS
-/// meaningful. Tetlock (`Superforecasting_tetlock:71`) — confidence
-/// is a forecast. Using it as a ranking multiplier means a
-/// well-calibrated memory outranks an untested one.
-/// A `DatabaseDriver` wrapper that counts queries against a substring —
-/// the regression seam for the connectedness-in-the-sort-comparator
-/// defect (`recall_context_ranks_by_confidence_weighted_relevance`
-/// exercises ranking, but nothing bounded the query count) — and records
-/// the thread every statement ran on, the seam for keeping recall's
+/// A `DatabaseDriver` wrapper that counts queries against a substring and
+/// records the thread every statement ran on — the seam for keeping recall's
 /// database work off the thread that sends a prompt.
 struct QueryCountingDriver {
     inner: Arc<dyn hkask_storage::DatabaseDriver>,
@@ -2068,70 +2034,6 @@ impl hkask_storage::DatabaseDriver for QueryCountingDriver {
     }
 }
 
-/// Connectedness must be fetched once per unique candidate entity, not
-/// once per sort comparison. The previous implementation called
-/// `connectedness` (a live SQLCipher query) inside `sort_by`'s comparator
-/// — O(N log N) encrypted-DB queries on EVERY recall, and recall runs on
-/// every prompt. With 20 candidates the comparator issued ~170
-/// `memory_links` queries; the bound is 20 (one per unique entity).
-#[tokio::test]
-async fn recall_connectedness_queries_are_bounded_by_unique_entities() {
-    let inner = SqliteDriver::in_memory_driver();
-    let counting = Arc::new(QueryCountingDriver {
-        inner,
-        needle: "FROM memory_links",
-        count: std::sync::atomic::AtomicUsize::new(0),
-        statement_threads: Default::default(),
-    });
-    let h_mem_store =
-        HMemStore::from_driver(Arc::clone(&counting) as Arc<dyn hkask_storage::DatabaseDriver>);
-    let embedding_store = EmbeddingStore::from_driver(
-        Arc::clone(&counting) as Arc<dyn hkask_storage::DatabaseDriver>,
-        1024,
-    )
-    .expect("embedding store init");
-    let store = Arc::new(MemoryStore::new(h_mem_store, embedding_store));
-
-    let port = port_with(
-        Arc::clone(&store),
-        LanguageModelEmbeddingPort::for_tests(),
-        None,
-        0,
-        0.3,
-    );
-
-    // 20 h_mems under distinct curator:thread:* entities (the keyword
-    // leg's prefix), all matching the query word, all owned by the curator
-    // perspective so the perspective-scoped prefix query returns them.
-    let curator_webid = port.curator_webid;
-    for index in 0..20 {
-        store
-            .store(
-                hkask_storage::HMem::new(
-                    &format!("curator:thread:t{index}"),
-                    "chunk:0",
-                    serde_json::json!(format!("turn {index} about xvantium")),
-                    curator_webid,
-                )
-                .with_perspective(curator_webid),
-            )
-            .expect("seed turn");
-    }
-
-    let snippets = port
-        .recall_context_curator("xvantium", 20, false)
-        .await
-        .expect("recall succeeds");
-    assert_eq!(snippets.len(), 20, "all 20 turns should be recalled");
-
-    let connectedness_queries = counting.count.load(std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(
-        connectedness_queries, 20,
-        "connectedness must run once per unique entity (20), not per sort \
-         comparison (~170 with the comparator-query defect)"
-    );
-}
-
 /// expect: "Sending a curator prompt never runs memory-database work on
 /// the thread that sends it."
 ///
@@ -2146,7 +2048,7 @@ async fn context_injection_keeps_store_statements_off_the_calling_thread() {
 
     let observing = Arc::new(QueryCountingDriver {
         inner: SqliteDriver::in_memory_driver(),
-        needle: "FROM memory_links",
+        needle: "FROM hmems",
         count: std::sync::atomic::AtomicUsize::new(0),
         statement_threads: Default::default(),
     });
@@ -2163,14 +2065,13 @@ async fn context_injection_keeps_store_statements_off_the_calling_thread() {
         0.3,
     );
 
-    // Turns on two threads that match the prompt, so prompt recall,
-    // thread recall and the co-occurrence write (two distinct entities)
-    // all issue statements.
+    // Turns on two threads that match the prompt, so prompt recall and
+    // thread recall both issue store statements.
     let curator_webid = port.curator_webid;
     for thread in ["alpha", "beta"] {
         store
             .store(
-                hkask_storage::HMem::new(
+                hkask_storage::HMem::new_fixture(
                     &format!("curator:thread:{thread}"),
                     "chunk:0",
                     serde_json::json!(format!("{thread} turn about xvantium")),
@@ -2224,31 +2125,28 @@ async fn context_injection_keeps_store_statements_off_the_calling_thread() {
 }
 
 #[tokio::test]
-async fn recall_context_ranks_by_confidence_weighted_relevance() {
-    // Constant embedding: both h_mems map to the same unit vector, so
-    // they have identical relevance_score (1.0 - distance = 1.0). The
-    // only differentiator is confidence.
+/// Recall orders by relevance only (MemGPT's archival search). The
+/// high-confidence h_mem is the LESS relevant one, so it ranks second: the
+/// retired `relevance × confidence` heuristic would have ranked it first
+/// (0.8 × 0.99 > 1.0 × 0.51). Confidence still travels on the snippet for the
+/// injector's threshold gate.
+async fn recall_context_orders_by_relevance_not_confidence() {
     let embed_fn = Arc::new(|_text: &str| -> Vec<f32> {
         let mut v = vec![0.0f32; 1024];
-        v[0] = 1.0;
+        v[1] = 1.0;
         v
     });
     let port = in_memory_port_with_embed_fn(embed_fn);
     let curator_webid = port.curator_webid;
 
-    // Store h_mems directly in the curator store with distinct entities
-    // and confidence scores. The embedding store uses entity_ref as the
-    // key, and query_deduped_untouched queries by entity — so each
-    // h_mem needs its own entity, and each embedding's entity_ref must
-    // match its h_mem's entity.
-    let high_conf = hkask_storage::HMem::new(
+    let high_conf = hkask_storage::HMem::new_fixture(
         "test:ranking:high",
         "fact",
         serde_json::json!("alpha"),
         curator_webid,
     )
     .with_confidence(hkask_types::Confidence::new(0.99));
-    let low_conf = hkask_storage::HMem::new(
+    let low_conf = hkask_storage::HMem::new_fixture(
         "test:ranking:low",
         "fact",
         serde_json::json!("beta"),
@@ -2256,122 +2154,47 @@ async fn recall_context_ranks_by_confidence_weighted_relevance() {
     )
     .with_confidence(hkask_types::Confidence::new(0.51));
 
-    let unit_vec = {
+    // The query embeds to axis 1. "beta" lies on axis 1 (relevance 1.0);
+    // "alpha" is tilted 37° away (relevance about 0.8).
+    let query_axis = {
         let mut v = vec![0.0f32; 1024];
-        v[0] = 1.0;
+        v[1] = 1.0;
+        v
+    };
+    let tilted = {
+        let mut v = vec![0.0f32; 1024];
+        v[0] = 0.6;
+        v[1] = 0.8;
         v
     };
     let curator_store = port.curator_store.get().expect("curator store");
     curator_store
-        .store_embedding("test:ranking:high", &unit_vec, "test-model", Some("alpha"))
+        .store_embedding("test:ranking:high", &tilted, "test-model", Some("alpha"))
         .expect("store embedding high");
     curator_store
-        .store_embedding("test:ranking:low", &unit_vec, "test-model", Some("beta"))
+        .store_embedding("test:ranking:low", &query_axis, "test-model", Some("beta"))
         .expect("store embedding low");
 
     curator_store.store(high_conf).expect("store high");
     curator_store.store(low_conf).expect("store low");
 
-    // Recall with a query that matches both (constant embedding →
-    // both at distance 0 → both have relevance_score 1.0).
     let snippets = port
         .recall_context_curator("matching query", 10, false)
         .await
         .expect("recall succeeds");
 
-    // Both should be recalled.
     assert_eq!(
         snippets.len(),
         2,
         "both h_mems should be recalled, got: {snippets:?}"
     );
-
-    // The high-confidence one ("alpha") should rank first.
     assert_eq!(
         snippets[0].text,
-        "alpha",
-        "higher-confidence memory should rank first, got order: {:?}",
+        "beta",
+        "the more relevant memory ranks first whatever its confidence, got order: {:?}",
         snippets.iter().map(|s| &s.text).collect::<Vec<_>>()
     );
-    assert_eq!(
-        snippets[1].text, "beta",
-        "lower-confidence memory should rank second"
-    );
-}
-
-/// A test-only ranker that orders by descending entity, proving the bridge
-/// delegates ordering to the injected policy rather than hardcoding it.
-struct DescendingEntityRanker;
-
-impl hkask_memory::RecallRanker for DescendingEntityRanker {
-    fn rank(
-        &self,
-        mut candidates: Vec<hkask_memory::RankCandidate>,
-        limit: usize,
-    ) -> Vec<hkask_memory::RankedCandidate> {
-        candidates.sort_by(|a, b| b.snippet.entity.cmp(&a.snippet.entity));
-        candidates
-            .into_iter()
-            .take(limit)
-            .map(|candidate| hkask_memory::RankedCandidate {
-                snippet: candidate.snippet,
-                h_mem_id: candidate.h_mem_id,
-                score: 0.0,
-            })
-            .collect()
-    }
-}
-
-#[tokio::test]
-async fn recall_context_honors_substituted_ranker_order() {
-    let embed_fn = Arc::new(|_text: &str| -> Vec<f32> {
-        let mut v = vec![0.0f32; 1024];
-        v[0] = 1.0;
-        v
-    });
-    let port = in_memory_port_with_embed_fn(embed_fn).with_ranker(Arc::new(DescendingEntityRanker));
-    let curator_webid = port.curator_webid;
-
-    let high_conf = hkask_storage::HMem::new(
-        "test:ranking:high",
-        "fact",
-        serde_json::json!("alpha"),
-        curator_webid,
-    )
-    .with_confidence(hkask_types::Confidence::new(0.99));
-    let low_conf = hkask_storage::HMem::new(
-        "test:ranking:low",
-        "fact",
-        serde_json::json!("beta"),
-        curator_webid,
-    )
-    .with_confidence(hkask_types::Confidence::new(0.51));
-
-    let unit_vec = {
-        let mut v = vec![0.0f32; 1024];
-        v[0] = 1.0;
-        v
-    };
-    let curator_store = port.curator_store.get().expect("curator store");
-    curator_store
-        .store_embedding("test:ranking:high", &unit_vec, "test-model", Some("alpha"))
-        .expect("store embedding high");
-    curator_store
-        .store_embedding("test:ranking:low", &unit_vec, "test-model", Some("beta"))
-        .expect("store embedding low");
-    curator_store.store(high_conf).expect("store high");
-    curator_store.store(low_conf).expect("store low");
-
-    let snippets = port
-        .recall_context_curator("matching query", 10, false)
-        .await
-        .expect("recall succeeds");
-
-    assert_eq!(snippets.len(), 2);
-    assert_eq!(
-        snippets[0].text, "beta",
-        "the injected ranker's order must be honored"
-    );
+    assert_eq!(snippets[0].confidence, 0.51);
     assert_eq!(snippets[1].text, "alpha");
 }
 
@@ -2478,7 +2301,7 @@ async fn recall_gate_excludes_until_an_explicit_confidence_update_lifts_it() {
     let port = in_memory_port_with_embed_fn(embed_fn);
     let curator_webid = port.curator_webid;
 
-    let gated = hkask_storage::HMem::new(
+    let gated = hkask_storage::HMem::new_fixture(
         "test:gate:memory",
         "fact",
         serde_json::json!("gated passage content"),
@@ -2557,7 +2380,7 @@ async fn recall_gate_excludes_until_an_explicit_confidence_update_lifts_it() {
 
     // An explicit memory update can lift confidence above the gate.
     // Goal scores never perform this update.
-    let lifted = hkask_storage::HMem::new(
+    let lifted = hkask_storage::HMem::new_fixture(
         "test:gate:memory",
         "fact",
         serde_json::json!("gated passage content"),
@@ -2740,7 +2563,7 @@ async fn consolidation_pass_prunes_low_confidence_and_keeps_the_rest() {
     let store = port.curator_store.get().expect("curator store");
     let webid = port.curator_webid;
 
-    let below_floor = hkask_storage::HMem::new(
+    let below_floor = hkask_storage::HMem::new_fixture(
         "curator:thread:probe-low",
         "fact",
         serde_json::Value::String("low-confidence probe".to_string()),
@@ -2749,7 +2572,7 @@ async fn consolidation_pass_prunes_low_confidence_and_keeps_the_rest() {
     .with_confidence(hkask_types::Confidence::new(0.1));
     store.store(below_floor).expect("seed below-floor h_mem");
 
-    let above_floor = hkask_storage::HMem::new(
+    let above_floor = hkask_storage::HMem::new_fixture(
         "curator:thread:probe-high",
         "fact",
         serde_json::Value::String("high-confidence probe".to_string()),
@@ -2798,7 +2621,7 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
 
     // Seed BOTH sides of the split with below- and above-floor rows.
     let public_store = port.curator_store.get().expect("public store");
-    let public_low = hkask_storage::HMem::new(
+    let public_low = hkask_storage::HMem::new_fixture(
         "curator:thread:probe-public-low",
         "turn",
         serde_json::Value::String("public below floor".to_string()),
@@ -2806,7 +2629,7 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
     )
     .with_confidence(hkask_types::Confidence::new(0.1));
     public_store.store(public_low).expect("seed public low");
-    let public_high = hkask_storage::HMem::new(
+    let public_high = hkask_storage::HMem::new_fixture(
         "curator:thread:probe-public-high",
         "turn",
         serde_json::Value::String("public above floor".to_string()),
@@ -2816,7 +2639,7 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
     public_store.store(public_high).expect("seed public high");
 
     let private_store = in_memory_curator_store();
-    let private_low = hkask_storage::HMem::new(
+    let private_low = hkask_storage::HMem::new_fixture(
         "curator:thread:probe-private-low",
         "turn",
         serde_json::Value::String("private below floor".to_string()),
@@ -2824,7 +2647,7 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
     )
     .with_confidence(hkask_types::Confidence::new(0.1));
     private_store.store(private_low).expect("seed private low");
-    let private_high = hkask_storage::HMem::new(
+    let private_high = hkask_storage::HMem::new_fixture(
         "curator:thread:probe-private-high",
         "turn",
         serde_json::Value::String("private above floor".to_string()),
@@ -2878,7 +2701,7 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
     // The public pass fires: its below-floor dies — and a freshly-seeded
     // private below-floor row SURVIVES it (the public pass never crosses
     // the split).
-    let fresh_private_low = hkask_storage::HMem::new(
+    let fresh_private_low = hkask_storage::HMem::new_fixture(
         "curator:thread:probe-private-low-2",
         "turn",
         serde_json::Value::String("fresh private below floor".to_string()),
@@ -2928,7 +2751,7 @@ async fn private_forgetting_leg_prunes_aged_turn_storage_only() {
     let webid = WebID::from_persona(b"curator");
 
     let private_store = in_memory_curator_store();
-    let mut aged_turn = hkask_storage::HMem::new(
+    let mut aged_turn = hkask_storage::HMem::new_fixture(
         "curator:thread:forget-test",
         "turn",
         serde_json::Value::String("aged turn".to_string()),
@@ -2941,7 +2764,7 @@ async fn private_forgetting_leg_prunes_aged_turn_storage_only() {
     aged_turn.recalled_at = chrono::Utc::now() - chrono::Duration::days(100);
     private_store.store(aged_turn).expect("seed aged turn");
 
-    let mut aged_ruling = hkask_storage::HMem::new(
+    let mut aged_ruling = hkask_storage::HMem::new_fixture(
         "forget-test-ruling",
         "operator_ruling",
         serde_json::Value::String("a durable ruling".to_string()),
@@ -2951,7 +2774,7 @@ async fn private_forgetting_leg_prunes_aged_turn_storage_only() {
     aged_ruling.recalled_at = chrono::Utc::now() - chrono::Duration::days(100);
     private_store.store(aged_ruling).expect("seed aged ruling");
 
-    let mut recalled_turn = hkask_storage::HMem::new(
+    let mut recalled_turn = hkask_storage::HMem::new_fixture(
         "curator:thread:recall-spared",
         "turn",
         serde_json::Value::String("old but recently recalled".to_string()),
@@ -3296,7 +3119,7 @@ async fn memory_health_polling_does_not_heal_or_mutate_the_store() {
         )
         .expect("store"),
     );
-    let h_mem = hkask_storage::HMem::new(
+    let h_mem = hkask_storage::HMem::new_fixture(
         "poll-probe",
         "keep",
         serde_json::json!({"text": "unchanged"}),

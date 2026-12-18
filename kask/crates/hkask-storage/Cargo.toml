@@ -36,6 +36,14 @@ zeroize.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# Integration tests compile the lib without `cfg(test)`; this self
+# dev-dependency turns the fixture constructor on for them.
+hkask-storage = { path = ".", features = ["test-fixture"] }
+
+[features]
+# Test fixtures only: `HMem::new_fixture` builds a tagged h_mem so tests can
+# write rows without hand-authoring ontology tags. Never enabled in production.
+test-fixture = []
 
 [lints]
 workspace = true

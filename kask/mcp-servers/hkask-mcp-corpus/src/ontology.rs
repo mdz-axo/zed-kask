@@ -169,7 +169,7 @@ mod tests {
             port,
             Arc::default(),
             llm_ocr,
-            hkask_storage::DatabaseRegistry::new(),
+            crate::db_scope::CorpusDbScopes::new(),
         );
         let response = server
             .corpus_clear_index(Parameters(crate::tools::storage::ClearIndexRequest {}))

@@ -335,8 +335,12 @@ impl CorpusServer {
             // typo'd path must refuse, not create an empty DB and report a
             // silent zero-purged no-op.
             let db_path = crate::helpers::existing_db(&req.db_path)?;
+            // Signal cancellation first: an in-flight writer must finish and
+            // release its operation scope before this purge waits for it.
+            self.index.cancel_for_purge(&db_path, &req.prefix)?;
+            let scope = self.db_scopes.begin(&db_path).await;
             self.index
-                            .purge(&self.database_registry, &db_path, &passphrase, &req.prefix)
+                            .purge(scope.registry(), &db_path, &passphrase, &req.prefix)
         })
         .await
     }

@@ -3,6 +3,10 @@
 //! checks the generated set against the router; these tests pin the scanner's
 //! parsing rules independently of any one server's source.
 
+// The module is shared with the build script, which uses every helper;
+// this test target exercises the scanner and entries only, so the
+// build-script-only helpers are dead in this target.
+#[allow(dead_code)]
 #[path = "../build_support/tool_names.rs"]
 mod tool_names;
 

@@ -10,11 +10,13 @@
 # Scan set: kask/ plus every file that differs from the upstream commit
 # pinned in duplication-scan-base.txt (the second parent of the last
 # upstream merge, or the merge-base with upstream/main after a rebase-based
-# sync), filtered to source extensions. The pin — not a live upstream ref —
-# defines the set, so a bare CI clone (no upstream remote, depth 1 plus one
-# fetched commit) computes the same set as a full clone. Refresh the pin in
-# the upstream-merge or upstream-rebase commit, the same doctrine as the
-# dead-code baseline: refreshing is part of reviewing what upstream brought.
+# sync), filtered to source extensions and excluding vendored baselines
+# (vendor/ and the four Ardia GPUI roots — see scan_set). The pin — not a
+# live upstream ref — defines the set, so a bare CI clone (no upstream
+# remote, depth 1 plus one fetched commit) computes the same set as a full
+# clone. Refresh the pin in the upstream-merge or upstream-rebase commit,
+# the same doctrine as the dead-code baseline: refreshing is part of
+# reviewing what upstream brought.
 # check-duplication-pin.sh enforces that doctrine mechanically.
 #
 # Adding duplication therefore requires a visible, reviewable act: bumping
@@ -72,17 +74,24 @@ git cat-file -e "$SCAN_BASE^{commit}" 2>/dev/null || {
 # kask/ (all fork surface) + fork-diverged files outside kask/, source
 # extensions only. Written to a file so the space guard reads the same list
 # the scanner consumes.
+#
+# Vendored third-party baselines are not fork-authored duplication: vendor/
+# (D144, Ardia browser crates) and the four Ardia GPUI roots (D143) are
+# pinned upstream snapshots whose clone clusters say nothing about our
+# simplification work. They are scanned by their own provenance/no-Python
+# checks, not double-counted here. Excluding the roots also keeps a later
+# vendor commit from turning an upstream snapshot into a baseline bump.
 scan_set() {
   {
     echo kask
     git diff --name-only --diff-filter=ACMR "$SCAN_BASE"..HEAD \
       | grep -E '\.(rs|ts|tsx|js|jsx|sh)$' \
-      | grep -v '^kask/'
+      | grep -vE '^(kask/|vendor/|crates/(gpui|gpui_linux|gpui_wgpu|gpui_platform)/)'
   }
 }
 
 count_clusters() {
-  local out list report rc
+  local out list report
   out="$(mktemp -d)" || return 1
   list="$out/scan-paths.txt"
   scan_set > "$list"

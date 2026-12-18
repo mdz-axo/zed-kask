@@ -87,7 +87,7 @@ fn ocr_response_server(response: String) -> CorpusServer {
         port,
         Default::default(),
         ocr,
-        hkask_storage::DatabaseRegistry::new(),
+        crate::db_scope::CorpusDbScopes::new(),
     )
 }
 
@@ -565,7 +565,7 @@ async fn staged_ocr_report_round_trips_without_reinference() -> anyhow::Result<(
         inference,
         Default::default(),
         ocr,
-        hkask_storage::DatabaseRegistry::new(),
+        crate::db_scope::CorpusDbScopes::new(),
     );
     let mut first = request(&sources, &output);
     first.force_ocr = true;

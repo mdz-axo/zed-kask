@@ -1,0 +1,147 @@
+//! Host adapter for Ardia's browser UI inside zed-kask (D144).
+//!
+//! The browser surface itself is Ardia's `BrowserWindowView`; this crate does
+//! not reimplement the browser, toolbar, engine, or input forwarding.
+
+use std::sync::Arc;
+
+use ardia_state::WindowId;
+use ardia_ui::{BrowserWindowView, UiHost};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, actions, div,
+};
+use workspace::{Item, Workspace};
+
+actions!(ardia_browser, [OpenArdiaBrowser]);
+
+/// The engine-backed Ardia host and the browser window it exposes to a pane.
+#[derive(Clone)]
+pub struct ArdiaBrowserHost {
+    pub host: Arc<dyn UiHost>,
+    pub window_id: WindowId,
+}
+
+impl ArdiaBrowserHost {
+    pub fn new(host: Arc<dyn UiHost>, window_id: WindowId) -> Self {
+        Self { host, window_id }
+    }
+}
+
+impl Global for ArdiaBrowserHost {}
+
+/// A GPUI view that hosts Ardia's browser chrome and page content.
+pub struct ArdiaBrowserView {
+    browser: Entity<BrowserWindowView>,
+    focus_handle: FocusHandle,
+}
+
+impl ArdiaBrowserView {
+    /// Builds the Ardia browser view for `window_id` from the host's store.
+    pub fn new(
+        host: Arc<dyn UiHost>,
+        window_id: WindowId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let browser = cx.new(|cx| BrowserWindowView::new(host, window_id, window, cx));
+        Self {
+            browser,
+            focus_handle: cx.focus_handle(),
+        }
+    }
+
+    pub fn browser(&self) -> &Entity<BrowserWindowView> {
+        &self.browser
+    }
+}
+
+impl EventEmitter<()> for ArdiaBrowserView {}
+
+impl Focusable for ArdiaBrowserView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Item for ArdiaBrowserView {
+    type Event = ();
+
+    fn tab_content_text(&self, _detail: usize, _cx: &App) -> SharedString {
+        "Browser".into()
+    }
+}
+
+impl Render for ArdiaBrowserView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.browser.clone())
+    }
+}
+
+/// Registers the center-pane browser action for every workspace.
+pub fn init(cx: &mut App) {
+    if cx.try_global::<ArdiaBrowserHost>().is_none() {
+        return;
+    }
+    cx.observe_new(|workspace: &mut Workspace, _, _| {
+        workspace.register_action(|workspace, _: &OpenArdiaBrowser, window, cx| {
+            let Some(host) = cx.try_global::<ArdiaBrowserHost>().cloned() else {
+                return;
+            };
+            let view = cx.new(|cx| ArdiaBrowserView::new(host.host, host.window_id, window, cx));
+            workspace.add_item_to_active_pane(Box::new(view), None, true, window, cx);
+        });
+    })
+    .detach();
+}
+
+/// Convenience constructor for embedding Ardia's browser view in a GPUI entity.
+pub fn browser_view(
+    host: Arc<dyn UiHost>,
+    window_id: WindowId,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<ArdiaBrowserView> {
+    cx.new(|cx| ArdiaBrowserView::new(host, window_id, window, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use ardia_app::coordinator::{AppCoordinator, CoordinatorConfig};
+    use ardia_engine::{BrowserEngine, MockBrowserEngine};
+    use ardia_state::ids::IdGen;
+    use ardia_state::windows::WindowKind;
+    use ardia_state::{Action, BrowserStore};
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    #[gpui::test]
+    fn ardia_browser_view_renders_in_a_test_window(cx: &mut TestAppContext) {
+        let store = Arc::new(BrowserStore::in_memory(
+            Default::default(),
+            IdGen::with_launch("ardia-browser-test"),
+        ));
+        let window_id = store
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: Some("https://example.com".into()),
+                frame: None,
+            })
+            .expect("open a browser window")
+            .window
+            .expect("the action opens a window");
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::new());
+        let host: Arc<dyn UiHost> =
+            AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        let (_view, cx) =
+            cx.add_window_view(|window, cx| ArdiaBrowserView::new(host, window_id, window, cx));
+
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+    }
+}

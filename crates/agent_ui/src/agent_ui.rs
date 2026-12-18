@@ -14,6 +14,8 @@ mod entry_view_state;
 mod external_source_prompt;
 mod inline_assistant;
 mod inline_prompt_editor;
+#[cfg(feature = "memory-audit")]
+pub mod memory_audit;
 mod mention_set;
 mod message_editor;
 mod mode_selector;

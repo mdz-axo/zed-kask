@@ -48,10 +48,10 @@ conceptual=0
 for plan in "$DOCS_ROOT"/plans/*.md; do
     [ -f "$plan" ] || continue
     grep -q '^status: "Proposed"' "$plan" || continue
-    first_fence=$(grep -n '```mermaid' "$plan" | head -1 | cut -d: -f1)
+    first_fence=$(grep -n '```mermaid' "$plan" | head -1 | cut -d: -f1 || true)
     [ -n "$first_fence" ] || continue
-    plan_line=$(grep -ni 'This is a plan only' "$plan" | head -1 | cut -d: -f1)
-    auth_line=$(grep -ni 'Implementation is not yet authorized' "$plan" | head -1 | cut -d: -f1)
+    plan_line=$(grep -ni 'This is a plan only' "$plan" | head -1 | cut -d: -f1 || true)
+    auth_line=$(grep -ni 'Implementation is not yet authorized' "$plan" | head -1 | cut -d: -f1 || true)
     if [ -n "$plan_line" ] && [ -n "$auth_line" ] \
         && [ "$plan_line" -lt "$first_fence" ] \
         && [ "$auth_line" -lt "$first_fence" ]; then

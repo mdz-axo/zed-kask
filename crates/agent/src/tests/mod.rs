@@ -9602,6 +9602,15 @@ async fn test_subagent_tool_call_cancellation_during_task_prompt(cx: &mut TestAp
 
 #[gpui::test]
 async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
+    check_subagent_tool_resume_session(false, cx).await;
+}
+
+#[gpui::test]
+async fn test_subagent_tool_resume_session_after_reopen(cx: &mut TestAppContext) {
+    check_subagent_tool_resume_session(true, cx).await;
+}
+
+async fn check_subagent_tool_resume_session(reopen: bool, cx: &mut TestAppContext) {
     let fake = init_test(cx);
     cx.update(|cx| {
         cx.update_flags(true, vec!["subagents".to_string()]);
@@ -9635,7 +9644,46 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
     let thread = agent.read_with(cx, |agent, _| {
         agent.sessions.get(&session_id).unwrap().thread.clone()
     });
-    let model = fake.model("thread");
+    let model = fake.model("fake");
+    let send_child_tool = |label: &str, message: &str, resume_id, cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        let requests = fake.pending_completions_for(&model);
+        assert_eq!(requests.len(), 1, "expected one parent model request");
+        let request = &requests[0];
+        let input = SpawnAgentToolInput {
+            label: label.to_string(),
+            message: message.to_string(),
+            session_id: resume_id,
+            model: None,
+            prompt_variant: crate::harness_profile::PromptVariant::Full,
+            isolate_memory: false,
+            report_contract: false,
+            delegation_contract: None,
+        };
+        fake.send_event(
+            &model,
+            request,
+            LanguageModelCompletionEvent::ToolUse(LanguageModelToolUse {
+                id: label.into(),
+                name: SpawnAgentTool::NAME.into(),
+                raw_input: serde_json::to_string(&input).unwrap(),
+                input: language_model::LanguageModelToolUseInput::Json(
+                    serde_json::to_value(input).unwrap(),
+                ),
+                is_input_complete: true,
+                thought_signature: None,
+            }),
+        );
+        fake.end_stream(&model, request);
+        cx.run_until_parked();
+    };
+    let respond = |text: &str, cx: &mut TestAppContext| {
+        let requests = fake.pending_completions_for(&model);
+        assert_eq!(requests.len(), 1, "expected one model request for {text}");
+        fake.send_text(&model, &requests[0], text);
+        fake.end_stream(&model, &requests[0]);
+        cx.run_until_parked();
+    };
 
     thread.update(cx, |thread, cx| {
         thread.set_model(model.clone(), cx);
@@ -9646,37 +9694,7 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
     let send = cx.update(|cx| {
         connection.send_and_wait_for_completion(acp_thread.clone(), vec!["First prompt".into()], cx)
     });
-    cx.run_until_parked();
-    let request = fake.pending_completions_for(&model).pop().unwrap();
-    fake.send_text(&model, &request, "spawning subagent");
-    let subagent_tool_input = SpawnAgentToolInput {
-        label: "initial task".to_string(),
-        message: "do the first task".to_string(),
-        session_id: None,
-        model: None,
-        prompt_variant: crate::harness_profile::PromptVariant::Full,
-        isolate_memory: false,
-        report_contract: false,
-        delegation_contract: None,
-    };
-    let subagent_tool_use = LanguageModelToolUse {
-        id: "subagent_1".into(),
-        name: SpawnAgentTool::NAME.into(),
-        raw_input: serde_json::to_string(&subagent_tool_input).unwrap(),
-        input: language_model::LanguageModelToolUseInput::Json(
-            serde_json::to_value(&subagent_tool_input).unwrap(),
-        ),
-        is_input_complete: true,
-        thought_signature: None,
-    };
-    fake.send_event(
-        &model,
-        &request,
-        LanguageModelCompletionEvent::ToolUse(subagent_tool_use),
-    );
-    fake.end_stream(&model, &request);
-
-    cx.run_until_parked();
+    send_child_tool("initial-task", "do the first task", None, cx);
 
     let subagent_session_id = thread.read_with(cx, |thread, cx| {
         thread
@@ -9696,17 +9714,8 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
             .expect("subagent thread should be alive")
     });
 
-    // Subagent responds
-    let request = fake.pending_completions_for(&model).pop().unwrap();
-    fake.send_text(&model, &request, "first task response");
-    fake.end_stream(&model, &request);
-
-    cx.run_until_parked();
-
-    // Parent model responds to complete first turn
-    let request = fake.pending_completions_for(&model).pop().unwrap();
-    fake.send_text(&model, &request, "First response");
-    fake.end_stream(&model, &request);
+    respond("first task response", cx);
+    respond("First response", cx);
 
     send.await.unwrap();
 
@@ -9718,41 +9727,104 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
         );
     });
 
-    // === Second turn: resume subagent with session_id ===
+    let (acp_thread, thread, live_child, sibling_id) = if reopen {
+        let send = cx.update(|cx| {
+            connection.send_and_wait_for_completion(
+                acp_thread.clone(),
+                vec!["Sibling prompt".into()],
+                cx,
+            )
+        });
+        send_child_tool("sibling-task", "do the sibling task", None, cx);
+        let sibling_id = thread.read_with(cx, |thread, cx| {
+            let running = thread.running_subagent_ids(cx);
+            assert_eq!(running.len(), 1);
+            assert_ne!(running[0], subagent_session_id);
+            running[0].clone()
+        });
+        let original_sibling = agent.read_with(cx, |agent, _| {
+            agent.sessions.get(&sibling_id).unwrap().acp_thread.clone()
+        });
+        respond("sibling task response", cx);
+        respond("Sibling parent response", cx);
+        send.await.unwrap();
+
+        let release = cx.update(|cx| {
+            let probe = SessionReleaseProbe::arm(
+                &connection,
+                [
+                    session_id.clone(),
+                    subagent_session_id.clone(),
+                    sibling_id.clone(),
+                ],
+                cx,
+            )
+            .unwrap();
+            assert!(
+                !probe.drained(cx).unwrap(),
+                "live parent must not count as released"
+            );
+            probe
+        });
+        let original_parent = acp_thread.downgrade();
+        let original_child = subagent_acp_thread.downgrade();
+        drop(subagent_acp_thread);
+        drop(thread);
+        drop(acp_thread);
+        release_dropped_entities(cx);
+        assert!(original_parent.upgrade().is_none());
+        assert!(original_child.upgrade().is_none());
+        assert!(original_sibling.upgrade().is_none());
+        cx.update(|cx| assert!(release.drained(cx).unwrap()));
+
+        let restored = agent
+            .update(cx, |agent, cx| {
+                agent.open_thread(session_id.clone(), project.clone(), cx)
+            })
+            .await
+            .unwrap();
+        restored.read_with(cx, |thread, cx| {
+            assert_eq!(thread.session_id(), &session_id);
+            let replay = thread.to_markdown(cx);
+            let expected = [
+                "First prompt",
+                "First response",
+                "Sibling prompt",
+                "Sibling parent response",
+            ];
+            let restored_messages = replay
+                .lines()
+                .filter(|line| expected.contains(line))
+                .collect::<Vec<_>>();
+            assert_eq!(restored_messages, expected);
+        });
+        let thread = cx.update(|cx| connection.thread(&session_id, cx).unwrap());
+        (restored, thread, None, Some(sibling_id))
+    } else {
+        (acp_thread, thread, Some(subagent_acp_thread), None)
+    };
+
     let send2 = cx.update(|cx| {
         connection.send_and_wait_for_completion(acp_thread.clone(), vec!["Follow up".into()], cx)
     });
-    cx.run_until_parked();
-    let request = fake.pending_completions_for(&model).pop().unwrap();
-    fake.send_text(&model, &request, "resuming subagent");
-    let resume_tool_input = SpawnAgentToolInput {
-        label: "follow-up task".to_string(),
-        message: "do the follow-up task".to_string(),
-        session_id: Some(subagent_session_id.clone()),
-        model: None,
-        prompt_variant: crate::harness_profile::PromptVariant::Full,
-        isolate_memory: false,
-        report_contract: false,
-        delegation_contract: None,
-    };
-    let resume_tool_use = LanguageModelToolUse {
-        id: "subagent_2".into(),
-        name: SpawnAgentTool::NAME.into(),
-        raw_input: serde_json::to_string(&resume_tool_input).unwrap(),
-        input: language_model::LanguageModelToolUseInput::Json(
-            serde_json::to_value(&resume_tool_input).unwrap(),
-        ),
-        is_input_complete: true,
-        thought_signature: None,
-    };
-    fake.send_event(
-        &model,
-        &request,
-        LanguageModelCompletionEvent::ToolUse(resume_tool_use),
+    send_child_tool(
+        "follow-up-task",
+        "do the follow-up task",
+        Some(subagent_session_id.clone()),
+        cx,
     );
-    fake.end_stream(&model, &request);
-
-    cx.run_until_parked();
+    let subagent_acp_thread = acp_thread.read_with(cx, |parent, _| {
+        let mut children = parent.subagents();
+        let child = children.next().expect("resumed child is registered");
+        assert!(
+            children.next().is_none(),
+            "only the resumed child is registered"
+        );
+        if let Some(live_child) = &live_child {
+            assert_eq!(&child, live_child, "live resume keeps the original entity");
+        }
+        child
+    });
 
     // Subagent should be running again with the same session
     thread.read_with(cx, |thread, cx| {
@@ -9760,25 +9832,11 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
         assert_eq!(running.len(), 1, "subagent should be running");
         assert_eq!(running[0], subagent_session_id, "should be same session");
     });
-    acp_thread.read_with(cx, |parent, _| {
-        assert_eq!(
-            parent.subagents().collect::<Vec<_>>().as_slice(),
-            std::slice::from_ref(&subagent_acp_thread),
-            "resuming keeps the one registered subagent"
-        );
+    subagent_acp_thread.read_with(cx, |thread, _| {
+        assert_eq!(thread.session_id(), &subagent_session_id);
     });
-
-    // Subagent responds to follow-up
-    let request = fake.pending_completions_for(&model).pop().unwrap();
-    fake.send_text(&model, &request, "follow-up task response");
-    fake.end_stream(&model, &request);
-
-    cx.run_until_parked();
-
-    // Parent model responds to complete second turn
-    let request = fake.pending_completions_for(&model).pop().unwrap();
-    fake.send_text(&model, &request, "Second response");
-    fake.end_stream(&model, &request);
+    respond("follow-up task response", cx);
+    respond("Second response", cx);
 
     send2.await.unwrap();
 
@@ -9812,6 +9870,31 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
 
         "}
     );
+
+    if let Some(sibling_id) = sibling_id {
+        let sibling = agent
+            .update(cx, |agent, cx| {
+                agent.open_thread(sibling_id.clone(), project, cx)
+            })
+            .await
+            .unwrap();
+        sibling.read_with(cx, |thread, cx| {
+            assert_eq!(thread.session_id(), &sibling_id);
+            assert_eq!(
+                thread.to_markdown(cx),
+                indoc! {"
+                    ## User
+
+                    do the sibling task
+
+                    ## Assistant
+
+                    sibling task response
+
+                "}
+            );
+        });
+    }
 }
 
 /// expect: [P1] native creation inherits authority; roots and other parents cannot be resumed.

@@ -249,6 +249,16 @@ expect_contains "red rejection names the rustfmt gate" \
 printf 'pub fn fixture() {}\n' > "$WORK/fixture.rs"
 fcommit "restore rustfmt"
 
+# Case 4b: vendored Ardia sources are outside the scoped rustfmt surface.
+# D144 keeps vendor/ardia byte-faithful; an unformatted vendored file must
+# not block a push whose first-party changed files are clean.
+mkdir -p "$WORK/vendor/ardia"
+printf 'pub fn vendored_fixture(){}\n' > "$WORK/vendor/ardia/fixture.rs"
+fcommit "vendored Ardia formatting stays out of scope"
+out="$(run_hook "refs/heads/main $(git -C "$WORK" rev-parse HEAD) refs/remotes/origin/main $BASE")"; rc=$?
+expect_exit "hook allows an unformatted vendored Ardia source (D144)" 0 "$rc"
+expect_contains "vendored file does not redden the rustfmt gate" "[pre-push] rustfmt … ok (" "$out"
+
 # Case 5: pushing a RED sha with a clean tree BLOCKS — the export gates
 # the pushed sha's content, so a green tree can never greenwash a red
 # push (the false-green class, closed 2026-10-31).

@@ -130,8 +130,8 @@ pub(crate) struct ComposeRequest {
     /// read exemplars/centroids; centroid computation writes and leaves this
     /// false.
     pub read_only: bool,
-    /// The process composition root's shared pool registry. Only the writable
-    /// open consults it; the read-only path is intentionally separate.
+    /// The operation-scoped pool registry. Only the writable open consults
+    /// it; the read-only path is intentionally separate.
     pub registry: hkask_storage::DatabaseRegistry,
 }
 
@@ -179,7 +179,7 @@ pub(crate) struct CentroidComputeRequest {
     pub model: String,
     /// Embedding dimension — must match the stored vectors' dimension.
     pub dim: usize,
-    /// The process composition root's shared pool registry.
+    /// The operation-scoped pool registry.
     pub registry: hkask_storage::DatabaseRegistry,
 }
 

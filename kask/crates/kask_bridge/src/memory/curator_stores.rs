@@ -576,7 +576,7 @@ mod tests {
             open_curator_store_set(&registry, Some(&db_path), Some("test-passphrase"), config);
         assert!(failure.is_none(), "clean store set opens");
         let store = stores.memory.expect("memory store");
-        let row = hkask_storage::HMem::new(
+        let row = hkask_storage::HMem::new_fixture(
             "hang-audit:open-dedup",
             "finding",
             serde_json::json!("ledger pin"),

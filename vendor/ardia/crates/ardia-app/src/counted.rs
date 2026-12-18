@@ -1,0 +1,67 @@
+use crate::coordinator::AppCoordinator;
+pub(crate) use ardia_telemetry::counted::*;
+use ardia_telemetry::counts::{counting_in, counting_under};
+use std::future::Future;
+use std::time::Duration;
+
+pub(crate) fn carry_consent_with_updates(store: &ardia_state::BrowserStore) {
+    store.carry_with_each_update(stamp, |stamp, run| {
+        counting_under(token_of(stamp.as_deref()), run)
+    });
+}
+
+impl AppCoordinator {
+    pub(crate) fn spawn_under(&self, token: Token, task: impl Future<Output = ()> + 'static) {
+        let ticket = crate::request_ticket::current();
+        self.spawn_uncounted(counting_in(
+            token,
+            crate::request_ticket::carried(ticket, task),
+        ));
+    }
+
+    pub(crate) fn post_under(
+        &self,
+        token: Token,
+        job: impl FnOnce(&AppCoordinator) + Send + 'static,
+    ) {
+        self.post_uncounted(move |c| counting_under(token, || job(c)));
+    }
+
+    pub(crate) fn later_under(
+        &self,
+        name: &str,
+        token: Token,
+        delay: Duration,
+        job: impl FnOnce(&AppCoordinator) + Send + 'static,
+    ) -> bool {
+        self.later_or_else_under(name, token, delay, job, || {})
+    }
+
+    pub(crate) fn later_or_else_under(
+        &self,
+        name: &str,
+        token: Token,
+        delay: Duration,
+        job: impl FnOnce(&AppCoordinator) + Send + 'static,
+        gone: impl FnOnce() + Send + 'static,
+    ) -> bool {
+        let me = self.weak();
+        let posted = token.clone();
+        let scope = ardia_telemetry::scope::Carried::here();
+        let started = schedule(delay, move || {
+            scope.run(|| {
+                counting_under(token, move || match me.upgrade() {
+                    Some(coordinator) => coordinator.post_under(posted, job),
+                    None => gone(),
+                })
+            })
+        });
+        if !started {
+            log::debug!("a {name} timer didn't start");
+        }
+        started
+    }
+}
+
+#[cfg(test)]
+mod guard;

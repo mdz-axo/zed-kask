@@ -1,0 +1,46 @@
+[package]
+name = "ardia-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+ardia-fs.workspace = true
+ardia-sync-protocol.workspace = true
+ardia-theme.workspace = true
+ardia-state.workspace = true
+ardia-engine.workspace = true
+ardia-telemetry.workspace = true
+ardia-profile.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+jiff = { version = "1", default-features = false, features = ["std"] }
+uuid.workspace = true
+url.workspace = true
+base64 = { workspace = true, features = ["std"] }
+reqwest = { git = "https://github.com/zed-industries/reqwest.git", rev = "33bc764aa15ff7b200bf7c93bd96e24878d53e14", package = "zed-reqwest", version = "0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots"] }
+tokio = { version = "1", features = ["rt", "net", "time"] }
+sha2.workspace = true
+zeroize = "1"
+md-5 = "0.10"
+libc = "0.2"
+
+[features]
+test-hooks = []
+
+[dev-dependencies]
+ardia-mobile-sync = { path = "../ardia-mobile-sync" }
+ardia-fs = { workspace = true, features = ["test-hooks"] }
+ardia-state = { workspace = true, features = ["test-hooks"] }
+ardia-telemetry = { workspace = true, features = ["test-hooks"] }
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -235,6 +235,7 @@ impl<T: fmt::Debug> fmt::Debug for SendError<T> {
 #[doc(hidden)]
 pub struct RecvError;
 
+#[allow(dead_code)]
 impl<T> PriorityQueueReceiver<T> {
     /// Creates an empty priority queue and returns its sender and receiver.
     ///
@@ -281,7 +282,6 @@ impl<T> PriorityQueueReceiver<T> {
     }
 
     /// Returns the number of queued elements across all priorities.
-    #[cfg(any(test, feature = "bench-support"))]
     pub(crate) fn len(&self) -> usize {
         let queues = self
             .state
@@ -467,7 +467,7 @@ impl<T> FusedIterator for TryIter<T> {}
 
 #[cfg(test)]
 mod tests {
-    use gpui_util::collections::FxHashSet;
+    use collections::HashSet;
 
     use super::*;
 
@@ -521,8 +521,8 @@ mod tests {
         drop(tx);
 
         assert_eq!(
-            rx.iter().collect::<FxHashSet<_>>(),
-            [30, 31, 20, 21, 10].into_iter().collect::<FxHashSet<_>>()
+            rx.iter().collect::<HashSet<_>>(),
+            [30, 31, 20, 21, 10].into_iter().collect::<HashSet<_>>()
         )
     }
 

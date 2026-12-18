@@ -24,7 +24,9 @@
 
 use std::path::Path;
 
-use crate::ocr::{TriageConfig, TriageReason, TriageVerdict};
+use crate::ocr::{
+    PDF_TOOL_TIMEOUT, PdfToolError, TriageConfig, TriageReason, TriageVerdict, run_pdf_tool,
+};
 
 /// Typed triage errors. (No `Result<_, String>` — project rule.)
 #[derive(Debug, Clone, thiserror::Error)]
@@ -33,6 +35,11 @@ pub(crate) enum TriageError {
     PdftotextFailed(String),
     #[error("pdfimages failed: {0}")]
     PdfimagesFailed(String),
+    #[error("{tool} timed out after {}s", .timeout.as_secs())]
+    PdfToolTimedOut {
+        tool: &'static str,
+        timeout: std::time::Duration,
+    },
     #[error("page count mismatch: pdftotext={text_pages} pdfimages={image_pages}")]
     PageCountMismatch {
         text_pages: usize,
@@ -85,20 +92,14 @@ pub(crate) async fn triage_pages(
 ) -> Result<Vec<TriageVerdict>, TriageError> {
     let page_count = per_page_texts.len();
 
-    // Image inventory is best-effort: if pdfimages is unavailable, triage
-    // degrades to word-count-only reasons (NoText/SparseText). This never
-    // causes a silent loss — pages with no text are still flagged for OCR.
-    let image_signals = match extract_per_page_images(path, page_count, config).await {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::warn!(
-                target: "reg.pipeline.triage",
-                error = %e,
-                "pdfimages unavailable — triage using word-count only",
-            );
-            vec![PageImageSignal::default(); page_count]
-        }
-    };
+    // Image inventory is best-effort only when pdfimages is unavailable. A
+    // timeout is different: the tool may have been partway through a
+    // malformed or hostile PDF, and silently returning word-count-only
+    // success could hide image-only pages from OCR. Propagate that bound.
+    let image_signals = image_signals_or_degrade(
+        extract_per_page_images(path, page_count, config).await,
+        page_count,
+    )?;
 
     if image_signals.len() != page_count {
         return Err(TriageError::PageCountMismatch {
@@ -320,16 +321,54 @@ fn classify_page(
     }
 }
 
+/// Render a PDF-tool failure in the triage error's historical shape:
+/// spawn failures keep the `spawn: ...` prefix, timeouts name the bound.
+fn pdf_tool_message(error: PdfToolError) -> String {
+    match error {
+        PdfToolError::Spawn { source, .. } => format!("spawn: {source}"),
+        PdfToolError::Timeout { .. } => error.to_string(),
+    }
+}
+
+fn map_pdf_tool_error(
+    error: PdfToolError,
+    ordinary_failure: fn(String) -> TriageError,
+) -> TriageError {
+    match error {
+        PdfToolError::Timeout { tool, timeout } => TriageError::PdfToolTimedOut { tool, timeout },
+        other => ordinary_failure(pdf_tool_message(other)),
+    }
+}
+
+/// Degrade only ordinary pdfimages failures (for example a missing binary).
+/// Timeouts are returned so the caller cannot report ordinary success after
+/// the image-inventory bound fired.
+fn image_signals_or_degrade(
+    result: Result<Vec<PageImageSignal>, TriageError>,
+    page_count: usize,
+) -> Result<Vec<PageImageSignal>, TriageError> {
+    match result {
+        Ok(signals) => Ok(signals),
+        Err(timeout @ TriageError::PdfToolTimedOut { .. }) => Err(timeout),
+        Err(error) => {
+            tracing::warn!(
+                target: "reg.pipeline.triage",
+                %error,
+                "pdfimages unavailable — triage using word-count only",
+            );
+            Ok(vec![PageImageSignal::default(); page_count])
+        }
+    }
+}
+
 /// Run `pdftotext -layout` once and split the output on form-feed (`\x0c`)
 /// into per-page text. Avoids N per-page subprocess spawns.
 async fn extract_per_page_text(path: &Path) -> Result<Vec<String>, TriageError> {
-    let output = tokio::process::Command::new("pdftotext")
-        .arg("-layout")
-        .arg(path)
-        .arg("-")
-        .output()
+    let mut command = tokio::process::Command::new("pdftotext");
+    command.arg("-layout").arg(path).arg("-");
+    let output = run_pdf_tool(command, PDF_TOOL_TIMEOUT, "pdftotext")
         .await
-        .map_err(|e| TriageError::PdftotextFailed(format!("spawn: {e}")))?;
+        .map_err(|error| map_pdf_tool_error(error, TriageError::PdftotextFailed))?;
     if !output.status.success() {
         return Err(TriageError::PdftotextFailed(
             String::from_utf8_lossy(&output.stderr).trim().to_string(),
@@ -355,12 +394,11 @@ async fn extract_per_page_images(
     page_count: usize,
     config: &TriageConfig,
 ) -> Result<Vec<PageImageSignal>, TriageError> {
-    let output = tokio::process::Command::new("pdfimages")
-        .arg("-list")
-        .arg(path)
-        .output()
+    let mut command = tokio::process::Command::new("pdfimages");
+    command.arg("-list").arg(path);
+    let output = run_pdf_tool(command, PDF_TOOL_TIMEOUT, "pdfimages")
         .await
-        .map_err(|e| TriageError::PdfimagesFailed(format!("spawn: {e}")))?;
+        .map_err(|error| map_pdf_tool_error(error, TriageError::PdfimagesFailed))?;
     if !output.status.success() {
         return Err(TriageError::PdfimagesFailed(
             String::from_utf8_lossy(&output.stderr).trim().to_string(),
@@ -448,6 +486,55 @@ mod tests {
         assert!(parse_image_row(&thirteen_columns, &config).is_none());
         let fourteen_columns = "1 17 image 100 200 rgb 3 8 jpeg no 17 0 72 72".to_string();
         assert!(parse_image_row(&fourteen_columns, &config).is_some());
+    }
+
+    #[test]
+    fn pdf_tool_timeout_maps_to_typed_triage_timeout() {
+        let mapped = map_pdf_tool_error(
+            PdfToolError::Timeout {
+                tool: "pdfimages",
+                timeout: std::time::Duration::from_secs(120),
+            },
+            TriageError::PdfimagesFailed,
+        );
+        assert!(matches!(
+            mapped,
+            TriageError::PdfToolTimedOut {
+                tool: "pdfimages",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn pdfimages_timeout_is_not_degraded_to_word_count_success() {
+        let result = image_signals_or_degrade(
+            Err(TriageError::PdfToolTimedOut {
+                tool: "pdfimages",
+                timeout: std::time::Duration::from_secs(120),
+            }),
+            2,
+        );
+        assert!(matches!(
+            result,
+            Err(TriageError::PdfToolTimedOut {
+                tool: "pdfimages",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn pdfimages_missing_tool_still_degrades_to_word_count() {
+        let signals = image_signals_or_degrade(
+            Err(TriageError::PdfimagesFailed(
+                "spawn: No such file or directory".to_string(),
+            )),
+            2,
+        )
+        .expect("missing pdfimages remains best-effort");
+        assert_eq!(signals.len(), 2);
+        assert!(signals.iter().all(|signal| !signal.has_substantial));
     }
 
     #[test]

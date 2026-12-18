@@ -155,7 +155,11 @@ impl AgentTool for RenderTemplateTool {
     }
 }
 
-enum ProjectContextPathResolution {
+/// Outcome of resolving a file-backed tool input path against the open project.
+///
+/// Shared by `render_template`'s `context_path` and `lisp_eval`'s `form_path`
+/// and `env_path`; every error names the field that carried the path.
+pub(super) enum ProjectContextPathResolution {
     WorktreeFile {
         abs_path: std::path::PathBuf,
         canonical_roots: Vec<std::path::PathBuf>,
@@ -163,9 +167,10 @@ enum ProjectContextPathResolution {
     External,
 }
 
-async fn resolve_project_context_path(
+pub(super) async fn resolve_project_context_path(
     project: &gpui::Entity<project::Project>,
     raw_path: &str,
+    field: &str,
     cx: &mut gpui::AsyncApp,
 ) -> Result<ProjectContextPathResolution, String> {
     use settings::Settings as _;
@@ -187,7 +192,7 @@ async fn resolve_project_context_path(
         } else {
             if expanded.is_none() {
                 return Err(format!(
-                    "context_path '{raw_path}': path is not in any open project worktree"
+                    "{field} '{raw_path}': path is not in any open project worktree"
                 ));
             }
             return Ok(ProjectContextPathResolution::External);
@@ -199,13 +204,13 @@ async fn resolve_project_context_path(
             &canonical_roots,
             cx,
         )
-        .map_err(|error| format!("context_path '{raw_path}': {error}"))?;
+        .map_err(|error| format!("{field} '{raw_path}': {error}"))?;
 
         let project_path = match resolved {
             super::tool_permissions::ResolvedProjectPath::Safe(project_path) => project_path,
             super::tool_permissions::ResolvedProjectPath::SymlinkEscape { .. } => {
                 return Err(format!(
-                    "context_path '{raw_path}': symlinks escaping the project worktree are not permitted"
+                    "{field} '{raw_path}': symlinks escaping the project worktree are not permitted"
                 ));
             }
         };
@@ -213,31 +218,30 @@ async fn resolve_project_context_path(
         let global_settings = project::WorktreeSettings::get_global(cx);
         if global_settings.is_path_private(&project_path.path) {
             return Err(format!(
-                "context_path '{raw_path}': matches global `private_files` setting"
+                "{field} '{raw_path}': matches global `private_files` setting"
             ));
         }
         if global_settings.is_path_excluded(&project_path.path) {
             return Err(format!(
-                "context_path '{raw_path}': matches global `file_scan_exclusions` setting"
+                "{field} '{raw_path}': matches global `file_scan_exclusions` setting"
             ));
         }
 
-        let worktree_settings =
-            project::WorktreeSettings::get(Some((&project_path).into()), cx);
+        let worktree_settings = project::WorktreeSettings::get(Some((&project_path).into()), cx);
         if worktree_settings.is_path_private(&project_path.path) {
             return Err(format!(
-                "context_path '{raw_path}': matches worktree `private_files` setting"
+                "{field} '{raw_path}': matches worktree `private_files` setting"
             ));
         }
         if worktree_settings.is_path_excluded(&project_path.path) {
             return Err(format!(
-                "context_path '{raw_path}': matches worktree `file_scan_exclusions` setting"
+                "{field} '{raw_path}': matches worktree `file_scan_exclusions` setting"
             ));
         }
 
-        let abs_path = project.absolute_path(&project_path, cx).ok_or_else(|| {
-            format!("context_path '{raw_path}': failed to resolve worktree path")
-        })?;
+        let abs_path = project
+            .absolute_path(&project_path, cx)
+            .ok_or_else(|| format!("{field} '{raw_path}': failed to resolve worktree path"))?;
 
         Ok(ProjectContextPathResolution::WorktreeFile {
             abs_path,
@@ -259,13 +263,17 @@ async fn render_registry_template_in_project(
     let mut context = input.context.clone();
     if let Some(raw_path) = &input.context_path {
         let file_context = match project {
-            Some(project) => match resolve_project_context_path(project, raw_path, cx).await? {
-                ProjectContextPathResolution::WorktreeFile {
-                    abs_path,
-                    canonical_roots,
-                } => load_context_file_with_roots(&abs_path.to_string_lossy(), &canonical_roots)?,
-                ProjectContextPathResolution::External => load_context_file(raw_path)?,
-            },
+            Some(project) => {
+                match resolve_project_context_path(project, raw_path, "context_path", cx).await? {
+                    ProjectContextPathResolution::WorktreeFile {
+                        abs_path,
+                        canonical_roots,
+                    } => {
+                        load_context_file_with_roots(&abs_path.to_string_lossy(), &canonical_roots)?
+                    }
+                    ProjectContextPathResolution::External => load_context_file(raw_path)?,
+                }
+            }
             None => load_context_file(raw_path)?,
         };
         for (key, value) in file_context {
@@ -364,10 +372,12 @@ fn is_disallowed_temp_component(name: &std::ffi::OsStr) -> bool {
 fn reject_sensitive_or_virtual_path(
     candidate: &std::path::Path,
     display_path: &str,
+    field: &str,
 ) -> Result<(), String> {
+    let label = format!("{field} '{display_path}'");
     if is_virtual_or_device_path(candidate) {
         return Err(format!(
-            "context_path '{display_path}': virtual and device filesystems (/proc, /sys, /dev) are not permitted"
+            "{label}: virtual and device filesystems (/proc, /sys, /dev) are not permitted"
         ));
     }
 
@@ -376,7 +386,7 @@ fn reject_sensitive_or_virtual_path(
             && is_sensitive_component(segment)
         {
             return Err(format!(
-                "context_path '{display_path}': sensitive directory '{}' is not permitted",
+                "{label}: sensitive directory '{}' is not permitted",
                 segment.to_string_lossy()
             ));
         }
@@ -386,7 +396,7 @@ fn reject_sensitive_or_virtual_path(
         && is_sensitive_filename(file_name)
     {
         return Err(format!(
-            "context_path '{display_path}': sensitive file '{}' is not permitted",
+            "{label}: sensitive file '{}' is not permitted",
             file_name.to_string_lossy()
         ));
     }
@@ -398,7 +408,7 @@ fn reject_sensitive_or_virtual_path(
             .is_ok_and(|canonical_cfg| candidate.starts_with(&canonical_cfg))
     {
         return Err(format!(
-            "context_path '{display_path}': configuration directory files are not permitted"
+            "{label}: configuration directory files are not permitted"
         ));
     }
 
@@ -406,9 +416,7 @@ fn reject_sensitive_or_virtual_path(
     for secret_dir in [".ssh", ".aws", ".gnupg"] {
         let secret_path = util::paths::normalize_path(&home.join(secret_dir));
         if candidate.starts_with(&secret_path) {
-            return Err(format!(
-                "context_path '{display_path}': '{secret_dir}' files are not permitted"
-            ));
+            return Err(format!("{label}: '{secret_dir}' files are not permitted"));
         }
     }
 
@@ -466,26 +474,34 @@ fn resolve_admitted_context_root(
     match_admitted_root(normalized, &std::env::temp_dir(), true)
 }
 
-fn read_bounded_context_json<R: std::io::Read>(
+/// Read at most `max_bytes` of UTF-8 text through a single descriptor.
+fn read_bounded_input_text<R: std::io::Read>(
     reader: R,
     path: &str,
-) -> Result<std::collections::HashMap<String, serde_json::Value>, String> {
+    field: &str,
+    max_bytes: usize,
+) -> Result<String, String> {
     use std::io::Read as _;
 
     let mut bytes = Vec::new();
     reader
-        .take((MAX_CONTEXT_FILE_BYTES + 1) as u64)
+        .take((max_bytes + 1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|error| format!("context_path '{path}': {error}"))?;
-    if bytes.len() > MAX_CONTEXT_FILE_BYTES {
+        .map_err(|error| format!("{field} '{path}': {error}"))?;
+    if bytes.len() > max_bytes {
         return Err(format!(
-            "context_path '{path}' exceeds the {MAX_CONTEXT_FILE_BYTES} byte bound"
+            "{field} '{path}' exceeds the {max_bytes} byte bound"
         ));
     }
-    let text =
-        String::from_utf8(bytes).map_err(|error| format!("context_path '{path}': {error}"))?;
+    String::from_utf8(bytes).map_err(|error| format!("{field} '{path}': {error}"))
+}
+
+fn parse_context_object(
+    text: &str,
+    path: &str,
+) -> Result<std::collections::HashMap<String, serde_json::Value>, String> {
     let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|error| format!("context_path '{path}': {error}"))?;
+        serde_json::from_str(text).map_err(|error| format!("context_path '{path}': {error}"))?;
     let object = value
         .as_object()
         .ok_or_else(|| format!("context_path '{path}' must contain a JSON object document"))?;
@@ -509,26 +525,56 @@ fn load_context_file_with_roots(
     path: &str,
     allowed_worktree_roots: &[std::path::PathBuf],
 ) -> Result<std::collections::HashMap<String, serde_json::Value>, String> {
+    let text = load_input_text_with_roots(
+        path,
+        allowed_worktree_roots,
+        "context_path",
+        MAX_CONTEXT_FILE_BYTES,
+        &["json"],
+    )?;
+    parse_context_object(&text, path)
+}
+
+/// Load the UTF-8 text of a file-backed tool input.
+///
+/// The one loader behind `render_template`'s `context_path` and `lisp_eval`'s
+/// `form_path` / `env_path`: root containment, sensitive-path rejection,
+/// symlink-free ancestor + `O_NOFOLLOW` leaf verification and single-descriptor
+/// bounded reading live here once. `field` names the input that carried the
+/// path in every error. `scratch_extensions` are the extensions admitted for
+/// user-owned files under `std::env::temp_dir()`.
+pub(super) fn load_input_text_with_roots(
+    path: &str,
+    allowed_worktree_roots: &[std::path::PathBuf],
+    field: &str,
+    max_bytes: usize,
+    scratch_extensions: &[&str],
+) -> Result<String, String> {
     if path.trim().is_empty() || path.contains('\0') {
-        return Err(format!("context_path '{path}' is invalid"));
+        return Err(format!("{field} '{path}' is invalid"));
     }
 
     let raw_path = std::path::Path::new(path);
-    reject_sensitive_or_virtual_path(raw_path, path)?;
+    reject_sensitive_or_virtual_path(raw_path, path, field)?;
 
     let Some(expanded) = super::tool_permissions::expand_home_prefix(raw_path) else {
         return Err(format!(
-            "context_path '{path}' must be an absolute, '~'-prefixed, or project-worktree path"
+            "{field} '{path}' must be an absolute, '~'-prefixed, or project-worktree path"
         ));
     };
-    reject_sensitive_or_virtual_path(&expanded, path)?;
+    reject_sensitive_or_virtual_path(&expanded, path, field)?;
 
     let normalized = util::paths::normalize_path(&expanded);
-    reject_sensitive_or_virtual_path(&normalized, path)?;
+    reject_sensitive_or_virtual_path(&normalized, path, field)?;
 
+    let admitted_extensions = scratch_extensions
+        .iter()
+        .map(|extension| format!(".{extension}"))
+        .collect::<Vec<_>>()
+        .join(" or ");
     let Some(admitted) = resolve_admitted_context_root(&normalized, allowed_worktree_roots) else {
         return Err(format!(
-            "context_path '{path}' is outside permitted directories (project worktrees, global skills, Kask artifacts, or temp scratch .json files)"
+            "{field} '{path}' is outside permitted directories (project worktrees, global skills, Kask artifacts, or temp scratch {admitted_extensions} files)"
         ));
     };
 
@@ -539,18 +585,18 @@ fn load_context_file_with_roots(
             std::path::Component::CurDir => {}
             _ => {
                 return Err(format!(
-                    "context_path '{path}': path traversal components are not permitted"
+                    "{field} '{path}': path traversal components are not permitted"
                 ));
             }
         }
     }
     let Some((leaf_name, ancestor_segments)) = normal_segments.split_last() else {
-        return Err(format!("context_path '{path}' is not a regular file"));
+        return Err(format!("{field} '{path}' is not a regular file"));
     };
 
     if is_sensitive_filename(leaf_name) {
         return Err(format!(
-            "context_path '{path}': sensitive file '{}' is not permitted",
+            "{field} '{path}': sensitive file '{}' is not permitted",
             leaf_name.to_string_lossy()
         ));
     }
@@ -562,15 +608,19 @@ fn load_context_file_with_roots(
                 .any(|seg| is_disallowed_temp_component(seg))
         {
             return Err(format!(
-                "context_path '{path}': internal runtime/output temp files are not permitted"
+                "{field} '{path}': internal runtime/output temp files are not permitted"
             ));
         }
-        let has_json_ext = std::path::Path::new(leaf_name)
+        let has_admitted_ext = std::path::Path::new(leaf_name)
             .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
-        if !has_json_ext {
+            .is_some_and(|ext| {
+                scratch_extensions
+                    .iter()
+                    .any(|admitted| ext.eq_ignore_ascii_case(admitted))
+            });
+        if !has_admitted_ext {
             return Err(format!(
-                "context_path '{path}': scratch temp files must have a .json extension"
+                "{field} '{path}': scratch temp files must have a {admitted_extensions} extension"
             ));
         }
     }
@@ -581,22 +631,22 @@ fn load_context_file_with_roots(
     for segment in ancestor_segments {
         if is_sensitive_component(segment) {
             return Err(format!(
-                "context_path '{path}': sensitive directory '{}' is not permitted",
+                "{field} '{path}': sensitive directory '{}' is not permitted",
                 segment.to_string_lossy()
             ));
         }
         cursor.push(segment);
         let dir_meta = std::fs::symlink_metadata(&cursor)
-            .map_err(|error| format!("context_path '{path}': {error}"))?;
+            .map_err(|error| format!("{field} '{path}': {error}"))?;
         if dir_meta.file_type().is_symlink() {
             return Err(format!(
-                "context_path '{path}': symlink directory component '{}' is not permitted",
+                "{field} '{path}': symlink directory component '{}' is not permitted",
                 segment.to_string_lossy()
             ));
         }
         if !dir_meta.is_dir() {
             return Err(format!(
-                "context_path '{path}': parent '{}' is not a directory",
+                "{field} '{path}': parent '{}' is not a directory",
                 segment.to_string_lossy()
             ));
         }
@@ -605,7 +655,7 @@ fn load_context_file_with_roots(
             use std::os::unix::fs::MetadataExt as _;
             if dir_meta.uid() != current_euid() {
                 return Err(format!(
-                    "context_path '{path}': temp directory '{}' is not owned by the current user",
+                    "{field} '{path}': temp directory '{}' is not owned by the current user",
                     segment.to_string_lossy()
                 ));
             }
@@ -614,19 +664,19 @@ fn load_context_file_with_roots(
 
     let canonical_parent = cursor
         .canonicalize()
-        .map_err(|error| format!("context_path '{path}': {error}"))?;
+        .map_err(|error| format!("{field} '{path}': {error}"))?;
     if !canonical_parent.starts_with(&admitted.canonical_root) {
         return Err(format!(
-            "context_path '{path}': parent directory escaped permitted root"
+            "{field} '{path}': parent directory escaped permitted root"
         ));
     }
-    reject_sensitive_or_virtual_path(&canonical_parent, path)?;
+    reject_sensitive_or_virtual_path(&canonical_parent, path, field)?;
 
     let target_file = canonical_parent.join(leaf_name);
     let leaf_lstat = std::fs::symlink_metadata(&target_file)
-        .map_err(|error| format!("context_path '{path}': {error}"))?;
+        .map_err(|error| format!("{field} '{path}': {error}"))?;
     if leaf_lstat.file_type().is_symlink() {
-        return Err(format!("context_path '{path}': symlinks are not permitted"));
+        return Err(format!("{field} '{path}': symlinks are not permitted"));
     }
 
     let mut open_options = std::fs::OpenOptions::new();
@@ -638,12 +688,12 @@ fn load_context_file_with_roots(
     }
     let file = open_options
         .open(&target_file)
-        .map_err(|error| format!("context_path '{path}': {error}"))?;
+        .map_err(|error| format!("{field} '{path}': {error}"))?;
     let file_meta = file
         .metadata()
-        .map_err(|error| format!("context_path '{path}': {error}"))?;
+        .map_err(|error| format!("{field} '{path}': {error}"))?;
     if !file_meta.is_file() {
-        return Err(format!("context_path '{path}' is not a regular file"));
+        return Err(format!("{field} '{path}' is not a regular file"));
     }
 
     #[cfg(unix)]
@@ -651,17 +701,17 @@ fn load_context_file_with_roots(
         use std::os::unix::fs::MetadataExt as _;
         if (file_meta.dev(), file_meta.ino()) != (leaf_lstat.dev(), leaf_lstat.ino()) {
             return Err(format!(
-                "context_path '{path}': file identity changed during open"
+                "{field} '{path}': file identity changed during open"
             ));
         }
         if admitted.is_scratch_temp && file_meta.uid() != current_euid() {
             return Err(format!(
-                "context_path '{path}': scratch file is not owned by the current user"
+                "{field} '{path}': scratch file is not owned by the current user"
             ));
         }
     }
 
-    read_bounded_context_json(file, path)
+    read_bounded_input_text(file, path, field, max_bytes)
 }
 
 /// Read a template file from the registry, trying ref as-is, then `.j2`.

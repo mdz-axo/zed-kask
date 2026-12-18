@@ -137,6 +137,11 @@ pub struct FetchEventsRequest {
     /// includes them alongside the local and seed relays.
     #[serde(default)]
     pub use_outbox: Option<bool>,
+    /// Include the complete NIP-01 event objects under `raw_events`, so a
+    /// caller that must preserve signatures (the relay's Following cache)
+    /// does not receive only bounded display rows. Default false.
+    #[serde(default)]
+    pub include_raw_events: Option<bool>,
     /// Optional NIP-50 full-text search query (<=200 chars). When non-empty,
     /// relaxes the requirement to name an author/id/reference, sends a NIP-50
     /// `search` filter, and consults the configured operator's `kind: 10007`
@@ -1499,6 +1504,20 @@ impl NostrClientServer {
             }
             if !search_relays_contacted.is_empty() {
                 body["search_relays_contacted"] = json!(search_relays_contacted);
+            }
+            if request.include_raw_events.unwrap_or(false) {
+                let raw_events = reading
+                    .events
+                    .iter()
+                    .take(limit)
+                    .map(|(event, _)| serde_json::to_value(event))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| {
+                        McpToolError::internal(format!(
+                            "encoding a raw Nostr event failed: {error}"
+                        ))
+                    })?;
+                body["raw_events"] = json!(raw_events);
             }
             Ok(with_sources(body, &session, &reading))
         })

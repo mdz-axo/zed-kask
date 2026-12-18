@@ -2501,22 +2501,24 @@ fn board_delete_atomic_when_child_delete_fails() -> anyhow::Result<()> {
 
 /// expect: "A board with an invalid procedure root cannot report successful deletion of its tasks."
 /// [P2] Motivating: Transparent Imperfection — malformed roots fail without erasing work.
-/// pre: board and task exist, but the root's procedure anchor is absent or wrong
+/// pre: board and task exist, but the root's procedure anchor is wrong (an
+/// absent anchor is unreachable: the `hmems.ontology` CHECK refuses an
+/// untagged row)
 /// post: deletion reports an error and board, task, and index remain
 #[test]
 fn board_delete_rejects_invalid_root_and_retains_all_rows() -> anyhow::Result<()> {
-    for replacement in ["NULL", "'{\"pko_procedure\":\"other-board\"}'"] {
-        let env = fault_env()?;
-        let task =
-            env.service
-                .task_create(env.board.id, TaskSpec::new("Task".into()), env.owner)?;
-        env.driver.execute_batch(&format!(
-            "UPDATE hmems SET ontology = {replacement} WHERE entity = 'kanban:board'"
-        ))?;
+    let other_board =
+        hkask_types::HMemOntology::process("other-board", "board", "kanban").to_json_string()?;
+    let env = fault_env()?;
+    let task = env
+        .service
+        .task_create(env.board.id, TaskSpec::new("Task".into()), env.owner)?;
+    env.driver.execute_batch(&format!(
+        "UPDATE hmems SET ontology = '{other_board}' WHERE entity = 'kanban:board'"
+    ))?;
 
-        assert!(env.service.board_delete(env.board.id, env.owner).is_err());
-        assert_board_and_task_retained(&env, &task)?;
-    }
+    assert!(env.service.board_delete(env.board.id, env.owner).is_err());
+    assert_board_and_task_retained(&env, &task)?;
     Ok(())
 }
 
