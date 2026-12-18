@@ -368,20 +368,20 @@ impl CorpusServer {
             .or_else(|| default_embedding_model())
             .ok_or_else(crate::helpers::no_embedding_model)?;
 
-        let write = self.index.begin_durable(
-            scope.registry(),
-            db_path,
-            passphrase,
-            crate::index::PublicationScope::Entities(
-                chunks.iter().map(|chunk| chunk.0.clone()).collect(),
-            ),
-            self.webid,
-        )?;
-
         let mut skipped_existing = 0usize;
         if skip_existing {
             let requested_refs: Vec<String> = chunks.iter().map(|c| c.0.clone()).collect();
-            let stored = write.embedding_models_for_refs(&requested_refs)?;
+            let store = crate::helpers::open_memory_store(scope.registry(), db_path, passphrase)?;
+            let stored: std::collections::BTreeMap<String, String> = store
+                .embedding_models_for_refs(&requested_refs)
+                .map_err(|error| {
+                    crate::helpers::map_memory_store_error(
+                        error,
+                        "Cannot inspect existing embeddings",
+                    )
+                })?
+                .into_iter()
+                .collect();
             let before = chunks.len();
             chunks.retain(|chunk| {
                 stored
@@ -417,6 +417,23 @@ impl CorpusServer {
                 }));
             }
         }
+
+        let write = self.index.begin_durable_with_warm(
+            scope.registry(),
+            db_path,
+            passphrase,
+            crate::index::PublicationScope::Entities(
+                chunks.iter().map(|chunk| chunk.0.clone()).collect(),
+            ),
+            self.webid,
+            crate::index::estimate_durable_warm_bytes(
+                db_path,
+                chunks
+                    .iter()
+                    .map(|chunk| (chunk.0.as_str(), chunk.1.as_str())),
+                hkask_storage::embedding_dim(),
+            ),
+        )?;
 
         // Dual-bound batching: cap each batch by BOTH `batch_size` (max rows)
         // AND `MAX_EMBED_BATCH_CHARS` (~32K chars ≈ 8–10K tokens) so dense
@@ -616,6 +633,7 @@ impl CorpusServer {
         if let Some(error) = publication_error {
             return Err(error);
         }
+        let warm_status = self.index.finish_warm(&write);
 
         let embedded = embedded.load(std::sync::atomic::Ordering::Relaxed);
         // Includes rows lost to a task panic, not just reported provider/store errors.
@@ -676,7 +694,13 @@ impl CorpusServer {
                 "confirmed": identity.confirmed_batches,
                 "missing": identity.missing_batches,
             },
+            "warm_status": warm_status,
         });
+        if warm_status == "not_warmed_budget" {
+            result["warm_action"] = json!(
+                "the warm index did not have room for the whole publication; run corpus_clear_index or reduce the corpus"
+            );
+        }
         if cancelled > 0 {
             result["note"] =
                 json!("Publication cancelled by clear/purge; rerun to publish new data");

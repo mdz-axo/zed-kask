@@ -638,6 +638,7 @@ literal and case-sensitive: `%`, `_` and backslash do not widen the selection.
 | `HKASK_EMBEDDING_DIM` | Vector dimension, default 1024; malformed values warn |
 | `HKASK_CHUNK_MAX_TOKENS` | Approximate chunk-size override |
 | `HKASK_MAX_CONCURRENCY` | Shared default concurrency ceiling (96); tools accept narrower bounds |
+| `HKASK_CORPUS_WARM_INDEX_BYTES` | Warm-index byte budget (default one eighth of host memory); durable publications report `not_warmed_budget` and ephemeral publishes fail when the whole set does not fit |
 | `HKASK_DB_PASSPHRASE` | Authorized shared SQLCipher credential; no doc-supplied password |
 | `HKASK_TEMPLATE_ROOT` | Root for docproc templates |
 | `HKASK_QA_MODEL` | Retired: read by no tool; it was never a QA-generation alias |

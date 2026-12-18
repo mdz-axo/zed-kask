@@ -51,6 +51,9 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             // used as the default for embedding concurrency.
             "HKASK_MAX_CONCURRENCY",
             "HKASK_TEMPLATE_ROOT",
+            // Warm-index byte budget (operator override; default is 1/8 of
+            // host memory). Read by the corpus server's index.
+            "HKASK_CORPUS_WARM_INDEX_BYTES",
             "HKASK_DEFAULT_MODEL",
             "HKASK_CLASSIFIER_MODEL",
             // Dedicated QA generator — no default/chat fallback.

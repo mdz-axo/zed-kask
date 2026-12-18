@@ -3216,3 +3216,43 @@ async fn h8_rmcp_post_lisp_cancellation_preserves_inference() {
         }
     }
 }
+
+/// expect: a durable embed whose whole publication does not fit the warm
+/// budget still writes every durable row and reports the warm outcome.
+#[tokio::test]
+async fn durable_embed_reports_not_warmed_budget_without_losing_rows() {
+    let directory = fixture();
+    let mut server = server(Arc::new(RecordingPort::default()));
+    server.index = Arc::new(crate::index::PassageIndex::with_budget(1));
+    let request = embed_request(directory.path(), "memory.db", ORIGINAL);
+
+    let result = content(server.corpus_embed(Parameters(request)).await);
+
+    assert_eq!(result["embedded"], 1);
+    assert_eq!(result["warm_status"], "not_warmed_budget");
+    assert!(
+        result["warm_action"]
+            .as_str()
+            .expect("warm action")
+            .contains("corpus_clear_index")
+    );
+    let database = directory.path().join("memory.db");
+    let store = crate::helpers::open_memory_store(
+        &test_registry(),
+        &database.to_string_lossy(),
+        PASSPHRASE,
+    )
+    .expect("durable store");
+    assert_eq!(store.embedding_count().expect("count"), 1);
+    let retrieval = server
+        .index
+        .retrieve(
+            &vec![1.0; hkask_storage::embedding_dim()],
+            5,
+            0.0,
+            &crate::default_embedding_model().expect("model"),
+            None,
+        )
+        .expect("retrieval");
+    assert_eq!(retrieval.total_indexed, 0, "nothing was warmed");
+}
