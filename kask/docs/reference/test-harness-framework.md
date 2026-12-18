@@ -952,10 +952,14 @@ backed by the checks below, not proof of complete coverage.
 
 ### 8.2 Remaining test/CI gaps
 
-1. **PR-visible panel lane.** The panel packages were added to the
-   main-only `zed-check` step. A PR-visible `panel-tests` job needs the
-   `script/linux` dependency set and a runtime budget; it is the next
-   bounded CI slice.
+1. **PR-visible panel lane — implemented.** `panel-tests` runs on every
+   push and PR with a 60-minute budget, the `script/linux` dependency set,
+   and the exact 358-test panel command validated in §7.6. The five
+   panel-only packages were removed from the main-only `zed-check` command
+   so they are not run twice; `media_panel` remains in its original zed-seam
+   lane as well as the comprehensive panel lane. `actionlint` and
+   `check-actions-pinned.sh` pass; the first cold GitHub-hosted run is not
+   yet measured.
 2. **Unmigrated MCP suites.** Media, corpus, nostr-client, research, and
    scenarios have substantial in-crate or specialized suites. They were
    deliberately not rewritten; migrate only when the shared primitive
@@ -1002,6 +1006,7 @@ claim is made for it.
 
 ### 8.5 Next bounded action
 
-Add the PR-visible panel-test job and migrate one specialized media-panel
-fake only if its argument assertions can be preserved. Do not scale the
-harness further until that CI path is green.
+Exercise the new `panel-tests` job on a pull request, then migrate the
+media-panel `InvokerRestore` to `ScopedToolInvoker` as the first strangler
+slice. Preserve the media-specific argument assertions before deleting any
+local fake, and do not scale the harness until that slice is green.
