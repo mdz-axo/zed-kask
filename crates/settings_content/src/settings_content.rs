@@ -2283,6 +2283,11 @@ pub struct KaskNostrRelaySettingsContent {
     /// Maximum admitted WoN Escalations per author. 0 or absent: unlimited.
     #[serde(default)]
     pub won_escalation_limit_per_author: Option<u64>,
+    /// Days to keep the relay's separate Following cache, and the look-back
+    /// window for followed accounts (`kask.nostr.relay.cache_days`, default
+    /// 30). 0 disables age eviction.
+    #[serde(default)]
+    pub cache_days: Option<u32>,
 }
 
 /// Per-turn instrument-affordance injection (D94, spec B). Surfaces the

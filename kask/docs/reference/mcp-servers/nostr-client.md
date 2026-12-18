@@ -1,7 +1,7 @@
 ---
 title: "Nostr Client MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-14
+last_updated: 2026-12-17
 version: "0.1.1"
 status: "Active"
 domain: "Composition"
@@ -87,7 +87,7 @@ All tool handlers live on `NostrClientServer` in `kask/mcp-servers/hkask-mcp-nos
 | `nostr_account` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1210@NostrClientServer::nostr_account` | `pko:ProcedureExecution` / `bibo:Report` | Reports configured `npub` state (`configured`, `not_configured`, `invalid`), local relay announcement status, and 5 s WebSocket probe results across the local relay and up to 8 seed relays. |
 | `nostr_decode` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1265@NostrClientServer::nostr_decode` | `pko:ProcedureExecution` / `bibo:Report` | Pure local NIP-19 / 64-hex decoder (`npub`, `nprofile`, `note`, `nevent`, `naddr`, optional `nostr:` prefix). Refuses `nsec` and `ncryptsec` without repeating input.[^nip-19] |
 | `nostr_resolve_git_repository` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/repository.rs@NostrClientServer::nostr_resolve_git_repository` | `pko:ProcedureExecution` / `bibo:Report` | Resolves `nostr://` naddr, npub, and NIP-05 repository forms to one full `30617:<owner>:<repo>` coordinate. NIP-05 uses the guarded `nostr.json` path; up to 8 validated relay hints are queried as scoped relays, otherwise local + seed relays are read. Verifies and reduces the newest owner announcement and returns clone URLs, relays, maintainers, EUC, upstream, and provenance. Malformed, unavailable, missing, and mismatched identities fail by name; never executes clone or a helper.[^nip-34] |
-| `nostr_fetch_events` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1283@NostrClientServer::nostr_fetch_events` | `pko:ProcedureExecution` / `dcterms:Dataset` | Fetches verified events newest-first across local + seed relays (15 s timeout/relay; requires >= 1 author, event ID, `#e` `references`, `#a` `address_references` (`<kind>:<64-hex>:<d-tag>`), NIP-50 `search` query, or explicit scoped `relays`; optional opt-in `use_outbox: true` NIP-65 routing with `role: "outbox"`; `search` consults operator's `kind: 10007` search relays with `role: "search"`; explicit `relays` queries only those 1–8 relays with `role: "scoped"`; `limit` default 20, max 100; refuses DM kinds; fails visibly if zero relays answer). |
+| `nostr_fetch_events` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1283@NostrClientServer::nostr_fetch_events` | `pko:ProcedureExecution` / `dcterms:Dataset` | Fetches verified events newest-first across local + seed relays (15 s timeout/relay; requires >= 1 author, event ID, `#e` `references`, `#a` `address_references` (`<kind>:<64-hex>:<d-tag>`), NIP-50 `search` query, or explicit scoped `relays`; optional opt-in `use_outbox: true` NIP-65 routing with `role: "outbox"`; `search` consults operator's `kind: 10007` search relays with `role: "search"`; explicit `relays` queries only those 1–8 relays with `role: "scoped"`; `limit` default 20, max 100; refuses DM kinds; fails visibly if zero relays answer). `include_raw_events: true` also returns the complete NIP-01 objects under `raw_events` for signature-preserving consumers such as the relay's Following-cache ingest; display rows stay bounded. |
 | `nostr_thread` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1511@NostrClientServer::nostr_thread` | `pko:ProcedureExecution` / `dcterms:Dataset` | Reconstructs a `kind: 1` (NIP-10) or `kind: 1111` (NIP-22, including addressable roots) conversation in reading order (max 200 events), surfacing missing referenced event IDs explicitly.[^nip-10][^nip-22] |
 
 Publishing uses `SEND_TIMEOUT = 30 s` per relay (`kask/mcp-servers/hkask-mcp-nostr-client/src/read.rs:34-36`), and concurrent outbound relay sessions are bounded process-wide to 8 (`read.rs:38-50`), so concurrent tool calls cannot multiply sockets without limit.
@@ -193,7 +193,7 @@ coverage from a sample.
 
 - [MCP Server Registry](README.md) — fleet catalog and `tool_surface_pin!` summary
 - [Nostr Relay MCP Server Reference](nostr-relay.md) — loopback event archive (`hkask-mcp-nostr-relay`)
-- [Nostr Blossom MCP Server Reference](nostr-blossom.md) — local Blossom media sidecar (`hkask-mcp-nostr-blossom`)
+- [Nostr Blossom MCP Server Reference](../../README.md#nostr-blossom-mcp-server-reference) — local Blossom media sidecar (`hkask-mcp-nostr-blossom`)
 - [Kask Settings Reference](../kask-settings.md#nostr-kasknostrsettings) — `kask.nostr` settings, NIP-49 keychain slots, and `host/sign_nostr_note` delegation
 - `DIVERGENCE.md` D106 — the live seam record (the 2026-11-11 design proposal and key-isolation threat model are archived in git history)
 

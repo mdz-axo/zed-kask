@@ -23,6 +23,11 @@ use serde::{Deserialize, Serialize};
 /// `kask_bridge::mcp_servers::BUILT_IN_MCP_SERVERS`.
 pub const NOSTR_RELAY_SERVER: &str = "nostr-relay";
 
+/// Default look-back and retention for the relay's separate Following cache,
+/// in days. Shared by the settings UI, the effective-settings layer, and the
+/// relay child so the default cannot drift. `0` disables age eviction.
+pub const DEFAULT_RELAY_CACHE_DAYS: u32 = 30;
+
 /// The client server's id — MUST match its `id` in
 /// `kask_bridge::mcp_servers::BUILT_IN_MCP_SERVERS`.
 pub const NOSTR_CLIENT_SERVER: &str = "nostr-client";
@@ -34,6 +39,8 @@ pub const NOSTR_BLOSSOM_SERVER: &str = "nostr-blossom";
 /// The relay server's tools. Pinned against the server's generated
 /// `TOOL_NAMES` by `wire_tool_names_match_the_generated_list` there.
 pub const RELAY_TOOL_NAMES: &[&str] = &[
+    "nostr_relay_cache_ingest",
+    "nostr_relay_cache_query",
     "nostr_relay_log",
     "nostr_relay_query",
     "nostr_relay_status",

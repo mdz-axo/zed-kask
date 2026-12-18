@@ -387,6 +387,9 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             "HKASK_NOSTR_RELAY_SYNC_RELAYS",
             "HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF",
             "HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT",
+            // Following-cache look-back and retention (kask.nostr.relay
+            // cache_days, default 30; 0 disables age eviction).
+            "HKASK_NOSTR_RELAY_CACHE_DAYS",
         ],
     },
     BuiltinMcpServer {

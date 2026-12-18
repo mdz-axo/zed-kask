@@ -84,8 +84,8 @@ fn non_curator_non_kanban_servers_receive_distinct_deterministic_webids() {
 
 /// The relay holds no secret: a credential added to its entry is a
 /// design change (the relay would then hold a key or a passphrase) and
-/// must fail here first. Its config allowlist is pinned to the three
-/// policy variables `Config::from_env` reads plus the data dir.
+/// must fail here first. Its config allowlist is pinned to the policy
+/// variables `Config::from_env` reads plus the data dir.
 #[test]
 fn nostr_relay_registration_entry_is_pinned() {
     let server = BUILT_IN_MCP_SERVERS
@@ -104,6 +104,7 @@ fn nostr_relay_registration_entry_is_pinned() {
         "HKASK_NOSTR_RELAY_SYNC_RELAYS",
         "HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF",
         "HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT",
+        "HKASK_NOSTR_RELAY_CACHE_DAYS",
     ];
     assert_eq!(server.config_env, expected_config);
 }

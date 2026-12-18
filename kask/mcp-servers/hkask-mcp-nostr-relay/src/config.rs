@@ -17,7 +17,7 @@ pub const MAX_SYNC_AUTHORS: usize = 500;
 pub const MAX_SYNC_RELAYS: usize = 32;
 
 /// What the server runs with.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Config {
     /// Loopback port for the relay listener. 0 lets the OS pick a free one.
     pub port: u16,
@@ -29,8 +29,24 @@ pub struct Config {
     pub won_require_funding_proof: bool,
     /// Maximum admitted WoN Escalations per author (0 = unlimited).
     pub won_escalation_limit_per_author: usize,
+    /// Days to keep the separate Following cache (0 = keep until cleared).
+    pub cache_days: u32,
     /// Configuration that was present and could not be used.
     pub warnings: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            port: 0,
+            authors: BTreeSet::new(),
+            sync_relays: Vec::new(),
+            won_require_funding_proof: false,
+            won_escalation_limit_per_author: 0,
+            cache_days: hkask_ipc_wire::nostr_wire::DEFAULT_RELAY_CACHE_DAYS,
+            warnings: Vec::new(),
+        }
+    }
 }
 
 /// Why a relay address is not used for sync.
@@ -200,6 +216,11 @@ impl Config {
         let sync_relays = std::env::var("HKASK_NOSTR_RELAY_SYNC_RELAYS").ok();
         let mut config =
             Self::from_values(port.as_deref(), authors.as_deref(), sync_relays.as_deref());
+        config.apply_cache_days(
+            std::env::var("HKASK_NOSTR_RELAY_CACHE_DAYS")
+                .ok()
+                .as_deref(),
+        );
         config.apply_won_policy_values(
             std::env::var("HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF")
                 .ok()
@@ -229,6 +250,22 @@ impl Config {
                     "WoN escalation limit {raw:?} is not a non-negative integer; it was left unlimited"
                 )),
             }
+        }
+    }
+
+    /// Apply the Following-cache retention. Empty or absent keeps the
+    /// default; a non-negative integer sets it; anything else warns and
+    /// keeps the default. `0` disables age eviction.
+    pub fn apply_cache_days(&mut self, raw: Option<&str>) {
+        let Some(raw) = raw.map(str::trim).filter(|raw| !raw.is_empty()) else {
+            return;
+        };
+        match raw.parse::<u32>() {
+            Ok(value) => self.cache_days = value,
+            Err(_) => self.warnings.push(format!(
+                "Following-cache days {raw:?} is not a non-negative integer; it was left at {}",
+                self.cache_days
+            )),
         }
     }
 }
@@ -365,5 +402,29 @@ mod tests {
         assert!(!config.won_require_funding_proof);
         assert_eq!(config.won_escalation_limit_per_author, 0);
         assert_eq!(config.warnings.len(), 2);
+    }
+
+    #[test]
+    fn cache_days_defaults_to_30_and_parses_zero_and_invalid_values() {
+        let mut config = Config::default();
+        assert_eq!(
+            config.cache_days,
+            hkask_ipc_wire::nostr_wire::DEFAULT_RELAY_CACHE_DAYS
+        );
+        config.apply_cache_days(Some("14"));
+        assert_eq!(config.cache_days, 14);
+        config.apply_cache_days(Some("0"));
+        assert_eq!(config.cache_days, 0, "0 disables age eviction");
+
+        let mut invalid = Config::default();
+        invalid.apply_cache_days(Some("many"));
+        assert_eq!(invalid.cache_days, 30);
+        assert_eq!(invalid.warnings.len(), 1);
+        assert!(invalid.warnings[0].contains("cache days"));
+
+        let mut empty = Config::default();
+        empty.apply_cache_days(Some("  "));
+        assert_eq!(empty.cache_days, 30);
+        assert!(empty.warnings.is_empty());
     }
 }

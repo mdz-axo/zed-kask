@@ -694,7 +694,7 @@ impl Default for KaskNostrBlossomSettings {
 /// and de-duplicated: the relay server is the one place that decides
 /// whether an author or a relay address is usable, and it reports what it
 /// refused in `nostr_relay_status`.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, Default, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct KaskNostrRelaySettings {
     /// Loopback port (0 = a free port picked at each start).
     pub port: u16,
@@ -706,6 +706,22 @@ pub struct KaskNostrRelaySettings {
     pub won_require_funding_proof: bool,
     /// Maximum admitted WoN Escalations per author. 0 = unlimited.
     pub won_escalation_limit_per_author: u64,
+    /// Days to keep the relay's separate Following cache and the look-back
+    /// window for followed accounts. Default 30; 0 disables age eviction.
+    pub cache_days: u32,
+}
+
+impl Default for KaskNostrRelaySettings {
+    fn default() -> Self {
+        Self {
+            port: 0,
+            allowed_authors: Vec::new(),
+            sync_relays: Vec::new(),
+            won_require_funding_proof: false,
+            won_escalation_limit_per_author: 0,
+            cache_days: hkask_ipc_wire::nostr_wire::DEFAULT_RELAY_CACHE_DAYS,
+        }
+    }
 }
 
 /// Trim each entry and drop empties and repeats, keeping first-seen order.
@@ -1443,12 +1459,14 @@ impl From<KaskCorpusSettingsContent> for KaskCorpusSettings {
 
 impl From<KaskNostrRelaySettingsContent> for KaskNostrRelaySettings {
     fn from(c: KaskNostrRelaySettingsContent) -> Self {
+        let default = Self::default();
         Self {
             port: c.port.unwrap_or_default(),
             allowed_authors: clean_list(c.allowed_authors.unwrap_or_default()),
             sync_relays: clean_list(c.sync_relays.unwrap_or_default()),
             won_require_funding_proof: c.won_require_funding_proof.unwrap_or_default(),
             won_escalation_limit_per_author: c.won_escalation_limit_per_author.unwrap_or_default(),
+            cache_days: c.cache_days.unwrap_or(default.cache_days),
         }
     }
 }
@@ -1939,6 +1957,25 @@ mod tests {
         let settings = KaskMediaSettings::from(content);
         assert_eq!(settings.cache_days, 7);
         let disabled = KaskMediaSettings::from(KaskMediaSettingsContent {
+            cache_days: Some(0),
+            ..Default::default()
+        });
+        assert_eq!(disabled.cache_days, 0, "0 disables age eviction");
+    }
+
+    #[test]
+    fn nostr_relay_cache_days_defaults_to_30_and_honors_settings() {
+        let default = KaskNostrRelaySettings::default();
+        assert_eq!(
+            default.cache_days,
+            hkask_ipc_wire::nostr_wire::DEFAULT_RELAY_CACHE_DAYS
+        );
+        let settings = KaskNostrRelaySettings::from(KaskNostrRelaySettingsContent {
+            cache_days: Some(7),
+            ..Default::default()
+        });
+        assert_eq!(settings.cache_days, 7);
+        let disabled = KaskNostrRelaySettings::from(KaskNostrRelaySettingsContent {
             cache_days: Some(0),
             ..Default::default()
         });

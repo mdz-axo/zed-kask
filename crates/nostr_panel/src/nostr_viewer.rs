@@ -101,6 +101,13 @@ const ARCHIVE_TOOL: &str = "nostr_relay_query";
 pub(crate) const STATUS_TOOL: &str = "nostr_relay_status";
 pub(crate) const LOG_TOOL: &str = "nostr_relay_log";
 pub(crate) const SYNC_TOOL: &str = "nostr_relay_sync";
+/// The Following cache is a separate relay store: query it for display and
+/// ingest the complete signed events the client fetched.
+const CACHE_QUERY_TOOL: &str = "nostr_relay_cache_query";
+const CACHE_INGEST_TOOL: &str = "nostr_relay_cache_ingest";
+/// How many cached events the Following feed may show. The cache is the
+/// persistent look-back; the live client read stays at 50.
+pub(crate) const FOLLOWING_CACHE_LIMIT: usize = 200;
 const THREAD_TOOL: &str = "nostr_thread";
 pub(crate) const FETCH_TOOL: &str = "nostr_fetch_events";
 const NOTIFICATIONS_TOOL: &str = "nostr_notifications";

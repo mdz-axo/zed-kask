@@ -12,7 +12,8 @@
 //!   a web page before the request becomes a websocket.
 //! - [`admission`] — the one rule for what is stored, applied to both the
 //!   websocket path and the sync path.
-//! - [`server`] — four tools: status, query, sync, and the admission log.
+//! - [`server`] — six tools: status, archive query, sync, the admission log,
+//!   and the separate Following cache's ingest and query.
 //!
 //! Known limit: the listener does not identify callers. Any local process
 //! can read the archive, so it holds public events only. The server states
@@ -41,8 +42,8 @@ mod tool_surface_tests {
     hkask_mcp_server::tool_surface_pin!(
         crate::server::NostrRelayServer::nostr_relay_router(),
         "nostr_relay_router",
-        4,
-        tool_surface_is_exactly_4_registered_tools,
+        6,
+        tool_surface_is_exactly_6_registered_tools,
     );
 
     /// The panel names this server's tools from `hkask-types` so it need not

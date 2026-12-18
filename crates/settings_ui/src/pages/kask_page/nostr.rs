@@ -134,6 +134,16 @@ fn parse_limit_row(text: &str) -> Option<u64> {
     text.parse::<u64>().ok()
 }
 
+/// Parse the Following-cache retention row. Empty restores the default of
+/// 30 days; 0 disables age eviction.
+fn parse_cache_days_row(text: &str) -> Option<u32> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(hkask_ipc_wire::nostr_wire::DEFAULT_RELAY_CACHE_DAYS);
+    }
+    text.parse::<u32>().ok()
+}
+
 /// Parse the npub row. The text is written trimmed and as typed; the client
 /// server decides whether it is an `npub` and reports a value it cannot
 /// read, without repeating it. Empty clears the identity.
@@ -583,6 +593,18 @@ pub(crate) fn render_nostr_page(
         },
     );
 
+    let cache_days_input = kask_input_field(
+        "kask-nostr-relay-cache-days",
+        0,
+        relay.cache_days.to_string(),
+        "30",
+        "Following Cache Retention (days)",
+        parse_cache_days_row,
+        |parsed, settings| {
+            relay_content(settings).cache_days = Some(parsed);
+        },
+    );
+
     let port_input = kask_input_field(
         "kask-nostr-relay-port",
         0,
@@ -892,9 +914,10 @@ pub(crate) fn render_nostr_page(
                 .child(SettingsSectionHeader::new("Local Nostr Relay"))
                 .child(
                     Label::new(
-                        "The relay server keeps a local archive of public Nostr events by \
-                         the authors listed here. It runs while the editor runs, holds no \
-                         key, and signs nothing. Only you set this policy: no agent tool \
+                        "The relay server keeps a durable local archive of public Nostr events by \
+                         the authors listed here, plus a separate disposable cache of the \
+                         accounts you follow in the Nostr panel. It runs while the editor runs, \
+                         holds no key, and signs nothing. Only you set this policy: no agent tool \
                          can change it. A change here restarts the relay server.",
                     )
                     .size(LabelSize::Small)
@@ -943,6 +966,24 @@ pub(crate) fn render_nostr_page(
                     .color(Color::Muted),
                 )
                 .child(sync_relays_input),
+        )
+        .child(Divider::horizontal())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(Label::new("Following Cache Retention"))
+                .child(
+                    Label::new(
+                        "Days of history the relay keeps for accounts you follow, and the \
+                         look-back window the Following feed reads. 30 by default; 0 keeps \
+                         cached events until cleared. This cache is separate from the durable \
+                         archive: pruning it never removes archived events, your own posts, or \
+                         direct messages.",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(cache_days_input),
         )
         .child(Divider::horizontal())
         .child(
@@ -1343,6 +1384,29 @@ mod tests {
         let resolved: kask_bridge::KaskNostrRelaySettings = relay.into();
         assert!(resolved.won_require_funding_proof);
         assert_eq!(resolved.won_escalation_limit_per_author, 3);
+    }
+
+    #[test]
+    fn cache_days_row_lands_in_kask_nostr_relay() {
+        assert_eq!(
+            parse_cache_days_row(""),
+            Some(hkask_ipc_wire::nostr_wire::DEFAULT_RELAY_CACHE_DAYS)
+        );
+        assert_eq!(parse_cache_days_row("7"), Some(7));
+        assert_eq!(parse_cache_days_row("0"), Some(0));
+        assert_eq!(parse_cache_days_row("-1"), None);
+
+        let mut settings = settings::SettingsContent::default();
+        relay_content(&mut settings).cache_days = Some(7);
+        let relay = settings
+            .kask
+            .and_then(|kask| kask.nostr)
+            .and_then(|nostr| nostr.relay)
+            .expect("kask.nostr.relay written");
+        assert_eq!(relay.cache_days, Some(7));
+
+        let resolved: kask_bridge::KaskNostrRelaySettings = relay.into();
+        assert_eq!(resolved.cache_days, 7);
     }
 
     #[test]
