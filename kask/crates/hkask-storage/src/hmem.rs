@@ -1270,6 +1270,38 @@ impl HMemStore {
         )
     }
 
+    /// Query h_mems by entity prefix in newest-first `(valid_from, id)`
+    /// keyset order. Dedup pages with this so its raw-row limit is applied
+    /// before admission, without loading the whole store.
+    #[must_use = "result must be used"]
+    pub fn query_by_observed_at_keyset_desc(
+        &self,
+        prefix: &str,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<HMem>, HMemError> {
+        let (predicate, bounds) = Self::prefix_predicate(prefix);
+        let mut params: Vec<DbValue> = bounds.into_iter().map(DbValue::Text).collect();
+        let cursor = match after {
+            Some((valid_from, id)) => {
+                params.push(DbValue::Text(valid_from.to_string()));
+                params.push(DbValue::Text(valid_from.to_string()));
+                params.push(DbValue::Text(id.to_string()));
+                "AND (valid_from < ? OR (valid_from = ? AND id > ?))"
+            }
+            None => "",
+        };
+        params.push(DbValue::Integer(limit as i64));
+        self.query_rows(
+            &format!(
+                "SELECT {HMEM_COLUMNS} FROM hmems \
+                 WHERE {predicate} {cursor} \
+                 ORDER BY valid_from DESC, id ASC LIMIT ?"
+            ),
+            &params,
+        )
+    }
+
     /// Query h_mems by entity and attribute.
     ///
     /// expect: "The system provides durable storage for h_mem data"
@@ -1490,6 +1522,41 @@ impl HMemStore {
             &[DbValue::Real(threshold), DbValue::Integer(limit as i64)],
         )
     }
+    /// Query h_mems below a confidence threshold in
+    /// `(confidence, valid_from, id)` keyset order. Consolidation pages with
+    /// this so a sweep never loads the whole below-floor set.
+    #[must_use = "result must be used"]
+    pub fn query_below_confidence_keyset(
+        &self,
+        threshold: f64,
+        after: Option<(f64, &str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<HMem>, HMemError> {
+        let mut params: Vec<DbValue> = vec![DbValue::Real(threshold)];
+        let cursor = match after {
+            Some((confidence, valid_from, id)) => {
+                params.push(DbValue::Real(confidence));
+                params.push(DbValue::Real(confidence));
+                params.push(DbValue::Text(valid_from.to_string()));
+                params.push(DbValue::Text(valid_from.to_string()));
+                params.push(DbValue::Text(id.to_string()));
+                "AND (confidence > ?2 OR (confidence = ?3 AND \
+                 (valid_from > ?4 OR (valid_from = ?5 AND id > ?6))))"
+            }
+            None => "",
+        };
+        params.push(DbValue::Integer(limit as i64));
+        let limit_param = params.len();
+        self.query_rows(
+            &format!(
+                "SELECT {HMEM_COLUMNS} FROM hmems \
+                 WHERE confidence <= ?1 {cursor} \
+                 ORDER BY confidence ASC, valid_from ASC, id ASC LIMIT ?{limit_param}"
+            ),
+            &params,
+        )
+    }
+
     /// Count all h_mems.
     #[must_use = "result must be used"]
     pub fn count(&self) -> Result<usize, HMemError> {

@@ -755,6 +755,17 @@ impl MemoryStore {
             .map_err(Into::into)
     }
 
+    pub fn h_mems_by_observed_at_keyset_desc(
+        &self,
+        prefix: &str,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<HMem>, MemoryStoreError> {
+        self.h_mem_store
+            .query_by_observed_at_keyset_desc(prefix, after, limit)
+            .map_err(Into::into)
+    }
+
     /// Query by attribute, applying confidence decay and resetting the recall
     /// clocks. Exports and candidate scans should use the untouched variant.
     pub fn query_by_attribute(&self, attribute: &str) -> Result<Vec<HMem>, MemoryStoreError> {
@@ -1500,12 +1511,15 @@ impl MemoryStore {
         Ok(self.h_mem_store.count_below_confidence(threshold)?)
     }
 
-    pub(crate) fn low_confidence_h_mems(
+    pub(crate) fn low_confidence_h_mems_keyset(
         &self,
         threshold: f64,
+        after: Option<(f64, &str, &str)>,
         limit: usize,
     ) -> Result<Vec<HMem>, MemoryStoreError> {
-        Ok(self.h_mem_store.query_below_confidence(threshold, limit)?)
+        Ok(self
+            .h_mem_store
+            .query_below_confidence_keyset(threshold, after, limit)?)
     }
 }
 

@@ -11,6 +11,10 @@ use crate::is_auto_prunable_entity;
 use crate::memory_store::MemoryStore;
 use hkask_types::{ConsolidationOutcome, WebID};
 
+/// One page of the below-floor keyset scan. A sweep never loads the whole
+/// candidate set.
+const CONSOLIDATION_PAGE: usize = 500;
+
 /// Memory consolidator — confidence-based cleanup.
 ///
 /// Deletes auto-prunable h_mems at or below the supplied confidence floor.
@@ -98,44 +102,64 @@ impl MemoryConsolidator {
         let mut protected_count = 0usize;
         let mut sweep_complete = true;
 
-        match self
-            .store
-            .low_confidence_h_mems(confidence_floor, usize::MAX)
-        {
-            Ok(candidates) if !candidates.is_empty() => {
-                for h_mem in &candidates {
-                    // The prune valve's fail-closed boundary applies to the
-                    // automatic sweep too: a model caller can lower a
-                    // knowledge-layer row's confidence, so deleting it here
-                    // would bypass the operator-approval boundary.
-                    if !is_auto_prunable_entity(&h_mem.entity) {
-                        protected_count += 1;
-                        continue;
-                    }
-                    match self.store.delete_h_mem(&h_mem.id) {
-                        Ok(()) => deleted_count += 1,
-                        Err(e) => {
-                            failed_count += 1;
-                            sweep_complete = false;
-                            tracing::warn!(
-                                target: "reg.consolidation",
-                                error = %e,
-                                h_mem_id = ?h_mem.id,
-                                "Failed to delete low-confidence h_mem during consolidation cleanup"
-                            );
-                        }
+        let mut cursor: Option<(f64, String, String)> = None;
+        let mut pages = 0usize;
+        loop {
+            let candidates = match self.store.low_confidence_h_mems_keyset(
+                confidence_floor,
+                cursor.as_ref().map(|(confidence, valid_from, id)| {
+                    (*confidence, valid_from.as_str(), id.as_str())
+                }),
+                CONSOLIDATION_PAGE,
+            ) {
+                Ok(candidates) => candidates,
+                Err(error) => {
+                    sweep_complete = false;
+                    tracing::warn!(
+                        target: "reg.consolidation",
+                        %error,
+                        "low_confidence_h_mems: signal stale, skipping cleanup"
+                    );
+                    break;
+                }
+            };
+            if candidates.is_empty() {
+                break;
+            }
+            pages += 1;
+            let page_len = candidates.len();
+            for h_mem in &candidates {
+                // The prune valve's fail-closed boundary applies to the
+                // automatic sweep too: a model caller can lower a
+                // knowledge-layer row's confidence, so deleting it here
+                // would bypass the operator-approval boundary.
+                if !is_auto_prunable_entity(&h_mem.entity) {
+                    protected_count += 1;
+                    continue;
+                }
+                match self.store.delete_h_mem(&h_mem.id) {
+                    Ok(()) => deleted_count += 1,
+                    Err(e) => {
+                        failed_count += 1;
+                        sweep_complete = false;
+                        tracing::warn!(
+                            target: "reg.consolidation",
+                            error = %e,
+                            h_mem_id = ?h_mem.id,
+                            "Failed to delete low-confidence h_mem during consolidation cleanup"
+                        );
                     }
                 }
             }
-            Ok(_) => {}
-            Err(error) => {
-                sweep_complete = false;
-                tracing::warn!(
-                    target: "reg.consolidation",
-                    %error,
-                    "low_confidence_h_mems: signal stale, skipping cleanup"
-                );
+            if page_len < CONSOLIDATION_PAGE {
+                break;
             }
+            let last = candidates.last().expect("non-empty page");
+            cursor = Some((
+                last.confidence.value(),
+                last.observed_at.to_rfc3339(),
+                last.id.to_string(),
+            ));
         }
 
         // Advance the gate only after a fully successful sweep. A failed
@@ -158,6 +182,7 @@ impl MemoryConsolidator {
             deleted = deleted_count,
             failed = failed_count,
             protected = protected_count,
+            pages,
             "Consolidation complete"
         );
 
@@ -571,6 +596,40 @@ mod tests {
             "a changed confidence floor must re-run the sweep"
         );
         assert_eq!(second.deleted_count, 1);
+        assert_eq!(store.h_mem_count()?, 0);
+        Ok(())
+    }
+
+    /// expect: the sweep pages through more than one keyset page, including
+    /// a page boundary inside a run of equal `observed_at` values, without
+    /// skipping or repeating rows.
+    #[test]
+    fn consolidate_pages_through_timestamp_ties() -> anyhow::Result<()> {
+        let driver = SqliteDriver::in_memory_driver();
+        let store = Arc::new(MemoryStore::new(
+            HMemStore::from_driver(Arc::clone(&driver)),
+            EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim())?,
+        ));
+        let perspective = WebID::from_persona(b"curator");
+        let observed_at = chrono::Utc::now();
+        let count = CONSOLIDATION_PAGE * 2 + 7;
+        for index in 0..count {
+            let mut row = HMem::new_fixture(
+                format!("curator:thread:consolidation-page:{index}"),
+                "finding",
+                serde_json::json!(index),
+                perspective,
+            )
+            .with_confidence(Confidence::new(0.1));
+            row.observed_at = observed_at;
+            store.store(row)?;
+        }
+
+        let consolidator = MemoryConsolidator::new(Arc::clone(&store));
+        let outcome = consolidator.consolidate(&perspective, 0.5);
+
+        assert_eq!(outcome.deleted_count, count);
+        assert_eq!(outcome.failed_count, 0);
         assert_eq!(store.h_mem_count()?, 0);
         Ok(())
     }
