@@ -55,6 +55,29 @@ const KEYCHAIN_READ_TIMEOUT_SECS: u64 = 5;
 /// A real hosted launch remains the verifying oracle.
 const KEYCHAIN_WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
+/// Maximum number of keychain operations admitted to wait for the lane.
+///
+/// The lane is process-wide because concurrent Secret-Service session
+/// negotiations crash gnome-keyring (the 2026-12-06 incident). Each admitted
+/// waiter owns a dedicated worker thread with an 8 MiB stack, so the queue
+/// itself is a memory bound: unbounded admission would retain threads and
+/// request payloads even though only one operation executes at a time.
+///
+/// Sized from the MCP launch credential sweep, the largest legitimate burst:
+/// `credential_urls_for_mcp()` reads one distinct URL per child credential,
+/// and the bridge sweep dedupes them per pass. The cap keeps at least 2x that
+/// burst in headroom; kask_bridge's
+/// `keychain_queue_capacity_covers_a_full_credential_sweep` pins the
+/// relationship. A normal cold boot never reaches it.
+pub const KEYCHAIN_QUEUE_CAPACITY: usize = 32;
+
+/// Read operations retry a queue-full refusal this many times before
+/// surfacing the typed [`KeychainError::Busy`]. Reads are safe to retry — the
+/// operation may never have executed. Writes are never retried: an
+/// operator-initiated store reports Busy immediately rather than hiding it.
+const KEYCHAIN_BUSY_READ_RETRIES: usize = 2;
+const KEYCHAIN_BUSY_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_millis(20);
+
 /// The process-wide keychain lane: one keychain operation in flight at a
 /// time, handed off strictly in arrival order.
 ///
@@ -83,29 +106,6 @@ const KEYCHAIN_WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 /// portal recovery cannot resolve a future waiting on a dead peer — so
 /// outliving a wedged call would hold the lane for the rest of the boot.
 /// Eviction makes one hung call cost its own window.
-/// Maximum number of keychain operations admitted to wait for the lane.
-///
-/// The lane is process-wide because concurrent Secret-Service session
-/// negotiations crash gnome-keyring (the 2026-12-06 incident). Each admitted
-/// waiter owns a dedicated worker thread with an 8 MiB stack, so the queue
-/// itself is a memory bound: unbounded admission would retain threads and
-/// request payloads even though only one operation executes at a time.
-///
-/// Sized from the MCP launch credential sweep, the largest legitimate burst:
-/// `credential_urls_for_mcp()` reads one distinct URL per child credential,
-/// and the bridge sweep dedupes them per pass. The cap keeps at least 2x that
-/// burst in headroom; kask_bridge's
-/// `keychain_queue_capacity_covers_a_full_credential_sweep` pins the
-/// relationship. A normal cold boot never reaches it.
-pub const KEYCHAIN_QUEUE_CAPACITY: usize = 32;
-
-/// Read operations retry a queue-full refusal this many times before
-/// surfacing the typed [`KeychainError::Busy`]. Reads are safe to retry — the
-/// operation may never have executed. Writes are never retried: an
-/// operator-initiated store reports Busy immediately rather than hiding it.
-const KEYCHAIN_BUSY_READ_RETRIES: usize = 2;
-const KEYCHAIN_BUSY_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_millis(20);
-
 struct KeychainLane {
     state: std::sync::Mutex<LaneState>,
     queue_capacity: usize,
@@ -364,7 +364,26 @@ where
     F: std::future::Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    let lane = lane();
+    block_on_laned_with_timeout_on(lane(), future, timeout)
+}
+
+/// Lane-parameterized form of [`block_on_laned_with_timeout`], so tests can
+/// exercise admission and deadline behavior on an isolated lane instead of
+/// contending for the process-wide one.
+fn block_on_laned_with_timeout_on<F>(
+    lane: std::sync::Arc<KeychainLane>,
+    future: F,
+    timeout: std::time::Duration,
+) -> BoundedOutcome<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    // The caller's window covers the queue wait: an operation that acquires
+    // the lane after waiting gets only the deadline's remainder, so a
+    // caller that has already timed out cannot leave a worker executing
+    // with a fresh full budget.
+    let queued_at = std::time::Instant::now();
     let waiter = match lane.admit() {
         Ok(waiter) => waiter,
         Err(LaneBusy) => return BoundedOutcome::Busy,
@@ -381,7 +400,6 @@ where
             let Some(_hold) = lane.acquire_hold(&waiter) else {
                 return;
             };
-            let queued_at = std::time::Instant::now();
             let remaining = timeout.saturating_sub(queued_at.elapsed());
             let result = async_std::task::block_on(async_std::future::timeout(remaining, future))
                 .map_err(|_| ());
@@ -422,7 +440,23 @@ where
     F: std::future::Future<Output = Result<T, KeychainError>> + Send + 'static,
     T: Send + 'static,
 {
-    let lane = lane();
+    laned_async_on(lane(), future, key, timeout)
+}
+
+/// Lane-parameterized form of [`laned_async`], for isolated tests.
+fn laned_async_on<F, T>(
+    lane: std::sync::Arc<KeychainLane>,
+    future: F,
+    key: String,
+    timeout: std::time::Duration,
+) -> impl std::future::Future<Output = Result<T, KeychainError>>
+where
+    F: std::future::Future<Output = Result<T, KeychainError>> + Send + 'static,
+    T: Send + 'static,
+{
+    // As on the sync path, the caller's window starts before admission so
+    // the queue wait consumes the operation's own budget.
+    let queued_at = std::time::Instant::now();
     let admission = lane.admit();
     let (reply, receive) = async_std::channel::bounded(1);
     if let Ok(waiter) = &admission {
@@ -436,7 +470,6 @@ where
                 let Some(_hold) = worker_lane.acquire_hold(&worker_waiter) else {
                     return;
                 };
-                let queued_at = std::time::Instant::now();
                 let remaining = timeout.saturating_sub(queued_at.elapsed());
                 let output = match async_std::task::block_on(async_std::future::timeout(
                     remaining, future,
@@ -590,8 +623,9 @@ where
 }
 
 /// The bounded keychain-thread call outcome: the answer, a deadline miss
-/// (a wedged portal — a stall to outlive), or the worker dying before
-/// answering (a break to report as `Platform`, never misread as a stall).
+/// (a wedged portal — a stall to outlive), a queue-full refusal, or the
+/// worker dying before answering (a break to report as `Platform`, never
+/// misread as a stall).
 #[derive(Debug, PartialEq, Eq)]
 enum BoundedOutcome<T> {
     Answered(T),
@@ -624,9 +658,10 @@ where
 
 /// Run a keychain write/delete to completion with the same deadline as
 /// reads (SEC-2). A wedged portal must not hang first-run provisioning or
-/// an operator-initiated delete; the detached call is outlived, not
-/// cancelled, matching the read path's semantics. Runs inside the
-/// process-wide keychain lane like every operation.
+/// an operator-initiated delete. A still-queued caller is cancelled and
+/// removed; an operation that already passed the execution check is
+/// outlived, not cancelled, matching the read path's semantics. Runs inside
+/// the process-wide keychain lane like every operation.
 fn bounded_keychain_call<F>(
     future: F,
     key: String,
@@ -1297,14 +1332,16 @@ pub fn resolve(secret_ref: &SecretRef) -> Result<Zeroizing<Vec<u8>>, KeychainErr
 mod integration_tests {
     use super::*;
 
-    /// Take the process-wide lane as a test holder, through the same
-    /// admit/execute path production uses. The returned hold releases on
-    /// drop.
-    fn hold_global_lane_for_test() -> LaneHold {
-        let lane = lane();
+    /// Take a lane as a test holder, through the same admit/execute path
+    /// production uses. The returned hold releases on drop.
+    fn hold_lane_for_test(lane: &std::sync::Arc<KeychainLane>) -> LaneHold {
         let waiter = lane.admit().expect("admit test lane holder");
         lane.acquire_hold(&waiter)
             .expect("test lane holder acquires")
+    }
+
+    fn hold_global_lane_for_test() -> LaneHold {
+        hold_lane_for_test(&lane())
     }
 
     /// A future that answers inside the window resolves normally.
@@ -1436,6 +1473,84 @@ mod integration_tests {
             verdict,
             BoundedOutcome::TimedOut,
             "a queued caller must fail within its own deadline, not wait the holder out"
+        );
+        holder.join().expect("lane holder thread");
+    }
+
+    /// Pin: the caller's deadline covers the queue wait end-to-end. A caller
+    /// that waits 100ms for the lane and has a 200ms budget leaves the
+    /// operation only 100ms of execution time — it must not receive a fresh
+    /// full budget after the hand-off, or a timed-out caller could leave a
+    /// worker holding the lane for another full window.
+    #[test]
+    fn a_queued_operation_gets_only_the_deadline_remainder() {
+        let lane = test_lane(4);
+        let holder_lane = lane.clone();
+        let holder = std::thread::spawn(move || {
+            let _hold = hold_lane_for_test(&holder_lane);
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        });
+        // Let the holder take the lane first: it releases 100ms into the
+        // caller's 200ms window.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let executed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_executed = executed.clone();
+        let verdict = block_on_laned_with_timeout_on(
+            lane,
+            async move {
+                async_std::task::sleep(std::time::Duration::from_millis(200)).await;
+                worker_executed.store(true, std::sync::atomic::Ordering::SeqCst);
+                7_u8
+            },
+            std::time::Duration::from_millis(200),
+        );
+        assert_eq!(
+            verdict,
+            BoundedOutcome::TimedOut,
+            "the caller's deadline includes the queue wait"
+        );
+        // The operation must have been dropped at the original deadline
+        // (about 100ms after acquiring the lane), not 200ms into a fresh
+        // full budget.
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert!(
+            !executed.load(std::sync::atomic::Ordering::SeqCst),
+            "an operation that acquires after a queue wait must not receive a fresh full budget"
+        );
+        holder.join().expect("lane holder thread");
+    }
+
+    /// The async URL runner has the same end-to-end deadline: a queued
+    /// caller's remaining budget, not a fresh full window.
+    #[test]
+    fn an_async_queued_operation_gets_only_the_deadline_remainder() {
+        let lane = test_lane(4);
+        let holder_lane = lane.clone();
+        let holder = std::thread::spawn(move || {
+            let _hold = hold_lane_for_test(&holder_lane);
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let executed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_executed = executed.clone();
+        let result = async_std::task::block_on(laned_async_on(
+            lane,
+            async move {
+                async_std::task::sleep(std::time::Duration::from_millis(200)).await;
+                worker_executed.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok::<u8, KeychainError>(7)
+            },
+            "test-queued".to_string(),
+            std::time::Duration::from_millis(200),
+        ));
+        assert!(
+            matches!(result, Err(KeychainError::Timeout { .. })),
+            "the async caller's deadline includes the queue wait, got {result:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert!(
+            !executed.load(std::sync::atomic::Ordering::SeqCst),
+            "the async operation must be dropped at the original deadline"
         );
         holder.join().expect("lane holder thread");
     }
@@ -1791,8 +1906,8 @@ mod integration_tests {
         for (runner, lane_taker) in [
             ("store_by_key_with_replace", "bounded_keychain_call("),
             ("bounded_keychain_call", "block_on_laned_with_timeout("),
-            ("block_on_laned_with_timeout", "acquire_hold("),
-            ("laned_async", "acquire_hold("),
+            ("block_on_laned_with_timeout_on", "acquire_hold("),
+            ("laned_async_on", "acquire_hold("),
         ] {
             let body = source
                 .split(&format!("fn {runner}"))
