@@ -28,7 +28,8 @@ use hkask_storage::HMemId;
 use hkask_types::MemorySnippet;
 
 /// The bridge's pre-ordering candidate: the recalled passage and the row it
-/// came from. Ordering reads `snippet.relevance_score` and nothing else.
+/// came from. Ordering reads `snippet.relevance_score` and nothing else; the
+/// `h_mem_id` keeps the benchmark's moves/clones production-shaped.
 #[derive(Clone)]
 struct Candidate {
     snippet: MemorySnippet,
@@ -162,6 +163,7 @@ fn main() {
             c.snippet.relevance_score
         });
         assert_eq!(ranked.len(), limit, "ordering must truncate to limit");
+        black_box(&ranked[0].h_mem_id);
         assert!(
             ranked
                 .windows(2)
@@ -184,6 +186,7 @@ fn main() {
             let output =
                 rank_by_relevance(prepared, limit, |c: &Candidate| c.snippet.relevance_score);
             nanos.push(started.elapsed().as_nanos());
+            black_box(&output[0].h_mem_id);
             latency_sink.push(output);
         }
         black_box(&latency_sink);
@@ -200,9 +203,10 @@ fn main() {
         let mut allocation_sink = Vec::with_capacity(allocation_samples as usize);
         let before = allocation_stats().expect("CountingAllocator is installed");
         for prepared in inputs {
-            allocation_sink.push(rank_by_relevance(prepared, limit, |c: &Candidate| {
-                c.snippet.relevance_score
-            }));
+            let ranked =
+                rank_by_relevance(prepared, limit, |c: &Candidate| c.snippet.relevance_score);
+            black_box(&ranked[0].h_mem_id);
+            allocation_sink.push(ranked);
         }
         let after = allocation_stats().expect("CountingAllocator is installed");
         black_box(&allocation_sink);

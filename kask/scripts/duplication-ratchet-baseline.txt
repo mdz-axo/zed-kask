@@ -1,4 +1,4 @@
-4050
+4240
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -171,3 +171,8 @@
 # run, and a scan of a git-archive export of the committed HEAD, which
 # also reads 4050 (so the reading is independent of the shared working
 # tree's in-flight edits).
+#
+# 2026-12-18 D143/D144: 4050 -> 4239 with vendor/ and the four Ardia GPUI
+# roots excluded. 334f854c8d then moves 4239 -> 4240 for the
+# whole-publication warm-index admission path (+2 in index.rs in the
+# per-file scan).

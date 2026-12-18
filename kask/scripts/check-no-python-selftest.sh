@@ -19,7 +19,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 make_tree() {
-    rm -rf "$tmp/kask" "$tmp/workflows" "$tmp/gpui_linux" "$tmp/eval_cli" "$tmp/allowlist.txt"
+    rm -rf "$tmp/kask" "$tmp/workflows" "$tmp/gpui_linux" "$tmp/eval_cli" "$tmp/allowlist.txt" "$tmp/outside.py" "$tmp/outside-script"
     mkdir -p "$tmp/kask/scripts" "$tmp/workflows"
     # A clean baseline file keeps the scan non-vacuous (the gate refuses an
     # empty tree); violation cases add their own surface on top.
@@ -101,6 +101,62 @@ make_tree
     printf '%s %s %s\n' 'python3.12' '-c' '"print(1)"'
 } > "$tmp/kask/scripts/minor.sh"
 expect_fail "minor-version python3.12 -c invocation"
+
+# Case 6c: extensionless and redirected invocations → fail. An interpreter
+# followed by a bare script name, a stdin redirect, or a variable is still a
+# Python surface even though no `.py` suffix appears.
+make_tree
+{
+    echo '#!/usr/bin/env bash'
+    printf '%s %s\n' 'python3' 'helper'
+} > "$tmp/kask/scripts/extensionless.sh"
+expect_fail "extensionless python3 script"
+
+make_tree
+{
+    echo '#!/usr/bin/env bash'
+    printf '%s %s\n' 'python3' '< helper.py'
+} > "$tmp/kask/scripts/redirect.sh"
+expect_fail "python3 stdin redirect"
+
+make_tree
+{
+    echo '#!/usr/bin/env bash'
+    # shellcheck disable=SC2016 # the fixture must contain a literal $SCRIPT
+    printf '%s %s\n' 'python3' '"$SCRIPT"'
+} > "$tmp/kask/scripts/variable-script.sh"
+expect_fail "python3 variable script"
+
+# Case 6d: an absolute interpreter with an extensionless script → fails.
+make_tree
+{
+    echo '#!/usr/bin/env bash'
+    printf '%s %s\n' '/usr/bin/python3' 'helper'
+} > "$tmp/kask/scripts/absolute.sh"
+expect_fail "absolute interpreter with extensionless script"
+
+# Case 6e: extensionless uv/pytest invocations → fail.
+make_tree
+printf '#!/usr/bin/env bash\n%s %s %s\n' 'uv' 'run' 'helper' > "$tmp/kask/scripts/uv-extensionless.sh"
+expect_fail "uv run extensionless script"
+
+make_tree
+printf '#!/usr/bin/env bash\n%s %s\n' 'pytest' 'helper' > "$tmp/kask/scripts/pytest-extensionless.sh"
+expect_fail "pytest extensionless target"
+
+# Case 6f: a symlink whose .py target lives outside the scan roots → fails.
+# The link name itself carries no Python suffix; only following the link
+# exposes the surface.
+make_tree
+printf 'print(1)\n' > "$tmp/outside.py"
+ln -s "$tmp/outside.py" "$tmp/kask/scripts/helper"
+expect_fail "symlink to an out-of-tree .py"
+
+# Case 6g: a symlink to an extensionless script with a Python shebang → fails.
+make_tree
+printf '#!/usr/bin/env python3\nprint(1)\n' > "$tmp/outside-script"
+ln -s "$tmp/outside-script" "$tmp/kask/scripts/helper"
+expect_fail "symlink to an extensionless Python shebang script"
 
 # Case 7: the real repo passes (transition entries ride the allowlist).
 if ! bash "$gate" >/dev/null 2>&1; then

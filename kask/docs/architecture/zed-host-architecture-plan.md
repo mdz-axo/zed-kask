@@ -1,8 +1,8 @@
 ---
 title: "zed-kask — Minimal-Cost Divergence Fork Architecture & Migration Plan"
 audience: [architects, integrators]
-last_updated: 2026-12-11
-version: "0.48.1"
+last_updated: 2026-12-17
+version: "0.49.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [composition, trust, lifecycle]
@@ -20,6 +20,7 @@ mds_categories: [composition, trust, lifecycle]
   - [§2.1 — zed-kask owns (generic)](#21-zed-kask-owns-generic--inherited-from-upstream-not-modified-except-integration-seams-and-approved-eliminations)
   - [§2.2 — hKask keeps (unique: curator + sovereignty + tools)](#22-hkask-keeps-unique-curator--sovereignty--tools--compiled-into-zed-kask)
   - [§2.3 — MCP load set (12 on disk)](#23-mcp-load-set-12-on-disk)
+  - [§2.4 — GPUI replacement baseline (D143)](#24-gpui-replacement-baseline-d143)
 - [§3 — The Divergence Map (current numbered D-seams)](#3-the-divergence-map-exact-zed-kask-touch-points)
 - [§4 — (removed)](#4-removed)
 - [§5 — (removed)](#5-removed)
@@ -40,7 +41,7 @@ mds_categories: [composition, trust, lifecycle]
 
 ---
 
-> **Current state (2026-12-16):** `kask/crates/` contains 29 top-level entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) and `kask/mcp-servers/` contains 12 server packages (270 registered tools). The editor-side integration includes the Kanban, Media, Nostr, and Scenarios Steer panels plus inline viz widgets. [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the authoritative Zed-side seam table; retired numbers are not active seams.
+> **Current state (2026-12-18):** `kask/crates/` contains 29 top-level entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) and `kask/mcp-servers/` contains 12 server packages (272 registered tools). The editor-side integration includes the Kanban, Media, Nostr, and Scenarios Steer panels plus inline viz widgets. [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the authoritative Zed-side seam table; retired numbers are not active seams.
 
 ---
 
@@ -58,8 +59,8 @@ mds_categories: [composition, trust, lifecycle]
 > Fork Zed into **`zed-kask`** (`Clones/zed-kask`), tracking `upstream` and diverging only in three areas.[^conway] hKask is trimmed to the Curator + sovereignty + tools, compiled into zed-kask under the `kask/` namespace. No backward compatibility.
 >
 > 1. **zed-kask inherits the generic surface and infrastructure**: chat, editor UI, language-model routing, provider credentials, and thread storage. Some of those upstream files carry isolated D-seams; only files absent from `DIVERGENCE.md` are presumed unchanged.
-> 2. **Divergence #1 — skill execution:** `SkillTool::run` resolves the current project skill catalog, then reads the selected body through the injected project-aware resolver (`crates/agent/src/tools/skill_tool.rs:194-310`; implementation at `crates/agent/src/agent.rs:5881-5947@skill_body_resolver_for_project`; registration at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`). Project-local skills resolve through project buffers, including remote workspaces and unsaved edits; global skills resolve through the filesystem. Slash activation uses the same resolver (`crates/agent/src/agent.rs:2648-2743@NativeAgent::send_skill_invocation`). The model reads the resulting `render_skill_envelope` and coordinates any PDCA loop, using `lisp_eval` for deterministic checks and `render_template` for `kask/registry/templates/` scaffolding. The template base path is wired at `crates/zed/src/main.rs:711-729@main`.
-> 3. **Divergence #2 — Curator agent:** the Curator (VSM S4) is a native in-process zed-kask agent (`Agent::Curator` variant, D2), selectable in the Agent Panel. Curation→Cybernetics directives flow through the `CuratorDirective` channel (`kask/crates/hkask-types/src/curator.rs:46`, wired in `crates/zed/src/main.rs:780-788@main`, sink at `crates/zed/src/main.rs:1150-1164@main`). D129 removed the external-agent transports, registries, settings, and UI; the native `AgentServer` trait remains for the Z-K agent and Curator only.
+> 2. **Divergence #1 — skill execution:** `SkillTool::run` resolves the current project skill catalog, then reads the selected body through the injected project-aware resolver (`crates/agent/src/tools/skill_tool.rs:194-310`; implementation at `crates/agent/src/agent.rs:5881-5947@skill_body_resolver_for_project`; registration at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`). Project-local skills resolve through project buffers, including remote workspaces and unsaved edits; global skills resolve through the filesystem. Slash activation uses the same resolver (`crates/agent/src/agent.rs:2648-2743@NativeAgent::send_skill_invocation`). The model reads the resulting `render_skill_envelope` and coordinates any PDCA loop, using `lisp_eval` for deterministic checks and `render_template` for `kask/registry/templates/` scaffolding. The template base path is wired at `crates/zed/src/main.rs:711-729@run`.
+> 3. **Divergence #2 — Curator agent:** the Curator (VSM S4) is a native in-process zed-kask agent (`Agent::Curator` variant, D2), selectable in the Agent Panel. Curation→Cybernetics directives flow through the `CuratorDirective` channel (`kask/crates/hkask-types/src/curator.rs:46`, wired in `crates/zed/src/main.rs:780-788@run`, sink at `crates/zed/src/main.rs:1150-1164@run`). D129 removed the external-agent transports, registries, settings, and UI; the native `AgentServer` trait remains for the Z-K agent and Curator only.
 > 4. **Divergence #3 — hKask tool processing:** compile hKask's keep-crates into zed-kask; host the 12 on-disk MCP servers (§2.3) as **child processes over stdio** (D3), governed by the in-process `McpRuntime`. Child tool wrappers frame successful responses with duration and usage but do not emit a duplicate outcome event; governed completions persist `SpanKind::ToolCompleted`, with `reg.mcp` reserved for persistence diagnostics (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:71-89`; `kask/crates/hkask-mcp/src/runtime.rs`).
 > 5. **Thread → memory:** zed-kask threads ingest into the single Curator memory store (D6); there is no per-user `memory.db` store.
 > 6. **Remove everything redundant from hKask and unused low-coupling subsystems from zed-kask:** the former hKask inference router, daemon, ACP seam, standalone MCP launcher, REPL, chat service, Matrix transport, communication MCP, and backward-compatibility shims are removed. On the Zed side, unused subsystems whose deletion lowers ongoing merge, build, or audit cost (such as collab/LiveKit under D90, `repl`/`journal` under D114, `ai_onboarding`/`feedback` under D116, and `copilot*`/`codestral` under D117) are removed by explicit operator ruling and registered in `DIVERGENCE.md`.
@@ -87,7 +88,7 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 
 ### 2.2 hKask keeps (unique: curator + sovereignty + tools) — compiled into zed-kask
 
-> **Status (re-verified 2026-12-16):** **29 top-level kask crate entries** under `kask/crates/` (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`; the corpus settings reader resides in `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`) plus **12 MCP server crates** under `kask/mcp-servers/` (270 tools) and zed-side crates (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`, `hkask-steer`, `hkask-viz-core`, `hkask-*-widget`, `hkask-tool-invoker`, `hkask-panel-ui`). Twelve MCP servers remain on disk (`curator` may be unloaded via `kask.mcp.overrides`).
+> **Status (re-verified 2026-12-18):** **29 top-level kask crate entries** under `kask/crates/` (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`; the corpus settings reader resides in `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`) plus **12 MCP server crates** under `kask/mcp-servers/` (272 tools) and zed-side crates (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`, `hkask-steer`, `hkask-viz-core`, `hkask-*-widget`, `hkask-tool-invoker`, `hkask-panel-ui`). Twelve MCP servers remain on disk (`curator` may be unloaded via `kask.mcp.overrides`).
 
 | Crate | Why irreducible |
 | --- | --- |
@@ -107,17 +108,99 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 | `hkask-mcp` | Child-process lifecycle, MCP dispatch (`McpRuntime::invoke`), and metering (`kask/crates/hkask-mcp/src/runtime.rs`). |
 | `hkask-condenser` | Tool-result ingestion compression only (`kask/crates/kask_bridge/src/condenser_bridge.rs:7-10`); thread compaction planning no longer routes through `BridgeThreadCondenser`. |
 | `kask_bridge` | Single bidirectional adapter seam between Zed host crates and hKask port traits (D8). |
-| 12 MCP servers (on-disk set) | **The tools** — child processes over stdio (D3), governed by the in-process `McpRuntime` (270 tools). |
+| 12 MCP servers (on-disk set) | **The tools** — child processes over stdio (D3), governed by the in-process `McpRuntime` (272 tools). |
 
 ### 2.3 MCP load set (12 on disk)
 
-**12 servers on disk** (270 registered tools): `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`. The `BUILT_IN_MCP_SERVERS` constant in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS` is authoritative; `builtin_mcp_server_ids()` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:494@builtin_mcp_server_ids`) derives the ID list.[^anthropic-mcp]
+**12 servers on disk** (272 registered tools): `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`. The `BUILT_IN_MCP_SERVERS` constant in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS` is authoritative; `builtin_mcp_server_ids()` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:502@builtin_mcp_server_ids`) derives the ID list.[^anthropic-mcp]
 
 | On disk (12) |
 | --- |
 | `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet` |
 
 > The Curator MCP server is distinct from the native Curator agent and may be disabled by settings. The media server is pinned at exactly 81 registered tools by `tool_surface_is_exactly_81_registered_tools` (`kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:16-21`); its OMC mapping is checked across the same registered set at `kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:54` (`omc_mapping_covers_all_registered_tools`).
+
+---
+
+### 2.4 GPUI replacement baseline (D143)
+
+The four GPUI crates (`gpui`, `gpui_linux`, `gpui_wgpu`, `gpui_platform`) are
+Ardia's GPUI at `9bba5d7d`, landed as one unit at `be43645787`. The mandatory
+`src/fast` tree is part of the live module graph (`crates/gpui/src/gpui.rs:40`),
+not an optional add-on. Identity bindings to zed-kask foundational paths live in
+`[patch."https://github.com/longbridge/gpui-fast"]` (`Cargo.toml:1231`);
+`taffy` is pinned at `=0.15.0` (`Cargo.toml:1037`). The non-Linux
+platform backends are retired, and 46 unused workspace dependency entries were
+removed.
+
+The four crates are a **vendored upstream baseline**, not zed-kask-authored
+code: `script/clippy` excludes them (`script/clippy:47`) and uses `--no-deps`
+(`script/clippy:80`) so path-dependency linting cannot defeat the exclusion;
+`kask/scripts/check-clippy.sh` remains the kask-package CI gate. Python is
+scanned out of the four roots (`kask/scripts/check-no-python.sh:44`); the
+former `crates/gpui_linux/tests/fonts/generate.py` was removed and its
+committed font fixtures are consumed directly by the tests. D67/D127/D141
+behavior is preserved, with targeted verification recorded in `DIVERGENCE.md`
+D143.
+
+```mermaid
+flowchart TD
+    gpui["gpui<br/>Ardia 9bba5d7d"]
+    gpui_linux["gpui_linux"]
+    gpui_wgpu["gpui_wgpu"]
+    gpui_platform["gpui_platform"]
+    patch["gpui-fast patch bindings"]
+    foundations["zed-kask foundational paths"]
+    retired["Retired non-Linux backends"]
+    clippy["script/clippy --no-deps"]
+    nopython["check-no-python.sh"]
+    vendor["vendor/ardia<br/>pinned browser crates"]
+    browser["crates/ardia_browser<br/>BrowserWindowView host"]
+    host["crates/zed_ardia_host<br/>ArdiaAppStart ABI"]
+
+    gpui_linux -->|depends on| gpui
+    gpui_wgpu -->|depends on| gpui
+    gpui_platform -->|depends on| gpui
+    patch -->|binds identity| foundations
+    patch -->|replaces upstream deps| gpui
+    retired -.->|removed from workspace| gpui
+    clippy -->|vendored baseline scope| gpui
+    nopython -->|Python scan| gpui
+    vendor -->|UiHost and browser UI| browser
+    vendor -->|app, engine, store| host
+    gpui -->|embedded runtime| host
+    browser -->|linked host adapter| host
+```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-ARCH-GPUI-ARDIA-001
+verified_date: 2026-12-18
+verified_against: Cargo.toml:1231; crates/gpui/src/gpui.rs:40; script/clippy:47,80; kask/scripts/check-no-python.sh:44; crates/ardia_browser/src/ardia_browser.rs:20-56; crates/zed_ardia_host/src/lib.rs:69-101
+status: VERIFIED
+-->
+
+### 2.5 Ardia browser host (D144)
+
+`crates/ardia_browser` is the zed-kask host adapter: `ArdiaBrowserView` wraps
+Ardia's `BrowserWindowView` (`crates/ardia_browser/src/ardia_browser.rs:20-56`)
+rather than reimplementing the browser, toolbar, or input forwarding. The
+`crates/zed_ardia_host` cdylib exports `ArdiaAppAbiVersion`, `ArdiaAppStart`,
+`ArdiaAppStop`, and `ArdiaAppStartFailureText`
+(`crates/zed_ardia_host/src/lib.rs:69-101`) and starts the editor GPUI app in
+embedded mode. Vendored Ardia sources stay byte-faithful: `cargo fmt --all`
+would rewrite them, so `kask/scripts/check-rustfmt.sh` enumerates root
+workspace members; `script/clippy --no-deps` and the duplication ratchet
+exclude `vendor/` and the four vendored GPUI roots. `cargo deny` evaluates the
+combined graph, including the Ardia-only `RUSTSEC-2026-0620` ignore whose
+AVX-512 backend is nightly-only on stable 1.100.0.
+
+**Not verified:** no engine-hosted page load or editor/browser window was
+launched. Persistence/profile verification, Murmur insertion, and Ardia
+policy/content rules remain open in `DIVERGENCE.md` D144.
+
+The diagram's entities and edges are source-verified; the Mermaid parser
+(`mmdc`) is not installed in this environment, so rendering is **parse
+unverified** pending an editor preview.
 
 ---
 
@@ -281,21 +364,21 @@ runtime:[^seemann-di]
 
 1. Load `KaskSettings` and set-points.
 2. Construct the shared `RegulationLedger` and `CyberneticsLoop`, then pass the
-   governed loop into one `McpRuntime` (`crates/zed/src/main.rs:760-910@main`).
+   governed loop into one `McpRuntime` (`crates/zed/src/main.rs:760-910@run`).
 3. Wire process-global recorders for agent-path MCP outcomes, skill outcomes,
-   and operator feedback to the same ledger (`crates/zed/src/main.rs:943-1015@main`).
+   and operator feedback to the same ledger (`crates/zed/src/main.rs:943-1015@run`).
 4. Start the Cybernetics and Metacognition loops on the GPUI-global Tokio
-   runtime (`crates/zed/src/main.rs:1070-1243@main`).
+   runtime (`crates/zed/src/main.rs:1070-1243@run`).
 5. Enter deferred provisioning without waiting for account resolution. If the
    current Zed user is available, derive the agent name from it; otherwise use
-   `kask` and proceed immediately (`crates/zed/src/main.rs:1436-1451@main`).
+   `kask` and proceed immediately (`crates/zed/src/main.rs:1436-1451@run`).
 6. Launch enabled entries from `BUILT_IN_MCP_SERVERS` as child binaries. Each
    child resolves its own `ServerContext.webid`; absent or invalid
    `HKASK_WEBID` is warned and becomes anonymous
    (`kask/crates/hkask-mcp-server/src/server/transport.rs:95-107`).
 7. When the inference model resolves, wire `LanguageModelInferencePort`, the
    local resilience source, and the IPC socket; resynchronize managed children
-   after the socket path changes (`crates/zed/src/main.rs:2396-2485@main`).
+   after the socket path changes (`crates/zed/src/main.rs:2396-2485@run`).
 
 There is no `KaskCore` singleton and no Kask panel. “Process-global Regulation”
 means the editor has one shared ledger/loop graph for all managed dispatch paths;
@@ -335,7 +418,7 @@ zed-kask/
 ├── extensions/        # upstream
 └── kask/              # ── OURS (additive; upstream never touches here) ──
     ├── crates/        # 29 top-level entries (26 hkask-* + dme-harness + kask_bridge + wa-read)
-    ├── mcp-servers/   # the 12 on-disk servers (270 tools; curator may be unloaded via override)
+    ├── mcp-servers/   # the 12 on-disk servers (272 tools; curator may be unloaded via override)
     ├── registry/      # 63 prompt-template directories (259 .j2 templates) under registry/templates/
     ├── scripts/       # check-hkask-no-zed-deps.sh + hKask admin/build scripts
     └── docs/          # ← documentation home (see 14.3)

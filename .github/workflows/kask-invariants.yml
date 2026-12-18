@@ -108,6 +108,7 @@ jobs:
           run_gate "CI actions — every uses: is SHA-pinned" bash kask/scripts/check-actions-pinned.sh
           run_gate "zstd-safe floor — RUSTSEC-2026-0395..0406 stay patched (R6)" bash kask/scripts/check-zstd-safe-version.sh
           run_gate "Supply chain — cargo-deny advisories/bans/licenses/sources" cargo deny --config kask/deny.toml check
+          run_gate "Supply chain — cargo-deny re-review dates current" bash kask/scripts/check-deny-review-freshness.sh
 
           pin="$(head -n1 kask/scripts/duplication-scan-base.txt | tr -d '[:space:]')"
           if [ -n "$pin" ] && ! git cat-file -e "$pin^{commit}" 2>/dev/null; then

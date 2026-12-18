@@ -410,7 +410,7 @@ mod tests {
         let new = event(30023, "new", &author, 20, &[&["d", "post"]]);
         let other = event(30023, "other", &author, 15, &[&["d", "other"]]);
         let note = event(1, "note", &author, 30, &[]);
-        let events = vec![old, new.clone(), other.clone(), note.clone()];
+        let events = vec![old, new, other, note];
         let latest = latest_article_ids(&events);
         assert_eq!(
             latest,

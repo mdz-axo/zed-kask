@@ -36,6 +36,7 @@ use crate::ocr::decimation;
 use crate::ocr::llm_ocr::LlmOcrExecutor;
 use crate::ocr::pipeline::{self, OcrError, OcrExecutor};
 use crate::ocr::triage::{PageSelection, parse_target_page_selection};
+use crate::ocr::{PDF_TOOL_TIMEOUT, run_pdf_tool};
 use crate::path_safety::{contain_for_read, contain_for_write};
 use crate::text::source_component;
 use crate::{
@@ -1381,20 +1382,21 @@ pub(crate) async fn extract_text_with_order(
             // Layout retains spatial arrangement; raw follows the PDF's text-object
             // order, which can read a two-column document one column at a time.
             // Neither order is universally correct, so the caller selects it per PDF.
-            let output = tokio::process::Command::new("pdftotext")
+            let mut command = tokio::process::Command::new("pdftotext");
+            command
                 .arg(pdf_text_order.pdftotext_arg())
                 .arg(&resolved)
-                .arg("-")
-                .output()
-                .await;
+                .arg("-");
+            let output = run_pdf_tool(command, PDF_TOOL_TIMEOUT, "pdftotext").await;
             match output {
                 Ok(output) if output.status.success() => {
                     let raw = String::from_utf8_lossy(&output.stdout).into_owned();
                     // Per-page triage: split on form-feed, classify each page.
                     // This fixes the silent-loss bug where a mixed PDF with
                     // ≥100 whole-doc words returned Success and dropped any
-                    // per-page scanned/image-only regions. On any triage error,
-                    // fall back to the legacy whole-doc word-count check.
+                    // per-page scanned/image-only regions. A triage error is
+                    // surfaced; ordinary pdfimages absence already degrades
+                    // to word-count-only triage inside triage_pages.
                     let per_page = crate::ocr::split_pdftotext_pages(&raw);
                     let triage_cfg = crate::ocr::TriageConfig::from_env();
                     match crate::ocr::triage::triage_pages(&resolved, &per_page, &triage_cfg).await
@@ -1436,26 +1438,20 @@ pub(crate) async fn extract_text_with_order(
                                 }
                             }
                         }
-                        Err(e) => {
+                        Err(error) => {
+                            // pdfimages absence is already degraded inside
+                            // triage_pages. Anything reaching here is a
+                            // timeout or internal triage failure; converting
+                            // it into whole-doc Success would hide exactly
+                            // the image-only pages the per-page path exists
+                            // to protect.
                             tracing::warn!(
                                 target: "reg.pipeline.triage",
                                 path = path,
-                                error = %e,
-                                "triage failed — falling back to whole-doc word-count check"
+                                %error,
+                                "per-page triage failed — surfacing typed error"
                             );
-                            let word_count = raw.split_whitespace().count();
-                            if word_count < OCR_FALLBACK_WORD_THRESHOLD {
-                                ExtractOutcome::NeedsOcr {
-                                    partial_text: raw,
-                                    word_count,
-                                }
-                            } else {
-                                ExtractOutcome::Success {
-                                    text: raw,
-                                    word_count,
-                                    structure: None,
-                                }
-                            }
+                            return Err(crate::helpers::map_triage_error(error));
                         }
                     }
                 }

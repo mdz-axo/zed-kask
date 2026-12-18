@@ -313,24 +313,33 @@ fn cache_unavailable(state: &RelayState) -> McpToolError {
     ))
 }
 
+/// Typed failures for one Following-cache retention sweep.
+#[derive(Debug, thiserror::Error)]
+pub enum CachePruneError {
+    #[error("pruning the Following cache failed: {0}")]
+    Delete(String),
+    #[error("counting the Following cache failed: {0}")]
+    Count(String),
+}
+
 /// Remove cache events older than the retention window. Only the separate
 /// cache is touched; the durable archive and its protocol tombstones are
 /// never passed to this function.
 pub async fn prune_cache(
     cache: &NostrLmdb,
     retention_days: u32,
-) -> Result<CachePruneReport, String> {
+) -> Result<CachePruneReport, CachePruneError> {
     let cutoff = retention_cutoff(retention_days);
     if let Some(cutoff) = cutoff {
         cache
             .delete(Filter::new().until(Timestamp::from_secs(cutoff)))
             .await
-            .map_err(|error| format!("pruning the Following cache failed: {error}"))?;
+            .map_err(|error| CachePruneError::Delete(error.to_string()))?;
     }
     let remaining = cache
         .count(Filter::new())
         .await
-        .map_err(|error| format!("counting the Following cache failed: {error}"))?;
+        .map_err(|error| CachePruneError::Count(error.to_string()))?;
     Ok(CachePruneReport {
         retention_days,
         cutoff,

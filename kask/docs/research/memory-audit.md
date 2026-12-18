@@ -1,3 +1,13 @@
+---
+title: "Memory audit: frame-queue attribution and background-initializer confound"
+audience: [developers, architects, agents]
+last_updated: 2026-12-17
+version: "1.0.0"
+status: "Active"
+domain: "Memory / GPUI"
+mds_categories: [domain, composition, trust, lifecycle]
+---
+
 # Memory audit: frame-queue attribution and background-initializer confound
 
 Date: 2026-12-17

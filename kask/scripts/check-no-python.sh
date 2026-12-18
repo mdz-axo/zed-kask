@@ -73,11 +73,15 @@ scan_tree() {
     for gpui_root in $GPUI_SCAN_ROOTS; do
         [ -d "$gpui_root" ] && roots+=("$gpui_root")
     done
+    # `-xtype f` follows a symlink to a regular file. A link named `helper`
+    # whose target is outside the scan roots is still a Python surface when
+    # the target is a .py/extensionless script; following file links closes
+    # that bypass without recursively following directory links.
     find "${roots[@]}" \
         \( -path '*/hkask-bridge-ontology/sources' \
         -o -path '*/registry/styles' \
         -o -name 'target' \) -prune \
-        -o -type f -print0
+        -o \( -type f -o -xtype f \) -print0
 }
 
 # Standalone Python and declared Python tooling, by filename. setup.py is
@@ -89,7 +93,40 @@ is_python_surface_name() {
     esac
 }
 
-PY_SHAPES='(^|[;&|[:space:]`(])python([23](\.[0-9]+)?)?[[:space:]]+(-|<<|["'"'"'$./~A-Za-z0-9_-]*\.py([^A-Za-z0-9_]|$)|\$[A-Za-z_{])|^#!.*python|\|[[:space:]]*python([23](\.[0-9]+)?)?[[:space:]]*$|(^|[;&|[:space:]`(])uv[[:space:]]+run[[:space:]]+[^#\n]*\.py([^A-Za-z0-9_]|$)|(^|[;&|[:space:]`(])pytest[[:space:]]+(-q|-k|--|[A-Za-z0-9_./-]+\.py([^A-Za-z0-9_]|$))'
+is_python_surface() {
+    is_python_surface_name "$1" && return 0
+    # A link may be named without a Python suffix while its target carries
+    # one. Resolve the complete link chain; dangling targets are checked by
+    # their canonical final name too.
+    if [ -L "$1" ]; then
+        local target
+        target="$(readlink -f -- "$1" 2>/dev/null || true)"
+        [ -n "$target" ] && is_python_surface_name "$target"
+        return $?
+    fi
+    return 1
+}
+
+# Invocation shapes are split into two classes:
+# - a command-position interpreter may take any first argument, including an
+#   extensionless script (`python3 helper`) or stdin (`python3 < helper`);
+# - anywhere else, require a strong .py/path/option shape so prose such as
+#   "tell me about python programming" is not a violation.
+# Command position covers line start, shell separators/subshells, and common
+# command prefixes/keywords. Absolute interpreter paths are command-position
+# too (`/usr/bin/python3 helper`).
+PY_BIN='python([23](\.[0-9]+)?)?'
+PY_PROGRAM="(/[^[:space:]]*/)?${PY_BIN}"
+PY_ANY_PREFIX='(^|[;&|[:space:]`(/])'
+PY_PATH_CHARS="[\"'\$./~A-Za-z0-9_-]"
+PY_CMD_START='(^[[:space:]]*|[;&|()`][[:space:]]*|[[:space:]](then|do|else|elif|if|while|until|sudo|command|env|xargs|nohup|time)[[:space:]]+)'
+PY_SHAPES="${PY_CMD_START}${PY_PROGRAM}([[:space:]]+[^#[:space:]]|[[:space:]]*($|#))"
+PY_SHAPES="${PY_SHAPES}|${PY_ANY_PREFIX}${PY_BIN}[[:space:]]+(<<?|-|${PY_PATH_CHARS}*\.py([^A-Za-z0-9_]|$)|${PY_PATH_CHARS}*\/[^[:space:]]*|\$[A-Za-z_{])"
+PY_SHAPES="${PY_SHAPES}|^#!.*python"
+PY_SHAPES="${PY_SHAPES}|${PY_CMD_START}uv[[:space:]]+run[[:space:]]+[^#[:space:]]+"
+PY_SHAPES="${PY_SHAPES}|${PY_ANY_PREFIX}uv[[:space:]]+run[[:space:]]+[^#\n]*\.py([^A-Za-z0-9_]|$)"
+PY_SHAPES="${PY_SHAPES}|${PY_CMD_START}pytest([[:space:]]+[^#[:space:]]+|[[:space:]]*($|#))"
+PY_SHAPES="${PY_SHAPES}|${PY_ANY_PREFIX}pytest[[:space:]]+(-q|-k|--|[A-Za-z0-9_./-]+\.py([^A-Za-z0-9_]|$))"
 
 violations=0
 scanned_files=0
@@ -102,7 +139,7 @@ scan_tree > "$SCAN_LIST"
 while IFS= read -r -d '' f; do
     scanned_files=$((scanned_files + 1))
     is_gate_self "$f" && continue
-    is_python_surface_name "$f" || continue
+    is_python_surface "$f" || continue
     rel="${f#"$REPO_ROOT"/}"
     if allowlisted "$rel"; then
         echo "[ALLOWED] Python surface: $rel (recorded operator decision — kask/scripts/no-python-allowlist.txt)"

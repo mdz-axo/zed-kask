@@ -1,8 +1,8 @@
 ---
 title: "hKask Diagram Index — Mermaid Verification Registry"
 audience: [architects, developers, agents]
-last_updated: 2026-12-16
-version: "2.17.0"
+last_updated: 2026-12-18
+version: "2.19.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [curation, composition]
@@ -10,7 +10,7 @@ mds_categories: [curation, composition]
 
 # hKask Diagram Index — Mermaid Verification Registry
 
-This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-12-16 the corpus contains **77 implementation Mermaid fences, 77 active alignment records, and 77 registry table rows** (`check-diagram-registry-parity.sh` 1:1:1 implementation parity): 16 records in the two consolidated diagram files and 61 inline records. The 2026-12-09 release-prep pass re-verified the 75 pre-existing records against current structure (regulation/alert/sensor surfaces, the D129 native-only agent surface, skill/template/MCP counts, and the derived-ontology registry), and registered the experimentation read-model diagram now that its plan is implemented. The 2026-12-13 Git-Nostr pass added the relay/editor/Git transport boundary and the pinned dependency lifecycle.
+This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-12-18 the corpus contains **78 implementation Mermaid fences, 78 active alignment records, and 78 registry table rows** (`check-diagram-registry-parity.sh` 1:1:1 implementation parity): 16 records in the two consolidated diagram files and 62 inline records. The 2026-12-17 release-alignment pass registered `DIAG-ARCH-GPUI-ARDIA-001` for the Ardia GPUI baseline in `architecture/zed-host-architecture-plan.md` §2.4; the 2026-12-18 D144 pass extended that same record to the Ardia browser host and ABI in §2.5, removed one unregistered Mermaid fence (its owning document was deleted) and folded the two single-reference server documents into `README.md`; no registered diagram was retired. The 2026-12-09 release-prep pass re-verified the 75 pre-existing records against current structure (regulation/alert/sensor surfaces, the D129 native-only agent surface, skill/template/MCP counts, and the derived-ontology registry), and registered the experimentation read-model diagram now that its plan is implemented. The 2026-12-13 Git-Nostr pass added the relay/editor/Git transport boundary and the pinned dependency lifecycle.
 
 Retired diagram records are retained in git history rather than as table rows (including `DIAG-WALLET-001` and `DIAG-WALLET-002` retired 2026-12-09 with the archived Cashu/Lightning wallet design proposal — the live wallet surface is `reference/mcp-servers/wallet.md` + D110 — `DIAG-RF-PM` and `DIAG-RF-PM-PIPELINE-001` retired with `hkask-mcp-prediction-markets` on 2026-11-28, the 8 former tombstoned IDs purged from the active table on 2026-11-18 — `DIAG-ARCH-SPEAKER-IDENT-001`, `DIAG-CAP-004` through `006`, `DIAG-RES-CHUNK-001` through `002`, and `DIAG-RES-CNS-001` through `002` — plus earlier retired diagrams removed with `hkask-event-store`, companies, portfolio, spreadsheet, and swarm surfaces). `architecture/DOCUMENTATION_STANDARDS.md` §3's own lifecycle diagram retains its record `DIAG-STD-001`.
 
@@ -30,6 +30,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | --- | --- | --- | --- |
 | `DIAG-ARCH-COMPACTION-001` | [`architecture/compaction-pipeline-spec.md`](./architecture/compaction-pipeline-spec.md) | 2026-12-16 | VERIFIED |
 | `DIAG-ARCH-EUREKA-001` | [`research/experimentation-reference-model.md`](./research/experimentation-reference-model.md) | 2026-12-04 | VERIFIED |
+| `DIAG-ARCH-GPUI-ARDIA-001` | [`architecture/zed-host-architecture-plan.md`](./architecture/zed-host-architecture-plan.md) | 2026-12-18 | VERIFIED |
 | `DIAG-ARCH-LEARNING-LOOP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-11-30 | VERIFIED |
 | `DIAG-ARCH-SKILL-MCP-LISP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-16 | VERIFIED |
 | `DIAG-ARTIFACT-001` | [`architecture/standardized-artifact-storage.md`](./architecture/standardized-artifact-storage.md) | 2026-12-04 | VERIFIED |
@@ -173,6 +174,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | --- | --- | --- | --- | --- |
 | DIAG-ARCH-COMPACTION-001 | budget → pre-shrink → segment/merge pipeline | `crates/agent/src/thread.rs:3917@Thread::compact` | DEEP_MODULES | constrained-by |
 | DIAG-ARCH-EUREKA-001 | orient → route → fund → execute → resolve cycle | `kask/mcp-servers/hkask-mcp-experimentation/src/hkask_mcp_experimentation.rs:35` | GOAL_MODELS, SCENARIO_PLANNING | derived-from |
+| DIAG-ARCH-GPUI-ARDIA-001 | Ardia replacement baseline, identity bindings, browser host, and app ABI | `Cargo.toml:1231`; `crates/ardia_browser/src/ardia_browser.rs:20-56`; `crates/zed_ardia_host/src/lib.rs:69-101` | code-only — no published reference model cited | — |
 | DIAG-ARCH-LEARNING-LOOP-001 | observe → review → propose → verify feedback | `crates/agent/src/tools/skill_tool.rs:194` | GOOD_REG, TOYOTA_KATA | derived-from |
 | DIAG-ARCH-SKILL-MCP-LISP-001 | skill body ↔ MCP tools ↔ Lisp instruments | `crates/agent/src/tools/skill_tool.rs:194` | PKO, MCP_SPEC | constrained-by |
 | DIAG-ARTIFACT-001 | data-root vs artifact-root layout | `kask/crates/hkask-types/src/agent_paths.rs:63-75` | code-only — no published reference model cited | — |

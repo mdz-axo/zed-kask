@@ -229,10 +229,10 @@ impl LanguageModelClient for ScriptedModel {
 
 impl LanguageModelProvider for ScriptedModel {
     fn id(&self) -> LanguageModelProviderId {
-        self.model.provider_id().clone()
+        self.model.provider_id()
     }
     fn name(&self) -> LanguageModelProviderName {
-        self.model.provider_name().clone()
+        self.model.provider_name()
     }
     fn default_model(&self, _: &App) -> Option<LanguageModel> {
         Some(self.model.clone())

@@ -142,6 +142,9 @@ fn text_row(
         .into_any_element()
 }
 
+// Each row's `move` closure needs its own `id`; the clone is the per-row
+// copy, not a redundant clone of a value that is about to drop.
+#[allow(clippy::redundant_clone)]
 fn config_rows(post: &KaskListeningPostContent) -> Vec<AnyElement> {
     let id = post.id.clone();
     let mut rows = Vec::new();
@@ -552,7 +555,6 @@ fn render_post(post: &KaskListeningPostContent, cx: &mut Context<SettingsWindow>
                     },
                 )
                 .on_click({
-                    let id = id.clone();
                     move |state, _, cx| {
                         let enabled = *state == ToggleState::Selected;
                         update_post(cx, id.clone(), move |post| post.enabled = enabled);

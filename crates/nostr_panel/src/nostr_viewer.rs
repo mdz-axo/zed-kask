@@ -2332,11 +2332,11 @@ impl NostrViewer {
         let item = crate::reader::ArchiveHandoff::from_event(&event, "reader");
         self.reaction_feedback = Some(match crate::reader::append_handoff(&path, &item) {
             Ok(()) => (
-                event.id.clone(),
+                event.id,
                 true,
                 format!("Saved to listening archive: {}", path.display()),
             ),
-            Err(error) => (event.id.clone(), false, error),
+            Err(error) => (event.id, false, error),
         });
         cx.notify();
     }
