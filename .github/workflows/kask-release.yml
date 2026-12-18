@@ -146,7 +146,8 @@ jobs:
               exit 1
             fi
             if response="$(printf '%s\n' "$initialize" \
-              | timeout 20 "$INSTALL_DIR/bin/$server" \
+              | HKASK_DB_PASSPHRASE="release-smoke-only" \
+                timeout 20 "$INSTALL_DIR/bin/$server" \
                 2>"$home_dir/$server.err")"; then
               case "$response" in
                 *'"result"'*'"protocolVersion"'*) ;;
