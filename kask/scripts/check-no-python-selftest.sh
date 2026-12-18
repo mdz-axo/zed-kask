@@ -19,13 +19,17 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 make_tree() {
-    rm -rf "$tmp/kask" "$tmp/workflows" "$tmp/allowlist.txt"
+    rm -rf "$tmp/kask" "$tmp/workflows" "$tmp/gpui_linux" "$tmp/eval_cli" "$tmp/allowlist.txt"
     mkdir -p "$tmp/kask/scripts" "$tmp/workflows"
+    # A clean baseline file keeps the scan non-vacuous (the gate refuses an
+    # empty tree); violation cases add their own surface on top.
+    echo '# selftest baseline' > "$tmp/kask/scripts/baseline.sh"
 }
 
 run_gate() {
     KASK_ROOT="$tmp/kask" WORKFLOWS_DIR="$tmp/workflows" \
-        ALLOWLIST="$tmp/allowlist.txt" bash "$gate" >/dev/null 2>&1
+        ALLOWLIST="$tmp/allowlist.txt" GPUI_SCAN_ROOTS="${GPUI_SCAN_ROOTS:-}" \
+        bash "$gate" >/dev/null 2>&1
 }
 
 expect_fail() {
@@ -104,5 +108,18 @@ if ! bash "$gate" >/dev/null 2>&1; then
     bash "$gate" || true
     exit 1
 fi
+
+# Case 8: a .py under a fork-owned GPUI root (D143) → fails (R-03).
+make_tree
+mkdir -p "$tmp/gpui_linux"
+echo 'print(1)' > "$tmp/gpui_linux/evil.py"
+GPUI_SCAN_ROOTS="$tmp/gpui_linux" expect_fail "fork-owned GPUI .py"
+
+# Case 9: a .py under an upstream-owned crate outside the GPUI roots (the
+# crates/eval_cli class) is not in scope → passes.
+make_tree
+mkdir -p "$tmp/eval_cli"
+echo 'print(1)' > "$tmp/eval_cli/source.py"
+GPUI_SCAN_ROOTS="$tmp/gpui_linux" expect_pass "upstream-owned Python outside GPUI roots"
 
 echo "OK: check-no-python.sh fails on every synthetic violation and passes the clean, allowlisted, and real trees."

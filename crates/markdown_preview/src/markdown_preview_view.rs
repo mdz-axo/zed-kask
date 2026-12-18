@@ -4271,6 +4271,10 @@ mod tests {
             modifiers: Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
             source: gpui::ScrollSource::Pointer,
+            gesture_phase: gpui::ScrollPhase::None,
+            momentum_phase: gpui::ScrollPhase::None,
+            direction_inverted_from_device: false,
+            timestamp: None,
         });
         let thumb_bounds = visual_cx.update(|window, _| {
             let scale_factor = window.scale_factor();
@@ -4404,6 +4408,10 @@ mod tests {
             modifiers: Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
             source: gpui::ScrollSource::Pointer,
+            gesture_phase: gpui::ScrollPhase::None,
+            momentum_phase: gpui::ScrollPhase::None,
+            direction_inverted_from_device: false,
+            timestamp: None,
         });
         let table_thumb_bounds = visual_cx.update(|window, _| {
             let scale_factor = window.scale_factor();

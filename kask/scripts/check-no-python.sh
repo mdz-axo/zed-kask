@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# CI gate: zero Python under kask/ and fork-owned workflows (operator
-# ruling 2026-10-13, tightening the 2026-09-09 heredoc exception). Python
-# is dynamically typed and interpreted — no static guarantees, an
-# interpreter dependency inside CI gates, mediocre LLM codegen quality —
-# so repo scripting is bash, and what bash cannot do (parsing) belongs in
-# a Rust test or bin on workspace deps (toml, serde_yaml_ng), never an
-# embedded interpreter.
+# CI gate: zero Python under kask/, fork-owned workflows, and the
+# fork-owned GPUI replacement baseline (D143: crates/gpui, gpui_linux,
+# gpui_wgpu, gpui_platform) — operator ruling 2026-10-13, tightening the
+# 2026-09-09 heredoc exception, extended to the Ardia migration surface
+# 2026-12-17 (security-audit R-03). Python is dynamically typed and
+# interpreted — no static guarantees, an interpreter dependency inside CI
+# gates, mediocre LLM codegen quality — so repo scripting is bash, and
+# what bash cannot do (parsing) belongs in a Rust test or bin on
+# workspace deps (toml, serde_yaml_ng), never an embedded interpreter.
+#
+# Upstream-owned Python surfaces (crates/eval_cli) are outside these roots:
+# the 2026-12-12 operator ruling is revert-not-maintain for upstream-owned
+# Python, not a gate expansion. The four GPUI roots are fork-owned and
+# scanned; a recorded exception rides ALLOWLIST like any other entry.
 #
 # Detectors are INVOCATION SHAPES, never the bare word "python": the word
 # false-positives on 62 template guardrail notes ("Do not execute
@@ -16,7 +23,7 @@
 # Exit codes: 0 = clean, 1 = Python surface outside the allowlist.
 # Usage: bash kask/scripts/check-no-python.sh
 # Selftest: bash kask/scripts/check-no-python-selftest.sh
-# Selftest overrides: KASK_ROOT, WORKFLOWS_DIR, ALLOWLIST.
+# Selftest overrides: KASK_ROOT, WORKFLOWS_DIR, ALLOWLIST, GPUI_SCAN_ROOTS.
 
 set -euo pipefail
 
@@ -30,6 +37,15 @@ REPO_ROOT="$(cd "$KASK_ROOT/.." && pwd)"
 SKILLS_ROOT="${SKILLS_ROOT:-}"
 if [ -z "$SKILLS_ROOT" ] && [ "$KASK_ROOT_EXPLICIT" -eq 0 ] && [ -d "$REPO_ROOT/.agents/skills" ]; then
     SKILLS_ROOT="$REPO_ROOT/.agents/skills"
+fi
+# Fork-owned GPUI replacement-baseline roots (D143). A full-repo run scans
+# them; a selftest sets KASK_ROOT explicitly and overrides GPUI_SCAN_ROOTS
+# to exercise the extension without the real tree.
+GPUI_SCAN_ROOTS="${GPUI_SCAN_ROOTS:-}"
+if [ -z "$GPUI_SCAN_ROOTS" ] && [ "$KASK_ROOT_EXPLICIT" -eq 0 ]; then
+    for crate in gpui gpui_linux gpui_wgpu gpui_platform; do
+        [ -d "$REPO_ROOT/crates/$crate" ] && GPUI_SCAN_ROOTS="$GPUI_SCAN_ROOTS $REPO_ROOT/crates/$crate"
+    done
 fi
 
 fail() { echo "[FAIL] $*" >&2; exit 1; }
@@ -48,10 +64,15 @@ allowlisted() {
     [ -f "$ALLOWLIST" ] && grep -qxF "$1" "$ALLOWLIST"
 }
 
-# Scope: every file under kask/ (plus .agents/skills/ on full-repo runs) except the data exemptions.
+# Scope: every file under kask/ (plus .agents/skills/ and the fork-owned
+# GPUI roots on full-repo runs) except the data exemptions.
 scan_tree() {
     local roots=("$KASK_ROOT")
     [ -n "$SKILLS_ROOT" ] && [ -d "$SKILLS_ROOT" ] && roots+=("$SKILLS_ROOT")
+    local gpui_root
+    for gpui_root in $GPUI_SCAN_ROOTS; do
+        [ -d "$gpui_root" ] && roots+=("$gpui_root")
+    done
     find "${roots[@]}" \
         \( -path '*/hkask-bridge-ontology/sources' \
         -o -path '*/registry/styles' \
@@ -122,5 +143,5 @@ for wf in "$WORKFLOWS_DIR"/kask-*.yml; do
     fi
 done
 
-[ "$violations" -eq 0 ] || fail "$violations Python surface(s) outside the allowlist (operator ruling 2026-10-13: zero Python under kask/ and fork-owned workflows)"
-echo "[OK] zero Python: no standalone scripts, embedded invocations, or declared tooling under kask/ or fork-owned workflows"
+[ "$violations" -eq 0 ] || fail "$violations Python surface(s) outside the allowlist (operator ruling 2026-10-13 + D143 extension: zero Python under kask/, fork-owned workflows, and the fork-owned GPUI roots)"
+echo "[OK] zero Python: no standalone scripts, embedded invocations, or declared tooling under kask/, fork-owned workflows, or the fork-owned GPUI roots"

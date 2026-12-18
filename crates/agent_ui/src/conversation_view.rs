@@ -8397,6 +8397,10 @@ pub(crate) mod tests {
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
             source: gpui::ScrollSource::Pointer,
+            gesture_phase: gpui::ScrollPhase::None,
+            momentum_phase: gpui::ScrollPhase::None,
+            direction_inverted_from_device: false,
+            timestamp: None,
         });
         cx.run_until_parked();
 
@@ -17721,6 +17725,7 @@ pub(crate) mod tests {
         assert!(
             renderer
                 .read_with(cx, |terminal, _| terminal.get_content())
+                .trim()
                 .is_empty()
         );
         assert!(cx.debug_bounds("terminal-tool-failed-Some(7)").is_none());

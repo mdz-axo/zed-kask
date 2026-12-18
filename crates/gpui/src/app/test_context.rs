@@ -1022,6 +1022,27 @@ impl VisualTestContext {
             .clone()
     }
 
+    // zed-kask: D143 — restore the Quick Look assertion hook used by project_panel tests.
+    /// Read the last previewed file and its dismiss keystrokes off the window
+    /// (set by `Window#preview_file`)
+    pub fn previewed_file(
+        &mut self,
+    ) -> Option<(std::path::PathBuf, Vec<crate::KeybindingKeystroke>)> {
+        self.cx
+            .test_window(self.window)
+            .0
+            .lock()
+            .previewed_file
+            .clone()
+    }
+
+    // zed-kask: D143 — restore the accessibility activation helper used by tests.
+    /// Simulates a screen reader connecting to this window.
+    pub fn simulate_accessibility_activation(&mut self) {
+        self.update(|window, _| window.activate_a11y_for_tests());
+        self.background_executor.run_until_parked();
+    }
+
     /// Simulate a sequence of keystrokes `cx.simulate_keystrokes("cmd-p escape")`
     /// Automatically runs until parked.
     pub fn simulate_keystrokes(&mut self, keystrokes: &str) {

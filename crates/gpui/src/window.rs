@@ -1054,6 +1054,21 @@ pub struct Hitbox {
 }
 
 impl Hitbox {
+    // zed-kask: D143 — public constructor for tests and downstream callers.
+    pub const fn new(
+        id: HitboxId,
+        bounds: Bounds<Pixels>,
+        content_mask: ContentMask<Pixels>,
+        behavior: HitboxBehavior,
+    ) -> Self {
+        Self {
+            id,
+            bounds,
+            content_mask,
+            behavior,
+            parent: None,
+        }
+    }
     /// Checks if the hitbox is currently hovered. Returns `false` during keyboard input modality
     /// so that keyboard navigation suppresses hover highlights. Except when handling
     /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
@@ -5237,6 +5252,33 @@ impl Window {
     /// On macOS, this sets the window's accessibility document property (AXDocument).
     pub fn set_document_path(&self, path: Option<&std::path::Path>) {
         self.platform_window.set_document_path(path);
+    }
+
+    // zed-kask: D143 — restore the cross-platform Quick Look surface used by project_panel.
+    /// Returns whether `preview_file` can show a preview in this window.
+    pub fn can_preview_files(&self) -> bool {
+        self.platform_window.can_preview_files()
+    }
+
+    /// Shows the platform's preview of a local file. Does nothing on platforms without one.
+    /// Previewing the same file again closes the preview, and so do single-keystroke
+    /// bindings for `toggle_action` while the preview has focus.
+    /// On macOS, calls made during a key repeat are ignored, so holding the shortcut
+    /// doesn't reopen the preview it just closed.
+    pub fn preview_file(&self, path: &std::path::Path, toggle_action: &dyn Action) {
+        // `Window::bindings_for_action` uses the stack from building the frame, which is
+        // empty in an action handler, so look up the focused element's contexts instead.
+        let dismiss_keystrokes = self
+            .rendered_frame
+            .dispatch_tree
+            .bindings_for_action(toggle_action, &self.context_stack())
+            .into_iter()
+            .filter_map(|binding| match binding.keystrokes() {
+                [keystroke] => Some(keystroke.clone()),
+                _ => None,
+            })
+            .collect();
+        self.platform_window.preview_file(path, dismiss_keystrokes);
     }
 
     /// Determine the display on which the window is visible.
@@ -9462,6 +9504,25 @@ impl Window {
         }
 
         Ok(())
+    }
+
+    /// Returns whether a frame of an image is present in the sprite atlas.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_image_frame_atlas_entry(
+        &self,
+        image_id: crate::ImageId,
+        frame_index: usize,
+    ) -> bool {
+        [false, true].into_iter().any(|half_float| {
+            self.sprite_atlas.contains(
+                &RenderImageParams {
+                    image_id,
+                    frame_index,
+                    half_float,
+                }
+                .into(),
+            )
+        })
     }
 
     /// Returns whether every frame of an image is present in the sprite atlas.

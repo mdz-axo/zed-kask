@@ -1511,6 +1511,7 @@ fn label_editor_confirm_and_cancel_lifecycle(cx: &mut gpui::TestAppContext) {
         modifiers: blank_modifiers(),
         key: key.into(),
         key_char: None,
+        shift_consumed: false,
     };
     viewer.update(cx, |viewer, cx| {
         viewer.transcript = Some(TranscriptPaneState {
@@ -2227,6 +2228,7 @@ fn annotation_editor_confirm_and_cancel_lifecycle(cx: &mut gpui::TestAppContext)
                 },
                 key: "escape".into(),
                 key_char: None,
+                shift_consumed: false,
             },
             cx,
         );
@@ -4052,6 +4054,7 @@ fn label_buffer_edits_and_moves_the_cursor() {
         },
         key: "space".into(),
         key_char: Some(" ".into()),
+        shift_consumed: false,
     }));
     assert_eq!(typed.text(), " ");
     assert!(
@@ -4065,6 +4068,7 @@ fn label_buffer_edits_and_moves_the_cursor() {
             },
             key: "c".into(),
             key_char: None,
+            shift_consumed: false,
         }),
         "modifier chords are shortcuts, not typing"
     );

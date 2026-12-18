@@ -72,7 +72,7 @@ pub fn init(app_state: Arc<AppState>, cx: &mut App) {
         );
         let opening = opening.clone();
         cx.spawn(async move |_| {
-            let result = open_window.await;
+            let result = open_window;
             opening.set(false);
             result.log_err();
         })

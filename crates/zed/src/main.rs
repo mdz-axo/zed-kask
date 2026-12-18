@@ -166,7 +166,7 @@ fn files_not_created_on_launch(errors: HashMap<io::ErrorKind, Vec<&Path>>) {
                 cx.new(|_| gpui::Empty)
             });
             cx.spawn(async move |cx| {
-                if let Ok(window) = open_window.await {
+                if let Ok(window) = open_window {
                     window
                         .update(cx, |_, window, cx| {
                             let response = window.prompt(

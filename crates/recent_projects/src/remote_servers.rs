@@ -509,7 +509,6 @@ impl ProjectPicker {
                             });
                             cx.new(|cx| MultiWorkspace::new(workspace, window, cx))
                         })
-                        .await
                         .log_err()
                     } else {
                         cx.window_handle().downcast::<MultiWorkspace>()

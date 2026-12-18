@@ -5177,7 +5177,11 @@ impl EditorElement {
     }
 
     fn paint_background(&self, layout: &EditorLayout, window: &mut Window, cx: &mut App) {
-        window.paint_layer(|window| {
+        let layer_bounds = layout
+            .gutter_hitbox
+            .bounds
+            .union(&layout.position_map.text_hitbox.bounds);
+        window.paint_layer(layer_bounds, |window| {
             let scroll_top = layout.position_map.scroll_position.y;
             let gutter_bg = cx.theme().colors().editor_gutter_background;
             window.paint_quad(fill(layout.gutter_hitbox.bounds, gutter_bg));
@@ -5500,7 +5504,8 @@ impl EditorElement {
         }
 
         let line_height = layout.position_map.line_height;
-        window.paint_layer(|window| {
+        let layer_bounds = layout.gutter_hitbox.bounds;
+        window.paint_layer(layer_bounds, |window| {
             for (hunk, hitbox) in &layout.display_hunks {
                 let hunk_to_paint = match hunk {
                     DisplayDiffHunk::Folded { .. } => {
@@ -5777,7 +5782,8 @@ impl EditorElement {
 
         let highlight_width = 0.275 * layout.position_map.line_height;
         let highlight_corner_radii = Corners::all(0.05 * layout.position_map.line_height);
-        window.paint_layer(|window| {
+        let layer_bounds = layout.gutter_hitbox.bounds;
+        window.paint_layer(layer_bounds, |window| {
             for (range, color) in &layout.highlighted_gutter_ranges {
                 let start_row = if range.start.row() < layout.visible_display_row_range.start {
                     layout.visible_display_row_range.start - DisplayRow(1)
@@ -6065,7 +6071,11 @@ impl EditorElement {
         window: &mut Window,
         cx: &mut App,
     ) -> SmallVec<[Range<DisplayPoint>; 32]> {
-        window.paint_layer(|window| {
+        let layer_bounds = layout
+            .gutter_hitbox
+            .bounds
+            .union(&layout.position_map.text_hitbox.bounds);
+        window.paint_layer(layer_bounds, |window| {
             let mut invisible_display_ranges = SmallVec::<[Range<DisplayPoint>; 32]>::new();
             let line_end_overshoot = 0.15 * layout.position_map.line_height;
             for (range, color) in &layout.highlighted_ranges {
@@ -6161,8 +6171,12 @@ impl EditorElement {
 
         // A softer than perfect black
         let redaction_color = gpui::rgb(0x0e1111);
+        let layer_bounds = layout
+            .gutter_hitbox
+            .bounds
+            .union(&layout.position_map.text_hitbox.bounds);
 
-        window.paint_layer(|window| {
+        window.paint_layer(layer_bounds, |window| {
             for range in layout.redacted_ranges.iter() {
                 self.paint_highlighted_range(
                     range.clone(),
@@ -6265,7 +6279,7 @@ impl EditorElement {
                     },
                 };
 
-                window.paint_layer(|window| {
+                window.paint_layer(hitbox.bounds, |window| {
                     window.paint_quad(quad(
                         hitbox.bounds,
                         Corners::default(),
@@ -11876,12 +11890,12 @@ mod tests {
 
         fn thumb_layout(&self, scroll_position: f64) -> ScrollbarLayout {
             let bounds = Bounds::new(point(px(0.), px(0.)), size(px(100.), self.minimap_height));
-            let hitbox = Hitbox {
-                id: gpui::HitboxId::placeholder(),
+            let hitbox = Hitbox::new(
+                gpui::HitboxId::placeholder(),
                 bounds,
-                content_mask: gpui::ContentMask { bounds },
-                behavior: HitboxBehavior::Normal,
-            };
+                gpui::ContentMask { bounds },
+                HitboxBehavior::Normal,
+            );
             let minimap_scroll_top = MinimapLayout::calculate_minimap_top_offset(
                 self.document_lines,
                 self.visible_editor_lines,
@@ -12050,14 +12064,14 @@ mod tests {
             },
         };
 
-        Hitbox {
-            id: HitboxId::placeholder(),
-            bounds: zero_bounds,
-            content_mask: ContentMask {
+        Hitbox::new(
+            HitboxId::placeholder(),
+            zero_bounds,
+            ContentMask {
                 bounds: zero_bounds,
             },
-            behavior: HitboxBehavior::Normal,
-        }
+            HitboxBehavior::Normal,
+        )
     }
 
     fn test_gutter(line_height: Pixels, snapshot: &EditorSnapshot) -> Gutter<'_> {

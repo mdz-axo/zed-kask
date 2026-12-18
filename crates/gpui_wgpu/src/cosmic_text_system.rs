@@ -1804,7 +1804,9 @@ mod tests {
             gpui::font("Lilex"),
             gpui::font("Missing Font"),
         ];
-        for requested in &requests {
+        // `.SystemUIFont` resolves through the generic system fallback even
+        // before Lilex is installed, so it is not a failed lookup here.
+        for requested in &requests[1..] {
             assert_eq!(text_system.resolve_font(requested), original_fallback);
         }
         assert_eq!(

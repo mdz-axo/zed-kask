@@ -189,7 +189,7 @@ fn open_performance_profiler(
             move |_window, cx| ProfilerWindow::new(startup_time, Some(workspace_handle), cx),
         );
         cx.spawn(async move |cx| {
-            let result = open_window.await;
+            let result = open_window;
             let workspace = cx.update(|cx| cx.remove_global::<PendingProfilerWindow>().workspace);
             result.and_then(|window| {
                 window.update(cx, |profiler, window, _| {

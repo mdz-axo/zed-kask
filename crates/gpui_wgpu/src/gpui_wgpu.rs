@@ -17,5 +17,6 @@ pub use wgpu_context::*;
 ))]
 pub use wgpu_renderer::WgpuHeadlessRenderer;
 pub use wgpu_renderer::{
-    AcquiredFrame, GpuContext, NativeViewHoles, WgpuRenderer, WgpuSurfaceConfig, native_view_logical_rect,
+    AcquiredFrame, GpuContext, NativeViewHoles, WgpuRenderer, WgpuSurfaceConfig,
+    native_view_logical_rect,
 };

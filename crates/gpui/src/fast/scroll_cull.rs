@@ -3472,7 +3472,8 @@ fn all_children_pure(children: &mut DivChildren) -> bool {
         DivChildren::Empty | DivChildren::Text(_) => true,
         DivChildren::One(child) => is_pure_any_element(child),
         DivChildren::Divs(divs) => divs.0.iter_mut().all(|c| is_pure_div_subtree(&mut c.div)),
-        DivChildren::Many(many) => many.0.iter_mut().all(is_pure_any_element),
+        // zed-kask: D143 — `StackSafe<AnyElement>` derefs to `AnyElement` only through the closure.
+        DivChildren::Many(many) => many.0.iter_mut().all(|child| is_pure_any_element(child)),
     }
 }
 

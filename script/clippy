@@ -34,14 +34,25 @@ if [[ "$has_package_selection" == false ]]; then
     # is upstream-owned (kask never modifies it) — its lint health is
     # upstream CI's, like the machete scoping below.
     set -- "$@" --exclude remote_server
+    # zed-kask: exclude the Ardia GPUI replacement baseline (D143). The
+    # four GPUI crates are vendored upstream Ardia at 9bba5d7d, not
+    # zed-kask-authored code; Ardia's own lint world does not enforce
+    # zed-kask's --deny warnings style set (about 200 findings:
+    # collapsible_if, too_many_arguments, missing_docs, ...). Restyling the
+    # pinned baseline would break the two-baseline verification the
+    # migration is built on. Their compile/test health is covered by the
+    # migration's targeted cargo check/test suites; the kask-package CI
+    # gate remains kask/scripts/check-clippy.sh. --no-deps below is what
+    # keeps these excluded path dependencies from being linted anyway.
+    set -- "$@" --exclude gpui --exclude gpui_linux --exclude gpui_wgpu --exclude gpui_platform
 fi
 
 set -x
 # --all-features enables every feature in the selected packages. This is
 # correct for the Linux-only clippy CI job: platform-specific features
-# (gpui_web/multithreaded for wasm, gpui_macos/runtime_shaders, vim/neovim)
-# do not fire on Linux. If a macOS/Windows clippy job is added, revisit this
-# flag — some features may pull platform-specific deps that fail to build.
+# (vim/neovim) do not fire on Linux. If a macOS/Windows clippy job is
+# added, revisit this flag — some features may pull platform-specific
+# deps that fail to build.
 #
 # zed-kask: bound concurrent rustc/clippy-driver work so a large dependency
 # graph cannot saturate the host. Cap at min(nproc, 16); override with
@@ -63,7 +74,10 @@ fi
 # zed-kask: D52 — use Cargo's dev default for the normal feedback loop.
 # Forcing release here builds a separate dependency graph from dev checks;
 # callers can still request --release or --profile explicitly via "$@".
-"${CARGO:-cargo}" clippy "$@" --jobs "$JOBS" --all-targets --all-features -- --deny warnings
+# Lint only the selected packages. Without --no-deps, cargo clippy also
+# lints workspace path dependencies, which defeats the exclusions above
+# (the Ardia GPUI crates are path dependencies of the editor crates).
+"${CARGO:-cargo}" clippy --no-deps "$@" --jobs "$JOBS" --all-targets --all-features -- --deny warnings
 
 # If local, run other checks if we have the tools installed.
 if [[ -z "${GITHUB_ACTIONS+x}" ]]; then

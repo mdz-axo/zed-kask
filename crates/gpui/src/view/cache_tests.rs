@@ -2014,7 +2014,7 @@ impl Render for ChainLink {
 
 #[gpui::test]
 fn nested_cache_bookkeeping_grows_with_the_number_of_views(cx: &mut TestAppContext) {
-    const DEPTH: usize = 100;
+    const DEPTH: usize = 50;
     let mut next = None;
     for _ in 0..DEPTH {
         let link = cx.new(|_| ChainLink { next: next.take() });

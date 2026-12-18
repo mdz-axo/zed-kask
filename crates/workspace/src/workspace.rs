@@ -9864,21 +9864,19 @@ async fn open_workspace_window(
     PendingWorkspaceItems,
 )> {
     let initialized = Rc::new(Cell::new(None));
-    let window = cx
-        .open_window(options, {
-            let initialized = initialized.clone();
-            move |window, cx| {
-                let workspace = cx.new(|cx| build_workspace(window, cx));
-                // The window can be saved or closed as soon as GPUI publishes it, before
-                // this task resumes. Install the restore state while building the window.
-                let opening_items = workspace.update(cx, |workspace, _| {
-                    PendingWorkspaceItems::new(workspace, serialized_workspace, project_paths)
-                });
-                initialized.set(Some((workspace.clone(), opening_items)));
-                cx.new(|cx| MultiWorkspace::new(workspace, window, cx))
-            }
-        })
-        .await?;
+    let window = cx.open_window(options, {
+        let initialized = initialized.clone();
+        move |window, cx| {
+            let workspace = cx.new(|cx| build_workspace(window, cx));
+            // The window can be saved or closed as soon as GPUI publishes it, before
+            // this task resumes. Install the restore state while building the window.
+            let opening_items = workspace.update(cx, |workspace, _| {
+                PendingWorkspaceItems::new(workspace, serialized_workspace, project_paths)
+            });
+            initialized.set(Some((workspace.clone(), opening_items)));
+            cx.new(|cx| MultiWorkspace::new(workspace, window, cx))
+        }
+    })?;
     let (workspace, opening_items) = initialized
         .take()
         .context("workspace window was opened without initializing its workspace")?;
@@ -12220,8 +12218,7 @@ pub fn join_in_room_project(
                         });
                         cx.new(|cx| MultiWorkspace::new(workspace, window, cx))
                     })
-                })
-                .await?
+                })?
             };
 
         multi_workspace_window.update(cx, |multi_workspace, window, cx| {

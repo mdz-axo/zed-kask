@@ -276,6 +276,7 @@ mod test {
             },
             key: "🖖🏻".to_string(), //2 char string
             key_char: None,
+            shift_consumed: false,
         };
         assert_eq!(to_esc_str(&ks, Modes::NONE, false), None);
     }

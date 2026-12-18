@@ -40,8 +40,8 @@ pub(crate) type PlatformScreenCaptureFrame =
 use crate::{
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
-    FontId, FontMetrics, FontRun, ForegroundExecutor, GlyphId, GpuSpecs, Hsla, ImageSource, Keymap,
-    LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point, Priority,
+    FontId, FontMetrics, FontRun, ForegroundExecutor, Global, GlyphId, GpuSpecs, Hsla, ImageSource,
+    Keymap, LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point, Priority,
     RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene, ShapedGlyph,
     ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window, WindowControlArea,
     hash, point, px, size,
@@ -1590,6 +1590,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     fn set_document_path(&self, _path: Option<&std::path::Path>) {}
+    // zed-kask: D143 — restore the cross-platform Quick Look surface used by project_panel.
+    fn can_preview_files(&self) -> bool {
+        false
+    }
+    fn preview_file(&self, _path: &std::path::Path, _dismiss_keystrokes: Vec<KeybindingKeystroke>) {
+    }
     fn toggle_simple_fullscreen(&self) {}
     fn is_simple_fullscreen(&self) -> bool {
         false
@@ -3802,6 +3808,12 @@ pub struct Image {
     pub id: u64,
 }
 
+// zed-kask: D143 — preserve the image-asset claim API used by acp_thread/image_viewer.
+#[derive(Default)]
+struct ImageAssetClaims(FxHashMap<u64, usize>);
+
+impl Global for ImageAssetClaims {}
+
 pub(crate) fn decode_static_image(
     bytes: &[u8],
     format: image::ImageFormat,
@@ -3967,6 +3979,28 @@ impl Image {
     /// Get this image's ID
     pub fn id(&self) -> u64 {
         self.id
+    }
+
+    /// Records a user of this image's decoded asset, so that [`Self::release_asset`] keeps
+    /// the asset cached until every claim is released.
+    pub fn claim_asset(&self, cx: &mut App) {
+        *cx.default_global::<ImageAssetClaims>()
+            .0
+            .entry(self.id)
+            .or_default() += 1;
+    }
+
+    /// Releases a claim from [`Self::claim_asset`], and removes the decoded asset once no
+    /// claims remain.
+    pub fn release_asset(self: Arc<Self>, cx: &mut App) {
+        let claims = &mut cx.default_global::<ImageAssetClaims>().0;
+        match claims.get_mut(&self.id) {
+            Some(count) if *count > 1 => *count -= 1,
+            _ => {
+                claims.remove(&self.id);
+                self.remove_asset(cx);
+            }
+        }
     }
 
     /// Use the GPUI `use_asset` API to make this image renderable

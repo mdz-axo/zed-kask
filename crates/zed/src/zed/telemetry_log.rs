@@ -413,13 +413,14 @@ impl TelemetryLogView {
                                 selection_background_color,
                                 syntax: syntax.clone(),
                                 code_block_overflow_x_scroll: expanded,
-                                code_block: StyleRefinement {
-                                    text: TextStyleRefinement {
+                                code_block: {
+                                    let mut style = StyleRefinement::default();
+                                    style.text = TextStyleRefinement {
                                         font_family: Some(buffer_font_family.clone()),
                                         font_size: Some((base_size * 0.8).into()),
                                         ..Default::default()
-                                    },
-                                    ..Default::default()
+                                    };
+                                    style
                                 },
                                 ..Default::default()
                             },

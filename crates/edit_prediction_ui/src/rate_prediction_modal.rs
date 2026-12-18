@@ -946,15 +946,16 @@ impl RatePredictionsModal {
                                 MarkdownStyle {
                                     base_text_style: window.text_style(),
                                     syntax: cx.theme().syntax().clone(),
-                                    code_block: StyleRefinement {
-                                        text: TextStyleRefinement {
+                                    code_block: {
+                                        let mut style = StyleRefinement::default();
+                                        style.text = TextStyleRefinement {
                                             font_family: Some(
                                                 theme_settings.buffer_font.family.clone(),
                                             ),
                                             font_size: Some(buffer_font_size.into()),
                                             ..Default::default()
-                                        },
-                                        padding: EdgesRefinement {
+                                        };
+                                        style.padding = EdgesRefinement {
                                             top: Some(DefiniteLength::Absolute(
                                                 AbsoluteLength::Pixels(px(8.)),
                                             )),
@@ -967,25 +968,25 @@ impl RatePredictionsModal {
                                             bottom: Some(DefiniteLength::Absolute(
                                                 AbsoluteLength::Pixels(px(8.)),
                                             )),
-                                        },
-                                        margin: EdgesRefinement {
+                                        };
+                                        style.margin = EdgesRefinement {
                                             top: Some(Length::Definite(px(8.).into())),
                                             left: Some(Length::Definite(px(0.).into())),
                                             right: Some(Length::Definite(px(0.).into())),
                                             bottom: Some(Length::Definite(px(12.).into())),
-                                        },
-                                        border_style: Some(BorderStyle::Solid),
-                                        border_widths: EdgesRefinement {
+                                        };
+                                        style.border_style = Some(BorderStyle::Solid);
+                                        style.border_widths = EdgesRefinement {
                                             top: Some(AbsoluteLength::Pixels(px(1.))),
                                             left: Some(AbsoluteLength::Pixels(px(1.))),
                                             right: Some(AbsoluteLength::Pixels(px(1.))),
                                             bottom: Some(AbsoluteLength::Pixels(px(1.))),
-                                        },
-                                        border_color: Some(cx.theme().colors().border_variant),
-                                        background: Some(
-                                            cx.theme().colors().editor_background.into(),
-                                        ),
-                                        ..Default::default()
+                                        };
+                                        style.border_color =
+                                            Some(cx.theme().colors().border_variant);
+                                        style.background =
+                                            Some(cx.theme().colors().editor_background.into());
+                                        style
                                     },
                                     ..Default::default()
                                 },

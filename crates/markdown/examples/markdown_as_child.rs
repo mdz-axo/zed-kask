@@ -32,14 +32,15 @@ pub fn main() {
         Assets.load_fonts(cx).unwrap();
 
         cx.activate(true);
-        cx.open_window(WindowOptions::default(), |_, cx| {
+        if let Err(error) = cx.open_window(WindowOptions::default(), |_, cx| {
             cx.new(|cx| {
                 let markdown = cx.new(|cx| Markdown::new(MARKDOWN_EXAMPLE.into(), None, None, cx));
 
                 HelloWorld { markdown }
             })
-        })
-        .detach_and_log_err(cx);
+        }) {
+            eprintln!("failed to open markdown example: {error:#}");
+        }
     });
 }
 struct HelloWorld {
@@ -54,19 +55,20 @@ impl Render for HelloWorld {
                 color: cx.theme().colors().text,
                 ..Default::default()
             },
-            code_block: StyleRefinement {
-                text: gpui::TextStyleRefinement {
+            code_block: {
+                let mut style = StyleRefinement::default();
+                style.text = gpui::TextStyleRefinement {
                     font_family: Some("Zed Mono".into()),
                     background_color: Some(cx.theme().colors().editor_background),
                     ..Default::default()
-                },
-                margin: gpui::EdgesRefinement {
+                };
+                style.margin = gpui::EdgesRefinement {
                     top: Some(Length::Definite(rems(4.).into())),
                     left: Some(Length::Definite(rems(4.).into())),
                     right: Some(Length::Definite(rems(4.).into())),
                     bottom: Some(Length::Definite(rems(4.).into())),
-                },
-                ..Default::default()
+                };
+                style
             },
             inline_code: gpui::TextStyleRefinement {
                 font_family: Some("Zed Mono".into()),

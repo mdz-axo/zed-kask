@@ -1718,7 +1718,7 @@ fn open_about_window(cx: &mut App) {
         },
     );
     cx.spawn(async move |cx| {
-        let result = open_window.await;
+        let result = open_window;
         cx.update(|cx| {
             cx.remove_global::<PendingAboutWindow>();
         });

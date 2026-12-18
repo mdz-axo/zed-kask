@@ -3633,7 +3633,7 @@ mod tests {
             })
         });
         cx.run_until_parked();
-        let window = gpui::block_on(open_window).expect("open menu window");
+        let window = open_window.expect("open menu window");
         let menu = window.root(cx).expect("menu root");
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         let focus_events = Rc::new(Cell::new(0));

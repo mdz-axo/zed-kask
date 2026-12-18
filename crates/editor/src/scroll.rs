@@ -287,7 +287,8 @@ impl ScrollManager {
         delta: &mut gpui::Point<Pixels>,
         touch_phase: TouchPhase,
     ) {
-        self.ongoing.filter(delta, touch_phase);
+        self.ongoing
+            .filter(delta, touch_phase, std::time::Instant::now());
     }
 
     pub fn scroll_position(

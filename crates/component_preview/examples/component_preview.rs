@@ -3,9 +3,7 @@
 //! Run with: `cargo run -p component_preview --example component_preview"`
 use assets::Assets;
 use fs::RealFs;
-use gpui::{
-    AppContext as _, Bounds, KeyBinding, TaskExt as _, WindowBounds, WindowOptions, actions, size,
-};
+use gpui::{AppContext as _, Bounds, KeyBinding, WindowBounds, WindowOptions, actions, size};
 
 use client::{Client, UserStore};
 use language::LanguageRegistry;
@@ -83,7 +81,7 @@ fn main() {
         let size = size(px(1200.), px(800.));
         let bounds = Bounds::centered(None, size, cx);
 
-        cx.open_window(
+        if let Err(error) = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
@@ -148,8 +146,9 @@ fn main() {
                     workspace
                 }
             },
-        )
-        .detach_and_log_err(cx);
+        ) {
+            eprintln!("failed to open component preview: {error:#}");
+        }
 
         cx.activate(true);
     });

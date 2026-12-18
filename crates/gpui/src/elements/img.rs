@@ -34,6 +34,7 @@ use super::{Stateful, StatefulInteractiveElement};
 pub const LOADING_DELAY: Duration = Duration::from_millis(200);
 
 // zed-kask: D127
+/// The maximum number of bytes accepted for a remote image.
 pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_REMOTE_IMAGE_BYTES: u64 = MAX_IMAGE_BYTES;
 
