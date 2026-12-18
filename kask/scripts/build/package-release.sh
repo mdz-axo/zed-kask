@@ -4,8 +4,9 @@
 # The archive contains the production `release` zed-kask binary, every
 # MCP server on the `release-mcp` profile, the icons/desktop assets the
 # installer needs, the binary installer scripts, corpus registry manifests,
-# and a SHA-256 checksum. It is the artifact the GitHub release workflow
-# uploads and the binary installer downloads.
+# generated third-party license attribution, and a SHA-256 checksum. It is
+# the artifact the GitHub release workflow uploads and the binary installer
+# downloads.
 #
 # Usage:
 #   bash kask/scripts/build/package-release.sh --version 0.42.3
@@ -171,6 +172,12 @@ for binary in "$root/bin/"*; do
     strip "$binary"
 done
 
+log "Generating third-party license attribution..."
+# assets/licenses.md is generated and gitignored; a clean release checkout
+# does not carry it. Generate it from the exact dependency graph being
+# packaged so the archive never ships stale or missing attribution.
+(cd "$repo_root" && bash script/generate-licenses "$repo_root/assets/licenses.md")
+
 log "Staging assets and installer..."
 cp -R "$repo_root/kask/assets/icons" "$root/kask/assets/"
 cp "$repo_root/crates/zed/RELEASE_CHANNEL" "$root/crates/zed/RELEASE_CHANNEL"
@@ -207,6 +214,7 @@ cat > "$root/README.release.md" <<EOF
 Contents:
 - bin/zed-kask — the editor
 - bin/hkask-mcp-* — the ${#mcp_servers[@]} built-in MCP servers
+- THIRD-PARTY-LICENSES.md — generated dependency license attribution
 - kask/assets/icons — application icons
 - install.sh and kask/scripts/build/install.sh — install this extracted archive
 - README.md — the full release and install documentation
