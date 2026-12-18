@@ -10,6 +10,7 @@
 //! the bare model id, not the prefixed form.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures::AsyncReadExt;
 use hkask_inference::openai_compat::{build_embedding_request_body, parse_embedding_response};
@@ -217,8 +218,30 @@ struct EmbedRequest {
     texts: Vec<String>,
     /// Output width to request from MRL-capable models; `None` = native.
     dimensions: Option<u32>,
+    /// Admission permit acquired before enqueue. Holding it in the request
+    /// bounds queued payloads as well as in-flight HTTP calls.
+    permit: tokio::sync::OwnedSemaphorePermit,
+    /// In-flight gauge released when the request is answered or dropped.
+    in_flight: InFlightGuard,
     /// Reply channel.
     reply: oneshot::Sender<Result<EmbeddingBatch, EmbeddingGenerationError>>,
+}
+
+/// Counts an admitted embedding request until its receiver finishes or drops
+/// it. The gauge is the deterministic seam for the admission bound.
+struct InFlightGuard(Arc<AtomicUsize>);
+
+impl InFlightGuard {
+    fn new(counter: &Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(counter))
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Embedding generation port over OpenAI-compatible provider credentials.
@@ -229,6 +252,11 @@ struct EmbedRequest {
 #[derive(Clone)]
 pub struct LanguageModelEmbeddingPort {
     tx: mpsc::UnboundedSender<EmbedRequest>,
+    /// Admission permit source. `embed_with_dimensions` acquires one before
+    /// enqueue, so at most `max_concurrency` requests can be queued/running.
+    admission: Arc<tokio::sync::Semaphore>,
+    /// Requests admitted but not yet answered or dropped.
+    in_flight: Arc<AtomicUsize>,
     bound_provider_id: Option<&'static str>,
 }
 
@@ -257,28 +285,25 @@ impl LanguageModelEmbeddingPort {
         let (tx, mut rx) = mpsc::unbounded_channel::<EmbedRequest>();
         let provider = credentials.provider;
         let api_key = credentials.api_key;
-        let concurrency = Arc::new(tokio::sync::Semaphore::new(max_concurrency.max(1)));
+        let admission = Arc::new(tokio::sync::Semaphore::new(max_concurrency.max(1)));
+        let in_flight = Arc::new(AtomicUsize::new(0));
 
         // The receiver runs on the tokio runtime — no GPUI access needed. Each
-        // request is dispatched as its own spawned task gated by `concurrency`;
-        // the permit is held for the task's lifetime and released on drop. A
-        // dropped caller reply is detected at send time, after the accepted
-        // work completes — cancellation cannot reverse work already sent.
+        // request is dispatched as its own spawned task. Admission happened
+        // before enqueue: the caller holds an owned permit in the request, so
+        // the receiver can never queue an unbounded set of payloads waiting
+        // for HTTP capacity. The permit is released when the work finishes.
         tokio_handle.spawn({
             let tokio_handle = tokio_handle.clone();
             async move {
                 while let Some(req) = rx.recv().await {
                     let http_client = http_client.clone();
                     let api_key = api_key.clone();
-                    let concurrency = concurrency.clone();
                     tokio_handle.spawn(async move {
+                        let _in_flight = req.in_flight;
+                        let _permit = req.permit;
                         let api_url = provider.api_url;
                         let result = async move {
-                            let _permit = concurrency.acquire().await.map_err(|e| {
-                                EmbeddingGenerationError::Connection(format!(
-                                    "embedding concurrency semaphore closed: {e}"
-                                ))
-                            })?;
                             let (requested_provider, model_id) =
                                 req.model.split_once('/').ok_or_else(|| {
                                     EmbeddingGenerationError::InvalidRequest(
@@ -383,8 +408,17 @@ impl LanguageModelEmbeddingPort {
 
         Self {
             tx,
+            admission,
+            in_flight,
             bound_provider_id: Some(provider.id),
         }
+    }
+
+    /// Requests admitted but not yet answered or dropped.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::SeqCst)
     }
 
     /// Whether this port is bound to the provider named by `model` (e.g.
@@ -408,6 +442,8 @@ impl LanguageModelEmbeddingPort {
         drop(_rx);
         Self {
             tx,
+            admission: Arc::new(tokio::sync::Semaphore::new(1)),
+            in_flight: Arc::new(AtomicUsize::new(0)),
             bound_provider_id: None,
         }
     }
@@ -475,6 +511,8 @@ impl LanguageModelEmbeddingPort {
         });
         Self {
             tx,
+            admission: Arc::new(tokio::sync::Semaphore::new(1)),
+            in_flight: Arc::new(AtomicUsize::new(0)),
             bound_provider_id: None,
         }
     }
@@ -507,11 +545,24 @@ impl LanguageModelEmbeddingPort {
             return Err(EmbeddingGenerationError::EmptyResponse);
         }
         let (tx_reply, rx_reply) = oneshot::channel();
+        let permit = self
+            .admission
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|error| {
+                EmbeddingGenerationError::Connection(format!(
+                    "embedding admission semaphore closed: {error}"
+                ))
+            })?;
+        let in_flight = InFlightGuard::new(&self.in_flight);
         self.tx
             .send(EmbedRequest {
                 model: model.to_string(),
                 texts: texts.to_vec(),
                 dimensions,
+                permit,
+                in_flight,
                 reply: tx_reply,
             })
             .map_err(|e| {
@@ -719,5 +770,90 @@ mod tests {
             "concurrent embeds must overlap; max in-flight was {}",
             max_in_flight.load(Ordering::SeqCst)
         );
+    }
+
+    /// expect: with `max_concurrency = 1`, only one payload is admitted
+    /// while its HTTP call is blocked. The other callers wait before
+    /// enqueue, so queued payloads cannot grow without bound.
+    /// pre: a fake HTTP client whose first call blocks on a closed gate;
+    /// four caller tasks.
+    /// post: exactly one request is in flight until the gate opens; all four
+    /// then complete.
+    #[tokio::test]
+    async fn embedding_admission_is_bounded_before_enqueue() {
+        const MAX_CONCURRENCY: usize = 1;
+        const CALLERS: usize = 4;
+
+        let provider = crate::INFERENCE_PROVIDERS
+            .first()
+            .expect("at least one embedding provider");
+        let http_started = Arc::new(AtomicUsize::new(0));
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let http_client = http_client::FakeHttpClient::create({
+            let http_started = http_started.clone();
+            let gate = gate.clone();
+            move |_| {
+                let http_started = http_started.clone();
+                let gate = gate.clone();
+                async move {
+                    http_started.fetch_add(1, Ordering::SeqCst);
+                    let _permit = gate.acquire().await.expect("gate semaphore stays open");
+                    Ok(http_client::Response::builder()
+                        .status(200)
+                        .body(AsyncBody::from_bytes(
+                            br#"{"data":[{"embedding":[1.0,0.0]}]}"#.to_vec().into(),
+                        ))?)
+                }
+            }
+        });
+        let port = LanguageModelEmbeddingPort::new(
+            crate::ResolvedEmbeddingCredentials {
+                provider,
+                api_key: "fixture-key".into(),
+            },
+            http_client,
+            tokio::runtime::Handle::current(),
+            MAX_CONCURRENCY,
+        );
+        let model = format!("{}/organization/embedding", provider.id);
+
+        let mut callers = Vec::new();
+        for _ in 0..CALLERS {
+            let port = port.clone();
+            let model = model.clone();
+            callers.push(tokio::spawn(async move {
+                let texts = ["source text".to_string()];
+                port.embed_with_identity(&model, &texts).await
+            }));
+        }
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while http_started.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the first HTTP call starts");
+        // Let every caller run: the old unbounded admission would enqueue
+        // them all here.
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            port.in_flight(),
+            1,
+            "only one request may be enqueued while max_concurrency=1"
+        );
+        assert_eq!(http_started.load(Ordering::SeqCst), 1);
+
+        gate.add_permits(CALLERS);
+        for caller in callers {
+            let batch = caller
+                .await
+                .expect("caller task joins")
+                .expect("embedding succeeds");
+            assert_eq!(batch.vectors, vec![vec![1.0, 0.0]]);
+        }
+        assert_eq!(port.in_flight(), 0, "finished requests release the gauge");
     }
 }
