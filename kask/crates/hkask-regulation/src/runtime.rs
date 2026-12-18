@@ -162,6 +162,7 @@ pub struct StoredSkillSpan {
 #[derive(Debug)]
 pub(crate) struct SkillSpanStore {
     spans: HashMap<String, VecDeque<StoredSkillSpan>>,
+    last_seen: HashMap<String, Instant>,
     max_history: usize,
 }
 
@@ -169,6 +170,7 @@ impl Default for SkillSpanStore {
     fn default() -> Self {
         Self {
             spans: HashMap::new(),
+            last_seen: HashMap::new(),
             max_history: crate::set_points::DEFAULT_MAX_SKILL_SPAN_HISTORY,
         }
     }
@@ -182,17 +184,34 @@ impl SkillSpanStore {
     pub(crate) fn with_capacity(max_history: usize) -> Self {
         Self {
             spans: HashMap::new(),
+            last_seen: HashMap::new(),
             max_history,
         }
     }
 
     pub(crate) fn record(&mut self, span: StoredSkillSpan) {
+        self.prune_idle();
         let key = Self::key(&span.skill_id, span.phase);
+        self.last_seen.insert(key.clone(), Instant::now());
         let deque = self.spans.entry(key).or_default();
         if deque.len() >= self.max_history {
             deque.pop_front();
         }
         deque.push_back(span);
+    }
+
+    fn prune_idle(&mut self) {
+        let ttl = idle_key_ttl();
+        let stale: Vec<String> = self
+            .last_seen
+            .iter()
+            .filter(|(_, seen)| seen.elapsed() > ttl)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in stale {
+            self.last_seen.remove(&key);
+            self.spans.remove(&key);
+        }
     }
 
     pub(crate) fn query(&self, skill_id: &str, phase: SkillPhase) -> Vec<StoredSkillSpan> {
@@ -209,6 +228,11 @@ impl SkillSpanStore {
     pub(crate) fn skill_ids_with_phase(&self, phase: SkillPhase) -> Vec<String> {
         self.spans
             .keys()
+            .filter(|key| {
+                self.last_seen
+                    .get(*key)
+                    .is_none_or(|seen| seen.elapsed() <= idle_key_ttl())
+            })
             .filter_map(|key| {
                 key.split_once(':')
                     .filter(|(_, p)| *p == phase.as_str())
@@ -224,6 +248,14 @@ impl SkillSpanStore {
 
 /// Current observation window for variety, outcomes, and advice evidence (1 minute).
 pub const OBSERVATION_WINDOW_SECS: u64 = 60;
+
+/// Idle domain/skill keys are evicted after this many observation windows
+/// without a write. A returning domain/skill is recreated on its next record.
+const IDLE_KEY_WINDOWS: u32 = 10;
+
+fn idle_key_ttl() -> Duration {
+    Duration::from_secs(OBSERVATION_WINDOW_SECS.saturating_mul(u64::from(IDLE_KEY_WINDOWS)))
+}
 
 /// Variety counter for tracking state diversity in a domain.
 ///
@@ -299,6 +331,10 @@ impl VarietyTracker {
         self.ema = (1.0 - ALPHA) * self.ema + ALPHA * current;
         self.counts.clear();
         self.window_start = Instant::now();
+    }
+
+    pub(crate) fn is_idle(&self) -> bool {
+        self.window_start.elapsed() > idle_key_ttl()
     }
 }
 
@@ -428,6 +464,10 @@ impl OutcomeTracker {
     pub(crate) fn window_live(&self) -> bool {
         self.window_start.elapsed() < self.window_duration
     }
+
+    pub(crate) fn is_idle(&self) -> bool {
+        self.window_start.elapsed() > idle_key_ttl()
+    }
 }
 
 /// One domain's outcome-tracker state, serialized into the tool-reliability
@@ -488,6 +528,12 @@ impl VarietyMonitor {
 
     pub(crate) fn counter(&mut self, domain: &str) -> &mut VarietyTracker {
         self.counters.entry(domain.to_string()).or_default()
+    }
+
+    /// Drop domain keys that have seen no write for several observation
+    /// windows. Idle is not a deficit, and a returning domain is recreated.
+    pub(crate) fn prune_idle(&mut self) {
+        self.counters.retain(|_, tracker| !tracker.is_idle());
     }
 
     /// Get variety count for a domain.
@@ -952,6 +998,7 @@ impl RegulationLedger {
     pub async fn record_outcome(&self, domain: &str, success: bool, error_kind: Option<&str>) {
         {
             let mut state = self.state.write().await;
+            state.outcome.retain(|_, tracker| !tracker.is_idle());
             let tracker = state.outcome.entry(domain.to_string()).or_default();
             if success {
                 tracker.record_success();
@@ -1034,6 +1081,7 @@ impl RegulationLedger {
     pub async fn increment_variety(&self, domain: &str, state_name: &str) {
         {
             let mut state = self.state.write().await;
+            state.tracker.prune_idle();
             state.tracker.counter(domain).increment(state_name);
         }
         self.check_variety(domain).await;

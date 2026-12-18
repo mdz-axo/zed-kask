@@ -10,6 +10,49 @@ async fn success_rate(ledger: &RegulationLedger, domain: &str) -> Option<f64> {
         .and_then(|snapshot| snapshot.success_rate)
 }
 
+/// Idle domain keys are evicted so a long-running ledger does not keep every
+/// domain or skill it has ever seen. A returning key is recreated on write.
+#[test]
+fn idle_domain_and_skill_keys_are_evicted() {
+    let mut monitor = VarietyMonitor::new();
+    monitor.counter("idle-domain").increment("state");
+    monitor
+        .counters
+        .get_mut("idle-domain")
+        .expect("tracked")
+        .window_start = Instant::now() - idle_key_ttl() - Duration::from_secs(1);
+    monitor.prune_idle();
+    assert!(monitor.counters.is_empty());
+
+    let mut outcome = OutcomeTracker::new();
+    outcome.record_success();
+    outcome.window_start = Instant::now() - idle_key_ttl() - Duration::from_secs(1);
+    assert!(outcome.is_idle());
+
+    let mut spans = SkillSpanStore::with_capacity(4);
+    spans.record(StoredSkillSpan {
+        skill_id: "idle-skill".to_string(),
+        phase: SkillPhase::Outcome,
+        payload: serde_json::json!({"success": true}),
+    });
+    let key = SkillSpanStore::key("idle-skill", SkillPhase::Outcome);
+    spans.last_seen.insert(
+        key.clone(),
+        Instant::now() - idle_key_ttl() - Duration::from_secs(1),
+    );
+    spans.record(StoredSkillSpan {
+        skill_id: "active-skill".to_string(),
+        phase: SkillPhase::Outcome,
+        payload: serde_json::json!({"success": true}),
+    });
+    assert!(!spans.spans.contains_key(&key));
+    assert!(
+        spans
+            .spans
+            .contains_key(&SkillSpanStore::key("active-skill", SkillPhase::Outcome))
+    );
+}
+
 /// `record_skill_feedback` is model-mediated: its payload must say so and
 /// carry an optional verdict reference, while the legacy constructor keeps
 /// the original `{accepted, note}` shape.
