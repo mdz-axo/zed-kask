@@ -107,6 +107,16 @@ impl CredentialsProvider for KeychainCredentialsProvider {
                     );
                     None
                 }
+                Err(hkask_keystore::KeychainError::Busy { key }) => {
+                    log::warn!(
+                        "Keychain read for credential at {} ({key}) was refused because the \
+                         keychain queue is full; the key may exist but is temporarily unreachable",
+                        url
+                    );
+                    return Err(anyhow::anyhow!(
+                        "the keychain queue is full for {key}; retry after it drains"
+                    ));
+                }
             }
             .filter(|s| !s.is_empty());
             if let Some(secret) = secret {
@@ -196,6 +206,26 @@ mod tests {
             assert!(provider.contains(operation), "{operation} must be awaited");
         }
         assert!(!provider.contains("background_spawn("));
+    }
+
+    #[test]
+    fn busy_is_a_failed_read_not_an_absent_credential() {
+        let source = include_str!("zed_credentials_provider.rs");
+        let busy_arm = source
+            .split("Err(hkask_keystore::KeychainError::Busy")
+            .nth(1)
+            .expect("the Busy arm must exist")
+            .split("            }\n            .filter")
+            .next()
+            .expect("the Busy arm has a body");
+        assert!(
+            busy_arm.contains("return Err("),
+            "Busy must preserve a failed read, not collapse to Ok(None)"
+        );
+        assert!(
+            !busy_arm.contains("None"),
+            "Busy must not be reported as credential absence"
+        );
     }
 
     #[test]
