@@ -1222,7 +1222,12 @@ dependencies = [
  "ardia-engine",
  "ardia-state",
  "ardia-ui",
+ "fs",
  "gpui",
+ "project",
+ "settings",
+ "theme",
+ "theme_settings",
  "workspace",
 ]
 

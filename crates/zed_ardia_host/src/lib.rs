@@ -46,6 +46,28 @@ struct Running {
     host: Rc<host_loop::TableLoop>,
 }
 
+#[cfg(target_os = "linux")]
+impl Running {
+    fn release(&mut self) {
+        self.engine.stop();
+        let cancelled =
+            ardia_engine::abi::cancel_host_replies() + ardia_engine::abi::cancel_service_replies();
+        if cancelled > 0 {
+            log::info!("{cancelled} engine calls were still waiting when the app stopped");
+        }
+        self.host.stop();
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        if catch_unwind(AssertUnwindSafe(|| self.release())).is_err() {
+            log::error!("the Ardia engine host panicked while releasing its resources");
+        }
+    }
+}
+
 #[cfg(not(target_os = "linux"))]
 struct Running;
 
@@ -116,6 +138,13 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
     });
     let app = attached_linux_application(host.clone())?;
     let engine = Arc::new(unsafe { linux::from_api(api) }?);
+    // Install the owner before any fallible setup after engine launch. Every
+    // later `?` drops it, so startup failures cannot leak the engine or host
+    // loop; the successful path moves it into RUNNING for ArdiaAppStop.
+    let running = Running {
+        engine: engine.clone(),
+        host,
+    };
 
     let data_dir = paths::data_dir().join("ardia-browser");
     std::fs::create_dir_all(&data_dir)?;
@@ -133,7 +162,7 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
         })?
         .window
         .ok_or_else(|| anyhow::anyhow!("the browser opened no window"))?;
-    let engine_for_ui: Arc<dyn BrowserEngine> = engine.clone();
+    let engine_for_ui: Arc<dyn BrowserEngine> = engine;
     let coordinator = AppCoordinator::new(
         store,
         engine_for_ui,
@@ -147,27 +176,34 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
         let _ = wakes_tx.unbounded_send(());
     });
     coordinator.start();
-    let coordinator_for_pump = coordinator.clone();
+    // The coordinator owns the waker, which owns the sender. A strong
+    // coordinator reference in the pump would keep that sender alive for as
+    // long as the task runs, so the channel would never close and the pump
+    // could not finish after the app drops.
+    let coordinator_for_pump = Arc::downgrade(&coordinator);
     let host_ui: Arc<dyn UiHost> = coordinator;
     let browser = ardia_browser::ArdiaBrowserHost::new(host_ui, window_id);
 
     zed::run_hosted(app, browser);
     let mut wakes_rx = wakes_rx;
-    let _ = zed::with_hosted_app(move |cx| {
-        let coordinator = coordinator_for_pump.clone();
+    let hosted = zed::with_hosted_app(move |cx| {
         cx.spawn(async move |_cx| {
             use futures::StreamExt as _;
             while wakes_rx.next().await.is_some() {
+                let Some(coordinator) = coordinator_for_pump.upgrade() else {
+                    break;
+                };
                 coordinator.pump();
             }
         })
         .detach();
     });
+    if !hosted {
+        zed::stop_hosted();
+        anyhow::bail!("the embedded GPUI application stopped before its browser pump was wired");
+    }
     RUNNING.with_borrow_mut(|slot| {
-        *slot = Some(Running {
-            engine,
-            host: host.clone(),
-        });
+        *slot = Some(running);
     });
     Ok(())
 }
@@ -180,21 +216,5 @@ unsafe fn start(_api: *const ArdiaEngineApi) -> anyhow::Result<()> {
 fn tear_down() {
     stop_hosted();
     let running = RUNNING.with(|slot| slot.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
-    if let Some(running) = running {
-        release(running);
-    }
+    drop(running);
 }
-
-#[cfg(target_os = "linux")]
-fn release(running: Running) {
-    running.engine.stop();
-    let cancelled =
-        ardia_engine::abi::cancel_host_replies() + ardia_engine::abi::cancel_service_replies();
-    if cancelled > 0 {
-        log::info!("{cancelled} engine calls were still waiting when the app stopped");
-    }
-    running.host.stop();
-}
-
-#[cfg(not(target_os = "linux"))]
-fn release(_running: Running) {}

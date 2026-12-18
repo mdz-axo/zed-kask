@@ -49,6 +49,12 @@ const KASK_CREDENTIAL_NAMESPACE: &str = "kask://credentials";
 /// behind a wedged operation fails inside the same bounded window.
 const KEYCHAIN_READ_TIMEOUT_SECS: u64 = 5;
 
+/// Explicit stack budget for every keychain worker. The hosted debug build
+/// faulted inside async-std's timeout path while on the default stack; one
+/// named budget gives the sync, async, and test workers the same headroom.
+/// A real hosted launch remains the verifying oracle.
+const KEYCHAIN_WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
+
 /// The process-wide keychain lane: one keychain operation in flight at a
 /// time, handed off strictly in arrival order.
 ///
@@ -186,6 +192,7 @@ where
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("hkask-keystore-keychain".to_string())
+        .stack_size(KEYCHAIN_WORKER_STACK_BYTES)
         .spawn(move || {
             let queued_at = std::time::Instant::now();
             let _hold = lane().acquire_hold();
@@ -232,6 +239,7 @@ where
     let (reply, receive) = async_std::channel::bounded(1);
     std::thread::Builder::new()
         .name("hkask-keystore-keychain".to_string())
+        .stack_size(KEYCHAIN_WORKER_STACK_BYTES)
         .spawn(move || {
             let queued_at = std::time::Instant::now();
             let _hold = lane().acquire_hold();
@@ -468,6 +476,7 @@ where
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("hkask-keystore-keychain".to_string())
+        .stack_size(KEYCHAIN_WORKER_STACK_BYTES)
         .spawn(move || {
             let result = async_std::task::block_on(future);
             let _ = tx.send(result);

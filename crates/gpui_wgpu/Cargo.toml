@@ -56,3 +56,6 @@ wgpu = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767
 gpui = { path = "../gpui", default-features = false, features = ["bench-support"] }
 image = { version = "0.25.1", default-features = false }
 naga = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007", features = ["wgsl-in"] }
+
+[lints.cargo]
+missing_lints_inheritance = "allow"
