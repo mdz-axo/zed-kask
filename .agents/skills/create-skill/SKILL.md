@@ -294,7 +294,15 @@ Generate the skill artifacts:
      scaffold carrying either defect is a scaffold defect: fix before
      Phase 4.
    - The expected JSON output shape.
-3. **Pre-check before handing over:** verify naming rules and Registry Templates row parity in `lisp_eval` gate **`CS-1`**:
+3. **Run-output contract** in the generated SKILL.md: name its durable
+   companion resources and their consumers; write run output only under the
+   effective `{artifacts_dir}/skills/<name>/{date}-{run}/` with
+   `manifest.json`; and clean temporary state before reporting done. Never
+   write run output into `.agents/skills/`, `{data_dir}/skills/`, the
+   artifacts root, or a skill's source `references/` folder. Point to
+   `kask/docs/architecture/standardized-artifact-storage.md`; do not copy its
+   full layout.
+4. **Pre-check before handing over:** verify naming rules and Registry Templates row parity in `lisp_eval` gate **`CS-1`**:
    - form:
      ```lisp
      (begin
@@ -512,6 +520,7 @@ is checkably wrong.
 
 1. **Mechanical checks (D).** Run via `terminal` and count the findings
    that name the new skill or its templates:
+   - `bash kask/scripts/check-skill-artifact-hygiene.sh`
    - `bash kask/scripts/audit/skill-corpus-prescreen.sh`
    - `bash kask/scripts/audit/skill-corpus-contract-audit.sh`
    - `bash kask/scripts/audit/skill-corpus-callsite-audit.sh`
