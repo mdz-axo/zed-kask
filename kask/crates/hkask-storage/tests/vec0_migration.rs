@@ -174,3 +174,48 @@ fn explicit_migration_requires_the_exclusive_maintenance_lease() -> anyhow::Resu
     );
     Ok(())
 }
+
+#[test]
+fn migration_validates_row_widths_without_a_rust_side_table_copy() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("bad-width-legacy.db");
+    let path_str = path.to_str().expect("utf-8 test path");
+    let dim = hkask_storage::embedding_dim();
+    {
+        let database = hkask_storage::Database::open(path_str, PASSPHRASE)?;
+        let pool = database.sqlite_pool()?;
+        let connection = pool.get()?;
+        connection.execute_batch("DROP TABLE vec_embeddings;")?;
+        // A plain table lets the test plant a malformed blob the vec0
+        // virtual table would reject at insert time.
+        connection.execute_batch(
+            "CREATE TABLE vec_embeddings (rowid INTEGER PRIMARY KEY, embedding BLOB);",
+        )?;
+        connection.execute(
+            "INSERT INTO vec_embeddings (rowid, embedding) VALUES (41, ?1)",
+            params![vec![0u8; dim * 4]],
+        )?;
+        connection.execute(
+            "INSERT INTO vec_embeddings (rowid, embedding) VALUES (42, ?1)",
+            params![vec![0u8; 3]],
+        )?;
+    }
+
+    let error = hkask_storage::migrate_vec0_to_int8(path_str, PASSPHRASE)
+        .expect_err("a short float32 row must fail validation");
+    match error {
+        hkask_storage::Vec0MigrationError::ByteLength {
+            rowid,
+            actual,
+            expected,
+            dim: error_dim,
+        } => {
+            assert_eq!(rowid, 42);
+            assert_eq!(actual, 3);
+            assert_eq!(expected, dim * 4);
+            assert_eq!(error_dim, dim);
+        }
+        other => panic!("expected ByteLength, got {other:?}"),
+    }
+    Ok(())
+}
