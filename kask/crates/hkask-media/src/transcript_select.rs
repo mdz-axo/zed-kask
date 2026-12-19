@@ -103,7 +103,7 @@ pub enum SelectionError {
 }
 
 /// Maximum render-only tail handle, in seconds.
-pub const MAX_TAIL_HANDLE_SECS: f32 = 5.0;
+const MAX_TAIL_HANDLE_SECS: f32 = 5.0;
 
 /// Extend only the final derived render range by the optional handle.
 /// Semantic EDL word ranges and transcript timings are never touched.

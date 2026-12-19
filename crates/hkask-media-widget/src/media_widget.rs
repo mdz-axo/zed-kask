@@ -2746,7 +2746,7 @@ pub(crate) mod tests {
 
     /// expect: A foreground stall longer than VISIBILITY_GRACE does not suspend
     /// a visible player. The same stall starves the render heartbeat, so a
-    /// delayed tick gets one render opportunity before suspension is allowed.
+    /// delayed tick opens a bounded recheck window before suspension is allowed.
     /// [P1] Motivating: A busy editor must not stop visible playback.
     /// pre: a mounted, visibility-managed widget playing a video with audio.
     /// post: after a 400ms foreground stall, playback is still active, the
