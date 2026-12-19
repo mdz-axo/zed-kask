@@ -658,13 +658,12 @@ contract_tests! {
     }
 }
 
-/// Fitness refuses records without runs and with a zero run_count (§P8.3,
-/// §P8.9 step 2). These cases need a registered experiment first, so they
-/// stay as an explicit test rather than the stateless macro table.
+/// Fitness refuses records without runs (§P8.3, §P8.9 step 2). These cases
+/// need a registered experiment first, so they stay as explicit tests rather
+/// than the stateless macro table.
 #[tokio::test]
-async fn fitness_records_require_runs_and_a_positive_run_count() {
+async fn fitness_record_requires_runs() {
     let server = make_server();
-
     let (experiment_id, variant_id) = propose_with_variant(&server, "skill", "v1").await;
     let result = server
         .fitness_record(Parameters(FitnessRecordRequest {
@@ -687,7 +686,11 @@ async fn fitness_records_require_runs_and_a_positive_run_count() {
         },
         result,
     );
+}
 
+#[tokio::test]
+async fn fitness_record_requires_a_positive_run_count() {
+    let server = make_server();
     let (experiment_id, variant_id) = propose_with_variant(&server, "skill", "v2").await;
     let result = server
         .fitness_record(Parameters(FitnessRecordRequest {

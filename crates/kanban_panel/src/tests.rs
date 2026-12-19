@@ -7,49 +7,19 @@ use super::{
     TASK_CREATE_TOOL, TASK_DELETE_TOOL, TASK_SPAWN_TOOL, TASK_UPDATE_TOOL, attach_idempotency_key,
     board_name_cap_error, classify_kanban_fetch_error, is_idempotent_tool, mutation_retry_delay,
     panel_tab_title, pending_board_to_select, refresh_target, selected_identity_from_boards,
-    selection_is_stale, steer_compact_prompt, steer_system_prompt, tasks_should_refetch,
+    selection_is_stale, should_retry_mutation, steer_compact_prompt, steer_system_prompt,
+    tasks_should_refetch,
 };
 use gpui::{AppContext, Entity};
 use hkask_panel_ui::response_is_current;
 use hkask_steer::SteerSurface;
 use hkask_tool_invoker::InvokeError;
-use hkask_tool_invoker::test_support::FakeToolInvoker;
+use hkask_tool_invoker::test_support::install_task_queue;
 use std::collections::HashMap;
 use std::time::Duration;
 use ui::PopoverMenuHandle;
 
 use super::KanbanPanel;
-
-fn install_invoker(
-    invoker: impl hkask_tool_invoker::ToolInvoker + 'static,
-) -> hkask_tool_invoker::ScopedToolInvoker {
-    hkask_tool_invoker::ScopedToolInvoker::install(Some(std::sync::Arc::new(invoker)))
-}
-
-/// Install a task-queue fake whose responses the test settles explicitly, in
-/// the order it chooses (including out of order). Returns the senders and the
-/// RAII invoker guard.
-fn install_task_queue(
-    executor: &gpui::BackgroundExecutor,
-    count: usize,
-) -> (
-    Vec<futures::channel::mpsc::UnboundedSender<Result<String, InvokeError>>>,
-    hkask_tool_invoker::ScopedToolInvoker,
-) {
-    let mut senders = Vec::with_capacity(count);
-    let mut tasks = Vec::with_capacity(count);
-    for index in 0..count {
-        let (tx, mut rx) = futures::channel::mpsc::unbounded();
-        tasks.push(executor.spawn(async move {
-            use futures::StreamExt;
-            rx.next()
-                .await
-                .unwrap_or_else(|| panic!("task sender {index} dropped"))
-        }));
-        senders.push(tx);
-    }
-    (senders, install_invoker(FakeToolInvoker::with_tasks(tasks)))
-}
 
 fn init_test_globals(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
@@ -283,26 +253,18 @@ fn non_object_args_are_reported_rather_than_silently_unprotected() {
 /// widens it only where a server-side key makes the replay safe.
 #[test]
 fn interrupted_is_retryable_only_for_replay_safe_tools() {
-    // Mirrors the guard in `dispatch_mutation`'s retry arm. Kept as one
-    // expression so the test fails if either half of the condition drifts,
-    // rather than asserting each half in isolation (where
-    // `A && B` / `!A || B` shapes can be trivially true).
-    let should_retry = |error: &InvokeError, tool: &str| {
-        error.is_retryable() || (is_idempotent_tool(tool) && error.is_outcome_unknown())
-    };
-
     let interrupted = InvokeError::Interrupted("connection reset".into());
     assert!(
         !interrupted.is_retryable(),
         "the transport-level verdict must stay conservative on its own"
     );
     assert!(
-        should_retry(&interrupted, TASK_CREATE_TOOL),
+        should_retry_mutation(&interrupted, is_idempotent_tool(TASK_CREATE_TOOL)),
         "an interrupted create IS retryable: the shared key makes the server \
          absorb the replay"
     );
     assert!(
-        !should_retry(&interrupted, TASK_UPDATE_TOOL),
+        !should_retry_mutation(&interrupted, is_idempotent_tool(TASK_UPDATE_TOOL)),
         "an interrupted call on an unprotected tool must NOT be retried"
     );
     // A clean failure is never retried, protected or not.
@@ -310,8 +272,14 @@ fn interrupted_is_retryable_only_for_replay_safe_tools() {
         message: "rejected".into(),
         kind: None,
     };
-    assert!(!should_retry(&failed, TASK_CREATE_TOOL));
-    assert!(!should_retry(&failed, TASK_UPDATE_TOOL));
+    assert!(!should_retry_mutation(
+        &failed,
+        is_idempotent_tool(TASK_CREATE_TOOL)
+    ));
+    assert!(!should_retry_mutation(
+        &failed,
+        is_idempotent_tool(TASK_UPDATE_TOOL)
+    ));
 }
 
 // ── Mutation retry policy ─────────────────────────────────────────
@@ -720,13 +688,8 @@ fn externally_deleted_board_must_be_detected_as_stale_selection() {
         mode: "local".into(),
     }];
 
-    // The invariant the fix checks: is the selected id in the list?
-    let selected_still_exists = selected_board_id
-        .as_ref()
-        .is_some_and(|id| fetched_boards.iter().any(|b| &b.board_id == id));
-
     assert!(
-        !selected_still_exists,
+        selection_is_stale(selected_board_id.as_deref(), &fetched_boards),
         "a selected board id that is not in the fetched list is stale \
          and must be cleared — the panel was showing a dead board's widget"
     );
@@ -745,12 +708,8 @@ fn still_existing_board_must_not_be_cleared() {
         mode: "local".into(),
     }];
 
-    let selected_still_exists = selected_board_id
-        .as_ref()
-        .is_some_and(|id| fetched_boards.iter().any(|b| &b.board_id == id));
-
     assert!(
-        selected_still_exists,
+        !selection_is_stale(selected_board_id.as_deref(), &fetched_boards),
         "a selected board id that IS in the fetched list must be kept — \
          clearing it would lose the operator's selection on every refresh"
     );

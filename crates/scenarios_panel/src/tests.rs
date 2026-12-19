@@ -5,7 +5,10 @@ use super::*;
 use crate::model::{EventNodeView, EventTreeView};
 use workspace::item::SerializableItem;
 
-use hkask_tool_invoker::test_support::FakeToolInvoker;
+use hkask_tool_invoker::ToolInvoker;
+use hkask_tool_invoker::test_support::{
+    FakeToolInvoker, InvokeExpectation, check_invoke_result, install_task_queue,
+};
 
 fn fake_with(response: Result<String, hkask_tool_invoker::InvokeError>) -> FakeToolInvoker {
     FakeToolInvoker::with_responder(move |_call| response.clone())
@@ -97,29 +100,16 @@ fn install_invoker(
     hkask_tool_invoker::ScopedToolInvoker::install(Some(Arc::new(invoker)))
 }
 
-/// Install a task-queue fake whose responses the test settles explicitly, in
-/// the order it chooses (including out of order). Returns the senders and the
-/// RAII invoker guard.
-fn install_task_queue(
-    executor: &gpui::BackgroundExecutor,
-    count: usize,
+fn add_effect_panel(
+    cx: &mut gpui::TestAppContext,
 ) -> (
-    Vec<futures::channel::mpsc::UnboundedSender<Result<String, hkask_tool_invoker::InvokeError>>>,
     hkask_tool_invoker::ScopedToolInvoker,
+    Entity<ScenariosPanel>,
+    &mut gpui::VisualTestContext,
 ) {
-    let mut senders = Vec::with_capacity(count);
-    let mut tasks = Vec::with_capacity(count);
-    for index in 0..count {
-        let (tx, mut rx) = futures::channel::mpsc::unbounded();
-        tasks.push(executor.spawn(async move {
-            use futures::StreamExt;
-            rx.next()
-                .await
-                .unwrap_or_else(|| panic!("task sender {index} dropped"))
-        }));
-        senders.push(tx);
-    }
-    (senders, install_invoker(FakeToolInvoker::with_tasks(tasks)))
+    let guard = install_invoker(fake_success_with_failed_followups());
+    let (panel, cx) = add_test_panel(cx);
+    (guard, panel, cx)
 }
 
 fn init_test_globals(cx: &mut gpui::TestAppContext) {
@@ -281,6 +271,25 @@ fn async_response_guards_reject_stale_selection_and_board() {
     assert!(!hkask_panel_ui::response_is_current("b1", 2, Some("b1"), 3));
     assert!(!hkask_panel_ui::response_is_current("b1", 2, Some("b2"), 2));
     assert!(!hkask_panel_ui::response_is_current("b1", 2, None, 2));
+}
+
+#[gpui::test]
+async fn invoke_success_oracle_accepts_the_panel_fake_response(_cx: &mut gpui::TestAppContext) {
+    let fake = FakeToolInvoker::with_responses([Ok(
+        serde_json::json!({"content": {"ok": true}}).to_string()
+    )]);
+    let invoker = fake.clone();
+    let _guard = install_invoker(fake);
+    let result = invoker
+        .invoke_tool(SCENARIOS_SERVER, PROJECT_LIST_TOOL, serde_json::json!({}))
+        .await;
+    let body = check_invoke_result(
+        "panel fake success",
+        "scenario_project_list",
+        &InvokeExpectation::Success { pointer: "/ok" },
+        result,
+    );
+    assert_eq!(body, serde_json::json!(true));
 }
 
 #[gpui::test]
@@ -575,7 +584,7 @@ async fn dispatch_mutation_ignores_a_stale_success_response(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-async fn dispatch_mutation_without_invoker_is_a_noop(cx: &mut gpui::TestAppContext) {
+async fn dispatch_mutation_without_invoker_surfaces_visible_error(cx: &mut gpui::TestAppContext) {
     let _guard = install_invoker(fake_success());
     hkask_tool_invoker::set_tool_invoker(None);
     let (panel, cx) = add_test_panel(cx);
@@ -592,17 +601,23 @@ async fn dispatch_mutation_without_invoker_is_a_noop(cx: &mut gpui::TestAppConte
 
     panel.read_with(cx, |panel, _| {
         assert!(!panel.submitting);
-        assert_eq!(panel.mutation_error, None);
+        assert!(
+            panel
+                .mutation_error
+                .as_deref()
+                .is_some_and(|error| error.contains(hkask_tool_invoker::NOT_WIRED_MESSAGE)),
+            "missing invoker must be visible: {:?}",
+            panel.mutation_error
+        );
         assert_eq!(panel.status_notice, None);
     });
 }
 
 #[gpui::test]
-async fn mutation_success_closures_keep_their_distinct_effects(cx: &mut gpui::TestAppContext) {
-    let _guard = install_invoker(fake_success_with_failed_followups());
-    let (panel, cx) = add_test_panel(cx);
-
-    // delete project: clears last_changes and names the project.
+async fn delete_project_success_clears_last_changes_and_names_project(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_guard, panel, cx) = add_effect_panel(cx);
     panel.update(cx, |panel, _cx| {
         panel.last_changes = Some(7);
         panel.active_form = Some(ActiveScenarioForm::ConfirmDeleteProject {
@@ -625,8 +640,11 @@ async fn mutation_success_closures_keep_their_distinct_effects(cx: &mut gpui::Te
             Some("Deleted scenario project 'P1'.")
         );
     });
+}
 
-    // quantify: clears last_changes and uses the supplied notice.
+#[gpui::test]
+async fn quantify_success_clears_last_changes_and_uses_notice(cx: &mut gpui::TestAppContext) {
+    let (_guard, panel, cx) = add_effect_panel(cx);
     panel.update(cx, |panel, cx| {
         panel.last_changes = Some(8);
         panel.quantify_events(Vec::new(), "Quantified.".into(), cx);
@@ -636,37 +654,11 @@ async fn mutation_success_closures_keep_their_distinct_effects(cx: &mut gpui::Te
         assert_eq!(panel.last_changes, None);
         assert_eq!(panel.status_notice.as_deref(), Some("Quantified."));
     });
+}
 
-    #[gpui::test]
-    async fn delete_event_confirmation_refuses_a_different_project(cx: &mut gpui::TestAppContext) {
-        let (panel, cx) = add_test_panel(cx);
-        cx.update(|window, cx| {
-            panel.update(cx, |panel, cx| {
-                panel.detail = Some(sample_detail());
-                panel.active_form = Some(ActiveScenarioForm::ConfirmDeleteEvent {
-                    project_id: "P2".into(),
-                    event_id: "e1".into(),
-                    event_name: "Event".into(),
-                    dependent_children: Vec::new(),
-                    is_last_event: true,
-                });
-                panel.submit_delete_event(window, cx);
-            });
-        });
-        panel.read_with(cx, |panel, _| {
-            assert!(panel.active_form.is_none());
-            assert!(
-                panel
-                    .mutation_error
-                    .as_deref()
-                    .is_some_and(|error| error.contains("project changed")),
-                "the refusal must be visible: {:?}",
-                panel.mutation_error
-            );
-        });
-    }
-
-    // final-event clear tree: intentionally does not touch last_changes.
+#[gpui::test]
+async fn final_event_clear_tree_preserves_last_changes(cx: &mut gpui::TestAppContext) {
+    let (_guard, panel, cx) = add_effect_panel(cx);
     cx.update(|window, cx| {
         panel.update(cx, |panel, cx| {
             panel.detail = Some(sample_detail());
@@ -690,8 +682,11 @@ async fn mutation_success_closures_keep_their_distinct_effects(cx: &mut gpui::Te
             Some("Deleted final event 'e1'.")
         );
     });
+}
 
-    // indicators: conditional form close and detail refresh.
+#[gpui::test]
+async fn indicator_update_closes_form_and_uses_notice(cx: &mut gpui::TestAppContext) {
+    let (_guard, panel, cx) = add_effect_panel(cx);
     panel.update(cx, |panel, cx| {
         panel.active_form = Some(ActiveScenarioForm::ConfirmDeleteProject {
             project_id: "P1".into(),
@@ -705,8 +700,11 @@ async fn mutation_success_closures_keep_their_distinct_effects(cx: &mut gpui::Te
         assert!(panel.active_form.is_none());
         assert_eq!(panel.status_notice.as_deref(), Some("Signposts updated."));
     });
+}
 
-    // link board: exact notice and form close.
+#[gpui::test]
+async fn link_board_success_closes_form_with_notice(cx: &mut gpui::TestAppContext) {
+    let (_guard, panel, cx) = add_effect_panel(cx);
     cx.update(|window, cx| {
         panel.update(cx, |panel, cx| {
             panel.selected_project_id = Some("P1".into());
@@ -728,8 +726,11 @@ async fn mutation_success_closures_keep_their_distinct_effects(cx: &mut gpui::Te
             Some("Linked Kanban board updated.")
         );
     });
+}
 
-    // unlink board: exact notice.
+#[gpui::test]
+async fn unlink_board_success_uses_notice(cx: &mut gpui::TestAppContext) {
+    let (_guard, panel, cx) = add_effect_panel(cx);
     cx.update(|window, cx| {
         panel.update(cx, |panel, cx| {
             panel.selected_project_id = Some("P1".into());
@@ -742,6 +743,35 @@ async fn mutation_success_closures_keep_their_distinct_effects(cx: &mut gpui::Te
         assert_eq!(
             panel.status_notice.as_deref(),
             Some("Kanban board unlinked.")
+        );
+    });
+}
+
+#[gpui::test]
+async fn delete_event_confirmation_refuses_a_different_project(cx: &mut gpui::TestAppContext) {
+    let (panel, cx) = add_test_panel(cx);
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.detail = Some(sample_detail());
+            panel.active_form = Some(ActiveScenarioForm::ConfirmDeleteEvent {
+                project_id: "P2".into(),
+                event_id: "e1".into(),
+                event_name: "Event".into(),
+                dependent_children: Vec::new(),
+                is_last_event: true,
+            });
+            panel.submit_delete_event(window, cx);
+        });
+    });
+    panel.read_with(cx, |panel, _| {
+        assert!(panel.active_form.is_none());
+        assert!(
+            panel
+                .mutation_error
+                .as_deref()
+                .is_some_and(|error| error.contains("project changed")),
+            "the refusal must be visible: {:?}",
+            panel.mutation_error
         );
     });
 }

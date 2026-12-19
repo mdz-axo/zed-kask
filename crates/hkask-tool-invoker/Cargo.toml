@@ -13,12 +13,16 @@ path = "src/hkask_tool_invoker.rs"
 # already sees the module; a dev-dependency on this crate with
 # `features = ["test-support"]` exposes it to another crate's test targets
 # without shipping it in production.
-test-support = []
+test-support = ["dep:futures"]
 
 [dependencies]
+futures = { workspace = true, optional = true }
 gpui.workspace = true
 hkask-types.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+futures.workspace = true
 
 [lints]
 workspace = true

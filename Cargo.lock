@@ -8961,6 +8961,7 @@ dependencies = [
 name = "hkask-tool-invoker"
 version = "0.42.3"
 dependencies = [
+ "futures 0.3.34",
  "gpui",
  "hkask-types",
  "serde_json",
@@ -10291,7 +10292,6 @@ dependencies = [
  "anyhow",
  "editor",
  "fs",
- "futures 0.3.34",
  "fuzzy",
  "gpui",
  "gpui_util",
@@ -17594,7 +17594,6 @@ dependencies = [
  "db",
  "editor",
  "fs",
- "futures 0.3.34",
  "fuzzy",
  "gpui",
  "hkask-graph-widget",

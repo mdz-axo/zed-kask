@@ -17,9 +17,10 @@
 #   protobuf-compiler (required by cdk-signatory's prost-build), then runs
 #   clippy, kask/scripts/test (nextest --profile kask), MCP registration pins,
 #   MCP reconnect integration, and test-evidence selftest.
-# - panel-tests (minutes, every push + PR, cancel-in-progress):
+# - panel-tests (minutes, main push + PR, cancel-in-progress):
 #   installs the same Linux/native dependencies as zed-check and runs the six
-#   kask panel crates under cargo nextest, including GPUI's 60s per-test timeout.
+#   kask panel crates plus gpui under cargo nextest, including GPUI's 60s
+#   per-test timeout.
 # - zed-check (minutes, main pushes only, cancel-in-progress):
 #   installs script/linux + mold + cargo-nextest, runs cargo check -p zed,
 #   and runs the zed-path kask seam lib tests under cargo nextest (60s per-test
@@ -287,6 +288,10 @@ jobs:
         env:
           ZED_HEADLESS: "1"
         run: cargo nextest run -p kanban_panel -p scenarios_panel -p media_panel -p nostr_panel -p hkask-tool-invoker -p hkask-panel-ui --lib --all-features --no-fail-fast --no-tests auto
+      - name: GPUI framework and profiler tests
+        env:
+          ZED_HEADLESS: "1"
+        run: cargo nextest run -p gpui --lib --all-features --no-fail-fast --no-tests auto
 
   zed-check:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

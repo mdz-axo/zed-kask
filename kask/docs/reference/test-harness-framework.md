@@ -12,8 +12,8 @@ mds_categories: [composition, trust]
 
 This is the durable reference for the shared test-harness work: the
 implemented framework, its composition rules, the scope/divergence coverage
-matrix, the pattern-provenance register, the architecture decision, the three
-PDCA records, and the validation evidence. It extends — does not replace —
+matrix, the pattern-provenance register, the architecture decision, the PDCA
+records, and the validation evidence. It extends — does not replace —
 `testing-protocol.md` and the MCP testing standard in
 `kask/docs/reference/mcp-servers/README.md`.
 
@@ -55,6 +55,7 @@ change) with the GPUI-side complement:
 | `FakeToolInvoker::with_responder` | A repeated or call-dependent reply, with recorded calls |
 | `RecordedCall` / `calls()` | A snapshot of `(server, tool, args)` for assertions |
 | `install()` | `ScopedToolInvoker` RAII isolation and restoration |
+| `install_task_queue` | Caller-settled task queue plus the RAII invoker guard, shared by panel tests |
 | `InvokeExpectation` / `check_invoke_result` | The `InvokeError` channel oracle, distinguishing `Failed { kind: Some(_) }` from transport failures and `kind: None` |
 
 The two harness modules stay in their respective dependency worlds:
@@ -104,10 +105,11 @@ exists to prevent.
    `TestAppContext` and real entity state; only the tool-dispatch boundary is
    faked.
 5. **Isolation is explicit.** `ScopedToolInvoker` serializes and restores
-   process-global invoker state. `FakeToolInvoker` never sleeps: tests settle
-   queued tasks or responses at the exact point they need. Temporary
-   directories are held for the whole call (the git-nostr contract cases
-   bind the `TempDir` inside the async block).
+   process-global invoker state; the invoker crate's test-only serial mutex
+   also covers reads made after a guard drops. `FakeToolInvoker` never
+   sleeps: tests settle queued tasks or responses at the exact point they
+   need. Temporary directories are held for the whole call (the git-nostr
+   contract cases bind the `TempDir` inside the async block).
 6. **Failure output names the contract.** Every oracle panic includes the
    case, tool, expected channel/kind, and actual outcome. Queue exhaustion
    names the unscripted tool.
@@ -140,11 +142,11 @@ Migrated test families carry a `test-pattern:` comment pointing here.
 
 | Label | Code pattern | Testing pattern | Published reference | `zk-ref-open` entity reference |
 | --- | --- | --- | --- | --- |
-| `mcp-contract-case` | Contract-case macro over a public tool seam | Typed success/failure oracle plus isolated case table | Fowler, *The Practical Test Pyramid* (2018), Contract Tests; MCP spec 2025-06-18 §Tools | `corpus:zk-ref-open::fine:utf8-666f776c65722d746573742d707972616d69642e6d64:1`; `corpus:zk-ref-open::fine:utf8-6d63702d737065632e68746d6c:34` |
-| `postcondition-oracle` | Direct oracle call returning success content for caller assertions | Behavior-specific postconditions after an error-kind assertion | Fowler, *The Practical Test Pyramid* (2018), contract/postcondition tests; Feathers, *Working Effectively with Legacy Code* (2004), characterization tests | `corpus:zk-ref-open::fine:utf8-666f776c65722d746573742d707972616d69642e6d64:3`; `corpus:zk-ref-open::fine:utf8-646572697665642d72656769737472792d7265666572656e63652d6d6f64656c732e6d64:41` |
+| `mcp-contract-case` | Contract-case macro over a public tool seam | Typed success/failure oracle plus isolated case table | Ham Vocke, *The Practical Test Pyramid* (2018), Contract Tests; MCP spec 2025-06-18 §Tools | `corpus:zk-ref-open::fine:utf8-666f776c65722d746573742d707972616d69642e6d64:1`; `corpus:zk-ref-open::fine:utf8-6d63702d737065632e68746d6c:34` |
+| `postcondition-oracle` | Direct oracle call returning success content for caller assertions | Behavior-specific postconditions after an error-kind assertion; the oracle shape is local design inference over pyramid layering and characterization tests | Ham Vocke, *The Practical Test Pyramid* (2018), layering; Michael Feathers, *Working Effectively with Legacy Code* (2004), characterization tests | `corpus:zk-ref-open::fine:utf8-666f776c65722d746573742d707972616d69642e6d64:1`; `corpus:zk-ref-open::fine:utf8-646572697665642d72656769737472792d7265666572656e63652d6d6f64656c732e6d64:42` |
 | `gpui-fake-invoker` | Recorded fake with queued results/tasks/responder | Deterministic panel state/action testing through `TestAppContext` | GPUI `#[gpui::test]` docs (docs.rs gpui 0.3.0); Ardia tree `crates/gpui` is authoritative for this fork | `unanchored_in_zk_ref_open` — see §8.1 |
 | `cross-seam-contract` | Real tool adapter preserving typed error kind | Integration test across the `ToolInvoker` seam | MCP spec 2025-06-18 §Tools (tool execution errors); D8/D3 contract in `DIVERGENCE.md` | `corpus:zk-ref-open::fine:utf8-6d63702d737065632e68746d6c:34` |
-| `shared-fixture` | `tests/common.rs` shared module | Share real setup while honoring the repo no-`mod.rs` gate (accepting a zero-test helper binary) | Klabnik & Nichols, *The Rust Programming Language*, ch. 11.3 (integration-test submodules) | `unanchored_in_zk_ref_open` for the book text; the convention is verified against the tree |
+| `shared-fixture` | `tests/common.rs` shared module | Share real setup while honoring the repo no-`mod.rs` gate (accepting a zero-test helper binary) | Klabnik & Nichols, *The Rust Programming Language*, ch. 11.3 (integration-test submodules) | `corpus:zk-ref-open::fine:utf8-727573742d626f6f6b2e68746d6c:2834` |
 
 Ontology anchors are a separate evidence axis from corpus references. The
 load-bearing anchors resolved through `onto_anchor` are:
@@ -162,7 +164,7 @@ load-bearing anchors resolved through `onto_anchor` are:
 | test fixture | `core:5w1h_core` | coarse — operator ruling requested |
 
 No private definition is assigned to the three coarse terms. This document
-uses their published senses (Fowler's contract test; the Rust book's
+uses their published senses (Vocke's contract-test guidance; the Rust book's
 integration-test organization; a fixture as test setup/state) only as
 citations, not as a replacement ontology.
 
@@ -171,7 +173,10 @@ citations, not as a replacement ontology.
 Counts in the `Markers` columns are the 2026-12-18 tree census of
 `#[test]`, `#[gpui::test]`, and `#[tokio::test]`, including configured forms
 such as `#[tokio::test(start_paused = true)]`; they are not the number of
-executed cases (macro-generated and feature-gated tests differ).
+executed cases (macro-generated and feature-gated tests differ). The
+census is over the shared tree at the last update; a concurrent session can
+move a row independently of this thread's commits. Commit-specific review
+counts are recorded in §7.7.
 "Covered" means the existing suite was executed by one of the commands in
 §7; "excluded" means a test is not the right instrument, with the reason
 named; "open" is an explicit gap.
@@ -207,7 +212,7 @@ named; "open" is an explicit gap.
 | `hkask-types` | 124 | Tool response, error, net guard, IPC types | Covered |
 | `hkask-wallet-core` | 25 | Satoshis, spend intents, approval receipts | Covered |
 | `hkask-won` | 78 | WoN conditions and settlement | Covered |
-| `kask_bridge` | 477 | D8 bridge, MCP env/registration, memory, signing | **Changed and covered**: `RealKanbanInvoker` preserves `Some(error.kind)`; new cross-seam pin |
+| `kask_bridge` | 479 | D8 bridge, MCP env/registration, memory, signing | **Changed and covered**: `RealKanbanInvoker` preserves `Some(error.kind)`; new cross-seam pin |
 | `wa-read` | 12 | Read-only WhatsApp artifact reader | Covered |
 
 ### 2.2 Built-in MCP servers
@@ -216,9 +221,9 @@ named; "open" is an explicit gap.
 |---|---:|---|---|
 | `hkask-mcp-corpus` (20) | 344 | In-crate `Parameters` tests, `NoopInferencePort`, schema pins, retrieval/OCR fixtures | Covered; no macro migration because its suite is in-crate and already exercises the same seam |
 | `hkask-mcp-curator` (18) | 202 | `contract_tests!` for typed rejection cases; memory/regulation behavior suites | **Changed and covered** |
-| `hkask-mcp-experimentation` (10) | 52 | `contract_tests!` for stateless rejections; `check_tool_result` for stateful fitness records; full protocol | **Changed and covered** |
+| `hkask-mcp-experimentation` (10) | 53 | `contract_tests!` for stateless rejections; `check_tool_result` for stateful fitness records; full protocol | **Changed and covered** |
 | `hkask-mcp-git-nostr` (24) | 33 | `tests/common.rs` fixture; `contract_tests!`; real-Git/object-store and loopback Nostr suites | **Changed and covered**, including the `TempDir` lifetime fix |
-| `hkask-mcp-kata-kanban` (29) | 94 | `contract_tests!`; postcondition oracle for import/Done gates; idempotency, goal lifecycle, NIP-100 | **Changed and covered** |
+| `hkask-mcp-kata-kanban` (29) | 98 | `contract_tests!`; postcondition oracle for import/Done gates; idempotency, goal lifecycle, NIP-100 | **Changed and covered** |
 | `hkask-mcp-media` (81) | 455 | In-crate tool-behavior tests, gallery/transcript/redaction suites, `NoopInferencePort` | Covered; specialized fakes remain local because the shared fake does not express their media-specific assertions |
 | `hkask-mcp-nostr-blossom` (3) | 25 | Tool-behavior and loopback HTTP tests | Covered |
 | `hkask-mcp-nostr-client` (31) | 132 | Read/publish/relay/local-relay suites | Covered |
@@ -237,14 +242,14 @@ migrated test file, so `check-mcp-tool-tests.sh` still sees the real seam.
 
 | Surface | Markers | Harness / test surface | Disposition |
 |---|---:|---|---|
-| `kask_bridge` | 477 | D8 bridge; `test_support::MockKeychain`; real kanban adapter | **Changed and covered** |
+| `kask_bridge` | 479 | D8 bridge; `test_support::MockKeychain`; real kanban adapter | **Changed and covered** |
 | `kanban_panel` | 48 | Pure state/action tests; `FakeToolInvoker::with_tasks`; shared task-queue helper | **Changed and covered** |
 | `media_panel` | 154 | Viewer layout/transcript/redaction; specialized local fakes | Covered; no migration — its fakes encode media-specific argument assertions |
-| `scenarios_panel` | 32 | Pure projection model; `FakeToolInvoker`; shared task-queue helper; stale-response tests | **Changed and covered** |
+| `scenarios_panel` | 38 | Pure projection model; `FakeToolInvoker`; shared task-queue helper; stale-response tests; one case per top-level test | **Changed and covered** |
 | `nostr_panel` | 109 | Event model, composer, relay, zap tests; local fakes | Covered |
 | `composition_panel` | 39 | Pure parsers, malformed-input fuzz, source-path confinement | Covered |
 | `hkask-panel-ui` | 3 | `PanelToggleButton`, request generation | Covered |
-| `hkask-tool-invoker` | 13 | `test_support` fake and oracle, scoped global restoration | **Changed and covered** |
+| `hkask-tool-invoker` | 16 | `test_support` fake and oracle, scoped global restoration, raw-error success controls | **Changed and covered** |
 | `hkask-viz-core` | 9 | D18 block registry and fence dispatch | Covered |
 | `hkask-media-widget` | 104 | Media block rendering and gallery behavior | Covered |
 | `hkask-graph-widget` | 42 | Graph block/state rendering | Covered |
@@ -255,7 +260,7 @@ migrated test file, so `check-mcp-tool-tests.sh` still sees the real seam.
 | `ardia_browser` | 2 | Browser host adapter | Covered |
 | `zed_ardia_host` | 0 | cdylib ABI host | Excluded from unit testing: the deliverable is the exported ABI/staging contract; `cargo check -p zed` covers compilation |
 
-`kask_bridge::Recorder` in `src/algedonic_board.rs` is intentionally retained:
+`kask_bridge::Recorder` in `src/gemba_walk_board.rs` is intentionally retained:
 it is a board-specific adapter whose replies are `Value`s, not raw strings.
 The generic fake can express it, but migration would be a separate slice; no
 coverage was removed.
@@ -273,7 +278,8 @@ Evidence codes:
   agent_skills, feature_flags, zed_credentials_provider, fs,
   html_to_markdown, gpui_tokio, remote_connection, composition_panel,
   hkask-steer, and others).
-- **P** — passed in the final panel run of 358 tests.
+- **P** — passed in the post-review panel run of 368 tests recorded in
+  §7.7.
 - **G** — passed in a static gate run in this session (`check-banned-crates.sh`,
   `check-zed-isolation.sh`, `check-hkask-no-zed-deps.sh`, `cargo check -p zed`,
   clippy/rustfmt, or the duplication ratchet).
@@ -356,7 +362,7 @@ Evidence codes:
 | D99 | http_client serde derive | G (`check-http-client-derive.sh` in final gate set) |
 | D100 | Private-thread routing | K; Z1; Z2 |
 | D101 | Exact edit matching | Z1 (`agent`) |
-| D102 | Skill version control | Z2 (`prompt_store`); `git ls-files .agents/skills` census; `check-skill-crossrefs.sh` run but red on a concurrent session's `direct-model-edit` reference |
+| D102 | Skill version control | Z2 (`prompt_store`); `git ls-files .agents/skills` census; `check-skill-crossrefs.sh` passes after the `direct-model-edit` reference repair |
 | D103 | `unfold_plan` / `context_path` | Z1 (`agent`); `check-template-contracts.sh` in final gate set |
 | D105 | Nostr relay server | K; Z2 (`settings_ui`, `zed`) |
 | D106 | Nostr client server | K; P (`nostr_panel`); Z2 |
@@ -449,7 +455,7 @@ Evidence codes:
 | Characterization tests and seams make legacy change safe | M. Feathers, *Working Effectively with Legacy Code*, 2004 | Retrieved `zk-ref-open` derived-registry model; `refactor-architecture` skill |
 | The oracle is the mechanism deciding whether observed behavior is acceptable | Barr et al., “The Oracle Problem in Software Testing: A Survey,” *IEEE TSE* 41(5), 2015, pp. 507–525 | DOI `10.1109/TSE.2014.2372785` resolved; full paper present in `zk-ref-open` |
 | MCP tools have `inputSchema`/`outputSchema`, structured content, and two error channels | Model Context Protocol specification, 2025-06-18, §Tools | Page extracted; `zk-ref-open` `mcp-spec.html` chunks retrieved |
-| Unit tests sit in `src`, integration tests in `tests`; the book recommends `tests/common/mod.rs` to avoid a helper test binary, but this repo's `check-no-mod-rs.sh` gate requires `tests/common.rs` instead | Klabnik & Nichols, *The Rust Programming Language*, ch. 11.3; `kask/scripts/check-no-mod-rs.sh` | Page extracted; `zk-ref-open` does not carry the book text, so this is marked unanchored there; the repo-specific tradeoff is documented in `tests/common.rs` |
+| Unit tests sit in `src`, integration tests in `tests`; the book recommends `tests/common/mod.rs` to avoid a helper test binary, but this repo's `check-no-mod-rs.sh` gate requires `tests/common.rs` instead | Klabnik & Nichols, *The Rust Programming Language*, ch. 11.3; `kask/scripts/check-no-mod-rs.sh` | Page extracted; `zk-ref-open` carries the book text at `:2834` (verified 2026-12-19 UTC); the repo-specific tradeoff is documented in `tests/common.rs` |
 | GPUI tests can request `TestAppContext`, seeded `StdRng`, iterations, and failure hooks | `#[gpui::test]` attribute docs, docs.rs gpui 0.3.0 | Page extracted; the fork's Ardia `crates/gpui` source is the authoritative API for this tree |
 | LLM-generated tests can fail to compile, have invalid oracles, or reproduce buggy behavior; compilation/execution checks do not establish oracle correctness | Chu et al., “Large Language Models for Unit Test Generation: Achievements, Challenges, and Opportunities,” arXiv:2511.21382v3, 2026 | Full survey extracted (178-paper systematic review); Rust-specific RUG/PALM included |
 | Public coding benchmarks can be contaminated and tests can reject correct solutions; evaluation needs held-out/private tasks and human review | Deng et al., “SWE-Bench Pro,” arXiv:2509.16941v2, 2025; OpenAI, “Why SWE-bench Verified no longer measures frontier coding capabilities,” 2026-02-23 | Both pages extracted; OpenAI audit reports 59.4% of 138 audited problems with material test/description issues |
@@ -462,33 +468,36 @@ The following were returned by `curator_federated_search` with
 They are corpus references, not ontology anchors. Suffixes are chunk
 positions and may move on a corpus rebuild. The web evidence for the same
 pass is recorded in research run `e7774decf3c41728` (completed), whose
-server-observed sources were annotated after extraction.
+server-observed sources were annotated after extraction. The 2026-12-19 UTC
+revalidation of the Rust-book and Feathers mappings returned run
+`f6b5bee93e0f62960e372aa078eee888eab54f32bd67022ca2c3160a9e1238e0`.
 
 | Reference model | Exact entity ref | Use |
 |---|---|---|
 | Fagan inspection (carrier) | `corpus:zk-ref-open::fine:utf8-666167616e2d313937362d636172726965722d77696b6970656469612e68746d6c:17` | Follow-up definition; primary paper verified separately by DOI |
 | Test pyramid commentary | `corpus:zk-ref-open::fine:utf8-666f776c65722d746573742d707972616d69642e6d64:0`, `:1`, `:3` | Layering and avoiding duplicate high-level tests |
 | Deep modules commentary | `corpus:zk-ref-open::fine:utf8-6f7573746572686f75742d706f73642d646565702d6d6f64756c65732e6d64:0`, `:6` | Deletion test / depth |
-| Feathers legacy-code derived model | `corpus:zk-ref-open::fine:utf8-646572697665642d72656769737472792d7265666572656e63652d6d6f64656c732e6d64:41` | Characterization tests |
+| Feathers legacy-code derived model | `corpus:zk-ref-open::fine:utf8-646572697665642d72656769737472792d7265666572656e63652d6d6f64656c732e6d64:42` | Characterization tests |
 | TDD seam commentary | `corpus:zk-ref-open::fine:utf8-6d617474706f636b2d7464642d736b696c6c2e6d64:5` | Public seam discipline |
 | Oracle problem survey | `corpus:zk-ref-open::fine:utf8-626172722d6f7261636c652d70726f626c656d2d323031352e706466:0` | Oracle taxonomy and failure modes |
 | MCP specification | `corpus:zk-ref-open::fine:utf8-6d63702d737065632e68746d6c:16`, `:34` | Tool schema and error channels |
 | Rust API Guidelines | `corpus:zk-ref-open::fine:utf8-727573742d6170692d67756964656c696e65732e68746d6c:1` | API surface discipline |
+| Rust book (Klabnik & Nichols) | `corpus:zk-ref-open::fine:utf8-727573742d626f6f6b2e68746d6c:2834` | Integration-test submodule organization |
 | Microsoft Pragmatic Rust Guidelines | `corpus:zk-ref-open::fine:utf8-6d6963726f736f66742d727573742d67756964656c696e65732e68746d6c:595` | Rust design guidance |
 | nextest design/output | `corpus:zk-ref-open::fine:utf8-6e6578746573742e68746d6c:5`, `:108` | Process-per-test runner and machine output |
 | Mutation testing (Jia & Harman) | `corpus:zk-ref-open::fine:utf8-6a69612d6861726d616e2d323031312d636172726965722d61727869762d323130322e31313337382e706466:72` | Negative-control / fault-detection framing |
 
 `unanchored_in_zk_ref_open` is deliberate for: the GPUI test macro (the
-corpus has only unrelated kanban/GPUI references), the Rust book's
-test-organization chapter, the LLM-test-generation survey, SWE-Bench Pro,
-and the OpenAI contamination analysis. These are research evidence only;
-none is promoted to a shared test pattern without a corpus anchor. The
-operator ruling requested for the three coarse ontology terms is separate
-from these corpus gaps.
+corpus has only unrelated kanban/GPUI references), the
+LLM-test-generation survey, SWE-Bench Pro, and the OpenAI contamination
+analysis. These are research evidence only; the GPUI pattern is local
+design inference anchored in the fork's own source, not in the corpus. The
+Rust book anchor is recorded above. The operator ruling requested for the
+three coarse ontology terms is separate from these corpus gaps.
 
 ### 3.3 Sourced facts, inferences, and recommendations
 
-- **Sourced:** the DOI-resolved Fagan and Barr references; the Fowler,
+- **Sourced:** the DOI-resolved Fagan and Barr references; the Vocke,
   MCP, Rust, GPUI, and LLM/agent-evaluation pages listed above; the
   `zk-ref-open` rows actually returned by retrieval.
 - **Inference:** the three-channel oracle split; the choice to generate one
@@ -560,8 +569,9 @@ harness:
   shared behavior would be lost.
 - **Deletion test, `hkask-tool-invoker::test_support`: `EXTRACT` (DM-1).**
   Deleting it would re-create the response fake, result queue, task queue,
-  and call recorder in kanban/scenarios/media/nostr; the typed
-  `InvokeError` oracle would be lost.
+  and call recorder in kanban, scenarios, the invoker's own tests, and the
+  bridge oracle; the typed `InvokeError` oracle would be lost. Media and
+  nostr are prospective consumers only, not current ones.
 - **Migration shape:** strangler-fig, one vertical slice at a time. The new
   helpers were added before old tests were removed; each migrated suite was
   run; superseded local fakes were deleted in the same change. No production
@@ -729,7 +739,7 @@ preserved.
 | `crates/kanban_panel/Cargo.toml`, `src/tests.rs` | **Changed** — dev feature; **deleted** local `QueuedTaskInvoker`; shared task-queue helper |
 | `crates/scenarios_panel/Cargo.toml`, `src/tests.rs` | **Changed** — dev feature; **deleted** local `FakeInvoker`, `QueuedInvoker`, `QueuedTaskInvoker`; shared helpers |
 | `kask/crates/kask_bridge/Cargo.toml` | **Changed** — dev feature for `hkask_tool_invoker` |
-| `kask/crates/kask_bridge/src/algedonic_board_real_tests.rs` | **Changed** — shared server fixture; `Some(error.kind)`; new cross-seam pin |
+| `kask/crates/kask_bridge/src/gemba_walk_board_real_tests.rs` | **Changed** — shared server fixture; `Some(error.kind)`; new cross-seam pin |
 | `.github/workflows/kask-invariants.yml` | **Changed** — panel and invoker packages added to the main-only zed-check seam test |
 | `kask/docs/reference/test-harness-framework.md` | **Added** — this document |
 | `kask/docs/reference/testing-protocol.md` | **Changed** — links this framework |
@@ -787,7 +797,7 @@ of the repeated server and panel fakes.
 | `bash kask/scripts/check-docs-count-gate.sh` | pass after updating `kask/docs/README.md` to 68 files |
 | `bash kask/scripts/check-docs-frontmatter.sh`, `check-docs-citations.sh`, `check-docs-citation-anchors.sh`, `check-code-docs-citations.sh` | pass (67 frontmatter; 1685 citations resolved; 129 anchors; 168 code→docs citations) |
 | `bash kask/scripts/check-docs-citation-drift.sh` | **FAIL — concurrent bridge-env drift:** 4 `@sym` mismatches for `filter_config_env_for_server` in `kask_bridge/src/mcp_servers/env.rs`; re-anchor separately from this test-harness change |
-| `bash kask/scripts/check-skill-crossrefs.sh` | **FAIL — concurrent session's file**, see §7.3 |
+| `bash kask/scripts/check-skill-crossrefs.sh` | pass after the `listen` → `listening` repair; see §7.3 |
 
 The Z1 and Z2 package lists are recorded in the run evidence artifact:
 `/home/mdz-axolotl/Documents/zk-data/skills/kata-improvement/2026-12-18-test-harness/validation.json`.
@@ -810,11 +820,10 @@ The Z1 and Z2 package lists are recorded in the run evidence artifact:
   intentional, test-only part of the diff. The targeted test passes and the
   follow-up full GPUI run passed 1503/1503 (one earlier full run also exposed
   the independent intermittent action-timing test described in §7.6).
-- **Concurrent-session gate failure:** `check-skill-crossrefs.sh` reports
-  `.agents/skills/direct-model-edit/SKILL.md:394` referencing the deleted
-  `listen` skill. That file is modified in the shared tree by another
-  session; it is not in this change's diff and was not edited. The gate
-  remains red until that session completes its consumer-side update.
+- **Pre-existing skill reference, repaired in `a885a96ae3`:**
+  `.agents/skills/direct-model-edit/SKILL.md` referenced the deleted
+  `listen` skill. The commit points it at the installed `listening` skill;
+  `check-skill-crossrefs.sh` now passes.
 - **Unrun checks:** live application-quit smoke (D141), Ardia
   engine-hosted page load and persistence (D144), D134's Python pin,
   `script/generate-licenses`, `check-remote-server-version.sh`, the exact
@@ -824,9 +833,10 @@ The Z1 and Z2 package lists are recorded in the run evidence artifact:
 
 ### 7.4 Final manifest tally and net lines
 
-`git diff --numstat` over the scoped paths plus `wc -l` for the new files
-(`contract.rs` 401 lines, `tests/common.rs` 48 lines, this document 1007
-lines) and the single owned `Cargo.lock` hunk gives:
+For commit `a885a96ae3`, `git diff --numstat` over the scoped paths plus
+`wc -l` for the new files (`contract.rs` 409 lines, `tests/common.rs` 48
+lines, this document 1007 lines at that commit) and the single owned
+`Cargo.lock` hunk gives:
 
 | Scope | Added | Deleted | Net |
 |---|---:|---:|---:|
@@ -931,6 +941,74 @@ backed by the checks below, not proof of complete coverage.
 | `bash kask/scripts/check-skill-crossrefs.sh` | pass after the `listen` → `listening` repair |
 | Documentation gates | count 68, frontmatter 67, citations 1685/0 rotted, anchors 129, code→docs 168/0 rotted; `check-docs-citation-drift.sh` remains red on four `filter_config_env_for_server` anchors owned by concurrent bridge-env edits |
 
+### 7.7 Decoupled Mistral 5 Flash critic follow-up (PDCA 5)
+
+The author's `spawn_agent` call for this session named
+`openrouter/mistralai/mistral-5-flash`, set `isolate_memory: true`, and
+passed a read-only prompt; the returned child session was
+`f66b5f68-f440-4f16-a2b9-3f310e9a1324`. Because memory isolation was
+requested, the child's turns are not in curator memory; the parent tool
+record is the receipt. The child then worked directly with read-only
+tools; its report is static review evidence, not runtime proof. CR-0 measured 3,019 changed lines (`too_large`); the
+critic pre-registered 4 findings/1 Blocker and returned 13 findings/2
+Blockers. The author verified each finding rather than accepting it
+wholesale. Successive follow-up passes narrowed the residual set to three
+Should-fix items and one Nit; the author addressed them, and the final pass
+found only this provenance wording and a transient lockfile-staging gap.
+The child left `F01` registration unconfirmed; the author's
+`cargo nextest list -p scenarios_panel --all-features` confirmed the moved
+and split tests as independently registered top-level cases. The child did
+not independently rerun the runtime tests.
+
+| Finding | Disposition in this pass |
+|---|---|
+| F01 nested GPUI test | Moved `delete_event_confirmation_refuses_a_different_project` to module scope; nextest now lists it and it passes independently |
+| F02 silent no-invoker mutation | Mutation and linked-task paths set visible `mutation_error`/`fetch_error`, clear `submitting`, and notify; the regression test requires `NOT_WIRED_MESSAGE` |
+| F03 bundled independent cases | Split scenarios effects into six top-level tests and experimentation fitness cases into two; the bridge split is present in the concurrent `gemba_walk_board_real_tests.rs` rename, and the kata split shares a concurrent file (neither is claimed by this commit) |
+| F04 success oracle accepted a raw error | `InvokeExpectation::Success` rejects known and unknown error envelopes before unwrap; three synthetic controls plus a real panel-fake success consumer cover it |
+| F05 duplicated task-queue fixture | `install_task_queue` lives once in `hkask_tool_invoker::test_support`; panel copies and their now-unused `futures` dev-dependencies are removed, with `futures` optional behind `test-support` |
+| F06 tests mirrored policy | Kanban retry and stale-selection tests call production `should_retry_mutation` and `selection_is_stale` directly |
+| F07 GPUI had no PR lane | `panel-tests` runs a separate `gpui --lib --all-features` step; `actionlint` passes |
+| F08 stale crossref status | §7.2/§7.3 now record the committed `listen` → `listening` repair, not a red gate |
+| F09 author/chunk drift | Ham Vocke is credited; Feathers uses `:42`; the postcondition shape is labeled local design inference |
+| F10 false Rust-book gap | Exact `:2834` corpus anchor recorded in the pattern register and §3.2; the gap list is corrected |
+| F11 unsupported deletion claim | Deletion test names only actual `test_support` consumers; media/nostr are prospective |
+| F12 line count | Historical manifest names `contract.rs` 409 lines and the 1,007-line document at `a885a96ae3` |
+| F13 push wording | “main-branch pushes and pull requests” matches the workflow trigger |
+
+Targeted evidence on the resulting owned code:
+
+| Command | Observed result |
+|---|---|
+| `cargo test --locked -p scenarios_panel --lib` | **38 passed**, including the independently listed former nested case and the real success-oracle consumer |
+| `cargo test --locked -p kanban_panel --lib` | 48 passed |
+| `cargo test --locked -p hkask-tool-invoker --lib` | 16 passed |
+| `cargo test --locked -p hkask-mcp-experimentation --test tool_behavior` | 45 passed |
+| `cargo test --locked -p hkask-mcp-kata-kanban --test board_import_done_gate` | 4 passed in the shared tree (includes concurrent gemba-walk edits) |
+| `cargo nextest list -p scenarios_panel --all-features` | `delete_event_confirmation_refuses_a_different_project` and the six split effect tests are independently listed |
+| `GITHUB_ACTIONS=1 ./script/clippy -p hkask-tool-invoker` | exit 0 |
+| `GITHUB_ACTIONS=1 ./script/clippy -p kanban_panel -p scenarios_panel -p hkask-mcp-experimentation` | exit 0 |
+| Targeted `rustfmt --check`, `actionlint`, `check-actions-pinned.sh`, `git diff --check` | pass |
+
+The combined panel and GPUI runs were then executed successfully:
+
+| Command | Observed result |
+|---|---|
+| `ZED_HEADLESS=1 cargo nextest run -p kanban_panel -p scenarios_panel -p media_panel -p nostr_panel -p hkask-tool-invoker -p hkask-panel-ui --lib --all-features --no-fail-fast --no-tests auto` | **368 passed**, 0 skipped |
+| `ZED_HEADLESS=1 cargo nextest run -p gpui --lib --all-features --no-fail-fast --no-tests auto` | **1503 passed**, 7 skipped |
+
+The full-kask run is **not claimed** in this pass: `bash kask/scripts/test
+--summary-json /tmp/zk-mistral-final3-kask.json` (and one retry) stopped in
+compilation because concurrent `hkask-mcp-curator` edits left the tree
+inconsistent — first constant/partial-move errors, then
+`McpToolError::kind()` calls after the error API changed. These are not this
+thread's edits, and the moving target was not modified. The bridge test was
+also concurrently renamed to `gemba_walk_board_real_tests.rs`; its split
+cases are present in the shared tree but are not in this thread's commit.
+The documentation gates are affected by the concurrent new document and
+kask-bridge rename. The targeted and panel/GPUI results above are not a
+substitute for the blocked full-kask evidence.
+
 ## 8. Residual gaps, operator decisions, and next action
 
 ### 8.1 Reference-model and ontology rulings requested
@@ -938,26 +1016,28 @@ backed by the checks below, not proof of complete coverage.
 1. `onto_anchor("contract test")`, `onto_anchor("integration test")`, and
    `onto_anchor("test fixture")` resolve only to coarse
    `core:5w1h_core`. Request derived-registry rulings with the published
-   identities/authorities (Fowler for contract test; Rust book for
+   identities/authorities (Vocke for contract-test guidance; Rust book for
    integration test; xUnit test-fixture terminology for fixture). No
    private definition is used in the meantime.
 2. `zk-ref-open` did not yield direct models for the GPUI test macro, the
-   Rust book, the LLM test-generation survey, SWE-Bench Pro, or the OpenAI
-   contamination analysis. These are marked
-   `unanchored_in_zk_ref_open` and are research evidence only. Request
-   corpus additions before promoting any of them to a shared standard.
+   LLM test-generation survey, SWE-Bench Pro, or the OpenAI contamination
+   analysis. These are marked `unanchored_in_zk_ref_open` and are research
+   evidence only. Request corpus additions before promoting any of them to
+   a shared standard. The Rust book's integration-test organization is now
+   anchored at `:2834` and is no longer a gap.
 3. The Fagan corpus row is a Wikipedia carrier, not the primary paper. The
    primary DOI was resolved independently; a corpus replacement would
    remove the carrier dependency.
 
 ### 8.2 Remaining test/CI gaps
 
-1. **PR-visible panel lane — implemented.** `panel-tests` runs on every
-   push and PR with a 60-minute budget, the `script/linux` dependency set,
-   and the exact 358-test panel command validated in §7.6. The five
-   panel-only packages were removed from the main-only `zed-check` command
-   so they are not run twice; `media_panel` remains in its original zed-seam
-   lane as well as the comprehensive panel lane. `actionlint` and
+1. **PR-visible panel/GPUI lanes — implemented.** `panel-tests` runs on
+   main-branch pushes and pull requests with a 60-minute budget, the
+   `script/linux` dependency set, the panel command, and a separate `gpui`
+   step so the profiler/hang suite is visible on PRs. The
+   five panel-only packages were removed from the main-only `zed-check`
+   command so they are not run twice; `media_panel` remains in its original
+   zed-seam lane as well as the comprehensive panel lane. `actionlint` and
    `check-actions-pinned.sh` pass; the first cold GitHub-hosted run is not
    yet measured.
 2. **Unmigrated MCP suites.** Media, corpus, nostr-client, research, and
@@ -984,7 +1064,7 @@ consumer.
 | Media-panel invokers | `JobListInvoker`, `GalleryPageInvoker`, `ScriptedInvoker`, and the unlocked `InvokerRestore` in `crates/media_panel/src/media_viewer/tests.rs` | First replace `InvokerRestore` with `ScopedToolInvoker` so global state is serialized; then move one fake at a time to `FakeToolInvoker` (`with_responses`, `with_responder`, or `with_tasks`). Delete each local impl only after its call/argument assertions are represented in the fake's responder or `RecordedCall` assertions. | `cargo nextest run -p media_panel --lib --all-features`; scoped clippy; no direct `set_tool_invoker` remains in that test module |
 | Nostr-panel invokers | `FakePublishInvoker` and `FakeToolRouter` in `crates/nostr_panel/src/nostr_viewer/tests.rs`; `RecordingNutzapInvoker` in `nostr_zap_view.rs` | Express routing through `with_responder` and settlement outcomes through `with_responses`; delete the local types after their relay/wallet postconditions pass. Existing `ScopedToolInvoker` guards stay. | `cargo nextest run -p nostr_panel --lib --all-features`; raw envelope and retry-safety assertions still present |
 | Kanban widget invokers | `MockToolInvoker`, `ScriptedMoveInvoker`, and `PendingInvoker` in `crates/hkask-kanban-widget/src/view.rs` | Move queued successes/failures to `with_responses` and pending move settlement to `with_tasks`; preserve move-controller call ordering, then delete the three impls. | Widget test suite plus panel stale-response tests; no local `ToolInvoker` impl remains |
-| Bridge board recorder | `kask/crates/kask_bridge/src/algedonic_board.rs::tests::Recorder` | If the board tests can express their JSON replies as `FakeToolInvoker` responses without losing `names()`/call assertions, migrate them and delete `Recorder`; otherwise retain the adapter with this reason recorded. Do not force the migration. | `bash kask/scripts/test -p kask_bridge`; `RealKanbanInvoker` typed-kind test remains green |
+| Bridge board recorder | `kask/crates/kask_bridge/src/gemba_walk_board.rs::tests::Recorder` | If the board tests can express their JSON replies as `FakeToolInvoker` responses without losing `names()`/call assertions, migrate them and delete `Recorder`; otherwise retain the adapter with this reason recorded. Do not force the migration. | `bash kask/scripts/test -p kask_bridge`; `RealKanbanInvoker` typed-kind test remains green |
 | MCP specialized fakes | In-crate fakes in media, corpus, research, nostr-client, and scenarios suites | Audit for duplicated response-only behavior. Migrate only a slice whose domain assertions remain local; leave media/OCR/network fakes local when the generic fake would erase their meaning. Remove their old helper only in the same green slice. | Affected server suite, `check-mcp-tool-tests.sh`, `check-duplication-ratchet.sh`, and clippy |
 | Shared harness surface | `hkask-mcp-test-support` and `hkask-tool-invoker::test_support` | After each migration, search every public helper and test-only feature. Remove unused helpers, `test-support` feature edges, and dev-dependencies; keep the negative controls that make the shared oracle falsifiable. | `rg` consumer census, `./script/clippy` on consumers, `cargo machete`, and the affected suites |
 

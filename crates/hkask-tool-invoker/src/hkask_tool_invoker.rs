@@ -220,7 +220,7 @@ pub mod test_support {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
-    use gpui::Task;
+    use gpui::{BackgroundExecutor, Task};
     use hkask_types::McpErrorKind;
     use serde_json::Value;
 
@@ -340,6 +340,31 @@ pub mod test_support {
         }
     }
 
+    /// Install a task-queue fake whose responses the test settles explicitly,
+    /// in the order it chooses (including out of order). Returns the senders
+    /// and the RAII invoker guard.
+    pub fn install_task_queue(
+        executor: &BackgroundExecutor,
+        count: usize,
+    ) -> (
+        Vec<futures::channel::mpsc::UnboundedSender<Result<String, InvokeError>>>,
+        ScopedToolInvoker,
+    ) {
+        let mut senders = Vec::with_capacity(count);
+        let mut tasks = Vec::with_capacity(count);
+        for index in 0..count {
+            let (tx, mut rx) = futures::channel::mpsc::unbounded();
+            tasks.push(executor.spawn(async move {
+                use futures::StreamExt;
+                rx.next()
+                    .await
+                    .unwrap_or_else(|| panic!("task sender {index} dropped"))
+            }));
+            senders.push(tx);
+        }
+        (senders, FakeToolInvoker::with_tasks(tasks).install())
+    }
+
     /// Expected outcome at the `ToolInvoker` seam. `InvokeError::Failed`
     /// carries the tool's typed kind when the tool produced it; transport and
     /// pre-dispatch failures do not.
@@ -377,6 +402,23 @@ pub mod test_support {
                              JSON: {error}: {output}"
                         )
                     });
+                    if let Some(error) = hkask_types::tool_response::parse_tool_error_value(&value)
+                    {
+                        panic!(
+                            "invoke case `{case}` (tool `{tool}`): expected success at \
+                             `{pointer}`, got `{:?}` error: {}",
+                            error.kind, error.message
+                        );
+                    }
+                    let has_error_envelope = value.as_object().is_some_and(|object| {
+                        object.contains_key("error") && object.contains_key("kind")
+                    });
+                    if has_error_envelope {
+                        panic!(
+                            "invoke case `{case}` (tool `{tool}`): expected success at \
+                             `{pointer}`, got an unrecognized error envelope: {output}"
+                        );
+                    }
                     let body = hkask_types::tool_response::unwrap_tool_envelope(value);
                     body.pointer(pointer)
                         .unwrap_or_else(|| {
@@ -616,6 +658,47 @@ mod test_support_tests {
             }),
         );
         assert_eq!(body, serde_json::Value::Null);
+    }
+
+    #[test]
+    fn invoke_success_oracle_reads_a_success_response() {
+        let body = check_invoke_result(
+            "success",
+            "demo",
+            &InvokeExpectation::Success { pointer: "/ok" },
+            Ok(serde_json::json!({"content": {"ok": true}}).to_string()),
+        );
+        assert_eq!(body, serde_json::json!(true));
+    }
+
+    #[test]
+    #[should_panic(expected = "got `Some(PermissionDenied)` error")]
+    fn invoke_success_oracle_rejects_a_raw_error_envelope() {
+        let _ = check_invoke_result(
+            "raw error",
+            "demo",
+            &InvokeExpectation::Success { pointer: "/ok" },
+            Ok(serde_json::json!({
+                "error": "missing credential",
+                "kind": "permission_denied"
+            })
+            .to_string()),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "got an unrecognized error envelope")]
+    fn invoke_success_oracle_rejects_an_unknown_kind_envelope() {
+        let _ = check_invoke_result(
+            "future error",
+            "demo",
+            &InvokeExpectation::Success { pointer: "/ok" },
+            Ok(serde_json::json!({
+                "error": "from a future server",
+                "kind": "future_kind"
+            })
+            .to_string()),
+        );
     }
 
     #[test]

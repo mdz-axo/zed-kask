@@ -37,7 +37,6 @@ editor.workspace = true
 fs.workspace = true
 
 [dev-dependencies]
-futures.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 hkask_tool_invoker = { workspace = true, features = ["test-support"] }
 settings.workspace = true
