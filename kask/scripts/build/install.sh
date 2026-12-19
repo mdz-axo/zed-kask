@@ -817,6 +817,7 @@ setup_environment() {
 # ============================================================================
 
 verify_installation() {
+    local corpus_status="${1:-unknown}"
     log "Verifying installation..."
     # Every check names its evidence class: [installed] = file presence,
     # [runtime-tested] = a process probe, [skipped] = not exercised here.
@@ -893,24 +894,58 @@ verify_installation() {
     fi
     log "[installed] Lean/Lake launcher: $elan_home/bin/lake"
 
-    # Corpus registrations — presence evidence for the installer's own
-    # artifacts (the corpus stage verifies its registration at write time;
-    # this reports what is on the machine now). A corpus that failed this
-    # run or was skipped reports [skipped], not failure: the product
-    # install (editor + MCP servers) does not depend on it.
+    # Corpus registrations — the shared generation predicate checks every
+    # registered file, metadata hash, commit/receipt schema, and any available
+    # live database digest. A failed or skipped stage never reports [installed]:
+    # the product install (editor + MCP servers) remains non-fatal by design.
     local corpus_registry="$HKASK_SOURCE_DIR/$CORPUS_REGISTRY_RELATIVE"
+    local c_bundle_list="" c_enumeration_ok=false
     if [ -d "$corpus_registry" ]; then
-        local c_bundle c_sid c_db
+        if c_bundle_list=$(find "$corpus_registry" -name bundle.json -print); then
+            if c_bundle_list=$(sort <<< "$c_bundle_list"); then
+                c_enumeration_ok=true
+            else
+                log "[skipped] Corpus bundle enumeration failed: $corpus_registry"
+            fi
+        else
+            log "[skipped] Corpus bundle enumeration failed: $corpus_registry"
+        fi
+    fi
+    if [ "$c_enumeration_ok" = true ]; then
+        local c_bundle c_sid c_db c_bundle_db_digest c_generation_rc
         while IFS= read -r c_bundle; do
-            c_sid="$(jq -r '.source_id // empty' "$c_bundle" 2>/dev/null)" || true
-            [ -n "$c_sid" ] || continue
-            c_db="$(corpus_registered_field "$c_sid" database_path)"
-            if [ -n "$c_db" ] && [ -s "$c_db" ]; then
+            [ -n "$c_bundle" ] || continue
+            if ! c_sid="$(jq -r '.source_id // empty' "$c_bundle" 2>/dev/null)"; then
+                log "[skipped] Corpus bundle could not be read: $c_bundle"
+                continue
+            fi
+            if [ -z "$c_sid" ]; then
+                log "[skipped] Corpus bundle has no source_id: $c_bundle"
+                continue
+            fi
+            if [ "$corpus_status" != "ok" ]; then
+                log "[skipped] Corpus registration: $c_sid (corpus stage $corpus_status)"
+                continue
+            fi
+            if ! c_db="$(corpus_registered_field "$c_sid" database_path)"; then
+                log "[skipped] Corpus registration could not be read: $c_sid"
+                continue
+            fi
+            if ! c_bundle_db_digest="$(corpus_bundle_database_digest "$c_bundle")"; then
+                log "[skipped] Corpus registration: $c_sid has an invalid bundle database digest"
+                continue
+            fi
+            if corpus_generation_current "$c_sid" "$c_bundle" "$c_bundle_db_digest"; then
                 log "[installed] Corpus registration: $c_sid ($c_db)"
             else
-                log "[skipped] Corpus registration: $c_sid not present (corpus stage failed or --skip-corpora)"
+                c_generation_rc=$?
+                if [ "$c_generation_rc" -eq 2 ]; then
+                    log "[skipped] Corpus registration could not be evaluated: $c_sid"
+                else
+                    log "[skipped] Corpus registration: $c_sid not complete"
+                fi
             fi
-        done < <(find "$corpus_registry" -name bundle.json | sort)
+        done <<< "$c_bundle_list"
     fi
 
     # Check symlink in /usr/local/bin
@@ -997,6 +1032,8 @@ Environment Variables:
                           reads the release_tag pinned by its bundle.json —
                           corpus-<id>-<run_id>; legacy manifests fall back to
                           the frozen rolling corpus-<id> tag)
+    HKASK_CORPUS_LOCK_TIMEOUT Seconds to wait for another corpus publisher
+                          (default: 3600; 0 fails immediately)
 
 Runtime tools for full media/PDF functionality (not installed automatically):
     ffmpeg ffprobe pdftotext pdftoppm pdfimages
@@ -1282,6 +1319,7 @@ main() {
             # raw context_servers entries in settings.json are stripped on
             # startup by sync_kask_mcp_servers, so the installer does not write them.
 
+            local corpus_status="skipped"
             if [ "$skip_corpora" = false ]; then
                 # A corpus failure is loud but NOT fatal to the product install.
                 # Keep errexit active inside the stage with an explicit subshell.
@@ -1293,13 +1331,16 @@ main() {
                 corpus_rc=$?
                 set -e
                 if [ "$corpus_rc" -ne 0 ]; then
+                    corpus_status="failed"
                     log_error "Corpus bundle installation failed — the editor and MCP servers remain installed; re-run the installer to retry"
+                else
+                    corpus_status="ok"
                 fi
             else
                 log "Skipping corpus bundle installation (--skip-corpora)"
             fi
 
-            verify_installation
+            verify_installation "$corpus_status"
 
             echo ""
             log_success "Installation complete!"

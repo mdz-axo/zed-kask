@@ -141,8 +141,12 @@ work="$fixture/work-behavioral"
 mkdir -p "$work"
 cp "$pristine_scripts/"*.sh "$work/"
 cp "$pristine_scripts/mcp-servers.txt" "$work/"
-sed -i 's/registered_run_id" = "\$bundle_run_id/registered_run_id" != "\$bundle_run_id/' \
+sed -i 's/actual_commit" = "\$expected_commit/actual_commit" != "\$expected_commit/' \
     "$work/install-common.sh"
+if ! grep -qF '[ "$actual_commit" != "$expected_commit" ]' "$work/install-common.sh"; then
+    echo "FAIL (behavioral): up-to-date mutation did not apply"
+    exit 1
+fi
 set +e
 out="$(IBP_SCRIPTS_DIR="$work" IBP_REPO_ROOT="$pristine_repo" bash "$GATE" 2>&1)"
 rc=$?

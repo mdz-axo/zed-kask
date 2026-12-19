@@ -724,11 +724,10 @@ add_to_path() {
 }
 
 # remove_mcp_server_settings — remove kask-managed context_servers entries
-# from settings.json. Preserves user-added (non-kask) entries.
+# from settings.json. Preserves user-added entries and other installations.
 #
-# Identifies kask-managed entries by checking if the command path points at
-# a binary named hkask-mcp-* (the kask naming convention). This is safe even
-# if BIN_DIR changed between install and uninstall.
+# Matches the command's canonical parent directory and the hkask-mcp-* basename
+# so a shared settings file does not lose another installation's entries.
 remove_mcp_server_settings() {
     local config_dir
     if [ -n "${XDG_CONFIG_HOME:-}" ]; then
@@ -751,16 +750,14 @@ remove_mcp_server_settings() {
         return 0
     }
 
-    # Remove entries whose command basename matches hkask-mcp-*.
-    # jq is strict JSON, so strip JSONC comments first (Zed writes settings.json
-    # as JSONC). jq is required (checked at the top of this function).
+    # Remove entries whose canonical command parent is BIN_DIR and whose
+    # basename matches hkask-mcp-*. jq is strict JSON, so strip JSONC comments
+    # first (Zed writes settings.json as JSONC). jq is required (checked above).
     local stripped
     if ! stripped=$(strip_jsonc_comments "$settings_file"); then
         log_warning "Could not parse $settings_file; leaving kask MCP entries in place"
         return 0
     fi
-    local tmp
-    tmp=$(mktemp)
     # D7-3: settings.json may be a symlink into a dotfiles repo. `mv` over
     # the link would replace the link itself with a regular file, destroying
     # the user's layout. Resolve the target and replace that instead.
@@ -768,8 +765,71 @@ remove_mcp_server_settings() {
     if [ -L "$settings_file" ]; then
         settings_target=$(readlink -f "$settings_file" 2>/dev/null || printf '%s' "$settings_file")
     fi
-    if jq '.context_servers |= with_entries(select(.value.command | split("/") | last | startswith("hkask-mcp-") | not))' \
-            <<< "$stripped" > "$tmp" 2>/dev/null; then
+
+    # Canonical parent equality covers symlink, `..`, and repeated-slash
+    # aliases without treating a nested installation as its parent.
+    local bin_dir canonical_bin_dir
+    bin_dir="${BIN_DIR%/}"
+    if ! canonical_bin_dir=$(readlink -m -- "$bin_dir" 2>/dev/null); then
+        log_warning "Could not resolve BIN_DIR; leaving kask MCP entries in place"
+        return 0
+    fi
+    local commands_tmp
+    if ! commands_tmp=$(mktemp); then
+        log_warning "Could not create a settings enumeration file; leaving settings unchanged"
+        return 0
+    fi
+    if ! jq -j -r '.context_servers[]? | .command? | strings | . + "\u0000"' \
+        <<< "$stripped" > "$commands_tmp" 2>/dev/null; then
+        rm -f "$commands_tmp"
+        log_warning "Could not enumerate kask MCP commands; leaving settings unchanged"
+        return 0
+    fi
+
+    local command command_parent canonical_parent failed_command=""
+    local -a remove_commands=()
+    while IFS= read -r -d '' command; do
+        case "${command##*/}" in
+            hkask-mcp-*) ;;
+            *) continue ;;
+        esac
+        command_parent="${command%/*}"
+        if [ "$command_parent" = "$command" ]; then
+            continue
+        fi
+        case "$command_parent" in
+            /*) ;;
+            *) continue ;;
+        esac
+        if ! canonical_parent=$(readlink -m -- "$command_parent" 2>/dev/null); then
+            failed_command="$command"
+            break
+        fi
+        if [ "$canonical_parent" = "$canonical_bin_dir" ]; then
+            remove_commands+=("$command")
+        fi
+    done < "$commands_tmp"
+    rm -f "$commands_tmp"
+    if [ -n "$failed_command" ]; then
+        log_warning "Could not resolve command parent for '$failed_command'; leaving all kask MCP entries unchanged"
+        return 0
+    fi
+
+    local remove_commands_json
+    if ! remove_commands_json=$(jq -n --args '$ARGS.positional' "${remove_commands[@]}"); then
+        log_warning "Could not encode kask MCP cleanup candidates; leaving settings unchanged"
+        return 0
+    fi
+    local tmp
+    if ! tmp=$(mktemp); then
+        log_warning "Could not create temporary settings file; leaving kask MCP entries in place"
+        return 0
+    fi
+    if jq --argjson remove_commands "$remove_commands_json" \
+        '.context_servers |= with_entries(select(
+            (.value.command as $command |
+             ($remove_commands | index($command))) == null))' \
+        <<< "$stripped" > "$tmp" 2>/dev/null; then
         mv "$tmp" "$settings_target"
         log "Cleaned kask MCP entries from $settings_file"
     else
@@ -795,6 +855,10 @@ remove_mcp_server_settings() {
 uninstall_hkask() {
     log "Uninstalling zed-kask..."
 
+    # Refuse unsafe binary destinations before any removal.
+    assert_not_zed_owned_path "$BIN_DIR" "binary removal" || return 1
+    assert_kask_binary_destination "$BIN_DIR/zed-kask" || return 1
+
     # Validate optional recursive deletions before touching anything else.
     # Custom roots remain operator-authorized, but Zed paths and catastrophic
     # roots/ancestors are refused.
@@ -806,17 +870,22 @@ uninstall_hkask() {
         assert_safe_recursive_delete "$data_dir" "data removal" || return 1
     fi
 
-    # Remove system symlink. Capture the result so we log accurately.
+    # Remove only a system symlink that targets this installation.
     if [ -L "$SYSTEM_BIN/zed-kask" ]; then
-        if sudo rm -f "$SYSTEM_BIN/zed-kask" 2>/dev/null || rm -f "$SYSTEM_BIN/zed-kask" 2>/dev/null; then
-            log "Removed symlink: $SYSTEM_BIN/zed-kask"
+        local system_target binary_target
+        system_target=$(readlink -m -- "$SYSTEM_BIN/zed-kask") || return 1
+        binary_target=$(readlink -m -- "$BIN_DIR/zed-kask") || return 1
+        if [ "$system_target" = "$binary_target" ]; then
+            if sudo rm -f "$SYSTEM_BIN/zed-kask" 2>/dev/null || rm -f "$SYSTEM_BIN/zed-kask" 2>/dev/null; then
+                log "Removed symlink: $SYSTEM_BIN/zed-kask"
+            else
+                log_error "Failed to remove $SYSTEM_BIN/zed-kask (may need sudo)"
+            fi
         else
-            log_error "Failed to remove $SYSTEM_BIN/zed-kask (may need sudo)"
+            log "Keeping system symlink owned by another installation: $system_target"
         fi
     fi
     # Remove CLI binary and MCP server binaries
-    assert_not_zed_owned_path "$BIN_DIR" "binary removal" || return 1
-    assert_kask_binary_destination "$BIN_DIR/zed-kask" || return 1
     if [ -f "$BIN_DIR/zed-kask" ]; then
         rm -f "$BIN_DIR/zed-kask"
         log "Removed $BIN_DIR/zed-kask"
@@ -1025,12 +1094,176 @@ corpus_sources_manifest() {
 # verify_installation.
 corpus_registered_field() {
     local source_id="$1" field="$2"
-    local manifest
+    local manifest value
     manifest="$(corpus_sources_manifest)"
-    [ -f "$manifest" ] || return 0
-    jq -r --arg id "$source_id" \
+    if [ ! -e "$manifest" ] && [ ! -L "$manifest" ]; then
+        return 0
+    fi
+    if [ -L "$manifest" ] || [ ! -f "$manifest" ]; then
+        log_error "registration manifest is not a regular file: $manifest"
+        return 2
+    fi
+    if ! jq -e -s 'length == 1' "$manifest" >/dev/null 2>&1; then
+        log_error "could not read one JSON document from registration manifest $manifest"
+        return 2
+    fi
+    if ! value=$(jq -r --arg id "$source_id" \
         "([.sources[]? | select(.id == \$id)] | first | .$field) // empty" \
-        "$manifest" 2>/dev/null || true
+        "$manifest" 2>/dev/null); then
+        log_error "could not read $field from registration manifest $manifest"
+        return 2
+    fi
+    printf '%s\n' "$value"
+}
+
+# corpus_file_sha256 <path> — print a file digest without hiding a hash
+# failure behind a pipeline's last command.
+corpus_file_sha256() {
+    local output
+    if ! output=$(sha256sum "$1"); then
+        log_error "could not hash $1"
+        return 1
+    fi
+    printf '%s\n' "${output%% *}"
+}
+
+# corpus_bundle_database_digest <bundle-json> — validate a declared digest,
+# or derive the whole-database digest from a legacy single-part bundle.
+# Absent/null digests on multi-part bundles produce no digest by design.
+# Legacy derivation matches runtime admission: exactly one asset beginning
+# with `<source_id>.db.part-`, regardless of whether its suffix is numeric.
+# Normalization matches sha256sum and the runtime's case-insensitive comparison.
+corpus_bundle_database_digest() {
+    local bundle_json="$1"
+    jq -r '
+        if .database_sha256? != null then
+            if (.database_sha256 | type) == "string"
+                and (.database_sha256 | test("^[0-9A-Fa-f]{64}$"))
+            then (.database_sha256 | ascii_downcase)
+            else error("database_sha256 must be null or a 64-character hexadecimal string")
+            end
+        else
+            (.source_id + ".db.part-") as $part_prefix
+            | [.assets[]? | select(.name? | strings | startswith($part_prefix))]
+            | if length == 1 then (.[0].sha256 | ascii_downcase) else empty end
+        end
+    ' "$bundle_json"
+}
+
+# corpus_generation_current <source-id> <bundle-json> <database-digest> —
+# the complete idempotency predicate shared by installation and verification.
+# Returns 0 for current, 1 for stale/missing/mismatched state, and 2 when
+# evaluation itself fails; callers must not invalidate state after status 2.
+corpus_generation_current() {
+    local source_id="$1" bundle_json="$2" bundle_db_digest="$3"
+    if [ -n "$bundle_db_digest" ] && ! [[ "$bundle_db_digest" =~ ^[0-9A-Fa-f]{64}$ ]]; then
+        log_error "invalid database digest for $bundle_json"
+        return 2
+    fi
+    bundle_db_digest="${bundle_db_digest,,}"
+
+    local bundle_run_id bundle_digest
+    if ! bundle_run_id=$(jq -r '.run_id // empty' "$bundle_json" 2>/dev/null); then
+        log_error "could not read run_id from $bundle_json"
+        return 2
+    fi
+    if ! bundle_digest=$(corpus_file_sha256 "$bundle_json"); then
+        return 2
+    fi
+    if [ -z "$bundle_run_id" ]; then
+        log_error "bundle $bundle_json has no run_id"
+        return 2
+    fi
+
+    local registered_identity registered_database registered_representations
+    local registered_bundle registered_receipt registered_commit
+    if ! registered_identity=$(corpus_registered_field "$source_id" run_identity_path) \
+        || ! registered_database=$(corpus_registered_field "$source_id" database_path) \
+        || ! registered_representations=$(corpus_registered_field "$source_id" representations_manifest_path) \
+        || ! registered_bundle=$(corpus_registered_field "$source_id" materialized_provenance.bundle_manifest_path) \
+        || ! registered_receipt=$(corpus_registered_field "$source_id" materialized_provenance.receipt_path); then
+        return 2
+    fi
+    registered_commit="${registered_receipt%/*}/generation-commit.json"
+    if [ -z "$registered_identity" ] || [ ! -f "$registered_identity" ] \
+        || [ -z "$registered_database" ] || [ ! -f "$registered_database" ] \
+        || [ -z "$registered_representations" ] || [ ! -f "$registered_representations" ] \
+        || [ -z "$registered_bundle" ] || [ ! -f "$registered_bundle" ] \
+        || [ -z "$registered_receipt" ] || [ ! -f "$registered_receipt" ] \
+        || [ ! -f "$registered_commit" ]; then
+        return 1
+    fi
+
+    if ! jq -e -s 'length == 1' "$registered_commit" >/dev/null 2>&1; then
+        log_error "could not read one JSON document from $registered_commit"
+        return 2
+    fi
+    # Canonical writer-output comparison preserves JSON integer tokens and
+    # rejects duplicate keys or formatting that normalization could hide.
+    local expected_commit actual_commit
+    if ! expected_commit=$(jq -n \
+        --arg run_id "$bundle_run_id" \
+        --arg bundle_sha256 "$bundle_digest" \
+        '{schema_version: 1, run_id: $run_id, bundle_sha256: $bundle_sha256}'); then
+        log_error "could not encode the expected generation commit for $bundle_json"
+        return 2
+    fi
+    if ! actual_commit=$(cat "$registered_commit"); then
+        log_error "could not read generation commit $registered_commit"
+        return 2
+    fi
+    [ "$actual_commit" = "$expected_commit" ] || return 1
+
+    local expected_identity_hash expected_representations_hash
+    if ! expected_identity_hash=$(jq -r '.assets[] | select(.name == "run-identity.json") | .sha256 | ascii_downcase' \
+        "$bundle_json" 2>/dev/null) \
+        || ! expected_representations_hash=$(jq -r '.assets[] | select(.name == "representations-manifest.json") | .sha256 | ascii_downcase' \
+        "$bundle_json" 2>/dev/null); then
+        log_error "could not read asset pins from $bundle_json"
+        return 2
+    fi
+
+    local actual_identity_hash actual_representations_hash actual_bundle_hash
+    if ! actual_identity_hash=$(corpus_file_sha256 "$registered_identity") \
+        || ! actual_representations_hash=$(corpus_file_sha256 "$registered_representations") \
+        || ! actual_bundle_hash=$(corpus_file_sha256 "$registered_bundle"); then
+        return 2
+    fi
+
+    if ! jq -e -s 'length == 1' "$registered_receipt" >/dev/null 2>&1; then
+        log_error "could not read one JSON document from $registered_receipt"
+        return 2
+    fi
+    # As with the commit, compare the canonical writer output rather than
+    # normalized fields. Valid but noncanonical local JSON is stale/repairable.
+    local expected_receipt actual_receipt
+    if ! expected_receipt=$(jq -n \
+        --arg database "$registered_database" \
+        --slurpfile bundle "$bundle_json" \
+        '{schema_version: 1,
+          asset_sha256: $bundle[0].assets | map(.sha256),
+          database_path: $database}'); then
+        log_error "could not encode the expected materialization receipt for $bundle_json"
+        return 2
+    fi
+    if ! actual_receipt=$(cat "$registered_receipt"); then
+        log_error "could not read materialization receipt $registered_receipt"
+        return 2
+    fi
+    [ "$actual_receipt" = "$expected_receipt" ] || return 1
+
+    [ "$actual_identity_hash" = "$expected_identity_hash" ] || return 1
+    [ "$actual_representations_hash" = "$expected_representations_hash" ] || return 1
+    [ "$actual_bundle_hash" = "$bundle_digest" ] || return 1
+
+    if [ -n "$bundle_db_digest" ]; then
+        local live_digest
+        if ! live_digest=$(corpus_file_sha256 "$registered_database"); then
+            return 2
+        fi
+        [ "$live_digest" = "$bundle_db_digest" ] || return 1
+    fi
+    return 0
 }
 
 # is_safe_corpus_component <value> — one path component for a corpus id,
@@ -1048,7 +1281,7 @@ is_safe_corpus_component() {
 }
 
 # install_corpus_bundle <corpus-id> <bundle-json-path>
-install_corpus_bundle() {
+install_corpus_bundle_unlocked() {
     local corpus_id="$1"
     local bundle_json="$2"
     if ! is_safe_corpus_component "$corpus_id"; then
@@ -1110,28 +1343,37 @@ install_corpus_bundle() {
     local manifest
     manifest="$(corpus_sources_manifest)"
 
-    # Up-to-date check: a machine that already holds this corpus must not
-    # re-download gigabytes. The run_id seals the run identity including the
-    # database digest, so a registration naming the same run with an
-    # existing database IS this bundle's content — whether it is a prior
-    # install's materialized copy or the build machine's sealed registration.
-    # The registration's own admission chain (byte digest or provenance)
-    # remains the integrity check; this gate only detects presence.
-    local registered_identity registered_database registered_run_id
-    registered_identity="$(corpus_registered_field "$source_id" run_identity_path)"
-    registered_database="$(corpus_registered_field "$source_id" database_path)"
-    if [ -n "$registered_identity" ] && [ -f "$registered_identity" ] \
-        && [ -n "$registered_database" ] && [ -f "$registered_database" ]; then
-        registered_run_id="$(jq -r '.run_id // empty' "$registered_identity" 2>/dev/null)" || true
-        if [ -n "$registered_run_id" ] && [ "$registered_run_id" = "$bundle_run_id" ]; then
-            log "corpus '$corpus_id' already up to date (run ${registered_run_id:0:12}…) — skipping download"
-            log "  to force a fresh materialization, remove the '$source_id' entry from $manifest and re-run"
-            return 0
-        fi
-    fi
-
     local home
     home="$(kask_data_dir)/agents/curator/$corpus_id"
+    # Refuse upstream-Zed roots before any skip or write, even for a complete generation.
+    assert_not_zed_owned_path "$home" "corpus installation" || return 1
+
+    # Up-to-date check: generation-commit.json is written only after the
+    # database, metadata, and registration all succeed. Final verification
+    # uses this same complete predicate.
+    local bundle_db_digest
+    if ! bundle_db_digest="$(corpus_bundle_database_digest "$bundle_json")"; then
+        log_error "corpus '$corpus_id': bundle database_sha256 must be null or a 64-character hexadecimal string"
+        return 1
+    fi
+    local generation_rc
+    if corpus_generation_current "$source_id" "$bundle_json" "$bundle_db_digest"; then
+        log "corpus '$corpus_id' already up to date (run ${bundle_run_id:0:12}…) — skipping download"
+        log "  to force a fresh materialization, remove the '$source_id' entry from $manifest and re-run"
+        return 0
+    else
+        generation_rc=$?
+    fi
+    if [ "$generation_rc" -eq 2 ]; then
+        log_error "corpus '$corpus_id': existing generation could not be evaluated; refusing to invalidate or write"
+        return 1
+    fi
+
+    # A repair invalidates the previous commit before touching live artifacts.
+    if ! rm -f "$home/generation-commit.json"; then
+        log_error "corpus '$corpus_id': failed invalidating previous generation commit"
+        return 1
+    fi
     local staging="$home/.staging"
     mkdir -p "$staging"
 
@@ -1155,6 +1397,9 @@ install_corpus_bundle() {
     local name hash actual curl_rc
     while IFS=$'\t' read -r name hash; do
         [ -n "$name" ] || continue
+        # Hex pins are case-insensitive; sha256sum emits lowercase. The
+        # receipt still preserves the bundle's original pin text for Serde.
+        hash="${hash,,}"
         # `name` reaches `staging/$name` (a curl -o target) and the
         # assembly loop; a `../` component writes outside the staging dir.
         if ! is_safe_corpus_component "$name"; then
@@ -1232,12 +1477,11 @@ install_corpus_bundle() {
         return 1
     fi
     # Bind the assembled bytes to the git-pinned manifest. Part hashes prove
-    # transport; this proves the database the curator will open. Legacy
-    # single-part bundles need no extra check (their one part hash is the
-    # whole-database hash, verified above). A legacy multi-part bundle has no
-    # whole-database pin; admission fails it closed, so surface that here.
+    # transport; this proves the database the curator will open. A legacy
+    # single part supplies its whole-database hash. A legacy multi-part bundle
+    # has no whole-database pin; admission fails it closed, so surface that here.
     local expected_db_digest
-    expected_db_digest="$(jq -r '.database_sha256 // empty' "$bundle_json")"
+    expected_db_digest="$bundle_db_digest"
     if [ -n "$expected_db_digest" ]; then
         local assembled_digest
         assembled_digest="$(sha256sum "$assembling" | cut -d' ' -f1)"
@@ -1266,15 +1510,6 @@ install_corpus_bundle() {
         return 1
     fi
 
-    # The receipt records the verified asset hashes in bundle order and the
-    # materialized database path — the provenance chain admission compares.
-    jq -n \
-        --arg database "$database" \
-        --slurpfile bundle "$bundle_json" \
-        '{schema_version: 1,
-          asset_sha256: $bundle[0].assets | map(.sha256),
-          database_path: $database}' > "$home/receipt.json"
-
     # Register for federated recall: replace any entry with the same id,
     # preserve every other source (the safe jq merge form — no select-as
     # binding, which silently drops unpatched entries). `manifest` was
@@ -1296,25 +1531,133 @@ install_corpus_bundle() {
           representations_manifest_path: $representations,
           index_name: $index_name,
           materialized_provenance: {bundle_manifest_path: $bundle, receipt_path: $receipt}}')"
+    local manifest_tmp
+    manifest_tmp=$(mktemp "${manifest}.tmp.XXXXXX") || return 1
     if [ -f "$manifest" ]; then
-        jq --argjson new "$spec" \
+        if ! jq --argjson new "$spec" \
             '.schema_version = (.schema_version // 1) | .sources = ((.sources // []) | map(select(.id != $new.id)) + [$new])' \
-            "$manifest" > "$manifest.tmp" && mv "$manifest.tmp" "$manifest"
+            "$manifest" > "$manifest_tmp"; then
+            rm -f "$manifest_tmp"
+            log_error "corpus '$corpus_id': failed updating registration manifest"
+            return 1
+        fi
     else
-        jq -n --argjson new "$spec" '{schema_version: 1, sources: [$new]}' > "$manifest"
+        if ! jq -n --argjson new "$spec" '{schema_version: 1, sources: [$new]}' > "$manifest_tmp"; then
+            rm -f "$manifest_tmp"
+            log_error "corpus '$corpus_id': failed creating registration manifest"
+            return 1
+        fi
+    fi
+    # Verify the candidate registration before publishing it.
+    if ! jq -e --arg id "$source_id" \
+        '(.sources | map(select(.id == $id)) | length) == 1' \
+        "$manifest_tmp" >/dev/null; then
+        rm -f "$manifest_tmp"
+        log_error "corpus '$corpus_id': registration merge failed verification"
+        return 1
+    fi
+    if [ -L "$manifest" ] || { [ -e "$manifest" ] && [ ! -f "$manifest" ]; }; then
+        rm -f "$manifest_tmp"
+        log_error "registration manifest is not a regular file: $manifest"
+        return 1
+    fi
+    if ! mv -T "$manifest_tmp" "$manifest"; then
+        rm -f "$manifest_tmp"
+        log_error "corpus '$corpus_id': failed publishing registration manifest"
+        return 1
     fi
 
-    # Verify the registration invariant itself, not the shape: the corpus
-    # is present exactly once and the manifest parses.
-    jq -e --arg id "$source_id" \
-        '(.sources | map(select(.id == $id)) | length) == 1' \
-        "$manifest" >/dev/null \
-        || { log_error "corpus '$corpus_id': registration merge failed verification"; return 1; }
+    # Preserve the runtime's established receipt schema and keep failed writes
+    # in staging so they cannot strand a partial live receipt.
+    if ! jq -n \
+        --arg database "$database" \
+        --slurpfile bundle "$bundle_json" \
+        '{schema_version: 1,
+          asset_sha256: $bundle[0].assets | map(.sha256),
+          database_path: $database}' > "$staging/receipt.json"; then
+        log_error "corpus '$corpus_id': failed writing materialization receipt"
+        return 1
+    fi
+    if ! mv -T "$staging/receipt.json" "$home/receipt.json"; then
+        log_error "corpus '$corpus_id': failed publishing materialization receipt"
+        return 1
+    fi
+
+    # Commit the generation only after the receipt and registration both exist.
+    local bundle_digest
+    bundle_digest="$(sha256sum "$bundle_json" | cut -d' ' -f1)"
+    if ! jq -n \
+        --arg run_id "$bundle_run_id" \
+        --arg bundle_sha256 "$bundle_digest" \
+        '{schema_version: 1, run_id: $run_id, bundle_sha256: $bundle_sha256}' \
+        > "$staging/generation-commit.json"; then
+        log_error "corpus '$corpus_id': failed writing generation commit marker"
+        return 1
+    fi
+    if ! mv -T "$staging/generation-commit.json" "$home/generation-commit.json"; then
+        log_error "corpus '$corpus_id': failed publishing generation commit marker"
+        return 1
+    fi
 
     rm -rf "$staging"
     log_success "corpus '$corpus_id' installed and registered for federated recall ($part_count database parts)"
     log "It appears as a federated recall option after the next curator-server launch."
     return 0
+}
+
+# Serialize the complete read/skip/write path so concurrent publishers cannot
+# mix staging, live generations, or the shared registration manifest.
+install_corpus_bundle() {
+    local manifest manifest_dir lock_file lock_target lock_timeout lock_fd rc
+    if ! command -v flock >/dev/null 2>&1; then
+        log_error "corpus installation requires flock (util-linux)"
+        return 1
+    fi
+    lock_timeout="${HKASK_CORPUS_LOCK_TIMEOUT:-3600}"
+    if ! [[ "$lock_timeout" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+        log_error "invalid HKASK_CORPUS_LOCK_TIMEOUT '$lock_timeout' (expected seconds)"
+        return 1
+    fi
+    manifest="$(corpus_sources_manifest)"
+    manifest_dir="${manifest%/*}"
+    assert_not_zed_owned_path "$manifest_dir" "corpus installation" || return 1
+    if ! mkdir -p "$manifest_dir"; then
+        log_error "corpus installation could not create $manifest_dir"
+        return 1
+    fi
+    lock_file="${manifest}.lock"
+    if [ -L "$lock_file" ]; then
+        log_error "corpus installation lock file must not be a symlink: $lock_file"
+        return 1
+    fi
+    if [ -e "$lock_file" ] && [ ! -f "$lock_file" ]; then
+        log_error "corpus installation lock file is not a regular file: $lock_file"
+        return 1
+    fi
+    if ! lock_target=$(readlink -m -- "$lock_file"); then
+        log_error "corpus installation could not resolve $lock_file"
+        return 1
+    fi
+    assert_not_zed_owned_path "$lock_target" "corpus installation" || return 1
+    # Append-mode opening creates a missing lock without truncating an existing
+    # file; flock itself does not write to the descriptor.
+    if ! exec {lock_fd}>>"$lock_file"; then
+        log_error "corpus installation could not open $lock_file"
+        return 1
+    fi
+    if flock -x -w "$lock_timeout" "$lock_fd"; then
+        :
+    else
+        rc=$?
+        exec {lock_fd}>&-
+        log_error "corpus installation could not lock $manifest within ${lock_timeout}s (flock exit $rc)"
+        return "$rc"
+    fi
+    install_corpus_bundle_unlocked "$@"
+    rc=$?
+    flock -u "$lock_fd" || log_warning "corpus installation could not unlock $manifest"
+    exec {lock_fd}>&-
+    return "$rc"
 }
 
 # Run in a subshell so per-bundle status capture never changes caller options.
@@ -1325,8 +1668,17 @@ install_corpus_bundles() (
         log "No corpus registry at $registry — nothing to install"
         return 0
     fi
-    local bundle_json corpus_id bundle_rc failed=0
+    local bundle_json corpus_id bundle_rc failed=0 bundle_list
+    if ! bundle_list=$(find "$registry" -name bundle.json -print); then
+        log_error "could not enumerate corpus bundles under $registry"
+        return 1
+    fi
+    if ! bundle_list=$(sort <<< "$bundle_list"); then
+        log_error "could not sort corpus bundle enumeration under $registry"
+        return 1
+    fi
     while IFS= read -r bundle_json; do
+        [ -n "$bundle_json" ] || continue
         corpus_id="$(basename "$(dirname "$bundle_json")")"
         # Continue with later bundles after a failure without disabling
         # errexit inside the failing bundle itself.
@@ -1337,7 +1689,7 @@ install_corpus_bundles() (
         if [ "$bundle_rc" -ne 0 ]; then
             failed=$((failed + 1))
         fi
-    done < <(find "$registry" -name bundle.json | sort)
+    done <<< "$bundle_list"
     if [ "$failed" -gt 0 ]; then
         log_error "$failed corpus bundle(s) failed to install — re-run the installer to retry (verified assets are not re-downloaded, interrupted parts resume)"
         return 1

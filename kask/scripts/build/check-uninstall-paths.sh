@@ -1,8 +1,9 @@
 #!/bin/bash
 # Regression test: zed-kask uninstall paths.
 #
-# Pins five properties of the installer (uninstall_hkask and the jq
-# consumers, now in install-common.sh):
+# The original uninstall regressions are listed first; later tests pin safe
+# deletion, nested installations, canonical aliases, and enumeration failures
+# (uninstall_hkask and the jq consumers, now in install-common.sh):
 #
 #   1. HKASK_REMOVE_CONFIG=true removes the REAL runtime dirs
 #      ~/.config/zed-kask and ~/.local/share/zed-kask — NOT the stale,
@@ -335,6 +336,205 @@ fi
 if assert_safe_recursive_delete "$sandbox" "test removal" >/dev/null 2>&1; then
     fail "safe-delete guard accepted an ancestor of HOME"
 fi
+
+# --- Test 10: uninstall preserves another installation ----------------------
+seed_installed_state
+other_bin="$sandbox/other-install/bin"
+mkdir -p "$other_bin"
+printf 'other-kask\n' > "$other_bin/zed-kask"
+printf 'other-media\n' > "$other_bin/hkask-mcp-media"
+ln -sf "$other_bin/zed-kask" "$SYSTEM_BIN/zed-kask"
+cat > "$XDG_CONFIG_HOME/zed-kask/settings.json" <<JSON
+{
+  "context_servers": {
+    "other-server": { "command": "$other_bin/hkask-mcp-media" },
+    "kask-server": { "command": "$BIN_DIR/hkask-mcp-media" },
+    "user-custom": { "command": "/usr/local/bin/something-else" }
+  }
+}
+JSON
+uninstall_hkask >"$sandbox/uninstall-other-install.log" 2>&1 \
+    || { cat "$sandbox/uninstall-other-install.log"; fail "uninstall failed in the two-install fixture"; }
+if [ ! -L "$SYSTEM_BIN/zed-kask" ]; then
+    fail "uninstall removed another installation's system symlink"
+elif [ "$(readlink -f "$SYSTEM_BIN/zed-kask")" != "$other_bin/zed-kask" ]; then
+    fail "uninstall retargeted another installation's system symlink"
+fi
+other_remaining=$(jq -r '.context_servers | has("other-server")' "$XDG_CONFIG_HOME/zed-kask/settings.json")
+[ "$other_remaining" = "true" ] \
+    || fail "uninstall removed another installation's context_server entry"
+kask_remaining=$(jq -r '.context_servers | has("kask-server")' "$XDG_CONFIG_HOME/zed-kask/settings.json")
+[ "$kask_remaining" = "false" ] \
+    || fail "uninstall left the removed installation's context_server entry"
+user_kept=$(jq -r '.context_servers | has("user-custom")' "$XDG_CONFIG_HOME/zed-kask/settings.json")
+[ "$user_kept" = "true" ] \
+    || fail "uninstall removed a user context_server entry in the two-install fixture"
+
+# A nested installation is not the same installation as its parent.
+nested_bin="$other_bin/nested"
+mkdir -p "$nested_bin"
+printf 'nested-media\n' > "$nested_bin/hkask-mcp-media"
+jq --arg cmd "$nested_bin/hkask-mcp-media" \
+    '.context_servers["nested-server"] = {command: $cmd}' \
+    "$XDG_CONFIG_HOME/zed-kask/settings.json" > "$XDG_CONFIG_HOME/zed-kask/settings.json.tmp" \
+    && mv "$XDG_CONFIG_HOME/zed-kask/settings.json.tmp" "$XDG_CONFIG_HOME/zed-kask/settings.json"
+BIN_DIR="$other_bin"
+uninstall_hkask >"$sandbox/uninstall-nested-install.log" 2>&1 \
+    || { cat "$sandbox/uninstall-nested-install.log"; fail "uninstall failed in the nested-install fixture"; }
+nested_remaining=$(jq -r '.context_servers | has("nested-server")' "$XDG_CONFIG_HOME/zed-kask/settings.json")
+[ "$nested_remaining" = "true" ] \
+    || fail "uninstall removed a nested installation's context_server entry"
+other_remaining=$(jq -r '.context_servers | has("other-server")' "$XDG_CONFIG_HOME/zed-kask/settings.json")
+[ "$other_remaining" = "false" ] \
+    || fail "uninstall left the parent installation's context_server entry"
+BIN_DIR="$install_prefix/bin"
+
+# --- Test 11: destination validation precedes every removal ------------------
+seed_installed_state
+BIN_DIR="$fake_home/.local/share/zed"
+set +e
+uninstall_hkask >"$sandbox/uninstall-invalid-destination.log" 2>&1
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "uninstall accepted an upstream-Zed BIN_DIR"
+fi
+if [ ! -L "$SYSTEM_BIN/zed-kask" ]; then
+    fail "uninstall removed the system symlink before refusing BIN_DIR"
+fi
+grep -q "destination is owned by upstream Zed" "$sandbox/uninstall-invalid-destination.log" \
+    || fail "the invalid BIN_DIR refusal was not surfaced loudly"
+BIN_DIR="$install_prefix/bin"
+
+# --- Test 12: settings matching canonicalizes installation aliases -----------
+seed_installed_state
+alias_bin="$sandbox/alias-bin"
+ln -s "$install_prefix/bin" "$alias_bin"
+cat > "$XDG_CONFIG_HOME/zed-kask/settings.json" <<JSON
+{
+  "context_servers": {
+    "real-server": { "command": "$install_prefix/bin/hkask-mcp-media" },
+    "alias-server": { "command": "$alias_bin/hkask-mcp-media" },
+    "dotdot-server": { "command": "$install_prefix/bin/../bin/hkask-mcp-media" },
+    "other-server": { "command": "$sandbox/other-install/bin/hkask-mcp-media" }
+  }
+}
+JSON
+BIN_DIR="$alias_bin"
+remove_mcp_server_settings >"$sandbox/uninstall-alias-bin.log" 2>&1 \
+    || { cat "$sandbox/uninstall-alias-bin.log"; fail "uninstall failed with an aliased BIN_DIR"; }
+for entry in real-server alias-server dotdot-server; do
+    remaining=$(jq -r --arg entry "$entry" '.context_servers | has($entry)' \
+        "$XDG_CONFIG_HOME/zed-kask/settings.json")
+    [ "$remaining" = "false" ] \
+        || fail "canonical BIN_DIR matching left $entry behind"
+done
+other_remaining=$(jq -r '.context_servers | has("other-server")' \
+    "$XDG_CONFIG_HOME/zed-kask/settings.json")
+[ "$other_remaining" = "true" ] \
+    || fail "canonical BIN_DIR matching removed another installation"
+
+# The reverse alias direction must behave identically.
+BIN_DIR="$install_prefix/bin"
+cat > "$XDG_CONFIG_HOME/zed-kask/settings.json" <<JSON
+{
+  "context_servers": {
+    "alias-server": { "command": "$alias_bin/hkask-mcp-media" },
+    "user-custom": { "command": "/usr/local/bin/something-else" }
+  }
+}
+JSON
+remove_mcp_server_settings >"$sandbox/uninstall-alias-command.log" 2>&1 \
+    || { cat "$sandbox/uninstall-alias-command.log"; fail "uninstall failed with an aliased command parent"; }
+alias_remaining=$(jq -r '.context_servers | has("alias-server")' \
+    "$XDG_CONFIG_HOME/zed-kask/settings.json")
+[ "$alias_remaining" = "false" ] \
+    || fail "canonical command-parent matching left an aliased entry behind"
+user_kept=$(jq -r '.context_servers | has("user-custom")' \
+    "$XDG_CONFIG_HOME/zed-kask/settings.json")
+[ "$user_kept" = "true" ] \
+    || fail "canonical command-parent matching removed a user entry"
+
+# --- Test 13: command-parent resolution failure leaves settings untouched -----
+cat > "$XDG_CONFIG_HOME/zed-kask/settings.json" <<JSON
+{
+  "context_servers": {
+    "alias-server": { "command": "$alias_bin/hkask-mcp-media" },
+    "user-custom": { "command": "/usr/local/bin/something-else" }
+  }
+}
+JSON
+# shellcheck disable=SC2329
+readlink() {
+    if [ "${1:-}" = "-m" ] && [ "${3:-}" = "$alias_bin" ]; then
+        echo "injected command-parent resolution failure" >&2
+        return 1
+    fi
+    command readlink "$@"
+}
+set +e
+remove_mcp_server_settings >"$sandbox/uninstall-resolution-failure.log" 2>&1
+rc=$?
+set -e
+unset -f readlink
+if [ "$rc" -ne 0 ]; then
+    fail "settings cleanup resolution failure aborted uninstall"
+fi
+if ! grep -q "Could not resolve command parent" "$sandbox/uninstall-resolution-failure.log" \
+    || ! grep -qF "$alias_bin" "$sandbox/uninstall-resolution-failure.log"; then
+    fail "settings cleanup resolution failure did not name the command parent"
+fi
+if grep -q "Cleaned kask MCP entries" "$sandbox/uninstall-resolution-failure.log"; then
+    fail "settings cleanup claimed success after a resolution failure"
+fi
+alias_remaining=$(jq -r '.context_servers | has("alias-server")' \
+    "$XDG_CONFIG_HOME/zed-kask/settings.json")
+[ "$alias_remaining" = "true" ] \
+    || fail "settings changed after command-parent resolution failed"
+user_kept=$(jq -r '.context_servers | has("user-custom")' \
+    "$XDG_CONFIG_HOME/zed-kask/settings.json")
+[ "$user_kept" = "true" ] \
+    || fail "user entry changed after command-parent resolution failed"
+
+# --- Test 14: settings enumeration failure leaves the file untouched ---------
+cat > "$XDG_CONFIG_HOME/zed-kask/settings.json" <<JSON
+{
+  "context_servers": {
+    "alias-server": { "command": "$alias_bin/hkask-mcp-media" },
+    "user-custom": { "command": "/usr/local/bin/something-else" }
+  }
+}
+JSON
+# shellcheck disable=SC2329
+jq() {
+    if [ "${1:-}" = "-j" ] && [ "${2:-}" = "-r" ]; then
+        echo "injected settings enumeration failure" >&2
+        return 1
+    fi
+    command jq "$@"
+}
+set +e
+remove_mcp_server_settings >"$sandbox/uninstall-enumeration-failure.log" 2>&1
+rc=$?
+set -e
+unset -f jq
+if [ "$rc" -ne 0 ]; then
+    fail "settings enumeration failure aborted uninstall"
+fi
+if ! grep -q "Could not enumerate kask MCP commands" "$sandbox/uninstall-enumeration-failure.log"; then
+    fail "settings enumeration failure was not surfaced"
+fi
+if grep -q "Cleaned kask MCP entries" "$sandbox/uninstall-enumeration-failure.log"; then
+    fail "settings cleanup claimed success after enumeration failed"
+fi
+alias_remaining=$(jq -r '.context_servers | has("alias-server")' \
+    "$XDG_CONFIG_HOME/zed-kask/settings.json")
+[ "$alias_remaining" = "true" ] \
+    || fail "settings changed after enumeration failed"
+user_kept=$(jq -r '.context_servers | has("user-custom")' \
+    "$XDG_CONFIG_HOME/zed-kask/settings.json")
+[ "$user_kept" = "true" ] \
+    || fail "user entry changed after enumeration failed"
 
 if [ "$errors" -gt 0 ]; then
     echo "REGRESSION: $errors uninstall path failure(s) detected." >&2
