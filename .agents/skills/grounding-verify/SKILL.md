@@ -883,7 +883,7 @@ The local PDCA operates on the *same immutable text and observed sources*:
 3. **Check:** reject malformed provenance classifications and missing claim-to-block mappings rather than treating them as empty-success. A run with zero claims checked reports zero — unknown, not clean. Surface a high/critical finding immediately regardless of the counts.
 4. **Act (bounded):** one correction of malformed *verification input* may re-enter Step 2, followed by its downstream checks; a second malformed result stops as blocked. A sourced claim falsified by Step 3 stays rejected in this run. Provide specific fact-check gaps to the calling pipeline; only the caller may revise the report or gather new source evidence in a new run. Do not loop locally to improve a model-produced score.
 
-This is a bounded verifier loop, not skill-effectiveness evaluation; the operator judges the quality of this verifier in the algedonic-review gemba.
+This is a bounded verifier loop, not skill-effectiveness evaluation; the operator judges the quality of this verifier in the gemba walk.
 
 ## Regression case
 

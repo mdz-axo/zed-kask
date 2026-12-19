@@ -422,7 +422,7 @@ from the adjudicated findings and surfaces, never from model arithmetic:
    — the behavior is genuine agent-side discipline no mechanical enforcement
    can see (when the check script already enforces the behavior, a rule is
    redundant and is not proposed). Proposals are pending operator ratification
-   in the algedonic review.
+   in the gemba walk.
 3. Validate the assembled report's deterministic fields with `SA-3` over the
    adjudicated findings/surfaces and the report's `counts` and `verdict`;
    `passed: true` is required. A mismatch returns to assembly/adjudication —

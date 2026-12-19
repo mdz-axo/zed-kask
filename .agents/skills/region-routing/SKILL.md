@@ -132,7 +132,7 @@ commitment device: deviations become visible against it.
 At task end, record what the plan got wrong: steps that changed region
 mid-flight, gates that fired (defects caught), human overrides. Feed the
 pattern into the next routing of the same task class; propose durable
-changes via `skill-maintenance` or the algedonic review — never edit this
+changes via `skill-maintenance` or the gemba walk — never edit this
 skill ad hoc.
 
 ## Convergence
@@ -169,7 +169,7 @@ from the recorded outcomes, never from the model scoring its own plan.
 | 3 Check invariants | D | `PS-3` for the tag table, then `RR-1` for the plan in `lisp_eval` |
 | 4 Place checkpoints | P | the operator's actual confirmations — asked, not assumed |
 | 5 Deliver and execute | P/D per the plan's own assignments | the named gates |
-| 6 Close the loop | P (deviation counts are observed) + D (ratio check) | recorded deviations; algedonic review |
+| 6 Close the loop | P (deviation counts are observed) + D (ratio check) | recorded deviations; gemba walk |
 
 ## Registry Templates
 

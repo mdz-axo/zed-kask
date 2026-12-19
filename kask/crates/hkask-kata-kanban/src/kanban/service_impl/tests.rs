@@ -5,7 +5,9 @@ use crate::kanban::{
     Board, BoardMode, ColumnDef, CriterionCitation, ImportedCard, KataExperimentRecord,
     NostrBoardLink, Task, TaskSpec, TaskStatus,
 };
-use hkask_ipc_wire::kanban_wire::{ALGEDONIC_BOARD_NAME, KANBAN_BOARD_NAME_MAX_CHARS};
+use hkask_ipc_wire::kanban_wire::{
+    GEMBA_WALK_BOARD_NAME, KANBAN_BOARD_NAME_MAX_CHARS, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME,
+};
 use hkask_storage::HMemStore;
 use hkask_types::WebID;
 use hkask_types::id::BoardId;
@@ -29,6 +31,35 @@ fn make_service_with_board() -> (KanbanService, Board, WebID) {
         .board_create(owner, "Test Board", &make_default_columns())
         .unwrap();
     (svc, board, owner)
+}
+
+/// Test-only fixture for a pre-migration row. Production create/import/rename
+/// paths refuse the legacy name; this direct row edit simulates a record that
+/// already exists and lets the compatibility tests vary its old structural flag.
+fn make_existing_review_record(
+    svc: &KanbanService,
+    owner: WebID,
+    name: &str,
+    done_requires_verification: bool,
+) -> anyhow::Result<Board> {
+    let board = svc.board_create_with_policy(
+        owner,
+        "Existing review record",
+        &make_default_columns(),
+        Some(done_requires_verification),
+    )?;
+    let mut existing = board.clone();
+    existing.name = name.to_string();
+    existing.done_requires_verification = done_requires_verification;
+    let value = serde_json::to_value(&existing)?;
+    svc.store
+        .update_value_atomic::<(), hkask_storage::HMemError>(
+            &hkask_storage::EntityRef::from("kanban:board"),
+            &board.id.to_string(),
+            |_| Ok((Some(value), ())),
+        )?
+        .expect("existing board row");
+    Ok(existing)
 }
 
 /// A service over a three-column board (Backlog, In Progress, Done) — the
@@ -196,6 +227,246 @@ fn board_create_stores_trimmed_name() {
         svc.board_list(&owner).unwrap().boards[0].name,
         "Padded Board"
     );
+}
+
+#[test]
+fn gemba_walk_create_and_import_always_stamp_the_done_gate() -> anyhow::Result<()> {
+    for policy in [None, Some(false), Some(true)] {
+        let svc = KanbanService::new(make_store());
+        let board = svc.board_create_with_policy(
+            WebID::new(),
+            GEMBA_WALK_BOARD_NAME,
+            &make_default_columns(),
+            policy,
+        )?;
+        assert!(
+            board.done_requires_verification,
+            "canonical reserved creation ignores an attempted opt-out: {policy:?}"
+        );
+    }
+
+    let svc = KanbanService::new(make_store());
+    let owner = WebID::new();
+    let mut parsed =
+        parse_mermaid_kanban("kanban\n%% kanban column status: backlog\n  section Backlog\n")?;
+    parsed.done_requires_verification = Some(false);
+    let (imported, _) = svc.board_import(owner, GEMBA_WALK_BOARD_NAME, &parsed)?;
+    assert!(imported.done_requires_verification);
+
+    // Each import path gets a fresh store: a second review identity in one
+    // store is now correctly refused as a duplicate.
+    let svc = KanbanService::new(make_store());
+    let (mirrored, _) = svc.board_import_cards(
+        owner,
+        GEMBA_WALK_BOARD_NAME,
+        &make_default_columns(),
+        &[],
+        Some(false),
+        BoardMode::ReadOnlyMirror,
+        None,
+    )?;
+    assert!(
+        mirrored.done_requires_verification,
+        "NIP-100 import cannot opt the canonical reserved identity out"
+    );
+    Ok(())
+}
+
+#[test]
+fn legacy_review_name_writes_fail_with_teaching_error_and_create_nothing() -> anyhow::Result<()> {
+    let (svc, board, owner) = make_service_with_board();
+    let parsed =
+        parse_mermaid_kanban("kanban\n%% kanban column status: backlog\n  section Backlog\n")?;
+    let errors = [
+        svc.board_create(
+            owner,
+            LEGACY_ALGEDONIC_REVIEW_BOARD_NAME,
+            &make_default_columns(),
+        )
+        .unwrap_err(),
+        svc.board_import(owner, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME, &parsed)
+            .unwrap_err(),
+        svc.board_import_cards(
+            owner,
+            LEGACY_ALGEDONIC_REVIEW_BOARD_NAME,
+            &make_default_columns(),
+            &[],
+            Some(false),
+            BoardMode::ReadOnlyMirror,
+            None,
+        )
+        .unwrap_err(),
+        svc.board_rename(board.id, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME)
+            .unwrap_err(),
+    ];
+    for error in errors {
+        match error {
+            KanbanError::InvalidInput(message) => {
+                assert!(message.contains(GEMBA_WALK_BOARD_NAME), "{message}");
+                assert!(
+                    message.contains(LEGACY_ALGEDONIC_REVIEW_BOARD_NAME),
+                    "{message}"
+                );
+            }
+            other => panic!("legacy write must be invalid input, got: {other:?}"),
+        }
+    }
+    let boards = svc.board_list(&owner)?.boards;
+    assert_eq!(
+        boards.len(),
+        1,
+        "refused writes create no duplicate identity"
+    );
+    assert_eq!(boards[0].name, "Test Board");
+    Ok(())
+}
+
+#[test]
+fn existing_legacy_review_record_keeps_reserved_done_and_local_only_behavior() -> anyhow::Result<()>
+{
+    let svc = KanbanService::new(make_store());
+    let owner = WebID::new();
+    let legacy =
+        make_existing_review_record(&svc, owner, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME, false)?;
+    assert!(!legacy.done_requires_verification);
+
+    let task = svc.task_create(legacy.id, TaskSpec::new("Legacy alert".into()), owner)?;
+    for status in [
+        TaskStatus::Ready,
+        TaskStatus::InProgress,
+        TaskStatus::Review,
+    ] {
+        svc.task_move(task.id, status, owner)?;
+    }
+    assert!(
+        matches!(
+            svc.task_move(task.id, TaskStatus::Done, owner),
+            Err(KanbanError::InvalidTransition {
+                to: TaskStatus::Done,
+                ..
+            })
+        ),
+        "the legacy name alone must preserve the Done gate"
+    );
+    let (verified, _) = svc.task_verify(task.id, "reviewed at gemba", owner)?;
+    assert_eq!(verified.status, TaskStatus::Done);
+    assert!(matches!(
+        svc.board_set_nostr_link(legacy.id, BoardMode::NostrPublic, None),
+        Err(KanbanError::PermissionDenied(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn duplicate_review_identity_writes_are_refused() -> anyhow::Result<()> {
+    let svc = KanbanService::new(make_store());
+    let owner = WebID::new();
+    let _legacy =
+        make_existing_review_record(&svc, owner, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME, false)?;
+
+    let create_error = svc
+        .board_create(owner, GEMBA_WALK_BOARD_NAME, &make_default_columns())
+        .expect_err("a second review identity must be refused");
+    assert!(
+        matches!(create_error, KanbanError::InvalidInput(message) if message.contains("already exists"))
+    );
+
+    let parsed =
+        parse_mermaid_kanban("kanban\n%% kanban column status: backlog\n  section Backlog\n")?;
+    assert!(
+        svc.board_import(owner, GEMBA_WALK_BOARD_NAME, &parsed)
+            .is_err()
+    );
+    assert!(
+        svc.board_import_cards(
+            owner,
+            GEMBA_WALK_BOARD_NAME,
+            &make_default_columns(),
+            &[],
+            Some(false),
+            BoardMode::ReadOnlyMirror,
+            None,
+        )
+        .is_err()
+    );
+
+    let other = svc.board_create(owner, "Other Board", &make_default_columns())?;
+    let rename_error = svc
+        .board_rename(other.id, GEMBA_WALK_BOARD_NAME)
+        .expect_err("rename cannot introduce a second review identity");
+    assert!(
+        matches!(rename_error, KanbanError::InvalidInput(message) if message.contains("already exists"))
+    );
+    assert_eq!(svc.board_list(&owner)?.boards.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn rename_away_from_legacy_review_preserves_done_and_local_only_protection() -> anyhow::Result<()> {
+    let svc = KanbanService::new(make_store());
+    let owner = WebID::new();
+    let legacy =
+        make_existing_review_record(&svc, owner, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME, false)?;
+    assert!(!legacy.done_requires_verification);
+
+    let renamed = svc.board_rename(legacy.id, "Ordinary Name")?;
+    assert!(
+        renamed.done_requires_verification,
+        "review protection must survive a display-name change"
+    );
+    let task = svc.task_create(legacy.id, TaskSpec::new("Legacy alert".into()), owner)?;
+    for status in [
+        TaskStatus::Ready,
+        TaskStatus::InProgress,
+        TaskStatus::Review,
+    ] {
+        svc.task_move(task.id, status, owner)?;
+    }
+    assert!(matches!(
+        svc.task_move(task.id, TaskStatus::Done, owner),
+        Err(KanbanError::InvalidTransition {
+            to: TaskStatus::Done,
+            ..
+        })
+    ));
+    assert!(matches!(
+        svc.board_set_nostr_link(legacy.id, BoardMode::NostrPublic, None),
+        Err(KanbanError::PermissionDenied(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn verification_gated_card_import_refuses_done_without_a_receipt() -> anyhow::Result<()> {
+    let svc = KanbanService::new(make_store());
+    let owner = WebID::new();
+    let card = ImportedCard {
+        title: "Unverified done card".into(),
+        description: None,
+        status: TaskStatus::Done,
+        labels: vec![],
+        deliverables: vec![],
+        kata_state: None,
+    };
+    let error = svc
+        .board_import_cards(
+            owner,
+            GEMBA_WALK_BOARD_NAME,
+            &make_default_columns(),
+            &[card],
+            Some(false),
+            BoardMode::ReadOnlyMirror,
+            None,
+        )
+        .expect_err("a gated import cannot create Done without verification");
+    assert!(
+        matches!(error, KanbanError::InvalidInput(message) if message.contains("kanban_task_verify"))
+    );
+    assert!(
+        svc.board_list(&owner)?.boards.is_empty(),
+        "a refused import must not leave a board or cards behind"
+    );
+    Ok(())
 }
 
 /// The 128-character cap (operator decision 2026-09-18; Planka
@@ -1202,10 +1473,10 @@ fn plain_board_allows_ordinary_done_moves() -> anyhow::Result<()> {
 /// the board keeps the gate (the pre-flag name-keyed check moved with the
 /// name instead).
 #[test]
-fn renamed_algedonic_board_keeps_the_done_gate() -> anyhow::Result<()> {
+fn renamed_gemba_walk_board_keeps_the_done_gate() -> anyhow::Result<()> {
     let svc = KanbanService::new(make_store());
     let owner = WebID::new();
-    let board = svc.board_create(owner, ALGEDONIC_BOARD_NAME, &make_default_columns())?;
+    let board = svc.board_create(owner, GEMBA_WALK_BOARD_NAME, &make_default_columns())?;
     assert!(
         board.done_requires_verification,
         "the reserved name stamps the structural flag at creation"
@@ -1224,6 +1495,15 @@ fn renamed_algedonic_board_keeps_the_done_gate() -> anyhow::Result<()> {
         matches!(&refused, Err(KanbanError::InvalidTransition { to, .. }) if *to == TaskStatus::Done),
         "the gate survives the rename because it lives on the row: {refused:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn rename_to_gemba_walk_stamps_the_done_gate() -> anyhow::Result<()> {
+    let (svc, board, _owner) = make_service_with_board();
+    let renamed = svc.board_rename(board.id, "  gEmBa WaLk  ")?;
+    assert_eq!(renamed.name, GEMBA_WALK_BOARD_NAME);
+    assert!(renamed.done_requires_verification);
     Ok(())
 }
 
@@ -2109,13 +2389,13 @@ fn task_move_forward() {
     assert_eq!(t.status, TaskStatus::InProgress);
 }
 
-/// expect: "An Algedonic review card reaches Done only through verification" [P9]
+/// expect: "A Gemba walk card reaches Done only through verification" [P9]
 #[test]
-fn algedonic_review_done_requires_task_verify() {
+fn gemba_walk_done_requires_task_verify() {
     let svc = KanbanService::new(make_store());
     let owner = WebID::new();
     let board = svc
-        .board_create(owner, ALGEDONIC_BOARD_NAME, &make_default_columns())
+        .board_create(owner, GEMBA_WALK_BOARD_NAME, &make_default_columns())
         .expect("board");
     let task = svc
         .task_create(board.id, TaskSpec::new("Observed alert".into()), owner)
@@ -3293,28 +3573,32 @@ fn read_only_mirror_refuses_every_task_write_path() -> anyhow::Result<()> {
 }
 
 #[test]
-fn nostr_board_mode_guards_readonly_mirror_and_algedonic_and_marks_rename_dirty()
--> Result<(), KanbanError> {
+fn nostr_board_mode_guards_readonly_mirror_and_gemba_walk_and_marks_rename_dirty()
+-> anyhow::Result<()> {
     let svc = KanbanService::new(make_store());
     let owner = WebID::new();
 
-    // Algedonic review cannot be promoted to NostrPublic.
-    let alg =
-        svc.board_create_with_policy(owner, "Algedonic review", &make_default_columns(), None)?;
-    assert!(matches!(
-        svc.board_set_nostr_link(
-            alg.id,
-            BoardMode::NostrPublic,
-            Some(NostrBoardLink {
-                d_tag: alg.id.to_string(),
-                creator_pubkey_hex: None,
-                relays: vec!["wss://nos.lol".into()],
-                dirty: false,
-                last_synced_at: None,
-            }),
-        ),
-        Err(KanbanError::PermissionDenied(_))
-    ));
+    // Canonical and existing legacy-named records cannot be promoted.
+    let canonical =
+        svc.board_create_with_policy(owner, GEMBA_WALK_BOARD_NAME, &make_default_columns(), None)?;
+    let legacy =
+        make_existing_review_record(&svc, owner, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME, false)?;
+    for protected in [canonical, legacy] {
+        assert!(matches!(
+            svc.board_set_nostr_link(
+                protected.id,
+                BoardMode::NostrPublic,
+                Some(NostrBoardLink {
+                    d_tag: protected.id.to_string(),
+                    creator_pubkey_hex: None,
+                    relays: vec!["wss://nos.lol".into()],
+                    dirty: false,
+                    last_synced_at: None,
+                }),
+            ),
+            Err(KanbanError::PermissionDenied(_))
+        ));
+    }
 
     // Normal board promoted to NostrPublic keeps immutable d_tag and marks dirty on rename.
     let board = svc.board_create(owner, "Public Roadmap", &make_default_columns())?;

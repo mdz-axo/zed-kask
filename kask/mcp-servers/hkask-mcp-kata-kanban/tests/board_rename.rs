@@ -10,7 +10,9 @@
 
 #![cfg(test)]
 
-use hkask_ipc_wire::kanban_wire::KANBAN_BOARD_NAME_MAX_CHARS;
+use hkask_ipc_wire::kanban_wire::{
+    GEMBA_WALK_BOARD_NAME, KANBAN_BOARD_NAME_MAX_CHARS, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME,
+};
 use hkask_mcp_kata_kanban::KanbanServer;
 use hkask_mcp_kata_kanban::types::*;
 use hkask_mcp_server::server::McpToolError;
@@ -149,6 +151,28 @@ async fn rename_to_an_over_cap_name_is_rejected_at_the_tool_seam() {
     );
 
     // The board is untouched.
+    assert_eq!(board_names(&server).await, ["Board"]);
+}
+
+#[tokio::test]
+async fn rename_to_legacy_review_name_teaches_canonical_and_preserves_the_board() {
+    let server = make_server();
+    let board = create_board(&server, "Board").await;
+    let board_id = board["board_id"].as_str().expect("board_id").to_string();
+
+    let err: McpToolError = server
+        .kanban_board_update(Parameters(BoardUpdateRequest {
+            board_id,
+            name: LEGACY_ALGEDONIC_REVIEW_BOARD_NAME.into(),
+        }))
+        .await
+        .expect_err("the retired identity must not be written");
+    let message = format!("{err:?}");
+    assert!(message.contains(GEMBA_WALK_BOARD_NAME), "{message}");
+    assert!(
+        message.contains(LEGACY_ALGEDONIC_REVIEW_BOARD_NAME),
+        "{message}"
+    );
     assert_eq!(board_names(&server).await, ["Board"]);
 }
 

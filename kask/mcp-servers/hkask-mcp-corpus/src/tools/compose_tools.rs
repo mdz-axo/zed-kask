@@ -230,6 +230,15 @@ impl crate::CorpusServer {
                 "exemplar_count": result.exemplar_count,
                 "method_signals_missing": result.method_signals_missing,
                 "excluded_model_mismatch": result.excluded_model_mismatch,
+                "condensed_cliques": result
+                    .condensed_cliques
+                    .iter()
+                    .map(|clique| json!({
+                        "representative": clique.representative,
+                        "members": clique.member_entity_refs,
+                        "salience": clique.salience,
+                    }))
+                    .collect::<Vec<_>>(),
                 "centroid_distance": result.validation.as_ref().map(|v| v.distance),
                 "style_passed": result.validation.map(|v| v.passed),
             }))
@@ -342,6 +351,15 @@ impl crate::CorpusServer {
                 "exemplar_count": result.exemplar_count,
                 "method_signals_missing": result.method_signals_missing,
                 "excluded_model_mismatch": result.excluded_model_mismatch,
+                "condensed_cliques": result
+                    .condensed_cliques
+                    .iter()
+                    .map(|clique| json!({
+                        "representative": clique.representative,
+                        "members": clique.member_entity_refs,
+                        "salience": clique.salience,
+                    }))
+                    .collect::<Vec<_>>(),
                 "centroid_distance": result.validation.as_ref().map(|v| v.distance),
                 "style_passed": result.validation.map(|v| v.passed),
             }))

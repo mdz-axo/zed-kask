@@ -852,7 +852,7 @@ impl RegulationLedger {
     /// Whether the in-memory algedonic log is approaching its cap.
     ///
     /// When true, the cybernetics loop emits an `AlgedonicLogApproachingCap`
-    /// signal so the operator (or the `algedonic-review` skill) can review
+    /// signal so the operator (or the `gemba-walk` skill) can review
     /// inspect the board and log before entries self-evict.
     ///
     /// expect: "The system provides homeostatic self-regulation through variety tracking, algedonic alerting, and regulation record observation"

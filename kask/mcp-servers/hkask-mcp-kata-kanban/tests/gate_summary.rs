@@ -1,4 +1,4 @@
-//! Gate-summary pins for the algedonic review's ALG-2/ALG-3 gates.
+//! Gate-summary pins for the Gemba walk's ALG-2/ALG-3 gates.
 //!
 //! The gates are pure functions of board state; the summary tool computes
 //! their env server-side so no caller has to collate task rows. These tests

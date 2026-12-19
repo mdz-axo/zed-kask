@@ -196,7 +196,7 @@ route the question, generate cited candidates, and present a funding brief.
 Nothing proceeds to funded execution without operator confirmation. Funded
 work uses `hypothesis-testing`, `experimental-design`, `self-improvement`, or
 a research run under sealed predictions in the `experimentation` registry.
-Resolution occurs at the `algedonic-review` gemba walk. Functional goals use
+Resolution occurs at the `gemba-walk` gemba walk. Functional goals use
 `kanban_goal_create` → `kanban_goal_judge` → human-gated
 `kanban_goal_close`, with worker claims, machine evidence, and human
 acceptance kept separate (D58).

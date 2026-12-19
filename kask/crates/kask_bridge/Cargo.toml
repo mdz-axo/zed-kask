@@ -112,7 +112,7 @@ hkask-storage = { workspace = true, features = ["test-fixture"] }
 hkask-mcp-kata-kanban = { path = "../../mcp-servers/hkask-mcp-kata-kanban", features = ["test-fixture"] }
 agent = { workspace = true, features = ["test-support"] }
 # The panel/widget test fake and the InvokeError-channel oracle, for the
-# cross-seam board test in `algedonic_board_real_tests`.
+# cross-seam board test in `gemba_walk_board_real_tests`.
 hkask_tool_invoker = { workspace = true, features = ["test-support"] }
 # Feature-propagation-only dev-dep: the `agent`/`acp_thread`/`workspace`
 # `test-support` requests above forward `remote/test-support` on (via

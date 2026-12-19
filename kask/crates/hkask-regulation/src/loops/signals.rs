@@ -84,7 +84,7 @@ signal_metric! {
     AlgedonicEvents => "algedonic_events",
     /// Algedonic log approaching cap (Cybernetics Loop 6).
     /// 1.0 when the in-memory alert log is ≥ 80% of its cap, 0.0 otherwise.
-    /// The operator (or the `algedonic-review` skill) should review and clear
+    /// The operator (or the `gemba-walk` skill) should review and clear
     /// reviewed entries before they are evicted unread.
     AlgedonicLogApproachingCap => "algedonic_log_approaching_cap",
     /// Pending escalation count (Curation Loop 5)

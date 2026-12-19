@@ -23,6 +23,20 @@ pub const AGENTS_DIR_NAME: &str = ".agents";
 /// Second segment of the skills directory path: `skills`.
 pub const SKILLS_DIR_NAME: &str = "skills";
 
+/// Canonical identity of the operator/Curator review skill.
+pub const GEMBA_WALK_SKILL_NAME: &str = "gemba-walk";
+/// Retired identity accepted only as a migration alias.
+pub const LEGACY_ALGEDONIC_REVIEW_SKILL_NAME: &str = "algedonic-review";
+
+/// Resolve a retired skill identity to its canonical replacement.
+pub fn canonical_skill_name(name: &str) -> &str {
+    if name == LEGACY_ALGEDONIC_REVIEW_SKILL_NAME {
+        GEMBA_WALK_SKILL_NAME
+    } else {
+        name
+    }
+}
+
 /// Returns `true` if the given skill name is a core skill.
 ///
 /// The canonical list ([`CORE_SKILL_NAMES`]) is generated at build time by
@@ -51,13 +65,14 @@ pub fn is_core_skill(name: &str) -> bool {
     CORE_SKILL_NAMES.contains(&name)
 }
 
-/// Returns `true` if the name belongs to a shipped core skill. The skill
-/// creator refuses such names on save. A project file with that name and
-/// `core: true` is rejected at load time; one without core status may still
-/// be explicitly invoked by its project scope, but cannot win the model
-/// catalog or an unqualified slash command over the shipped core skill.
+/// Returns `true` if the name belongs to a shipped core skill or is the
+/// retired review-skill alias reserved for migration. The skill creator
+/// refuses such names on save. A project file with that name and `core: true`
+/// is rejected at load time; one without core status may still be explicitly
+/// invoked by its project scope, but cannot win the model catalog or an
+/// unqualified slash command over the shipped core skill.
 pub fn is_reserved_skill_name(name: &str) -> bool {
-    is_core_skill(name)
+    is_core_skill(name) || name == LEGACY_ALGEDONIC_REVIEW_SKILL_NAME
 }
 
 /// User-facing display form of the global skills directory path.
@@ -524,6 +539,13 @@ pub fn parse_skill_frontmatter(
     source: SkillSource,
 ) -> Result<Skill> {
     let (metadata, _body, load_warnings) = parse_skill_file_content_for_loading(content)?;
+    if metadata.name == LEGACY_ALGEDONIC_REVIEW_SKILL_NAME {
+        anyhow::bail!(
+            "skill '{}' is a retired migration alias; use '{}' instead",
+            LEGACY_ALGEDONIC_REVIEW_SKILL_NAME,
+            GEMBA_WALK_SKILL_NAME
+        );
+    }
     if metadata.core && matches!(source, SkillSource::ProjectLocal { .. }) {
         anyhow::bail!(
             "project-local skill '{}' cannot declare `core: true`; core status is reserved for shipped global skills",
@@ -1024,7 +1046,10 @@ pub fn is_shipped_skill(name: &str) -> bool {
 /// commit. Derived 2026-09-28 from git history: every name whose
 /// `.agents/skills/<name>/SKILL.md` was deleted, existed without
 /// `shipped: false` in at least one revision (so some payload carried it),
-/// and is absent from HEAD.
+/// and is absent from HEAD. `gemba-walk` was removed from this list on
+/// 2026-12-18 when the former `algedonic-review` package was reactivated under
+/// that canonical ID; the old ID remains a reserved migration alias, not a
+/// retired payload name.
 const RETIRED_SKILL_NAMES: &[&str] = &[
     "adapter-lifecycle",
     "adversarial-red-team",
@@ -1041,7 +1066,6 @@ const RETIRED_SKILL_NAMES: &[&str] = &[
     "constraint-forces-recast",
     "constraints-review",
     "eqm-improvement",
-    "gemba-walk",
     "goal-analysis",
     "gpa-evolution",
     "gpui-test",
@@ -3771,10 +3795,37 @@ description: A skill with no body content
     }
 
     #[test]
-    fn test_is_reserved_skill_name_matches_core_skill_names() {
-        // `is_reserved_skill_name` is an alias for `is_core_skill` — the
-        // reserved-name set is exactly the core-skill-name set.
+    fn retired_review_package_is_rejected_with_a_teaching_error() {
+        let content = "---\nname: algedonic-review\ndescription: Legacy package\n---\nbody\n";
+        let error = parse_skill_frontmatter(
+            Path::new("/skills/algedonic-review/SKILL.md"),
+            content,
+            SkillSource::Global,
+        )
+        .expect_err("a legacy package must not remain selectable");
+        assert!(error.to_string().contains(GEMBA_WALK_SKILL_NAME));
+        assert!(error.to_string().contains("retired migration alias"));
+    }
+
+    #[test]
+    fn retired_review_skill_id_resolves_to_the_canonical_identity() {
+        assert_eq!(
+            canonical_skill_name(LEGACY_ALGEDONIC_REVIEW_SKILL_NAME),
+            GEMBA_WALK_SKILL_NAME
+        );
+        assert_eq!(
+            canonical_skill_name(GEMBA_WALK_SKILL_NAME),
+            GEMBA_WALK_SKILL_NAME
+        );
+        assert_eq!(canonical_skill_name("another-skill"), "another-skill");
+    }
+
+    #[test]
+    fn test_is_reserved_skill_name_covers_core_and_legacy_names() {
+        // Core names are reserved, and the retired review ID remains reserved
+        // so a project-local package cannot shadow its migration alias.
         assert!(is_reserved_skill_name("metacognition"));
+        assert!(is_reserved_skill_name("gemba-walk"));
         assert!(is_reserved_skill_name("algedonic-review"));
         assert!(is_reserved_skill_name("skill-maintenance"));
         assert!(is_reserved_skill_name("therapy"));

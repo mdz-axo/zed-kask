@@ -89,6 +89,13 @@ pub struct MediaWidget {
     /// by the render-heartbeat watchdog.
     visibility_managed: bool,
     last_visible_at: Instant,
+    /// Set when a delayed tick finds the render heartbeat stale: the
+    /// foreground was stalled (so the renderer could not refresh it), not
+    /// necessarily offscreen. The deadline bounds how long playback may
+    /// continue without a fresh render heartbeat; a genuinely offscreen
+    /// widget still suspends once it passes. Cleared whenever the heartbeat
+    /// is fresh or the widget suspends.
+    visibility_recheck_deadline: Option<Instant>,
     /// Edit marks for interactive trimming: the in/out points the operator
     /// set on the transport, in playback-clock seconds. `None` until set.
     mark_in_secs: Option<f64>,
@@ -315,6 +322,7 @@ impl MediaWidget {
             suspended: false,
             visibility_managed: false,
             last_visible_at: Instant::now(),
+            visibility_recheck_deadline: None,
             mark_in_secs: None,
             mark_out_secs: None,
             last_transport: None,
@@ -638,11 +646,28 @@ impl MediaWidget {
     /// is loading or playing; pause, stop, finish, and failure close the timer
     /// loop. Rendering occurs only when transport state changes or a new frame
     /// arrives.
-    fn tick_playback(&mut self, _delta: Duration, cx: &mut Context<Self>) -> bool {
+    fn tick_playback(&mut self, delta: Duration, cx: &mut Context<Self>) -> bool {
         if self.visibility_managed && self.last_visible_at.elapsed() > VISIBILITY_GRACE {
+            // A tick delayed past the grace window is itself evidence that
+            // the foreground could not render — the heartbeat is starved by
+            // a busy UI, not by the widget being offscreen. Give the renderer
+            // a bounded recheck window before suspending. A genuinely
+            // offscreen widget receives no render either, so it still
+            // suspends once the window passes.
+            if let Some(deadline) = self.visibility_recheck_deadline {
+                if Instant::now() < deadline {
+                    cx.notify();
+                    return true;
+                }
+            } else if delta > VISIBILITY_GRACE {
+                self.visibility_recheck_deadline = Some(Instant::now() + VISIBILITY_GRACE);
+                cx.notify();
+                return true;
+            }
             self.suspend(cx);
             return false;
         }
+        self.visibility_recheck_deadline = None;
         let mut transport_state = TransportState {
             is_playing: false,
             position: Duration::ZERO,
@@ -712,6 +737,7 @@ impl MediaWidget {
     /// post: loaded audio/video is paused and the playback timer task is cancelled; media and edit marks remain loaded.
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
         self.suspended = true;
+        self.visibility_recheck_deadline = None;
         if let Some(player) = &self.audio_player {
             player.pause();
         }
@@ -732,6 +758,7 @@ impl MediaWidget {
     pub fn mark_visible(&mut self, cx: &mut Context<Self>) {
         self.visibility_managed = true;
         self.last_visible_at = Instant::now();
+        self.visibility_recheck_deadline = None;
         self.activate(cx);
     }
 
@@ -2714,6 +2741,94 @@ pub(crate) mod tests {
             }),
             Some(500),
             "seek_to_secs(0.5) lands on the 500ms frame"
+        );
+    }
+
+    /// expect: A foreground stall longer than VISIBILITY_GRACE does not suspend
+    /// a visible player. The same stall starves the render heartbeat, so a
+    /// delayed tick gets one render opportunity before suspension is allowed.
+    /// [P1] Motivating: A busy editor must not stop visible playback.
+    /// pre: a mounted, visibility-managed widget playing a video with audio.
+    /// post: after a 400ms foreground stall, playback is still active, the
+    /// widget is not suspended, and the media position has advanced past it.
+    #[allow(clippy::await_holding_lock)]
+    #[gpui::test]
+    async fn foreground_stall_does_not_suspend_visible_playback(cx: &mut TestAppContext) {
+        let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        struct Host {
+            widget: Entity<MediaWidget>,
+        }
+        impl gpui::Render for Host {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                div().size_full().child(self.widget.clone())
+            }
+        }
+        cx.update(|cx| {
+            if !cx.has_global::<settings::SettingsStore>() {
+                settings::init(cx);
+            }
+            if !cx.has_global::<theme::GlobalTheme>() {
+                theme_settings::init(theme::LoadThemes::JustBase, cx);
+            }
+        });
+        let window = cx.add_empty_window();
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-30fps.mp4");
+        let reference = MediaRef::new(
+            SharedString::from(path.to_string_lossy().to_string()),
+            MediaKind::Video,
+        );
+        let widget = window.update(|_window, cx| cx.new(|cx| MediaWidget::new(reference, cx)));
+        window.update(|window, cx| {
+            window.replace_root(cx, |_window, _cx| Host {
+                widget: widget.clone(),
+            });
+        });
+        cx.update(|cx| widget.update(cx, |widget, cx| widget.load(cx)));
+        wait_until(cx, &widget, Duration::from_secs(2), |widget| {
+            widget.current_frame.is_none()
+        })
+        .await;
+        assert!(
+            widget.read_with(cx, |widget, _cx| widget.current_frame.is_some()),
+            "fixture poster frame loads"
+        );
+        cx.update(|cx| widget.update(cx, |widget, cx| widget.mark_visible(cx)));
+        cx.update(|cx| {
+            widget.update(cx, |widget, cx| {
+                widget.handle_transport_event(&TransportEvent::TogglePlay, cx)
+            })
+        });
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(500) {
+            let timer = cx.update(|cx| cx.background_executor().timer(Duration::from_millis(8)));
+            timer.await;
+            cx.run_until_parked();
+        }
+        // The UI thread is busy: no render or playback tick runs. The
+        // worker keeps decoding in the background.
+        std::thread::sleep(Duration::from_millis(400));
+        while start.elapsed() < Duration::from_secs(2) {
+            let timer = cx.update(|cx| cx.background_executor().timer(Duration::from_millis(8)));
+            timer.await;
+            cx.run_until_parked();
+        }
+        let (position, suspended, polling) = widget.read_with(cx, |widget, _cx| {
+            (
+                widget.video_player.as_ref().map(|player| player.position()),
+                widget.suspended,
+                widget.playback_loop_active,
+            )
+        });
+        assert!(!suspended, "a busy UI must not read as offscreen");
+        assert!(polling, "the playback loop must survive the stall");
+        assert!(
+            position.is_some_and(|position| position > Duration::from_millis(1500)),
+            "playback must resume after the stall, position {position:?}"
         );
     }
 }

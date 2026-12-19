@@ -54,7 +54,7 @@ Compiler success establishes compilation; test success establishes the assertion
 
 ### Report and hand back judgment
 
-Lead with the functional outcome. Summarize what changed and what was removed, relevant paths, actual checks and their results, net lines, and anything unresolved with its owner or next action. Say explicitly when the work is uncommitted; cite a commit hash only when one exists. State one useful learning without creating another mandatory record.
+Lead with the functional outcome: what the user can now do or what no longer breaks, and why it matters as stated by the user or a cited domain source; label any agent-supplied significance as inference. Summarize what changed and what was removed, relevant paths, actual checks and their results, net lines, and anything unresolved with its owner or next action. Say explicitly when the work is uncommitted; cite a commit hash only when one exists. State one useful learning without creating another mandatory record.
 
 When native goal tracking is already in use, follow `kask/mcp-servers/hkask-mcp-kata-kanban/GOAL_INTERFACE.md`: preserve the real source (`interaction_id`, `session_id`, source locator) and returned `id`, `criterion_ids`, `spec_digest`; report worker progress against the criteria and leave acceptance to the human's native choice. A worker `done` is not human acceptance. The human supplies judgment, not scoring administration. Do not invent source identifiers, approval or a forecast. Assessment and optional `HumanAcceptance` forecast resolution are separate host responsibilities, not self-certification. Ordinary authorized work does not need a new approval queue.
 

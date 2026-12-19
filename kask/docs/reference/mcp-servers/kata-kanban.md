@@ -120,7 +120,7 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   count), list (full `TaskInfo` objects, or `view=compact` for
   token-frugal one-struct summaries with Done capped at 20 and reserved
   tasks skipped, both disclosed by count), move (status transitions; the
-  Algedonic review board requires `kanban_task_verify` in Review to reach
+  `Gemba walk` board requires `kanban_task_verify` in Review to reach
   Done), assign/unassign, claim-next (the pull primitive: one transaction
   assigns the caller and moves the oldest unassigned Ready task to In
   Progress, skipping reserved tasks and honoring the In Progress WIP
@@ -160,7 +160,7 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
 
 `kanban_board_export_nip100` and `kanban_board_import_nip100` keep the local
 server offline. The export path applies the codec/leak gate: local-default
-boards, `Algedonic review`, verification-gated boards, canonical goal
+boards, `Gemba walk`, verification-gated boards, canonical goal
 citations, reserved tasks, and local-path deliverables are excluded.
 Signed publication is performed by `nostr-client`'s `nostr_publish_kanban`
 after editor approval; there is no relay I/O or signing dependency in this

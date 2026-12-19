@@ -7,6 +7,7 @@
 
 #![cfg(test)]
 
+use hkask_ipc_wire::kanban_wire::{GEMBA_WALK_BOARD_NAME, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME};
 use hkask_mcp_kata_kanban::test_support::make_server;
 use hkask_mcp_kata_kanban::types::*;
 use hkask_mcp_test_support::{Expectation, check_tool_result, parse_envelope as parse};
@@ -132,11 +133,35 @@ async fn export_import_round_trips_done_requires_verification_and_enforces_done_
     );
 }
 
-#[tokio::test]
-async fn import_refuses_pre_done_tasks_on_algedonic_or_verification_gated_board() {
-    let server = make_server();
+async fn assert_import_refused(
+    server: &hkask_mcp_kata_kanban::KanbanServer,
+    case: &'static str,
+    request: BoardImportRequest,
+    message_contains: Option<&'static str>,
+) {
+    let result = server.kanban_board_import(Parameters(request)).await;
+    let _ = check_tool_result(
+        case,
+        "kanban_board_import",
+        &Expectation::Failure {
+            kind: McpErrorKind::InvalidArgument,
+            message_contains,
+        },
+        result,
+    );
+    let boards = parse(
+        &server
+            .kanban_board_list(Parameters(BoardListRequest {}))
+            .await
+            .expect("board_list"),
+    );
+    assert_eq!(boards["boards"].as_array().expect("boards").len(), 0);
+}
 
-    let markdown_with_done_task = "\
+#[tokio::test]
+async fn legacy_algedonic_import_fails_with_teaching_error() {
+    let server = make_server();
+    let markdown = "\
 ```mermaid
 kanban
 %% kanban column status: backlog
@@ -147,26 +172,50 @@ kanban
   section Done
     Unverified smuggled task
 ```";
-
-    // 1) Reserved "Algedonic review" name refuses pre-Done tasks.
-    let req_algedonic: BoardImportRequest = serde_json::from_value(serde_json::json!({
-        "markdown": markdown_with_done_task,
-        "board_name": "Algedonic review",
+    let request: BoardImportRequest = serde_json::from_value(serde_json::json!({
+        "markdown": markdown,
+        "board_name": LEGACY_ALGEDONIC_REVIEW_BOARD_NAME,
     }))
     .expect("deserialize");
-    let algedonic_result = server.kanban_board_import(Parameters(req_algedonic)).await;
-    let _ = check_tool_result(
-        "Algedonic review import refuses pre-Done tasks",
-        "kanban_board_import",
-        &Expectation::Failure {
-            kind: McpErrorKind::InvalidArgument,
-            message_contains: None,
-        },
-        algedonic_result,
-    );
+    assert_import_refused(
+        &server,
+        "legacy import teaches the canonical board name",
+        request,
+        Some("Gemba walk"),
+    )
+    .await;
+}
 
-    // 2) Mermaid carrying done_requires_verification: true also refuses pre-Done tasks.
-    let gated_markdown = "\
+#[tokio::test]
+async fn gemba_walk_import_refuses_pre_done_tasks() {
+    let server = make_server();
+    let markdown = "\
+```mermaid
+kanban
+%% kanban column status: backlog
+  section Backlog
+%% kanban column status: done
+  section Done
+    Unverified smuggled task
+```";
+    let request: BoardImportRequest = serde_json::from_value(serde_json::json!({
+        "markdown": markdown,
+        "board_name": GEMBA_WALK_BOARD_NAME,
+    }))
+    .expect("deserialize");
+    assert_import_refused(
+        &server,
+        "Gemba walk import refuses pre-Done tasks",
+        request,
+        Some("verification-gated"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn header_gated_import_refuses_pre_done_tasks() {
+    let server = make_server();
+    let markdown = "\
 ```mermaid
 kanban
 %% kanban board: Custom Gate
@@ -177,27 +226,15 @@ kanban
   section Done
     Unverified smuggled task
 ```";
-    let req_header: BoardImportRequest = serde_json::from_value(serde_json::json!({
-        "markdown": gated_markdown,
+    let request: BoardImportRequest = serde_json::from_value(serde_json::json!({
+        "markdown": markdown,
     }))
     .expect("deserialize");
-    let header_result = server.kanban_board_import(Parameters(req_header)).await;
-    let _ = check_tool_result(
+    assert_import_refused(
+        &server,
         "header-gated import refuses pre-Done tasks",
-        "kanban_board_import",
-        &Expectation::Failure {
-            kind: McpErrorKind::InvalidArgument,
-            message_contains: None,
-        },
-        header_result,
-    );
-
-    // Nothing was created in the store.
-    let boards = parse(
-        &server
-            .kanban_board_list(Parameters(BoardListRequest {}))
-            .await
-            .expect("board_list"),
-    );
-    assert_eq!(boards["boards"].as_array().expect("boards").len(), 0);
+        request,
+        None,
+    )
+    .await;
 }

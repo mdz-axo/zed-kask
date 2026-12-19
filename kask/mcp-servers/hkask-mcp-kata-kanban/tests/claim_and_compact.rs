@@ -497,14 +497,14 @@ async fn goal_judge_returns_the_canonical_verdict() {
 /// mcp-tool-review KK-21 pin: the board listing says which boards gate Done
 /// behind `kanban_task_verify`. The flag was stored and enforced but not
 /// readable, so a caller learned it from a refused move. Ordinary boards
-/// omit the key; the reserved Algedonic review name carries it by convention.
+/// omit the key; the reserved Gemba walk name always carries it.
 #[tokio::test]
 async fn board_list_shows_which_boards_gate_done_behind_verification() {
     let server = make_server();
     create_board(&server, "ordinary", false).await;
     for (name, gate) in [
         ("gated", Some(true)),
-        (hkask_ipc_wire::kanban_wire::ALGEDONIC_BOARD_NAME, None),
+        (hkask_ipc_wire::kanban_wire::GEMBA_WALK_BOARD_NAME, None),
     ] {
         server
             .kanban_board_create(Parameters(BoardCreateRequest {
@@ -535,7 +535,7 @@ async fn board_list_shows_which_boards_gate_done_behind_verification() {
     assert_eq!(gate_of("ordinary"), None, "{listed}");
     assert_eq!(gate_of("gated"), Some(serde_json::Value::Bool(true)));
     assert_eq!(
-        gate_of(hkask_ipc_wire::kanban_wire::ALGEDONIC_BOARD_NAME),
+        gate_of(hkask_ipc_wire::kanban_wire::GEMBA_WALK_BOARD_NAME),
         Some(serde_json::Value::Bool(true))
     );
 }

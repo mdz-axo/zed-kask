@@ -32,7 +32,7 @@ pub struct BridgeMetacognitionProvider {
     /// Read the board on demand rather than caching a count that would miss
     /// operator moves and newly created proposal cards.
     board: Option<(
-        Arc<crate::algedonic_board::BoardAlertEscalationSink>,
+        Arc<crate::gemba_walk_board::BoardAlertEscalationSink>,
         gpui::BackgroundExecutor,
     )>,
     /// E4 baseline window summary. `None` until the composition root attaches
@@ -61,7 +61,7 @@ impl BridgeMetacognitionProvider {
     /// Attach the governed board reader (composition root, deferred task).
     pub fn with_board(
         mut self,
-        board: Arc<crate::algedonic_board::BoardAlertEscalationSink>,
+        board: Arc<crate::gemba_walk_board::BoardAlertEscalationSink>,
         executor: gpui::BackgroundExecutor,
     ) -> Self {
         self.board = Some((board, executor));
@@ -141,7 +141,7 @@ impl BridgeMetacognitionProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::algedonic_board::ALGEDONIC_BOARD_NAME;
+    use crate::gemba_walk_board::GEMBA_WALK_BOARD_NAME;
     use agent::MetacognitionProvider;
     use hkask_tool_invoker::{InvokeError, ToolInvoker};
     use std::sync::Mutex;
@@ -213,11 +213,11 @@ mod tests {
     async fn no_snapshot_still_reports_mode_and_board_backlog(cx: &mut gpui::TestAppContext) {
         let recorder = Arc::new(Recorder {
             replies: Mutex::new(vec![
-                Ok(json!({ "boards": [{ "board_id": "b", "name": ALGEDONIC_BOARD_NAME }] })),
+                Ok(json!({ "boards": [{ "board_id": "b", "name": GEMBA_WALK_BOARD_NAME }] })),
                 Ok(json!({ "tasks": [{ "status": "backlog" }] })),
             ]),
         });
-        let board = Arc::new(crate::algedonic_board::BoardAlertEscalationSink::new(
+        let board = Arc::new(crate::gemba_walk_board::BoardAlertEscalationSink::new(
             recorder,
         ));
         let ledger = Arc::new(tokio::sync::RwLock::new(
@@ -373,7 +373,7 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
                 "total_cycles": s.regulation_health.total_cycles,
                 // Alert log cap status is an observation for backlog review;
                 // the in-memory log self-evicts. This is not authorization to
-                // clear it as part of algedonic-review.
+                // clear it as part of gemba-walk.
                 "alert_log_count": s.ledger_health.alert_log_count,
                 "alert_log_cap": s.ledger_health.alert_log_cap,
                 "alert_log_approaching_cap": s.ledger_health.alert_log_approaching_cap,
@@ -467,7 +467,7 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
             match board.awaiting_review_count().await {
                 Ok(count) => snapshot["pending_escalations"] = json!(count),
                 Err(error) => tracing::warn!(target: "reg.alert", %error,
-                    "Algedonic board count not delivered; awaiting-review count unknown"),
+                    "Gemba walk board count not delivered; awaiting-review count unknown"),
             }
             Some(snapshot)
         })

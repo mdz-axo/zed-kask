@@ -1113,7 +1113,7 @@ impl NativeAgent {
             thread.add_tool(CuratorClearAlgedonicLogTool);
             // zed-kask: D59 — skill evaluation is separated from skill
             // execution (Goodhart): the operator's rating is recorded
-            // during the algedonic review with the Curator, never by the
+            // during the gemba walk with the Curator, never by the
             // session that executed the skill.
             thread.add_tool(RecordSkillFeedbackTool::new());
         });
@@ -6024,7 +6024,7 @@ recorder_hook!(MCP_TOOL_OUTCOME_RECORDER, McpToolOutcomeRecorder);
 /// (`DIAG-ARCH-LEARNING-LOOP-001`, `kask/docs/diagrams/architecture.md`):
 /// (skill id, invoker, success, error). `invoker` is the session agent id —
 /// `Curator` or `Zed Agent`. Production
-/// persists `reg.skill.<id>.outcome` (read by the algedonic review's gemba
+/// persists `reg.skill.<id>.outcome` (read by the gemba walk's gemba
 /// walk via `reg_query`) and feeds `RegulationLedger::record_skill_span` for
 /// `sense_feedback_drift`. Fired by `SkillTool::run` for skills found and
 /// attempted; not-found and
@@ -6043,7 +6043,7 @@ recorder_hook!(SKILL_TOOL_FAILURE_RECORDER, SkillToolFailureRecorder);
 /// A model-reported operator skill evaluation: (skill id, accepted, note,
 /// optional card/verdict reference). Evaluation is separated from execution
 /// (Goodhart): the only writer is the Curator-only `record_skill_feedback` tool
-/// used in the algedonic review. The tool does not natively authenticate the
+/// used in the gemba walk. The tool does not natively authenticate the
 /// operator, so production persists `provenance: "model_reported"` alongside
 /// the report. Production writes `reg.skill.<id>.operator_feedback` to the
 /// curator's `RegulationArchive` before acknowledging, then feeds the ledger
@@ -14918,7 +14918,7 @@ mod internal_tests {
                 "{name} is registered for the Curator but dropped before the model"
             );
         }
-        // Skill evaluation belongs to the algedonic review with the Curator:
+        // Skill evaluation belongs to the gemba walk with the Curator:
         // the rating tool must reach the Curator model, not merely register.
         assert!(
             request

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::BoardAlertEscalationSink;
 use gpui::BackgroundExecutor;
-use hkask_ipc_wire::kanban_wire::{ALGEDONIC_BOARD_NAME, KANBAN_SERVER_NAME};
+use hkask_ipc_wire::kanban_wire::{KANBAN_SERVER_NAME, is_gemba_walk_board_name};
 use hkask_mcp_server::server::McpToolError;
 use hkask_storage::HMemStore;
 use hkask_storage::database::sqlite::SqliteDriver;
@@ -121,46 +121,59 @@ fn tool_content(result: Result<String, McpToolError>) -> Value {
     parse_tool_response(&result.expect("real kanban tool call")).expect("tool content envelope")
 }
 
-/// expect: "The real panel-to-kanban adapter preserves the typed kinds for a
-/// malformed task id and a well-formed but absent task" [P9]
-#[gpui::test]
-async fn real_kanban_invoker_preserves_the_tool_error_kind(cx: &mut gpui::TestAppContext) {
+async fn assert_task_move_error(
+    cx: &mut gpui::TestAppContext,
+    case: &'static str,
+    task_id: &'static str,
+    kind: McpErrorKind,
+    message: &'static str,
+) {
     let invoker = RealKanbanInvoker {
         server: real_kanban_server(),
         executor: cx.background_executor.clone(),
     };
-    let cases = [
-        (
-            "malformed task id",
-            "not a task id",
-            McpErrorKind::InvalidArgument,
-            "invalid task_id",
-        ),
-        (
-            "absent task",
-            "00000000-0000-0000-0000-000000000000",
-            McpErrorKind::NotFound,
-            "task not found",
-        ),
-    ];
-    for (case, task_id, kind, message) in cases {
-        let result = invoker
-            .invoke_tool(
-                KANBAN_SERVER_NAME,
-                "kanban_task_move",
-                json!({"task_id": task_id, "target_status": "ready"}),
-            )
-            .await;
-        let _ = check_invoke_result(
-            case,
+    let result = invoker
+        .invoke_tool(
+            KANBAN_SERVER_NAME,
             "kanban_task_move",
-            &InvokeExpectation::Failure {
-                kind,
-                message_contains: Some(message),
-            },
-            result,
-        );
-    }
+            json!({"task_id": task_id, "target_status": "ready"}),
+        )
+        .await;
+    let _ = check_invoke_result(
+        case,
+        "kanban_task_move",
+        &InvokeExpectation::Failure {
+            kind,
+            message_contains: Some(message),
+        },
+        result,
+    );
+}
+
+/// expect: "A malformed task id crosses the real adapter as invalid_argument" [P9]
+#[gpui::test]
+async fn malformed_task_id_preserves_invalid_argument(cx: &mut gpui::TestAppContext) {
+    assert_task_move_error(
+        cx,
+        "malformed task id",
+        "not a task id",
+        McpErrorKind::InvalidArgument,
+        "invalid task_id",
+    )
+    .await;
+}
+
+/// expect: "A well-formed but absent task id crosses the real adapter as not_found" [P9]
+#[gpui::test]
+async fn absent_task_id_preserves_not_found(cx: &mut gpui::TestAppContext) {
+    assert_task_move_error(
+        cx,
+        "absent task",
+        "00000000-0000-0000-0000-000000000000",
+        McpErrorKind::NotFound,
+        "task not found",
+    )
+    .await;
 }
 
 /// expect: "One real board keeps a persisting alert on one card without
@@ -228,7 +241,7 @@ async fn alert_to_real_board_persists_recovers_and_requires_verification(
         .as_array()
         .expect("boards")
         .iter()
-        .filter(|board| board["name"] == ALGEDONIC_BOARD_NAME)
+        .filter(|board| board["name"].as_str().is_some_and(is_gemba_walk_board_name))
         .collect();
     assert_eq!(matches.len(), 1, "one review board, not one per alert");
     let board_id = matches[0]["board_id"].as_str().expect("board id");

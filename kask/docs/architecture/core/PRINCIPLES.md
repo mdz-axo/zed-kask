@@ -89,13 +89,13 @@ Its stable operating commitments are:
 
 - **§9.1 — Regulation Span Coverage:** Security-, resource-, and correctness-sensitive operations use canonical registered `reg.*` surfaces; performative telemetry uses `hkask.*`.
 - **§9.2 — Skill Outcome Measurement:** Skill activation outcomes are always recorded at runtime for every agent, including delegated invokers; active-skill tool failures are captured as unclassified evidence. Execution outcomes and operator feedback are separate signals: `record_skill_feedback` is Curator-only, and an executing session never rates a skill or accepts its own change. The producer contract lives in [`skills-and-composition.md`](../skills-and-composition.md#regulation-feedback-records) and [`DIAG-ARCH-LEARNING-LOOP-001`](../../diagrams/architecture.md#skill-learning-loop), pinned by `skill_outcome_recorder_records_and_is_replaceable` and `test_skill_tool_records_outcome`.
-- **§9.3 — Board-Backed Algedonic Review:** An alert creates or updates a condition card. Recovery supplies evidence and moves the card to Review, never Done; the operator, or the Curator under a recorded grant, verifies closure.
+- **§9.3 — Board-Backed Gemba walk:** An alert creates or updates a condition card. Recovery supplies evidence and moves the card to Review, never Done; the operator, or the Curator under a recorded grant, verifies closure.
 - **§9.4 — Persistent-Condition Coalescing:** Changed conditions and clearing emit immediately; unchanged persistent conditions are coalesced and idle heartbeats remain bounded.
 - **§9.5 — Operational Algedonic Recency:** The bounded operational view is newest-first; chronological replay remains oldest-first.
 - **§9.6 — Emission and Retry Discipline:** Live emission occurs once per condition transition, board delivery retries at a bounded cadence while unconfirmed, and archive fallback persists once per condition. Emission is deduplicated; alert loss is signaled per occurrence.
 - **§9.7 — Event Emission Pattern:** Tracing events and typed persisted records are distinct substrates; documentation must name which one carries an event.
 
-Current telemetry and record contracts live in [`regulation-spans.md`](../../reference/regulation-spans.md) and [`hkask-regulation/explanation.md`](../../diataxis/hkask-regulation/explanation.md); the review procedure lives in [`algedonic-review/SKILL.md`](../../../../.agents/skills/algedonic-review/SKILL.md).
+Current telemetry and record contracts live in [`regulation-spans.md`](../../reference/regulation-spans.md) and [`hkask-regulation/explanation.md`](../../diataxis/hkask-regulation/explanation.md); the review procedure lives in [`gemba-walk/SKILL.md`](../../../../.agents/skills/gemba-walk/SKILL.md).
 
 ### 1.4 Agent Principles (Nature of Agency)
 

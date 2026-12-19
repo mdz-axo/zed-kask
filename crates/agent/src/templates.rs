@@ -1791,10 +1791,10 @@ mod tests {
     }
 
     #[test]
-    fn test_algedonic_review_skill_distinguishes_read_from_clear() {
+    fn test_gemba_walk_skill_distinguishes_read_from_clear() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let skill = std::fs::read_to_string(root.join(".agents/skills/algedonic-review/SKILL.md"))
-            .expect("read algedonic-review skill");
+        let skill = std::fs::read_to_string(root.join(".agents/skills/gemba-walk/SKILL.md"))
+            .expect("read gemba-walk skill");
         assert!(skill.contains("`curator_algedonic_log` is the read-only MCP child view"));
         assert!(skill.contains(
             "`curator_clear_algedonic_log` is a separate built-in Curator maintenance action"

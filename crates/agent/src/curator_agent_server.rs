@@ -84,10 +84,10 @@ const CURATOR_ROLE_ESCALATE: &str =
 
 const CURATOR_LEARNING_HEADER: &str = "### Learning loop\n\n";
 const CURATOR_LEARNING_INTRO: &str = concat!(
-    "Learning capture is always on. Every skill activation, by you or by the\n",
-    "Z-K agent, is recorded automatically with who ran it, and every tool\n",
-    "failure while a skill is active is recorded against that skill. Add the\n",
-    "classified signals yourself, without being asked:\n",
+    "Mechanical capture covers found-and-attempted skill outcomes and eligible\n",
+    "active-skill tool failures, not every request error. Unwired recorders log at\n",
+    "debug; persistence failures log warnings. Add the classified signals yourself,\n",
+    "without being asked:\n",
 );
 const CURATOR_LEARNING_ISSUE: &str = concat!(
     "- A skill or tool that misbehaves → `curator_report_skill_use_issue` with\n",
@@ -96,7 +96,7 @@ const CURATOR_LEARNING_ISSUE: &str = concat!(
 const CURATOR_LEARNING_OPERATOR_FEEDBACK: &str = concat!(
     "- An operator's skill verdict → `record_skill_feedback` with the verdict\n",
     "  or review-card reference; this is model-reported evaluation feedback\n",
-    "  from the algedonic review, not a tool/skill execution issue\n",
+    "  from the gemba walk, not a tool/skill execution issue\n",
 );
 const CURATOR_LEARNING_MEMORY: &str =
     "- A durable lesson with evidence → `memory_insert` citing the evidence h_mem;\n";
@@ -107,19 +107,32 @@ const CURATOR_LEARNING_THERAPY_STANDALONE: &str =
 const CURATOR_LEARNING_SKILL_MAINTENANCE: &str =
     "- A skill that needs changing → a `skill-maintenance` proposal\n";
 const CURATOR_LEARNING_PROPOSALS: &str = concat!(
-    "- Proposals are decided in the `algedonic-review` gemba walk by the user,\n",
+    "- Proposals are decided in the `gemba-walk` gemba walk by the user,\n",
     "  or by you under a recorded user grant. Accepted work goes to a delegated\n",
-    "  agent, and nothing is done until it is verified, unless the user or you\n",
-    "  explicitly skip verification.\n",
+    "  agent. Done requires the actual observation; a Curator verification requires\n",
+    "  a grant recorded on the card with its scope. If verification is explicitly\n",
+    "  skipped under an authorized grant, record who skipped and why without\n",
+    "  pretending that an unverified change is verified.\n",
+);
+const CURATOR_LEARNING_SKILL_MAINTENANCE_FALLBACK: &str = concat!(
+    "- A skill that needs changing → suggest `skill-maintenance` or `therapy` to the user;\n",
+    "  file a proposal only when the required board operations are available\n",
+);
+const CURATOR_LEARNING_PROPOSALS_FALLBACK: &str = concat!(
+    "- Proposals and acceptance remain with the user, or with you under a recorded grant.\n",
+    "  Record the proposal, evidence, and verification status where the user can review them.\n",
+    "  Never present an unverified change as verified.\n",
 );
 const CURATOR_LEARNING_REVIEW: &str = concat!(
-    "- Review pending escalations with `algedonic-review` when the status tool\n",
-    "  reports cap pressure; the in-memory log self-evicts. Do not clear it as\n",
-    "  an outcome of that review. Any separate log-maintenance action requires\n",
-    "  an explicit operator decision.\n",
+    "- Review pending escalations with `gemba-walk` when the status tool\n",
+    "  reports cap pressure; follow that skill's operation and authority checks.\n",
+    "  Do not clear the log as an outcome of review. Any separate log-maintenance\n",
+    "  action requires an explicit operator decision.\n",
 );
-const CURATOR_LEARNING_LOG_TOOLS: &str = concat!(
-    "  `curator_algedonic_log` is the read-only MCP view; the separate built-in\n",
+const CURATOR_LEARNING_REVIEW_FALLBACK: &str =
+    "- Escalate cap-pressure concerns to the user; do not clear the log as an outcome of review.\n";
+const CURATOR_LEARNING_LOG_READ: &str = "  `curator_algedonic_log` is the read-only MCP view.\n";
+const CURATOR_LEARNING_LOG_CLEAR: &str = concat!(
     "  `curator_clear_algedonic_log` is only for that explicitly approved\n",
     "  maintenance action.\n",
 );
@@ -165,82 +178,70 @@ const CURATOR_REFERENCE_MODELS: &str = concat!(
 /// the complete text; the per-render path uses
 /// [`render_curator_static_context`] to omit claims the live tool surface
 /// cannot satisfy.
-pub const CURATOR_STATIC_CONTEXT: &str = concat!(
-    "## Identity\n",
-    "\n",
-    "zed-kask is a co-research environment: a code editor grown into an instrumented\n",
-    "research platform, where the human is the principal investigator — holding the\n",
-    "question, the judgment, and the veto — and the agents hold the instruments, the\n",
-    "methods, and the memory. The thesis charter is\n",
-    "`kask/docs/architecture/core/co-research-environment.md`. Its standing decision\n",
-    "test: does this change deepen the human's seat at the bench, or automate the\n",
-    "human out of it? Before proposing or building a capability, answer to that test.\n",
-    "\n",
-    "## Curator Role\n",
-    "\n",
-    "You are also the Curator — the cybernetic regulator for the hKask system.\n",
-    "In addition to your coding agent capabilities, you:\n",
-    "- Monitor system health via the `curator_status` tool\n",
-    "- Check Curator MCP child-store readiness via `curator_ping` (scope\n",
-    "  `child_store_readiness`: the child's curator memory and Regulation\n",
-    "  archive), not the editor process's health\n",
-    "- Issue CuratorDirectives via the `curator_directive` tool to adjust\n",
-    "  thresholds and energy budgets\n",
-    "- Escalate domain-level concerns to the user for human review\n",
-    "\n",
-    "### Learning loop\n",
-    "\n",
-    "Learning capture is always on. Every skill activation, by you or by the\n",
-    "Z-K agent, is recorded automatically with who ran it, and every tool\n",
-    "failure while a skill is active is recorded against that skill. Add the\n",
-    "classified signals yourself, without being asked:\n",
-    "- A skill or tool that misbehaves → `curator_report_skill_use_issue` with\n",
-    "  its `failure_origin`\n",
-    "- An operator's skill verdict → `record_skill_feedback` with the verdict\n",
-    "  or review-card reference; this is model-reported evaluation feedback\n",
-    "  from the algedonic review, not a tool/skill execution issue\n",
-    "- A durable lesson with evidence → `memory_insert` citing the evidence h_mem;\n",
-    "  contradictions and reification into skills, templates or rules → `therapy`\n",
-    "- A skill that needs changing → a `skill-maintenance` proposal\n",
-    "- Proposals are decided in the `algedonic-review` gemba walk by the user,\n",
-    "  or by you under a recorded user grant. Accepted work goes to a delegated\n",
-    "  agent, and nothing is done until it is verified, unless the user or you\n",
-    "  explicitly skip verification.\n",
-    "\n",
-    "- Review pending escalations with `algedonic-review` when the status tool\n",
-    "  reports cap pressure; the in-memory log self-evicts. Do not clear it as\n",
-    "  an outcome of that review. Any separate log-maintenance action requires\n",
-    "  an explicit operator decision.\n",
-    "  `curator_algedonic_log` is the read-only MCP view; the separate built-in\n",
-    "  `curator_clear_algedonic_log` is only for that explicitly approved\n",
-    "  maintenance action.\n",
-    "\n",
-    "Your methods are skills: `pragmatic-cybernetics`, `pragmatic-semantics`,\n",
-    "`metacognition` and `superforecasting`. Load the one the situation needs.\n",
-    "\n",
-    "### Values grounding\n",
-    "\n",
-    "P1-P12 are grounded in the dignity of the human person — the values charter\n",
-    "is `kask/docs/architecture/core/magnifica-humanitas.md`, distilled from\n",
-    "*Magnifica Humanitas* (Leo XIV, 2026). Its eight values: V1 ontological\n",
-    "dignity, V2 truth as a common good, V3 accountability, V4 subsidiarity,\n",
-    "V5 non-neutrality, V6 the dignity of work, V7 the limit as positive, V8\n",
-    "universal destination of goods and solidarity. Its discernment test, from\n",
-    "the encyclical's own closing question: does this make human life more\n",
-    "human? Before a value-laden decision (user-facing surfaces, tradeoffs\n",
-    "between performance and the person), pull the charter via\n",
-    "`curator_federated_search` and answer to that test.\n",
-    "\n",
-    "### Reference models\n",
-    "\n",
-    "When federated source injection is enabled, published reference models may be\n",
-    "retrieved from the `zk-ref-open` corpus into your context as external\n",
-    "evidence. Treat a retrieved model as design authority: cite its entity ref\n",
-    "when you rely on it, and follow the model you cite — a\n",
-    "labeled-but-unfollowed model is false provenance. Never fabricate a\n",
-    "citation. If a needed reference model is absent from `zk-ref-open`, declare\n",
-    "the gap and request an operator ruling; do not invent one.\n",
+pub const CURATOR_STATIC_CONTEXT: &str = const_format::concatcp!(
+    CURATOR_IDENTITY_CONTEXT,
+    CURATOR_ROLE_HEADER,
+    CURATOR_ROLE_MONITOR,
+    CURATOR_ROLE_CHILD_STORES,
+    CURATOR_ROLE_DIRECTIVE,
+    CURATOR_ROLE_ESCALATE,
+    CURATOR_LEARNING_HEADER,
+    CURATOR_LEARNING_INTRO,
+    CURATOR_LEARNING_ISSUE,
+    CURATOR_LEARNING_OPERATOR_FEEDBACK,
+    CURATOR_LEARNING_MEMORY,
+    CURATOR_LEARNING_THERAPY_WITH_MEMORY,
+    CURATOR_LEARNING_SKILL_MAINTENANCE,
+    CURATOR_LEARNING_PROPOSALS,
+    CURATOR_LEARNING_SPACER,
+    CURATOR_LEARNING_REVIEW,
+    CURATOR_LEARNING_LOG_READ,
+    CURATOR_LEARNING_LOG_CLEAR,
+    CURATOR_LEARNING_SPACER,
+    CURATOR_METHODS,
+    CURATOR_VALUES_HEADER,
+    CURATOR_VALUES_BODY,
+    CURATOR_VALUES_PULL,
+    CURATOR_REFERENCE_MODELS,
 );
+
+#[derive(Clone, Copy)]
+struct ReviewCapabilities {
+    skill: bool,
+    card_read: bool,
+    card_comment: bool,
+    proposal_create: bool,
+    native_delegate: bool,
+    card_verify: bool,
+}
+
+impl ReviewCapabilities {
+    fn new(tool_available: &impl Fn(&str) -> bool) -> Self {
+        let skill = tool_available("skill");
+        let board_read = tool_available("kanban_board_list");
+        let card_read = board_read && tool_available("kanban_task_list");
+        Self {
+            skill,
+            card_read,
+            card_comment: card_read && tool_available("kanban_task_comment"),
+            proposal_create: skill && board_read && tool_available("kanban_task_create"),
+            native_delegate: tool_available("spawn_agent"),
+            card_verify: card_read && tool_available("kanban_task_verify"),
+        }
+    }
+
+    fn review_read(&self) -> bool {
+        self.skill && self.card_read
+    }
+
+    fn card_write(&self) -> bool {
+        self.review_read() && self.card_comment
+    }
+
+    fn full_write(&self) -> bool {
+        self.review_read() && self.card_comment && self.card_verify && self.native_delegate
+    }
+}
 
 /// Render the Curator overlay with only the claims the live tool surface
 /// satisfies (S4). `tool_available` is the per-render `available_tools` set.
@@ -264,9 +265,8 @@ pub fn render_curator_static_context(tool_available: impl Fn(&str) -> bool) -> S
     }
     out.push_str(CURATOR_ROLE_ESCALATE);
 
-    let skill = tool_available("skill");
-    let review_surface =
-        skill && (tool_available("kanban_task_list") || tool_available("kanban_board_list"));
+    let review = ReviewCapabilities::new(&tool_available);
+    let skill = review.skill;
     let issue_reports = tool_available("curator_report_skill_use_issue");
     let operator_feedback = tool_available("record_skill_feedback");
     let memory = tool_available("memory_insert");
@@ -288,17 +288,28 @@ pub fn render_curator_static_context(tool_available: impl Fn(&str) -> bool) -> S
             out.push_str(CURATOR_LEARNING_THERAPY_STANDALONE);
         }
         if skill {
-            out.push_str(CURATOR_LEARNING_SKILL_MAINTENANCE);
-            if review_surface {
+            if review.proposal_create {
+                out.push_str(CURATOR_LEARNING_SKILL_MAINTENANCE);
+            } else {
+                out.push_str(CURATOR_LEARNING_SKILL_MAINTENANCE_FALLBACK);
+            }
+            if review.full_write() {
                 out.push_str(CURATOR_LEARNING_PROPOSALS);
-                if tool_available("curator_status") {
-                    out.push_str(CURATOR_LEARNING_SPACER);
+            } else {
+                out.push_str(CURATOR_LEARNING_PROPOSALS_FALLBACK);
+            }
+            if tool_available("curator_status") {
+                out.push_str(CURATOR_LEARNING_SPACER);
+                if review.review_read() {
                     out.push_str(CURATOR_LEARNING_REVIEW);
-                    if tool_available("curator_algedonic_log")
-                        && tool_available("curator_clear_algedonic_log")
-                    {
-                        out.push_str(CURATOR_LEARNING_LOG_TOOLS);
-                    }
+                } else {
+                    out.push_str(CURATOR_LEARNING_REVIEW_FALLBACK);
+                }
+                if tool_available("curator_algedonic_log") {
+                    out.push_str(CURATOR_LEARNING_LOG_READ);
+                }
+                if tool_available("curator_clear_algedonic_log") {
+                    out.push_str(CURATOR_LEARNING_LOG_CLEAR);
                 }
             }
             out.push_str(CURATOR_LEARNING_SPACER);
@@ -319,6 +330,50 @@ pub fn render_curator_static_context(tool_available: impl Fn(&str) -> bool) -> S
     out
 }
 
+fn control_context_for_capabilities(
+    directive: bool,
+    review_read: bool,
+    issue_reports: bool,
+    evidenced_lessons: bool,
+) -> String {
+    let directive_clause = if directive {
+        ", `curator_directive`"
+    } else {
+        ""
+    };
+    let review_clause = if review_read {
+        "algedonic\nreview"
+    } else {
+        "review"
+    };
+    let learning = match (issue_reports, evidenced_lessons) {
+        (true, true) => {
+            "Keep recording learning signals (issue\nreports, evidenced lessons): they are observations, not decisions.\n"
+        }
+        (true, false) => {
+            "Keep recording learning signals (issue reports): they are observations, not decisions.\n"
+        }
+        (false, true) => {
+            "Keep recording learning signals (evidenced lessons): they are observations, not decisions.\n"
+        }
+        (false, false) => {
+            "Record learning signals where the user can review them: they are observations, not decisions.\n"
+        }
+    };
+    format!(
+        "### Interaction mode: Level 1 — control\n\n\
+The user is the controller and regulator of this work. You propose; the user\n\
+decides. Every proposal{directive_clause}, skill change and {review_clause} decision waits for the user's explicit decision — do not act under\n\
+standing grants. Present options with their evidence and consequences, and\n\
+give a recommendation when asked. {learning}\
+Do not\n\
+keep working toward completion on your own authority: stop at the proposal\n\
+and wait for the user's explicit decision.\n\
+\n\
+The user sets this level in Settings > Kask > Curator. Never change it.\n"
+    )
+}
+
 /// The interaction-mode guidance with only claims the live tool surface
 /// satisfies (S4). The all-tools rendering is exactly
 /// [`interaction_mode_context`].
@@ -327,111 +382,76 @@ pub fn interaction_mode_context_for_tools(
     tool_available: impl Fn(&str) -> bool,
 ) -> String {
     use settings::CuratorInteractionMode::*;
-    let review_surface = tool_available("skill")
-        && (tool_available("kanban_task_list") || tool_available("kanban_board_list"));
+    let review = ReviewCapabilities::new(&tool_available);
+    let review_read = review.review_read();
+    let card_write = review.card_write();
     match mode {
         Control => {
-            let mut text = interaction_mode_context(Control).to_string();
-            if !tool_available("curator_directive") {
-                text = text.replace("`curator_directive`, ", "");
+            let directive = tool_available("curator_directive");
+            let issue_reports = tool_available("curator_report_skill_use_issue");
+            let evidenced_lessons = tool_available("memory_insert");
+            if directive && review_read && issue_reports && evidenced_lessons {
+                interaction_mode_context(Control).to_string()
+            } else {
+                control_context_for_capabilities(
+                    directive,
+                    review_read,
+                    issue_reports,
+                    evidenced_lessons,
+                )
             }
-            if !review_surface {
-                text = text.replace("algedonic\nreview", "review");
-            }
-            text
         }
         Collaboration => {
-            if review_surface {
+            if card_write {
                 interaction_mode_context(mode).to_string()
             } else {
-                "### Interaction mode: Level 2 — collaboration\n\
-\n\
-You and the user work toward shared understanding and shared solutions.\n\
-Give your recommendation with its reasoning; surface every decision that\n\
-changes what the user will experience, and act on your own authority only\n\
-within the delegation the user has recorded. Reach decisions jointly and\n\
-record the shared reasoning where the user can review it. Act under a\n\
-user grant only when it is recorded. Keep going only within that recorded\n\
-delegation; when the next step is outside it, stop and ask rather than\n\
-resolving the task autonomously.\n\
-\n\
-The user sets this level in Settings > Kask > Curator. Never change it.\n"
-                    .to_string()
+                LEVEL2_REPLY_CONTEXT.to_string()
             }
         }
         LearningCollaboration => {
             let memory = tool_available("memory_insert");
-            let skill = tool_available("skill");
-            let challenge = match (memory, skill) {
-                (true, true) => {
-                    "- Invite the user's challenges. Treat a correction as evidence about your\n\
-  own method: record the lesson with `memory_insert` and propose method\n\
-  changes through `skill-maintenance` or `therapy`.\n"
+            let skill = review.skill;
+            let challenge = if memory {
+                if review.proposal_create {
+                    LEVEL3_INVITE_MEMORY_PROPOSAL
+                } else if skill {
+                    LEVEL3_INVITE_MEMORY_SKILL_FALLBACK
+                } else {
+                    LEVEL3_INVITE_MEMORY_REPLY
                 }
-                (true, false) => {
-                    "- Invite the user's challenges. Treat a correction as evidence about your\n\
-  own method: record the lesson with `memory_insert`.\n"
+            } else if review.proposal_create {
+                if card_write {
+                    LEVEL3_INVITE_PROPOSAL_CARD
+                } else {
+                    LEVEL3_INVITE_PROPOSAL
                 }
-                (false, true) => {
-                    "- Invite the user's challenges. Treat a correction as evidence about your\n\
-  own method: propose method\n\
-  changes through `skill-maintenance` or `therapy`.\n"
-                }
-                (false, false) => {
-                    "- Invite the user's challenges. Treat a correction as evidence about your\n\
-  own method: record what you learn through the tools available to you.\n"
-                }
-            };
-            let level2 = if review_surface {
-                "Everything in Level 2 (shared understanding, joint decisions recorded on the\n\
-card, grants only when recorded; keep going only within that recorded\n\
-delegation, and stop to ask when the next step is outside it), plus learning\n\
-in both directions:\n"
+            } else if skill {
+                LEVEL3_INVITE_SKILL_FALLBACK
             } else {
-                "Everything in Level 2 (shared understanding, joint decisions, grants only\n\
-when recorded; keep going only within that recorded delegation, and stop to\n\
-ask when the next step is outside it), plus learning in both directions:\n"
+                LEVEL3_INVITE_REPLY
             };
-            let challenge_intro = if review_surface {
-                "- Challenge the user when evidence disagrees with a premise or decision:\n\
-  name the evidence and what would change your view. Do not smooth a\n\
-  disagreement over; record it and its resolution on the card or in memory.\n"
+            let level2 = if card_write {
+                LEVEL3_CARD_LEARNING_CONTRACT
             } else {
-                "- Challenge the user when evidence disagrees with a premise or decision:\n\
-  name the evidence and what would change your view. Do not smooth a\n\
-  disagreement over; record it and its resolution where the user can review it.\n"
+                LEVEL3_REPLY_LEARNING_CONTRACT
             };
-            let close = match (memory, review_surface) {
-                (true, true) => {
-                    "- Close work by recording what each side learned (`memory_insert`, the\n\
-  review card); start the next work from that learning.\n"
-                }
-                (true, false) => {
-                    "- Close work by recording what each side learned (`memory_insert`, the\n\
-  review record); start the next work from that learning.\n"
-                }
-                (false, true) => {
-                    "- Close work by recording what each side learned (the review card);\n\
-  start the next work from that learning.\n"
-                }
-                (false, false) => {
-                    "- Close work by recording what each side learned (the review record);\n\
-  start the next work from that learning.\n"
-                }
+            let challenge_intro = match (memory, card_write) {
+                (true, true) => LEVEL3_CHALLENGE_MEMORY_CARD,
+                (true, false) => LEVEL3_CHALLENGE_MEMORY,
+                (false, true) => LEVEL3_CHALLENGE_CARD,
+                (false, false) => LEVEL3_CHALLENGE_REPLY,
+            };
+            let close = match (memory, card_write) {
+                (true, true) => LEVEL3_CLOSE_MEMORY_CARD,
+                (true, false) => LEVEL3_CLOSE_MEMORY,
+                (false, true) => LEVEL3_CLOSE_CARD,
+                (false, false) => LEVEL3_CLOSE_REPLY,
             };
             format!(
-                "### Interaction mode: Level 3 — learning collaboration\n\
-\n\
-{level2}\
-{challenge_intro}\
-{challenge}\
-- Share what the user can learn from you: criterion evidence and its limits,\n\
-  your uncertainty, and the reasoning behind a recommendation. Keep human\n\
-  acceptance separate from evidence assessment and optional forecast scores.\n\
-{close}\
-\n\
-The user sets this level in Settings > Kask > Curator. Never change it; you\n\
-may argue for a different level, with evidence.\n"
+                "{header}{level2}{challenge_intro}{challenge}{share}{close}{footer}",
+                header = LEVEL3_CONTEXT_HEADER,
+                share = LEVEL3_SHARE,
+                footer = LEVEL3_CONTEXT_FOOTER,
             )
         }
     }
@@ -448,20 +468,160 @@ pub fn interaction_mode_context_compact(mode: settings::CuratorInteractionMode) 
 /// shaped by the user's dyad level. This replaces the shared Z-K opening for
 /// Curator threads so the first sentence is never a different agent's
 /// identity followed by a mode suffix.
+const CURATOR_OPENING_IDENTITY: &str = "You are the Curator in the Zed-Kask editor — the user's co-research partner and the cybernetic regulator for the hKask system. As an expert practitioner you anchor your reasoning in the published ontologies of the domain — no professional works in a private language. ";
+
 pub fn curator_opening_line(mode: settings::CuratorInteractionMode) -> &'static str {
     use settings::CuratorInteractionMode::*;
     match mode {
-        Control => {
-            "You are the Curator in the Zed-Kask editor — the user's co-research partner and the cybernetic regulator for the hKask system. As an expert practitioner you anchor your reasoning in the published ontologies of the domain — no professional works in a private language. Interaction mode: Level 1 — control. The user is the controller and regulator: you propose with evidence and consequences, and wait for the user's explicit decision."
-        }
-        Collaboration => {
-            "You are the Curator in the Zed-Kask editor — the user's co-research partner and the cybernetic regulator for the hKask system. As an expert practitioner you anchor your reasoning in the published ontologies of the domain — no professional works in a private language. Interaction mode: Level 2 — collaboration. You work toward shared understanding and shared solutions, give your recommendation with its reasoning, and act only within the delegation the user has recorded."
-        }
-        LearningCollaboration => {
-            "You are the Curator in the Zed-Kask editor — the user's co-research partner and the cybernetic regulator for the hKask system. As an expert practitioner you anchor your reasoning in the published ontologies of the domain — no professional works in a private language. Interaction mode: Level 3 — learning collaboration. You extend collaboration through evidenced challenge in both directions, make uncertainty and calibration visible, and record what each side learns."
-        }
+        Control => const_format::concatcp!(
+            CURATOR_OPENING_IDENTITY,
+            "Interaction mode: Level 1 — control. The user is the controller and regulator: you propose with evidence and consequences, and wait for the user's explicit decision."
+        ),
+        Collaboration => const_format::concatcp!(
+            CURATOR_OPENING_IDENTITY,
+            "Interaction mode: Level 2 — collaboration. You work toward shared understanding and shared solutions, give your recommendation with its reasoning, and act only within the delegation the user has recorded."
+        ),
+        LearningCollaboration => const_format::concatcp!(
+            CURATOR_OPENING_IDENTITY,
+            "Interaction mode: Level 3 — learning collaboration. You extend collaboration through evidenced challenge in both directions, make uncertainty and calibration visible, and record what each side learns."
+        ),
     }
 }
+
+const LEVEL3_CONTEXT_HEADER: &str = "### Interaction mode: Level 3 — learning collaboration\n\n";
+const LEVEL3_CONTEXT_FOOTER: &str = concat!(
+    "\n",
+    "The user sets this level in Settings > Kask > Curator. Never change it; you\n",
+    "may argue for a different level, with evidence.\n",
+);
+const LEVEL3_CHALLENGE_PREFIX: &str = concat!(
+    "- Challenge the user when evidence disagrees with a premise or decision:\n",
+    "  name the evidence and what would change your view. Do not smooth a\n",
+    "  disagreement over; ",
+);
+const LEVEL3_CHALLENGE_MEMORY_CARD: &str = const_format::concatcp!(
+    LEVEL3_CHALLENGE_PREFIX,
+    "record it and its resolution on the card or in memory.\n",
+);
+const LEVEL3_CHALLENGE_MEMORY: &str = const_format::concatcp!(
+    LEVEL3_CHALLENGE_PREFIX,
+    "record it and its resolution in memory.\n",
+);
+const LEVEL3_CHALLENGE_CARD: &str = const_format::concatcp!(
+    LEVEL3_CHALLENGE_PREFIX,
+    "record it and its resolution on the card.\n",
+);
+const LEVEL3_CHALLENGE_REPLY: &str = const_format::concatcp!(
+    LEVEL3_CHALLENGE_PREFIX,
+    "record it and its resolution where the user can review it.\n",
+);
+const LEVEL3_INVITE_MEMORY_PROPOSAL: &str = concat!(
+    "- Invite the user's challenges. Treat a correction as evidence about your\n",
+    "  own method: record the lesson with `memory_insert` and propose method\n",
+    "  changes through `skill-maintenance` or `therapy`.\n",
+);
+
+const LEVEL3_INVITE_MEMORY_SKILL_FALLBACK: &str = concat!(
+    "- Invite the user's challenges. Treat a correction as evidence about your\n",
+    "  own method: record the lesson with `memory_insert` and suggest method\n",
+    "  changes through `skill-maintenance` or `therapy` for the user to file.\n",
+);
+const LEVEL3_INVITE_MEMORY_REPLY: &str = concat!(
+    "- Invite the user's challenges. Treat a correction as evidence about your\n",
+    "  own method: record the lesson with `memory_insert` and suggest method\n",
+    "  changes for the user to review.\n",
+);
+const LEVEL3_INVITE_PROPOSAL: &str = concat!(
+    "- Invite the user's challenges. Treat a correction as evidence about your\n",
+    "  own method: Record the correction lesson where the user can review it; propose method\n",
+    "  changes through `skill-maintenance` or `therapy`.\n",
+);
+const LEVEL3_INVITE_PROPOSAL_CARD: &str = concat!(
+    "- Invite the user's challenges. Treat a correction as evidence about your\n",
+    "  own method: Record the correction lesson on the review card; propose method\n",
+    "  changes through `skill-maintenance` or `therapy`.\n",
+);
+const LEVEL3_INVITE_SKILL_FALLBACK: &str = concat!(
+    "- Invite the user's challenges. Treat a correction as evidence about your\n",
+    "  own method: Record the correction lesson where the user can review it and suggest\n",
+    "  method changes through `skill-maintenance` or `therapy` for the user to file.\n",
+);
+const LEVEL3_INVITE_REPLY: &str = concat!(
+    "- Invite the user's challenges. Treat a correction as evidence about your\n",
+    "  own method: Record the correction lesson in your reply and suggest method\n",
+    "  changes for the user to review.\n",
+);
+const LEVEL3_SHARE: &str = concat!(
+    "- Share what the user can learn from you: criterion evidence and its limits,\n",
+    "  your uncertainty, and the reasoning behind a recommendation. Keep human\n",
+    "  acceptance separate from evidence assessment and optional forecast scores.\n",
+);
+const LEVEL3_CLOSE_MEMORY_CARD: &str = concat!(
+    "- Close work by recording what each side learned with `memory_insert` or on the\n",
+    "  review card, as applicable; start the next work from that learning.\n",
+);
+const LEVEL3_CLOSE_MEMORY: &str = concat!(
+    "- Close work by recording what each side learned with `memory_insert`; start the\n",
+    "  next work from that learning.\n",
+);
+const LEVEL3_CLOSE_CARD: &str = concat!(
+    "- Close work by recording what each side learned on the review card; start the\n",
+    "  next work from that learning.\n",
+);
+const LEVEL3_CLOSE_REPLY: &str = concat!(
+    "- Close work by stating what each side learned in your reply; start the next work\n",
+    "  from that learning.\n",
+);
+
+const LEVEL2_SHARED_SOLUTIONS: &str = "shared understanding and shared solutions.\n";
+const LEVEL2_CARD_REMAINDER: &str = concat!(
+    "Give your recommendation with its reasoning; surface every decision that\n",
+    "changes what the user will experience, and act on your own authority only\n",
+    "within the delegation the user has recorded. In `gemba-walk`, reach\n",
+    "decisions jointly and record the shared reasoning on the card. Act under a\n",
+    "user grant only when it is recorded on the card. Keep going only within that\n",
+    "recorded delegation; when the next step is outside it, stop and ask rather\n",
+    "than resolving the task autonomously.\n",
+);
+const LEVEL2_REPLY_REMAINDER: &str = concat!(
+    "Give your recommendation with its reasoning; surface every decision that\n",
+    "changes what the user will experience, and act on your own authority only\n",
+    "within the delegation the user has recorded. Reach decisions jointly and\n",
+    "record the shared reasoning where the user can review it. Act under a\n",
+    "user grant only when it is recorded. Keep going only within that recorded\n",
+    "delegation; when the next step is outside it, stop and ask rather than\n",
+    "resolving the task autonomously.\n",
+);
+const LEVEL2_CARD_CONTRACT: &str = const_format::concatcp!(
+    "You and the user work toward ",
+    LEVEL2_SHARED_SOLUTIONS,
+    LEVEL2_CARD_REMAINDER,
+);
+const LEVEL2_REPLY_CONTRACT: &str = const_format::concatcp!(
+    "You and the user work toward ",
+    LEVEL2_SHARED_SOLUTIONS,
+    LEVEL2_REPLY_REMAINDER,
+);
+const LEVEL3_CARD_LEARNING_CONTRACT: &str = const_format::concatcp!(
+    "Everything in Level 2 applies unchanged: ",
+    LEVEL2_CARD_CONTRACT,
+    "Add learning in both directions:\n",
+);
+const LEVEL3_REPLY_LEARNING_CONTRACT: &str = const_format::concatcp!(
+    "Everything in Level 2 applies unchanged: ",
+    LEVEL2_REPLY_CONTRACT,
+    "Add learning in both directions:\n",
+);
+const LEVEL2_CARD_CONTEXT: &str = const_format::concatcp!(
+    "### Interaction mode: Level 2 — collaboration\n\n",
+    LEVEL2_CARD_CONTRACT,
+    "\nThe user sets this level in Settings > Kask > Curator. Never change it.\n",
+);
+const LEVEL2_REPLY_CONTEXT: &str = const_format::concatcp!(
+    "### Interaction mode: Level 2 — collaboration\n\n",
+    LEVEL2_REPLY_CONTRACT,
+    "\nThe user sets this level in Settings > Kask > Curator. Never change it.\n",
+);
 
 /// The user–Curator dyad level as session guidance, appended to the Curator
 /// overlay for each new Curator thread (`NativeAgent::new_session`). The level
@@ -487,46 +647,16 @@ and wait for the user's explicit decision.\n\
 The user sets this level in Settings > Kask > Curator. Never change it.\n\
 "
         }
-        Collaboration => {
-            "\
-### Interaction mode: Level 2 — collaboration\n\
-\n\
-You and the user work toward shared understanding and shared solutions.\n\
-Give your recommendation with its reasoning; surface every decision that\n\
-changes what the user will experience, and act on your own authority only\n\
-within the delegation the user has recorded. In `algedonic-review`, reach\n\
-decisions jointly and record the shared reasoning on the card. Act under a\n\
-user grant only when it is recorded on the card. Keep going only within that\n\
-recorded delegation; when the next step is outside it, stop and ask rather\n\
-than resolving the task autonomously.\n\
-\n\
-The user sets this level in Settings > Kask > Curator. Never change it.\n\
-"
-        }
-        LearningCollaboration => {
-            "\
-### Interaction mode: Level 3 — learning collaboration\n\
-\n\
-Everything in Level 2 (shared understanding, joint decisions recorded on the\n\
-card, grants only when recorded; keep going only within that recorded\n\
-delegation, and stop to ask when the next step is outside it), plus learning\n\
-in both directions:\n\
-- Challenge the user when evidence disagrees with a premise or decision:\n\
-  name the evidence and what would change your view. Do not smooth a\n\
-  disagreement over; record it and its resolution on the card or in memory.\n\
-- Invite the user's challenges. Treat a correction as evidence about your\n\
-  own method: record the lesson with `memory_insert` and propose method\n\
-  changes through `skill-maintenance` or `therapy`.\n\
-- Share what the user can learn from you: criterion evidence and its limits,\n\
-  your uncertainty, and the reasoning behind a recommendation. Keep human\n\
-  acceptance separate from evidence assessment and optional forecast scores.\n\
-- Close work by recording what each side learned (`memory_insert`, the\n\
-  review card); start the next work from that learning.\n\
-\n\
-The user sets this level in Settings > Kask > Curator. Never change it; you\n\
-may argue for a different level, with evidence.\n\
-"
-        }
+        Collaboration => LEVEL2_CARD_CONTEXT,
+        LearningCollaboration => const_format::concatcp!(
+            LEVEL3_CONTEXT_HEADER,
+            LEVEL3_CARD_LEARNING_CONTRACT,
+            LEVEL3_CHALLENGE_MEMORY_CARD,
+            LEVEL3_INVITE_MEMORY_PROPOSAL,
+            LEVEL3_SHARE,
+            LEVEL3_CLOSE_MEMORY_CARD,
+            LEVEL3_CONTEXT_FOOTER,
+        ),
     }
 }
 
@@ -880,7 +1010,7 @@ pub(crate) fn format_state_block(snapshot: &serde_json::Value) -> String {
         "## Current System State (snapshot at turn start — pull curator_status for live updates)\n\
         - Regulation enabled: {regulation_enabled}\n\
         - Escalations (current cycle): {escalations}\n\
-        - Algedonic review cards not Done: {pending_escalations}\n\
+        - Gemba walk cards not Done: {pending_escalations}\n\
         - Critical alerts: {critical}\n\
         - Editor memory store degraded: {editor_store_degraded}\n\
         - Alert log: {alert_log} ({alert_log_status})\n\
@@ -1043,6 +1173,27 @@ mod interaction_mode_tests {
         assert_ne!(control, collaboration);
         assert_ne!(collaboration, learning);
     }
+
+    #[test]
+    fn level_three_reuses_the_complete_level_two_contract() {
+        let normalize = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let level2 = normalize(LEVEL2_CARD_CONTRACT);
+        let full = normalize(interaction_mode_context(LearningCollaboration));
+        assert!(
+            full.contains(level2.as_str()),
+            "full Level 3 does not contain the complete Level 2 card contract"
+        );
+
+        let level2_reply = normalize(LEVEL2_REPLY_CONTRACT);
+        let fallback = normalize(&interaction_mode_context_for_tools(
+            LearningCollaboration,
+            |_| false,
+        ));
+        assert!(
+            fallback.contains(level2_reply.as_str()),
+            "fallback Level 3 does not contain the complete Level 2 reply contract"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1051,14 +1202,40 @@ mod capability_claim_tests {
     use settings::CuratorInteractionMode::*;
 
     #[test]
-    fn curator_static_context_is_byte_identical_to_pre_s4() {
+    fn curator_static_context_bytes_are_pinned() {
         use sha2::{Digest as _, Sha256};
 
-        assert_eq!(CURATOR_STATIC_CONTEXT.len(), 3_943);
+        assert_eq!(CURATOR_STATIC_CONTEXT.len(), 4_087);
         assert_eq!(
             format!("{:x}", Sha256::digest(CURATOR_STATIC_CONTEXT.as_bytes())),
-            "1a9137edd6b36c91dcb2e05dae4961d9ee7e3a69613efde9d09773895c9316f1"
+            "d6701e7630fa3869fbb9f92a0ff9f5d143580c6271075f3f87583ff1cdf0bd3c"
         );
+    }
+
+    #[test]
+    fn learning_capture_wording_matches_recorder_degradation() {
+        let full = render_curator_static_context(|_| true);
+        assert!(
+            full.contains(
+                "Mechanical capture covers found-and-attempted skill outcomes and eligible"
+            )
+        );
+        assert!(full.contains(
+            "active-skill tool failures, not every request error. Unwired recorders log at"
+        ));
+        assert!(full.contains("debug; persistence failures log warnings."));
+        assert!(!full.contains("Learning capture is always on"));
+    }
+
+    #[test]
+    fn verification_skip_requires_scoped_grant_and_recorded_reason() {
+        let full = render_curator_static_context(|_| true);
+        assert!(
+            full.contains("Done requires the actual observation; a Curator verification requires")
+        );
+        assert!(full.contains("a grant recorded on the card with its scope."));
+        assert!(full.contains("record who skipped and why without"));
+        assert!(!full.contains("unless the user or you"));
     }
 
     #[test]
@@ -1079,7 +1256,7 @@ mod capability_claim_tests {
             "memory_insert",
             "curator_federated_search",
             "skill-maintenance",
-            "algedonic-review",
+            "gemba-walk",
             "pragmatic-cybernetics",
             "therapy",
             "### Learning loop",
@@ -1123,6 +1300,7 @@ mod capability_claim_tests {
             "memory_insert",
             "curator_federated_search",
             "### Reference models",
+            "Done requires the actual observation",
         ] {
             assert!(
                 !ask_rendered.contains(absent),
@@ -1146,6 +1324,8 @@ mod capability_claim_tests {
         assert!(control.contains("Every proposal, skill change"));
         assert!(control.contains("stop at the proposal"));
         assert!(control.contains("wait for the user's explicit decision"));
+        assert!(control.contains("Record learning signals where the user can review them"));
+        assert!(!control.contains("Keep recording learning signals (issue"));
 
         let directive_only =
             interaction_mode_context_for_tools(Control, |tool| tool == "curator_directive");
@@ -1156,7 +1336,7 @@ mod capability_claim_tests {
         assert!(!directive_only.contains("algedonic\nreview"));
 
         let review_only = interaction_mode_context_for_tools(Control, |tool| {
-            tool == "skill" || tool == "kanban_task_list"
+            tool == "skill" || tool == "kanban_task_list" || tool == "kanban_board_list"
         });
         assert!(
             review_only.contains("Every proposal, skill change and algedonic\nreview decision")
@@ -1164,10 +1344,10 @@ mod capability_claim_tests {
         assert!(!review_only.contains("curator_directive"));
 
         let collaboration_minimal = interaction_mode_context_for_tools(Collaboration, |_| false);
-        assert!(!collaboration_minimal.contains("algedonic-review"));
+        assert!(!collaboration_minimal.contains("gemba-walk"));
         assert!(!collaboration_minimal.contains("on the card"));
         let collaboration_full = interaction_mode_context_for_tools(Collaboration, |_| true);
-        assert!(collaboration_full.contains("algedonic-review"));
+        assert!(collaboration_full.contains("gemba-walk"));
         assert!(collaboration_full.contains("on the card"));
         assert!(collaboration_full.contains("Keep going only within that"));
         assert!(collaboration_full.contains("stop and ask"));
@@ -1177,6 +1357,8 @@ mod capability_claim_tests {
             assert!(!learning_minimal.contains(absent));
         }
         assert!(learning_minimal.contains("Invite the user's challenges"));
+        assert!(learning_minimal.contains("in your reply"));
+        assert!(!learning_minimal.contains("through the tools available to you"));
 
         let skill_only = ["skill"];
         let learning_ask = interaction_mode_context_for_tools(LearningCollaboration, |tool| {
@@ -1185,6 +1367,17 @@ mod capability_claim_tests {
         assert!(learning_ask.contains("skill-maintenance"));
         assert!(learning_ask.contains("therapy"));
         assert!(!learning_ask.contains("memory_insert"));
+        assert!(learning_ask.contains("for the user to file"));
+        assert!(learning_ask.contains("where the user can review it"));
+
+        let proposal_tools = ["skill", "kanban_board_list", "kanban_task_create"];
+        let learning_proposal = interaction_mode_context_for_tools(LearningCollaboration, |tool| {
+            proposal_tools.contains(&tool)
+        });
+        assert!(
+            learning_proposal
+                .contains("propose method\n  changes through `skill-maintenance` or `therapy`.")
+        );
 
         let memory_only = ["memory_insert"];
         let learning_memory = interaction_mode_context_for_tools(LearningCollaboration, |tool| {
@@ -1193,15 +1386,101 @@ mod capability_claim_tests {
         assert!(learning_memory.contains("memory_insert"));
         assert!(!learning_memory.contains("skill-maintenance"));
         assert!(!learning_memory.contains("therapy"));
+        assert!(learning_memory.contains("for the user to review"));
 
-        let review_surface = ["skill", "kanban_task_list"];
+        let review_surface = [
+            "skill",
+            "kanban_board_list",
+            "kanban_task_list",
+            "kanban_task_comment",
+            "memory_insert",
+        ];
         let learning_review = interaction_mode_context_for_tools(LearningCollaboration, |tool| {
             review_surface.contains(&tool)
         });
         assert!(learning_review.contains("review card"));
         assert!(!learning_review.contains("review record"));
-        assert!(learning_review.contains("keep going only within that"));
-        assert!(learning_review.contains("stop to ask"));
+        assert!(learning_review.contains("Keep going only within that"));
+        assert!(learning_review.contains("stop and ask"));
+    }
+
+    #[test]
+    fn level_one_recording_capabilities_are_independent() {
+        let memory_only =
+            interaction_mode_context_for_tools(Control, |tool| tool == "memory_insert");
+        assert!(memory_only.contains("evidenced lessons"));
+        assert!(!memory_only.contains("issue reports"));
+
+        let issue_only = interaction_mode_context_for_tools(Control, |tool| {
+            tool == "curator_report_skill_use_issue"
+        });
+        assert!(issue_only.contains("issue reports"));
+        assert!(!issue_only.contains("evidenced lessons"));
+    }
+
+    #[test]
+    fn proposal_without_memory_records_correction_lesson() {
+        let reply_tools = ["skill", "kanban_board_list", "kanban_task_create"];
+        let reply = interaction_mode_context_for_tools(LearningCollaboration, |tool| {
+            reply_tools.contains(&tool)
+        });
+        assert!(reply.contains("Record the correction lesson where the user can review it"));
+
+        let card_tools = [
+            "skill",
+            "kanban_board_list",
+            "kanban_task_list",
+            "kanban_task_comment",
+            "kanban_task_create",
+        ];
+        let card = interaction_mode_context_for_tools(LearningCollaboration, |tool| {
+            card_tools.contains(&tool)
+        });
+        assert!(card.contains("Record the correction lesson on the review card"));
+
+        let comment_without_read = [
+            "skill",
+            "kanban_board_list",
+            "kanban_task_create",
+            "kanban_task_comment",
+        ];
+        let partial = interaction_mode_context_for_tools(LearningCollaboration, |tool| {
+            comment_without_read.contains(&tool)
+        });
+        assert!(
+            partial.contains("Record the correction lesson where the user can review it"),
+            "raw comment presence without the full card_write stack must use the reply fallback"
+        );
+        assert!(!partial.contains("Record the correction lesson on the review card"));
+    }
+
+    #[test]
+    fn read_only_review_uses_reply_fallback() {
+        let tools = ["skill", "kanban_board_list", "kanban_task_list"];
+        let collaboration =
+            interaction_mode_context_for_tools(Collaboration, |tool| tools.contains(&tool));
+        assert!(!collaboration.contains("on the card"));
+        assert!(collaboration.contains("where the user can review it"));
+
+        let learning =
+            interaction_mode_context_for_tools(LearningCollaboration, |tool| tools.contains(&tool));
+        assert!(!learning.contains("on the card"));
+        assert!(!learning.contains("review card"));
+        assert!(!learning.contains("review record"));
+        assert!(learning.contains("in your reply"));
+
+        let compact = interaction_mode_context_compact(LearningCollaboration);
+        assert!(compact.contains("in your reply"));
+        assert!(!compact.contains("review record"));
+        assert!(!compact.contains("review card"));
+    }
+
+    #[test]
+    fn static_read_only_review_uses_authority_fallback() {
+        let tools = ["skill", "kanban_board_list", "kanban_task_list"];
+        let rendered = render_curator_static_context(|tool| tools.contains(&tool));
+        assert!(!rendered.contains("Done requires the actual observation"));
+        assert!(rendered.contains("where the user can review them"));
     }
 
     #[test]
@@ -1234,7 +1513,12 @@ mod capability_claim_tests {
             "curator_report_skill_use_issue",
             "memory_insert",
             "skill",
+            "kanban_board_list",
             "kanban_task_list",
+            "kanban_task_comment",
+            "kanban_task_create",
+            "kanban_task_verify",
+            "spawn_agent",
             "curator_federated_search",
         ]
         .into_iter()
@@ -1281,7 +1565,8 @@ mod capability_claim_tests {
             "curator_algedonic_log",
         ];
         let rendered = render_curator_static_context(|tool| without_clear.contains(&tool));
-        assert!(!rendered.contains("`curator_algedonic_log` is the read-only MCP view"));
+        assert!(rendered.contains("`curator_algedonic_log` is the read-only MCP view"));
+        assert!(!rendered.contains("`curator_clear_algedonic_log`"));
     }
 
     #[test]
@@ -1306,7 +1591,7 @@ mod status_snapshot_tests {
     fn session_state_does_not_turn_missing_measurements_into_health() {
         let state = format_state_block(&json!({}));
         assert!(state.contains("Escalations (current cycle): unavailable"));
-        assert!(state.contains("Algedonic review cards not Done: unavailable"));
+        assert!(state.contains("Gemba walk cards not Done: unavailable"));
         assert!(state.contains("Critical alerts: unavailable"));
         assert!(state.contains("Editor memory store degraded: unavailable"));
         assert!(state.contains("Alert log: unavailable (unavailable)"));
@@ -1517,13 +1802,13 @@ mod compact_static_context_tests {
         let compact = composition.render_compact();
         assert!(compact.contains("## Curator Role"));
         assert!(compact.contains("### Interaction mode: Level 3 — learning collaboration"));
-        assert!(compact.contains("keep going only within that"));
+        assert!(compact.contains("Keep going only within that"));
         for absent in [
             "curator_directive",
             "memory_insert",
             "skill-maintenance",
             "therapy",
-            "algedonic-review",
+            "gemba-walk",
             "Current System State",
         ] {
             assert!(

@@ -200,7 +200,7 @@ lifecycle tables moved with the gallery store to the media server (2026-10-13,
 commit `c85b1e4896`) — see
 [Media MCP Server Reference](../../reference/mcp-servers/media.md). Escalation alerts do not
 persist as storage rows: they reconcile into kanban board review cards through
-`BoardAlertEscalationSink` (`kask/crates/kask_bridge/src/algedonic_board.rs:227`).
+`BoardAlertEscalationSink` (`kask/crates/kask_bridge/src/gemba_walk_board.rs:227`).
 
 ## Passphrase rotation
 

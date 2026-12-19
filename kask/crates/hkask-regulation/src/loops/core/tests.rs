@@ -199,7 +199,7 @@ fn regulatory_action_serializes_typed_metric_identity() {
 
 /// Pin F1: `TriggerOrigin::Prompted` is distinct from `Manual`. The
 /// `Prompted` variant represents a model-initiated-but-human-gated stage
-/// (e.g. `algedonic-review` step 4), while `Manual` is operator-initiated.
+/// (e.g. `gemba-walk` step 4), while `Manual` is operator-initiated.
 #[test]
 fn triggered_origin_prompted_is_distinct_from_manual() {
     assert_ne!(TriggerOrigin::Prompted, TriggerOrigin::Manual);
@@ -560,10 +560,10 @@ fn stage_actions_registry_maps_prompted_stages_to_mcp_tools() {
     let mut actions = StageActions::new();
     assert!(actions.is_empty());
 
-    // Register the algedonic-review ACT stage as a Prompted door.
+    // Register the gemba-walk ACT stage as a Prompted door.
     actions.register(
         TriggerOrigin::Prompted,
-        "algedonic_review_act",
+        "gemba_walk_act",
         vec!["kanban_task_verify".to_string()],
     );
 
@@ -571,12 +571,12 @@ fn stage_actions_registry_maps_prompted_stages_to_mcp_tools() {
     assert!(!actions.is_empty());
 
     // Look up the doors for the Prompted stage.
-    let doors = actions.doors(TriggerOrigin::Prompted, "algedonic_review_act");
+    let doors = actions.doors(TriggerOrigin::Prompted, "gemba_walk_act");
     assert_eq!(doors, ["kanban_task_verify"]);
 
     // A Manual trigger for the same stage name returns no doors —
     // Prompted and Manual are distinct trigger types.
-    let manual_doors = actions.doors(TriggerOrigin::Manual, "algedonic_review_act");
+    let manual_doors = actions.doors(TriggerOrigin::Manual, "gemba_walk_act");
     assert_eq!(
         manual_doors.len(),
         0,
@@ -587,6 +587,6 @@ fn stage_actions_registry_maps_prompted_stages_to_mcp_tools() {
     let all = actions.all_doors();
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].0, TriggerOrigin::Prompted);
-    assert_eq!(all[0].1, "algedonic_review_act");
+    assert_eq!(all[0].1, "gemba_walk_act");
     assert_eq!(all[0].2, ["kanban_task_verify"]);
 }

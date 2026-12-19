@@ -1,4 +1,4 @@
-{# goal: Compare distinct SKILL.md and companion-template architectures on fixed task outcomes, hard constraints and regressions, and package the measured comparison as a proposal for the operator's algedonic review; never select or apply a winner. #}
+{# goal: Compare distinct SKILL.md and companion-template architectures on fixed task outcomes, hard constraints and regressions, and package the measured comparison as a proposal for the operator's gemba walk; never select or apply a winner. #}
 [inference]
 contract:
   input:
@@ -59,7 +59,7 @@ invariant of a decision rule, with stated assumptions and actual compiler
 and axiom evidence; it does not prove prompt quality or global optimality.
 
 You do not decide which design is kept. Skill evaluation belongs to the
-operator in algedonic-review's gemba walk; this comparison is its evidence.
+operator in the gemba walk; this comparison is its evidence.
 Name a non-baseline candidate for the proposal only if it passes hard
 contracts and its measured outcomes beat baseline with no unacceptable
 regression; otherwise propose nothing. Do not infer runs or approval. If no
@@ -72,6 +72,6 @@ Return JSON:
   "proposal_status": "propose | no_proposal | unverified",
   "proposed_candidate": null,
   "unverified": [],
-  "next_step": "run a named missing comparison, create a proposal card on Algedonic review with kanban_task_create, or stop"
+  "next_step": "run a named missing comparison, create a proposal card on Gemba walk with kanban_task_create, or stop"
 }
 ```

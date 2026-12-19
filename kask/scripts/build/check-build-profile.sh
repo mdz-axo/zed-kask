@@ -191,7 +191,7 @@ expect_wrapper_args() {
     [ -f "$arguments_file" ] || fail "clippy wrapper never reached cargo (no arguments recorded)"
     local -a observed expected
     mapfile -t observed < "$arguments_file"
-    expected=(clippy "$@" "${scope[@]}" "--jobs" 8 "--all-targets" "--all-features" "--" "--deny" "warnings")
+    expected=(clippy --no-deps "$@" "${scope[@]}" "--jobs" 8 "--all-targets" "--all-features" "--" "--deny" "warnings")
     if [ "${observed[*]}" != "${expected[*]}" ]; then
         fail "clippy profile/coverage drift (D52): [${observed[*]}] != [${expected[*]}]"
     fi
@@ -210,7 +210,7 @@ expect_wrapper_args -- -pkask_bridge
 # (E0599). script/clippy appends the exclusion itself; this expectation
 # pins it so it cannot silently regress. The -p/--package cases above pin
 # the inverse — the exclusion must stay workspace-only.
-expect_wrapper_args --workspace --exclude remote_server --
+expect_wrapper_args --workspace --exclude remote_server --exclude gpui --exclude gpui_linux --exclude gpui_wgpu --exclude gpui_platform --
 
 rc=0
 run_stubbed_wrapper 42 -p hkask-mcp || rc=$?

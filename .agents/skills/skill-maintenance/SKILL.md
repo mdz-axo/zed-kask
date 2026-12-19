@@ -1,9 +1,9 @@
 ---
 name: skill-maintenance
 core: true
-description: "Maintain existing skills: validate canonical SKILL.md instructions and companion .j2 templates, audit staleness, and compare distinct skill designs on fixed tasks, filing the result as a proposal for the operator's algedonic review."
+description: "Maintain existing skills: validate canonical SKILL.md instructions and companion .j2 templates, audit staleness, and compare distinct skill designs on fixed tasks, filing the result as a proposal for the operator's gemba walk."
 audience: platform
-dependencies: [algedonic-review]
+dependencies: [gemba-walk]
 ---
 
 # Skill Maintenance
@@ -36,7 +36,7 @@ The agent reads the SKILL.md, follows its instructions, and calls tools
 
 ## Reference models
 
-Fagan, "Design and code inspections to reduce errors in program development," IBM Systems Journal 15(3) (1976) — the audit method's spine: defect detection separated from correction (the audit finds and scores; the score is advisory; deletion and deprecation belong to the operator), severity classification (critical/high/medium/low), and follow-up verification (an accepted proposal is applied by a delegated agent and done only when verified). The inspection is a three-role discipline — author, inspector, follow-up verifier; a decoupled critic (an agent that neither designed nor edits nor judges acceptance) is the inspector role. Goodhart's law (`onto_anchor` → derived `goodharts_law`, operator ruling 2026-09-24) governs the evaluation separation: the session that designed a candidate cannot also be the judge that accepts it. The optimize loop copies Deming's PDCA; the S13 condition vocabulary follows Toyota Kata (Rother). The check set S1–S15/T1–T5, the Algedonic board, the gemba walk, and the proposal-card workflow are project machinery — unanchored, labeled as such.
+Fagan, "Design and code inspections to reduce errors in program development," IBM Systems Journal 15(3) (1976) — the audit method's spine: defect detection separated from correction (the audit finds and scores; the score is advisory; deletion and deprecation belong to the operator), severity classification (critical/high/medium/low), and follow-up verification (an accepted proposal is applied by a delegated agent and done only when verified). The inspection is a three-role discipline — author, inspector, follow-up verifier; a decoupled critic (an agent that neither designed nor edits nor judges acceptance) is the inspector role. Goodhart's law (`onto_anchor` → derived `goodharts_law`, operator ruling 2026-09-24) governs the evaluation separation: the session that designed a candidate cannot also be the judge that accepts it. The optimize loop copies Deming's PDCA; the S13 condition vocabulary follows Toyota Kata (Rother). The check set S1–S15/T1–T5, the Gemba walk board and the proposal-card workflow are project machinery — unanchored, labeled as such.
 
 ## Initial and target condition
 
@@ -262,7 +262,7 @@ Fagan, "Design and code inspections to reduce errors in program development," IB
 
 ### Proposal card handoff (all proposal-producing phases)
 
-File through `algedonic-review` **Proposal intake**, which owns board
+File through `gemba-walk` **Proposal intake**, which owns board
 lookup/creation, the shared board idempotency key, required card fields,
 attachments, the returned card ID, and blocked-filing behavior. Keep that card
 ID as the proposal reference and as `algedonic_reference` when a later
@@ -275,7 +275,7 @@ forbidden.
 
 ### skill-maintenance-optimize — Plan → Do → Check → Act (proposal only)
 
-This loop runs within one session and ends in a **proposal card**, never an applied change or a verdict. Skill evaluation belongs to the operator in `algedonic-review`'s gemba walk (operator ruling 2026-09-24; Goodhart's law): the session that designed a candidate cannot also be the judge that accepts it.
+This loop runs within one session and ends in a **proposal card**, never an applied change or a verdict. Skill evaluation belongs to the operator in the `gemba-walk` review (operator ruling 2026-09-24; Goodhart's law): the session that designed a candidate cannot also be the judge that accepts it.
 
 **Registry routing (repair plan §P8.3 — the single record path).** A fixed-task comparison is an experiment: render `experimentation/experiment-protocol` and declare it with `experiment_propose` (layer `skill`; genotype_refs the compared SKILL.md and its companion `.j2` templates together — the composite genotype, §P8.7-Q2; eval_set the predeclared fixed tasks; fitness_fn the chosen measures; noise_band the declared cost band; prediction the expected winner with confidence; budget the run budget; experiment_key a stable comparison key); register every candidate — the baseline included — with `variant_register` (parent lineage where a candidate derives from another); record each candidate's measured results with `fitness_record` (runs the recorded harness report references — never simulated). Record the outcome with `selection_record` when the operator's card verdict is known — verdict `selected` with the proposed candidate on acceptance, `rejected` with reasons otherwise, `algedonic_reference` the card ID; the deciding session writes it, and a session that files and exits without a verdict leaves the experiment `running`.
 
@@ -283,13 +283,13 @@ This loop runs within one session and ends in a **proposal card**, never an appl
 2. **Do:** Render `skill-maintenance-optimize` to lay out at most four genuinely different candidates: unchanged baseline, surgical repair, remove/merge/simplify, and replacement of the process architecture. Permit elimination of a template, reallocation of responsibilities or a new skill boundary if the task justifies it; preserve only externally required contracts. Record why a candidate class is inapplicable rather than forcing a change. For .j2 reasoning defects, run the template-goal audit below on the template as a leaf; the optimize loop owns SKILL.md changes and integration. A template-contract change lands with its live render pin — a render on known inputs asserting the changed behavior, its counts checked against hand-computed expectations — and the corpus suites green; the pin is a step of this Do phase, not a precedent. Do not use a legacy manifest as the process specification.
 3. **Check (measure, do not judge):** Run baseline and candidate implementations against the **same** tasks and evaluator when a deterministic harness can run them; validate S1–S15/T1–T5 and render reachability for every finalist. Call `lisp_eval` to reconcile task IDs, run counts, arithmetic and hard-gate results from recorded data; retain measured run evidence with the proposal card (attach existing harness artifacts using `kanban_task_add_deliverable` when applicable). A self-scored answer, static template overlap, or a green structural check is not evidence of improved task outcomes. Missing runs and unavailable harnesses are `unverified`, never wins.
 4. **Formal gate when applicable:** Invoke `lean-prover` only if a candidate depends on a precisely stated finite decision rule or safety invariant whose proof changes the choice (e.g. no unapproved write transition). State assumptions, compile the exact declaration in the pinned Lean version, inspect `#print axioms` and negative controls, and test that the production decision rule matches the model. Lean cannot prove semantic quality or an absolute optimum. If no such obligation exists, record `not applicable`; if needed but uncheckable, record `unverified`.
-5. **Act (card or drop):** A candidate that satisfies hard constraints and has measured evidence becomes a proposal card using the Proposal card handoff above. Give it a title naming the skill and change, and a description containing the full diff, predeclared tasks, measured before/after (or `unverified`), verification criteria and open falsifiers. Attach existing harness artifacts with `kanban_task_add_deliverable` when relevant. Keep the returned card ID as the proposal reference. Otherwise drop the candidate and keep the baseline. For a new falsifier, revise the design and rerun the same held-out cases at most once in this session. Do not edit the SKILL.md, record a verdict, or claim an improvement in this session. The proposal is decided in the gemba walk by the operator, or by the Curator under an operator grant; an accepted proposal is applied by a delegated agent and is done only when verified (`algedonic-review`, Proposal authority and done).
+5. **Act (card or drop):** A candidate that satisfies hard constraints and has measured evidence becomes a proposal card using the Proposal card handoff above. Give it a title naming the skill and change, and a description containing the full diff, predeclared tasks, measured before/after (or `unverified`), verification criteria and open falsifiers. Attach existing harness artifacts with `kanban_task_add_deliverable` when relevant. Keep the returned card ID as the proposal reference. Otherwise drop the candidate and keep the baseline. For a new falsifier, revise the design and rerun the same held-out cases at most once in this session. Do not edit the SKILL.md, record a verdict, or claim an improvement in this session. The proposal is decided in the gemba walk by the operator, or by the Curator under an operator grant; an accepted proposal is applied by a delegated agent and is done only when verified (`gemba-walk`, Proposal authority and done).
 
 ### skill-maintenance template-goal audit (formerly template-logic audit, formerly skill-logic-audit)
 
 Audits one `.j2` template's logic against its `{# goal: ... #}` annotation and the SKILL.md phase that invokes it, and files a comparison-backed proposal (folded back in 2026-09-25; it was split out 2026-08-14). A template is a step-leaf: its goal must serve the invoking phase, its inputs must match what that phase passes, and its outputs must feed the phase that consumes them. SKILL.md bodies are not targets here — they go through `skill-maintenance-optimize`. A legacy `manifest.yaml` is inert: audit only its stated textual goal, when explicitly asked.
 
-**D/P labelling.** Goal loading, case/candidate reconciliation and hard-gate counts are D (`read_file`, `lisp_eval`, recorded harness outputs). Critique and candidate design are P: `logic-critique-template` is critiqued by the separate `logic-critique-critique` render, and candidates by the fixed-case comparison. The operator judges in the algedonic review (Goodhart's law, `onto_anchor` → derived `goodharts_law`).
+**D/P labelling.** Goal loading, case/candidate reconciliation and hard-gate counts are D (`read_file`, `lisp_eval`, recorded harness outputs). Critique and candidate design are P: `logic-critique-template` is critiqued by the separate `logic-critique-critique` render, and candidates by the fixed-case comparison. The operator judges in the gemba walk (Goodhart's law, `onto_anchor` → derived `goodharts_law`).
 
 1. **Plan — load the goal (`SM-1`, D).** `read_file` the target `.j2` template, extract its goal text with `terminal` (the form cannot slice strings; this jq is the extractor, saved verbatim as `goal.jq`): `jq -R -s -f goal.jq <template>` where `goal.jq` is
 
@@ -329,7 +329,7 @@ Validate both directions: render `skill-maintenance/skill-maintenance-validate` 
 | `logic-compose-proposal.j2` | Template-goal audit: compose the comparison-backed diff for a proposal card, or keep the baseline. |
 | `skill-maintenance-validate.j2` | Validate a skill or all skills against S1–S15 / T1–T5 with per-check evidence and fix suggestions. |
 | `skill-maintenance-audit.j2` | SKILL.md-first staleness audit: verified dead tools, missing referenced templates, removed dispatch vocabulary, vague instructions, malformed templates; traceable health penalties and advisory recommendations. |
-| `skill-maintenance-optimize.j2` | Compare distinct SKILL.md and companion-template architectures on fixed task outcomes, hard constraints and regressions, and package the measured comparison as a proposal for the operator's algedonic review; never select or apply a winner. |
+| `skill-maintenance-optimize.j2` | Compare distinct SKILL.md and companion-template architectures on fixed task outcomes, hard constraints and regressions, and package the measured comparison as a proposal for the operator's gemba walk; never select or apply a winner. |
 
 To render a template, call the `render_template` tool with the template ref (e.g., `skill-maintenance/skill-maintenance-validate`) and a context object with the required variables.
 
@@ -428,7 +428,7 @@ Copyable `render_template` context blocks (field names and types from each templ
   whose change cadence is quarterly or annual, not weekly or monthly.
 - Core skills (`core: true`) must have names in `CORE_SKILL_NAMES`.
 - Material SKILL.md process changes are never self-accepted. This skill
-  files them as cards on **Algedonic review**; the operator
+  files them as cards on **Gemba walk**; the operator
   accepts or rejects them in the gemba walk on that board, where the
   verdict is recorded. Measurements travel with the proposal as evidence;
   where no harness could run, the proposal says **unverified**.

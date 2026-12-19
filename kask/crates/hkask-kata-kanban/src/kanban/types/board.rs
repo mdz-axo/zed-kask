@@ -55,8 +55,9 @@ pub struct Board {
     /// Structural Done-gate policy: when true, the Done column is a
     /// verification outcome reachable only through `kanban_task_verify`
     /// (Review → Done), never an ordinary column move. Stamped at creation
-    /// (explicitly, or by the reserved algedonic review name convention)
-    /// and persisted on the row, so the gate survives a rename.
+    /// (explicitly, or by the reserved Gemba walk name convention) and
+    /// persisted on the row, so the gate survives a rename. The shared name
+    /// predicate also protects existing legacy-named rows.
     pub done_requires_verification: bool,
     /// Operating mode (`Local` default, `NostrPublic`, or `ReadOnlyMirror`).
     #[serde(default)]

@@ -34,7 +34,7 @@ pub(crate) enum RegulationReason {
     PendingEscalationsObserved,
     AlgedonicEventsExceeded,
     /// The in-memory algedonic alert log is approaching its cap. The operator
-    /// (or the `algedonic-review` skill) should review and clear reviewed
+    /// (or the `gemba-walk` skill) should review and clear reviewed
     /// entries before they are evicted unread.
     AlgedonicLogApproachingCap,
     MetacognitionCriticalAlerts,

@@ -135,7 +135,7 @@ impl super::CyberneticsLoop {
                     target: "reg.alert",
                     error = %error,
                     domain = %alert.domain,
-                    "Failed to deliver alert to the Algedonic review board"
+                    "Failed to deliver alert to the Gemba walk board"
                 );
                 None
             }
@@ -401,7 +401,7 @@ impl super::CyberneticsLoop {
         signals.extend(self.sense_inference_resilience().await);
 
         // Sense the in-memory algedonic log cap. When the log approaches its
-        // cap, emit a signal so the operator (or the `algedonic-review` skill)
+        // cap, emit a signal so the operator (or the `gemba-walk` skill)
         // can review and clear reviewed entries before they are evicted unread.
         // The set-point is 0.0 — any positive value (1.0 = approaching cap) is
         // a deviation.

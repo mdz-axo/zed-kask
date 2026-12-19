@@ -86,7 +86,7 @@ This implements Ashby's Law of Requisite Variety: the regulator's variety (explo
 ## Constraints
 
 - The executable pathway is Scaffolding Improvement (Σ); Foundation Model fine-tuning is out of scope and has no executor.
-- The improvement plan must include the measured criteria that decide propose vs discard; acceptance belongs to the operator's algedonic review.
+- The improvement plan must include the measured criteria that decide propose vs discard; acceptance belongs to the operator's gemba walk.
 - The critic (evaluator) must be decoupled from the generator.
 
 Respond with a JSON object containing `pathway` (exactly "sigma", or "out_of_scope" when the gap genuinely requires a parameter update), `scaffold_component` (exactly "p", "m", "T", or "sigma"), `signal_type` (exactly "D_t", "e_t", "tau_t", or an array of these for multi-signal), `improvement_plan`, `budget`, `acceptance_criteria`, and `variety_check` (if PDCA iteration 2+: list of previously attempted combinations and justification for current selection).

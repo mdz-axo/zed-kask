@@ -16,6 +16,13 @@ use crate::helpers::{map_embedding_error, map_inference_error};
 /// YAML validation section is supplied.
 pub(crate) const DEFAULT_CENTROID_DISTANCE_MAX: f64 = 0.25;
 
+/// Cosine-distance ceiling for near-duplicate clique membership during
+/// `salience_top_k` condensation. A design parameter, not a published
+/// constant: passages this close in embedding space count as one exemplar
+/// clique. The retrieval view condenses them to one representative; durable
+/// corpus rows are never mutated.
+const CLIQUE_COSINE_DISTANCE_MAX: f64 = 0.1;
+
 // ── Cognition configuration ──────────────────────────────────────────────
 
 /// Cognition configuration for the style composition pipeline.
@@ -135,6 +142,82 @@ pub(crate) struct ComposeRequest {
     pub registry: hkask_storage::DatabaseRegistry,
 }
 
+#[derive(Debug, Clone)]
+struct MatchedPassage {
+    distance: f64,
+    entity_ref: String,
+    salience: f64,
+    vector: Vec<f32>,
+}
+
+/// Condense near-duplicate candidates into cliques for the retrieval view.
+///
+/// Candidates are ordered by descending salience (ties: query distance, then
+/// entity ref) and each is attached to the first representative within
+/// `CLIQUE_COSINE_DISTANCE_MAX`. This is deterministic leader clustering: the
+/// highest-salience passage represents its clique, and every member reference
+/// is preserved. Only the returned representatives feed prompt assembly; no
+/// store row is read or written here.
+fn condense_cliques(
+    mut matched: Vec<MatchedPassage>,
+    top_k: usize,
+) -> (Vec<MatchedPassage>, Vec<CondensedClique>) {
+    matched.sort_by(|a, b| {
+        b.salience
+            .partial_cmp(&a.salience)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                a.distance
+                    .partial_cmp(&b.distance)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| a.entity_ref.cmp(&b.entity_ref))
+    });
+
+    let mut cliques: Vec<(MatchedPassage, Vec<String>)> = Vec::new();
+    for candidate in matched {
+        let mut attached = false;
+        for (representative, members) in &mut cliques {
+            if hkask_types::similarity::cosine_distance(&representative.vector, &candidate.vector)
+                <= CLIQUE_COSINE_DISTANCE_MAX
+            {
+                members.push(candidate.entity_ref.clone());
+                attached = true;
+                break;
+            }
+        }
+        if !attached {
+            cliques.push((candidate.clone(), vec![candidate.entity_ref.clone()]));
+        }
+    }
+    cliques.truncate(top_k);
+
+    let representatives = cliques
+        .iter()
+        .map(|(representative, _)| representative.clone())
+        .collect();
+    let condensed = cliques
+        .into_iter()
+        .map(|(representative, member_entity_refs)| CondensedClique {
+            representative: representative.entity_ref,
+            member_entity_refs,
+            salience: representative.salience,
+        })
+        .collect();
+    (representatives, condensed)
+}
+
+/// One retrieval-view clique: the representative exemplar and every
+/// candidate condensed into it. `member_entity_refs` includes the
+/// representative and is preserved for provenance; durable corpus rows are
+/// never changed.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CondensedClique {
+    pub representative: String,
+    pub member_entity_refs: Vec<String>,
+    pub salience: f64,
+}
+
 /// Result of a style composition operation.
 pub(crate) struct ComposeResult {
     /// The generated prose text.
@@ -148,6 +231,10 @@ pub(crate) struct ComposeResult {
     /// migration reads as degraded exemplar retrieval, never as a
     /// mysteriously small exemplar set.
     pub excluded_model_mismatch: usize,
+    /// Cliques condensed during `salience_top_k` retrieval, one per
+    /// representative. Empty when `salience_top_k` is unset: the retrieval
+    /// view is unchanged unless condensation was requested.
+    pub condensed_cliques: Vec<CondensedClique>,
     /// Centroid validation result (None if skipped or the centroid is absent).
     pub validation: Option<CentroidValidation>,
     /// Validation was requested, but its configured centroid does not exist.
@@ -333,7 +420,7 @@ impl ComposeService {
 
         // 4. Filter by prefix, centroid exclusion, rule exclusion, distance threshold
         let retrieval = &request.cognition.embedding.retrieval;
-        let mut matched: Vec<(f64, String, f64)> = Vec::new(); // (distance, entity_ref, salience)
+        let mut matched: Vec<MatchedPassage> = Vec::new();
         let mut method_signals_missing = 0;
 
         for r in &results {
@@ -392,7 +479,12 @@ impl ComposeService {
                 continue;
             }
 
-            matched.push((r.distance, r.embedding.entity_ref.to_string(), salience));
+            matched.push(MatchedPassage {
+                distance: r.distance,
+                entity_ref: r.embedding.entity_ref.to_string(),
+                salience,
+                vector: r.embedding.vector.clone(),
+            });
         }
 
         debug!(
@@ -402,10 +494,15 @@ impl ComposeService {
             retrieval.distance_threshold
         );
 
-        // Sort by salience descending if salience_top_k is set, then take top K
+        // D5: when `salience_top_k` is set, condense near-duplicate cliques
+        // in the retrieval view and keep one representative per clique. With
+        // no `salience_top_k`, the retrieval order is untouched and no
+        // condensation happens.
+        let mut condensed_cliques = Vec::new();
         if let Some(top_k) = retrieval.salience_top_k {
-            matched.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
-            matched.truncate(top_k);
+            let (representatives, cliques) = condense_cliques(matched, top_k);
+            matched = representatives;
+            condensed_cliques = cliques;
         }
 
         // Extract passage text from h_mems.
@@ -423,25 +520,26 @@ impl ComposeService {
         let exemplar_passages: Vec<String> = matched
             .into_iter()
             .take(retrieval.k_max)
-            .filter_map(|(_distance, entity_ref, _salience)| {
-                match store.query_deduped(&entity_ref) {
-                    Ok(h_mems) => {
-                        let text = h_mems
+            .filter_map(|passage| match store.query_deduped(&passage.entity_ref) {
+                Ok(h_mems) => {
+                    let text = h_mems
+                        .iter()
+                        .find(|t| t.attribute == "text")
+                        .and_then(|t| t.value.as_str().map(|s| s.to_string()));
+                    text.or_else(|| {
+                        let work = h_mems
                             .iter()
-                            .find(|t| t.attribute == "text")
-                            .and_then(|t| t.value.as_str().map(|s| s.to_string()));
-                        text.or_else(|| {
-                            let work = h_mems
-                                .iter()
-                                .find(|t| t.attribute == "work_title")
-                                .and_then(|t| t.value.as_str());
-                            work.map(|w| {
-                                format!("[{}: {} — passage text not in h_mems]", w, entity_ref)
-                            })
+                            .find(|t| t.attribute == "work_title")
+                            .and_then(|t| t.value.as_str());
+                        work.map(|w| {
+                            format!(
+                                "[{}: {} — passage text not in h_mems]",
+                                w, passage.entity_ref
+                            )
                         })
-                    }
-                    _ => Some(format!("[passage: {}]", entity_ref)),
+                    })
                 }
+                _ => Some(format!("[passage: {}]", passage.entity_ref)),
             })
             .collect();
 
@@ -550,6 +648,7 @@ impl ComposeService {
             exemplar_count,
             method_signals_missing,
             excluded_model_mismatch: outcome.excluded_model_mismatch,
+            condensed_cliques,
             validation,
             centroid_missing,
         })
@@ -670,4 +769,92 @@ fn generic_system_prompt(
 
     parts.push(format!("\n## Task\n{prompt}"));
     parts.join("")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn passage(entity_ref: &str, salience: f64, distance: f64, vector: Vec<f32>) -> MatchedPassage {
+        MatchedPassage {
+            distance,
+            entity_ref: entity_ref.to_string(),
+            salience,
+            vector,
+        }
+    }
+
+    /// A clique contributes exactly one representative; the member references
+    /// are preserved in salience order.
+    #[test]
+    fn condense_keeps_one_representative_per_clique_and_preserves_members() {
+        let matched = vec![
+            passage("style:test:a", 0.9, 0.1, vec![1.0, 0.0]),
+            passage("style:test:b", 0.8, 0.1, vec![1.0, 0.0]),
+            passage("style:test:c", 0.7, 0.2, vec![0.0, 1.0]),
+            passage("style:test:d", 0.6, 0.2, vec![0.0, 1.0]),
+        ];
+        let (representatives, cliques) = condense_cliques(matched, 2);
+
+        assert_eq!(
+            representatives
+                .iter()
+                .map(|passage| passage.entity_ref.as_str())
+                .collect::<Vec<_>>(),
+            vec!["style:test:a", "style:test:c"]
+        );
+        assert_eq!(cliques.len(), 2);
+        assert_eq!(cliques[0].representative, "style:test:a");
+        assert_eq!(
+            cliques[0].member_entity_refs,
+            vec!["style:test:a", "style:test:b"]
+        );
+        assert_eq!(cliques[1].representative, "style:test:c");
+        assert_eq!(
+            cliques[1].member_entity_refs,
+            vec!["style:test:c", "style:test:d"]
+        );
+    }
+
+    /// Salience, not arrival order, chooses the representative.
+    #[test]
+    fn condense_orders_by_salience_before_choosing_representatives() {
+        let matched = vec![
+            passage("style:test:low", 0.1, 0.1, vec![1.0, 0.0]),
+            passage("style:test:high", 0.9, 0.2, vec![1.0, 0.0]),
+        ];
+        let (representatives, cliques) = condense_cliques(matched, 1);
+
+        assert_eq!(representatives[0].entity_ref, "style:test:high");
+        assert_eq!(cliques.len(), 1);
+        assert_eq!(
+            cliques[0].member_entity_refs,
+            vec!["style:test:high", "style:test:low"]
+        );
+    }
+
+    /// `top_k` counts representatives after condensation, not raw passages.
+    #[test]
+    fn top_k_limits_representatives_after_condensation() {
+        let matched = vec![
+            passage("style:test:a", 0.9, 0.1, vec![1.0, 0.0]),
+            passage("style:test:b", 0.8, 0.1, vec![1.0, 0.0]),
+            passage("style:test:c", 0.7, 0.2, vec![0.0, 1.0]),
+        ];
+        let (representatives, cliques) = condense_cliques(matched, 1);
+
+        assert_eq!(representatives.len(), 1);
+        assert_eq!(cliques.len(), 1);
+        assert_eq!(
+            cliques[0].member_entity_refs,
+            vec!["style:test:a", "style:test:b"]
+        );
+    }
+
+    #[test]
+    fn condense_empty_input_is_empty() {
+        let (representatives, cliques) = condense_cliques(Vec::new(), 3);
+        assert!(representatives.is_empty());
+        assert!(cliques.is_empty());
+    }
 }

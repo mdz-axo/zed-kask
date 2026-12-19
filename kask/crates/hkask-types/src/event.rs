@@ -451,7 +451,7 @@ impl SpanKind {
 // ── Regulation loop board-sensing: the journal-skip policy ────────────────
 //
 // The regulation loop's board connector (BoardAlertEscalationSink, wired in
-// zed's main.rs through PanelToolInvoker) polls the algedonic review board
+// zed's main.rs through PanelToolInvoker) polls the Gemba walk board
 // every 10s to sense the awaiting-review count. Those polls arrive at the
 // governed MCP runtime under the kask-panel persona — the identity
 // PanelToolInvoker stamps on every call (verified 2026-10-02: the persona

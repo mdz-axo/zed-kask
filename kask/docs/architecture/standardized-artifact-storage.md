@@ -78,7 +78,7 @@ directories only after verifying they have no entries. Legacy runs without a
 `manifest.json` are reported for owner review, never backfilled with invented
 metadata.
 
-The Algedonic review kanban board is the single worklist and review record for
+The `Gemba walk` kanban board is the single worklist and review record for
 alerts and skill proposals. Executing skills file proposal cards; only the
 operator (or Curator under a recorded grant) decides and verifies them. The
 review does not write a parallel filesystem worklist.

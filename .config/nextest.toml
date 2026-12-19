@@ -77,3 +77,11 @@ slow-timeout = { period = "300s", terminate-after = 1 }
 [[profile.default.overrides]]
 filter =  'package(editor) and test(test_random_blocks)'
 slow-timeout = { period = "300s", terminate-after = 1 }
+
+# zed-kask: the accessibility scroll-layer oracle compares 6 random histories
+# of 300 frames with accessibility active. Measured 2026-12-19 UTC: 47.177s
+# in isolation and a 60.005s timeout under full-suite load. Keep the coverage;
+# give the intentionally CPU-heavy oracle headroom instead of shrinking it.
+[[profile.default.overrides]]
+filter = 'package(gpui) and test(accessibility_trees_built_through_scroll_layers_match_trees_built_without)'
+slow-timeout = { period = "300s", terminate-after = 1 }

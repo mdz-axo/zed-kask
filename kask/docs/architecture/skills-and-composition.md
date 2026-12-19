@@ -1,8 +1,8 @@
 ---
 title: "Agent System and Skills — Prompt Surfaces, Skill Anatomy, and Composition"
 audience: [architects, developers, agents]
-last_updated: 2026-12-16
-version: "2.6.3"
+last_updated: 2026-12-18
+version: "2.6.4"
 status: "Active"
 domain: "architecture"
 mds_categories: [composition, trust, domain, curation]
@@ -37,7 +37,7 @@ was made[^nygard-adr]. Prompts are especially prone to this because their
 ## 2. The base prompt and five overlays
 
 Upstream Zed renders one base system prompt. zed-kask keeps that shared file and
-adds four scoped contexts:
+adds five scoped contexts:
 
 | # | Surface | Location | Scope |
 |---|---------|----------|-------|
@@ -59,12 +59,20 @@ renders `AgentIdentity::opening_line`, so a Curator thread opens with its
 Curator identity and interaction-mode role instead of the Z-K opening; the
 shared coding instructions and the rest of the overlay remain intact. The
 compact local template keeps its own `is_curator` branch. The overlay is also
-capability-aware (S4): `render_curator_static_context` and
-`interaction_mode_context_for_tools` omit tool/skill claims that the request's
-`available_tools` cannot satisfy, and the state block is a typed section that
-requires `curator_status`. `RegulationStateHook` refreshes that section once
-per turn (turn-start), replacing the former session-start fetch and its
-bounded wait. `CuratorAgentServer` documents the opening split
+capability-aware (S4): shared constants composed with `const_format::concatcp!`
+prevent duplicate drift. `ReviewCapabilities` distinguishes board/card reads
+from card comments, proposal creation, native delegation, and verification;
+missing operations select reply or canonical-skill fallback rather than
+unavailable instructions. Level 1 renders issue reports and evidenced lessons
+independently; Level 3 records correction lessons on the review card only
+when the full `card_write` capability exists and otherwise where the user can
+review them, and reuses the Level 2 contract constants verbatim. Detailed review operations
+remain in `gemba-walk` rather than being duplicated in the overlay
+(`curator_agent_server.rs:209-244,333-661`).
+The state block is a typed section that requires `curator_status`.
+`RegulationStateHook` refreshes that section once per turn (turn-start),
+replacing the former session-start fetch and its bounded wait.
+`CuratorAgentServer` documents the opening split
 (`curator_agent_server.rs:33-36`). Composing a specialisation onto a stable
 base, rather than forking a second full prompt, is
 the open/closed principle applied to instruction text — the base is extended
@@ -100,9 +108,9 @@ per-model `kask.models.compact_profile_models` override (e.g.
 `ollama/qwen3.8:latest`, `num_ctx` unchanged) is documented in
 `kask/docs/reference/kask-settings.md:441`. Structural pins:
 `curator_static_context_survives_local_harness_profiles`
-(`crates/agent/src/thread.rs:18180`),
+(`crates/agent/src/thread.rs:18047`),
 `compact_context_is_honest_about_the_tool_surface`
-(`crates/agent/src/curator_agent_server.rs:1467`), and
+(`crates/agent/src/curator_agent_server.rs:1751`), and
 `test_compact_system_prompt_renders_agent_overlay`
 (`crates/agent/src/templates.rs:370`).
 
@@ -129,8 +137,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PROMPT-001
-verified_date: 2026-12-09
-verified_against: crates/agent/src/templates.rs:42-100; crates/agent/src/curator_agent_server.rs:1-36,153-360,481-600; crates/agent/src/kask_thread_state.rs; crates/hkask-steer/src/hkask_steer.rs:213-223; crates/kanban_panel/src/kanban_panel.rs:352,1067; crates/media_panel/src/media_panel.rs:148-226; crates/nostr_panel/src/nostr_panel.rs:149-241; crates/scenarios_panel/src/scenarios_panel.rs:117,317-340
+verified_date: 2026-12-18
+verified_against: crates/agent/src/templates.rs:42-100; crates/agent/src/curator_agent_server.rs:1-36,181-244,333-465,472-661; crates/agent/src/kask_thread_state.rs; crates/hkask-steer/src/hkask_steer.rs:247-257; crates/kanban_panel/src/kanban_panel.rs:345,1747; crates/media_panel/src/media_panel.rs:148-226; crates/nostr_panel/src/nostr_panel.rs:149-241; crates/scenarios_panel/src/scenarios_panel.rs:117,317-340
 status: VERIFIED
 -->
 
@@ -165,7 +173,7 @@ cannot honour[^parnas-1972].
 
 ## 4. Section inventory
 
-Section headings are **identical to upstream** except for two additions. The
+Section headings are **identical to upstream** except for three additions. The
 divergence is in section *contents*, not structure.
 
 *Scope-exempt from the Sourced-Ideas Mandate: this section is a traceability
@@ -173,34 +181,34 @@ matrix over §5's divergences and the template's own headings; it decides nothin
 
 | Section | Line | Status vs. upstream |
 |---------|------|---------------------|
-| Expectation-led inquiry (kask) | `:5` | **New section** (D75 — one falsifiable expected observation before substantive inquiry; pinned by `test_system_prompt_establishes_expectation_before_substantive_inquiry`, `crates/agent/src/templates.rs:436@test_system_prompt_establishes_expectation_before_substantive_inquiry`) |
-| Communication | `:9` | Identical |
-| Formatting Responses | `:20` | **Modified** (§5.3, §5.4) |
-| Tool Use | `:42` | **Modified** (structured tool-call bullet; D44 hidden-tools marker bullet at `:62-63`) |
-| Task Execution | `:66` | **Modified** (§5.2 — loop-termination guardrail; §5.7 — the ask-trigger amendment, the surviving D40 remnant) |
-| Searching and Reading | `:73` | Identical |
-| Making Code Changes | `:86` | Identical |
-| Ambition vs. Precision | `:100` | Identical (the D40 vagueness amendment was reverted 2026-10-31) |
-| Validation | `:106` | Identical |
-| Fixing Diagnostics | `:114` | Identical |
-| Debugging | `:119` | Identical |
-| Calling External APIs | `:128` | Identical |
+| Expectation-led inquiry (kask) | `:3` | **New section** (D75 — one falsifiable expected observation before substantive inquiry; pinned by `test_system_prompt_establishes_expectation_before_substantive_inquiry`, `crates/agent/src/templates.rs:436@test_system_prompt_establishes_expectation_before_substantive_inquiry`) |
+| Communication | `:8` | Identical |
+| Formatting Responses | `:19` | **Modified** (§5.3, §5.4) |
+| Tool Use | `:41` | **Modified** (structured tool-call bullet; D44 hidden-tools marker bullet at `:66-68`) |
+| Task Execution | `:70` | **Modified** (§5.2 — loop-termination guardrail; §5.7 — the ask-trigger amendment, the surviving D40 remnant) |
+| Searching and Reading | `:81` | Identical |
+| Making Code Changes | `:94` | Identical |
+| Ambition vs. Precision | `:107` | Identical (the D40 vagueness amendment was reverted 2026-10-31) |
+| Validation | `:113` | Identical |
+| Fixing Diagnostics | `:121` | Identical |
+| Debugging | `:126` | Identical |
+| Calling External APIs | `:135` | Identical |
 | Multi-agent delegation | `:143` | **Modified** — exploratory/constructive composition taxonomy and the opt-in `report_contract` guidance, after Sage-A1.5[^sage-a15] |
-| Final Message | `:151` | Identical (the D40 functional-outcome-first bullet was reverted 2026-10-31) |
-| System Information | `:165` | Identical |
-| Terminal sandbox | `:179` | Identical |
-| Model Information | `:236` | Identical |
-| Agent Skills | `:242` | Identical (normalized to upstream 2026-10-31) |
-| User's Custom Instructions | `:270` | Identical |
-| → Personal `AGENTS.md` | `:274` | Identical |
-| → Project Rules | `:285` | Identical |
+| Final Message | `:165` | Identical (the D40 functional-outcome-first bullet was reverted 2026-10-31) |
+| System Information | `:179` | Identical |
+| Terminal sandbox | `:193` | Identical |
+| Model Information | `:230` | Identical |
+| Agent Skills | `:236` | Identical (normalized to upstream 2026-10-31) |
+| User's Custom Instructions | `:264` | Identical |
+| → Personal `AGENTS.md` | `:269` | Identical |
+| → Project Rules | `:279` | Identical |
 | Opening identity (kask) | `:1` | **Agent-aware opening** (S3): native branch is the amended upstream Z-K opening with the D54 anchoring identity clause; `agent_identity.opening_line` selects the Curator's mode-aware opening. The D40 identity/roles paragraph was removed 2026-10-31 |
-| Redeemable-claims bullet (kask) | `:14` | **Amended upstream section** (§5.9 — claims carry their ground) |
+| Redeemable-claims bullet (kask) | `:13` | **Amended upstream section** (§5.9 — claims carry their ground) |
 
 
-| Goal lifecycle (MCP goal tools + native human gates) (kask) | conditional | **New section** (D58 — intake/judgment/closure wiring for the MCP goal tools and native human gates; re-homed 2026-10-31 from the retired Division section; surface labels added S14-6) |
+| Goal lifecycle (MCP goal tools + native human gates) (kask) | `:297` (conditional) | **New section** (D58 — intake/judgment/closure wiring for the MCP goal tools and native human gates; re-homed 2026-10-31 from the retired Division section; surface labels added S14-6) |
 | Ontology anchoring bullet in Tool Use (kask) | `:49` | **Amended upstream section** (§5.8, D53 de-ghettoized + D54 — names the `onto_anchor` tool) |
-| Session Context | `:368` | **New section** (§5.1) |
+| Session Context | `:371` | **New section** (§5.1) |
 
 ## 5. Divergences from upstream
 
@@ -364,6 +372,21 @@ which was the exact outcome the role framing existed to prevent.
   instrument that can deliver it is structural (a deterministic check on
   the delivered message), not more prompt prose.
 
+**Current composition (2026-12-18).** Option A keeps functional reporting in
+the on-demand `program-manager` handback, attributed to the user or a cited
+domain source; it does not reintroduce D40 as standing base-prompt prose. The
+Curator overlay composes shared constants and selects direct-operation or
+reply fallbacks; Level 1 issue reports and evidenced lessons are independent,
+and correction lessons use the review card only when the full `card_write`
+capability exists.
+Pins: `level_three_reuses_the_complete_level_two_contract`
+(`crates/agent/src/curator_agent_server.rs:1178`),
+`level_one_recording_capabilities_are_independent` (`:1408`),
+`proposal_without_memory_records_correction_lesson` (`:1422`),
+`read_only_review_uses_reply_fallback` (`:1458`),
+`static_read_only_review_uses_authority_fallback` (`:1479`), and
+`curator_static_context_bytes_are_pinned` (`:1205`).
+
 ### 5.8 `## Tool Use` ontology-anchoring bullet — D53 de-ghettoized + D54 canonical ladder (2026-09-10)
 
 Operator rulings 2026-09-10: ontology resolution is a CRITICAL TOOL, not
@@ -501,7 +524,7 @@ A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kas
   - **Frontmatter contract (`crates/agent_skills/build.rs`, `crates/agent_skills/agent_skills.rs`):**
     - `name` (required, matches directory name) and `description` (required, ≤ 1024 bytes).
     - `audience` (required on all shipped skills): `user` (42), `platform` (19), or `curator` (7). Labels purpose without gating availability; Settings > Skills groups skills into ordered non-empty sections (`User`, `Platform`, `Curator`, `Other`) via `crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`.
-    - `core: true` (optional, bare boolean): marks the 9 system-critical Curator/infrastructure skills (`algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`), compiled into `CORE_SKILL_NAMES`. Core skills are re-seeded and content-verified on startup, unshadowable by project-local or user-global skills, pre-authorized in `SkillTool::run`, and locked in Settings > Skills.
+    - `core: true` (optional, bare boolean): marks the 9 system-critical Curator/infrastructure skills (`gemba-walk`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`), compiled into `CORE_SKILL_NAMES`. Core skills are re-seeded and content-verified on startup, unshadowable by project-local or user-global skills, pre-authorized in `SkillTool::run`, and locked in Settings > Skills.
     - `dependencies: [...]` (optional YAML list): skill names composed by this skill (currently declared on 22/69 skills). Validated at build time in `build.rs` for target existence, uniqueness, no self-dependencies, and **core delegation closure** (every dependency of a `core: true` skill must also be `core: true`), and checked fail-fast at invocation time by `SkillTool::run`.
     - `disable-model-invocation: true` (optional): prevents autonomous model invocation while keeping explicit user invocation available.
 - **Template crates** under `kask/registry/templates/<name>/` are optional companion resources. A skill body may instruct the model to call the `render_template` tool to render a Jinja2 template from a template crate. The template crate is not required for skill execution — it is a resource the skill body may reference.
@@ -743,11 +766,11 @@ flowchart TD
     end
 
     subgraph Governance["Governance & Learning Loop"]
-        ar["algedonic-review"]
+        gw["gemba-walk"]
         cs["create-skill"] --> sd
         cs --> sm
-        sm["skill-maintenance"] --> ar
-        si --> ar
+        sm["skill-maintenance"] --> gw
+        si --> gw
         si --> ki
         th["therapy"] --> sm
     end
@@ -756,7 +779,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SKILL-COMPOSITION-001
 verified_date: 2026-12-09
-verified_against: crates/agent_skills/build.rs; .agents/skills/create-skill/SKILL.md; .agents/skills/eureka-cycle/SKILL.md; .agents/skills/hypothesis-testing/SKILL.md; .agents/skills/hypothesis-framer/SKILL.md; .agents/skills/refactor-architecture/SKILL.md; .agents/skills/essentialist/SKILL.md; .agents/skills/kask-seam-audit/SKILL.md; .agents/skills/verification-compression/SKILL.md; .agents/skills/diagnose/SKILL.md; .agents/skills/product-manager/SKILL.md; .agents/skills/co-composition/SKILL.md; .agents/skills/story-craft/SKILL.md; .agents/skills/writing-style/SKILL.md; .agents/skills/composition-partner/SKILL.md; .agents/skills/metacognition/SKILL.md; .agents/skills/superforecasting/SKILL.md; .agents/skills/task-breakdown/SKILL.md; .agents/skills/skill-maintenance/SKILL.md; .agents/skills/therapy/SKILL.md; .agents/skills/self-improvement/SKILL.md; .agents/skills/algedonic-review/SKILL.md; kask/scripts/check-skill-lisp-forms.sh
+verified_against: crates/agent_skills/build.rs; .agents/skills/create-skill/SKILL.md; .agents/skills/eureka-cycle/SKILL.md; .agents/skills/hypothesis-testing/SKILL.md; .agents/skills/hypothesis-framer/SKILL.md; .agents/skills/refactor-architecture/SKILL.md; .agents/skills/essentialist/SKILL.md; .agents/skills/kask-seam-audit/SKILL.md; .agents/skills/verification-compression/SKILL.md; .agents/skills/diagnose/SKILL.md; .agents/skills/product-manager/SKILL.md; .agents/skills/co-composition/SKILL.md; .agents/skills/story-craft/SKILL.md; .agents/skills/writing-style/SKILL.md; .agents/skills/composition-partner/SKILL.md; .agents/skills/metacognition/SKILL.md; .agents/skills/superforecasting/SKILL.md; .agents/skills/task-breakdown/SKILL.md; .agents/skills/skill-maintenance/SKILL.md; .agents/skills/therapy/SKILL.md; .agents/skills/self-improvement/SKILL.md; .agents/skills/gemba-walk/SKILL.md; kask/scripts/check-skill-lisp-forms.sh
 status: VERIFIED
 -->
 
@@ -876,13 +899,13 @@ Coverage assessment: **full** (fit >= 0.80), **partial** (0.40-0.79), **none** (
 
 ### Regulation feedback records
 
-Routing and discovery are model-coordinated skill behavior; they do not emit dedicated runtime events. The durable `RegulationArchive` holds three skill phases, read by the algedonic review's gemba walk through `reg_query` (the whole loop is `DIAG-ARCH-LEARNING-LOOP-001` in [`../diagrams/architecture.md`](../diagrams/architecture.md#skill-learning-loop)); `outcome` and `operator_feedback` also feed the in-memory ledger (`kask/crates/hkask-regulation/src/runtime.rs:780`):
+Routing and discovery are model-coordinated skill behavior; they do not emit dedicated runtime events. The durable `RegulationArchive` holds three skill phases, read by the `gemba-walk` skill's gemba walk on the `Gemba walk` board through `reg_query` (the whole loop is `DIAG-ARCH-LEARNING-LOOP-001` in [`../diagrams/architecture.md`](../diagrams/architecture.md#skill-learning-loop)); `outcome` and `operator_feedback` also feed the in-memory ledger (`kask/crates/hkask-regulation/src/runtime.rs:780`):
 
 | Record key | Producer |
 |---|---|
 | `reg.skill.<skill-id>.outcome` | `SkillTool::run` records successful envelope delivery and dependency/body-resolution failures, stamped with `invoker` (`Curator`, `Zed Agent`); not-found and authorization denial remain request errors (`crates/agent/src/tools/skill_tool.rs:194-310`; `crates/zed/src/main.rs:1029-1060`). |
 | `reg.skill.<skill-id>.tool_failure` | `Thread::run_tool` records a non-`skill` tool failure while that skill is the thread's active skill (authorization failures excluded) — unclassified evidence (`crates/agent/src/thread.rs:6283@Thread::run_tool`, `:6283-6645@Thread::run_tool`, `crates/agent/src/agent.rs:6148@record_skill_tool_failure`; `crates/zed/src/main.rs:3304-3326`). |
-| `reg.skill.<skill-id>.operator_feedback` | `record_skill_feedback` (Curator sessions only — the operator's evaluation during the algedonic review, separated from execution) is the only producer; it feeds the process-global recorder (applying curator advice records no verdict) (`crates/zed/src/main.rs:3401-3428`). The payload is labeled `provenance: "model_reported"` with an optional `verdict_ref`: the Curator reports the verdict, but the tool does not natively authenticate a human. |
+| `reg.skill.<skill-id>.operator_feedback` | `record_skill_feedback` (Curator sessions only — the operator's evaluation during `gemba-walk` on the `Gemba walk` board, separated from execution) is the only producer; it feeds the process-global recorder (applying curator advice records no verdict) (`crates/zed/src/main.rs:3401-3428`). The payload is labeled `provenance: "model_reported"` with an optional `verdict_ref`: the Curator reports the verdict, but the tool does not natively authenticate a human. |
 
 ---
 
@@ -1108,7 +1131,7 @@ carrier of the loop itself.
 | Surface | Count | Notes |
 |---------|-------|-------|
 | `SKILL.md` directories (`.agents/skills/*/`, repo root) | **69** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
-| Core skills (`core: true` → `CORE_SKILL_NAMES`) | **9** | Derived at build time in `crates/agent_skills/build.rs`: `algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`. Runtime-locked (re-seeded on startup, unshadowable, pre-authorized, non-editable in UI) and closed under `dependencies:` (Rule 3). |
+| Core skills (`core: true` → `CORE_SKILL_NAMES`) | **9** | Derived at build time in `crates/agent_skills/build.rs`: `gemba-walk`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`. Runtime-locked (re-seeded on startup, unshadowable, pre-authorized, non-editable in UI) and closed under `dependencies:` (Rule 3). |
 | Audience breakdown (`audience:`) | **43 `user` · 19 `platform` · 7 `curator`** | Enforced on all 69 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
 | Declared composition edges (`dependencies:`) | **22 / 69 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
 | Template namespaces (`kask/registry/templates/*/`) | **63** (**259** `.j2` templates) | Companion Jinja2 resources for `render_template` (61 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
@@ -1142,7 +1165,7 @@ The bench instruments — what a zed-kask user (the principal investigator) invo
 |-------|---------|
 | `experimental-design` | Design discriminating hypothesis tests before scientific spend: normalize provenance-carrying hypotheses, compare materially different candidate designs, gate validity and information, bind an executor, and produce versioned DesignSpec and FindingsSpec artifacts |
 | `hypothesis-testing` | Orchestrate one human-gated hypothesis-testing lifecycle: framing, falsifiability, experimental design, preregistration, executor-backed measurement, sealed findings, independent grounding audit, and human review |
-| `eureka-cycle` | Run one human-chaired discovery cycle over the Open Questions board: intake and routing, recall-cited candidate generation, the PI funding gate, delegated lifecycles, sealed pre-registered experiments, resolution at the algedonic review, and a study report — a loop orchestrator and router that owns no lifecycle |
+| `eureka-cycle` | Run one human-chaired discovery cycle over the Open Questions board: intake and routing, recall-cited candidate generation, the PI funding gate, delegated lifecycles, sealed pre-registered experiments, resolution in `gemba-walk`, and a study report — a loop orchestrator and router that owns no lifecycle |
 | `superforecasting` | Calibrated probability forecasting (Tetlock's Good Judgment Project) |
 | `scenario-planning` | Complete scenario project: Schwartz framing, forces and divergent 2x2 narratives with a quality gate and early-warning indicators, Tetlock quantification and propagation, Brier-scored resolution, Chermack assessment |
 | `eqm` | Explanation Quality Markers: score forecast rationales against the predictive 12 of the 60 EQMs via `market_score_rationale`, validate against realized outcomes (Brier), and improve a rationale in-session without changing its probability |
@@ -1239,7 +1262,7 @@ These maintain the platform itself — the skill system, the Curator role, this 
 |-------|---------|
 | `program-manager` | The agent's side of the Division of Responsibilities: recover the spec before building, design before coding, execute surgically, verify against a real definition of done |
 | `product-manager` | The operator's side of the Division of Responsibilities: requirements as falsifiable outcome claims, spec provenance, acceptance criteria that can fail, ground-truth confirmation |
-| `algedonic-review` | Human-in-the-loop review with the operator and Curator: alert triage, then the gemba walk — the only place skills are evaluated |
+| `gemba-walk` | Human-in-the-loop review with the operator and Curator on the `Gemba walk` board: alert triage, then the gemba walk — the only place skills are evaluated |
 
 #### Curator methods and memory
 
@@ -1255,7 +1278,7 @@ These maintain the platform itself — the skill system, the Curator role, this 
 | Skill | Purpose |
 |-------|---------|
 | `create-skill` | Author or translate a skill: ontology research, PDCA derivation, scaffold under the artifact contract, prescreen, validate |
-| `skill-maintenance` | Validate and audit existing skills, including the template-goal audit of `.j2` goals and callsites and the prescreen's body-side D/P labelling presence and label-vs-tool checks (P8.4); compare designs and file proposals for the algedonic review |
+| `skill-maintenance` | Validate and audit existing skills, including the template-goal audit of `.j2` goals and callsites and the prescreen's body-side D/P labelling presence and label-vs-tool checks (P8.4); compare designs and file proposals for `gemba-walk` |
 | `skill-discovery` | Route tasks to installed skills (fit-scored recommendations), detect capability gaps, evaluate candidates before installation |
 | `skill-bundler` | Merge peer-level skill outputs into one grounded unified report (per-skill summaries, cross-skill insights, explicit conflicts, one bounded correction) |
 | `self-improvement` | Unified self-induced update operator: nested PDCA + outer Improvement Kata across two pathways — Foundation Model (θ) and Scaffolding (Σ), including the GEPA prompt-evolution sub-loop |

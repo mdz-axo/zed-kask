@@ -141,10 +141,13 @@ pub use ocr_health_bridge::BridgeOcrHealthSource;
 mod experimentation_health_bridge;
 pub use experimentation_health_bridge::BridgeExperimentationHealthSource;
 
-mod algedonic_board;
+mod gemba_walk_board;
 #[cfg(test)]
-mod algedonic_board_real_tests;
-pub use algedonic_board::{ALGEDONIC_BOARD_NAME, BoardAlertEscalationSink};
+mod gemba_walk_board_real_tests;
+pub use gemba_walk_board::{BoardAlertEscalationSink, GEMBA_WALK_BOARD_NAME};
+/// Deprecated compatibility alias for the canonical board name.
+#[deprecated(note = "use GEMBA_WALK_BOARD_NAME")]
+pub const ALGEDONIC_BOARD_NAME: &str = GEMBA_WALK_BOARD_NAME;
 
 // The credential namespace constant lives in the `credentials` module;
 // re-exported here to preserve the historical public surface

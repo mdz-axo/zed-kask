@@ -1471,7 +1471,7 @@ mod tests {
             // beyond reading a file the agent already has read access to.
             "render_template",
             // Records a model-reported operator skill evaluation during the
-            // Curator's algedonic review — a regulation-archive record, not
+            // Curator's gemba walk — a regulation-archive record, not
             // native human authentication. Batched review and standing grants
             // remain the authority; no per-call permission prompt is added.
             "record_skill_feedback",

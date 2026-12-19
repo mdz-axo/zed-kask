@@ -1048,7 +1048,7 @@ pub fn run(hosted: bool) {
         // (`sense_feedback_drift`), and once the curator archive opens in the
         // deferred task (`skill_outcome_archive` below) each outcome is also
         // persisted as a durable `reg.skill.<id>.outcome` record that the
-        // algedonic review's gemba walk reads via `reg_query`.
+        // gemba walk's gemba walk reads via `reg_query`.
         let skill_outcome_archive: std::sync::Arc<
             std::sync::OnceLock<kask_bridge::CuratorRegulationArchive>,
         > = std::sync::Arc::default();
@@ -1215,12 +1215,12 @@ pub fn run(hosted: bool) {
                 .with_alert_sink(alert_sink)
                 .with_stage_actions({
                     let mut actions = hkask_regulation::StageActions::new();
-                    // The algedonic review is a Prompted stage: the
+                    // The gemba walk is a Prompted stage: the
                     // operator's decision is recorded on a board card, and
                     // verified work reaches Done through kanban_task_verify.
                     actions.register(
                         hkask_regulation::TriggerOrigin::Prompted,
-                        "algedonic_review_act",
+                        "gemba_walk_act",
                         vec![
                             "kanban_task_comment".to_string(),
                             "kanban_task_move".to_string(),
@@ -2374,7 +2374,7 @@ pub fn run(hosted: bool) {
                     .detach();
                     metacognition_loop_for_deferred
                         .set_alert_escalation_sink(Some(board_sink));
-                    log::info!("hKask algedonic alerts wired to the Algedonic review kanban board");
+                    log::info!("hKask algedonic alerts wired to the Gemba walk kanban board");
                     hkask_tool_invoker::set_tool_invoker(Some(panel_tool_invoker));
                     log::info!(
                         "Kask panel tool invoker wired \

@@ -1404,7 +1404,7 @@ impl NostrClientServer {
     }
 
     #[tool(
-        description = "Publish a Kanbanstr NIP-100 event: kind 30301 (Kanban Board) or kind 30302 (Kanban Card). Board publications (kind 30301) always require explicit native editor confirmation (never bypassed by kask.nostr.autopublish); Algedonic review boards are refused. Contacts the local relay and usable seed relays, and reads the signed event back by id."
+        description = "Publish a Kanbanstr NIP-100 event: kind 30301 (Kanban Board) or kind 30302 (Kanban Card). Board publications (kind 30301) always require explicit native editor confirmation (never bypassed by kask.nostr.autopublish); Gemba walk boards, including legacy-named records, are refused. Contacts the local relay and usable seed relays, and reads the signed event back by id."
     )]
     pub async fn nostr_publish_kanban(
         &self,
@@ -1435,10 +1435,12 @@ impl NostrClientServer {
                 ));
             }
             if request.kind == 30_301
-                && first_tag("title").is_some_and(|t| t.eq_ignore_ascii_case("Algedonic review"))
+                && first_tag("title").is_some_and(
+                    hkask_ipc_wire::kanban_wire::is_gemba_walk_board_name,
+                )
             {
                 return Err(McpToolError::permission_denied(
-                    "Algedonic review boards are permanently local-only and cannot be published to Nostr",
+                    "Gemba walk boards (including legacy-named records) are permanently local-only and cannot be published to Nostr",
                 ));
             }
             if request.kind == 30_302 && !first_tag("a").is_some_and(|a| a.starts_with("30301:")) {

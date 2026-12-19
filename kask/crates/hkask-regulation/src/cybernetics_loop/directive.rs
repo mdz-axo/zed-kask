@@ -126,7 +126,7 @@ impl super::CyberneticsLoop {
         }
     }
 
-    /// Deliver an explicit domain escalation to the Algedonic review board,
+    /// Deliver an explicit domain escalation to the Gemba walk board,
     /// retaining domain, severity and evidence. Its card carries NO measured
     /// deficit/threshold fields — an explicit concern is a
     /// request for review, not a fabricated measured threshold breach.

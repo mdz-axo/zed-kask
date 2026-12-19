@@ -183,12 +183,13 @@ fn read_input_chunks(path: &str) -> Result<Vec<InputChunk>, McpToolError> {
     Ok(chunks)
 }
 
-// Compute graph-centrality salience via the memory service.
+// Compute degree-centrality salience via the memory service.
 //
-// Delegates to hkask_memory::salience::compute_salience_batch — the two-hop
-// connectedness × (1 − redundancy) graph-centrality core. Descriptive
-// candidate terms feed the graph; canonical ontology anchors are too coarse for
-// this purpose when exact resolution correctly reaches the shared 5W1H core.
+// Delegates to hkask_memory::salience::compute_salience_batch — Freeman
+// degree centrality over the candidate-term graph. Descriptive candidate
+// terms feed the graph; canonical ontology anchors are too coarse for this
+// purpose when exact resolution correctly reaches the shared 5W1H core. Near-
+// duplicate cliques are condensed in the retrieval view, not zeroed here.
 // Candidates remain semantic metadata, never namespace or URI authority. 5W1H
 // dimensions are excluded because their six-value clique drowns useful signal.
 //

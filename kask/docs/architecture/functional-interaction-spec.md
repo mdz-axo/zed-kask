@@ -1,8 +1,8 @@
 ---
 title: "Functional Interaction Specification — Division of Responsibilities, the Gradient Architecture, and the Four Moves"
 audience: [architects, developers, agents, operators]
-last_updated: 2026-12-16
-version: "1.6.0"
+last_updated: 2026-12-18
+version: "1.6.1"
 status: "Active"
 domain: "agent interaction"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -203,8 +203,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-FUNCTIONAL-001
-verified_date: 2026-12-16
-verified_against: crates/agent/src/templates/system_prompt.hbs; crates/agent/src/templates.rs:491,518,548; kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:451,499,540
+verified_date: 2026-12-18
+verified_against: crates/agent/src/templates/system_prompt.hbs; crates/agent/src/templates.rs:763,796,832; kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:627,675; kask/mcp-servers/hkask-mcp-kata-kanban/GOAL_INTERFACE.md:121-139
 status: VERIFIED
 -->
 
@@ -229,7 +229,7 @@ implementation.
 
 The interaction is implemented as two coupled layers.[^kata]
 
-- **Conversation layer (D40 retired 2026-10-31; ask-trigger + D58 goal wiring retained).** The four-moves `Division of Responsibilities` prompt section was retired per the 2026-10-31 status note above; the live prompt retains the role-free experience/risk ask-trigger under `## Task Execution` and the conditional `## Goal lifecycle (native goal tools)` section (`crates/agent/src/templates/system_prompt.hbs:68,301-365`), pinned by `test_system_prompt_autonomy_bullet_includes_experience_trigger`, `test_system_prompt_autonomy_bullet_reframes_prematurely`, and `test_system_prompt_wires_goal_tools_when_available` (`crates/agent/src/templates.rs:491,518,548`). The `product-manager` and `program-manager` skills carry the division-of-responsibilities method on demand.
+- **Conversation layer (D40 retired 2026-10-31; ask-trigger + D58 goal wiring retained).** The four-moves `Division of Responsibilities` prompt section was retired per the 2026-10-31 status note above; the live prompt retains the role-free experience/risk ask-trigger under `## Task Execution` and the conditional `## Goal lifecycle (MCP goal tools + native human gates)` section (`crates/agent/src/templates/system_prompt.hbs:72-77,297-368`), pinned by `test_system_prompt_autonomy_bullet_includes_experience_trigger`, `test_system_prompt_autonomy_bullet_reframes_prematurely`, and `test_system_prompt_wires_goal_tools_when_available` (`crates/agent/src/templates.rs:763,796,832`). The `product-manager` and `program-manager` skills carry the division-of-responsibilities method on demand. The 2026-12-18 option A wording in `program-manager` requires functional significance attributed to the user or a cited domain source; it does not reintroduce D40.
 - **Persistent goal layer (D58).** MCP create/judge/get/list preserve immutable
   source-backed specification, stable criterion IDs and digest. Ordinary goals
   omit forecasts. Create/get return the full goal with `id`, not an abbreviated
@@ -267,7 +267,7 @@ The current definition of done is structural and falsifiable:
    `test_system_prompt_autonomy_bullet_reframes_prematurely`, and
    `test_system_prompt_wires_goal_tools_when_available` verify the ask-trigger
    and conditional native goal-tool wiring in the rendered prompt
-   (`crates/agent/src/templates.rs:491,518,548`).
+   (`crates/agent/src/templates.rs:763,796,832`).
 2. `goal_replay_across_handles_preserves_the_live_goal`
    verifies that an idempotent create returns the same still-live persistent
    goal across server handles
@@ -321,9 +321,9 @@ operate; the dyad rights above are unchanged.)*
 
 | Level | Name | Curator interaction contract | Status |
 |---|---|---|---|
-| 1 | Control | The user is controller and regulator. The Curator presents proposals with evidence and consequences; proposals, directives, skill changes and algedonic-review decisions wait for the user's explicit decision, not standing grants. Recording an observed learning signal is not a decision. | Available |
-| 2 | Collaboration | The Curator recommends with reasons, surfaces every decision that changes what the user will experience, and acts on its own authority only within the delegation the user has recorded. In `algedonic-review`, they record joint reasoning on the card; a grant is usable only when recorded there. | Available (default) |
-| 3 | Learning collaboration | Level 2 plus evidenced challenges in both directions: the Curator names contrary evidence and what would change its view, invites correction, makes uncertainty and calibration visible, and records what each side learned. It records disagreements and resolutions on a card or in evidence-backed memory; proposed method changes follow `skill-maintenance` or `therapy`. | Available |
+| 1 | Control | The user is controller and regulator. The Curator presents proposals with evidence and consequences; proposals, directives, skill changes and `gemba-walk` decisions wait for the user's explicit decision, not standing grants. Issue reports and evidenced lessons are independent recording capabilities; recording an observed learning signal is not a decision. | Available |
+| 2 | Collaboration | The Curator recommends with reasons, surfaces every decision that changes what the user will experience, and acts on its own authority only within the delegation the user has recorded. In `gemba-walk`, they record joint reasoning on the card; a grant is usable only when recorded there. | Available (default) |
+| 3 | Learning collaboration | Level 2 is reused verbatim, plus evidenced challenges in both directions: the Curator names contrary evidence and what would change its view, invites correction, makes uncertainty and calibration visible, and records what each side learned. Disagreements and resolutions go on a card when the full `card_write` capability is available, in evidence-backed memory when available, and otherwise in the reply. Method changes are direct proposals only when proposal creation is available; otherwise they are suggestions for user review. | Available |
 | 4 | Trust and delegation | Level 3 plus protected expectations and mutual delegation. Neither its models nor its delegation infrastructure exists yet. | Future release; not selectable |
 
 **Setting and prompt effect.** The user selects `kask.curator.interaction_mode`
@@ -343,11 +343,17 @@ the setting for each Curator thread, new or resumed, and applies an
 - `interaction_mode_context(mode)` remains the detailed Level 1/2/3 guidance
   in the typed `PromptSection::InteractionMode` inside Session Context. The
   opening states the role; the section carries the full delegation contract.
-  S4 renders that guidance through `interaction_mode_context_for_tools`, so
-  its tool/skill claims are omitted when the request's `available_tools`
-  cannot satisfy them; the Curator overlay's claims and state block follow
-  the same rule. The state block is refreshed once per turn by
-  `RegulationStateHook` (turn-start), not fetched once per session.
+  S4 renders that guidance through `ReviewCapabilities` and
+  `interaction_mode_context_for_tools`: board/card reads are distinguished
+  from card comments, proposal creation, native delegation, and verification.
+  Missing operations select reply or canonical-skill fallback rather than
+  unavailable instructions. Level 1 renders issue reports and evidenced
+  lessons independently; Level 3 records correction lessons on the review
+  card only when the full `card_write` capability exists and otherwise where
+  the user can review them, and reuses the Level 2 contract constants verbatim. The Curator
+  overlay follows the same rule, and the state block is
+  refreshed once per turn by `RegulationStateHook` (turn-start), not fetched
+  once per session.
 - The native Z-K full prompt is unchanged, and the compact local template
   keeps its existing `is_curator` identity branch and compact context.
 
@@ -372,7 +378,7 @@ of new tool rights. S7 adds action-specific authority on top of it:
 - `record_skill_feedback`: the model reports the operator's verdict without
   native human authentication. The durable payload is labeled
   `provenance: "model_reported"` and may carry a review-card/verdict
-  `verdict_ref`. Batched algedonic review and its standing grants remain the
+  `verdict_ref`. Batched `gemba-walk` review and its standing grants remain the
   authority; no per-call confirmation is added.
 
 Existing grants and permissions otherwise remain in force within the level's
@@ -393,17 +399,26 @@ the typed guidance and the opening role,
 `full_curator_prompt_opens_with_learning_collaboration_role` tests check the
 opening identity/role for all three levels,
 `curator_overlay_claims_follow_live_tools`,
-`interaction_mode_claims_follow_live_tools`, and
-`curator_prompt_claims_follow_live_mcp_surface` check the capability-aware
-claims, and
+`interaction_mode_claims_follow_live_tools`,
+`level_three_reuses_the_complete_level_two_contract`
+(`crates/agent/src/curator_agent_server.rs:1178`),
+`level_one_recording_capabilities_are_independent` (`:1408`),
+`proposal_without_memory_records_correction_lesson` (`:1422`),
+`read_only_review_uses_reply_fallback` (`:1458`), and
+`static_read_only_review_uses_authority_fallback` (`:1479`) check the
+capability-aware claims and fallbacks, and
+`curator_prompt_claims_follow_live_mcp_surface` checks the live MCP surface.
 `curator_interaction_mode_is_read_from_the_user_setting`
 (`kask/crates/kask_bridge/src/settings.rs`) checks the setting path. The
 prompt cannot guarantee that the model follows the guidance or that a durable
-lesson is recorded. A runtime
-behavior check requires a new Curator thread: at Level 3, give it a premise
-with contrary evidence, challenge its reasoning, and observe whether it
-responds specifically without claiming unsupported learning or acting under
-an unrecorded grant.
+lesson is recorded. A runtime behavior check requires a new Curator thread
+after rebuilding: at Level 3, give it a premise with contrary evidence,
+challenge its reasoning, and observe whether it responds specifically without
+claiming unsupported learning or acting under an unrecorded grant. Also
+exercise read-only and no-tools profiles to observe reply fallback, and check
+that handback leads with functional significance attributed to the user or a
+cited domain source. Prompt presence and passing source tests do not prove
+deployed behavior.
 
 **Protected expectations (Level 4, future).** The user holds an internal
 model that predicts how the Curator behaves in a given context, and the

@@ -2447,7 +2447,7 @@ mod tool_surface_tests {
     }
 
     /// The retired escalation/advice tool family must not reappear — the
-    /// algedonic-review board replaced it (2026-09-27). Split from the
+    /// gemba-walk board replaced it (2026-09-27). Split from the
     /// count pin so a re-introduction fails with its own name.
     #[test]
     fn retired_escalation_tools_stay_unregistered() {

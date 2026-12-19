@@ -32,7 +32,7 @@ Map a research institution onto zed-kask and every seat is occupied:
 | Methods & protocols | The skills — superforecasting, hypothesis-framer, falsifiability, experimental-design, hypothesis-testing, grounding-verify, program-manager — plus the shared `hkask-rubric` assessment runtime and the WoN work protocol |
 | Lab notebook & pre-registration | The experimentation server (sealed eval contracts, fitness records) and verification-primary goals with optional eligible forecasts |
 | Library & institutional memory | The corpus and curator memory; therapy reorganizes curator memory |
-| Peer review & governance | The algedonic review gemba walk, consent gates, skill-use issue reporting |
+| Peer review & governance | The `gemba-walk` skill and `Gemba walk` board, consent gates, skill-use issue reporting |
 | Integrity & accounting | Brier scores, calibration curves, verification states, completion records that cite commit hashes |
 | Ethics & telos | Magnifica Humanitas and its discernment test |
 | Principal investigator | The user |
