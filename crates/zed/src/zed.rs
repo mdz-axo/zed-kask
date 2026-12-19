@@ -415,6 +415,16 @@ pub fn build_window_options(display_uuid: Option<Uuid>, cx: &mut App) -> WindowO
     }
 }
 
+fn build_ardia_browser_panel_button(
+    cx: &mut App,
+) -> Option<gpui::Entity<ardia_browser::ArdiaBrowserPanelButton>> {
+    if ardia_browser::browser_host(cx).is_some() {
+        Some(cx.new(|_| ardia_browser::panel_button()))
+    } else {
+        None
+    }
+}
+
 pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
     let mut _on_close_subscription = bind_on_window_closed(cx);
     cx.observe_global::<SettingsStore>(move |cx| {
@@ -605,6 +615,7 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
         let media_panel_button = cx.new(|_| media_panel::panel_button());
         let nostr_panel_button = cx.new(|_| nostr_panel::panel_button());
         let scenarios_panel_button = cx.new(|_| scenarios_panel::panel_button());
+        let ardia_browser_panel_button = build_ardia_browser_panel_button(cx);
         workspace.status_bar().update(cx, |status_bar, cx| {
             status_bar.add_left_item(search_button, window, cx);
             status_bar.add_left_item(lsp_button, window, cx);
@@ -618,6 +629,9 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
             status_bar.add_right_item(media_panel_button, window, cx);
             status_bar.add_right_item(nostr_panel_button, window, cx);
             status_bar.add_right_item(scenarios_panel_button, window, cx);
+            if let Some(button) = ardia_browser_panel_button {
+                status_bar.add_right_item(button, window, cx);
+            }
             status_bar.add_right_item(edit_prediction_ui, window, cx);
             status_bar.add_right_item(active_buffer_encoding, window, cx);
             status_bar.add_right_item(active_buffer_language, window, cx);

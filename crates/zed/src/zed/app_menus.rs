@@ -56,6 +56,11 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
         MenuItem::action("Media Curation", media_panel::Toggle),
         MenuItem::action("Nostr", nostr_panel::Toggle),
         MenuItem::action("Scenarios", scenarios_panel::Toggle),
+    ]);
+    if ardia_browser::browser_host(cx).is_some() {
+        view_items.push(MenuItem::action("Browser", ardia_browser::OpenArdiaBrowser));
+    }
+    view_items.extend([
         MenuItem::separator(),
         MenuItem::action("Diagnostics", diagnostics::Deploy),
         MenuItem::action("Extensions", zed_actions::Extensions::default()),
@@ -386,5 +391,95 @@ mod tests {
             has_extensions,
             "View menu should include an Extensions item dispatching zed_actions::Extensions"
         );
+    }
+
+    fn init_menu_settings(cx: &mut App) {
+        let mut store = settings::SettingsStore::new(cx, &settings::default_settings());
+        store.register_setting::<DisableAiSettings>();
+        cx.set_global(store);
+    }
+
+    fn install_ardia_host(cx: &mut App) {
+        use ardia_app::coordinator::{AppCoordinator, CoordinatorConfig};
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::ids::IdGen;
+        use ardia_state::windows::WindowKind;
+        use ardia_state::{Action, BrowserStore};
+        use std::sync::Arc;
+
+        let store = Arc::new(BrowserStore::in_memory(
+            Default::default(),
+            IdGen::with_launch("ardia-menu-test"),
+        ));
+        let window_id = store
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: Some("https://example.com".into()),
+                frame: None,
+            })
+            .expect("open a browser window")
+            .window
+            .expect("the action opens a window");
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::new());
+        let host = AppCoordinator::new(store, engine.clone(), CoordinatorConfig::default());
+        cx.set_global(ardia_browser::ArdiaBrowserHost::new(
+            host, window_id, engine,
+        ));
+    }
+
+    fn has_browser_action(menus: &[Menu]) -> bool {
+        menus
+            .iter()
+            .find(|menu| menu.name.as_ref() == "View")
+            .expect("app_menus should include a View menu")
+            .items
+            .iter()
+            .any(|item| {
+                matches!(
+                    item,
+                    MenuItem::Action { name, action, .. }
+                        if name.as_ref() == "Browser"
+                            && action.as_any().is::<ardia_browser::OpenArdiaBrowser>()
+                )
+            })
+    }
+
+    #[test]
+    fn test_view_menu_omits_browser_without_ardia_host() {
+        let cx = TestAppContext::single();
+        cx.update(init_menu_settings);
+        let menus = cx.update(|cx| app_menus(cx));
+        assert!(!has_browser_action(&menus));
+    }
+
+    #[test]
+    fn test_view_menu_includes_browser_with_ardia_host() {
+        let cx = TestAppContext::single();
+        cx.update(|cx| {
+            init_menu_settings(cx);
+            install_ardia_host(cx);
+        });
+        let menus = cx.update(|cx| app_menus(cx));
+        assert!(has_browser_action(&menus));
+    }
+
+    #[test]
+    fn test_status_bar_button_omitted_without_ardia_host() {
+        let cx = TestAppContext::single();
+        cx.update(init_menu_settings);
+        let button = cx.update(|cx| crate::zed::build_ardia_browser_panel_button(cx));
+        assert!(button.is_none());
+    }
+
+    #[test]
+    fn test_status_bar_button_present_with_ardia_host() {
+        let cx = TestAppContext::single();
+        cx.update(|cx| {
+            init_menu_settings(cx);
+            install_ardia_host(cx);
+        });
+        let button = cx.update(|cx| crate::zed::build_ardia_browser_panel_button(cx));
+        assert!(button.is_some());
     }
 }

@@ -148,6 +148,32 @@ pub unsafe extern "C" fn ArdiaAppStartFailureText() -> *const c_char {
 }
 
 #[cfg(target_os = "linux")]
+fn start_coordinator(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
+    let executor = cx.foreground_executor().clone();
+    coordinator.attach_spawner(move |task| executor.spawn(task).detach());
+    coordinator.show_windows_before_tabs();
+    coordinator.start();
+}
+
+#[cfg(target_os = "linux")]
+fn pump_coordinator(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
+    let report = coordinator.pump();
+    for window in report.refresh {
+        let Some(handle) = coordinator.gpui_window(&window) else {
+            continue;
+        };
+        if let Some(browser) = handle.downcast::<ardia_ui::BrowserWindowView>() {
+            let _ = browser.update(cx, |view, window, cx| {
+                view.sync_store(window, cx);
+                window.refresh();
+            });
+        } else {
+            let _ = handle.update(cx, |_, window, _| window.refresh());
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[allow(clippy::arc_with_non_send_sync)]
 unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
     let table = unsafe { ArdiaEngineApi::read(api) }?;
@@ -207,26 +233,29 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
             let _ = wakes_tx.unbounded_send(());
         }
     });
-    coordinator.start();
     // The coordinator owns the waker, which owns the sender. A strong
     // coordinator reference in the pump would keep that sender alive for as
     // long as the task runs, so the channel would never close and the pump
     // could not finish after the app drops.
     let coordinator_for_pump = Arc::downgrade(&coordinator);
+    let coordinator_for_start = coordinator.clone();
+    let coordinator_for_browser = coordinator.clone();
     let host_ui: Arc<dyn UiHost> = coordinator;
-    let browser = ardia_browser::ArdiaBrowserHost::new(host_ui, window_id, engine_for_ui);
+    let browser = ardia_browser::ArdiaBrowserHost::new(host_ui, window_id, engine_for_ui)
+        .with_coordinator(coordinator_for_browser);
 
     zed::run_hosted(app, browser);
     let mut wakes_rx = wakes_rx;
     let hosted = zed::with_hosted_app(move |cx| {
-        cx.spawn(async move |_cx| {
+        start_coordinator(cx, &coordinator_for_start);
+        cx.spawn(async move |cx| {
             use futures::StreamExt as _;
             while wakes_rx.next().await.is_some() {
                 wake_pending.store(false, Ordering::Release);
                 let Some(coordinator) = coordinator_for_pump.upgrade() else {
                     break;
                 };
-                coordinator.pump();
+                cx.update(|app| pump_coordinator(app, &coordinator));
             }
         })
         .detach();

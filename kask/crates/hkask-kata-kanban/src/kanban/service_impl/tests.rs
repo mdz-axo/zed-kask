@@ -2406,14 +2406,22 @@ fn gemba_walk_done_requires_task_verify() {
         .expect("action");
     svc.task_move(task.id, TaskStatus::Review, owner)
         .expect("review");
-    assert!(
-        svc.task_move(task.id, TaskStatus::Done, owner).is_err(),
-        "moving a card directly to Done must not bypass verification"
-    );
+    let before = svc.task_get(task.id).expect("read").expect("card");
+    assert!(matches!(
+        svc.task_move(task.id, TaskStatus::Done, owner),
+        Err(KanbanError::InvalidTransition {
+            task: refused,
+            from: TaskStatus::Review,
+            to: TaskStatus::Done,
+        }) if refused == task.id
+    ));
+    let after = svc.task_get(task.id).expect("read").expect("card");
     assert_eq!(
-        svc.task_get(task.id).expect("read").expect("card").status,
-        TaskStatus::Review
+        serde_json::to_value(&after).expect("serialize task"),
+        serde_json::to_value(&before).expect("serialize task"),
+        "a refused bypass must not persist any task mutation"
     );
+    assert!(after.verification.is_none());
     let (verified, _) = svc
         .task_verify(task.id, "Observation and reviewer decision", owner)
         .expect("verify");
@@ -2550,6 +2558,136 @@ fn task_verify_pass() {
         verification.reasoning
     );
     assert!(!verification.reasoning.contains("User feedback received"));
+}
+
+/// expect: "A full Done column refuses owner evidence without changing the task."
+#[test]
+fn task_verify_full_done_preserves_stored_task() -> anyhow::Result<()> {
+    let svc = KanbanService::new(make_store());
+    let owner = WebID::new();
+    let mut columns = KanbanService::standard_columns();
+    columns[4] = ColumnDef::new("Completed".into(), TaskStatus::Done, 4).with_wip_limit(1);
+    let board = svc.board_create_with_policy(owner, "Limited Done", &columns, Some(true))?;
+    let first = svc.task_create(board.id, TaskSpec::new("Occupant".into()), owner)?;
+    let second = svc.task_create(board.id, TaskSpec::new("Waiting".into()), owner)?;
+    for task in [&first, &second] {
+        for status in [
+            TaskStatus::Ready,
+            TaskStatus::InProgress,
+            TaskStatus::Review,
+        ] {
+            svc.task_move(task.id, status, owner)?;
+        }
+    }
+    svc.task_verify(first.id, "owner receipt", owner)?;
+    // A failed receipt already exists: refusal must preserve it, not just None.
+    svc.task_verify(second.id, " ", owner)?;
+    let before = svc.task_get(second.id)?.expect("waiting task");
+    let occupant = svc.task_get(first.id)?.expect("completed task");
+    assert!(matches!(
+        svc.task_verify(second.id, "new owner receipt", owner),
+        Err(KanbanError::WipLimitExceeded { column, limit: 1, current: 1 })
+            if column == "Completed"
+    ));
+    let after = svc.task_get(second.id)?.expect("waiting task");
+    assert_eq!(
+        serde_json::to_value(&after)?,
+        serde_json::to_value(&before)?
+    );
+    assert_eq!(after.status, TaskStatus::Review);
+    assert!(!after.verification.as_ref().expect("prior receipt").passed);
+    assert_eq!(
+        serde_json::to_value(svc.task_get(first.id)?.expect("completed task"))?,
+        serde_json::to_value(&occupant)?
+    );
+    assert_eq!(
+        svc.task_list(board.id, Some(TaskStatus::Done))?.tasks.len(),
+        1
+    );
+    Ok(())
+}
+
+/// expect: "Competing owner receipts for the last Done slot admit exactly one."
+/// Uses the production pooled file driver, not a single-connection in-memory store.
+#[test]
+fn task_verify_competing_done_admissions_preserve_stored_state() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("done-admission.sqlite");
+    let pool = hkask_storage::SqliteDriver::file_pool_with_schema(
+        path.to_str().expect("utf-8 temp path"),
+    )?;
+    let store = HMemStore::from_driver(std::sync::Arc::new(hkask_storage::SqliteDriver::new(pool)));
+    let svc = KanbanService::new(store);
+    let owner = WebID::new();
+    let mut columns = KanbanService::standard_columns();
+    columns[4] = ColumnDef::new("Done".into(), TaskStatus::Done, 4).with_wip_limit(1);
+    let board = svc.board_create_with_policy(owner, "Competing Done", &columns, Some(true))?;
+    let first = svc.task_create(board.id, TaskSpec::new("First".into()), owner)?;
+    let second = svc.task_create(board.id, TaskSpec::new("Second".into()), owner)?;
+    let mut before = Vec::new();
+    for task in [&first, &second] {
+        for status in [
+            TaskStatus::Ready,
+            TaskStatus::InProgress,
+            TaskStatus::Review,
+        ] {
+            svc.task_move(task.id, status, owner)?;
+        }
+        before.push(svc.task_get(task.id)?.expect("review task"));
+    }
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let handles = [first.id, second.id].map(|id| {
+        let svc = svc.clone();
+        let barrier = barrier.clone();
+        std::thread::spawn(move || {
+            barrier.wait();
+            svc.task_verify(id, "owner evidence, not human acceptance", owner)
+        })
+    });
+    let results = handles.map(|handle| handle.join().expect("verifier thread"));
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    for (before, result) in before.iter().zip(results.iter()) {
+        let stored = svc.task_get(before.id)?.expect("stored task");
+        match result {
+            Ok((task, receipt)) => {
+                assert_eq!(stored.status, TaskStatus::Done);
+                assert!(receipt.passed);
+                assert_eq!(receipt.verifier, owner);
+                assert_eq!(serde_json::to_value(&stored)?, serde_json::to_value(task)?);
+            }
+            Err(KanbanError::WipLimitExceeded {
+                column,
+                limit: 1,
+                current: 1,
+            }) => {
+                assert_eq!(column, "Done");
+                assert_eq!(
+                    serde_json::to_value(&stored)?,
+                    serde_json::to_value(before)?
+                );
+                assert_eq!(stored.status, TaskStatus::Review);
+                assert!(stored.verification.is_none());
+            }
+            other => panic!("unexpected admission result: {other:?}"),
+        }
+    }
+    let tasks = svc.task_list(board.id, None)?.tasks;
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(
+        tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Done)
+            .count(),
+        1
+    );
+    assert_eq!(
+        tasks
+            .iter()
+            .filter(|task| task.verification.is_some())
+            .count(),
+        1
+    );
+    Ok(())
 }
 
 #[test]

@@ -1797,6 +1797,7 @@ struct DrawCheckpoint {
     active_deferred_depth: usize,
     focus: Option<FocusId>,
     rem_sizes: usize,
+    viewport_sizes: usize,
     element_ids: usize,
     text_styles: usize,
     rendered: usize,
@@ -2529,6 +2530,8 @@ pub struct Window {
     /// This is used by `with_rem_size` to allow rendering an element tree with
     /// a given rem size.
     pub(crate) rem_size_override_stack: SmallVec<[Pixels; 8]>,
+    /// Scoped viewport bounds for embedding a view inside a larger window.
+    pub(crate) viewport_bounds_override_stack: SmallVec<[Bounds<Pixels>; 8]>,
     pub(crate) viewport_size: Size<Pixels>,
     pub(crate) layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) fast_layout: crate::fast::layout_key::WindowLayout,
@@ -3886,6 +3889,7 @@ impl Window {
             text_rendering_mode: cx.text_rendering_mode.clone(),
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
+            viewport_bounds_override_stack: SmallVec::new(),
             viewport_size: content_size,
             layout_engine: Some(TaffyLayoutEngine::new()),
             fast_layout: crate::fast::layout_key::WindowLayout::default(),
@@ -5059,9 +5063,40 @@ impl Window {
         self.appearance
     }
 
+    pub(crate) fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.viewport_bounds_override_stack
+            .last()
+            .copied()
+            .unwrap_or(Bounds::new(Point::default(), self.viewport_size))
+    }
+
     /// Returns the size of the drawable area within the window.
     pub fn viewport_size(&self) -> Size<Pixels> {
-        self.viewport_size
+        self.viewport_bounds().size
+    }
+
+    /// Executes the provided function with a zero-origin scoped viewport size.
+    /// The platform window's actual bounds are unchanged.
+    pub fn with_viewport_size<R>(
+        &mut self,
+        size: Size<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.with_viewport_bounds(Bounds::new(Point::default(), size), f)
+    }
+
+    /// Executes the provided function with scoped viewport bounds for an embedded view.
+    /// The platform window's actual bounds are unchanged.
+    pub fn with_viewport_bounds<R>(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        self.viewport_bounds_override_stack.push(bounds);
+        let result = f(self);
+        self.viewport_bounds_override_stack.pop();
+        result
     }
 
     /// Returns the platform's visible viewport in window-local logical pixels.
@@ -5954,6 +5989,7 @@ impl Window {
             || !self.retained_state.dirty_subtrees.is_empty()
             || !self.retained_state.subtrees_dirty_next_frame.is_empty()
             || !self.rem_size_override_stack.is_empty()
+            || !self.viewport_bounds_override_stack.is_empty()
             || self.a11y.is_active()
             || crate::fast::a11y::stale(&self.a11y)
             || self.fast_layers.texture_dependencies.is_some()
@@ -6094,6 +6130,7 @@ impl Window {
             || !self.retained_state.dirty_subtrees.is_empty()
             || !self.retained_state.subtrees_dirty_next_frame.is_empty()
             || !self.rem_size_override_stack.is_empty()
+            || !self.viewport_bounds_override_stack.is_empty()
             || self.fast_layers.texture_dependencies.is_some()
             || self.scene_animation_interval.get().is_some()
             || self.root.as_ref().map(|r| r.entity_id()) != Some(snap.root_entity)
@@ -7146,6 +7183,7 @@ impl Window {
             active_deferred_depth: self.active_deferred_depth,
             focus: self.next_frame.focus,
             rem_sizes: self.rem_size_override_stack.len(),
+            viewport_sizes: self.viewport_bounds_override_stack.len(),
             element_ids: self.element_id_stack.ids.len(),
             text_styles: self.text_style_stack.len(),
             rendered: self.rendered_entity_stack.len(),
@@ -7214,6 +7252,7 @@ impl Window {
             active_deferred_depth,
             focus,
             rem_sizes,
+            viewport_sizes,
             element_ids,
             text_styles,
             rendered,
@@ -7227,6 +7266,7 @@ impl Window {
             ..
         } = checkpoint;
         self.rem_size_override_stack.truncate(rem_sizes);
+        self.viewport_bounds_override_stack.truncate(viewport_sizes);
         self.element_id_stack.ids.truncate(element_ids);
         self.element_id_stack.hashes.truncate(element_ids);
         self.text_style_stack.truncate(text_styles);

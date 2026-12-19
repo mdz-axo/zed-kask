@@ -169,6 +169,60 @@ async fn completed_unknown_assessment_is_not_retried() {
     assert_eq!(provider.embedding_calls.load(Ordering::SeqCst), 1);
 }
 
+#[tokio::test]
+async fn oversized_projection_is_refused_before_embedding() {
+    let dir = tempfile::tempdir().expect("directory");
+    let provider = Arc::new(Provider::default());
+    let host = open(dir.path(), provider.clone()).expect("host");
+    let owner = host.execution_owner;
+    let goal = host
+        .service
+        .goal_create(
+            GoalDeclaration {
+                goal_text: "x".repeat(131_072),
+                criteria: vec![VerificationCriterion::new("Bounded recall".into())],
+                task_id: None,
+                source: GoalSource {
+                    interaction_id: "oversized-projection".into(),
+                    session_id: "oversized-projection".into(),
+                    source: "test-human-specification".into(),
+                },
+                forecast: None,
+                supersedes: None,
+            },
+            owner,
+        )
+        .expect("oversized goal");
+    host.service
+        .goal_close_native(
+            goal.id,
+            owner,
+            NativeGoalClosure {
+                event_id: "oversized-projection".into(),
+                expected_spec_digest: goal.spec_digest.clone(),
+                source: goal.source.clone(),
+                occurred_at: host.service.goal_now(),
+                choice: HumanClosureChoice::StopUnknown,
+                evidence_manifest: vec![],
+                artifact_access: None,
+            },
+        )
+        .expect("close oversized goal");
+
+    host.drain_once()
+        .await
+        .expect("projection refusal is recorded");
+
+    assert_eq!(
+        provider.embedding_calls.load(Ordering::SeqCst),
+        0,
+        "an oversized passage must not reach the embedding provider"
+    );
+    let state = host.drain.lock().await;
+    let retry = state.retries.get(&goal.id).expect("retry state");
+    assert_eq!(retry.projection.consecutive_failures, 1);
+}
+
 /// expect: "A failed projection retries with bounded backoff and pauses after eight failures"
 /// [P9] Motivating: Homeostatic Self-Regulation
 /// pre: embedding fails for a goal with a pending projection

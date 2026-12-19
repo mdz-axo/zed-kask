@@ -19,6 +19,8 @@ const GOALS_PER_TICK: usize = 8;
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 pub const GOAL_DRAIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 const GOAL_RETRY_MAX_FAILURES: u32 = 8;
+// Defensive ceiling matching the current embedding provider's rejection boundary.
+const GOAL_PROJECTION_MAX_PASSAGE_CHARS: usize = 131_072;
 
 fn goal_retry_delay(failures: u32) -> chrono::Duration {
     let seconds = match failures {
@@ -466,6 +468,43 @@ impl GoalHost {
                 if let Some(object) = payload.as_object_mut() {
                     object.remove("indexed_revision");
                     object.remove("assessment_claim");
+                    // Recall keeps evidence receipts, not the assessor's input or fetched bytes.
+                    if let Some(assessments) = object
+                        .get_mut("assessments")
+                        .and_then(serde_json::Value::as_array_mut)
+                    {
+                        for assessment in assessments {
+                            let Some(assessment) = assessment.as_object_mut() else {
+                                continue;
+                            };
+                            let receipts = assessment
+                                .get("input")
+                                .and_then(|input| input.get("artifacts"))
+                                .and_then(serde_json::Value::as_array)
+                                .map(|artifacts| {
+                                    artifacts
+                                        .iter()
+                                        .map(|artifact| {
+                                            let mut receipt = artifact.clone();
+                                            if let Some(outcome) = receipt
+                                                .get_mut("outcome")
+                                                .and_then(serde_json::Value::as_object_mut)
+                                            {
+                                                outcome.remove("content");
+                                            }
+                                            receipt
+                                        })
+                                        .collect::<Vec<_>>()
+                                });
+                            assessment.remove("input");
+                            if let Some(receipts) = receipts {
+                                assessment.insert(
+                                    "artifact_receipts".into(),
+                                    serde_json::Value::Array(receipts),
+                                );
+                            }
+                        }
+                    }
                 }
                 let mut candidate = HMem::new(
                     &entity,
@@ -492,6 +531,12 @@ impl GoalHost {
                 ));
                 let passage = hkask_memory::semantic_passage_for_h_mem(&candidate)
                     .ok_or_else(|| "projection missing recall text".to_string())?;
+                let passage_chars = passage.chars().count();
+                if passage_chars >= GOAL_PROJECTION_MAX_PASSAGE_CHARS {
+                    return Err(format!(
+                        "goal projection passage has {passage_chars} characters; expected fewer than {GOAL_PROJECTION_MAX_PASSAGE_CHARS}"
+                    ));
+                }
                 // Always ask the current provider. A same-width vector under an old
                 // alias is not evidence of active producer identity.
                 let batch = tokio::time::timeout(

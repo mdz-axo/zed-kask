@@ -485,7 +485,7 @@ impl Window {
             return None;
         }
         Some(crate::native_view_area(
-            Bounds::new(Default::default(), self.viewport_size()),
+            self.viewport_bounds(),
             self.client_corner_radii,
         ))
     }
