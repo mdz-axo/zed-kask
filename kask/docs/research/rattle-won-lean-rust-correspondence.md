@@ -1,3 +1,13 @@
+---
+title: "Rattle lessons for agreed outcomes: ACN/WoN and bounded technical evidence"
+audience: [architects, developers, agents, researchers]
+last_updated: 2026-12-19
+version: "1.0.0"
+status: "Active"
+domain: "Verification / research"
+mds_categories: [domain, trust, lifecycle]
+---
+
 # Rattle lessons for agreed outcomes: ACN/WoN and bounded technical evidence
 
 ## Decision and scope
@@ -73,10 +83,10 @@ flowchart TD
 | E2 source → specification | `names` **I**, [`a/src/lib.rt:23–29`][example-code] uses `specs.larger`; [`specs/Lib.antt:4–9`][example-spec] defines it | Actual fixture, not an executed proof. |
 | E3 proof → needs | `inhabits` **I**, [`proofs/Lib.antt:21–22`][example-proof]; compiler-generated record explanation **D**, [GUIDE:145–163][goals] | The generating implementation was not exhaustively traced here. |
 | E4 build → proof files | `collects` **I**, [rules.bzl:383–405][rules-collect]; fixture declares crate `a`, [BUILD:4–8][example-build] | Rules refuse non-AnTT material in proof/lemma folders; not a build result. |
-| E5 checked artifact → dependency metadata | `serializes/describes` **D/I**, [artifact.rs:18–52][artifact-head], [144–183][artifact-reads]; mutation-test source [7046–7062][artifact-test] | Test is present, not run; hash consistency is not source meaning or producer authenticity. |
+| E5 checked artifact → dependency metadata | `serializes/describes` **D/I**, [artifact identity and dependency metadata][artifact-head], [144–183][artifact-reads]; mutation-test source [7046–7062][artifact-test] | Test is present, not run; hash consistency is not source meaning or producer authenticity. |
 | E6 verdict → recheck | `rechecks/assembles` **D**, [recheck README:3–15][recheck] | Conditional, with shared trusted dependencies; not executed. |
 | Prover module boundary | `declares/reexports` **I**, [prover/lib.rt:21–54][prover-modules]; phase contract **D**, [4–15][prover-phases]: contracts → theorem → typing → whole verdict | Phase comments are not execution evidence. |
-| Incremental dependency structure | `hashes visible dependencies` **I**, [carried.rs:157–176][carried-code]; intended selective carrying **D**, [4–36][carried-design] | Its own trust discussion distinguishes consistent items from one current source snapshot, [60–69][carried-limit]. |
+| Incremental dependency structure | `hashes visible dependencies` **I**, [carried digest construction][carried-code]; intended selective carrying **D**, [4–36][carried-design] | Its own trust discussion distinguishes consistent items from one current source snapshot, [60–69][carried-limit]. |
 
 **Inf — deep-module interpretation:** the useful boundary is a narrow contract vocabulary with replaceable proof construction behind it, not a claim that more modules or more agents create trust. Rattle's concrete `max` fixture separates executable branch, mathematical meaning, proof value and build declaration. zed-kask can document the analogous boundaries without pretending its handwritten Lean model was generated from Rust.
 

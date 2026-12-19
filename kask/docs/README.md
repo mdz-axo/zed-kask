@@ -165,10 +165,10 @@ seam register.
 
 ## Verification gate
 
-**Current pass:** docs gates re-run on the 2026-12-19 tree; the count gate passes, while the peer Rattle report’s frontmatter and two bare external citations remain open. Required checks:
+**Current pass:** docs gates re-run on the 2026-12-19 tree; peer remediation is validated and the count gate passes. Remaining warnings and citation drift are listed below. Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 72 (71 Markdown + 1 live `principle-constraints.yaml`), two above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-18 with the Option A Ardia plan and both untracked Rattle research reports present
-- [ ] frontmatter (1 violation across 70 files, naming only `kask/docs/research/rattle-won-lean-rust-correspondence.md`), citation sweep (1717 resolved, 2 rotted—both in that peer report; 2 line-drift and 35 ambiguous-name warnings elsewhere), citation anchors (research-scoped: 1 annotated matched, 11 unannotated grandfathered)
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 72 (71 Markdown + 1 live `principle-constraints.yaml`), two above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-19 with the Option A Ardia plan and both untracked Rattle research reports present
+- [x] frontmatter (71 files), citation sweep (1731 resolved, 0 rotted; 2 line-drift and 35 ambiguous-name warnings elsewhere), citation anchors (research-scoped: 1 annotated matched, 11 unannotated grandfathered)
 - [ ] citation drift — 4 pre-existing `@sym` mismatches for `filter_config_env_for_server` in `kask/crates/kask_bridge/src/mcp_servers/env.rs`; re-anchor separately from this test-harness change
 - [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 78 implementation fences = 78 records = 78 index rows
 - [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 servers, 0 failed

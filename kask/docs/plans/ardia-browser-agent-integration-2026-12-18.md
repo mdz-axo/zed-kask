@@ -1,8 +1,8 @@
 ---
 title: "Ardia Browser Agent Integration — Option A Findings and Recommendations"
 audience: [operators, architects, developers, agents]
-last_updated: 2026-12-18
-version: "1.0.0"
+last_updated: 2026-12-19
+version: "1.2.0"
 status: "Proposed"
 domain: "Ardia / native agent integration"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -463,7 +463,7 @@ existing retention, do not duplicate it or claim that its absence is still a
 current gap. Re-anchor D5 lifetime/API evidence before implementation; this
 source change is not browser authority, isolation or strict-D4 proof.
 
-**Current stop:** no further wording-only refinement in this bounded pass.
+**Candidate-review stop (source inquiry below):** no further wording-only refinement in that bounded pass.
 T07-B, T08-E and T08-F remain L/blocked because complete request enforcement,
 strict sink implementation and engine no-rebinding AX mechanisms are not
 established. P02/P03/P04 must supply usable mechanism evidence before bounded
@@ -476,6 +476,104 @@ No source implementation, T01, browser launch/navigation/content, R2, external
 provider review/scoring, staging or commit occurred. README is unchanged by
 this candidate-review pass; corpus-wide inherited documentation failures are
 not converted to green.
+
+### P02/P03 source inquiry — 2026-12-19
+
+The subsequent source-only investigation is retained at:
+
+`/home/mdz-axolotl/Documents/zk-data/skills/gradient-hunter/2026-12-19-ardia-p02-p03-source/report.md`
+
+**The core P03 retrieval gap is partly resolved.** The recorded upstream pin
+resolves to `9bba5d7d248be7a3733acef21f3f3f218c64a5e5`; its untruncated tree
+contains the internal implementations absent/unretrieved in the local subset.
+Two sampled local bridge files match the pinned tree, and six selected bodies
+were retrieved and matched to their tree identities. No source was imported
+into the repository, built or executed; this is not loaded-engine attestation.
+
+Recovered [RefStore source](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/engine/chromium/src/chrome/browser/ardia/ac_cli_ref_store.cc#L54-L142)
+separates identity-based `RefFor` allocation from `Resolve`'s exact unique
+same-frame role/name fallback. The [snapshot dispatch/finalization body](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/engine/chromium/src/chrome/browser/ardia/ac_cli_tab_ops.cc#L234-L345)
+uses that resolver conditionally for ref-bearing geometry; ordinary matched
+snapshot wrappers forward no existing ref. This supports investigating a closed
+ref-free R1 route, **not** asserting that all R1 healing is already unreachable.
+`kSnapshot` alone is insufficient: excluded screenshot geometry also uses it.
+Public argument defaults, `FinalizeTabSnapshot`/helper routing, the full host
+authority/generation tuple, native/loaded-engine correspondence and later fixture
+proof remain open. Total serialized bounds are not proved by `maxTextBytes`
+alone; the source internal 15s timer is not a measured SLO or new approved
+host default. Do not strip approved semantics or patch the engine merely from
+a broad feature description; first establish the exact reachable call path.
+
+**P02 remains open.** The network ring at
+`vendor/ardia/engine/chromium/src/chrome/browser/ardia/ac_cli_network_ring.cc:123-175`
+is selected completed-load observation, not a request veto or complete independent
+journal. Download-target cancellation and ending a control session likewise do
+not establish each request-class dispatch boundary. The existing sandbox maps
+`NetworkAccess::None` to `--unshare-net` at
+`crates/sandbox/src/linux_bubblewrap.rs:312-324`, but Ardia process-tree/fixture
+containment and independent journaling are not established. Local-fixture
+containment and full CP3 production request policy are distinct evidence
+obligations for future review—not a gate/graph change or permission here.
+
+**P02/P03 source-pass stop (P03 links below):** that bounded local-plus-pinned-source query is complete.
+Attach the new positive evidence and trace the named remaining defaults/finalizer/
+native-route links before re-estimating AX work; obtain the actual D7 dispatch
+and independent containment/journal chain. No PF-D7/PF-AX closure, new EVAL/TB
+score, candidate adoption, T01, browser/fixture/CDP execution or permission
+change follows. The reviewed candidate and approved artifacts remain frozen.
+
+### P03 defaults, finalizer and native source links — 2026-12-19
+
+The next authorized source-only inquiry is retained at:
+
+`/home/mdz-axolotl/Documents/zk-data/skills/gradient-hunter/2026-12-19-ardia-p03-source-links/report.md`
+
+**The specific defaults/finalizer retrieval slots are now resolved.** At the same
+exact pin, [TabOpArgs defaults](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/engine/chromium/src/chrome/browser/ardia/ac_cli_tab_ops.h#L33-L50)
+make `ref` empty and `geometry_only=false`; omitting `sinceGen` selects fresh
+full-snapshot formatting. The ordinary handler does not assign ref/geometry.
+The [actual finalizer](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/engine/chromium/src/chrome/browser/ardia/ac_cli_tab_report.cc#L341-L436)
+is in `ac_cli_tab_report.cc`: CaptureSnapshotRecord uses identity-based RefFor,
+and RenderSnapshotFromRecord serializes stored items. This specified inspected
+ordinary path avoids semantic Resolve; it is **not** global ref immutability,
+safety of every R1 path or proof of an unimplemented host-generation wrapper.
+
+The new source evidence also makes the remaining R1 envelope obligations
+concrete: the file-page request flag defaults true, so the approved R1 target/
+file exclusion must be enforced explicitly; generic ServiceArgs checks at
+`vendor/ardia/crates/ardia-engine/src/services.rs:124-145` are not a closed R1
+schema. Normal full/full-fallback finalizer branches lack the delta branch's
+whole-JSON byte check. Approximate text/ref limits and engine cache record-count
+limits do not prove raw/model/persisted-agent-history byte budgets. A separate
+layer could supply the cap, but that mechanism was not demonstrated here.
+Do not substitute metadata-only delta output or invent a bound to close this gap.
+
+The pinned Linux host source now supplies the table initializer and route through
+ApiEngineCall, profile resolution and native `ac_engine_call`; the inspected
+generator/GN sources describe its name-to-service registry. Five dispatcher
+arguments versus four selected-service arguments are intentional. This is a
+**declared source pipeline**, not observed generated/linked ABI behavior. The
+local C API-table header also matches the pinned Linux public header. Ten new
+reference files were retrieved/identified; generator/key-script references were
+read as third-party text, never executed or imported as repository implementation.
+
+**Source, distribution and loaded identity are separate:** installer constants
+at `kask/scripts/build/install.sh:1073-1113` declare a Linux archive/key/digest,
+but the Linux catalog at that source pin has no exact selected-key entry. The
+macOS catalog is not Linux corroboration. This does not establish a nonexistent
+release, an incorrect installer pin or a corrupt/loaded artifact. No archive,
+installed engine/custom-host binary or live process was inspected. Actually
+loaded identity is a separately authorized acceptance observation—not another
+source fetch this no-runtime inquiry can provide.
+
+**Current source conclusion:** defaults/finalization and native registration
+design are no longer blanket missing-source blockers. Use the new evidence for
+a closed R1 input/output envelope with explicit file denial, target/field/method
+validation, complete host-generation mapping and exact byte-bound placement.
+P02, strict D4/profile/D5 readiness, PF-AX adjudication, failed GATES and operator
+adoption remain unchanged. No candidate revision, new EVAL/TB score, T01,
+repository source implementation, build, browser/fixture/CDP execution, provider
+review/scoring, staging or commit follows from this source-only result.
 
 ## 7. Implementation sequence and evidence owners
 
