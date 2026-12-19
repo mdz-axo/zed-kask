@@ -59,30 +59,31 @@ pub(crate) const DISPLAY_POLL_INTERVAL: Duration = Duration::from_millis(8);
 
 pub struct VideoPlayer {
     state: PlaybackState,
-    /// The playback clock base: the position at the last play/pause/seek
-    /// transition. While Playing WITH audio, position = base + consumed
-    /// audio (the audio-master clock — starvation-proof: if the audio queue
-    /// drains, the clock freezes with it, so video waits for audio instead
-    /// of the two drifting apart permanently). Without audio, position =
-    /// base + wall time since `playing_since` (a wall clock drifts against
-    /// a busy editor's late tick callbacks, but with no audio there is
-    /// nothing to desync against).
+    /// The playback clock base: the position at the last transition or
+    /// worker-tick rebase. While Playing WITH audio, position is the lower of
+    /// the consumed-audio and wall-time candidates; each worker tick commits
+    /// that lower candidate and resets both anchors. This preserves the
+    /// starvation freeze without letting a fast virtual sink outrun wall time.
+    /// Without audio, position = base + wall time since `playing_since`.
     position_at_play: Duration,
-    /// Consumed-audio time captured at the last play/seek transition — the
-    /// zero point for the audio-master clock.
+    /// The wall candidate's lead over reported media position at the last
+    /// rebase. This is the independent wall base preserved across audio-bound
+    /// ticks, so resetting `playing_since` cannot discard starvation time.
+    wall_debt: Duration,
+    /// Consumed-audio time captured at the last transition or worker-tick
+    /// rebase — the zero point for the audio candidate.
     #[cfg(feature = "video")]
     audio_consumed_at_play: Option<Duration>,
     /// Latched when the audio stream has truly ended (decoder EOF and the
-    /// output queue drained) while video remains: the audio-master clock is
-    /// frozen at the final audio position, so the tail runs on the wall clock
-    /// rebased from there. Temporary queue starvation never latches — the
-    /// audio-master freeze is the desync protection.
+    /// output queue drained) while video remains: the audio candidate is
+    /// frozen at the final audio position, so the tail runs on the wall
+    /// candidate rebased from there. Temporary queue starvation never
+    /// latches — the lower-candidate freeze is the desync protection.
     #[cfg(feature = "video")]
     audio_tail_wall_clock: bool,
     playing_since: Option<std::time::Instant>,
-    /// Playback rate: forwarded to the audio output (the master clock — the
-    /// audio then consumes at rate, so the clock advances at rate on its own)
-    /// and applied to the wall-clock fallback arm of `position()`.
+    /// Playback rate: forwarded to the audio output and applied to both the
+    /// consumed-audio and wall-time candidate equations.
     speed: f32,
     duration: Duration,
     #[cfg(feature = "video")]
@@ -99,6 +100,7 @@ impl VideoPlayer {
             state: PlaybackState::Stopped,
             playing_since: None,
             position_at_play: Duration::ZERO,
+            wall_debt: Duration::ZERO,
             speed: 1.0,
             #[cfg(feature = "video")]
             audio_consumed_at_play: None,
@@ -169,6 +171,7 @@ impl VideoPlayer {
             self.state = PlaybackState::Stopped;
             self.playing_since = None;
             self.position_at_play = Duration::ZERO;
+            self.wall_debt = Duration::ZERO;
             self.audio_tail_wall_clock = false;
             Ok(first_frame)
         }
@@ -241,7 +244,8 @@ impl VideoPlayer {
 
     /// Start playback. Transitions from any state (including Stopped after
     /// `open`) to Playing — video clock and audio output together. The
-    /// clock rebases: audio-master when audio is live, wall time otherwise.
+    /// clock rebases to the current position; live audio and wall time then
+    /// form the two candidates.
     pub fn play(&mut self) {
         if self.state == PlaybackState::Finished {
             self.position_at_play = Duration::ZERO;
@@ -254,6 +258,7 @@ impl VideoPlayer {
             }
         }
         self.playing_since = Some(std::time::Instant::now());
+        self.wall_debt = Duration::ZERO;
         #[cfg(feature = "video")]
         {
             self.audio_consumed_at_play = self
@@ -270,11 +275,12 @@ impl VideoPlayer {
         }
     }
 
-    /// Pause playback. Freezes the master clock and the audio output
+    /// Pause playback. Freezes the playback clock and the audio output
     /// together.
     pub fn pause(&mut self) {
         if self.state == PlaybackState::Playing {
             self.position_at_play = self.position();
+            self.wall_debt = Duration::ZERO;
             self.playing_since = None;
             self.state = PlaybackState::Paused;
             #[cfg(feature = "video")]
@@ -291,6 +297,7 @@ impl VideoPlayer {
         self.state = PlaybackState::Stopped;
         self.playing_since = None;
         self.position_at_play = Duration::ZERO;
+        self.wall_debt = Duration::ZERO;
         #[cfg(feature = "video")]
         {
             self.audio_tail_wall_clock = false;
@@ -301,12 +308,13 @@ impl VideoPlayer {
     }
 
     /// Set the playback rate. Rebases the clock first so the position is
-    /// continuous across the change (the wall arm would otherwise re-scale its
-    /// whole elapsed history), then forwards the rate to the audio output —
-    /// from there the audio-master clock advances at rate on its own. The
-    /// rate persists across pause/seek; only a fresh open resets it.
+    /// continuous across the change (the wall arm would otherwise re-scale
+    /// its whole elapsed history), then forwards the rate to the audio
+    /// output; both candidates advance at the new rate. The rate persists
+    /// across pause/seek; only a fresh open resets it.
     pub fn set_speed(&mut self, rate: f32) {
         self.position_at_play = self.position();
+        self.wall_debt = Duration::ZERO;
         self.speed = rate;
         if self.state == PlaybackState::Playing {
             self.playing_since = Some(std::time::Instant::now());
@@ -329,8 +337,8 @@ impl VideoPlayer {
     }
 
     /// Seek to a position. Rebases the clock and resets both streams; the
-    /// audio queue is cleared so consumed audio restarts from zero — the
-    /// audio-master clock rebases to the seek target. Audio resumes when
+    /// audio queue is cleared so consumed audio restarts from zero — both
+    /// candidates rebase to the seek target. Audio resumes when
     /// the player was already Playing because rodio's `clear()` leaves its
     /// player paused.
     pub fn seek(&mut self, position: Duration) {
@@ -338,6 +346,7 @@ impl VideoPlayer {
             self.state = PlaybackState::Paused;
         }
         self.position_at_play = position;
+        self.wall_debt = Duration::ZERO;
         if self.playing_since.is_some() {
             self.playing_since = Some(std::time::Instant::now());
         }
@@ -347,8 +356,8 @@ impl VideoPlayer {
             if let Some(decoder) = &mut self.decoder {
                 decoder.reset_after_seek(position, resume_audio);
             }
-            // The queue was cleared — consumed audio restarts from zero, and
-            // the audio-master clock is live again for the new position.
+            // The queue was cleared — consumed audio restarts from zero, so the
+            // audio candidate is live again for the new position.
             self.audio_consumed_at_play = Some(Duration::ZERO);
             self.audio_tail_wall_clock = false;
         }
@@ -370,53 +379,126 @@ impl VideoPlayer {
         Ok(None)
     }
 
-    /// Get the current playback position — the master clock. With live
-    /// audio this is consumed-audio-derived (starvation-proof); once the
-    /// audio stream has truly ended, the video tail falls back to wall time
-    /// rebased at the final audio position; without audio it is
-    /// wall-time-derived throughout.
-    #[must_use]
-    pub fn position(&self) -> Duration {
-        #[cfg(feature = "video")]
-        if self.state == PlaybackState::Playing
-            && !self.audio_tail_wall_clock
-            && let Some(consumed_at_play) = self.audio_consumed_at_play
-            && let Some(consumed) = self
-                .decoder
-                .as_ref()
-                .and_then(VideoDecoderInner::audio_consumed)
-        {
-            return self.position_at_play + consumed.saturating_sub(consumed_at_play);
-        }
+    /// Wall-clock candidate at `now`, using the base-plus-elapsed-rate
+    /// equation published by FFmpeg ffplay and Chromium TimeDeltaInterpolator.
+    fn wall_position_at(&self, now: std::time::Instant) -> Duration {
         match self.playing_since {
-            Some(since) => self.position_at_play + media_elapsed(since.elapsed(), self.speed),
+            Some(since) => {
+                self.position_at_play
+                    + self.wall_debt
+                    + media_elapsed(now.duration_since(since), self.speed)
+            }
             None => self.position_at_play,
         }
     }
 
+    /// One consumed-audio candidate and the exact counter sample behind it.
+    #[cfg(feature = "video")]
+    fn live_audio_reading(&self) -> Option<(Duration, Duration)> {
+        if self.state != PlaybackState::Playing || self.audio_tail_wall_clock {
+            return None;
+        }
+        let anchor = self.audio_consumed_at_play?;
+        let consumed = self
+            .decoder
+            .as_ref()
+            .and_then(VideoDecoderInner::audio_consumed)?;
+        let candidate = self.position_at_play + consumed.saturating_sub(anchor);
+        Some((candidate, consumed))
+    }
+
+    /// Read the device clocks and commit one bounded step.
+    fn rebase_clock_at(&mut self, now: std::time::Instant) {
+        #[cfg(feature = "video")]
+        let reading = self.live_audio_reading();
+        #[cfg(not(feature = "video"))]
+        let reading = None;
+        self.rebase_clock_reading_at(now, reading);
+    }
+
+    /// Commit one bounded clock step and re-anchor both clocks.
+    ///
+    /// Reference pattern: FFmpeg ffplay's `set_clock_at` stores media PTS and
+    /// wall time; Chromium's `TimeDeltaInterpolator` evaluates
+    /// `lower_bound + elapsed * playback_rate`; GStreamer keeps stream time
+    /// distinct from running time. The lower-candidate bound is local to this
+    /// player: it stops a fast virtual audio sink from outrunning wall time.
+    /// `wall_debt` retains the wall candidate's lead across audio-bound ticks
+    /// instead of discarding it when the anchors reset.
+    /// Research run 59404b9896f029c1:
+    /// - <https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/fftools/ffplay.c>
+    /// - <https://chromium.googlesource.com/chromium/src/+/HEAD/media/base/time_delta_interpolator.cc>
+    /// - <https://gstreamer.freedesktop.org/documentation/additional/design/synchronisation.html>
+    fn rebase_clock_reading_at(
+        &mut self,
+        now: std::time::Instant,
+        reading: Option<(Duration, Duration)>,
+    ) {
+        let wall_position = self.wall_position_at(now);
+        #[cfg(feature = "video")]
+        let position = match reading {
+            Some((audio_position, _)) => audio_position.min(wall_position),
+            None => wall_position,
+        };
+        #[cfg(not(feature = "video"))]
+        let position = wall_position;
+        #[cfg(not(feature = "video"))]
+        let _ = reading;
+        self.wall_debt = wall_position.saturating_sub(position);
+        self.position_at_play = position;
+        self.playing_since = Some(now);
+        #[cfg(feature = "video")]
+        {
+            self.audio_consumed_at_play = reading.map(|(_, consumed)| consumed);
+        }
+    }
+
+    /// Get the current playback position. With live audio this is the lower of
+    /// the consumed-audio and wall-time candidates; other states use the wall
+    /// candidate. Worker ticks commit that lower candidate and reset anchors.
+    #[must_use]
+    pub fn position(&self) -> Duration {
+        let wall_position = self.wall_position_at(std::time::Instant::now());
+        #[cfg(feature = "video")]
+        if let Some((audio_position, _)) = self.live_audio_reading() {
+            return audio_position.min(wall_position);
+        }
+        wall_position
+    }
+
     /// If the audio stream has truly ended (decoder EOF and the output queue
     /// drained) while the video tail remains, latch the wall-clock fallback:
-    /// rebase the clock to the final audio position and let wall time carry
-    /// the tail. Temporary starvation keeps the audio-master freeze.
+    /// rebase at the bounded position and let wall time carry the tail.
+    /// Temporary starvation keeps the audio-candidate freeze.
     #[cfg(feature = "video")]
     fn latch_audio_tail_wall_clock(&mut self) {
         if self.audio_tail_wall_clock || self.state != PlaybackState::Playing {
             return;
         }
-        let Some(decoder) = self.decoder.as_ref() else {
-            return;
-        };
-        if !decoder.audio_finished() {
+        let audio_finished = self
+            .decoder
+            .as_ref()
+            .is_some_and(VideoDecoderInner::audio_finished);
+        if !audio_finished {
             return;
         }
-        self.position_at_play = match (self.audio_consumed_at_play, decoder.audio_consumed()) {
-            (Some(consumed_at_play), Some(consumed)) => {
-                self.position_at_play + consumed.saturating_sub(consumed_at_play)
-            }
-            _ => self.position_at_play,
-        };
+        self.position_at_play = self.position();
+        self.wall_debt = Duration::ZERO;
         self.playing_since = Some(std::time::Instant::now());
         self.audio_tail_wall_clock = true;
+    }
+
+    /// Position for presentation surfaces. Decode keeps the raw clock; user-
+    /// facing snapshots, transport labels, and trim marks stop at the known
+    /// media duration. Unknown duration (zero) is unbounded.
+    #[must_use]
+    pub fn presentation_position(&self) -> Duration {
+        let position = self.position();
+        if self.duration > Duration::ZERO {
+            position.min(self.duration)
+        } else {
+            position
+        }
     }
 
     /// Get the total duration.
@@ -441,18 +523,21 @@ impl VideoPlayer {
     /// queue audio ahead of it.
     ///
     /// Called by the dedicated playback worker while playing. Source PTS and
-    /// the audio-master clock decide when a frame is due; polling cadence does
-    /// not advance media time.
+    /// the lower-candidate clock decide when a frame is due; polling cadence
+    /// does not advance media time.
     pub fn advance_and_decode(&mut self) -> anyhow::Result<Option<DecodedFrame>> {
         if self.state != PlaybackState::Playing {
             return Ok(None);
         }
 
         // Audio may have ended since the previous tick; switch the tail to
-        // the rebased wall clock before reading the position.
+        // the rebased wall clock, then commit one bounded step before reading
+        // the position.
         #[cfg(feature = "video")]
         self.latch_audio_tail_wall_clock();
+        self.rebase_clock_at(std::time::Instant::now());
 
+        #[cfg(feature = "video")]
         let position = self.position();
 
         #[cfg(feature = "video")]
@@ -471,6 +556,7 @@ impl VideoPlayer {
                     } else {
                         position
                     };
+                    self.wall_debt = Duration::ZERO;
                     self.playing_since = None;
                     self.state = PlaybackState::Finished;
                     decoder.pause_audio();
@@ -603,7 +689,7 @@ impl VideoSnapshot {
     fn from_player(player: &VideoPlayer) -> Self {
         Self {
             state: player.state(),
-            position: player.position(),
+            position: player.presentation_position(),
             duration: player.duration(),
         }
     }
@@ -810,6 +896,16 @@ impl WidgetVideoPlayer {
     #[must_use]
     pub fn position(&self) -> Duration {
         self.position
+    }
+
+    #[must_use]
+    pub fn presentation_position(&self) -> Duration {
+        let position = self.position();
+        if self.duration > Duration::ZERO {
+            position.min(self.duration)
+        } else {
+            position
+        }
     }
 
     #[must_use]
@@ -1158,7 +1254,7 @@ fn run_video_worker(
 
 #[cfg(feature = "video")]
 mod ffmpeg_impl {
-    use super::{DecodeOutcome, DecodedFrame, media_elapsed};
+    use super::{AUDIO_LEAD, DecodeOutcome, DecodedFrame, media_elapsed};
 
     #[allow(unsafe_code)]
     mod ffmpeg_interrupt;
@@ -1323,7 +1419,7 @@ mod ffmpeg_impl {
 
     /// The audio half of the decoder — its own demuxer, decoder, resampler,
     /// and output device.
-    struct AudioPipeline {
+    pub(super) struct AudioPipeline {
         input: ffmpeg_interrupt::CancelableInput,
         stream_index: usize,
         time_base: ffmpeg::Rational,
@@ -1395,7 +1491,6 @@ mod ffmpeg_impl {
             consumed
         }
 
-        #[cfg(test)]
         pub(super) fn appended_total(&self) -> Duration {
             self.queued
                 .borrow()
@@ -1882,11 +1977,32 @@ mod ffmpeg_impl {
             }
         }
 
+        /// Required decode high-water mark from one snapshot: the requested
+        /// playback target, or actual consumed media position plus the lead
+        /// when a fast output device has drained the queue. This remains
+        /// independent of the rebased reported position, so a clock rebase
+        /// cannot starve audio.
+        pub(super) fn pump_target_ms(
+            requested: Duration,
+            queued_until_ms: u64,
+            queued: Duration,
+        ) -> u64 {
+            let consumed_absolute_ms = queued_until_ms.saturating_sub(queued.as_millis() as u64);
+            (requested.as_millis() as u64)
+                .max(consumed_absolute_ms.saturating_add(AUDIO_LEAD.as_millis() as u64))
+        }
+
         /// Demux, decode, resample, and queue audio until the queued samples
         /// cover `target` on the playback clock. EOF flushes both the decoder
         /// and the final partial sample chunk.
         fn pump_until(&mut self, target: Duration) -> anyhow::Result<()> {
-            let target_ms = target.as_millis() as u64;
+            // Snapshot the high-water mark once. Recomputing it from the
+            // live consumed counter would let a fast-draining sink move the
+            // target forward on every iteration and decode to EOF in one
+            // call; the next worker tick takes a fresh snapshot.
+            let consumed = self.consumed();
+            let queued = self.audio_clock.appended_total().saturating_sub(consumed);
+            let target_ms = Self::pump_target_ms(target, self.queued_until_ms, queued);
             if self.decoder_eof || self.queued_until_ms >= target_ms {
                 return Ok(());
             }
@@ -2543,7 +2659,7 @@ mod tests {
         assert_eq!(
             player.position(),
             player.duration(),
-            "completed audio-master playback reports its media duration exactly"
+            "completed audio-bound playback reports its media duration exactly"
         );
         let final_poll = player.poll();
         assert!(!final_poll.has_opened(), "opened is not repeated");
@@ -2775,12 +2891,127 @@ mod tests {
         );
     }
 
-    /// THE STARVATION TEST — the discriminating property between the
-    /// wall-clock design (shipped, desynced in-app) and the audio-master
-    /// clock: when the audio queue drains (tick callbacks starved by a busy
-    /// editor), the playback clock must FREEZE with the audio, not keep
-    /// advancing on wall time. With the wall clock, every starvation event
-    /// added permanent desync; with audio-master, video waits for audio.
+    /// A fast-draining sink must not move the high-water mark while one
+    /// `pump_until` call is in flight: the target is computed from one
+    /// consumed/queued snapshot, and the next call takes a fresh one.
+    #[cfg(feature = "video")]
+    #[test]
+    fn pump_target_is_fixed_for_one_snapshot() {
+        let requested = Duration::ZERO;
+        let queued_until_ms = 1_000;
+        let initial_queued = Duration::from_millis(400);
+
+        let target =
+            ffmpeg_impl::AudioPipeline::pump_target_ms(requested, queued_until_ms, initial_queued);
+        // consumed_absolute = 1000 - 400 = 600ms; plus AUDIO_LEAD (300ms).
+        assert_eq!(target, 900);
+        // Recomputing after the sink drains the queue would produce 1300ms.
+        // The caller keeps the 900ms snapshot, so this value must not be
+        // used to move the in-flight target.
+        assert_eq!(
+            ffmpeg_impl::AudioPipeline::pump_target_ms(requested, queued_until_ms, Duration::ZERO),
+            1_300
+        );
+        assert_eq!(
+            ffmpeg_impl::AudioPipeline::pump_target_ms(
+                Duration::from_millis(2_000),
+                queued_until_ms,
+                initial_queued,
+            ),
+            2_000,
+            "an explicit playback target still dominates the lead"
+        );
+    }
+
+    #[test]
+    fn presentation_position_stops_at_known_duration() {
+        let mut player = VideoPlayer::new();
+        player.position_at_play = Duration::from_secs(12);
+        player.duration = Duration::from_secs(10);
+        assert_eq!(
+            player.presentation_position(),
+            Duration::from_secs(10),
+            "known duration bounds the presentation position"
+        );
+
+        player.duration = Duration::ZERO;
+        assert_eq!(
+            player.presentation_position(),
+            Duration::from_secs(12),
+            "unknown duration stays unbounded"
+        );
+    }
+
+    /// FFmpeg `set_clock_at` and Chromium `SetPlaybackRate` preserve the
+    /// current media value while resetting the wall reference. Check the same
+    /// rate-scaled equation and anchor commit without an audio device.
+    #[test]
+    fn clock_rebase_commits_rate_scaled_wall_time() {
+        let start = std::time::Instant::now();
+        let mut player = VideoPlayer::new();
+        player.state = PlaybackState::Playing;
+        player.position_at_play = Duration::from_millis(500);
+        player.playing_since = Some(start);
+        player.speed = 1.5;
+
+        let first = start + Duration::from_millis(200);
+        assert_eq!(player.wall_position_at(first), Duration::from_millis(800));
+        player.rebase_clock_at(first);
+        assert_eq!(player.position_at_play, Duration::from_millis(800));
+        assert_eq!(player.playing_since, Some(first));
+
+        let second = first + Duration::from_millis(100);
+        assert_eq!(player.wall_position_at(second), Duration::from_millis(950));
+        player.rebase_clock_at(second);
+        assert_eq!(player.position_at_play, Duration::from_millis(950));
+        assert_eq!(player.playing_since, Some(second));
+    }
+
+    /// Audio-bound ticks retain the wall candidate's lead as `wall_debt`;
+    /// a later wall-bound tick clears it instead of losing the elapsed time.
+    #[cfg(feature = "video")]
+    #[test]
+    fn clock_rebase_preserves_and_clears_wall_debt() {
+        let start = std::time::Instant::now();
+        let mut player = VideoPlayer::new();
+        player.state = PlaybackState::Playing;
+        player.playing_since = Some(start);
+
+        let first = start + Duration::from_millis(400);
+        player.rebase_clock_reading_at(
+            first,
+            Some((Duration::from_millis(100), Duration::from_millis(100))),
+        );
+        assert_eq!(player.position_at_play, Duration::from_millis(100));
+        assert_eq!(player.wall_debt, Duration::from_millis(300));
+
+        let second = first + Duration::from_millis(400);
+        player.rebase_clock_reading_at(
+            second,
+            Some((Duration::from_millis(200), Duration::from_millis(200))),
+        );
+        assert_eq!(player.position_at_play, Duration::from_millis(200));
+        assert_eq!(player.wall_debt, Duration::from_millis(600));
+
+        let third = second + Duration::from_millis(100);
+        player.rebase_clock_reading_at(
+            third,
+            Some((Duration::from_millis(1000), Duration::from_millis(1000))),
+        );
+        assert_eq!(player.position_at_play, Duration::from_millis(900));
+        assert_eq!(player.wall_debt, Duration::ZERO);
+        assert_eq!(
+            player.audio_consumed_at_play,
+            Some(Duration::from_millis(1000))
+        );
+    }
+
+    /// THE STARVATION TEST — the discriminating property of the
+    /// lower-of(audio, wall) clock: when the audio queue drains (tick
+    /// callbacks starved by a busy editor), the wall candidate keeps moving
+    /// but the audio candidate freezes, so the reported position must FREEZE
+    /// with the audio instead of advancing on wall time.
+    #[cfg(feature = "video")]
     #[test]
     fn playback_clock_freezes_when_audio_queue_starves() {
         let _device_lock = crate::media_widget::tests::GLOBAL_TEST_LOCK
@@ -2794,38 +3025,64 @@ mod tests {
         for _ in 0..10 {
             player.advance_and_decode().expect("advance");
         }
-        // The audio-master clock advances only when the output device consumes
+        // The audio candidate advances only when the output device consumes
         // real samples; immediate decode calls alone do not advance time. Wait
         // for the first consumed sample (bounded): under local parallel test
         // execution the default sink can lag its first consumption past a fixed
         // sleep — the 2026-10-26 flake — while CI runs serially with a consuming
         // null sink. Pump while waiting so the queue keeps feeding.
         let consume_deadline = std::time::Instant::now() + Duration::from_secs(2);
-        let position_before_starvation = loop {
-            let position = player.position();
-            if position > Duration::ZERO {
-                break position;
+        loop {
+            if player.position() > Duration::ZERO {
+                break;
             }
             assert!(
                 std::time::Instant::now() < consume_deadline,
-                "audio-master clock never advanced before starvation — the \
-                 device consumed no samples in 2s"
+                "audio clock never advanced before starvation — the device \
+                 consumed no samples in 2s"
             );
             player.advance_and_decode().expect("advance");
             std::thread::sleep(Duration::from_millis(20));
-        };
+        }
 
-        // Starve: no pumping for 400ms of wall time (a busy editor's late
-        // callbacks). Window 1: rodio consumes the queued LEAD (~300ms) —
-        // the clock advances by the lead and no further (the wall-clock
-        // design advances the full 400ms+ of wall time).
-        std::thread::sleep(Duration::from_millis(400));
+        // Sample the queue first, then take the position baseline. No pump
+        // runs between these reads, so the baseline is at or after the
+        // consumed sample and the queue bound stays conservative: playback
+        // can advance by no more than the measured lead plus slack.
+        let appended_before_starvation = player.audio_appended();
+        let consumed_before_starvation = player
+            .decoder
+            .as_ref()
+            .and_then(VideoDecoderInner::audio_consumed)
+            .unwrap_or(Duration::ZERO);
+        let queued_before_starvation =
+            appended_before_starvation.saturating_sub(consumed_before_starvation);
+        let position_before_starvation = player.position();
+
+        // Starve: no pumping for one wall window (a busy editor's late
+        // callbacks). Window 1: rodio consumes the measured queued lead —
+        // the clock advances by at most that lead plus scheduler slack, not
+        // by the full wall window.
+        let starvation_window = Duration::from_millis(400);
+        assert!(
+            queued_before_starvation < starvation_window,
+            "starvation window must exceed the queued lead to distinguish the clocks: {queued_before_starvation:?}"
+        );
+        std::thread::sleep(starvation_window);
         let position_after_lead = player.position();
         let window_one_advance = position_after_lead.saturating_sub(position_before_starvation);
         assert!(
-            window_one_advance < Duration::from_millis(350),
+            window_one_advance <= queued_before_starvation + Duration::from_millis(50),
+            "clock advanced {window_one_advance:?} beyond the measured queue {queued_before_starvation:?} \
+             plus scheduler slack"
+        );
+        assert!(
+            window_one_advance < starvation_window,
             "clock must be audio-bound, not wall-bound: advanced {window_one_advance:?} \
-             in 400ms with only the ~300ms lead queued"
+             in {starvation_window:?} with queued={queued_before_starvation:?} \
+             before={position_before_starvation:?} after={position_after_lead:?} debt={:?} since={:?}",
+            player.wall_debt,
+            player.playing_since.map(|since| since.elapsed()),
         );
 
         // Window 2: the queue is now drained — consumed audio is frozen, so
@@ -2880,7 +3137,7 @@ mod tests {
         }
         assert!(
             player.position() > position_after_ticks,
-            "the audio-master clock must advance when the default device consumes samples"
+            "the audio-bound candidate must advance when the default device consumes samples"
         );
         // Pause freezes the clock. Capture AFTER pause() — rodio's position
         // control updates on a 5ms periodic tick, so one final update can
@@ -2896,10 +3153,10 @@ mod tests {
         assert_ne!(player.state(), PlaybackState::Playing);
     }
 
-    /// `set_speed` rebases the audio-master clock: the elapsed audio already
-    /// folded into `position_at_play` must not be added a second time.
+    /// `set_speed` rebases the audio-bound candidate: the elapsed audio
+    /// already folded into `position_at_play` must not be added a second time.
     #[test]
-    fn set_speed_keeps_audio_master_clock_continuous() {
+    fn set_speed_keeps_audio_candidate_continuous() {
         let _device_lock = crate::media_widget::tests::GLOBAL_TEST_LOCK
             .lock()
             .unwrap_or_else(|error| error.into_inner());
@@ -2908,12 +3165,12 @@ mod tests {
         player.open(&path).expect("open");
         player.play();
 
-        // Wait until the audio-master clock has real elapsed audio to fold.
+        // Wait until the audio candidate has real elapsed audio to fold.
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         while player.position() < Duration::from_millis(300) {
             assert!(
                 std::time::Instant::now() < deadline,
-                "audio-master clock never reached 300ms — the device consumed no samples"
+                "audio candidate never reached 300ms — the device consumed no samples"
             );
             player.advance_and_decode().expect("advance");
             std::thread::sleep(Duration::from_millis(10));
@@ -2947,8 +3204,8 @@ mod tests {
         }
     }
 
-    /// When the audio stream ends before the video, the audio-master clock
-    /// must hand the remaining tail to a rebased wall clock: position keeps
+    /// When the audio stream ends before the video, the audio candidate must
+    /// hand the remaining tail to a rebased wall candidate: position keeps
     /// advancing, tail frames decode, and playback reaches Finished.
     #[test]
     fn audio_ending_before_video_falls_back_to_wall_clock_for_tail() {
@@ -3122,26 +3379,27 @@ mod tests {
             .expect("advance")
             .expect("first frame decodes from the stream");
         assert!(frame.width > 0 && frame.height > 0);
-        // The audio-master clock advances with REAL consumed audio —
-        // instant ticks no longer fake time (the wall-delta clock did).
+        // The audio candidate advances with REAL consumed audio — instant
+        // ticks no longer fake time (the wall-delta clock did).
         // Give rodio real time to consume, then pump and assert.
         std::thread::sleep(Duration::from_millis(300));
         for _ in 0..3 {
             player.advance_and_decode().expect("advance");
         }
-        // position is consumed-audio-derived under the audio-master clock —
-        // advancing position IS the proof that streamed audio flowed to the
-        // output. (Queue length is the wrong oracle: a healthy player
+        // position is bounded by the consumed-audio candidate while audio is
+        // live — advancing position IS the proof that streamed audio flowed
+        // to the output. (Queue length is the wrong oracle: a healthy player
         // consumes the queue, so it is routinely empty during playback.)
         assert!(
             player.position() > Duration::from_millis(50),
-            "the audio-master clock must advance with consumed streamed audio"
+            "the audio-bound candidate must advance with consumed streamed audio"
         );
     }
 
     /// expect: completed chunks collapse into one accumulator; only the live
     /// queue retains per-chunk durations, so a long playback does not keep
     /// an ever-growing history.
+    #[cfg(feature = "video")]
     #[test]
     fn audio_clock_keeps_completed_time_without_a_chunk_history() {
         let clock = ffmpeg_impl::AudioClock::default();

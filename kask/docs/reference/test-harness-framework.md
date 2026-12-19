@@ -1123,6 +1123,104 @@ Validation after the repairs:
 | `pinned_gate_forms_resolve_every_symbol` | 1 passed |
 | GitHub run 50523745697 `panel-tests`, `zed-check`, `lean-spec-pins` | success |
 
+### 7.11 Parallel hardening: gate evidence, timing identity, and audio serialization
+
+- **Gate evidence.** `kask/scripts/gate-result.sh` runs one gate and
+  appends `{gate, command, status, exit_code, duration_ms, recorded_at}`
+  to a JSONL file without changing the gate's exit status. Attribution
+  failures are surfaced but never replace that status. The selftest pins
+  pass/fail propagation, exit 42, argument preservation, JSONL validity,
+  and jq/append failure. The `check` job now invokes the wrapper for every
+  gate, writes a step summary, and uploads `kask-gate-results.jsonl`;
+  `actionlint` and `check-actions-pinned.sh` pass. This is the first slice
+  of per-gate attribution, not a claim that the workflow is green.
+- **Action timing identity.** `ActionStatistics` no longer keeps one global
+  `running` slot. `WindowProfiler` passes its `WindowId`, and the profiler
+  stores/removes in-flight `(window, action, start)` tuples, so nested and
+  cross-window interleavings keep their own timings. Four deterministic
+  unit tests cover nested actions, interleaved windows, `take()`
+  preserving in-flight entries, and per-window cancellation. Dropping a
+  window purges its abandoned in-flight entries so a panic cannot leave
+  phantom hang timings. The action-timing regression test now retries only
+  for a sample meeting its assertion. The full GPUI suite passed
+  1507/1507 (7 skipped), and the targeted action test passed 100/100 in an
+  earlier isolated run.
+- **Audio-device serialization.** The remaining kask failure was
+  `playback_clock_freezes_when_audio_queue_starves`: nextest runs tests in
+  separate processes, so the in-process `GLOBAL_TEST_LOCK` cannot serialize
+  access to the output device. Both nextest profiles now assign
+  `hkask-media-widget`, `media_panel`, and `nostr_panel` to the
+  single-threaded `audio-device-tests` group. The stall test controls the
+  heartbeat age and delayed tick directly, delivers a real window draw,
+  and uses a bounded relative-progress assertion instead of fixed sleeps.
+  The full kask suite passed 4777/4777 (5 skipped).
+- **Duplication disposition.** The ratchet remains red at 4254 clusters
+  against baseline 4240. A baseline scan of `ff59dff52a` over the same
+  scan-set shape read 4239; the pair-count diff is +26/-11 file-pair clone
+  counts. Replacing this thread's `.rs` paths with their pre-thread blobs
+  read 4261, so this thread is net -7 in the controlled comparison. The
+  baseline was **not** refreshed; the remaining pairs belong to concurrent
+  Ardia/media/memory/skill work and need their owners' consolidation or an
+  operator-approved baseline decision.
+
+Validation commands for this follow-up:
+
+| Command | Observed result |
+|---|---|
+| `bash kask/scripts/check-gate-result-selftest.sh` | pass, including exit 42 and attribution-failure cases |
+| `actionlint .github/workflows/kask-invariants.yml`; `check-actions-pinned.sh` | pass; 24 SHA-pinned actions |
+| `cargo check -p gpui`; `cargo test -p gpui --lib --no-run` | pass; non-`profiler` build and test compile |
+| `cargo test -p gpui --lib --all-features profiler::actions::tests` | 4 passed |
+| `ZED_HEADLESS=1 cargo nextest run -p gpui --lib --all-features --no-fail-fast --no-tests auto` | **1507 passed**, 7 skipped |
+| Isolated action-timing test, 100 runs | 100/100 passed |
+| `ZED_HEADLESS=1 cargo test -p hkask-media-widget --lib --all-features` | **115 passed**, 1 ignored |
+| `cargo test -p hkask-media-widget --lib --no-default-features --no-run` | compiles; two pre-existing dead-code warnings |
+| `ZED_HEADLESS=1 cargo nextest run -p kanban_panel -p scenarios_panel -p media_panel -p nostr_panel -p hkask-tool-invoker -p hkask-panel-ui --lib --all-features --no-fail-fast --no-tests auto` | **368 passed** |
+| `bash kask/scripts/test --summary-json /tmp/zk-review-kask.json` | **4777 passed**, 5 skipped |
+| `bash kask/scripts/check-duplication-ratchet.sh` | **FAIL — 4254 > 4240**, attribution recorded above; baseline unchanged |
+
+### 7.12 Decoupled review: findings adjudicated and repaired
+
+A read-only decoupled review ran through `spawn_agent` with the explicit
+`openrouter/mistralai/mistral-5-flash` model override. It returned 2
+Blockers, 7 Should-fix findings, 1 Nit, and 1 FYI. Each finding was then
+checked against source and the compiler; static claims were not treated as
+runtime evidence. The review was cross-model and decoupled, but it did not
+run cargo or playback, so the dispositions below carry their own oracles.
+
+| Finding | Disposition |
+|---|---|
+| Non-`profiler` GPUI build could not resolve `WindowId` | Confirmed with `cargo check -p gpui`. `WindowId` is now unconditional, non-`profiler` method arities match the new API, and the profiler-only tests are cfg-gated. Both the default build and test compile pass. |
+| The audio pump target moved with the live consumed counter | Fixed by computing the high-water mark once per `pump_until` call. `pump_target_is_fixed_for_one_snapshot` pins the arithmetic. An end-to-end fast-sink playback reproduction was not run; the test is arithmetic evidence, not a playback benchmark. |
+| Video-only tests failed the no-`video` test build | `clock_rebase_preserves_and_clears_wall_debt`, the starvation test, and the `AudioClock` test now carry `#[cfg(feature = "video")]`. The no-default-features test build compiles; two pre-existing dead-code warnings remain. |
+| JSONL attribution failure replaced the gate status | The wrapper now warns, emits a GitHub error annotation under Actions, and exits with the gate's original status. The selftest covers exit 42, a fake failing `jq`, and an append target that is a directory. |
+| The audio-device group omitted panel packages that can seek media | The default and kask profiles now include `hkask-media-widget`, `media_panel`, and `nostr_panel` in `audio-device-tests`. The combined panel lane passes 368/368. |
+| Abandoned action entries could outlive a panicked handler | `ActionStatistics::cancel_running_actions` purges a window's entries, and `WindowProfiler::drop` calls it. A unit test pins per-window cancellation. A caught panic that leaves the same window alive can still leave an entry until teardown; this is residual risk. |
+| Presentation surfaces could exceed known duration | `VideoPlayer::presentation_position` bounds snapshots, transport state, benchmark snapshots, labels, and trim marks when duration is known; decode keeps the raw clock. Unknown duration remains unbounded. A unit test pins both branches. |
+| The stall test used fixed 400ms/500ms sleeps | The test now sets heartbeat age and delayed-tick delta explicitly, asserts the real draw refreshed the heartbeat, and waits on bounded relative progress. Real worker/audio timing remains in that progress wait; deterministic device timing is not claimed. |
+| Starvation samples were taken at different times | The queue sample is taken before the position baseline and no pump runs between them, keeping the bound conservative. The real-device dependency remains explicit. |
+| A profiler comment described the removed single slot | Updated to describe window-keyed in-flight entries. |
+
+Validation evidence for this review pass:
+
+| Command | Observed result |
+|---|---|
+| `cargo check -p gpui`; `cargo test -p gpui --lib --no-run` | pass; default non-`profiler` configurations |
+| `cargo test -p gpui --lib --all-features profiler::actions::tests` | **4 passed** |
+| `ZED_HEADLESS=1 cargo nextest run -p gpui --lib --all-features --no-fail-fast --no-tests auto` | **1507 passed**, 7 skipped |
+| `cargo test -p hkask-media-widget --lib --all-features clock` | **9 passed**, including the starvation test |
+| `cargo test -p hkask-media-widget --lib --all-features pump_target` | **1 passed** |
+| `cargo test -p hkask-media-widget --lib --all-features presentation_position` | **1 passed** |
+| `ZED_HEADLESS=1 cargo test -q -p hkask-media-widget --lib --all-features foreground_stall_does_not_suspend_visible_playback` | **1 passed** |
+| `ZED_HEADLESS=1 cargo test -p hkask-media-widget --lib --all-features` | **115 passed**, 1 ignored |
+| `cargo test -p hkask-media-widget --lib --no-default-features --no-run` | compiles; two pre-existing dead-code warnings |
+| `bash kask/scripts/check-gate-result-selftest.sh`; `shellcheck kask/scripts/gate-result.sh kask/scripts/check-gate-result-selftest.sh` | pass |
+| `GITHUB_ACTIONS=1 ./script/clippy -p hkask-media-widget`; `./script/clippy -p nostr_panel` | exit 0 |
+| `GITHUB_ACTIONS=1 ./script/clippy -p gpui` | **FAIL — 118 pre-existing warnings** under `--all-targets --all-features`; no diagnostic names a changed hunk except `profiler.rs:280`, whose `let_and_return` predates this change |
+| `bash kask/scripts/test --summary-json /tmp/zk-review-kask.json` | **4777 passed**, 5 skipped |
+| Combined panel nextest command | **368 passed** |
+| `bash kask/scripts/check-duplication-ratchet.sh` | **FAIL — 4254 > 4240**; baseline unchanged |
+
 ## 8. Residual gaps, operator decisions, and next action
 
 ### 8.1 Reference-model and ontology rulings requested
@@ -1176,7 +1274,7 @@ consumer.
 | Slice | Current local code | Replacement and deletion step | Gate before deleting |
 |---|---|---|---|
 | Media-panel invokers — complete | `JobListInvoker`, `GalleryPageInvoker`, and `ScriptedInvoker` are deleted; no `ToolInvoker` impl or direct `set_tool_invoker` remains in `crates/media_panel/src/media_viewer/tests.rs` | All three use `FakeToolInvoker` responders that preserve their server/tool/argument assertions. `install_scripted_invoker` now returns a `ScopedToolInvoker`; tests that install more than once scope each guard so the non-reentrant lock drops between installs. `INVOKER_TEST_LOCK` remains for the suite's ambient cross-test serialization. | `cargo nextest run -p media_panel --lib --all-features` — 154 passed; scoped clippy; combined panel lane — 368 passed |
-| Nostr-panel invokers | `FakePublishInvoker` and `FakeToolRouter` in `crates/nostr_panel/src/nostr_viewer/tests.rs`; `RecordingNutzapInvoker` in `nostr_zap_view.rs` | Express routing through `with_responder` and settlement outcomes through `with_responses`; delete the local types after their relay/wallet postconditions pass. Existing `ScopedToolInvoker` guards stay. | `cargo nextest run -p nostr_panel --lib --all-features`; raw envelope and retry-safety assertions still present |
+| Nostr-panel invokers — complete | `FakePublishInvoker`, `FakeToolRouter`, and `RecordingNutzapInvoker` are deleted; no direct `set_tool_invoker` remains in the nostr-panel tests | All three use `FakeToolInvoker::with_responder` with RAII `install()`: publish receipts still mutate per action, cache/fetch/ingest routing keeps tool/argument assertions, nutzap settlement stays `Interrupted` with the retry idempotency-key assertion, and the reentrancy test still asserts zero calls. A `test-support` dev-dependency enables the shared fake. | `cargo nextest run -p nostr_panel --lib --all-features` — 109 passed; scoped clippy exit 0; combined panel lane — 368 passed |
 | Kanban widget invokers | `MockToolInvoker`, `ScriptedMoveInvoker`, and `PendingInvoker` in `crates/hkask-kanban-widget/src/view.rs` | Move queued successes/failures to `with_responses` and pending move settlement to `with_tasks`; preserve move-controller call ordering, then delete the three impls. | Widget test suite plus panel stale-response tests; no local `ToolInvoker` impl remains |
 | Bridge board recorder | `kask/crates/kask_bridge/src/gemba_walk_board.rs::tests::Recorder` | If the board tests can express their JSON replies as `FakeToolInvoker` responses without losing `names()`/call assertions, migrate them and delete `Recorder`; otherwise retain the adapter with this reason recorded. Do not force the migration. | `bash kask/scripts/test -p kask_bridge`; `RealKanbanInvoker` typed-kind test remains green |
 | MCP specialized fakes | In-crate fakes in media, corpus, research, nostr-client, and scenarios suites | Audit for duplicated response-only behavior. Migrate only a slice whose domain assertions remain local; leave media/OCR/network fakes local when the generic fake would erase their meaning. Remove their old helper only in the same green slice. | Affected server suite, `check-mcp-tool-tests.sh`, `check-duplication-ratchet.sh`, and clippy |
@@ -1201,7 +1299,11 @@ claim is made for it.
 ### 8.5 Next bounded action
 
 The `panel-tests` job passed on the `main` push (run 50516534727); a
-`pull_request`-triggered run still needs a branch/PR. The media-panel
-strangler slice is complete: `JobListInvoker`, `GalleryPageInvoker`, and
-`ScriptedInvoker` are deleted. Next migrate the nostr-panel invokers, or
-pause here if the operator prefers the remaining CI work first.
+`pull_request`-triggered run still needs a branch/PR. The media-panel and
+nostr-panel strangler slices are complete: `JobListInvoker`,
+`GalleryPageInvoker`, `ScriptedInvoker`, `FakePublishInvoker`,
+`FakeToolRouter`, and `RecordingNutzapInvoker` are deleted. Next migrate
+the kanban-widget invokers, or pause here if the operator prefers the
+remaining CI work first. The duplication ratchet is still red at 4254
+against baseline 4240; the baseline is not bumped without owner
+consolidation or an operator ruling.

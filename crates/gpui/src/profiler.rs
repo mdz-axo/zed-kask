@@ -1344,16 +1344,16 @@ impl WindowProfiler {
     /// Records the beginning of an action handler.
     pub fn begin_action_handler(&mut self, action: &(dyn Action + 'static), cx: &mut App) {
         journal::begin_foreground_turn();
-        let name = actions::update_running_action(action, cx);
+        let name = actions::update_running_action(self.window_id, action, cx);
         self.active_actions.push((name, Instant::now()));
     }
 
     /// Records the end of the current action handler.
     pub fn end_action_handler(&mut self) {
-        // Dual-write to the legacy aggregate store; its single global running
-        // slot misbehaves when tests run actions concurrently, which is why
-        // the journal entry is tracked here on the window instead.
-        actions::save_action_timing();
+        // Dual-write to the legacy aggregate store, which keys in-flight
+        // entries by window; the journal entry is tracked here on the window
+        // instead.
+        actions::save_action_timing(self.window_id);
         let Some((name, start)) = self.active_actions.pop() else {
             debug_assert!(false, "action handler must be begun before it ends");
             journal::end_foreground_turn();
@@ -1620,6 +1620,10 @@ impl WindowProfiler {
 #[cfg(feature = "profiler")]
 impl Drop for WindowProfiler {
     fn drop(&mut self) {
+        // An action handler that panicked never reaches
+        // `end_action_handler`; drop this window's abandoned in-flight
+        // entries so they cannot surface as phantom hang timings.
+        actions::cancel_action_timings(self.window_id);
         journal::record_window_closed(self.window_id);
     }
 }

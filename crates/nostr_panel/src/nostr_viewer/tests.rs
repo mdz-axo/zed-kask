@@ -1113,13 +1113,13 @@ fn following_refresh_rebuilds_media_state_from_the_current_union(cx: &mut TestAp
         )] }
     })
     .to_string())));
-    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(Some(std::sync::Arc::new(
-        FakePublishInvoker {
-            response: response.clone(),
-            calls,
-        },
-    )));
+    let fake = {
+        let response = response.clone();
+        hkask_tool_invoker::test_support::FakeToolInvoker::with_responder(move |_call| {
+            response.lock().expect("response").clone()
+        })
+    };
+    let _invoker = fake.install();
     let viewer = cx.new(|_| {
         let mut viewer = NostrViewer::new();
         viewer.follows = Some(Follows::Authors(BTreeSet::from([friend.clone()])));
@@ -2273,24 +2273,6 @@ fn embedded_video_marks_the_retained_widget_visible(cx: &mut TestAppContext) {
     );
 }
 
-#[derive(Clone)]
-struct FakePublishInvoker {
-    response: std::sync::Arc<std::sync::Mutex<Result<String, InvokeError>>>,
-    calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-}
-
-impl hkask_tool_invoker::ToolInvoker for FakePublishInvoker {
-    fn invoke_tool(
-        &self,
-        _server: &str,
-        tool: &str,
-        _args: serde_json::Value,
-    ) -> Task<Result<String, InvokeError>> {
-        self.calls.lock().expect("calls").push(tool.to_string());
-        Task::ready(self.response.lock().expect("response").clone())
-    }
-}
-
 #[derive(Clone, Copy)]
 enum PublishAction {
     Reaction,
@@ -2398,13 +2380,14 @@ fn publish_feedback_preserves_each_action_message(cx: &mut TestAppContext) {
             settings::init(cx);
         }
     });
-    let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(None);
     let response = std::sync::Arc::new(std::sync::Mutex::new(Ok(publish_receipt(true))));
-    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(FakePublishInvoker {
-        response: response.clone(),
-        calls,
-    })));
+    let fake = {
+        let response = response.clone();
+        hkask_tool_invoker::test_support::FakeToolInvoker::with_responder(move |_call| {
+            response.lock().expect("response").clone()
+        })
+    };
+    let _invoker = fake.install();
 
     for action in PublishAction::all() {
         *response.lock().expect("response") = Ok(publish_receipt(true));
@@ -2484,13 +2467,10 @@ fn publish_feedback_helper_preserves_error_classes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn publish_actions_keep_the_reentrancy_guard(cx: &mut TestAppContext) {
-    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(Some(std::sync::Arc::new(
-        FakePublishInvoker {
-            response: std::sync::Arc::new(std::sync::Mutex::new(Ok(publish_receipt(true)))),
-            calls: calls.clone(),
-        },
-    )));
+    let fake = hkask_tool_invoker::test_support::FakeToolInvoker::with_responder(|_call| {
+        Ok(publish_receipt(true))
+    });
+    let _invoker = fake.clone().install();
     let viewer = cx.new(|_| NostrViewer::new());
     for action in PublishAction::all() {
         viewer.update(cx, |viewer, cx| {
@@ -2508,7 +2488,7 @@ fn publish_actions_keep_the_reentrancy_guard(cx: &mut TestAppContext) {
         });
     }
     cx.run_until_parked();
-    assert!(calls.lock().expect("calls").is_empty());
+    assert!(fake.calls().is_empty());
     viewer.read_with(cx, |viewer, _| {
         assert_eq!(viewer.reaction_in_flight.as_deref(), Some("busy"));
         assert!(viewer.reaction_feedback.is_none());
@@ -2983,46 +2963,6 @@ fn following_merge_prefers_fresh_rows_and_orders_newest_first() {
     assert_eq!(merged[1].event.id, hex_id(&older));
 }
 
-#[derive(Clone, Default)]
-struct FakeToolRouter {
-    responses: std::sync::Arc<
-        std::sync::Mutex<std::collections::BTreeMap<String, Result<String, InvokeError>>>,
-    >,
-    calls: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
-}
-
-impl FakeToolRouter {
-    fn with_response(self, tool: &str, response: serde_json::Value) -> Self {
-        self.responses
-            .lock()
-            .expect("responses")
-            .insert(tool.to_string(), Ok(response.to_string()));
-        self
-    }
-}
-
-impl hkask_tool_invoker::ToolInvoker for FakeToolRouter {
-    fn invoke_tool(
-        &self,
-        _server: &str,
-        tool: &str,
-        args: serde_json::Value,
-    ) -> Task<Result<String, InvokeError>> {
-        self.calls
-            .lock()
-            .expect("calls")
-            .push((tool.to_string(), args));
-        let response = self
-            .responses
-            .lock()
-            .expect("responses")
-            .get(tool)
-            .cloned()
-            .unwrap_or_else(|| Ok(json!({"content": {"events": []}}).to_string()));
-        Task::ready(response)
-    }
-}
-
 /// expect: the Following loader reads the relay cache, asks the client for
 /// complete signed events, ingests them, and shows the merged cache window.
 #[gpui::test]
@@ -3038,25 +2978,23 @@ fn following_feed_reads_the_cache_and_ingests_complete_signed_events(cx: &mut Te
     let fresh_event = tracker_signed(&key, 1, 200, vec![]);
     let raw_fresh: serde_json::Value =
         serde_json::from_str(&fresh_event.to_json()).expect("raw event JSON");
-    let router = FakeToolRouter::default()
-        .with_response(
-            CACHE_QUERY_TOOL,
-            json!({"content": {"events": [tracker_signed_value(&cached_event)]}}),
-        )
-        .with_response(
-            FETCH_TOOL,
-            json!({"content": {
-                "events": [tracker_signed_value(&fresh_event)],
-                "raw_events": [raw_fresh],
-            }}),
-        )
-        .with_response(
-            CACHE_INGEST_TOOL,
-            json!({"content": {"stored": 1, "invalid": 0}}),
-        );
-    let calls = router.calls.clone();
-    let _invoker =
-        hkask_tool_invoker::ScopedToolInvoker::install(Some(std::sync::Arc::new(router)));
+    let cache_response =
+        json!({"content": {"events": [tracker_signed_value(&cached_event)]}}).to_string();
+    let fetch_response = json!({"content": {
+        "events": [tracker_signed_value(&fresh_event)],
+        "raw_events": [raw_fresh],
+    }})
+    .to_string();
+    let ingest_response = json!({"content": {"stored": 1, "invalid": 0}}).to_string();
+    let fake = hkask_tool_invoker::test_support::FakeToolInvoker::with_responder(move |call| {
+        Ok(match call.tool.as_str() {
+            CACHE_QUERY_TOOL => cache_response.clone(),
+            FETCH_TOOL => fetch_response.clone(),
+            CACHE_INGEST_TOOL => ingest_response.clone(),
+            _ => json!({"content": {"events": []}}).to_string(),
+        })
+    });
+    let _invoker = fake.clone().install();
     let viewer = cx.new(|_| {
         let mut viewer = NostrViewer::new();
         viewer.follows = Some(Follows::Authors(std::collections::BTreeSet::from([
@@ -3068,11 +3006,11 @@ fn following_feed_reads_the_cache_and_ingests_complete_signed_events(cx: &mut Te
     viewer.update(cx, |viewer, cx| viewer.load_following_feed(cx));
     cx.run_until_parked();
 
-    let calls = calls.lock().expect("calls").clone();
+    let calls = fake.calls();
     let fetch = calls
         .iter()
-        .find(|(tool, _)| tool == FETCH_TOOL)
-        .map(|(_, args)| args)
+        .find(|call| call.tool == FETCH_TOOL)
+        .map(|call| &call.args)
         .expect("client fetch");
     assert_eq!(fetch["include_raw_events"], true);
     assert!(
@@ -3081,8 +3019,8 @@ fn following_feed_reads_the_cache_and_ingests_complete_signed_events(cx: &mut Te
     );
     let ingest = calls
         .iter()
-        .find(|(tool, _)| tool == CACHE_INGEST_TOOL)
-        .map(|(_, args)| args)
+        .find(|call| call.tool == CACHE_INGEST_TOOL)
+        .map(|call| &call.args)
         .expect("cache ingest");
     assert_eq!(ingest["events"][0]["pubkey"], author);
     assert!(
@@ -3092,7 +3030,7 @@ fn following_feed_reads_the_cache_and_ingests_complete_signed_events(cx: &mut Te
     assert_eq!(
         calls
             .iter()
-            .filter(|(tool, _)| tool == CACHE_QUERY_TOOL)
+            .filter(|call| call.tool == CACHE_QUERY_TOOL)
             .count(),
         2,
         "the cache is read before and after ingest"

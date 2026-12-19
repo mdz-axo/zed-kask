@@ -42,6 +42,8 @@ jobs:
     # Seconds-tier: NO concurrency group — every push's check runs to
     # completion, so a red verdict is never erased by a superseding push
     # (EUREKA-3 non-erasure invariant).
+    env:
+      KASK_GATE_RESULTS: ${{ github.workspace }}/target/kask-gate-results.jsonl
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -61,7 +63,7 @@ jobs:
             local name="$1"
             shift
             echo "::group::$name"
-            "$@"
+            bash kask/scripts/gate-result.sh "$name" "$@"
             local rc=$?
             echo "::endgroup::"
             if [ "$rc" -ne 0 ]; then
@@ -138,6 +140,25 @@ jobs:
             exit 1
           fi
           echo "All static, hygiene, citation, duplication, and installer gates passed."
+      - name: Summarize gate results
+        if: always()
+        run: |
+          if [ -s "$KASK_GATE_RESULTS" ]; then
+            {
+              echo "### Kask gate results"
+              echo ""
+              echo "| Gate | Status | Exit | Duration (ms) |"
+              echo "| --- | --- | ---: | ---: |"
+              jq -r '"| \(.gate) | \(.status) | \(.exit_code) | \(.duration_ms) |"' "$KASK_GATE_RESULTS"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload gate results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kask-gate-results
+          path: ${{ github.workspace }}/target/kask-gate-results.jsonl
+          if-no-files-found: warn
 
   gate-selftests:
     runs-on: ubuntu-latest

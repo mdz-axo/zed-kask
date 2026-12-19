@@ -21,6 +21,14 @@ slow-timeout = { period = "60s", terminate-after = 1 }
 filter = "package(hkask-storage)"
 test-group = "sequential-db-tests"
 
+# Audio output is process-global hardware. Serialize every package whose
+# tests can construct or seek a MediaWidget so parallel nextest processes
+# cannot contend for the default sink; the in-process GLOBAL_TEST_LOCK
+# cannot do that across processes.
+[[profile.kask.overrides]]
+filter = "package(hkask-media-widget) | package(media_panel) | package(nostr_panel)"
+test-group = "audio-device-tests"
+
 # The DME gate suite evaluates every declared case in one test: measured 20s
 # alone and >60s under the full parallel kask suite (2026-12-16). Give that
 # one CPU-bound test enough headroom without raising the global timeout.
@@ -30,10 +38,15 @@ slow-timeout = { period = "180s", terminate-after = 1 }
 
 [test-groups]
 sequential-db-tests = { max-threads = 1 }
+audio-device-tests = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = 'package(db)'
 test-group = 'sequential-db-tests'
+
+[[profile.default.overrides]]
+filter = 'package(hkask-media-widget) | package(media_panel) | package(nostr_panel)'
+test-group = 'audio-device-tests'
 
 # Run slowest tests first.
 #

@@ -1088,22 +1088,10 @@ impl Render for NostrZapView {
 mod tests {
     use super::*;
 
-    struct RecordingNutzapInvoker {
-        calls: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
-    }
-
-    impl hkask_tool_invoker::ToolInvoker for RecordingNutzapInvoker {
-        fn invoke_tool(
-            &self,
-            _server: &str,
-            tool: &str,
-            args: Value,
-        ) -> Task<Result<String, hkask_tool_invoker::InvokeError>> {
-            self.calls
-                .lock()
-                .expect("calls")
-                .push((tool.to_string(), args));
-            let response = match tool {
+    #[gpui::test]
+    fn nutzap_retry_reuses_wallet_idempotency_key(cx: &mut gpui::TestAppContext) {
+        let fake = hkask_tool_invoker::test_support::FakeToolInvoker::with_responder(|call| {
+            match call.tool.as_str() {
                 FETCH_TOOL => Ok(json!({
                     "events": [{
                         "kind": 10019,
@@ -1120,19 +1108,9 @@ mod tests {
                     "response lost".to_string(),
                 )),
                 other => panic!("unexpected tool {other}"),
-            };
-            Task::ready(response)
-        }
-    }
-
-    #[gpui::test]
-    fn nutzap_retry_reuses_wallet_idempotency_key(cx: &mut gpui::TestAppContext) {
-        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(Some(std::sync::Arc::new(
-            RecordingNutzapInvoker {
-                calls: calls.clone(),
-            },
-        )));
+            }
+        });
+        let _invoker = fake.clone().install();
         let view = cx.new(|_| NostrZapView::new());
         view.update(cx, |view, cx| {
             let mut draft =
@@ -1154,13 +1132,12 @@ mod tests {
         view.update(cx, |view, cx| view.execute_zap(cx));
         cx.run_until_parked();
 
-        let keys: Vec<String> = calls
-            .lock()
-            .expect("calls")
+        let keys: Vec<String> = fake
+            .calls()
             .iter()
-            .filter(|(tool, _)| tool == WALLET_SEND_ECASH_TOOL)
-            .map(|(_, args)| {
-                args["idempotency_key"]
+            .filter(|call| call.tool == WALLET_SEND_ECASH_TOOL)
+            .map(|call| {
+                call.args["idempotency_key"]
                     .as_str()
                     .expect("wallet call carries an idempotency key")
                     .to_string()

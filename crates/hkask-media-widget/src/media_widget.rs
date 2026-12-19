@@ -595,7 +595,7 @@ impl MediaWidget {
         }
         if let Some(player) = &self.video_player {
             state.is_playing = player.is_playing();
-            state.position = player.position();
+            state.position = player.presentation_position();
             state.duration = player.duration();
         }
         state
@@ -706,7 +706,7 @@ impl MediaWidget {
             }
             transport_state.is_loading = self.audio_loading || self.video_loading;
             transport_state.is_playing = player.is_playing();
-            transport_state.position = player.position();
+            transport_state.position = player.presentation_position();
             transport_state.duration = player.duration();
         }
 
@@ -1013,7 +1013,7 @@ impl MediaWidget {
         let player = self.video_player.as_ref()?;
         Some(PlaybackBenchmarkSnapshot {
             state: player.playback_state(),
-            position: player.position(),
+            position: player.presentation_position(),
             duration: player.duration(),
             has_frame: self.current_frame.is_some(),
             suspended: self.suspended,
@@ -1307,7 +1307,7 @@ impl MediaWidget {
         }
         self.video_player
             .as_ref()
-            .map(|player| player.position().as_secs_f64())
+            .map(|player| player.presentation_position().as_secs_f64())
     }
 
     /// Whether the loaded media is actively playing — the pane's
@@ -1490,7 +1490,7 @@ fn truncate_explain_result(result: &str) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::media_ref::MediaBlockBody;
-    use gpui::{AppContext, TestAppContext};
+    use gpui::{AppContext, TestAppContext, VisualContext};
     use std::sync::{Arc, Mutex};
 
     async fn wait_until(
@@ -1582,8 +1582,8 @@ pub(crate) mod tests {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-seek.wav")
     }
 
-    /// A 2s video WITH an audio stream — exercises the audio-master clock
-    /// path (as opposed to the wall-clock fallback arm).
+    /// A 2s video WITH an audio stream — exercises the audio-bound candidate
+    /// (as opposed to the wall-candidate fallback arm).
     fn video_with_audio_fixture() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-opus.mp4")
     }
@@ -2590,8 +2590,8 @@ pub(crate) mod tests {
 
     /// expect: At 2× speed the VIDEO position advances at twice wall-clock —
     /// the CycleSpeed command reaches the worker, the audio pipeline's output
-    /// player speeds, and the audio-master clock (consumed audio scaled back
-    /// to media time per read) advances at rate.
+    /// player speeds, and the audio candidate (consumed audio scaled back to
+    /// media time per read) advances at rate.
     /// [P1] Motivating: speed on both media kinds is the S4 objective; the
     /// video chain (transport → command → worker → decoder pipeline) must
     /// actually speed, not just the audio-kind path.
@@ -2800,6 +2800,7 @@ pub(crate) mod tests {
             }
         });
         let window = cx.add_empty_window();
+        let window_handle = window.window_handle();
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-30fps.mp4");
         let reference = MediaRef::new(
@@ -2827,20 +2828,74 @@ pub(crate) mod tests {
                 widget.handle_transport_event(&TransportEvent::TogglePlay, cx)
             })
         });
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_millis(500) {
-            let timer = cx.update(|cx| cx.background_executor().timer(Duration::from_millis(8)));
-            timer.await;
-            cx.run_until_parked();
-        }
-        // The UI thread is busy: no render or playback tick runs. The
-        // worker keeps decoding in the background.
-        std::thread::sleep(Duration::from_millis(400));
-        while start.elapsed() < Duration::from_secs(2) {
-            let timer = cx.update(|cx| cx.background_executor().timer(Duration::from_millis(8)));
-            timer.await;
-            cx.run_until_parked();
-        }
+        // Wait for the worker to reach active playback instead of sleeping for a
+        // fixed warm-up window.
+        wait_until(cx, &widget, Duration::from_secs(2), |widget| {
+            !(widget.playback_loop_active
+                && widget
+                    .video_player
+                    .as_ref()
+                    .is_some_and(|player| player.position() > Duration::ZERO))
+        })
+        .await;
+        assert!(
+            widget.read_with(cx, |widget, _cx| widget.playback_loop_active),
+            "playback loop starts before the stall"
+        );
+
+        // Model a delayed playback tick after the render heartbeat has gone
+        // stale. The age and tick delta are set explicitly; no real 400ms
+        // sleep is needed to cross VISIBILITY_GRACE.
+        let stalled_at = Instant::now() - VISIBILITY_GRACE - Duration::from_millis(1);
+        let (keep_going, suspended_during_stall) = cx.update(|cx| {
+            widget.update(cx, |widget, cx| {
+                widget.last_visible_at = stalled_at;
+                let keep_going =
+                    widget.tick_playback(VISIBILITY_GRACE + Duration::from_millis(1), cx);
+                (keep_going, widget.suspended)
+            })
+        });
+        assert!(keep_going, "the delayed tick opens a recheck window");
+        assert!(!suspended_during_stall, "the recheck defers suspension");
+        assert!(
+            widget.read_with(cx, |widget, _cx| widget
+                .visibility_recheck_deadline
+                .is_some()),
+            "the delayed tick must arm the bounded recheck"
+        );
+
+        // Deliver the production renderer's heartbeat inside the recheck
+        // window, then run the next tick.
+        cx.update_window(window_handle, |_, window, cx| {
+            let arena_clear = window.draw(cx);
+            arena_clear.clear(cx);
+        })
+        .unwrap();
+        let heartbeat_age = widget.read_with(cx, |widget, _cx| widget.last_visible_at.elapsed());
+        assert!(
+            heartbeat_age <= VISIBILITY_GRACE,
+            "the real draw must refresh the visibility heartbeat, age {heartbeat_age:?}"
+        );
+        cx.update(|cx| {
+            widget.update(cx, |widget, cx| {
+                assert!(
+                    widget.tick_playback(Duration::from_millis(8), cx),
+                    "the heartbeat lets playback continue"
+                );
+            });
+        });
+
+        let position_before_wait = widget.read_with(cx, |widget, _cx| {
+            widget.video_player.as_ref().map(|player| player.position())
+        });
+        wait_until(cx, &widget, Duration::from_secs(2), |widget| {
+            widget
+                .video_player
+                .as_ref()
+                .map(|player| player.position())
+                .is_none_or(|position| Some(position) <= position_before_wait)
+        })
+        .await;
         let (position, suspended, polling) = widget.read_with(cx, |widget, _cx| {
             (
                 widget.video_player.as_ref().map(|player| player.position()),
@@ -2851,8 +2906,8 @@ pub(crate) mod tests {
         assert!(!suspended, "a busy UI must not read as offscreen");
         assert!(polling, "the playback loop must survive the stall");
         assert!(
-            position.is_some_and(|position| position > Duration::from_millis(1500)),
-            "playback must resume after the stall, position {position:?}"
+            position > position_before_wait,
+            "playback must advance after the stall, before {position_before_wait:?} after {position:?}"
         );
     }
 }
