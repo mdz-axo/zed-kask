@@ -2,7 +2,7 @@
 title: "Ardia Browser Agent Integration — Option A Findings and Recommendations"
 audience: [operators, architects, developers, agents]
 last_updated: 2026-12-19
-version: "1.2.0"
+version: "1.3.0"
 status: "Proposed"
 domain: "Ardia / native agent integration"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -575,6 +575,93 @@ adoption remain unchanged. No candidate revision, new EVAL/TB score, T01,
 repository source implementation, build, browser/fixture/CDP execution, provider
 review/scoring, staging or commit follows from this source-only result.
 
+### R1 envelope design continuation — 2026-12-19
+
+The source/design-only envelope proposal is retained at:
+
+`/home/mdz-axolotl/Documents/zk-data/skills/deep-module/2026-12-19-ardia-r1-envelope/`
+
+`contract.md` specifies closed tool/field/target selection, fixed file denial,
+private authority/witness checks, three distinct byte budgets, strict D4
+content destinations and receipt failure semantics. `requests.schema.json` and
+`results.schema.json` are **shape proposals**, not registered tools, implemented
+Rust types, authorization or verified runtime limits. The request schema root
+rejects all instances; trusted registration must select the separate read/open
+definition. `verification-matrix.json` specifies 22 proposed positive/negative
+cases with named oracles; none has been executed as an adapter/browser test.
+
+**The pre-copy blocker is now located precisely.** The callback ABI at
+`vendor/ardia/crates/ardia-engine/src/abi.rs:18-33` supplies a C-string pointer,
+not a payload length. Text conversion/ownership at
+`vendor/ardia/crates/ardia-engine/src/abi.rs:55-78` and raw copying at
+`vendor/ardia/crates/ardia-engine/src/abi.rs:86-103` precede adapter handling.
+`vendor/ardia/crates/ardia-engine/src/services.rs:180-203` decodes later.
+An adapter-side length check therefore cannot establish the approved raw-ingress
+bound. The proposal requires a bounded first receiver under an explicit valid
+pointer/lifetime contract **and** a whole-success/error producer bound; neither
+mechanism is implemented or proved. Missing bounded ingress must refuse before
+content dispatch, not collect an oversized reply and truncate afterward.
+Service-event topic/payload conversion at
+`vendor/ardia/crates/ardia-engine/src/abi.rs:350-363` is a separate ingress
+obligation if relied upon; a reply cap is not whole-process protection.
+
+**Identity labels are not witnesses.** Current host page lookup at
+`crates/ardia_browser/src/ardia_browser.rs:67-79` resolves window/tab metadata,
+not the complete authority/run/profile/tab-incarnation/document/frame tuple.
+URL/loading and document notifications at
+`vendor/ardia/crates/ardia-engine/src/events.rs:138-145` and
+`vendor/ardia/crates/ardia-engine/src/events.rs:194-196` do not by themselves
+prove capture-correlated generations. The proposal maps required private
+witnesses and invalidation points but leaves missing engine correlation open.
+The ordinary source-traced snapshot route does not establish every read/open/
+close route, producer bound, actual isolated profile, D7 request veto or D4 sink.
+
+The existing report/index and clean worktree were observed at this continuation's
+start; their earlier results were not rerun merely by reading them. The approved
+package and reviewed revision-3 remain unchanged. No candidate adoption,
+independent EVAL, re-scoring or GATES pass follows from the new envelope.
+Re-running unchanged TB scores would not cure the failed sizing criterion.
+Complete mechanism evidence, revise real task/fixture/dependency inputs under
+review, then reassess EVAL and rerun TB/dependent gates. This continuation runs
+no build, browser/fixture/CDP, live-process inspection, provider review/scoring,
+staging or commit. Its documentation checks are recorded in the envelope's
+`documentation-checks.log`; these are not implementation gates.
+
+### Envelope-continuation documentation checks — 2026-12-19
+
+Executed this continuation, not inferred from earlier results. Exact command
+arguments and all outputs are retained in the envelope's `verify-docs.sh` and
+`documentation-checks.log`; the full batch returned **rc=1** (three nonzero
+checks). Counts remained **72 files / 71 Markdown**, below the 80-file cap.
+
+| Command (repository root) | Result |
+| --- | --- |
+| `bash kask/scripts/check-docs-count-gate.sh` | rc=0, 72 files; README measurement consistent |
+| `bash kask/scripts/check-docs-frontmatter.sh` | rc=0, 71 Markdown documents |
+| `bash kask/scripts/check-docs-citations.sh` | rc=0, 1741 resolved, 0 rotted, 2 line-drift and 35 ambiguous-name warnings |
+| `timeout 90 bash kask/scripts/check-docs-citation-anchors.sh` | rc=124, timed out; emitted a pre-existing `RealMemoryPort::recall_from` mismatch before timeout. No completed totals or pass claimed; not retried with a longer limit |
+| `timeout 210 bash kask/scripts/check-docs-citation-drift.sh` | rc=1, 41 mismatches, 203 shifted-region warnings, 36 ambiguous-name warnings, 0 orphaned continuation forms |
+| `bash kask/scripts/check-code-docs-citations.sh` | rc=0, 168 resolved, 0 rotted, 4 historical-record warnings |
+| `bash kask/scripts/check-diagram-registry-parity.sh` | rc=1, 80 implementation fences versus 78 records; no diagram changed in this continuation |
+| `bash kask/scripts/check-mcp-readme-counts.sh` | rc=0, 12 servers, 0 failed |
+| `bash kask/scripts/check-mcp-servers.sh` | rc=0, installer/runtime/disk roster agrees at 12 |
+| `bash kask/scripts/check-mcp-registration.sh` | rc=0, 12 servers, 0 failed; static registration check, not compiled tests |
+| `bash kask/scripts/check-d-seam-audit-ledger.sh` | rc=0, 110 live seams, 96 active + 14 removal, 34 retired |
+| `DOCS_ROOT=kask/docs/plans bash kask/scripts/check-docs-citations.sh` | rc=0, 24 resolved, 0 failures/warnings across 3 plans |
+| `DOCS_ROOT=kask/docs/plans bash kask/scripts/check-docs-frontmatter.sh` | rc=0, all 3 plans |
+| `bash kask/scripts/check-skill-artifact-hygiene.sh` | rc=0, 120 files / 51 companions in source scope |
+| `bash kask/scripts/audit/zk-data-layout-audit.sh` | rc=0, **findings remain**: 469 run directories, 429 missing manifests, 35 top-level-outside, 3 direct-family files, 1 runtime file, 11 symlinked entries, 21 empty directories; read-only, not a clean bill |
+| `git --no-pager diff --check -- kask/docs/README.md kask/docs/plans/ardia-browser-agent-integration-2026-12-18.md` | rc=0 |
+
+The batch wrapped the ten initial documentation/roster checks in `timeout 90`;
+only the anchor check hit that limit. The JSON files parsed, their internal
+references resolved, declared object variants were closed, and the matrix
+contained 22 unique unexecuted cases. These are **limited jq structural checks**,
+not complete Draft 2020-12 schema validation, example-instance validation,
+independent review, or execution of those acceptance cases. This report is
+updated but **corpus-wide documentation verification remains incomplete/red**;
+no EVAL, TB/dependent GATES or implementation authorization is inferred.
+
 ## 7. Implementation sequence and evidence owners
 
 The corrected graph owns dependencies, declared depths, checkpoint joins and
@@ -656,19 +743,22 @@ machine. Repository evidence in §3 is independently locatable in this tree.
 
 **Exact next actions:**
 
-1. Save this report and add only its README index row and freshly measured
-   all-file/Markdown counts. Preserve concurrent work; do not stage or commit.
-2. Run the README documentation checks and applicable workflow citation gates;
-   record commands, exit statuses and inherited failures without “greening”
-   unrelated work. Re-measure the final tree.
-3. Reassess tools, then run applicable PMB/TB/CG/DM/ESS/IR/MCDA/PS/PC/FAL/SA/CR
-   and scoped checks as specified by the corrected plan. Record each result,
-   skip and blocker. Availability alone, successful template rendering, or the
-   graph check alone is not a GATES pass. No external provider review without
-   provider/data-sharing/cost authorization.
-4. Attach the V3–V6 evidence and D5/D7 mechanisms before their dependent tasks.
-   Only after EVAL **and** GATES pass may T01 begin, then T02 and the corrected
-   graph order. This documentation task does not begin T01.
+1. Preserve the completed report/index and frozen approved/candidate packages.
+   The R1 envelope is a separate unreviewed design input, not an operative
+   amendment. Keep exact documentation-check receipts and final corpus counts;
+   preserve concurrent edits and do not stage or commit.
+2. Source-map the remaining read/open/close routes, complete generation witnesses,
+   and a whole-reply producer bound plus indispensable pre-copy receiver design.
+   Retain `bounded_io_unavailable` until usable mechanisms exist; do not weaken
+   content or no-rebinding requirements to make the design appear complete.
+3. Attach P01/P02/P04/P05 and V3–V6 evidence, including D5/D7 mechanisms. Revise
+   actual tasks/dependencies/fixtures only through a reviewed candidate; reassess
+   technical and human-factors EVAL scope, then rerun TB and dependent applicable
+   gates against those exact inputs. Do not re-score missing evidence into a
+   pass. No external provider review without provider/data-sharing/cost scope.
+4. Only after EVAL **and** GATES pass, plus required operator adoption, may T01
+   begin, then T02 and the operative graph order. Source feasibility and tool
+   availability alone do not authorize that transition.
 5. Hold public-network open behind CP3 and general content capability/public
    release behind CP4. Leave all excluded R2 and personal-state capabilities
    unauthorized. The operator's later checkpoint/closure judgment remains
