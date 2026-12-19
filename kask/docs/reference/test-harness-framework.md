@@ -1009,6 +1009,48 @@ gates remain affected by the concurrent new document and kask-bridge
 rename, so their final full-tree state is recorded separately rather than
 claimed from this thread's subset.
 
+### 7.8 Residual follow-up: GPUI load, media strangler, and shared-tree gates
+
+- **GPUI heavy oracles.** The scroll-layer oracle family now has a
+  300-second per-test nextest override in `.config/nextest.toml` with the
+  measured runtimes (33.946s frames, 47.177s accessibility, 50.709s list
+  frames, 54.938s incremental frames) and the 60-second timeouts observed
+  under parallel load. Coverage is unchanged. Three full GPUI runs then
+  passed 1503/1503 with 7 skipped.
+- **GPUI action timing.** The retry loop stopped on any sample and then
+  asserted its duration, so a short sample ended the retry before the
+  assertion. It now retries until a timing of at least `SLOW_ACTION`
+  appears; three short samples still fail. The targeted test passed 100/100
+  isolated runs, and the three full GPUI runs above passed. Temporary
+  `ACTION_TRACE` instrumentation used during diagnosis was accidentally
+  swept into concurrent commit `93aad93f0f`; this change removes it.
+- **Media strangler slice.** `JobListInvoker` is deleted. The test uses
+  `FakeToolInvoker::with_responder`, preserving the server/tool/argument
+  assertions, with a fresh `ScopedToolInvoker` per request (the first
+  attempt deadlocked by nesting a non-reentrant guard). `media_panel`
+  passed 154/154 and scoped clippy; the combined panel lane passed 368/368.
+- **Duplication ratchet.** A controlled scan replacing this thread's `.rs`
+  paths with their pre-thread blobs also read 4244 clusters against
+  baseline 4240, so the breach is not attributed to this thread and the
+  baseline was not bumped. The shared tree must be re-measured when the
+  concurrent changes settle.
+- **Docs and reference gaps.** Full documentation gates remain affected by
+  concurrent new documents and the kask-bridge rename. `contract test`,
+  `integration test`, and `test fixture` still resolve only to
+  `core:5w1h_core` and require operator rulings. GPUI test-macro and
+  LLM-evaluation corpus gaps remain explicit; no private source was
+  substituted.
+
+Validation commands for this follow-up:
+
+| Command | Observed result |
+|---|---|
+| `ZED_HEADLESS=1 cargo nextest run -p media_panel --lib --all-features` | **154 passed** |
+| `GITHUB_ACTIONS=1 ./script/clippy -p media_panel` | exit 0 |
+| Combined panel nextest command in §7.6 | **368 passed** |
+| `ZED_HEADLESS=1 cargo nextest run -p gpui --lib --all-features` (three runs) | **1503 passed**, 7 skipped each |
+| Isolated action-timing test, 100 runs | 100/100 passed |
+
 ## 8. Residual gaps, operator decisions, and next action
 
 ### 8.1 Reference-model and ontology rulings requested
@@ -1061,7 +1103,7 @@ consumer.
 
 | Slice | Current local code | Replacement and deletion step | Gate before deleting |
 |---|---|---|---|
-| Media-panel invokers | `JobListInvoker`, `GalleryPageInvoker`, `ScriptedInvoker`, and the unlocked `InvokerRestore` in `crates/media_panel/src/media_viewer/tests.rs` | First replace `InvokerRestore` with `ScopedToolInvoker` so global state is serialized; then move one fake at a time to `FakeToolInvoker` (`with_responses`, `with_responder`, or `with_tasks`). Delete each local impl only after its call/argument assertions are represented in the fake's responder or `RecordedCall` assertions. | `cargo nextest run -p media_panel --lib --all-features`; scoped clippy; no direct `set_tool_invoker` remains in that test module |
+| Media-panel invokers | Remaining: `GalleryPageInvoker`, `ScriptedInvoker`, and `InvokerRestore` in `crates/media_panel/src/media_viewer/tests.rs`; `JobListInvoker` is migrated | `JobListInvoker` now uses `FakeToolInvoker::with_responder` with per-request `ScopedToolInvoker` guards (the non-reentrant guard must drop before the next install). Continue with one fake at a time; delete each local impl only after its call/argument assertions are represented in the fake's responder or `RecordedCall` assertions. | `cargo nextest run -p media_panel --lib --all-features`; scoped clippy; no direct `set_tool_invoker` remains in that test module |
 | Nostr-panel invokers | `FakePublishInvoker` and `FakeToolRouter` in `crates/nostr_panel/src/nostr_viewer/tests.rs`; `RecordingNutzapInvoker` in `nostr_zap_view.rs` | Express routing through `with_responder` and settlement outcomes through `with_responses`; delete the local types after their relay/wallet postconditions pass. Existing `ScopedToolInvoker` guards stay. | `cargo nextest run -p nostr_panel --lib --all-features`; raw envelope and retry-safety assertions still present |
 | Kanban widget invokers | `MockToolInvoker`, `ScriptedMoveInvoker`, and `PendingInvoker` in `crates/hkask-kanban-widget/src/view.rs` | Move queued successes/failures to `with_responses` and pending move settlement to `with_tasks`; preserve move-controller call ordering, then delete the three impls. | Widget test suite plus panel stale-response tests; no local `ToolInvoker` impl remains |
 | Bridge board recorder | `kask/crates/kask_bridge/src/gemba_walk_board.rs::tests::Recorder` | If the board tests can express their JSON replies as `FakeToolInvoker` responses without losing `names()`/call assertions, migrate them and delete `Recorder`; otherwise retain the adapter with this reason recorded. Do not force the migration. | `bash kask/scripts/test -p kask_bridge`; `RealKanbanInvoker` typed-kind test remains green |
@@ -1086,7 +1128,7 @@ claim is made for it.
 
 ### 8.5 Next bounded action
 
-Exercise the new `panel-tests` job on a pull request, then migrate the
-media-panel `InvokerRestore` to `ScopedToolInvoker` as the first strangler
-slice. Preserve the media-specific argument assertions before deleting any
-local fake, and do not scale the harness until that slice is green.
+Exercise the new `panel-tests` job on a pull request. The first media
+strangler slice (`JobListInvoker`) is green; next migrate `ScriptedInvoker`
+or `GalleryPageInvoker`, preserving media-specific argument assertions and
+scoping each `ScopedToolInvoker` guard so it drops before the next install.

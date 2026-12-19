@@ -76,10 +76,6 @@ impl ActionStatistics {
 
     #[cfg(feature = "profiler")]
     pub fn update_running_action(&mut self, action: &'static str, started: Instant) {
-        #[cfg(test)]
-        if action.contains("SlowJournalTestAction") {
-            eprintln!("ACTION_TRACE begin name={action} started={started:?}");
-        }
         self.running = Some((action, started));
     }
     #[cfg(not(feature = "profiler"))]
@@ -107,12 +103,6 @@ impl ActionStatistics {
         };
 
         let runtime = now.duration_since(started);
-        #[cfg(test)]
-        if action.contains("SlowJournalTestAction") {
-            eprintln!(
-                "ACTION_TRACE save name={action} started={started:?} now={now:?} runtime={runtime:?}"
-            );
-        }
         if runtime >= self.runtime_to_beat {
             std::hint::cold_path(); // most actions are not the worst, optimize for that
 
