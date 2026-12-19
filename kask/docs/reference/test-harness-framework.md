@@ -1051,6 +1051,35 @@ Validation commands for this follow-up:
 | `ZED_HEADLESS=1 cargo nextest run -p gpui --lib --all-features` (three runs) | **1503 passed**, 7 skipped each |
 | Isolated action-timing test, 100 runs | 100/100 passed |
 
+### 7.9 Post-merge continuation: CI lane and media strangler completion
+
+`main` is at `208924e64ff6330e1dad2c084ee2598c0691a761`, which contains
+all five thread commits. GitHub Actions run 50516534727 completed the
+`panel-tests` job successfully; the same run's `check`, `gate-selftests`,
+and `kask-tests` jobs failed on unrelated gate/test issues, so the whole
+workflow is not claimed green.
+
+The media strangler slice is complete: `JobListInvoker`, `GalleryPageInvoker`,
+and `ScriptedInvoker` are deleted, no direct `set_tool_invoker` remains in
+the media test module, and the shared fake preserves each fake's
+server/tool/argument assertions. `INVOKER_TEST_LOCK` remains because it
+serializes ambient cross-test calls beyond the invoker overrides.
+
+| Command | Observed result |
+|---|---|
+| `ZED_HEADLESS=1 cargo nextest run -p media_panel --lib --all-features --no-fail-fast --no-tests auto` | **154 passed** |
+| `GITHUB_ACTIONS=1 ./script/clippy -p media_panel` | exit 0 |
+| Combined panel nextest command | **368 passed** |
+| GitHub `panel-tests` job, run 50516534727 | **success** |
+
+Remaining CI failures on that run were: `check` (test-contract freshness,
+cargo-deny advisories, duplication ratchet), `gate-selftests` (Lean
+toolchain, primitives, skill-review instruments), and `kask-tests`
+(`pinned_gate_forms_resolve_every_symbol` and
+`foreground_stall_does_not_suspend_visible_playback`). They are outside
+the thread's media/harness edits and are not hidden by the successful
+panel lane.
+
 ## 8. Residual gaps, operator decisions, and next action
 
 ### 8.1 Reference-model and ontology rulings requested
@@ -1073,15 +1102,15 @@ Validation commands for this follow-up:
 
 ### 8.2 Remaining test/CI gaps
 
-1. **PR-visible panel/GPUI lanes — implemented.** `panel-tests` runs on
-   main-branch pushes and pull requests with a 60-minute budget, the
-   `script/linux` dependency set, the panel command, and a separate `gpui`
-   step so the profiler/hang suite is visible on PRs. The
-   five panel-only packages were removed from the main-only `zed-check`
-   command so they are not run twice; `media_panel` remains in its original
-   zed-seam lane as well as the comprehensive panel lane. `actionlint` and
-   `check-actions-pinned.sh` pass; the first cold GitHub-hosted run is not
-   yet measured.
+1. **PR-visible panel/GPUI lanes — implemented and measured.**
+   `panel-tests` runs on main-branch pushes and pull requests with a
+   60-minute budget, the `script/linux` dependency set, the panel command,
+   and a separate `gpui` step. GitHub Actions run 50516534727 (main push)
+   completed `panel-tests` successfully; a `pull_request`-triggered run is
+   still unobserved. The five panel-only packages were removed from the
+   main-only `zed-check` command so they are not run twice; `media_panel`
+   remains in its original zed-seam lane as well as the comprehensive panel
+   lane. `actionlint` and `check-actions-pinned.sh` pass locally.
 2. **Unmigrated MCP suites.** Media, corpus, nostr-client, research, and
    scenarios have substantial in-crate or specialized suites. They were
    deliberately not rewritten; migrate only when the shared primitive
@@ -1103,7 +1132,7 @@ consumer.
 
 | Slice | Current local code | Replacement and deletion step | Gate before deleting |
 |---|---|---|---|
-| Media-panel invokers | Remaining: `GalleryPageInvoker`, `ScriptedInvoker`, and `InvokerRestore` in `crates/media_panel/src/media_viewer/tests.rs`; `JobListInvoker` is migrated | `JobListInvoker` now uses `FakeToolInvoker::with_responder` with per-request `ScopedToolInvoker` guards (the non-reentrant guard must drop before the next install). Continue with one fake at a time; delete each local impl only after its call/argument assertions are represented in the fake's responder or `RecordedCall` assertions. | `cargo nextest run -p media_panel --lib --all-features`; scoped clippy; no direct `set_tool_invoker` remains in that test module |
+| Media-panel invokers — complete | `JobListInvoker`, `GalleryPageInvoker`, and `ScriptedInvoker` are deleted; no `ToolInvoker` impl or direct `set_tool_invoker` remains in `crates/media_panel/src/media_viewer/tests.rs` | All three use `FakeToolInvoker` responders that preserve their server/tool/argument assertions. `install_scripted_invoker` now returns a `ScopedToolInvoker`; tests that install more than once scope each guard so the non-reentrant lock drops between installs. `INVOKER_TEST_LOCK` remains for the suite's ambient cross-test serialization. | `cargo nextest run -p media_panel --lib --all-features` — 154 passed; scoped clippy; combined panel lane — 368 passed |
 | Nostr-panel invokers | `FakePublishInvoker` and `FakeToolRouter` in `crates/nostr_panel/src/nostr_viewer/tests.rs`; `RecordingNutzapInvoker` in `nostr_zap_view.rs` | Express routing through `with_responder` and settlement outcomes through `with_responses`; delete the local types after their relay/wallet postconditions pass. Existing `ScopedToolInvoker` guards stay. | `cargo nextest run -p nostr_panel --lib --all-features`; raw envelope and retry-safety assertions still present |
 | Kanban widget invokers | `MockToolInvoker`, `ScriptedMoveInvoker`, and `PendingInvoker` in `crates/hkask-kanban-widget/src/view.rs` | Move queued successes/failures to `with_responses` and pending move settlement to `with_tasks`; preserve move-controller call ordering, then delete the three impls. | Widget test suite plus panel stale-response tests; no local `ToolInvoker` impl remains |
 | Bridge board recorder | `kask/crates/kask_bridge/src/gemba_walk_board.rs::tests::Recorder` | If the board tests can express their JSON replies as `FakeToolInvoker` responses without losing `names()`/call assertions, migrate them and delete `Recorder`; otherwise retain the adapter with this reason recorded. Do not force the migration. | `bash kask/scripts/test -p kask_bridge`; `RealKanbanInvoker` typed-kind test remains green |
@@ -1128,7 +1157,8 @@ claim is made for it.
 
 ### 8.5 Next bounded action
 
-Exercise the new `panel-tests` job on a pull request. The first media
-strangler slice (`JobListInvoker`) is green; next migrate `ScriptedInvoker`
-or `GalleryPageInvoker`, preserving media-specific argument assertions and
-scoping each `ScopedToolInvoker` guard so it drops before the next install.
+The `panel-tests` job passed on the `main` push (run 50516534727); a
+`pull_request`-triggered run still needs a branch/PR. The media-panel
+strangler slice is complete: `JobListInvoker`, `GalleryPageInvoker`, and
+`ScriptedInvoker` are deleted. Next migrate the nostr-panel invokers, or
+pause here if the operator prefers the remaining CI work first.
