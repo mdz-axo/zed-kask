@@ -1055,6 +1055,7 @@ pub struct Hitbox {
 
 impl Hitbox {
     // zed-kask: D143 — public constructor for tests and downstream callers.
+    /// Creates a hitbox with the given ID, bounds, content mask, and behavior.
     pub const fn new(
         id: HitboxId,
         bounds: Bounds<Pixels>,
