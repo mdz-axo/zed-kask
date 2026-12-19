@@ -2031,6 +2031,9 @@ async fn memory_citation_round_trip_from_tool_surface() {
             value: serde_json::json!("pinned").into(),
             evidence_h_mem_id: recalled_id,
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }
     );
     assert_eq!(
@@ -2044,6 +2047,97 @@ async fn memory_citation_round_trip_from_tool_surface() {
 /// lookup can turn the request into an unrelated not_found error or an
 /// EntityRef assertion.
 #[tokio::test]
+async fn memory_insert_content_tags_are_optional_validated_and_canonicalized() {
+    let (server, memory) = make_server_with_embeddings();
+    let seed_id = seed_h_mem(
+        &memory,
+        "curator:thread:tag-source",
+        "chatted",
+        "source".to_string(),
+    );
+
+    let inserted = invoke_tool!(
+        server,
+        memory_insert,
+        wire(serde_json::json!({
+            "entity": "company:acme",
+            "attribute": "sector",
+            "value": "\"software\"",
+            "evidence_h_mem_id": seed_id.clone(),
+            "dimensions": ["who", "where"],
+            "candidate_terms": ["Weather", "climate"],
+            "expertise": "analyst"
+        }))
+    );
+    let id = inserted["h_mem_id"]
+        .as_str()
+        .expect("insert returns an h_mem_id")
+        .parse::<hkask_storage::HMemId>()
+        .expect("valid id");
+    let stored = memory
+        .get_by_id(&id)
+        .expect("read inserted h_mem")
+        .expect("inserted h_mem exists");
+    let ontology = stored.ontology.expect("tagged ontology");
+    assert!(ontology.dimensions.contains(&"who".to_string()));
+    assert!(ontology.dimensions.contains(&"where".to_string()));
+    assert!(ontology.dimensions.contains(&"what".to_string()));
+    assert_eq!(ontology.candidate_terms, ["Weather", "climate"]);
+    assert_eq!(
+        ontology.expertise_level,
+        Some(hkask_types::corpus::ExpertiseLevel::Analyst)
+    );
+    assert_eq!(stored.confidence, hkask_types::Confidence::neutral());
+
+    // Unknown dimensions are refused rather than silently stored.
+    let bad_dimension = server
+        .memory_insert(Parameters(wire(serde_json::json!({
+            "entity": "company:acme",
+            "attribute": "sector",
+            "value": "\"software\"",
+            "evidence_h_mem_id": seed_id,
+            "dimensions": ["bogus"]
+        }))))
+        .await
+        .expect_err("unknown dimension must be refused");
+    assert_eq!(
+        bad_dimension.kind,
+        hkask_types::McpErrorKind::InvalidArgument
+    );
+
+    // Expertise without terms, and oversized term lists, are refused.
+    let expertise_without_terms = server
+        .memory_insert(Parameters(wire(serde_json::json!({
+            "entity": "company:acme",
+            "attribute": "sector",
+            "value": "\"software\"",
+            "evidence_h_mem_id": seed_id,
+            "expertise": "analyst"
+        }))))
+        .await
+        .expect_err("expertise without terms must be refused");
+    assert_eq!(
+        expertise_without_terms.kind,
+        hkask_types::McpErrorKind::InvalidArgument
+    );
+
+    let too_many_terms = server
+        .memory_insert(Parameters(wire(serde_json::json!({
+            "entity": "company:acme",
+            "attribute": "sector",
+            "value": "\"software\"",
+            "evidence_h_mem_id": seed_id,
+            "candidate_terms": ["a", "b", "c", "d", "e", "f"]
+        }))))
+        .await
+        .expect_err("more than five terms must be refused");
+    assert_eq!(
+        too_many_terms.kind,
+        hkask_types::McpErrorKind::InvalidArgument
+    );
+}
+
+#[tokio::test]
 async fn memory_insert_rejects_blank_entity_before_evidence_lookup() {
     let server = make_server();
     let error = server
@@ -2053,6 +2147,9 @@ async fn memory_insert_rejects_blank_entity_before_evidence_lookup() {
             value: serde_json::json!("value").into(),
             evidence_h_mem_id: "00000000-0000-0000-0000-000000000000".to_string(),
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }))
         .await
         .expect_err("a blank entity must be refused before evidence lookup");
@@ -2074,6 +2171,9 @@ async fn memory_insert_rejects_missing_or_malformed_evidence() {
             value: serde_json::json!("qwen3").into(),
             evidence_h_mem_id: "00000000-0000-0000-0000-000000000000".to_string(),
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }))
         .await
         .expect_err("a citation matching no h_mem must fail");
@@ -2093,6 +2193,9 @@ async fn memory_insert_rejects_missing_or_malformed_evidence() {
             value: serde_json::json!("qwen3").into(),
             evidence_h_mem_id: "not-a-uuid".to_string(),
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }))
         .await
         .expect_err("a malformed citation must fail");
@@ -2165,6 +2268,9 @@ async fn memory_insert_collision_surfaces_the_contradiction_and_routes_to_resolu
             value: serde_json::json!("growing").into(),
             evidence_h_mem_id: seed_id.clone(),
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }))
         .await
         .expect_err("a differing value for the same key must be refused");
@@ -2206,6 +2312,9 @@ async fn memory_insert_temporal_succession_succeeds_and_overlap_refuses() {
             .into(),
             evidence_h_mem_id: evidence_id.clone(),
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }))
         .await
         .expect("first bounded fact inserts cleanly");
@@ -2228,6 +2337,9 @@ async fn memory_insert_temporal_succession_succeeds_and_overlap_refuses() {
             .into(),
             evidence_h_mem_id: evidence_id.clone(),
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }))
         .await
         .expect("contiguous temporal successor must not be refused as contradiction");
@@ -2250,6 +2362,9 @@ async fn memory_insert_temporal_succession_succeeds_and_overlap_refuses() {
             .into(),
             evidence_h_mem_id: evidence_id.clone(),
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }))
         .await
         .expect_err("overlapping differing value must be refused");
@@ -2273,6 +2388,9 @@ async fn memory_insert_temporal_succession_succeeds_and_overlap_refuses() {
             .into(),
             evidence_h_mem_id: evidence_id,
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }))
         .await
         .expect_err("empty/inverted validity span must be refused");
@@ -2336,6 +2454,9 @@ async fn memory_insert_temporal_bounds_survive_file_reopen_and_enforce_overlap_r
                 .into(),
                 evidence_h_mem_id: evidence_id.clone(),
                 note: None,
+                dimensions: vec![],
+                candidate_terms: vec![],
+                expertise: None,
             }
         );
         let first_id = first["h_mem_id"].as_str().expect("first id").to_string();
@@ -2353,6 +2474,9 @@ async fn memory_insert_temporal_bounds_survive_file_reopen_and_enforce_overlap_r
                 .into(),
                 evidence_h_mem_id: evidence_id.clone(),
                 note: None,
+                dimensions: vec![],
+                candidate_terms: vec![],
+                expertise: None,
             }
         );
         let second_id = second["h_mem_id"].as_str().expect("second id").to_string();
@@ -2375,6 +2499,9 @@ async fn memory_insert_temporal_bounds_survive_file_reopen_and_enforce_overlap_r
             .into(),
             evidence_h_mem_id: evidence_id.clone(),
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }))
         .await
         .expect_err("overlapping differing value must be refused after reopen");
@@ -2400,6 +2527,9 @@ async fn memory_insert_temporal_bounds_survive_file_reopen_and_enforce_overlap_r
             .into(),
             evidence_h_mem_id: evidence_id,
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }
     );
     assert!(predecessor["h_mem_id"].as_str().is_some());
@@ -2420,6 +2550,9 @@ async fn memory_insert_same_value_reassertion_is_not_a_contradiction() {
             value: serde_json::json!("software").into(),
             evidence_h_mem_id: seed_id,
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }))
         .await
         .expect("a same-value re-assertion proceeds");
@@ -2583,6 +2716,9 @@ async fn insert_path_embedding_failure_fails_the_insert_and_lands_nothing() {
             value: serde_json::json!("full surface, no router").into(),
             evidence_h_mem_id: seed_id,
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }))
         .await
         .expect_err("embedding failure must fail the insert");
@@ -3413,6 +3549,9 @@ async fn memory_update_preserves_tool_observed_value() {
             value: serde_json::json!("Check instrument calibration").into(),
             evidence_h_mem_id: id.to_string(),
             note: None,
+            dimensions: vec![],
+            candidate_terms: vec![],
+            expertise: None,
         }
     );
     assert_eq!(interpretation["evidence_h_mem_id"], id.to_string());
@@ -5000,7 +5139,9 @@ async fn confidence_arguments_outside_the_unit_interval_are_refused() {
         .get_by_id(&id.parse().expect("id"))
         .expect("read")
         .expect("the row is still there under its id");
-    assert!((stored.confidence.value() - 1.0).abs() < 1e-9);
+    // Refused out-of-range updates leave the seeded neutral confidence
+    // untouched — no silent clamp to certainty.
+    assert_eq!(stored.confidence, hkask_types::Confidence::neutral());
 }
 
 /// CU-07: `memory_resolve_contradiction` checks its arguments before it

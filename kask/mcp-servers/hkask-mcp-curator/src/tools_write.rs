@@ -31,8 +31,8 @@ impl CuratorServer {
     /// is stored as an h_mem in the curator's memory store with
     /// entity `skill_use_issue:<skill_name>` so it is queryable via
     /// `curator_memory_recall` and `curator_semantic_search` — stored at the
-    /// 0.5 confidence floor (not the `HMem::new` 1.0 default: unverified
-    /// observations must not outrank verified facts in recall ranking) and
+    /// 0.5 neutral confidence (the same default as every new h_mem: an
+    /// unverified observation must not outrank verified facts) and
     /// with the report text embedded under the entity so semantic search
     /// finds it by meaning.
     ///
@@ -207,6 +207,9 @@ impl CuratorServer {
             // contradiction. The key is the tool's — a caller who supplies
             // their own `evidence` field is refused rather than silently
             // overwritten.
+            // Build the tagged ontology before moving `req.value`; the helper
+            // validates caller-supplied content tags and fails the insert closed.
+            let ontology = memory_insert_ontology(&req)?;
             let mut incoming = serde_json::Value::from(req.value);
             if let Some(obj) = incoming.as_object() {
                 if obj.contains_key("evidence") {
@@ -305,12 +308,8 @@ impl CuratorServer {
             )
             // Write invariant 7: tagged as written — an evidence-cited
             // assertion (state axis) whose source is the cited h_mem.
-            .with_ontology(hkask_types::HMemOntology::state(
-                hkask_bridge_ontology::sepio::ASSERTION,
-                Vec::new(),
-                format!("curator-mcp:memory_insert:evidence:{}", req.evidence_h_mem_id),
-            ))
-            .with_confidence(hkask_types::Confidence::new(0.5))
+            .with_ontology(ontology)
+            .with_confidence(hkask_types::Confidence::neutral())
             // The extraction ceiling, enforced here: the model's insert is
             // `model_inference` — permanently, no matter how often it is
             // recalled or re-asserted. The request schema offers no tier
@@ -1151,4 +1150,78 @@ impl CuratorServer {
         })
         .await
     }
+}
+
+/// Bounds for caller-supplied content tags on `memory_insert`. These match
+/// the corpus tagger's bounds (`MAX_CANDIDATE_TERMS` / `MAX_CONCEPT_LEN`) so
+/// the two write paths cannot drift into different tag sizes.
+pub(crate) const MAX_CONTENT_TAG_TERMS: usize = 5;
+pub(crate) const MAX_CONTENT_TAG_TERM_CHARS: usize = 80;
+
+/// Build the structural ontology for an evidence-cited `memory_insert`
+/// assertion, then apply the caller's optional content tags. Dimensions are
+/// validated against the closed 5W1H set; candidate terms are trimmed,
+/// bounded, and canonicalized locally. The model supplies raw terms only —
+/// never namespaces or URIs. No inference call is made here.
+fn memory_insert_ontology(
+    request: &MemoryInsertRequest,
+) -> Result<hkask_types::HMemOntology, McpToolError> {
+    let mut ontology = hkask_types::HMemOntology::state(
+        hkask_bridge_ontology::sepio::ASSERTION,
+        Vec::new(),
+        format!(
+            "curator-mcp:memory_insert:evidence:{}",
+            request.evidence_h_mem_id
+        ),
+    );
+    if request.dimensions.len() > 6 {
+        return Err(McpToolError::invalid_argument(
+            "dimensions has at most 6 entries (who, what, when, where, why, how)",
+        ));
+    }
+    for raw in &request.dimensions {
+        let dimension = raw.parse::<hkask_types::Dimension>().map_err(|_| {
+            McpToolError::invalid_argument(format!(
+                "unknown dimension '{raw}' — expected who, what, when, where, why, or how"
+            ))
+        })?;
+        let dimension = dimension.as_str().to_string();
+        if !ontology.dimensions.contains(&dimension) {
+            ontology.dimensions.push(dimension);
+        }
+    }
+
+    if request.candidate_terms.len() > MAX_CONTENT_TAG_TERMS {
+        return Err(McpToolError::invalid_argument(format!(
+            "candidate_terms accepts at most {MAX_CONTENT_TAG_TERMS} entries"
+        )));
+    }
+    let mut terms = Vec::new();
+    for raw in &request.candidate_terms {
+        let term = raw.trim();
+        if term.is_empty() {
+            continue;
+        }
+        if term.chars().count() > MAX_CONTENT_TAG_TERM_CHARS {
+            return Err(McpToolError::invalid_argument(format!(
+                "candidate term exceeds {MAX_CONTENT_TAG_TERM_CHARS} characters"
+            )));
+        }
+        terms.push(term.to_string());
+    }
+    let expertise = request
+        .expertise
+        .as_deref()
+        .map(str::parse::<hkask_types::corpus::ExpertiseLevel>)
+        .transpose()
+        .map_err(McpToolError::invalid_argument)?;
+    if expertise.is_some() && terms.is_empty() {
+        return Err(McpToolError::invalid_argument(
+            "expertise requires at least one candidate term",
+        ));
+    }
+    if !terms.is_empty() {
+        ontology.merge_tag_judgments(&[], &terms, expertise);
+    }
+    Ok(ontology)
 }
