@@ -752,6 +752,37 @@ fn materialized_receipt_hash_mismatch_is_rejected() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The receipt schema is a JSON integer, not a numeric value that merely
+/// compares equal to one after parsing.
+#[test]
+fn materialization_receipt_rejects_non_integer_schema_tokens() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let receipt_path = directory.path().join("materialization-receipt.json");
+    let write_receipt = |schema_token: &str| -> anyhow::Result<()> {
+        std::fs::write(
+            &receipt_path,
+            format!(
+                "{{\"schema_version\": {schema_token}, \"asset_sha256\": [\"a\"], \"database_path\": \"reference.db\"}}"
+            ),
+        )?;
+        Ok(())
+    };
+
+    write_receipt("1")?;
+    MaterializationReceipt::load(&receipt_path)?;
+    for schema_token in ["1.0", "1e0", "\"1\""] {
+        write_receipt(schema_token)?;
+        let error = MaterializationReceipt::load(&receipt_path)
+            .err()
+            .expect("a non-integer schema token must fail deserialization");
+        assert!(
+            matches!(error, FederatedRecallError::ParseArtifact { .. }),
+            "{schema_token}: {error}"
+        );
+    }
+    Ok(())
+}
+
 /// expect: "A materialized database whose live passage count differs from
 /// the bundle pin fails closed." [P8]
 #[test]
