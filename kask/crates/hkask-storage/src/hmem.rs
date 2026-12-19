@@ -260,8 +260,11 @@ impl HMem {
     /// \[P1\] Constraining: User Sovereignty — owner_webid carries ownership
     /// pre:  entity and attribute are non-empty, owner_webid is valid
     /// post: returns HMem with defaults for temporal, confidence, access, and
-    ///        NO ontology. That h_mem is untagged: `HMemStore` refuses to
-    ///        persist it until tags are set (`with_ontology`, `with_dimension`).
+    ///        NO ontology. Confidence starts at the neutral 0.5 (one
+    ///        observation, no corroboration); a writer that has stronger
+    ///        evidence sets it explicitly. That h_mem is untagged:
+    ///        `HMemStore` refuses to persist it until tags are set
+    ///        (`with_ontology`, `with_dimension`).
     pub fn new(
         entity: impl Into<EntityRef>,
         attribute: &str,
@@ -275,7 +278,7 @@ impl HMem {
             attribute: attribute.to_string(),
             value,
             observed_at: now,
-            confidence: Confidence::full(),
+            confidence: Confidence::neutral(),
             access: AccessControl::new(owner_webid),
             recalled_at: now,
             ontology: None,
@@ -2034,6 +2037,17 @@ struct HMemRow {
 mod tests {
     use super::*;
     use crate::database::sqlite::SqliteDriver;
+
+    #[test]
+    fn new_h_mem_starts_at_neutral_confidence() {
+        let h_mem = HMem::new(
+            "curator:thread:t",
+            "turn",
+            serde_json::json!("text"),
+            WebID::new(),
+        );
+        assert_eq!(h_mem.confidence, Confidence::neutral());
+    }
 
     /// Write invariant 7: an untagged h_mem never reaches storage. The store
     /// refuses it before SQL, naming the row it refused.

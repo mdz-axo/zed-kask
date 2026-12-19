@@ -599,7 +599,10 @@ impl MemoryPort for RealMemoryPort {
             )
             .with_visibility(hkask_types::Visibility::Shared)
             .with_inference_provenance(hkask_types::InferenceProvenance::PrivateInference)
-            .with_confidence(hkask_types::Confidence::new(0.85));
+            // One user-authored observation, not corroborated evidence:
+            // neutral 0.5, like every other new h_mem. Private recall is by
+            // entity, so the injector threshold does not hide it.
+            .with_confidence(hkask_types::Confidence::neutral());
 
             let store_for_write = Arc::clone(&private_store);
             let text_for_embed = trimmed.to_string();

@@ -288,6 +288,13 @@ mod tests {
     }
 
     #[test]
+    fn neutral_is_the_new_hmem_default_and_full_is_explicit() {
+        assert_eq!(Confidence::neutral().value(), 0.5);
+        assert_eq!(Confidence::full().value(), 1.0);
+        assert_ne!(Confidence::neutral(), Confidence::full());
+    }
+
+    #[test]
     fn confidence_deserialize_rejects_out_of_range_and_accepts_unit_interval() {
         for valid in [0.0, 0.5, 1.0] {
             let parsed: Confidence =
@@ -403,7 +410,19 @@ impl Confidence {
         Self(value.clamp(0.0, 1.0))
     }
 
-    /// Full confidence (1.0) — the default for new h_mems.
+    /// Neutral evidence (0.5) — the default for a new h_mem: one observation
+    /// with no corroboration yet. Repetition only strengthens it when the
+    /// repeated evidence carries its own weight (see `combine_confidences`).
+    ///
+    /// expect: "System types preserve semantic identity and are provenance-aware"
+    /// post: returns Confidence(0.5)
+    pub fn neutral() -> Self {
+        Self(0.5)
+    }
+
+    /// Full confidence (1.0), for an explicit canonical or machine-verified
+    /// claim. New h_mems start at [`Self::neutral`]; empirical verification
+    /// does not automatically promote a claim to this value.
     ///
     /// expect: "System types preserve semantic identity and are provenance-aware"
     /// post: returns Confidence(1.0)

@@ -237,7 +237,7 @@ creation (`kask/crates/hkask-storage/src/hmem.rs:141-149`).
 | `value`       | TEXT    | JSON string of the turn content               |
 | `valid_from`  | TEXT    | Creation timestamp (`observed_at`)            |
 | `recalled_at` | TEXT    | Last recall time (decay clock, `NOT NULL DEFAULT datetime('now')`) |
-| `confidence`  | REAL    | Confidence score (0.0–1.0, default 1.0)        |
+| `confidence`  | REAL    | Confidence score (0.0–1.0, default 0.5)        |
 | `perspective` | TEXT    | The WebID of the agent who wrote this          |
 | `visibility`  | TEXT    | `private` / `shared` / `public` (default `private`) |
 | `owner_webid` | TEXT    | The owning WebID                               |
@@ -592,11 +592,15 @@ status: VERIFIED
    (`start_consolidation_timer`), never in the ingestion path. Write-time
    LLM tagging is creation metadata, not consolidation — it does not
    modify existing h_mems (the sovereignty line).
-6. **Curator memory write paths set the 0.5 confidence floor explicitly** —
-   turn chunks, goal projections, distilled lessons, condensation records,
-   and `memory_insert`. Confidence is an injector threshold and a
-   consolidation gate, never a ranking term (§5). `HMem::new` still defaults
-   to 1.0; a writer that wants the floor must set it (open item).
+6. **A new h_mem starts at the neutral 0.5 confidence** — one observation
+   with no corroboration. Turn chunks, goal projections, distilled lessons,
+   condensation records, `memory_insert`, private notes, and unannotated
+   kanban/corpus metadata inherit that default; a writer with stronger
+   evidence sets confidence explicitly. Repetition raises confidence only
+   through `memory_update`'s log-odds pooling of independent evidence, not
+   by being repeated. Confidence is an injector threshold and a
+   consolidation gate, never a ranking term (§5). The schema default is
+   0.5 as well (`HMem::new`, `Confidence::neutral`, `schema.sql`).
 7. **Every persisted h_mem is tagged at the write boundary.** The floor is
    structural: at least one 5W1H dimension, a `dc_type`, and a `dc_source`
    (`HMemOntology::is_tagged`). Three layers hold it: production writers

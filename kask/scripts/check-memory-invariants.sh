@@ -120,7 +120,7 @@ check_all() {
         "provenance TEXT NOT NULL DEFAULT 'model_inference'" \
         "inference_provenance TEXT NOT NULL DEFAULT 'public_provider'" \
         "recalled_at TEXT NOT NULL" \
-        "confidence REAL NOT NULL DEFAULT 1.0" \
+        "confidence REAL NOT NULL DEFAULT 0.5" \
         "visibility TEXT NOT NULL DEFAULT 'private'"; do
         grep -qF "$required" "$schema" || fail "MI-3 schema lacks: $required"
     done
