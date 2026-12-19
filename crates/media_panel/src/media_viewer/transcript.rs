@@ -1071,6 +1071,7 @@ impl MediaViewer {
             transcript_id,
             format: format.to_string(),
             layer_id,
+            tail_handle_secs: None,
         })
         .expect("EductExportRequest serializes");
         let task = invoker.invoke_tool(MEDIA_SERVER, "educt_export", args);

@@ -82,26 +82,6 @@ fn researcher_strike(
     })
 }
 
-/// Extend only the final derived render range by the optional handle.
-/// Semantic EDL word ranges and transcript timings are never touched.
-fn apply_tail_handle(
-    plan_secs: &mut [(f64, f64)],
-    handle: Option<f32>,
-) -> Result<(), McpToolError> {
-    let Some(handle) = handle else {
-        return Ok(());
-    };
-    if !handle.is_finite() || !(0.0..=5.0).contains(&handle) {
-        return Err(McpToolError::invalid_argument(
-            "tail_handle_secs must be finite and between 0 and 5 seconds",
-        ));
-    }
-    if let Some(last) = plan_secs.last_mut() {
-        last.1 += f64::from(handle);
-    }
-    Ok(())
-}
-
 /// The researcher-annotation kind of a stored layer, if it is one: a
 /// highlight (user researcher_annotation highlight layer — any entry count,
 /// preserving the list's original semantics) or a strike (user
@@ -435,6 +415,9 @@ struct OtioExportEffectiveParams<'a> {
     transcript_id: &'a str,
     edl_layer_id: &'a str,
     clips: usize,
+    /// The render-only tail handle the timeline carries, when the caller
+    /// supplied one; binds the export to the effective rendered timeline.
+    tail_handle_secs: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
@@ -2155,11 +2138,9 @@ impl MediaServer {
                     "EDL cuts the entire transcript — nothing to render",
                 ));
             }
-            let mut plan_secs: Vec<(f64, f64)> = plan_ms
-                .iter()
-                .map(|(start_ms, end_ms)| (*start_ms as f64 / 1000.0, *end_ms as f64 / 1000.0))
-                .collect();
-            apply_tail_handle(&mut plan_secs, tail_handle_secs)?;
+            let mut plan_secs = crate::transcript_select::clip_plan_secs(&plan_ms);
+            crate::transcript_select::extend_plan_tail_secs(&mut plan_secs, tail_handle_secs)
+                .map_err(|error| map_selection_error("tail handle", error))?;
 
             let media_path = bundle.audio_path.clone();
             crate::admit_media_source(&media_path).await?;
@@ -2202,7 +2183,7 @@ impl MediaServer {
     }
 
     #[tool(
-        description = "Publish a durable transcript document with stable export_id and provenance. SRT and WebVTT (word-level karaoke cues) and mapped corpus text use the timing-aligned working transcript; review_csv derives paragraph-block review flags from the latest speaker layer's stored confidences; highlights_csv and web_annotation (W3C Web Annotation JSON with position and quote selectors) anchor to immutable source words; otio serializes a named or latest EDL layer to OpenTimelineIO; unaligned corrected text remains exportable for search with an explicit no-range-mapping degradation. Documents stay outside the playable-media gallery."
+        description = "Publish a durable transcript document with stable export_id and provenance. SRT and WebVTT (word-level karaoke cues) and mapped corpus text use the timing-aligned working transcript; review_csv derives paragraph-block review flags from the latest speaker layer's stored confidences; highlights_csv and web_annotation (W3C Web Annotation JSON with position and quote selectors) anchor to immutable source words; otio serializes a named or latest EDL layer to OpenTimelineIO, and its optional tail_handle_secs (0-5) extends the final clip's end exactly as educt_render_edl does so the timeline matches the rendered media; unaligned corrected text remains exportable for search with an explicit no-range-mapping degradation. Documents stay outside the playable-media gallery."
     )]
     pub async fn educt_export(
         &self,
@@ -2210,6 +2191,7 @@ impl MediaServer {
             transcript_id,
             format,
             layer_id,
+            tail_handle_secs,
         }): Parameters<EductExportRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "educt_export", async {
@@ -2503,6 +2485,7 @@ impl MediaServer {
                         edl,
                         &summary.media_path,
                         &edl_record.id,
+                        tail_handle_secs,
                     )
                     .map_err(|error| map_selection_error("OTIO export", error))?;
                     let clips = timeline["tracks"]["children"]
@@ -2521,6 +2504,7 @@ impl MediaServer {
                         transcript_id: &transcript_id,
                         edl_layer_id: &edl_record.id,
                         clips,
+                        tail_handle_secs,
                     };
                     let content = serde_json::to_vec_pretty(&timeline).map_err(|error| {
                         McpToolError::internal(format!("serialize otio timeline: {error}"))
@@ -2752,29 +2736,6 @@ mod researcher_tests {
         let mut bundle = TranscriptBundle::new(path.into(), words.len() as f32, words.join(" "));
         bundle.words = crate::test_support::timed_words(words);
         bundle
-    }
-
-    #[test]
-    fn tail_handle_extends_only_the_final_render_range() {
-        let mut plan = vec![(1.0, 2.0), (3.0, 4.0)];
-        apply_tail_handle(&mut plan, Some(0.711)).expect("valid handle");
-        assert_eq!(plan[0], (1.0, 2.0), "earlier ranges stay untouched");
-        assert!(
-            (plan[1].1 - (4.0 + f64::from(0.711_f32))).abs() < 1e-9,
-            "only the final range moves: {plan:?}"
-        );
-
-        let before = plan.clone();
-        apply_tail_handle(&mut plan, None).expect("no handle is a no-op");
-        assert_eq!(plan, before);
-
-        for invalid in [-0.1, f32::NAN, 5.1] {
-            assert!(
-                apply_tail_handle(&mut plan, Some(invalid)).is_err(),
-                "{invalid} must be refused"
-            );
-        }
-        assert_eq!(plan, before, "a refused handle changes nothing");
     }
 
     /// The locate fixture: a 3-word source whose middle word expands to

@@ -196,7 +196,9 @@ for short informal recordings. Budget ~$0.02 per intake for the
    render as a PCM WAV cut on the sample (a PCM source keeps its bit depth);
    video renders as MP4 through one source-timeline filter graph, with audio
    and video snapped to the same frame boundary and padded to a common
-   segment duration so joins stay aligned.
+   segment duration so joins stay aligned. If the source timing cuts the
+   final audible word short, pass `tail_handle_secs` (0–5) to extend only
+   the final clip's end; the semantic EDL word ranges stay unchanged.
 
 ### Phase 4 — Verify and export
 
@@ -210,7 +212,9 @@ for short informal recordings. Budget ~$0.02 per intake for the
     `"corpus_text"` (for corpus ingestion — run `corpus_convert` →
     `corpus_chunk` → `corpus_embed` on the exported file), `"web_annotation"`
     (W3C Web Annotation JSON), or `"otio"` (OpenTimelineIO timeline from an
-    EDL layer).
+    EDL layer). For `"otio"`, pass the same `tail_handle_secs` the render
+    used, when any, so the exported timeline matches the rendered media; the
+    stored EDL layer and source transcript timings never change.
 
 ### Convergence
 

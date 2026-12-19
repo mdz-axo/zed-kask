@@ -515,6 +515,11 @@ pub struct EductExportRequest {
     /// formats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer_id: Option<String>,
+    /// The render-only tail handle to include in an "otio" timeline. When
+    /// omitted, the OTIO describes the semantic EDL ranges. Ignored by the
+    /// other formats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_handle_secs: Option<f32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

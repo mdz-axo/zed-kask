@@ -67,7 +67,9 @@ pub struct Edl {
 
 /// Named selection failures — every variant names the broken invariant
 /// (reject-with-named-reason; a failing EDL is never partially applied).
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+/// `PartialEq` only: the tail-handle variant carries an `f32`, so equality
+/// is partial (NaN is never equal to itself).
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum SelectionError {
     /// The transcript carries no word-level timings, so nothing can anchor.
     /// A named degradation — never an empty success.
@@ -95,6 +97,57 @@ pub enum SelectionError {
         start_ms: u64,
         end_ms: u64,
     },
+    /// A render-only tail handle outside the supported range.
+    #[error("tail handle must be finite and between 0 and 5 seconds, got {0}")]
+    InvalidTailHandle(f32),
+}
+
+/// Maximum render-only tail handle, in seconds.
+pub const MAX_TAIL_HANDLE_SECS: f32 = 5.0;
+
+/// Extend only the final derived render range by the optional handle.
+/// Semantic EDL word ranges and transcript timings are never touched.
+pub fn extend_plan_tail_secs(
+    plan_secs: &mut [(f64, f64)],
+    handle: Option<f32>,
+) -> Result<(), SelectionError> {
+    let Some(handle) = handle else {
+        return Ok(());
+    };
+    if !handle.is_finite() || !(0.0..=MAX_TAIL_HANDLE_SECS).contains(&handle) {
+        return Err(SelectionError::InvalidTailHandle(handle));
+    }
+    if let Some(last) = plan_secs.last_mut() {
+        last.1 += f64::from(handle);
+    }
+    Ok(())
+}
+
+/// Convert a millisecond clip plan to the seconds render plan shared by
+/// `educt_render_edl` and the OTIO export. One conversion point keeps the
+/// rendered media and the exported timeline on the same plan.
+pub fn clip_plan_secs(plan_ms: &[(u64, u64)]) -> Vec<(f64, f64)> {
+    plan_ms
+        .iter()
+        .map(|(start_ms, end_ms)| (*start_ms as f64 / 1000.0, *end_ms as f64 / 1000.0))
+        .collect()
+}
+
+/// Convert a seconds render plan back to the millisecond grid OTIO's
+/// RationalTime at rate 1000 expresses. Rounded, not truncated: the
+/// render's f64 seconds may sit a few ulps off the integer millisecond
+/// (e.g. 4.711 s), and the timeline must land on the same millisecond the
+/// render targets.
+pub fn clip_plan_ms(plan_secs: &[(f64, f64)]) -> Vec<(u64, u64)> {
+    plan_secs
+        .iter()
+        .map(|(start_secs, end_secs)| {
+            (
+                (start_secs * 1000.0).round() as u64,
+                (end_secs * 1000.0).round() as u64,
+            )
+        })
+        .collect()
 }
 
 /// Map a word range to its media time range `(start_ms, end_ms)`.
@@ -379,6 +432,36 @@ fn merge_adjacent(ranges: &[WordRange]) -> Vec<WordRange> {
 mod tests {
     use super::*;
     use crate::test_support::timed_words;
+
+    #[test]
+    fn tail_handle_extends_only_the_final_render_range() {
+        let mut plan = vec![(1.0, 2.0), (3.0, 4.0)];
+        extend_plan_tail_secs(&mut plan, Some(0.711)).expect("valid handle");
+        assert_eq!(plan[0], (1.0, 2.0), "earlier ranges stay untouched");
+        assert!(
+            (plan[1].1 - (4.0 + f64::from(0.711_f32))).abs() < 1e-9,
+            "only the final range moves: {plan:?}"
+        );
+
+        let before = plan.clone();
+        extend_plan_tail_secs(&mut plan, None).expect("no handle is a no-op");
+        assert_eq!(plan, before);
+
+        let plan_ms = vec![(0, 500), (2500, 4000)];
+        assert_eq!(
+            clip_plan_ms(&clip_plan_secs(&plan_ms)),
+            plan_ms,
+            "the shared conversions preserve the millisecond plan"
+        );
+
+        for invalid in [-0.1, f32::NAN, 5.1] {
+            assert!(
+                extend_plan_tail_secs(&mut plan, Some(invalid)).is_err(),
+                "{invalid} must be refused"
+            );
+        }
+        assert_eq!(plan, before, "a refused handle changes nothing");
+    }
 
     fn entry(start: usize, end: usize, op: EdlOp) -> EdlEntry {
         EdlEntry {
