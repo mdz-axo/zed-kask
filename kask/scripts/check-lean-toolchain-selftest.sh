@@ -32,12 +32,12 @@ else
 fi
 
 # Case 2: install.sh lost its guarded call sites → the count check fails.
-sed -i '/install_lean_toolchain || return 1/d' "$fixture/install.sh"
+sed -i -E '/^[[:space:]]*install_lean_toolchain([[:space:]]*\|\|[[:space:]]*return[[:space:]]+1)?[[:space:]]*$/d' "$fixture/install.sh"
 set +e
 out="$(bash "$fixture/check-lean-toolchain.sh" 2>&1)"
 rc=$?
 set -e
-if [ "$rc" -eq 0 ] || ! printf '%s\n' "$out" | grep -q "guarded install_lean_toolchain call sites moved"; then
+if [ "$rc" -eq 0 ] || ! printf '%s\n' "$out" | grep -q "install_lean_toolchain call sites moved"; then
   echo "FAIL (case 2 — broken call sites): rc=$rc, expected a named call-site failure"
   printf '%s\n' "$out" | tail -4
   failures=$((failures + 1))

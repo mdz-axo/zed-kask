@@ -239,13 +239,7 @@ Fagan, "Design and code inspections to reduce errors in program development," IB
    `checks_complete` is SM-2's actual boolean result, never model-typed.
    The reducer computes status only, not whether the evidence is true:
    - form: `(begin (define allowed (list "pass" "fail" "unknown" "blocked" "not_run")) (define valid (lambda (xs) (if (is_null xs) true (and (stringp (car xs)) (member (car xs) allowed) (valid (cdr xs)))))) (if (not (and (eq checks_complete true) (listp statuses) (= (length statuses) 20) (valid statuses))) "unknown" (cond ((member "fail" statuses) "fail") ((member "blocked" statuses) "blocked") ((member "unknown" statuses) "unknown") ((member "not_run" statuses) "not_run") (t "pass"))))`
-   - env:
-     ```json
-     {
-       "checks_complete": "<replace with the boolean returned by SM-2>",
-       "statuses": ["<replace with jq's complete status array from those same rows>"]
-     }
-     ```
+   - env: `{ "checks_complete": <bool>, "statuses": ["<status>"] }`
    - receipts:
      ```lisp-receipts
      {"gate":"SM-status","case":"all-pass","env":{"checks_complete":true,"statuses":["pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"pass"}
