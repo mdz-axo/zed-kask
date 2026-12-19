@@ -841,6 +841,32 @@ async fn video_fetch_rejects_unsafe_sources_before_downloader()
 }
 
 /// dcterms:identifier: `MediaServer::video_fetch`
+/// expect: Public HTTP is refused before the downloader starts.
+/// [P1] Motivating: The repaired argv must not silently drop the HTTPS-only source constraint.
+#[cfg(unix)]
+#[tokio::test]
+async fn video_fetch_rejects_public_http_before_downloader()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_env_lock, artifacts, _env, gallery_root, store, _driver, gallery) =
+        media_test_env().await?;
+    let marker = artifacts.path().join("downloader-started-public-http");
+    let script = format!("touch '{}'; exit 0", marker.display());
+    let runner = fake_ytdlp(artifacts.path(), &script)?;
+    let server = server_with_ytdlp(store, Some(gallery.id), gallery_root.path(), runner);
+
+    let error = server
+        .video_fetch(Parameters(VideoFetchRequest {
+            url: "http://93.184.216.34/video".into(),
+        }))
+        .await
+        .expect_err("public HTTP must be refused");
+
+    assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
+    assert!(!marker.exists(), "downloader started for public HTTP");
+    Ok(())
+}
+
+/// dcterms:identifier: `MediaServer::video_fetch`
 /// expect: Downloader failure or missing output leaves no file or database residue.
 /// [P1] Motivating: a failed fetch cannot masquerade as published user work.
 /// pre: yt-dlp either writes a partial file then fails or exits successfully without output.
@@ -4160,6 +4186,7 @@ async fn educt_render_edl_produces_a_clip_from_a_real_media_file()
         .educt_render_edl(Parameters(EductRenderEdlRequest {
             transcript_id: transcript_id.clone(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect("render succeeds");
@@ -4320,6 +4347,7 @@ async fn strike_annotation_renders_full_transcript_minus_the_strike()
         .educt_render_edl(Parameters(EductRenderEdlRequest {
             transcript_id: transcript_id.clone(),
             layer_id: Some(strike_id.clone()),
+            tail_handle_secs: None,
         }))
         .await
         .expect("the strike renders subtractively");
@@ -5250,6 +5278,7 @@ async fn educt_render_edl_without_an_edl_is_not_found() {
         .educt_render_edl(Parameters(crate::types::EductRenderEdlRequest {
             transcript_id,
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect_err("no EDL layer must be not-found");

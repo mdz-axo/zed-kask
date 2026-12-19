@@ -14,6 +14,10 @@ use tokio::process::Command;
 const DEFAULT_FFMPEG_TIMEOUT_SECS: u64 = 1800;
 /// Wall-clock ceiling for one ffprobe invocation (metadata/keyframe scans).
 const DEFAULT_FFPROBE_TIMEOUT_SECS: u64 = 60;
+/// Upper bound on ranges in one EDL filter graph. Each range contributes a
+/// trim/atrim/pad chain, so an unbounded plan would eventually exceed the
+/// OS's per-argument limit before ffmpeg could run.
+const MAX_TIME_PLAN_RANGES: usize = 256;
 
 fn env_timeout_secs(name: &str, default_secs: u64) -> u64 {
     match std::env::var(name) {
@@ -1005,6 +1009,130 @@ impl FfmpegRunner {
                 Ok((output, end_sec))
             }
         }
+    }
+
+    /// Render an ordered time plan in one ffmpeg filter graph. Every range
+    /// is trimmed from the same input timeline, audio and video are snapped
+    /// to the same frame boundary and padded to a common whole-frame segment
+    /// span, and the concat filter joins them before one encode. Independent
+    /// clip priming and per-stream duration rounding therefore cannot become
+    /// A/V offsets at the joins. This is the EDL render path; `clip` +
+    /// `concat` remains available for callers that explicitly want
+    /// stream-copy joins.
+    pub async fn render_time_plan_single_pass(
+        &self,
+        input: &str,
+        plan: &[(f64, f64)],
+        probe: &VideoProbeInfo,
+    ) -> Result<PathBuf, crate::MediaError> {
+        if !self.available {
+            return Err(crate::MediaError::FfmpegUnavailable);
+        }
+        if plan.is_empty() {
+            return Err(crate::MediaError::FfmpegFailed(
+                "time plan is empty — nothing to render".to_string(),
+            ));
+        }
+        if plan.len() > MAX_TIME_PLAN_RANGES {
+            return Err(crate::MediaError::FfmpegFailed(format!(
+                "time plan has {} ranges; the maximum is {MAX_TIME_PLAN_RANGES}",
+                plan.len()
+            )));
+        }
+        let has_audio = probe.has_audio_stream;
+        let fps = f64::from(probe.fps);
+        let frame_duration = if fps > 0.0 { 1.0 / fps } else { 0.0 };
+        let mut filter = String::new();
+        let mut concat_inputs = String::new();
+        for (index, &(start, end)) in plan.iter().enumerate() {
+            if !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start {
+                return Err(crate::MediaError::FfmpegFailed(format!(
+                    "invalid time-plan range {start}..{end}"
+                )));
+            }
+            // Both streams must occupy the same whole-frame segment span.
+            // Without this, concat advances video and audio by their own
+            // rounded durations and a one-frame offset appears at joins.
+            // Snap both streams to the same frame boundary: floor for the
+            // start (never clips a word onset), ceil for the end.
+            let requested = end - start;
+            let (video_trim, audio_trim, segment_duration) = if fps > 0.0 {
+                let start_frame = (start * fps).floor() as u64;
+                let end_frame = ((end * fps).ceil() as u64).max(start_frame + 1);
+                let snapped_start = start_frame as f64 / fps;
+                let snapped_end = end_frame as f64 / fps;
+                (
+                    format!("trim=start_frame={start_frame}:end_frame={end_frame}"),
+                    format!("atrim=start={snapped_start:.6}:end={snapped_end:.6}"),
+                    (end_frame - start_frame) as f64 / fps,
+                )
+            } else {
+                (
+                    format!("trim=start={start:.3}:end={end:.3}"),
+                    format!("atrim=start={start:.3}:end={end:.3}"),
+                    requested,
+                )
+            };
+            let video_pad = if frame_duration > 0.0 {
+                format!(",tpad=stop_mode=clone:stop_duration={frame_duration:.6}")
+            } else {
+                String::new()
+            };
+            filter.push_str(&format!(
+                "[0:v]{video_trim},setpts=PTS-STARTPTS{video_pad},trim=duration={segment_duration:.6},setpts=PTS-STARTPTS[v{index}];"
+            ));
+            concat_inputs.push_str(&format!("[v{index}]"));
+            if has_audio {
+                filter.push_str(&format!(
+                    "[0:a]{audio_trim},asetpts=PTS-STARTPTS,apad=whole_dur={segment_duration:.6},atrim=duration={segment_duration:.6},asetpts=PTS-STARTPTS[a{index}];"
+                ));
+                concat_inputs.push_str(&format!("[a{index}]"));
+            }
+        }
+        if has_audio {
+            filter.push_str(&format!(
+                "{concat_inputs}concat=n={}:v=1:a=1[vout][aout]",
+                plan.len()
+            ));
+        } else {
+            filter.push_str(&format!(
+                "{concat_inputs}concat=n={}:v=1:a=0[vout]",
+                plan.len()
+            ));
+        }
+        self.ensure_temp_dir()?;
+        let output = RollbackOwnedOutput::new(self.output_path("mp4"));
+        let mut command = self.ffmpeg_cmd();
+        command
+            .arg("-i")
+            .arg(input)
+            .arg("-filter_complex")
+            .arg(&filter)
+            .arg("-map")
+            .arg("[vout]");
+        if has_audio {
+            command.arg("-map").arg("[aout]");
+        }
+        for arg in clip_seek_reencode_video_args(&probe.codec) {
+            command.arg(arg);
+        }
+        if has_audio {
+            command.arg("-c:a").arg("aac");
+        }
+        command
+            .arg("-video_track_timescale")
+            .arg(CLIP_VIDEO_TRACK_TIMESCALE)
+            .arg(output.path());
+        Self::run_to_completion(command, "single-pass time plan").await?;
+        let output = output.commit();
+        tracing::info!(
+            target: "hkask.mcp.media.ffmpeg",
+            input = %input,
+            ranges = plan.len(),
+            output = %output.display(),
+            "Time plan rendered in one filter graph"
+        );
+        Ok(output)
     }
 
     /// The video clip: resolve the segment plan, then produce its segments
@@ -3075,5 +3203,236 @@ mod tests {
                 .expect_err("audio concat must surface injected failure"),
         )?;
         Ok(())
+    }
+
+    /// Read (video start, audio start, video duration, audio duration) from
+    /// the container. Used to test the EDL render's A/V timing, not just its
+    /// file existence.
+    async fn stream_timing(_ffmpeg: &FfmpegRunner, path: &std::path::Path) -> (f64, f64, f64, f64) {
+        let mut command = FfmpegRunner::ffprobe_cmd();
+        command
+            .arg("-v")
+            .arg("error")
+            .arg("-show_entries")
+            .arg("stream=codec_type,start_time,duration")
+            .arg("-of")
+            .arg("json")
+            .arg("-i")
+            .arg(path);
+        let output = FfmpegRunner::run_ffprobe_bounded(command, "sync test")
+            .await
+            .expect("ffprobe runs");
+        assert!(
+            output.status.success(),
+            "ffprobe failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+        let mut timing = (0.0, 0.0, 0.0, 0.0);
+        for stream in value["streams"].as_array().into_iter().flatten() {
+            let start = stream["start_time"]
+                .as_str()
+                .and_then(|raw| raw.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            let duration = stream["duration"]
+                .as_str()
+                .and_then(|raw| raw.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            match stream["codec_type"].as_str() {
+                Some("video") => {
+                    timing.0 = start;
+                    timing.2 = duration;
+                }
+                Some("audio") => {
+                    timing.1 = start;
+                    timing.3 = duration;
+                }
+                _ => {}
+            }
+        }
+        timing
+    }
+
+    /// Measure flash/blip marker times in a rendered fixture. Video markers
+    /// are full-frame white flashes (YAVG > 200); audio markers are 1 kHz
+    /// blips above -30 dB RMS, after EBU R37's concurrent flash/blip method.
+    async fn marker_times(
+        ffmpeg: &FfmpegRunner,
+        path: &std::path::Path,
+        stream: &str,
+        filter: &str,
+        key: &str,
+        threshold: f64,
+    ) -> Vec<f64> {
+        let mut command = ffmpeg.ffmpeg_cmd();
+        command.arg("-i").arg(path).arg("-map").arg(stream);
+        if stream.starts_with("0:v") {
+            command.arg("-vf").arg(filter);
+        } else {
+            command.arg("-af").arg(filter);
+        }
+        let output = command
+            .arg("-f")
+            .arg("null")
+            .arg("-")
+            .output()
+            .await
+            .expect("marker probe runs");
+        assert!(
+            output.status.success(),
+            "marker probe failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8_lossy(&output.stderr);
+        let mut current_time = None;
+        let mut times = Vec::new();
+        for line in text.lines() {
+            if let Some(at) = line.find("pts_time:") {
+                current_time = line[at + "pts_time:".len()..]
+                    .split_whitespace()
+                    .next()
+                    .and_then(|raw| raw.parse::<f64>().ok());
+            }
+            if let Some(at) = line.find(key) {
+                let value = line[at + key.len()..].trim().parse::<f64>();
+                if let (Ok(value), Some(time)) = (value, current_time)
+                    && value > threshold
+                {
+                    times.push(time);
+                }
+            }
+        }
+        times.sort_by(|a, b| a.partial_cmp(b).expect("finite marker times"));
+        let mut deduped: Vec<f64> = Vec::new();
+        for time in times {
+            if deduped
+                .last()
+                .is_none_or(|last| (time - *last).abs() > 0.05)
+            {
+                deduped.push(time);
+            }
+        }
+        deduped
+    }
+
+    /// Regression: an EDL time plan must not introduce a container-level
+    /// audio/video start or duration split. Before the single-pass path, the
+    /// clip-then-stream-copy route measured 23 ms on this fixture and 21 ms
+    /// on a real H.264/AAC source; this test guards the replacement.
+    #[tokio::test]
+    async fn edl_time_plan_keeps_av_streams_aligned() {
+        let ffmpeg = FfmpegRunner::detect();
+        if !ffmpeg.available {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = dir.path().join("sync-source.mp4");
+        let made = Command::new("ffmpeg")
+            .arg("-y")
+            .arg("-v")
+            .arg("error")
+            .arg("-f")
+            .arg("lavfi")
+            .arg("-i")
+            .arg("testsrc=duration=2:size=64x48:rate=30")
+            .arg("-f")
+            .arg("lavfi")
+            .arg("-i")
+            .arg(
+                "aevalsrc=if(between(t\\,0.5\\,0.533333)+between(t\\,1.5\\,1.533333)\\,sin(2*PI*1000*t)\\,0):sample_rate=48000:duration=2",
+            )
+            .arg("-vf")
+            .arg(
+                "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t\\,0.5\\,0.533333)+between(t\\,1.5\\,1.533333)'",
+            )
+            .arg("-c:v")
+            .arg("libx264")
+            .arg("-pix_fmt")
+            .arg("yuv420p")
+            .arg("-c:a")
+            .arg("aac")
+            .arg("-shortest")
+            .arg(&source)
+            .output()
+            .await
+            .expect("ffmpeg fixture runs");
+        assert!(
+            made.status.success(),
+            "fixture failed: {}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        let source = source.to_string_lossy().into_owned();
+        let (output, _format, _intermediates) = crate::assets::render_time_plan(
+            &ffmpeg,
+            &source,
+            &[(0.2, 0.8), (1.2, 1.8)],
+            false,
+            "sync test",
+        )
+        .await
+        .expect("time plan renders");
+        let (video_start, audio_start, video_duration, audio_duration) =
+            stream_timing(&ffmpeg, &output).await;
+        assert!(
+            (video_start - audio_start).abs() <= 0.01,
+            "stream starts differ: video {video_start:.6}, audio {audio_start:.6}"
+        );
+        assert!(
+            (video_duration - audio_duration).abs() <= 0.03,
+            "stream durations differ: video {video_duration:.6}, audio {audio_duration:.6}"
+        );
+
+        let flashes = marker_times(
+            &ffmpeg,
+            &output,
+            "0:v:0",
+            "signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG",
+            "lavfi.signalstats.YAVG=",
+            200.0,
+        )
+        .await;
+        let blips = marker_times(
+            &ffmpeg,
+            &output,
+            "0:a:0",
+            "asetnsamples=n=480:p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level",
+            "lavfi.astats.Overall.RMS_level=",
+            -30.0,
+        )
+        .await;
+        assert_eq!(flashes.len(), 2, "flash markers missing: {flashes:?}");
+        assert_eq!(blips.len(), 2, "blip markers missing: {blips:?}");
+        for (flash, blip) in flashes.iter().zip(&blips) {
+            assert!(
+                (flash - blip).abs() <= 0.02,
+                "flash {flash:.3}s and blip {blip:.3}s exceed the 20 ms test tolerance"
+            );
+        }
+        assert!(
+            (flashes[0] - 0.3).abs() <= 0.04 && (flashes[1] - 0.9).abs() <= 0.04,
+            "markers moved off their expected timeline: {flashes:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn time_plan_refuses_an_unbounded_filter_graph() {
+        let ffmpeg = FfmpegRunner::detect();
+        if !ffmpeg.available {
+            return;
+        }
+        let plan: Vec<(f64, f64)> = (0..=MAX_TIME_PLAN_RANGES)
+            .map(|index| {
+                let start = index as f64 * 0.1;
+                (start, start + 0.05)
+            })
+            .collect();
+        let error = ffmpeg
+            .render_time_plan_single_pass("unused", &plan, &probe_with_codec("h264"))
+            .await
+            .expect_err("oversized plan must be refused before ffmpeg runs");
+        assert!(
+            error.to_string().contains("the maximum is 256"),
+            "unexpected error: {error}"
+        );
     }
 }

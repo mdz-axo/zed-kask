@@ -82,6 +82,26 @@ fn researcher_strike(
     })
 }
 
+/// Extend only the final derived render range by the optional handle.
+/// Semantic EDL word ranges and transcript timings are never touched.
+fn apply_tail_handle(
+    plan_secs: &mut [(f64, f64)],
+    handle: Option<f32>,
+) -> Result<(), McpToolError> {
+    let Some(handle) = handle else {
+        return Ok(());
+    };
+    if !handle.is_finite() || !(0.0..=5.0).contains(&handle) {
+        return Err(McpToolError::invalid_argument(
+            "tail_handle_secs must be finite and between 0 and 5 seconds",
+        ));
+    }
+    if let Some(last) = plan_secs.last_mut() {
+        last.1 += f64::from(handle);
+    }
+    Ok(())
+}
+
 /// The researcher-annotation kind of a stored layer, if it is one: a
 /// highlight (user researcher_annotation highlight layer — any entry count,
 /// preserving the list's original semantics) or a strike (user
@@ -2096,13 +2116,14 @@ impl MediaServer {
     }
 
     #[tool(
-        description = "Render a stored EDL layer to one canonical durable gallery media asset: word ranges map to time ranges, ffmpeg clips and joins them, and temporary clips are removed. Audio sources publish a PCM WAV cut on the sample (a PCM source keeps its sample format; other codecs decode to 16-bit); other sources publish MP4, stream-copied where the cut falls on keyframes. Defaults to the latest EDL layer."
+        description = "Render a stored EDL layer to one canonical durable gallery media asset: word ranges map to time ranges and video renders in one source-timeline filter graph so audio and video stay aligned. Audio sources publish a PCM WAV cut on the sample (a PCM source keeps its sample format; other codecs decode to 16-bit). Optional tail_handle_secs (0-5) extends only the final clip's end for an audible word the source timing cuts short. Defaults to the latest EDL layer."
     )]
     pub async fn educt_render_edl(
         &self,
         Parameters(EductRenderEdlRequest {
             transcript_id,
             layer_id,
+            tail_handle_secs,
         }): Parameters<EductRenderEdlRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "educt_render_edl", async {
@@ -2134,10 +2155,11 @@ impl MediaServer {
                     "EDL cuts the entire transcript — nothing to render",
                 ));
             }
-            let plan_secs: Vec<(f64, f64)> = plan_ms
+            let mut plan_secs: Vec<(f64, f64)> = plan_ms
                 .iter()
                 .map(|(start_ms, end_ms)| (*start_ms as f64 / 1000.0, *end_ms as f64 / 1000.0))
                 .collect();
+            apply_tail_handle(&mut plan_secs, tail_handle_secs)?;
 
             let media_path = bundle.audio_path.clone();
             crate::admit_media_source(&media_path).await?;
@@ -2730,6 +2752,29 @@ mod researcher_tests {
         let mut bundle = TranscriptBundle::new(path.into(), words.len() as f32, words.join(" "));
         bundle.words = crate::test_support::timed_words(words);
         bundle
+    }
+
+    #[test]
+    fn tail_handle_extends_only_the_final_render_range() {
+        let mut plan = vec![(1.0, 2.0), (3.0, 4.0)];
+        apply_tail_handle(&mut plan, Some(0.711)).expect("valid handle");
+        assert_eq!(plan[0], (1.0, 2.0), "earlier ranges stay untouched");
+        assert!(
+            (plan[1].1 - (4.0 + f64::from(0.711_f32))).abs() < 1e-9,
+            "only the final range moves: {plan:?}"
+        );
+
+        let before = plan.clone();
+        apply_tail_handle(&mut plan, None).expect("no handle is a no-op");
+        assert_eq!(plan, before);
+
+        for invalid in [-0.1, f32::NAN, 5.1] {
+            assert!(
+                apply_tail_handle(&mut plan, Some(invalid)).is_err(),
+                "{invalid} must be refused"
+            );
+        }
+        assert_eq!(plan, before, "a refused handle changes nothing");
     }
 
     /// The locate fixture: a 3-word source whose middle word expands to
@@ -3656,6 +3701,7 @@ mod researcher_tests {
             .educt_render_edl(Parameters(crate::types::EductRenderEdlRequest {
                 transcript_id: summary.id.clone(),
                 layer_id: Some(record.id),
+                tail_handle_secs: None,
             }))
             .await
             .expect_err("an all-cut EDL must refuse to render");

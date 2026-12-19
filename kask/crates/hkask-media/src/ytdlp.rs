@@ -46,6 +46,7 @@ pub fn candidate_is_preferred(candidate: &[u64], current: &[u64]) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum YtDlpIssue {
     MissingJavascriptRuntime,
+    CliUsage,
     ExtractorFailure,
     AuthorizationFailure,
     UnavailableVideo,
@@ -57,6 +58,9 @@ impl YtDlpIssue {
         match self {
             Self::MissingJavascriptRuntime => {
                 "yt-dlp completed without a supported JavaScript runtime; install a supported runtime such as Deno or Node.js because some formats may be missing"
+            }
+            Self::CliUsage => {
+                "yt-dlp rejected zed-kask's command-line arguments; this is a local media-producer integration defect, not a source access failure — rebuild or update the media producer"
             }
             Self::ExtractorFailure => {
                 "yt-dlp could not extract this platform page; update yt-dlp and retry"
@@ -79,7 +83,12 @@ pub fn classify_stderr(stderr: &str) -> Option<YtDlpIssue> {
     if normalized.trim().is_empty() {
         return None;
     }
-    if normalized.contains("no supported javascript runtime")
+    if normalized.contains("no such option")
+        || normalized.contains("unrecognized arguments")
+        || normalized.contains("usage: yt-dlp")
+    {
+        Some(YtDlpIssue::CliUsage)
+    } else if normalized.contains("no supported javascript runtime")
         || normalized.contains("javascript runtime")
             && normalized.contains("formats may be missing")
     {
@@ -135,6 +144,11 @@ mod tests {
             (
                 "ERROR: Unable to extract player response",
                 YtDlpIssue::ExtractorFailure,
+            ),
+            (
+                "Usage: yt-dlp [OPTIONS] URL [URL...]\n\
+                 yt-dlp: error: no such option: --proto",
+                YtDlpIssue::CliUsage,
             ),
         ] {
             assert_eq!(classify_stderr(stderr), Some(issue));

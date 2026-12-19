@@ -878,28 +878,34 @@ fn infer_image_dimensions_from_path(path: &std::path::Path) -> (u32, u32) {
 }
 
 /// Render an ordered time plan `(start_sec, end_sec)` from `media_path` into a
-/// single temporary media file (WAV for audio-only sources, MP4 otherwise),
-/// tracking every intermediate clip for cleanup.
+/// single temporary media file: video uses one source-timeline filter graph;
+/// audio-only sources use trimmed PCM clips and a sample-accurate concat.
+/// Tracks every intermediate clip for cleanup.
 pub(crate) async fn render_time_plan(
     ffmpeg: &crate::video::FfmpegRunner,
     media_path: &str,
     plan_secs: &[(f64, f64)],
-    audio: bool,
+    audio_only: bool,
     label: &'static str,
 ) -> Result<(std::path::PathBuf, LocalMediaFormat, ScratchIntermediates), McpToolError> {
     let mut intermediates = ScratchIntermediates::new(label);
+    // Independent clip encodes plus stream-copy concat let AAC priming and
+    // per-stream duration rounding accumulate into audible/visible join
+    // offsets, so video stays on the single-pass path.
+    if !audio_only {
+        let probe = ffmpeg.probe(media_path).await.map_err(map_media_error)?;
+        let output = ffmpeg
+            .render_time_plan_single_pass(media_path, plan_secs, &probe)
+            .await
+            .map_err(map_media_error)?;
+        return Ok((output, LocalMediaFormat::Mp4, intermediates));
+    }
     let mut clip_paths: Vec<std::path::PathBuf> = Vec::with_capacity(plan_secs.len());
     for &(start_sec, end_sec) in plan_secs {
-        let clipped = if audio {
-            ffmpeg
-                .audio_trim(media_path, start_sec as f32, end_sec as f32)
-                .await
-        } else {
-            ffmpeg
-                .clip(media_path, start_sec as f32, end_sec as f32)
-                .await
-        }
-        .map_err(map_media_error)?;
+        let clipped = ffmpeg
+            .audio_trim(media_path, start_sec as f32, end_sec as f32)
+            .await
+            .map_err(map_media_error)?;
         intermediates.track(clipped.clone());
         clip_paths.push(clipped);
     }
@@ -912,24 +918,12 @@ pub(crate) async fn render_time_plan(
             .iter()
             .map(|path| path.to_string_lossy().into_owned())
             .collect::<Vec<_>>();
-        if audio {
-            ffmpeg
-                .audio_concat(&clip_sources)
-                .await
-                .map_err(map_media_error)?
-        } else {
-            ffmpeg
-                .concat(&clip_sources)
-                .await
-                .map_err(map_media_error)?
-        }
+        ffmpeg
+            .audio_concat(&clip_sources)
+            .await
+            .map_err(map_media_error)?
     };
-    let format = if audio {
-        LocalMediaFormat::Wav
-    } else {
-        LocalMediaFormat::Mp4
-    };
-    Ok((output, format, intermediates))
+    Ok((output, LocalMediaFormat::Wav, intermediates))
 }
 
 #[cfg(test)]

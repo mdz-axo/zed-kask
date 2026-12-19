@@ -1196,6 +1196,7 @@ impl MediaViewer {
                 serde_json::to_value(hkask_media::wire::EductRenderEdlRequest {
                     transcript_id,
                     layer_id: Some(edl_id),
+                    tail_handle_secs: None,
                 })
                 .expect("EductRenderEdlRequest serializes"),
             );
