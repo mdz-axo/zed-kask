@@ -18,7 +18,7 @@
 
 // expectation-contract: curator-tool-behavior
 // contract-source: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs
-// contract-sha256: 6fe2eab5ee9d44a930e470d643295b05d97c9fb6b16594c2be0711104bb229cf
+// contract-sha256: 4601f64edcba7a0b9335d22f3f6d290b834e55e37d0972d3a9531bd71caed6d1
 // expectation: Curator MCP tools preserve their public JSON envelopes, error kinds, and durable memory/regulation semantics through the Parameters<T> seam.
 // falsifier: A tool response, error kind, persisted memory row, or regulation record changes without an authorized contract update.
 // oracle: Real in-memory SqliteDriver and RegulationArchive state plus parsed tool envelopes, independent of handler internals.
