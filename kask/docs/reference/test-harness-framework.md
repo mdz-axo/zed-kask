@@ -996,18 +996,18 @@ The combined panel and GPUI runs were then executed successfully:
 |---|---|
 | `ZED_HEADLESS=1 cargo nextest run -p kanban_panel -p scenarios_panel -p media_panel -p nostr_panel -p hkask-tool-invoker -p hkask-panel-ui --lib --all-features --no-fail-fast --no-tests auto` | **368 passed**, 0 skipped |
 | `ZED_HEADLESS=1 cargo nextest run -p gpui --lib --all-features --no-fail-fast --no-tests auto` | **1503 passed**, 7 skipped |
+| `bash kask/scripts/test --summary-json /tmp/zk-mistral-final-kask-last.json` | **4758 passed** (1 leaky), 5 skipped, exit 0 |
 
-The full-kask run is **not claimed** in this pass: `bash kask/scripts/test
---summary-json /tmp/zk-mistral-final3-kask.json` (and one retry) stopped in
-compilation because concurrent `hkask-mcp-curator` edits left the tree
-inconsistent — first constant/partial-move errors, then
-`McpToolError::kind()` calls after the error API changed. These are not this
-thread's edits, and the moving target was not modified. The bridge test was
-also concurrently renamed to `gemba_walk_board_real_tests.rs`; its split
-cases are present in the shared tree but are not in this thread's commit.
-The documentation gates are affected by the concurrent new document and
-kask-bridge rename. The targeted and panel/GPUI results above are not a
-substitute for the blocked full-kask evidence.
+Earlier full-kask attempts stopped in compilation because concurrent
+`hkask-mcp-curator` edits left the tree inconsistent — first
+constant/partial-move errors, then `McpToolError::kind()` calls after the
+error API changed. Those edits settled before the final run above; they
+were never modified by this thread. The bridge test was concurrently
+renamed to `gemba_walk_board_real_tests.rs`; its split cases are present in
+the shared tree but are not in this thread's commit. The documentation
+gates remain affected by the concurrent new document and kask-bridge
+rename, so their final full-tree state is recorded separately rather than
+claimed from this thread's subset.
 
 ## 8. Residual gaps, operator decisions, and next action
 
