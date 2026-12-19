@@ -1217,17 +1217,33 @@ dependencies = [
 name = "ardia_browser"
 version = "0.42.3"
 dependencies = [
+ "agent",
+ "agent-client-protocol",
+ "agent_ui",
  "anyhow",
  "ardia-app",
  "ardia-engine",
  "ardia-state",
  "ardia-ui",
+ "base64 0.22.1",
  "fs",
+ "futures 0.3.34",
  "gpui",
+ "html_to_markdown",
+ "image",
+ "language_model",
+ "linkify",
+ "log",
  "project",
+ "pulldown-cmark 0.13.6",
+ "schemars 1.0.4",
+ "serde",
+ "serde_json",
  "settings",
  "theme",
  "theme_settings",
+ "ui",
+ "url",
  "workspace",
 ]
 

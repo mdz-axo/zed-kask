@@ -13,17 +13,34 @@ path = "src/ardia_browser.rs"
 doctest = false
 
 [dependencies]
+agent.workspace = true
+agent-client-protocol.workspace = true
+agent_ui.workspace = true
 anyhow.workspace = true
 ardia-app.workspace = true
 ardia-engine.workspace = true
 ardia-state.workspace = true
 ardia-ui.workspace = true
+base64.workspace = true
+futures.workspace = true
 gpui.workspace = true
+html_to_markdown.workspace = true
+linkify.workspace = true
+log.workspace = true
+pulldown-cmark.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ui.workspace = true
+url.workspace = true
 workspace.workspace = true
 
 [dev-dependencies]
+agent_ui = { workspace = true, features = ["test-support"] }
 fs = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
+image = { workspace = true }
+language_model = { workspace = true, features = ["test-support"] }
 project = { workspace = true, features = ["test-support"] }
 settings = { workspace = true, features = ["test-support"] }
 theme = { workspace = true }
