@@ -896,8 +896,9 @@ verify_installation() {
 
     # Corpus registrations — the shared generation predicate checks every
     # registered file, metadata hash, commit/receipt schema, and any available
-    # live database digest. A failed or skipped stage never reports [installed]:
-    # the product install (editor + MCP servers) remains non-fatal by design.
+    # live database digest. A failed or skipped stage never reports [installed].
+    # Legacy multi-part bundles without a whole-database digest also report
+    # [skipped], because runtime admission fails them closed pending re-export.
     local corpus_registry="$HKASK_SOURCE_DIR/$CORPUS_REGISTRY_RELATIVE"
     local c_bundle_list="" c_enumeration_ok=false
     if [ -d "$corpus_registry" ]; then
@@ -905,7 +906,7 @@ verify_installation() {
             if c_bundle_list=$(sort <<< "$c_bundle_list"); then
                 c_enumeration_ok=true
             else
-                log "[skipped] Corpus bundle enumeration failed: $corpus_registry"
+                log "[skipped] Corpus bundle sort failed: $corpus_registry"
             fi
         else
             log "[skipped] Corpus bundle enumeration failed: $corpus_registry"
@@ -933,6 +934,10 @@ verify_installation() {
             fi
             if ! c_bundle_db_digest="$(corpus_bundle_database_digest "$c_bundle")"; then
                 log "[skipped] Corpus registration: $c_sid has an invalid bundle database digest"
+                continue
+            fi
+            if [ -z "$c_bundle_db_digest" ]; then
+                log "[skipped] Corpus registration: $c_sid has no whole-database digest; runtime admission requires re-export"
                 continue
             fi
             if corpus_generation_current "$c_sid" "$c_bundle" "$c_bundle_db_digest"; then

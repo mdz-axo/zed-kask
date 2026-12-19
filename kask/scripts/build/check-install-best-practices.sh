@@ -1198,7 +1198,8 @@ printf '{"source_id":"verify-source"}\n' \
 run_verify_corpus_probe() {
     # eval reads corpus_status through Bash dynamic scope, not a static reference.
     # shellcheck disable=SC2034
-    local corpus_status="$1" generation_result="$2" find_result="${3:-0}"
+    local corpus_status="$1" generation_result="$2" find_result="${3:-0}" sort_result="${4:-0}"
+    local digest_output="${5-0000000000000000000000000000000000000000000000000000000000000000}"
     local HKASK_SOURCE_DIR="$verify_source"
     log() { printf '%s\n' "$1"; }
     corpus_registered_field() {
@@ -1207,6 +1208,7 @@ run_verify_corpus_probe() {
     }
     corpus_bundle_database_digest() {
         printf 'digest\n' >> "$sandbox/verify-helper-called"
+        printf '%s\n' "$digest_output"
         return 0
     }
     corpus_generation_current() {
@@ -1219,6 +1221,13 @@ run_verify_corpus_probe() {
             return "$find_result"
         fi
         command find "$@"
+    }
+    sort() {
+        if [ "$sort_result" -ne 0 ]; then
+            printf 'injected registry sort failure\n' >&2
+            return "$sort_result"
+        fi
+        command sort "$@"
     }
     eval "$verify_block"
 }
@@ -1235,6 +1244,12 @@ if ! grep -q "\[installed\] Corpus registration: verify-source" <<<"$out"; then
     fail "B16: current generation was not reported as installed: $out"
 fi
 rm -f "$sandbox/verify-helper-called"
+out="$(run_verify_corpus_probe ok 0 0 0 "")"
+if ! grep -q "\[skipped\].*no whole-database digest" <<<"$out" \
+    || grep -q "\[installed\]" <<<"$out"; then
+    fail "B16: legacy multi-part generation was reported as runtime-admissible: $out"
+fi
+rm -f "$sandbox/verify-helper-called"
 out="$(run_verify_corpus_probe ok 2)"
 if ! grep -q "\[skipped\] Corpus registration could not be evaluated: verify-source" <<<"$out" \
     || grep -q "\[installed\]" <<<"$out"; then
@@ -1248,6 +1263,15 @@ set -e
 if ! grep -q "\[skipped\] Corpus bundle enumeration failed" <<<"$out" \
     || grep -q "\[installed\]" <<<"$out"; then
     fail "B16: registry enumeration failure was not reported: $out"
+fi
+rm -f "$sandbox/verify-helper-called"
+set +e
+out="$(run_verify_corpus_probe ok 0 0 1)"
+rc=$?
+set -e
+if ! grep -q "\[skipped\] Corpus bundle sort failed" <<<"$out" \
+    || grep -q "\[installed\]" <<<"$out"; then
+    fail "B16: registry sort failure was not reported distinctly: $out"
 fi
 
 # --- B17. Corpus publishers honor the manifest lock ---------------------------
@@ -1595,6 +1619,23 @@ if [ "$rc" -eq 0 ]; then
 fi
 if ! grep -q "could not enumerate corpus bundles" <<<"$out"; then
     fail "B23: registry enumeration failure was not named: $out"
+fi
+
+# shellcheck disable=SC2329
+sort() {
+    echo "injected registry sort failure" >&2
+    return 1
+}
+set +e
+out="$(install_corpus_bundles 2>&1)"
+rc=$?
+set -e
+unset -f sort
+if [ "$rc" -eq 0 ]; then
+    fail "B23: registry sort failure returned success"
+fi
+if ! grep -q "could not sort corpus bundle enumeration" <<<"$out"; then
+    fail "B23: registry sort failure was not named: $out"
 fi
 
 source_dir_before="$HKASK_SOURCE_DIR"
