@@ -1080,6 +1080,49 @@ toolchain, primitives, skill-review instruments), and `kask-tests`
 the thread's media/harness edits and are not hidden by the successful
 panel lane.
 
+### 7.10 Gate repair and push boundary
+
+The remaining gate failures were reduced to three mechanical repairs:
+`skill-maintenance` now declares an inline env schema the pinned-form parser
+can bind, the curated retirement record includes `algedonic-review` after
+the Gemba Walk rename, and the Lean installer selftest removes both plain
+and guarded call-site spellings while matching the gate's current failure
+text. `pinned_gate_forms_resolve_every_symbol`,
+`check-primitives-selftest.sh`, `check-skill-review-instruments-selftest.sh`,
+`check-lean-toolchain-selftest.sh`, `check-test-contract-freshness.sh`,
+`check-skill-crossrefs.sh`, and the docs gates pass locally. The curator
+contract hash was refreshed only after matching the historical source blob
+and confirming that the sole change was a rename comment.
+
+GitHub Actions run 50523745697 on `main` completed `panel-tests`,
+`zed-check`, and `lean-spec-pins` successfully; the overall run still fails
+`check` (cargo-deny advisories and the 4251-cluster duplication baseline),
+`gate-selftests`, and two kask tests that pass locally after the repairs
+above. The duplication count with this thread's `.rs` paths replaced by
+pre-thread blobs was 4261, so the 4251 breach is attributed to concurrent
+files and the baseline was not bumped.
+
+The normal push then reached only one blocker: the pre-push hook evaluates
+an export of the commit, and 14 `@sym` citations in
+`skills-and-composition.md` and `loop-register.md` resolve against the
+working tree's uncommitted `crates/zed/src/main.rs` but not against the
+committed export. The local gate passes because those concurrent edits are
+present; the export cannot see them. The two docs and `crates/zed/src/main.rs`
+are left for their owning session. The operator choices are to wait for
+that work to commit and push normally, or explicitly authorize `--no-verify`
+for this known concurrent-only drift.
+
+Validation after the repairs:
+
+| Command | Observed result |
+|---|---|
+| `bash kask/scripts/test --summary-json /tmp/zk-residual2-kask-final.json` | **4773 passed**, 5 skipped, exit 0 |
+| Combined panel nextest command | **368 passed** |
+| `check-primitives-selftest.sh`, `check-skill-review-instruments-selftest.sh`, `check-lean-toolchain-selftest.sh`, `check-test-contract-freshness.sh`, `check-skill-crossrefs.sh` | pass |
+| Docs gates (`check-docs-count-gate.sh`, citations, drift, anchors) | pass in the working tree |
+| `pinned_gate_forms_resolve_every_symbol` | 1 passed |
+| GitHub run 50523745697 `panel-tests`, `zed-check`, `lean-spec-pins` | success |
+
 ## 8. Residual gaps, operator decisions, and next action
 
 ### 8.1 Reference-model and ontology rulings requested
