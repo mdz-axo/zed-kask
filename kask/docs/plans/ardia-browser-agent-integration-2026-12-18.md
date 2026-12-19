@@ -2,7 +2,7 @@
 title: "Ardia Browser Agent Integration — Option A Findings and Recommendations"
 audience: [operators, architects, developers, agents]
 last_updated: 2026-12-19
-version: "1.3.0"
+version: "1.4.0"
 status: "Proposed"
 domain: "Ardia / native agent integration"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -661,6 +661,72 @@ not complete Draft 2020-12 schema validation, example-instance validation,
 independent review, or execution of those acceptance cases. This report is
 updated but **corpus-wide documentation verification remains incomplete/red**;
 no EVAL, TB/dependent GATES or implementation authorization is inferred.
+
+### Post-rebuild landing and route-source follow-up — 2026-12-19
+
+The source fixes are present at `208924e64f`; the current tracking ref agrees.
+A fresh string-error gate and citation-drift gate both returned rc=0 (zero symbol
+mismatches; shifted/ambiguous warnings remain). Editor executable modification
+and process-start times postdate that commit, corroborating the operator's
+rebuild/restart. This is **not exact binary-to-source or loaded-engine proof**;
+Curator child-store readiness likewise does not establish browser readiness.
+The earlier failed-check tables above remain historical observations, not the
+current status of the repaired string-error/citation-drift classes.
+
+The bounded source follow-up is retained at:
+
+`/home/mdz-axolotl/Documents/zk-data/skills/gradient-hunter/2026-12-19-ardia-r1-route-source/report.md`
+
+- **Producer and callback lifetime:** two new production files match the existing
+  pinned tree. `ac_engine.cc`'s [ordinary reply serialization](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/engine/chromium/src/chrome/browser/ardia/ac_engine.cc#L32-L106)
+  constructs JSON and passes a temporary string's C pointer to the callback;
+  no R1 whole-reply cap is visible there. The bounded first receiver must run
+  synchronously while that pointer is valid, not retain it for later checking.
+- **Profile argument is not a snapshot capability:** pinned
+  [AC_ARGS_CALL](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/engine/chromium/src/chrome/browser/ardia/ac_engine.h#L25-L49)
+  constructs ArgsCall without the supplied profile path, and TabWithId globally
+  resolves numeric session-tab IDs
+  ([lookup body](https://github.com/ardia-browser/ardia/blob/9bba5d7d248be7a3733acef21f3f3f218c64a5e5/engine/chromium/src/chrome/browser/ardia/ac_engine.cc#L258-L272)).
+  The snapshot uses that route at
+  `vendor/ardia/engine/chromium/src/chrome/browser/ardia/ac_cli_tab_ops_calls.cc:20-23`.
+  Complete host-owned tab/profile/incarnation witnesses remain required; no
+  runtime cross-profile exploit or claim about every service is implied.
+- **Open:** `NewTab` has explicit profile and required-profile fields at
+  `vendor/ardia/crates/ardia-state/src/actions/action.rs:39-54`, but its handler
+  can fall back to the window profile at
+  `vendor/ardia/crates/ardia-state/src/actions/tab_ops.rs:15-39`. A supplied
+  profile alone is not fail-closed isolation, nor does state insertion prove
+  native engine creation or D7 enforcement.
+- **Close:** `dispatch_action` returns a default successful outcome while a
+  before-unload close is pending at
+  `vendor/ardia/crates/ardia-app/src/coordinator.rs:1844-1849`. Deferred close
+  work and re-dispatch at
+  `vendor/ardia/crates/ardia-app/src/coordinator/closing.rs:213-274` and
+  `vendor/ardia/crates/ardia-app/src/coordinator/closing.rs:374-405` need
+  effect-boundary authority/cancellation mapping. Final-tab handling can create
+  a replacement tab or take window/profile branches at
+  `vendor/ardia/crates/ardia-state/src/actions/closing.rs:786-819`.
+  Neither dispatch acknowledgement nor a chosen close flag proves the required
+  close receipt or absence of other effects.
+- **Read:** current Murmur capture calls `Runtime.evaluate` and then a screenshot
+  at `crates/ardia_browser/src/murmur.rs:79-145`; its DOM check follows clone/
+  outerHTML materialization at `crates/ardia_browser/src/murmur.rs:201-215`.
+  Do not call that combined operation as R1 read. An adequate separately reviewed
+  text-only route is still unestablished; fixed internal capture and exposing
+  arbitrary model evaluation are not identical, but this source observation
+  authorizes neither a CDP route nor screenshot work.
+
+The approved package, reviewed candidate and original envelope remain unchanged.
+These source findings establish no new EVAL/TB score or PF-AX/GATES pass and
+provide no authorization for adoption, T01, source implementation, builds,
+browser/fixture execution or provider review/scoring. A separately requested
+documentation-only commit does not change those boundaries.
+The same run's `mechanism-proposal.md` now specifies the bounded
+producer/receiver, target witness, deferred-close context and text-only route
+contracts for review. It is not a wrapper-only readiness claim or an adopted
+candidate revision. Strict D4, separate profiles, fresh confirmations,
+no restart adoption and CP3/CP4 remain binding. Concurrent media-panel test edits
+were observed and left untouched.
 
 ## 7. Implementation sequence and evidence owners
 
