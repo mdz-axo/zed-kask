@@ -119,8 +119,28 @@ fn build_application() -> Application {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod ardia_launch;
+
+pub struct HostedStartup {
+    args: Args,
+}
+
+/// Prepare custom paths before the engine host opens any browser storage.
+pub fn prepare_hosted_startup() -> anyhow::Result<HostedStartup> {
+    #[cfg(target_os = "linux")]
+    let arguments = ardia_launch::hosted_arguments()?;
+    #[cfg(not(target_os = "linux"))]
+    let arguments = [std::ffi::OsString::from("zed-kask")];
+    let args = Args::try_parse_from(arguments)?;
+    if let Some(directory) = args.user_data_dir.as_deref() {
+        paths::set_custom_data_dir(directory);
+    }
+    Ok(HostedStartup { args })
+}
+
 thread_local! {
-    static HOSTED_APPLICATION: RefCell<Option<(Application, ArdiaBrowserHost)>> =
+    static HOSTED_APPLICATION: RefCell<Option<(Application, ArdiaBrowserHost, HostedStartup)>> =
         const { RefCell::new(None) };
     static HOSTED_APPLICATION_HANDLE: RefCell<Option<ApplicationHandle>> =
         const { RefCell::new(None) };
@@ -129,9 +149,9 @@ thread_local! {
 /// Runs zed-kask inside the Ardia engine process. The caller owns the engine's
 /// native application/loop and supplies the browser host; the returned
 /// `ApplicationHandle` stays alive in this thread until `stop_hosted`.
-pub fn run_hosted(application: Application, browser: ArdiaBrowserHost) {
+pub fn run_hosted(application: Application, browser: ArdiaBrowserHost, startup: HostedStartup) {
     HOSTED_APPLICATION.with(|slot| {
-        *slot.borrow_mut() = Some((application, browser));
+        *slot.borrow_mut() = Some((application, browser, startup));
     });
     run(true);
 }
@@ -334,10 +354,13 @@ pub fn run(hosted: bool) {
     #[cfg(unix)]
     util::prevent_root_execution();
 
-    let args = if hosted {
-        Args::parse_from(["zed-kask"])
+    let (hosted_app, hosted_browser, args) = if hosted {
+        let (app, browser, startup) = HOSTED_APPLICATION
+            .with(|slot| slot.borrow_mut().take())
+            .expect("run_hosted supplies the engine application and browser");
+        (Some(app), Some(browser), startup.args)
     } else {
-        Args::parse()
+        (None, None, Args::parse())
     };
 
     #[cfg(feature = "memory-audit")]
@@ -408,7 +431,11 @@ pub fn run(hosted: bool) {
     let audit_workspace: Option<String> = None;
 
     let restart_arguments = if let Some(directory) = args.user_data_dir.as_deref() {
-        let directory = paths::set_custom_data_dir(directory);
+        let directory = if hosted {
+            paths::data_dir()
+        } else {
+            paths::set_custom_data_dir(directory)
+        };
         vec![
             std::ffi::OsString::from("--user-data-dir"),
             directory.as_os_str().to_owned(),
@@ -513,23 +540,21 @@ pub fn run(hosted: bool) {
     #[cfg(windows)]
     check_for_conpty_dll();
 
-    let (app, hosted_browser) = if hosted {
-        let (app, browser) = HOSTED_APPLICATION
-            .with(|slot| slot.borrow_mut().take())
-            .expect("run_hosted supplies the engine application and browser");
-        (
-            app.with_assets(Assets)
-                .with_restart_arguments(restart_arguments),
-            Some(browser),
-        )
-    } else {
-        (
-            build_application()
-                .with_assets(Assets)
-                .with_restart_arguments(restart_arguments),
-            None,
-        )
-    };
+    #[cfg(target_os = "linux")]
+    if !hosted && audit_workspace.is_none() {
+        if let Err(error) =
+            ardia_launch::exec(&std::env::args_os().collect::<Vec<_>>(), paths::data_dir())
+        {
+            eprintln!("Cannot start the Ardia-hosted editor: {error:#}");
+            process::exit(1);
+        }
+        return;
+    }
+
+    let app = hosted_app
+        .unwrap_or_else(build_application)
+        .with_assets(Assets)
+        .with_restart_arguments(restart_arguments);
 
     let app_db = db::AppDatabase::new();
     let system_id = app.background_executor().spawn(system_id());
@@ -629,6 +654,10 @@ pub fn run(hosted: bool) {
 
     let on_launch = move |cx: &mut App| {
         if let Some(browser) = hosted_browser {
+            match util::current_zed_exe() {
+                Ok(launcher) => cx.set_restart_path(launcher),
+                Err(error) => log::error!("Cannot resolve the Zed restart launcher: {error}"),
+            }
             cx.set_global(browser);
         }
         cx.set_global(app_db);

@@ -177,6 +177,7 @@ fn pump_coordinator(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
 #[allow(clippy::arc_with_non_send_sync)]
 unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
     let table = unsafe { ArdiaEngineApi::read(api) }?;
+    let startup = zed::prepare_hosted_startup()?;
     let host = host_loop::TableLoop::from_table(&table)?;
     ardia_engine::engine_api::set_wayland_shell_resolver(|surface| {
         wayland_shell_surfaces(surface).map(|shell| ardia_engine::engine_api::WaylandShell {
@@ -244,7 +245,7 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
     let browser = ardia_browser::ArdiaBrowserHost::new(host_ui, window_id, engine_for_ui)
         .with_coordinator(coordinator_for_browser);
 
-    zed::run_hosted(app, browser);
+    zed::run_hosted(app, browser, startup);
     let mut wakes_rx = wakes_rx;
     let hosted = zed::with_hosted_app(move |cx| {
         start_coordinator(cx, &coordinator_for_start);

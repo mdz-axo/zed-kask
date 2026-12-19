@@ -74,6 +74,7 @@ jobs:
           run_gate "Zed isolation — upstream packaging/updater surfaces stay deleted" bash kask/scripts/build/check-zed-isolation.sh
           run_gate "Banned upstream crates — deleted Zed crates stay absent (D124)" bash kask/scripts/check-banned-crates.sh
           run_gate "Installer publication — staged atomic publish" bash kask/scripts/build/check-publish-paths.sh
+          run_gate "Ardia installed runtime — matching engine and host" bash kask/scripts/build/check-ardia-runtime.sh
           run_gate "Installer uninstall + jq locality" bash kask/scripts/build/check-uninstall-paths.sh
           run_gate "Build monitor — tree-attributed interval sampling" bash kask/scripts/build/check-build-monitor.sh
           run_gate "Build profile seam — MCP servers build cheap" bash kask/scripts/build/check-build-profile.sh

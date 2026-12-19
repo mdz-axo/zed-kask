@@ -271,6 +271,7 @@ image.workspace = true
 pkg-config = "0.3.22"
 
 [dev-dependencies]
+tempfile.workspace = true
 activity_indicator = { workspace = true, features = ["test-support"] }
 ardia-app.workspace = true
 ardia-engine.workspace = true

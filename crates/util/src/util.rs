@@ -326,13 +326,48 @@ fn load_shell_from_passwd() -> Result<()> {
     Ok(())
 }
 
+/// Internal hosted-startup contract: Zed's launcher, not Chromium's process image.
+pub const ARDIA_LAUNCHER_ENV: &str = "ZED_ARDIA_LAUNCHER";
+
+pub fn current_zed_exe() -> std::io::Result<PathBuf> {
+    match std::env::var_os(ARDIA_LAUNCHER_ENV) {
+        Some(value) => hosted_launcher_path(value),
+        None => std::env::current_exe(),
+    }
+}
+
+fn hosted_launcher_path(value: std::ffi::OsString) -> std::io::Result<PathBuf> {
+    let path = PathBuf::from(value);
+    if !path.is_absolute() || !path.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "{ARDIA_LAUNCHER_ENV} must name an existing absolute Zed launcher: {}",
+                path.display()
+            ),
+        ));
+    }
+    Ok(path)
+}
+
+#[test]
+fn hosted_launcher_identity_rejects_invalid_paths() {
+    assert!(hosted_launcher_path("".into()).is_err());
+    assert!(hosted_launcher_path("relative/zed-kask".into()).is_err());
+    let executable = std::env::current_exe().unwrap();
+    assert_eq!(
+        hosted_launcher_path(executable.clone().into_os_string()).unwrap(),
+        executable
+    );
+}
+
 /// Returns a shell escaped path for the current zed executable
 #[cfg(not(target_family = "wasm"))]
 pub fn get_shell_safe_zed_path(shell_kind: shell::ShellKind) -> anyhow::Result<String> {
     use anyhow::Context as _;
     use paths::PathExt;
     let mut zed_path =
-        std::env::current_exe().context("Failed to determine current zed executable path.")?;
+        current_zed_exe().context("Failed to determine current zed executable path.")?;
     if cfg!(target_os = "linux")
         && !zed_path.is_file()
         && let Some(truncated) = zed_path
@@ -354,8 +389,7 @@ pub fn get_shell_safe_zed_path(shell_kind: shell::ShellKind) -> anyhow::Result<S
 /// should be called from the zed executable, not zed-cli.
 pub fn get_zed_cli_path() -> Result<PathBuf> {
     use anyhow::Context as _;
-    let zed_path =
-        std::env::current_exe().context("Failed to determine current zed executable path.")?;
+    let zed_path = current_zed_exe().context("Failed to determine current zed executable path.")?;
     let parent = zed_path
         .parent()
         .context("Failed to determine parent directory of zed executable path.")?;
@@ -654,7 +688,7 @@ pub fn dev_repo_root() -> Option<&'static std::path::Path> {
     use std::path::PathBuf;
     static ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
-        let exe = std::env::current_exe().ok();
+        let exe = current_zed_exe().ok();
         let candidates = [
             exe.clone(),
             exe.and_then(|exe| exe.canonicalize().ok()),

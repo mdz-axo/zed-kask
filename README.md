@@ -351,14 +351,28 @@ uses `release-fast` (no LTO, debug symbols retained). `--skip-deps` skips
 `script/linux`; `--skip-rust` skips the Rust toolchain step. Verify with the
 same commands as step 4 of the binary route.
 
-#### Ardia browser engine (browser panel in development)
+#### Ardia browser and installed startup (Linux X11/XWayland)
 
-The browser panel is being built on the Ardia browser, whose engine is a
-Chromium build that Ardia publishes per engine key. Nothing in the editor
-links the engine yet; this step only fetches and verifies the pinned engine
-so the browser work has it. The installer downloads the archive for the
-pinned Ardia source revision, checks it against its published checksum,
-and unpacks it (about 120 MB downloaded, 380 MB unpacked; no `sudo`):
+The source installer builds both `zed-kask` and `zed_ardia_host`. It provisions
+Ardia's pinned engine and publishes the engine resources plus matching host
+library beneath `<install-prefix>/lib/zed-kask/ardia/current`. Normal GUI
+startup enters that runtime; the hosted editor registers **View → Browser**
+and the bottom-bar browser launcher. CLI-only modes such as `--help` and
+`--printenv` do not start the engine. A missing runtime is an
+explicit startup error, not a standalone editor with silently missing controls.
+Binary release archives must carry `libzed_ardia_host.so` from the same build.
+
+The installer retains immutable runtime generations so an update does not
+replace a running process's host library. Uninstall removes these owned
+runtime files. The original CLI arguments (including `argv[0]`) cross the
+engine boundary as lossless `OsString` JSON in internal `ZED_ARDIA_ARGS`;
+`ZED_ARDIA_LAUNCHER` identifies the normal executable for restart, shell
+capture, askpass and sandbox helpers. These are internal handoff contracts,
+not grants of browser capability to agents.
+
+Real-engine geometry, visual alignment and Murmur acceptance remain separate
+verification gates; installing the runtime does not establish them. The engine
+can also be downloaded independently (about 120 MB downloaded, 380 MB unpacked):
 
 ```bash
 bash kask/scripts/build/install.sh --ardia-engine
