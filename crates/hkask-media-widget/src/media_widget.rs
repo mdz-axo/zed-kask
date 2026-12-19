@@ -980,7 +980,7 @@ impl MediaWidget {
                                 )));
                             }
                         },
-                        Err(error) => this.recovery_error = Some(SharedString::from(error)),
+                        Err(error) => this.recovery_error = Some(SharedString::from(error.to_string())),
                     },
                     Err(error) => {
                         this.recovery_error = Some(SharedString::from(format!(
@@ -1024,19 +1024,27 @@ impl MediaWidget {
     }
 }
 
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+enum GalleryAssetPathError {
+    #[error("The gallery returned malformed object data.")]
+    MalformedObject,
+    #[error("The gallery no longer has this media item.")]
+    MissingItem,
+}
+
 /// Extract the authoritative file path from a `gallery_asset_detail` tool
 /// result. The gallery's record is the only acceptable source of a recovery
 /// path — the media block's own `src` never is.
-fn gallery_asset_path(text: &str) -> Result<PathBuf, String> {
+fn gallery_asset_path(text: &str) -> Result<PathBuf, GalleryAssetPathError> {
     let value = hkask_types::tool_response::parse_tool_response(text)
         .filter(serde_json::Value::is_object)
-        .ok_or_else(|| "The gallery returned malformed object data.".to_string())?;
+        .ok_or(GalleryAssetPathError::MalformedObject)?;
     value
         .get("image")
         .and_then(|image| image.get("path"))
         .and_then(serde_json::Value::as_str)
         .map(PathBuf::from)
-        .ok_or_else(|| "The gallery no longer has this media item.".to_string())
+        .ok_or(GalleryAssetPathError::MissingItem)
 }
 
 impl Focusable for MediaWidget {
@@ -2231,7 +2239,23 @@ pub(crate) mod tests {
 
         let missing = gallery_asset_path(&serde_json::json!({ "tags": [] }).to_string())
             .expect_err("missing path is rejected");
-        assert!(missing.contains("no longer has this media item"));
+        assert_eq!(missing, GalleryAssetPathError::MissingItem);
+        assert_eq!(
+            missing.to_string(),
+            "The gallery no longer has this media item."
+        );
+    }
+
+    #[test]
+    fn gallery_asset_path_rejects_malformed_object_data() {
+        for text in ["not json", "[]", "null"] {
+            let error = gallery_asset_path(text).expect_err("object data required");
+            assert_eq!(error, GalleryAssetPathError::MalformedObject);
+            assert_eq!(
+                error.to_string(),
+                "The gallery returned malformed object data."
+            );
+        }
     }
 
     #[gpui::test]
