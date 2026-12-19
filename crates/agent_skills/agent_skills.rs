@@ -3671,6 +3671,26 @@ description: A skill with no body content
         }
     }
 
+    #[test]
+    fn gemba_evidence_contract_is_in_bundled_core_body() {
+        assert!(is_core_skill(GEMBA_WALK_SKILL_NAME));
+        let (_, body) = shipped_skill_seed()
+            .iter()
+            .find(|(name, _)| *name == GEMBA_WALK_SKILL_NAME)
+            .expect("core gemba-walk seed exists");
+        for heading in [
+            "## Skill-change evidence contract",
+            "### A. Evidence ladder",
+            "### B. Read/write identity matrix",
+            "### C. Stable-tree and cleanup receipts",
+        ] {
+            assert!(
+                body.contains(heading),
+                "bundled core body missing {heading}"
+            );
+        }
+    }
+
     // zed-kask: Shipped skills (authored in .agents/skills/) must parse
     // cleanly via the strict `validate_description` path (hard-rejects
     // >1024-byte descriptions). This is a deliberate deviation from the

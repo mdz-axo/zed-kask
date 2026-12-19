@@ -36,7 +36,7 @@ The agent reads the SKILL.md, follows its instructions, and calls tools
 
 ## Reference models
 
-Fagan, "Design and code inspections to reduce errors in program development," IBM Systems Journal 15(3) (1976) — the audit method's spine: defect detection separated from correction (the audit finds and scores; the score is advisory; deletion and deprecation belong to the operator), severity classification (critical/high/medium/low), and follow-up verification (an accepted proposal is applied by a delegated agent and done only when verified). The inspection is a three-role discipline — author, inspector, follow-up verifier; a decoupled critic (an agent that neither designed nor edits nor judges acceptance) is the inspector role. Goodhart's law (`onto_anchor` → derived `goodharts_law`, operator ruling 2026-09-24) governs the evaluation separation: the session that designed a candidate cannot also be the judge that accepts it. The optimize loop copies Deming's PDCA; the S13 condition vocabulary follows Toyota Kata (Rother). The check set S1–S15/T1–T5, the Gemba walk board and the proposal-card workflow are project machinery — unanchored, labeled as such.
+Fagan, "Design and code inspections to reduce errors in program development," IBM Systems Journal 15(3) (1976) — the audit method's spine: defect detection separated from correction (the audit finds and scores; the score is advisory; deletion and deprecation belong to the operator), severity classification (critical/high/medium/low), and follow-up verification (an accepted proposal is applied by a delegated agent and done only when verified). The inspection is a three-role discipline — author, inspector, follow-up verifier; a decoupled critic (an agent that neither designed nor edits nor judges acceptance) is the inspector role. Goodhart's law (`onto_anchor` → derived `goodharts_law`, operator ruling 2026-09-24) governs the evaluation separation: the session that designed a candidate cannot also be the judge that accepts it. The optimize loop is a project PDCA adaptation; the S13 condition vocabulary follows Toyota Kata (Rother). It is not Deming's PDSA: the Deming Institute explicitly distinguishes Study from Check (https://deming.org/explore/pdsa/). The check set S1–S15/T1–T5, the Gemba walk board and the proposal-card workflow are project machinery — unanchored, labeled as such.
 
 ## Initial and target condition
 
@@ -229,7 +229,38 @@ Fagan, "Design and code inspections to reduce errors in program development," IB
      ```
 3. Include specific evidence for any fail results (file path, line number).
 4. Provide actionable fix suggestions for any failures.
-5. Respond with a JSON object containing validation results and fix suggestions.
+5. Read `gemba-walk`'s **Skill-change evidence contract** section (load via `skill`; do not start a walk); use its evidence
+   classes and statuses for validation observations, not a blanket pass.
+   For material-change proposals, carry all three forms through the
+   Proposal card handoff below; do not infer deployment or acceptance.
+6. Compute `overall` with `lisp_eval` gate **`SM-status`**, after SM-2.
+   Project `evaluated_checks` and `statuses` from the same
+   `validation_results` array with `jq` (`map(.check)` and `map(.status)`);
+   `checks_complete` is SM-2's actual boolean result, never model-typed.
+   The reducer computes status only, not whether the evidence is true:
+   - form: `(begin (define allowed (list "pass" "fail" "unknown" "blocked" "not_run")) (define valid (lambda (xs) (if (is_null xs) true (and (stringp (car xs)) (member (car xs) allowed) (valid (cdr xs)))))) (if (not (and (eq checks_complete true) (listp statuses) (= (length statuses) 20) (valid statuses))) "unknown" (cond ((member "fail" statuses) "fail") ((member "blocked" statuses) "blocked") ((member "unknown" statuses) "unknown") ((member "not_run" statuses) "not_run") (t "pass"))))`
+   - env:
+     ```json
+     {
+       "checks_complete": "<replace with the boolean returned by SM-2>",
+       "statuses": ["<replace with jq's complete status array from those same rows>"]
+     }
+     ```
+   - receipts:
+     ```lisp-receipts
+     {"gate":"SM-status","case":"all-pass","env":{"checks_complete":true,"statuses":["pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"pass"}
+     {"gate":"SM-status","case":"failure-dominates","env":{"checks_complete":true,"statuses":["fail","blocked","unknown","not_run","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"fail"}
+     {"gate":"SM-status","case":"blocked-dominates-unknown","env":{"checks_complete":true,"statuses":["blocked","unknown","not_run","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"blocked"}
+     {"gate":"SM-status","case":"unknown-not-pass","env":{"checks_complete":true,"statuses":["unknown","not_run","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"unknown"}
+     {"gate":"SM-status","case":"not-run-not-pass","env":{"checks_complete":true,"statuses":["not_run","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"not_run"}
+     {"gate":"SM-status","case":"incomplete-ids-not-pass","env":{"checks_complete":false,"statuses":["pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"unknown"}
+     {"gate":"SM-status","case":"invalid-status","env":{"checks_complete":true,"statuses":["unverified","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"unknown"}
+     {"gate":"SM-status","case":"null-statuses","env":{"checks_complete":true,"statuses":null},"expected":"unknown"}
+     {"gate":"SM-status","case":"missing-rows","env":{"checks_complete":true,"statuses":[]},"expected":"unknown"}
+     ```
+7. Respond with the validation rows, actionable fixes and tool-derived overall
+   status. A non-pass result reports the named gaps; it does not stop other
+   authorized work or imply human rejection. Missing evidence is never pass.
 
 ### skill-maintenance-audit
 
@@ -267,8 +298,14 @@ lookup/creation, the shared board idempotency key, required card fields,
 attachments, the returned card ID, and blocked-filing behavior. Keep that card
 ID as the proposal reference and as `algedonic_reference` when a later
 `selection_record` carries the operator's verdict. This skill's card content is
-the target, full diff, predeclared tasks, measured before/after (or
-`unverified`), verification criteria and open falsifiers. An explicit operator
+the target, full diff, predeclared tasks, measured outcomes (or
+`unverified`), verification criteria and open falsifiers, with the three
+shared forms in `gemba-walk`'s **Skill-change evidence contract** section (load via `skill`; do not start a walk). Read that
+contract for evidence classes, read/write identity and stable-tree/cleanup
+receipts; attach them to this same card, not a second queue. Each follow-up
+stage produces or rechecks its own evidence. A design-only instruction
+repair may be proposed with efficacy explicitly unmeasured; this does not
+select a candidate or bypass the experimentation path for comparisons. An explicit operator
 direction may re-target the filing (for example, a program's gate reports
 replacing the card for its duration); agent-invented fallbacks remain
 forbidden.

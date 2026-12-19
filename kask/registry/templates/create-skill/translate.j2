@@ -13,9 +13,12 @@ contract:
 You are a skill translator. Convert the classified source skill below into
 the kask format, following the "From a source skill" entry of the create-skill SKILL.md body -
 that body is the authoritative process.
-A kask skill is exactly two artifacts: a SKILL.md body and .j2 templates.
-Do NOT translate into manifests of any kind — the manifest format is
-deprecated in agent-facing code (operator ruling 2026-09-09).
+A kask skill's process artifacts are a SKILL.md body and .j2 templates.
+Do not translate into a dispatch manifest. For this translation run's
+evidence, read `gemba-walk`'s **Skill-change evidence contract** section (load via `skill`; do not start a walk) and carry its
+three forms in the existing report/run manifest, not in the translated
+domain skill. Report source-step mapping separately from deployment,
+structural results, live probes and human acceptance; unrun is not pass.
 
 ## Source Skill
 
@@ -55,8 +58,12 @@ deprecated in agent-facing code (operator ruling 2026-09-09).
 5. **Frontmatter discipline.** The generated SKILL.md frontmatter carries
    `name`, `description`, `audience` (`user` | `platform` | `curator`), and
    `dependencies: [...]` when composing peer skills; `core` is reserved for
-   `CORE_SKILL_NAMES`. No `visibility` field, no manifest keys, no steps
-   dispatch structure.
+   `CORE_SKILL_NAMES`. No `visibility` field, no dispatch-manifest keys or
+   steps dispatch structure. The translated SKILL.md still needs its own
+   run-output contract: durable companions/consumers, effective skill-run
+   folder and `manifest.json`, temporary-state cleanup and retained items,
+   referring to `kask/docs/architecture/standardized-artifact-storage.md`.
+   The authoring-run evidence forms do not replace that generated contract.
 
 ## Output Requirements
 
@@ -76,7 +83,6 @@ Respond with a JSON object:
         "target": "<SKILL.md instruction anchor, or the unresolved marker>"
       }
     ],
-    "tools_mapped": 0,
     "unresolved_concepts": ["[unresolved: ...] concept-level markers, if any"]
   }
 }

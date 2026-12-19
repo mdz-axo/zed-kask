@@ -16,7 +16,7 @@ Beer, *Brain of the Firm* (1972) — the algedonic channel (`onto_anchor` → de
 - **Initial condition:** the board's columns as read by `kanban_task_list` with `view: "full"` (compact rows drop `description`/`criteria`/`activity`, which the gates here read), the `curator_status` `loop_reading` field, and the `reg.skill` window — or an explicit visibility gap where a read failed.
 - **Incident-record ruling (2026-12-02, operator):** the `skill_use_issue:*` incident log read via `curator_list_skill_use_issues` is the canonical record of tool/skill failures. The automatic `reg.skill.*.tool_failure` stream is triage input, never the record — it carries no attribution. A `reg.skill` cluster in the review window must end in exactly one of: a filed incident (`curator_report_skill_use_issue`) or an explicit dismissal with the reason, stated in the walk's notes. Silence is a defect, not a triage outcome.
 - **Target condition:** every card in Review carries the observation that settles it, every open alert names its next action, and every proposal card has an operator verdict recorded on the card.
-- **D/P labelling:** board reads, column moves, `kanban_task_verify` receipts, the Step 2 (`ALG-1`) SENSE-health gate over `curator_status`'s `loop_reading`, the board-hygiene gate (`ALG-3`), the Step 8a (`ALG-4`) recurrence/evidence gate, and the Step 10 (`ALG-2`) closure gate over the `kanban_board_gate_summary` response are D (the tool's output is the oracle; the gates read it as returned); severity triage, the fix decision, tag-end consolidation/merge approval, and the skill verdict are P — the operator's, never this session's. The one bounded loop: steps 1–10, including 8a/8b (plus board hygiene when `ALG-3` flags `action_needed`), run once per review; a card whose settling observation is missing re-enters at step 3 for that card only, and the review ends when the target condition holds or the remaining gaps are named on their cards.
+- **D/P labelling:** board reads, column moves, `kanban_task_verify` receipts, the Step 2 (`ALG-1`) SENSE-health gate over `curator_status`'s `loop_reading`, the board-hygiene gate (`ALG-3`), the Step 8a (`ALG-4`) recurrence/evidence gate, and the Step 10 (`ALG-2`) closure gate over the `kanban_board_gate_summary` response are D (the tool's output is the oracle; the gates read it as returned); severity triage, the fix decision, tag-end consolidation/merge approval, and the skill verdict are P — the operator's, never this session's. The one bounded loop: steps 1–10, including 8a/8b (plus board hygiene when `ALG-3` flags `action_needed`), run once per review; a card whose settling observation is missing re-enters at step 3 at most once per review for that card only. If the recheck still lacks the observation, report the named gap on the card and stop that card's loop; the review ends when the target condition holds or the remaining gaps are named on their cards.
 
 ## When to Use
 
@@ -46,10 +46,17 @@ mechanics here and keeps its own evidence, measurement and verdict rules.
    `criteria` listing the observable checks; `advances: []` unless citing a
    known goal criterion; and a stable caller-supplied `idempotency_key` reused
    unchanged on retries. Keep the returned card ID as the proposal reference.
-3. Attach existing output files or URLs with `kanban_task_add_deliverable`
-   when applicable. Never replace a failed board/card creation with a file, a
-   dated review note, or another board. An explicit operator direction may
-   re-target a filing; an agent-invented fallback may not.
+3. Use the **Skill-change evidence contract** section below. Material proposals
+   carry its evidence ladder, read/write identity matrix and stable-tree/
+   cleanup receipts in their existing report/manifest; attach hashed drafts
+   with `kanban_task_add_deliverable`. Continue on the existing card when
+   one is supplied. Missing evidence stays unknown; each later stage
+   produces or rechecks its own observations. Never replace a failed
+   filing with a file, dated review note or another board. Only explicit
+   operator direction may re-target it. Implementation requires recorded
+   authorization; reuse an existing scoped authorization rather than asking
+   again for unchanged assigned work. Result acceptance remains separate;
+   these forms grant no write power.
 4. Intake is not acceptance. The card remains the durable review record; the
    operator (or the Curator only under a recorded grant) decides it in the
    gemba walk, and execution/verification follows step 10 below.
@@ -206,7 +213,7 @@ Step 1's `kanban_board_list` already returns every board. Before Step 9's batche
      {"gate":"ALG-4","case":"missing-replay-evidence-is-incomplete","env":{"records":[{"record_id":"r1","skill_id":"gemba-walk","failure_origin":"skill_contract","outcome":"false_pass"},{"record_id":"r2","skill_id":"gemba-walk","failure_origin":"skill_contract","outcome":"false_pass"}],"cluster":{"cluster_id":"c1","skill_id":"gemba-walk","failure_origin":"skill_contract","outcome":"false_pass","recurrence_threshold":2,"review_window_days":7,"supporting_excerpts":["recorded failure excerpt"],"contrary_evidence":["no contrary record found in the recorded window"],"owner_route":"skill","candidate_version":"2026-12-18.1","parent_version":null,"preserve":"human acceptance and incident history","applicability":"recurring skill-owned false passes","procedure":"revise the named step after acceptance","expected_effect":"the false pass is rejected","boundary":"no automatic edit or verdict","replay_evidence":"","missing_evidence":"none","commit_decision":"pending"},"consecutive_empty_windows":0},"expected":{"verdict":"incomplete_evidence","missing_fields":["replay_evidence"]}}
      {"gate":"ALG-4","case":"nonpending-commit-decision-is-incomplete","env":{"records":[{"record_id":"r1","skill_id":"gemba-walk","failure_origin":"skill_contract","outcome":"false_pass"},{"record_id":"r2","skill_id":"gemba-walk","failure_origin":"skill_contract","outcome":"false_pass"}],"cluster":{"cluster_id":"c1","skill_id":"gemba-walk","failure_origin":"skill_contract","outcome":"false_pass","recurrence_threshold":2,"review_window_days":7,"supporting_excerpts":["recorded failure excerpt"],"contrary_evidence":["no contrary record found in the recorded window"],"owner_route":"skill","candidate_version":"2026-12-18.1","parent_version":null,"preserve":"human acceptance and incident history","applicability":"recurring skill-owned false passes","procedure":"revise the named step after acceptance","expected_effect":"the false pass is rejected","boundary":"no automatic edit or verdict","replay_evidence":"same-case replay receipt: replay-001","missing_evidence":"none","commit_decision":"accepted"},"consecutive_empty_windows":0},"expected":{"verdict":"incomplete_evidence","missing_fields":["commit_decision"]}}
      ```
-8b. **Disposition C1+C2 without self-acceptance.** Only a recurring, complete, skill-owned `draft_ready` cluster may produce a human-editable draft card on the existing Gemba walk board through Proposal intake (or the single legacy board during migration); the card carries every cluster field plus ALG-4's derived count/source IDs and the actual review window and threshold. Never edit SKILL.md automatically and never create a second queue. `singleton_or_below_threshold` leaves the incident as an incident; `invalid_alg4_input` and `incomplete_evidence` report unknown with the named gaps; `route_owner` sends `tool/implementation` and `capability-gap` routes to their owning workstreams (and `insufficient-evidence` to evidence collection), not to a skill draft. Two consecutive windows without recurring clusters return `stop_no_recurring_clusters`: stop this sub-step and report the negative result. Before any edit, record a separate operator acceptance and a commit reference on the card; ALG-4 never authenticates or replaces that human verdict, and the actual commit hash is required before completion is claimed. Accepted candidates use the existing experimentation MCP path (`experiment_propose` → `variant_register` → `experiment_seal` → `fitness_record` → `final_evaluation_record` → `selection_record`) for efficacy comparisons; structural checks and these receipts are not efficacy evidence.
+8b. **Disposition C1+C2 without self-acceptance.** Only a recurring, complete, skill-owned `draft_ready` cluster may produce a human-editable draft card on the existing Gemba walk board through Proposal intake (or the single legacy board during migration); the card carries every cluster field plus ALG-4's derived count/source IDs and the actual review window and threshold. Never edit SKILL.md automatically and never create a second queue. `singleton_or_below_threshold` leaves the incident as an incident; `invalid_alg4_input` and `incomplete_evidence` report unknown with the named gaps; `route_owner` sends `tool/implementation` and `capability-gap` routes to their owning workstreams (and `insufficient-evidence` to evidence collection), not to a skill draft. Two consecutive windows without recurring clusters return `stop_no_recurring_clusters`: stop this sub-step and report the negative result. Before an edit, record the operator's implementation authorization on the card; reuse an existing grant while its scope still holds. ALG-4 never authenticates or replaces that authorization or human result acceptance. Cite the actual implementation commit once it exists; until then report uncommitted work, not committed completion. Accepted candidates use the existing experimentation MCP path (`experiment_propose` → `variant_register` → `experiment_seal` → `fitness_record` → `final_evaluation_record` → `selection_record`) for efficacy comparisons; structural checks and these receipts are not efficacy evidence.
 9. Present observed outcomes, operator feedback, issues, missing evidence, any `declared_assumptions` recorded on reviewed experiments (`lineage_read` fitness records) or goal judgments, and each proposal card to the operator. **Skill evaluation happens only here**, separately from the executing session. Wait for the operator's actual verdict; **record every evaluated skill's disposition via `record_skill_feedback`** (populating `operator_feedback` spans toward Curator S4's `label_validity_min_operator_samples` floor — default 3, paired with `label_validity_min_outcome_samples` = 5 — so label-validity divergence sensing has live data at gemba-walk cadence; PDCA-3) and on the proposal card with a cited observation. Batch the asks: one briefing for the whole walk, with a recommended disposition per card, so the operator can answer in a word — and under the standing grant (step 7), settled alert cards need no ask at all. Observed 2026-11-02: a fourteen-item per-card ask drew "this seems like stuff that should be automated"; the batched-plus-standing-grant form is the accepted correction. The operator holds proposal authority unless a scoped grant to the Curator is recorded on the card. As a standing question, sample a few decisions from the review window against the values charter's discernment test — does this make human life more human? (`kask/docs/architecture/core/magnifica-humanitas.md`) — and present any misfit as its own observation.
 10. An accepted proposal or schema-evolution request is executed through an assigned or spawned agent from its card, with affected files, evidence and verification criteria recorded there. Move it to In Progress; attach the result, then move to Review. Verify through `kanban_task_verify` only after the operator or authorized Curator checks the predeclared work. An undecided or unverified card remains open for the next review. Before closing the review session, call `kanban_board_gate_summary` once (it carries the open-task activity flags and status counts for every board, computed server-side; no per-column `kanban_task_list` collation) and check the target condition via `lisp_eval` (`ALG-2`) over the summary as returned:
     - form: `(begin  (define is-array (lambda (v) (or (eq v (list)) (and (listp v) (not (is_null v))))))  (define text-of (lambda (row key) (if (and (listp row) (not (is_null row)) (stringp (assoc key row))) (assoc key row) "")))  (define count-of (lambda (row key) (if (and (listp row) (not (is_null row)) (numberp (assoc key row))) (assoc key row) -1)))  (define flag-of (lambda (row key) (if (and (listp row) (not (is_null row))) (assoc key row) false)))  (define review-name (lambda (nm) (or (string= nm "Gemba walk") (string= nm "Algedonic review"))))  (define find-review-boards (lambda (bs) (if (is_null bs) (list) (if (review-name (text-of (car bs) "name")) (cons (car bs) (find-review-boards (cdr bs))) (find-review-boards (cdr bs))))))  (define board-readable (lambda (b) (and (listp b) (not (is_null b)) (is-array (assoc "open_tasks" b)) (>= (count-of (assoc "status_counts" b) "done") 0) (= (count-of b "undecodable_tasks") 0))))  (define silent (lambda (rows) (if (is_null rows) (list) (if (flag-of (car rows) "has_activity") (silent (cdr rows)) (cons (text-of (car rows) "task_id") (silent (cdr rows)))))))  (define in-status (lambda (status rows) (if (is_null rows) (list) (if (string= (text-of (car rows) "status") status) (cons (car rows) (in-status status (cdr rows))) (in-status status (cdr rows))))))  (define review-boards (find-review-boards (if (is-array boards) boards (list))))  (define board (if (= (length review-boards) 1) (car review-boards) (list)))  (define unread (or (not (is-array boards)) (not (is-array undecodable_boards)) (not (is_null undecodable_boards)) (not (= (length review-boards) 1)) (not (board-readable board))))  (define rows (if (board-readable board) (assoc "open_tasks" board) (list)))  (define review-gap (silent (in-status "review" rows)))  (define open-gap (append (silent (in-status "backlog" rows)) (silent (in-status "ready" rows)) (silent (in-status "in_progress" rows))))  (list (list "verdict" (cond (unread "board_unread") ((and (is_null review-gap) (is_null open-gap)) "target_met") (t "gaps_remain"))) (list "review_without_observation" review-gap) (list "open_without_next_action" open-gap) (list "cards_read" (if unread 0 (+ (length rows) (count-of (assoc "status_counts" board) "done"))))))`
@@ -255,10 +262,121 @@ exclusion, wrong-owner routing, and one versus two empty windows. These
 are structural receipts, not efficacy evidence. The review never mutates
 the board merely to produce a receipt.
 
+## Skill-change evidence contract
+
+Shared report forms for `create-skill`, `skill-maintenance`, and `gemba-walk`.
+This is project machinery, not a new ontology or acceptance authority.
+SEPIO assertion (`SEPIO:0000001`), evidence line (`SEPIO:0000002`), and
+provenance (`SEPIO:0000058`, release 2023-06-13) supply the published senses;
+`dcterms:identifier` (DCMI 2020-01-20) supplies the reference sense. The row
+classes below are project distinctions, not an ontology-derived ranking.
+
+### Use and authority
+
+For a new skill or material skill change, keep these three forms in the
+existing run report/manifest and attach them to the existing proposal card.
+Do not make another queue, board, or acceptance protocol. The producer fills
+observations, the follow-up verifier produces or rechecks their own evidence,
+and the operator decides scope and acceptance. A prior stage's pass never
+passes a later stage. An explicit non-applicability reason is not a pass.
+Stop and report missing/contradictory evidence or an unbounded moving tree;
+do not expand a documentation task into deployment, probes, or implementation.
+Any efficacy comparison uses experimental-design, hypothesis-testing and the
+experimentation MCP chain; structural fixtures/trials cannot establish it.
+
+### A. Evidence ladder
+
+Keep all five classes as separate rows, even when unrun. Each row has:
+`evidence_id`, `class`, `stage`, `claim_ids`, `producer`, `oracle`,
+`observed_at` (UTC or null with reason), `status`, `locator`, `sha256`
+(file bytes, or null with reason), `observation`, `limitations`, and
+`rechecks` (prior evidence IDs plus this stage's new observation).
+Each linked claim has `claim_id`, exact text, scope, falsifier and oracle.
+Use distinct statuses: `pass`, `fail`, `unknown`, `blocked`, `not_run`;
+never coerce missing evidence to false or pass. Historical evidence retains
+its producer/time/status and is labeled historical, not run this session.
+
+| Class | Required content | Does not establish |
+|---|---|---|
+| source | Commit or uncommitted marker, diff hash and method, files and lines | Deployment or a test execution |
+| deployment | Live skill resolution, alias warning, ontology and status readbacks where affected | Binary-to-HEAD identity or correctness |
+| deterministic | Exact command/tool inputs, exit/result, complete log and counts; tests, Lisp receipts, renders | Live boundary behavior or efficacy |
+| live_probe | Authorized negative/boundary input, response, expected result, side effects and cleanup read-back | All paths, efficacy or acceptance |
+| human_acceptance | Exact ruling/decision locator, actor, scope, time and authority/grant | Acceptance outside that scope |
+
+The human row distinguishes a scoped policy ruling from implementation
+approval, a task verify receipt and native goal closure. A worker calling
+`kanban_task_verify` is not proof of a human decision: cite the actual
+operator decision or recorded scoped grant separately. Unknown acceptance
+remains unknown. Goal closure, if involved, follows GOAL_INTERFACE.md and
+the native human gate; none of these forms closes a goal or task.
+
+### B. Read/write identity matrix
+
+Record `identity_scope`, `ruling_ref`, `observed_at`, `source_evidence_ids`,
+`live_evidence_ids`, and rows for the affected canonical, legacy, variant
+and ordinary identities. If no identity behavior changes, record that scope
+and a `not_applicable` reason rather than inventing aliases or probes.
+Separate board names from skill IDs; a board name is not a skill alias.
+Each row has `input`, `create`, `mermaid_import`, `nip100_import`, `rename`,
+`read_identity`, `done_gate`, `nostr_export_protection`, `alias_warning`,
+`evidence_ids`, and `limitations`. Every behavior cell states its scope,
+expected result and source/test/live evidence IDs or `unknown`/`not_run`.
+Use `not_applicable` only with a reason (e.g. skill alias warning for boards).
+Distinguish proposed contract, inspected source, executed unit result and
+live observation. Signed-import prerequisites are not name-validation proof.
+
+Worked Gemba-board example, required when that identity is affected, not a
+universal test for unrelated skills: the pinned operator ruling is that new writes trim and
+ASCII-case-normalize/reserve `Gemba walk`; read-side identity remains exact.
+Exact legacy `Algedonic review` is refused on new writes and protected on
+existing reads. Populate cells from current code and that ruling, never the
+superseded blanket variant wording. Include the mixed-case/whitespace live
+duplicate-refusal receipt and exact-read unit assertions with their times;
+mark historical runs as historical and unexecuted current tests `not_run`.
+Changes to names/aliases require their own operator decision; this form does
+not authorize migration or a new reserved identity. Unrelated changes do
+not need to rerun or attach this example's historical probes.
+
+### C. Stable-tree and cleanup receipts
+
+Record before and after each validation stage, not merely once per report:
+- `observed_at`, `head`, `branch` (or detached marker), `unstaged_sha256`,
+  `staged_sha256`, exact diff commands, `modified_paths`, `untracked_paths`,
+  per-path `numstat`, relevant source `mtimes` and content hashes. Hash relevant
+  untracked/binary inputs separately; a diff hash alone does not cover them.
+- `stage`, `start_at`, `end_at`, command/tool inputs, exit/result,
+  complete `log_paths`/hashes, artifact paths/hashes and retention reasons.
+- `board_ids_before`, `board_ids_after`, per-board status counts and
+  undecodable counts from tool readbacks, plus protected historical-card
+  inventory hashes before/after. Exclude only explicitly authorized proposal
+  comments/deliverables; record their exact IDs/delta separately.
+- `probe_board_id` (null with reason when no probe), deletion response,
+  `tasks_deleted`, residual-board/task read-back and evidence IDs; never
+  delete a historical board to obtain a clean receipt.
+- `concurrent_edits_preserved`, ownership limits, authorized-change list,
+  unexpected deltas and their disposition; no stash/reset/restore of others.
+
+Tree status is `moving_tree` when HEAD, relevant bytes/mtimes, index or diff
+hashes change; state the affected check's limitation, never stable-tree
+verification. Equal endpoint hashes mean `endpoint_match`, not proof that
+nothing changed transiently. Record monitoring gaps; a stable-tree claim
+requires evidence covering the claimed interval, otherwise it is unknown.
+Cleanup status is `complete`, `incomplete`, `unknown`, or `not_applicable`
+with reason. For state that was created, complete requires its deletion
+receipt, no probe residue on fresh read-back, and protected historical cards
+unchanged. Board counts alone do not prove card-content preservation.
+When no state was created, record the
+empty created-state inventory and supporting readbacks instead of inventing
+a deletion. Preserve cited evidence; list authorized keeps and reasons under
+the canonical storage cleanup rule. A green suite cannot override a moving
+tree or missing cleanup evidence.
+
 ## Registry Templates
 
-This skill owns no registry templates — the worklist is the Gemba walk
-board and the kanban/curator tools.
+This skill owns no registry templates — the worklist remains the Gemba
+walk board and the kanban/curator tools. The shared contract section above
+is bundled with this core skill; it is not a parallel worklist.
 
 ## Constraints
 

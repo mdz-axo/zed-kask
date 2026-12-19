@@ -294,14 +294,19 @@ Generate the skill artifacts:
      scaffold carrying either defect is a scaffold defect: fix before
      Phase 4.
    - The expected JSON output shape.
-3. **Run-output contract** in the generated SKILL.md: name its durable
-   companion resources and their consumers; write run output only under the
-   effective `{artifacts_dir}/skills/<name>/{date}-{run}/` with
-   `manifest.json`; and clean temporary state before reporting done. Never
-   write run output into `.agents/skills/`, `{data_dir}/skills/`, the
-   artifacts root, or a skill's source `references/` folder. Point to
-   `kask/docs/architecture/standardized-artifact-storage.md`; do not copy its
-   full layout.
+3. **Run-output contract:** put a run-output contract in the generated
+   SKILL.md: name durable companions and their consumers; require run output
+   under the effective `{artifacts_dir}/skills/<name>/{date}-{run}/` with
+   `manifest.json`, temporary-state cleanup and deliberately retained items.
+   Point to `kask/docs/architecture/standardized-artifact-storage.md` rather
+   than copying its layout. Separately, for this authoring run, read
+   `gemba-walk`'s **Skill-change evidence contract** section (load via `skill`; do not start a walk)
+   and carry its evidence ladder, read/write identity matrix, and
+   stable-tree/cleanup receipts in the existing report/manifest. Phase 4
+   produces its own observations; Phase 5's `done` is worker convergence,
+   not deployment, human acceptance or efficacy. Record unrun classes
+   distinctly; identity non-applicability needs a reason. Do not scaffold
+   this platform-specific contract into unrelated domain skills.
 4. **Pre-check before handing over:** verify naming rules and Registry Templates row parity in `lisp_eval` gate **`CS-1`**:
    - form:
      ```lisp
@@ -571,8 +576,9 @@ changing them to pass is fitting the test to the artifact.
 
 Every scaffolded SKILL.md states: an initial condition (inputs and how the
 current state is measured), an observable target condition, its bounded PDCA
-loop (or a justified single-pass exemption), and a step-type table labelling
-each step D (naming its oracle) or P (naming its critic and collapse path),
+loop, and a step-type table labelling each step D (naming its oracle) or P
+(naming its critic and collapse path). A single pass may close on a checked
+target but is not exempt from naming its Check and failed-Check action,
 per the D/P labelling pattern (P8.4).
 
 ## Regression case
