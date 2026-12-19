@@ -187,7 +187,8 @@ fn condense_cliques(
             }
         }
         if !attached {
-            cliques.push((candidate.clone(), vec![candidate.entity_ref.clone()]));
+            let member = candidate.entity_ref.clone();
+            cliques.push((candidate, vec![member]));
         }
     }
     cliques.truncate(top_k);

@@ -719,6 +719,18 @@ Compose `no_validate=true` explicitly skips; other lookup errors propagate.
 Optional `embedding.retrieval.declared_method.signal` thresholds all must match;
 missing method signals exclude passages and increment `method_signals_missing`.
 
+Salience is Freeman degree centrality over the candidate-term graph, not the
+retired `connectedness × (1 − redundancy)` score
+(`kask/crates/hkask-memory/src/salience.rs`). When
+`embedding.retrieval.salience_top_k` is set, compose condenses near-duplicate
+candidates in the retrieval view (cosine distance ≤ 0.1) into cliques: the
+highest-salience member represents each clique, and `condensed_cliques`
+reports `{representative, members, salience}` so the compression is auditable.
+`exemplar_count` counts representatives. When `salience_top_k` is unset,
+retrieval order and membership are unchanged and `condensed_cliques` is empty.
+Condensation never writes to the corpus database
+(`kask/mcp-servers/hkask-mcp-corpus/src/compose.rs`).
+
 Style operations return `McpToolError` directly. Missing/rejected provider credentials
 map to `permission_denied`; transport, timeout, capacity and transient embedding API
 failures map to `unavailable`; invalid model/request parameters map to

@@ -227,6 +227,12 @@ Tables live in a SQLCipher DB per store lane under the hKask data dir: public `a
 `kask/crates/hkask-storage/src/core/sql/schema.sql` and applied on every pool
 creation (`kask/crates/hkask-storage/src/hmem.rs:141-149`).
 
+Rows written before the tagging floor are repaired offline by
+`kask/scripts/backfill-memory-tags.sh`: it backs up each database, fills only
+missing structural fields with the current writers' shapes, verifies
+`untagged = 0`, and is idempotent. It deletes nothing unless the operator
+passes `--drop-memory-links`, which removes the retired table.
+
 ### `hmems` (relational EAV — `kask/crates/hkask-storage/src/core/sql/schema.sql:1`)
 
 | Column        | Type    | Description                                    |
@@ -651,7 +657,10 @@ foreground turn task, so no store statement may run on the calling thread
    `hkask_memory::salience::keyword_overlap_score`
    (`kask/crates/kask_bridge/src/memory.rs::RealMemoryPort::recall_from`, keyword search; T18, 2026-09-08).
    This replaces the constant score while preserving the keyword leg's
-   0.5 ceiling and semantic dedup precedence.
+   0.5 ceiling and semantic dedup precedence. The 0.5 ceiling is a design
+   parameter (D3), not a published constant: a full keyword match ties a
+   semantic relevance of 0.5, so exact keyword matches can outrank weak
+   semantic matches while a strong semantic match still wins.
 
 ### Merge, rank, inject
 
@@ -1091,7 +1100,8 @@ The semantic leg ranks above the keyword leg when cosine distance < 0.5
 relevance is `0.5 × matched / query` (ceiling `0.5`, §5).
 This is the right default: a strong semantic match is more relevant than a
 keyword match, but a weak semantic match is less relevant than a keyword
-match.
+match. The ceiling is the operator's D3 design parameter, not a measured or
+published threshold; relevance alone still orders the merged list.
 
 ### Why fire-and-forget ingestion?
 
