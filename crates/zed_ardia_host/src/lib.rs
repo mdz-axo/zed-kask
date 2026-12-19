@@ -46,6 +46,30 @@ struct Running {
     host: Rc<host_loop::TableLoop>,
 }
 
+#[cfg(target_os = "linux")]
+fn catch_cleanup_step(step: &str, cleanup: impl FnOnce()) {
+    if catch_unwind(AssertUnwindSafe(cleanup)).is_err() {
+        log::error!("the Ardia engine host panicked during cleanup step `{step}`");
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            catch_cleanup_step("engine.stop", || self.engine.stop());
+            catch_cleanup_step("cancel engine replies", || {
+                let cancelled = ardia_engine::abi::cancel_host_replies()
+                    + ardia_engine::abi::cancel_service_replies();
+                if cancelled > 0 {
+                    log::info!("{cancelled} engine calls were still waiting when the app stopped");
+                }
+            });
+            catch_cleanup_step("host.stop", || self.host.stop());
+        }
+    }
+}
+
 #[cfg(not(target_os = "linux"))]
 struct Running;
 
@@ -54,17 +78,40 @@ const _: ArdiaAppStopFn = ArdiaAppStop;
 const _: ArdiaAppStartFailureTextFn = ArdiaAppStartFailureText;
 
 fn remember_failure(text: &str) {
-    let clean: String = text.chars().filter(|c| *c != '\0').collect();
+    const MAX_FAILURE_CHARS: usize = 4096;
+
+    let clean: String = text
+        .chars()
+        .filter(|c| *c != '\0')
+        .take(MAX_FAILURE_CHARS)
+        .collect();
     log::error!("the app refused to start: {clean}");
+    let Ok(mut slot) = FAILURE.lock() else {
+        return;
+    };
+    // Repeated `START_AGAIN` calls report the same text; do not leak a fresh
+    // C string for every repetition.
+    if slot
+        .as_ref()
+        .is_some_and(|existing| existing.to_bytes() == clean.as_bytes())
+    {
+        return;
+    }
     let narrow: &'static CStr =
         Box::leak(CString::new(clean).unwrap_or_default().into_boxed_c_str());
-    if let Ok(mut slot) = FAILURE.lock() {
-        *slot = Some(narrow);
-    }
+    *slot = Some(narrow);
 }
 
 fn refuse(code: i32, text: &str) -> i32 {
     remember_failure(text);
+    code
+}
+
+fn fail_start(code: i32, text: &str) -> i32 {
+    let code = refuse(code, text);
+    if catch_unwind(tear_down).is_err() {
+        log::error!("the app panicked while cleaning up a failed start");
+    }
     code
 }
 
@@ -80,8 +127,8 @@ pub unsafe extern "C" fn ArdiaAppStart(api: *const ArdiaEngineApi) -> i32 {
     }
     match catch_unwind(AssertUnwindSafe(|| unsafe { start(api) })) {
         Ok(Ok(())) => ARDIA_APP_START_OK,
-        Ok(Err(problem)) => refuse(START_REFUSED, &format!("{problem:#}")),
-        Err(_) => refuse(START_PANICKED, "the app panicked while it started"),
+        Ok(Err(problem)) => fail_start(START_REFUSED, &format!("{problem:#}")),
+        Err(_) => fail_start(START_PANICKED, "the app panicked while it started"),
     }
 }
 
@@ -116,6 +163,13 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
     });
     let app = attached_linux_application(host.clone())?;
     let engine = Arc::new(unsafe { linux::from_api(api) }?);
+    // Install the owner before any fallible setup after engine launch. Every
+    // later `?` drops it, so startup failures cannot leak the engine or host
+    // loop; the successful path moves it into RUNNING for ArdiaAppStop.
+    let running = Running {
+        engine: engine.clone(),
+        host,
+    };
 
     let data_dir = paths::data_dir().join("ardia-browser");
     std::fs::create_dir_all(&data_dir)?;
@@ -133,41 +187,56 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
         })?
         .window
         .ok_or_else(|| anyhow::anyhow!("the browser opened no window"))?;
-    let engine_for_ui: Arc<dyn BrowserEngine> = engine.clone();
+    let engine_for_ui: Arc<dyn BrowserEngine> = engine;
     let coordinator = AppCoordinator::new(
         store,
-        engine_for_ui,
+        engine_for_ui.clone(),
         CoordinatorConfig {
             data_dir: Some(data_dir),
             ..CoordinatorConfig::default()
         },
     );
     let (wakes_tx, wakes_rx) = futures::channel::mpsc::unbounded();
+    // Coalesce wake storms: one pending token is enough to make the pump
+    // observe all work the coordinator has queued. The flag is cleared before
+    // each pump so a wake raised during the pump still enqueues a token.
+    let wake_pending = Arc::new(AtomicBool::new(false));
+    let waker_pending = wake_pending.clone();
     coordinator.set_waker(move || {
-        let _ = wakes_tx.unbounded_send(());
+        if !waker_pending.swap(true, Ordering::AcqRel) {
+            let _ = wakes_tx.unbounded_send(());
+        }
     });
     coordinator.start();
-    let coordinator_for_pump = coordinator.clone();
+    // The coordinator owns the waker, which owns the sender. A strong
+    // coordinator reference in the pump would keep that sender alive for as
+    // long as the task runs, so the channel would never close and the pump
+    // could not finish after the app drops.
+    let coordinator_for_pump = Arc::downgrade(&coordinator);
     let host_ui: Arc<dyn UiHost> = coordinator;
-    let browser = ardia_browser::ArdiaBrowserHost::new(host_ui, window_id);
+    let browser = ardia_browser::ArdiaBrowserHost::new(host_ui, window_id, engine_for_ui);
 
     zed::run_hosted(app, browser);
     let mut wakes_rx = wakes_rx;
-    let _ = zed::with_hosted_app(move |cx| {
-        let coordinator = coordinator_for_pump.clone();
+    let hosted = zed::with_hosted_app(move |cx| {
         cx.spawn(async move |_cx| {
             use futures::StreamExt as _;
             while wakes_rx.next().await.is_some() {
+                wake_pending.store(false, Ordering::Release);
+                let Some(coordinator) = coordinator_for_pump.upgrade() else {
+                    break;
+                };
                 coordinator.pump();
             }
         })
         .detach();
     });
+    if !hosted {
+        zed::stop_hosted();
+        anyhow::bail!("the embedded GPUI application stopped before its browser pump was wired");
+    }
     RUNNING.with_borrow_mut(|slot| {
-        *slot = Some(Running {
-            engine,
-            host: host.clone(),
-        });
+        *slot = Some(running);
     });
     Ok(())
 }
@@ -179,22 +248,15 @@ unsafe fn start(_api: *const ArdiaEngineApi) -> anyhow::Result<()> {
 
 fn tear_down() {
     stop_hosted();
-    let running = RUNNING.with(|slot| slot.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
-    if let Some(running) = running {
-        release(running);
-    }
+    let running = RUNNING.with(|slot| match slot.try_borrow_mut() {
+        Ok(mut slot) => slot.take(),
+        Err(error) => {
+            log::error!(
+                "the Ardia host state was borrowed during teardown; \
+                 engine/host cleanup was skipped: {error}"
+            );
+            None
+        }
+    });
+    drop(running);
 }
-
-#[cfg(target_os = "linux")]
-fn release(running: Running) {
-    running.engine.stop();
-    let cancelled =
-        ardia_engine::abi::cancel_host_replies() + ardia_engine::abi::cancel_service_replies();
-    if cancelled > 0 {
-        log::info!("{cancelled} engine calls were still waiting when the app stopped");
-    }
-    running.host.stop();
-}
-
-#[cfg(not(target_os = "linux"))]
-fn release(_running: Running) {}

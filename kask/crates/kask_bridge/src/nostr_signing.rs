@@ -728,10 +728,11 @@ pub(crate) fn admit_nip100_kanban(
                     "kind 30301 kanban board requires non-empty d and title tags",
                 ));
             }
-            if first_tag("title").is_some_and(|t| t.eq_ignore_ascii_case("Algedonic review")) {
+            if first_tag("title").is_some_and(hkask_ipc_wire::kanban_wire::is_gemba_walk_board_name)
+            {
                 return Err(refusal(
                     "PermissionDenied",
-                    "Algedonic review boards are permanently local-only and cannot be signed for Nostr",
+                    "Gemba walk boards (including legacy-named records) are permanently local-only and cannot be signed for Nostr",
                 ));
             }
         }

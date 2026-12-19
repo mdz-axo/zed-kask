@@ -35,7 +35,7 @@ use hkask_ipc_wire::kanban_wire::{KANBAN_BOARD_NAME_MAX_CHARS, KANBAN_SERVER_NAM
 use hkask_kanban_widget::block::{CommentBody, KanbanBlockBody, TaskActivityBody, TaskBody};
 use hkask_kanban_widget::view::KanbanWidget;
 use hkask_steer::{SteerContext, SteerPanel, SteerSurface};
-use hkask_tool_invoker::shared_tool_invoker;
+use hkask_tool_invoker::{InvokeError, shared_tool_invoker};
 use hkask_types::BlockProvenance;
 use hkask_types::tool_response::{parse_tool_error, parse_tool_response};
 use picker::{Picker, popover_menu::PickerPopoverMenu};
@@ -191,6 +191,15 @@ fn mutation_retry_delay(attempts_so_far: u32) -> Option<Duration> {
         return None;
     }
     Some(MUTATION_RETRY_BASE_DELAY * 2u32.pow(attempts_so_far))
+}
+
+/// Whether a failed mutation may be retried without duplicating its effect.
+///
+/// Transport failures that provably never left are retryable. An interrupted
+/// call (outcome unknown) is retryable only when the tool is replay-safe and
+/// carries the shared idempotency key.
+fn should_retry_mutation(error: &InvokeError, replay_safe: bool) -> bool {
+    error.is_retryable() || (replay_safe && error.is_outcome_unknown())
 }
 
 fn visible_panel_error<'a>(
@@ -940,9 +949,7 @@ impl KanbanPanel {
                     // An interrupted call on a replay-safe tool is retryable: the
                     // shared idempotency key means the server absorbs the replay
                     // and returns the original result rather than repeating work.
-                    Err(error)
-                        if error.is_retryable() || (replay_safe && error.is_outcome_unknown()) =>
-                    {
+                    Err(error) if should_retry_mutation(&error, replay_safe) => {
                         saw_unknown_outcome |= error.is_outcome_unknown();
                         let Some(delay) = mutation_retry_delay(attempt) else {
                             this.update(cx, |this, cx| {

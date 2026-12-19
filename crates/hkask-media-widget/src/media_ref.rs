@@ -5,7 +5,7 @@ use gpui::SharedString;
 use hkask_types::BlockProvenance;
 use serde::Deserialize;
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     net::IpAddr,
     path::{Path, PathBuf},
     sync::OnceLock,
@@ -82,7 +82,74 @@ pub struct PathMediaStorage {
     allowed_roots: Vec<PathBuf>,
 }
 
-static APPROVED_GALLERY_FILES: OnceLock<parking_lot::RwLock<HashSet<PathBuf>>> = OnceLock::new();
+/// Maximum exact gallery paths kept authorized in one process.
+///
+/// The media panel approves one page of gallery results at a time
+/// (`GALLERY_PAGE_LIMIT` = 100 in `media_panel`). The cap holds ten such
+/// pages of approvals; re-approving a path refreshes its recency, so the
+/// pages a user is actively viewing never age out. An older thread's media
+/// can be restored through its stable `gallery_asset_id` (the widget's
+/// "Re-open from gallery" action), which asks the gallery for a fresh
+/// authoritative path rather than widening this set.
+pub const APPROVED_GALLERY_FILE_CAPACITY: usize = 1024;
+
+#[derive(Default)]
+struct ApprovedGalleryFiles {
+    order: VecDeque<PathBuf>,
+    paths: HashSet<PathBuf>,
+}
+
+impl ApprovedGalleryFiles {
+    fn insert(&mut self, path: PathBuf) {
+        if self.paths.contains(&path) {
+            // Refresh recency: the active page must not age out while the
+            // user is looking at it.
+            if let Some(index) = self.order.iter().position(|queued| queued == &path) {
+                self.order.remove(index);
+            }
+        } else if self.paths.len() >= APPROVED_GALLERY_FILE_CAPACITY {
+            if let Some(oldest) = self.order.pop_front() {
+                self.paths.remove(&oldest);
+            }
+        }
+        self.order.push_back(path.clone());
+        self.paths.insert(path);
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        self.paths.contains(path)
+    }
+}
+
+/// The exact path is outside the approved roots and its gallery approval is
+/// not currently cached. Distinct from a missing file so the media widget can
+/// offer the gallery re-authorization path instead of a dead end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GalleryAuthorizationExpired {
+    pub path: PathBuf,
+}
+
+impl std::fmt::Display for GalleryAuthorizationExpired {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "media path is outside approved media roots and its gallery approval is not cached: {} — re-open it from the gallery to restore access",
+            self.path.display()
+        )
+    }
+}
+
+impl std::error::Error for GalleryAuthorizationExpired {}
+
+/// Whether an error is the recoverable "gallery approval expired" state.
+pub fn is_gallery_reauthorization_error(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<GalleryAuthorizationExpired>()
+        .is_some()
+}
+
+static APPROVED_GALLERY_FILES: OnceLock<parking_lot::RwLock<ApprovedGalleryFiles>> =
+    OnceLock::new();
 
 /// Register one exact path observed through a successful gallery tool result.
 /// Assistant-authored media-block fields never call this authority boundary.
@@ -167,10 +234,7 @@ impl PathMediaStorage {
             .read()
             .contains(&path);
         if !gallery_approved && !self.allowed_roots.iter().any(|root| path.starts_with(root)) {
-            return Err(anyhow::anyhow!(
-                "media path is outside approved media roots: {}",
-                path.display()
-            ));
+            return Err(anyhow::Error::new(GalleryAuthorizationExpired { path }));
         }
         if matches!(kind, MediaKind::Image | MediaKind::Svg) {
             let metadata = std::fs::metadata(&path)?;
@@ -441,6 +505,56 @@ mod locator_policy_tests {
         assert!(storage.resolve(&reference).is_err());
         approve_gallery_media_path(&path)?;
         assert!(storage.resolve(&reference).is_ok());
+        Ok(())
+    }
+
+    /// The approved-path set is bounded and evicts the oldest exact path. A
+    /// gallery session cannot grow the authorization cache without limit.
+    #[test]
+    fn approved_gallery_paths_are_bounded_in_insertion_order() {
+        let mut approved = ApprovedGalleryFiles::default();
+        for index in 0..APPROVED_GALLERY_FILE_CAPACITY + 5 {
+            approved.insert(PathBuf::from(format!("/gallery/{index}.png")));
+        }
+        assert_eq!(approved.paths.len(), APPROVED_GALLERY_FILE_CAPACITY);
+        assert!(!approved.contains(Path::new("/gallery/0.png")));
+        assert!(approved.contains(Path::new(&format!(
+            "/gallery/{}.png",
+            APPROVED_GALLERY_FILE_CAPACITY + 4
+        ))));
+    }
+
+    /// Re-approving a path refreshes its recency, so the page a user is
+    /// actively viewing does not age out behind later pages.
+    #[test]
+    fn reapproving_a_path_refreshes_its_recency() {
+        let mut approved = ApprovedGalleryFiles::default();
+        for index in 0..APPROVED_GALLERY_FILE_CAPACITY {
+            approved.insert(PathBuf::from(format!("/gallery/{index}.png")));
+        }
+        approved.insert(PathBuf::from("/gallery/0.png"));
+        approved.insert(PathBuf::from("/gallery/new.png"));
+
+        assert!(approved.contains(Path::new("/gallery/0.png")));
+        assert!(!approved.contains(Path::new("/gallery/1.png")));
+        assert!(approved.contains(Path::new("/gallery/new.png")));
+    }
+
+    /// An unapproved exact path reports the recoverable authorization state,
+    /// not a generic missing-file failure, so the widget can offer a gallery
+    /// re-open instead of a dead end.
+    #[test]
+    fn an_unapproved_path_reports_gallery_reauthorization() -> anyhow::Result<()> {
+        let gallery = tempfile::tempdir()?;
+        let path = gallery.path().join("outside.png");
+        std::fs::write(&path, b"outside")?;
+        let storage = PathMediaStorage::default();
+
+        let error = storage
+            .resolve(&image_ref(&path.to_string_lossy()))
+            .expect_err("outside path must be rejected");
+        assert!(is_gallery_reauthorization_error(&error));
+        assert!(error.to_string().contains("re-open it from the gallery"));
         Ok(())
     }
 

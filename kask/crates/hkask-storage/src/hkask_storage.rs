@@ -70,7 +70,7 @@ pub mod vec0;
 pub use vec0::{Vec0MigrationError, Vec0MigrationOutcome, decode_int8_blob, migrate_vec0_to_int8};
 
 mod entity_ref;
-pub use entity_ref::EntityRef;
+pub use entity_ref::{EntityRef, is_canonical_entity_key};
 
 pub use hkask_types::HMemId;
 pub use hmem::{HMem, HMemError, HMemStore, Provenance, TxnReads};

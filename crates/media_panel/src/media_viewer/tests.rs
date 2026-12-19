@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_fixtures::scheduled_job;
+use hkask_tool_invoker::test_support::FakeToolInvoker;
 
 /// Invoker-global tests serialize: mock invokers install into a
 /// process-global, and two installers racing under parallel test
@@ -278,25 +279,18 @@ fn ingest_tool_result_accepts_structured_and_text_transports(cx: &mut gpui::Test
     });
 }
 
-struct JobListInvoker(String);
-
-impl hkask_tool_invoker::ToolInvoker for JobListInvoker {
-    fn invoke_tool(
-        &self,
-        server: &str,
-        tool: &str,
-        args: Value,
-    ) -> gpui::Task<Result<String, hkask_tool_invoker::InvokeError>> {
-        assert_eq!(server, MEDIA_SERVER);
-        assert_eq!(tool, "job_list");
+fn job_list_invoker(response: String) -> FakeToolInvoker {
+    FakeToolInvoker::with_responder(move |call| {
+        assert_eq!(call.server, MEDIA_SERVER);
+        assert_eq!(call.tool, "job_list");
         assert_eq!(
-            args,
+            call.args,
             serde_json::json!({
                 "limit": hkask_media::media_limits::DEFAULT_JOB_LIST_LIMIT
             })
         );
-        gpui::Task::ready(Ok(self.0.clone()))
-    }
+        Ok(response.clone())
+    })
 }
 
 /// expect: [P7] Queue refresh distinguishes an empty queue from a broken
@@ -304,7 +298,6 @@ impl hkask_tool_invoker::ToolInvoker for JobListInvoker {
 #[gpui::test]
 fn load_jobs_surfaces_strict_rows_and_response_failures(cx: &mut gpui::TestAppContext) {
     let _invoker_guard = INVOKER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
     let record = hkask_media::jobs_contract::JobRecord {
         id: "job-1".into(),
         op: "transcribe".into(),
@@ -325,9 +318,11 @@ fn load_jobs_surfaces_strict_rows_and_response_failures(cx: &mut gpui::TestAppCo
         "restart_behavior": hkask_media::jobs_contract::JOB_RESTART_BEHAVIOR
     }})
     .to_string();
-    hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(JobListInvoker(response))));
-    viewer.update(cx, |viewer, cx| viewer.load_jobs(cx));
-    cx.run_until_parked();
+    {
+        let _invoker = job_list_invoker(response).install();
+        viewer.update(cx, |viewer, cx| viewer.load_jobs(cx));
+        cx.run_until_parked();
+    }
     viewer.update(cx, |viewer, _| {
         assert_eq!(viewer.jobs.len(), 1);
         assert_eq!(viewer.jobs[0].id, "job-1");
@@ -341,9 +336,7 @@ fn load_jobs_surfaces_strict_rows_and_response_failures(cx: &mut gpui::TestAppCo
         r#"{"content":[]}"#,
         r#"{"error":"job store unavailable","kind":"unavailable"}"#,
     ] {
-        hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(JobListInvoker(
-            response.into(),
-        ))));
+        let _invoker = job_list_invoker(response.into()).install();
         viewer.update(cx, |viewer, cx| viewer.load_jobs(cx));
         cx.run_until_parked();
         viewer.update(cx, |viewer, _| {

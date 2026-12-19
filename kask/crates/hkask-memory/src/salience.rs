@@ -4,7 +4,7 @@
 //! 1. **Method signals** — cheap stylometric metrics (parataxis ratio,
 //!    adjective density, dialogue ratio, etc.) that constitute the "how"
 //!    dimension of the 5W1H framework.
-//! 2. **Salience score** — graph centrality over shared concept/entity tags.
+//! 2. **Salience score** — degree centrality over shared concept/entity tags.
 //! 3. **Keyword overlap score** — lightweight keyword-matching scorer for
 //!    ranking chat episodes by relevance to a query.
 //!
@@ -579,56 +579,26 @@ impl EntityTags {
 
 /// Compute passage salience scores for budget-gated h_mem storage.
 ///
-/// Salience = connectedness × (1 − redundancy):
+/// Salience is degree centrality (Freeman 1979, "Centrality in social
+/// networks: Conceptual clarification"): the fraction of other passages
+/// sharing at least one entity/concept tag with this passage.
 ///
-///   connectedness = (one_hop + avg_neighbor_quality) / 2
-///   redundancy    = local_clustering_coefficient(sampled_neighbors)
-///   salience      = connectedness × (1 − redundancy)
+/// Cliques are not suppressed here. The former `connectedness × (1 −
+/// redundancy)` score drove fully interconnected cliques to zero; D5 keeps
+/// degree centrality as the published score and moves clique handling to
+/// the retrieval view, where a near-duplicate clique contributes one
+/// representative (never zero). See
+/// `hkask-mcp-corpus/src/compose.rs`.
 ///
-/// **one_hop** — degree centrality: fraction of all passages sharing at
-/// least one entity with this passage. High = well-connected.
-///
-/// **avg_neighbor_quality** — mean one_hop score of this passage's
-/// neighbors (evenly sampled, max 50). Being connected to well-connected
-/// passages boosts this term (eigenvector-like).
-///
-/// **redundancy** — Watts-Strogatz local clustering coefficient: what
-/// fraction of my neighbor pairs are themselves connected? High clustering
-/// = I sit in a dense, redundant clique. Low clustering = I bridge
-/// otherwise-disconnected communities.
-///
-/// The multiplicative penalty ensures moderate clustering gets moderate
-/// reduction rather than being zeroed out. Only fully interconnected
-/// cliques (redundancy=1) get salience=0.
-///
-/// All expansion steps are capped at 50 sampled neighbors to bound
-/// worst-case complexity at O(n × k × d) where k=50, d=average degree.
 /// Foundational rules (passages with zero tags) get salience 0.0.
 ///
 /// expect: "The system scores passage salience to gate h_mem storage budget"
 /// \[P3\] Motivating: Generative Space — scores passage salience to gate h_mem storage budget
-/// \[P9\] Constraining: Homeostatic Self-Regulation — graph centrality bounded by neighbor sampling
+/// \[P9\] Constraining: Homeostatic Self-Regulation — graph centrality stays bounded and deterministic
 /// pre:  all_tags is a slice of EntityTags
 /// post: returns `Vec<f32>` with one salience score per passage
 /// post: passages with zero tags get salience 0.0
 /// post: returns empty Vec for empty input
-/// Evenly sample at most `cap` indices from `values`, preserving order.
-///
-/// The stride formula is exact at the cap (no `step_by` overshoot for small
-/// over-cap sets), so callers can rely on the complexity bound rather than
-/// discovering that, say, 51 inputs produced 51 samples.
-fn sampled_indices(values: &[usize], cap: usize) -> Vec<usize> {
-    if values.len() <= cap {
-        return values.to_vec();
-    }
-    if cap == 0 {
-        return Vec::new();
-    }
-    (0..cap)
-        .map(|index| values[index * values.len() / cap])
-        .collect()
-}
-
 pub fn compute_salience_batch(all_tags: &[EntityTags]) -> Vec<f32> {
     let n = all_tags.len();
     if n == 0 {
@@ -664,61 +634,16 @@ pub fn compute_salience_batch(all_tags: &[EntityTags]) -> Vec<f32> {
         neighbors[i] = nb;
     }
 
-    // One-hop: degree centrality — fraction of passages directly connected
-    let n_f = n as f32;
-    let one_hop: Vec<f32> = neighbors.iter().map(|nb| nb.len() as f32 / n_f).collect();
-
-    // For each passage, compute connectedness and redundancy via capped sampling.
-    // Both expansions capped at 50 neighbors to bound O(n × k × d).
-    const MAX_SAMPLE: usize = 50;
-
-    let salience: Vec<f32> = neighbors
+    // Degree centrality: C_D(i) = deg(i) / (n - 1). A one-passage corpus has
+    // no possible neighbor, so its centrality is zero rather than NaN.
+    if n == 1 {
+        return vec![0.0];
+    }
+    let denominator = (n - 1) as f32;
+    neighbors
         .iter()
-        .enumerate()
-        .map(|(i, nb)| {
-            if nb.is_empty() {
-                return 0.0;
-            }
-
-            // Evenly sample neighbors (avoids bias toward first neighbors)
-            // while enforcing the documented cap exactly.
-            let sample = sampled_indices(nb, MAX_SAMPLE);
-
-            // ── avg_neighbor_quality: mean one_hop of sampled neighbors ──
-            let avg_nq: f32 = sample.iter().map(|&j| one_hop[j]).sum::<f32>() / sample.len() as f32;
-
-            // ── connectedness = (one_hop + avg_neighbor_quality) / 2 ──
-            let connectedness = (one_hop[i] + avg_nq) / 2.0;
-
-            // ── redundancy: local clustering coefficient ──
-            // What fraction of sampled neighbor pairs are themselves connected?
-            // Each `neighbors[j]` is sorted above, so binary_search checks
-            // connectivity in O(log d) with zero per-passage HashSet allocations.
-            let redundancy = if sample.len() < 2 {
-                0.0
-            } else {
-                let mut edges = 0usize;
-                let mut pairs = 0usize;
-                for (a_idx, &a) in sample.iter().enumerate() {
-                    let a_neighbors = &neighbors[a];
-                    for &b in &sample[(a_idx + 1)..] {
-                        pairs += 1;
-                        if a_neighbors.binary_search(&b).is_ok() {
-                            edges += 1;
-                        }
-                    }
-                }
-                edges as f32 / pairs as f32
-            };
-
-            // ── salience = connectedness × (1 − redundancy) ──
-            // Multiplicative penalty: moderate clustering → moderate reduction.
-            // Only fully interconnected cliques (redundancy=1) get zeroed.
-            connectedness * (1.0 - redundancy)
-        })
-        .collect();
-
-    salience
+        .map(|nb| nb.len() as f32 / denominator)
+        .collect()
 }
 
 /// Count query keywords present as case-insensitive passage substrings.
@@ -739,19 +664,38 @@ pub fn keyword_overlap_score(keywords: &[String], text: &str) -> usize {
 mod tests {
     use super::*;
 
-    /// expect: "Neighbor sampling never exceeds its advertised cap" [P9]
-    #[test]
-    fn sampled_indices_enforce_the_cap_exactly() {
-        for len in [51usize, 99, 100, 120, 1_000] {
-            let values: Vec<usize> = (0..len).collect();
-            let sample = sampled_indices(&values, 50);
-            assert_eq!(sample.len(), 50, "len={len}");
-            assert!(sample.windows(2).all(|pair| pair[0] < pair[1]));
-            assert_eq!(sample, sampled_indices(&values, 50), "deterministic");
+    fn tags(concepts: &[&str]) -> EntityTags {
+        EntityTags {
+            concepts: concepts.iter().map(|tag| (*tag).to_string()).collect(),
+            ..Default::default()
         }
-        let small: Vec<usize> = (0..50).collect();
-        assert_eq!(sampled_indices(&small, 50), small);
-        assert!(sampled_indices(&small, 0).is_empty());
+    }
+
+    /// Degree centrality is the fraction of other passages sharing a tag.
+    #[test]
+    fn degree_centrality_is_fraction_of_other_passages() {
+        let scores =
+            compute_salience_batch(&[tags(&["a", "b"]), tags(&["b", "c"]), tags(&["c", "d"])]);
+        assert_eq!(scores, vec![0.5, 1.0, 0.5]);
+    }
+
+    /// A fully interconnected clique keeps full salience: cliques are
+    /// condensed in the retrieval view, never zeroed in the stored score.
+    #[test]
+    fn cliques_keep_full_salience_instead_of_being_suppressed() {
+        let scores =
+            compute_salience_batch(&[tags(&["shared"]), tags(&["shared"]), tags(&["shared"])]);
+        assert_eq!(scores, vec![1.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn isolated_and_single_passage_corpora_score_zero() {
+        assert!(compute_salience_batch(&[]).is_empty());
+        assert_eq!(compute_salience_batch(&[tags(&["alone"])]), vec![0.0]);
+        assert_eq!(
+            compute_salience_batch(&[tags(&["a"]), tags(&["b"])]),
+            vec![0.0, 0.0]
+        );
     }
 
     /// expect: "Short passages have finite method measurements that survive storage." [P3]

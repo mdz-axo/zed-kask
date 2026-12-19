@@ -1,8 +1,8 @@
 ---
 title: "Kask Settings Reference"
 audience: [developers, operators, agents]
-last_updated: 2026-12-16
-version: "0.42.4"
+last_updated: 2026-12-18
+version: "0.42.5"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -187,15 +187,20 @@ Providers, find the provider, and add models via its configuration sub-page.
 |-------|------|---------|-------|
 | `always_on` | `bool` | `true` | Curator agent runs regulation loops in background |
 | `algedonic_threshold` | `f64` | `0.8` | Algedonic signal threshold (0.0–1.0) |
-| `interaction_mode` | `CuratorInteractionMode` | `collaboration` | User–Curator dyad level, set only by the user: `control` (Level 1), `collaboration` (Level 2), `learning_collaboration` (Level 3). Read per new Curator thread; see `architecture/functional-interaction-spec.md` §9 |
+| `interaction_mode` | `CuratorInteractionMode` | `collaboration` | User–Curator dyad level, set only by the user: `control` (Level 1), `collaboration` (Level 2), `learning_collaboration` (Level 3). Read for new and resumed Curator threads; see `architecture/functional-interaction-spec.md` §9 |
 
 Interaction mode adds level-specific guidance to the **system prompt's
-Session Context** for each new Curator thread; it does not replace the shared
-agent prompt, change an existing thread, grant tool rights, or enforce a
-permission boundary. Level 1 asks Curator to wait for explicit decisions on
-proposals; Level 2 (default) asks it to work toward and record shared decisions;
-Level 3 also asks both sides to challenge and learn from each other with
-evidence. Level 4 (trust and delegation) is a future design, not a setting.
+Session Context** for each new Curator thread and when a stored Curator thread
+is resumed; it does not replace the shared agent prompt, rewrite stored
+threads, grant tool rights, or enforce a permission boundary. Level 1 asks
+Curator to wait for explicit decisions on proposals and renders issue reports
+and evidenced lessons independently; Level 2 (default) asks it to work toward
+and record shared decisions; Level 3 reuses Level 2 verbatim and asks both
+sides to challenge and learn from each other with evidence, using review-card,
+memory, or reply recording as the available operations permit. Correction
+lessons use the review card only when the full `card_write` capability exists
+and otherwise are recorded where the user can review them.
+Level 4 (trust and delegation) is a future design, not a setting.
 The behavior contract and its limits are specified in
 [Functional Interaction Specification §9](../architecture/functional-interaction-spec.md#9-the-usercurator-dyad-and-its-levels).
 

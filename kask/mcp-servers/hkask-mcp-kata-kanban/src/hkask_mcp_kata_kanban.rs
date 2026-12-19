@@ -350,7 +350,7 @@ const COMPACT_DONE_CAP: usize = 20;
 #[tool_router(server_handler)]
 impl KanbanServer {
     #[tool(
-        description = "Create a new kanban board with optional custom columns. done_requires_verification gates the Done column behind kanban_task_verify (never an ordinary move); omitted/false except for the reserved \"Algedonic review\" name, which is stamped by convention."
+        description = "Create a new kanban board with optional custom columns. done_requires_verification gates the Done column behind kanban_task_verify (never an ordinary move); the reserved \"Gemba walk\" name always stamps the gate. The retired legacy review-board name is refused with a teaching error directing callers to \"Gemba walk\"."
     )]
     pub async fn kanban_board_create(
         &self,
@@ -463,7 +463,7 @@ impl KanbanServer {
         .await
     }
 
-    /// Gate summary for the algedonic review's ALG-2/ALG-3 gates.
+    /// Gate summary for the Gemba walk's ALG-2/ALG-3 gates.
     ///
     /// The gates are pure functions of board state, but their env contract
     /// used to make the caller collate every task row of every board into
@@ -473,7 +473,7 @@ impl KanbanServer {
     /// activity presence) where the data lives, so the caller passes a
     /// small summary through instead of transcribing the board.
     #[tool(
-        description = "Gate summary for the algedonic review's ALG-2/ALG-3 gates: per board, task counts by status and the open (non-Done) tasks with an activity-presence flag, computed server-side so no caller has to collate task rows. Read-only; undecodable boards/tasks are surfaced, never dropped."
+        description = "Gate summary for the Gemba walk's ALG-2/ALG-3 gates: per board, task counts by status and the open (non-Done) tasks with an activity-presence flag, computed server-side so no caller has to collate task rows. Read-only; undecodable boards/tasks are surfaced, never dropped."
     )]
     pub async fn kanban_board_gate_summary(
         &self,
@@ -1079,7 +1079,7 @@ impl KanbanServer {
     }
 
     #[tool(
-        description = "Move a task to an adjacent column (status transition; statuses: backlog, ready, in_progress, review, done). On boards whose Done column is verification-gated (e.g. the Algedonic review board), use kanban_task_verify in Review to reach Done; moving to Done directly is refused. The response carries pko_execution_status: pko:InProgress or pko:Completed, and null for backlog, ready and review, for which PKO publishes no status."
+        description = "Move a task to an adjacent column (status transition; statuses: backlog, ready, in_progress, review, done). On boards whose Done column is verification-gated (e.g. the Gemba walk board), use kanban_task_verify in Review to reach Done; moving to Done directly is refused. The response carries pko_execution_status: pko:InProgress or pko:Completed, and null for backlog, ready and review, for which PKO publishes no status."
     )]
     pub async fn kanban_task_move(
         &self,
@@ -1720,19 +1720,20 @@ impl KanbanServer {
                     let name = board_name
                         .or(parsed.name.take())
                         .unwrap_or_else(|| "Imported Board".to_string());
-                    let trimmed_name = name.trim();
-                    let is_reserved_algedonic =
-                        trimmed_name == hkask_ipc_wire::kanban_wire::ALGEDONIC_BOARD_NAME;
-                    if is_reserved_algedonic
+                    let trimmed_name = kanban::KanbanService::validate_board_name(&name)
+                        .map_err(map_kanban_error)?;
+                    let is_reserved_gemba_walk =
+                        hkask_ipc_wire::kanban_wire::is_gemba_walk_board_name(trimmed_name);
+                    if is_reserved_gemba_walk
                         && (done_requires_verification == Some(false)
                             || (done_requires_verification.is_none()
                                 && parsed_done_gate == Some(false)))
                     {
                         return Err(McpToolError::invalid_argument(
-                            "reserved board 'Algedonic review' always requires Done verification",
+                            "reserved board 'Gemba walk' always requires Done verification",
                         ));
                     }
-                    let effective_done_gate = is_reserved_algedonic
+                    let effective_done_gate = is_reserved_gemba_walk
                         || done_requires_verification
                             .or(parsed_done_gate)
                             .unwrap_or(false);
@@ -1771,7 +1772,7 @@ impl KanbanServer {
     }
 
     #[tool(
-        description = "Export an opted-in board and its eligible tasks as unsigned Kanbanstr NIP-100 (kind 30301 Board + kind 30302 Card) events behind the privacy/path leak gate. Refuses Local boards unless publish_opt_in is true; permanently refuses Algedonic review and verification-gated boards; strips local file-path deliverables and canonical goal citations. Performs zero network I/O."
+        description = "Export an opted-in board and its eligible tasks as unsigned Kanbanstr NIP-100 (kind 30301 Board + kind 30302 Card) events behind the privacy/path leak gate. Refuses Local boards unless publish_opt_in is true; permanently refuses Gemba walk (including legacy-named records) and verification-gated boards; strips local file-path deliverables and canonical goal citations. Performs zero network I/O."
     )]
     pub async fn kanban_board_export_nip100(
         &self,

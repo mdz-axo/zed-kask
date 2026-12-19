@@ -406,6 +406,20 @@ pub struct MemoryInsertRequest {
     /// memory. Stored in the h_mem's value as a `_note` field; a value that
     /// is not a JSON object is stored as `{"value": ..., "_note": ...}`.
     pub note: Option<String>,
+    /// Optional 5W1H dimensions for content-level tagging. Validated
+    /// against the closed `Dimension` set; the structural `what` dimension
+    /// is always present regardless.
+    #[serde(default)]
+    pub dimensions: Vec<String>,
+    /// Optional descriptive candidate terms (maximum 5, 80 characters
+    /// each). Canonicalization is local; the caller never supplies
+    /// namespaces or URIs.
+    #[serde(default)]
+    pub candidate_terms: Vec<String>,
+    /// Optional expertise level for the candidate terms:
+    /// `practitioner`, `analyst`, or `researcher`.
+    #[serde(default)]
+    pub expertise: Option<String>,
 }
 
 /// Update an existing memory's confidence via Bayesian combination.

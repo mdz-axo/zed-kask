@@ -103,7 +103,7 @@ The skill's forms are executed at use time, never anchored in code.
 
 ## Constraints
 
-- The local PDCA corrects the merged report at most once; it does not rerun peer skills or optimize the skill itself. Outcome evaluation and any skill change belong to the operator's algedonic-review gemba walk.
+- The local PDCA corrects the merged report at most once; it does not rerun peer skills or optimize the skill itself. Outcome evaluation and any skill change belong to the operator's gemba walk.
 - Do not invent findings that no skill produced.
 - Do not omit a skill from the summaries — every skill gets a summary, even if it errored.
 - The merged report must reference each skill by name at least once.

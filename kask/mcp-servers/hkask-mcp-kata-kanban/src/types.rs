@@ -72,9 +72,8 @@ pub struct BoardCreateRequest {
     pub idempotency_key: Option<String>,
     /// Structural Done-gate policy: when `true`, the Done column is
     /// reachable only through `kanban_task_verify` (Review → Done), never
-    /// an ordinary column move. Omitted/false except for boards created
-    /// with the reserved "Algedonic review" name, which are stamped by
-    /// convention.
+    /// an ordinary column move. The reserved "Gemba walk" name always stamps
+    /// the gate; the retired legacy review-board name is refused for new writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done_requires_verification: Option<bool>,
 }
@@ -897,7 +896,8 @@ pub struct BoardImportRequest {
     pub idempotency_key: Option<String>,
     /// Optional structural Done-gate policy override. When omitted, inherits
     /// `%% kanban board done_requires_verification: <bool>` from the Mermaid
-    /// header (or `true` for the reserved `"Algedonic review"` board name).
+    /// header (or `true` for the reserved `"Gemba walk"` board name). The
+    /// retired legacy review-board name is refused with a teaching error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done_requires_verification: Option<bool>,
 }
@@ -929,8 +929,8 @@ pub struct BoardExportNip100Request {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_hint: Option<String>,
     /// Explicit opt-in to mark a `Local` board as `nostr_public` before export
-    /// (default false — refuses `Local` boards unless opted in; Algedonic review
-    /// and verification-gated boards are always refused).
+    /// (default false — refuses `Local` boards unless opted in; Gemba walk,
+    /// including legacy-named records, and verification-gated boards are always refused).
     #[serde(default)]
     pub publish_opt_in: bool,
     /// Whether to include `reserved: true` operator tasks (default false — skipped).

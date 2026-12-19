@@ -23,11 +23,16 @@ use url::Url;
 // NIP-100/NIP-22 kinds are single-sourced in `hkask-nostr-core`;
 // re-exported here so existing callers keep their local names.
 pub use hkask_nostr_core::{KIND_KANBAN_BOARD, KIND_KANBAN_CARD, KIND_KANBAN_COMMENT};
-// The R1 board-name cap and the reserved Algedonic board name are defined
-// once in the shared wire crate; re-exported here so existing call sites
-// keep their local names.
-pub use hkask_ipc_wire::kanban_wire::ALGEDONIC_BOARD_NAME as ALGEDONIC_REVIEW_BOARD_NAME;
-pub use hkask_ipc_wire::kanban_wire::KANBAN_BOARD_NAME_MAX_CHARS;
+// The R1 board-name cap and review-board identity are defined once in the
+// shared wire crate; re-exported here so existing call sites keep their local
+// names.
+pub use hkask_ipc_wire::kanban_wire::{
+    GEMBA_WALK_BOARD_NAME, KANBAN_BOARD_NAME_MAX_CHARS, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME,
+    is_gemba_walk_board_name,
+};
+/// Deprecated compatibility alias for the canonical board name.
+#[deprecated(note = "use GEMBA_WALK_BOARD_NAME")]
+pub const ALGEDONIC_REVIEW_BOARD_NAME: &str = GEMBA_WALK_BOARD_NAME;
 
 /// Visibility policy for a Kanban board.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -328,8 +333,8 @@ pub enum KanbanNostrError {
 
 /// Encode a `Board` into an unsigned NIP-100 `kind: 30301` event.
 ///
-/// Enforces the privacy leak gate (`Local`, `"Algedonic review"`,
-/// `done_requires_verification`), R1 board title validation, and pins the `d`
+/// Enforces the privacy leak gate (`Local`, `Gemba walk` including
+/// legacy-named records, `done_requires_verification`), R1 board title validation, and pins the `d`
 /// tag immutably to `board.id` so renames (`R6`) never orphan `30302` cards.
 pub fn encode_board_event(
     board: &Board,
@@ -805,13 +810,10 @@ fn enforce_board_publish_gate(
     if policy.visibility != BoardVisibility::NostrPublic {
         return Err(KanbanNostrError::LocalOnlyBoard);
     }
-    if board
-        .name
-        .trim()
-        .eq_ignore_ascii_case(ALGEDONIC_REVIEW_BOARD_NAME)
-    {
+    if is_gemba_walk_board_name(&board.name) {
         return Err(KanbanNostrError::ProtectedBoardRefused {
-            reason: "Algedonic review boards are permanently local-only".to_string(),
+            reason: "Gemba walk boards (including legacy-named records) are permanently local-only"
+                .to_string(),
         });
     }
     if board.done_requires_verification {
@@ -972,7 +974,7 @@ mod tests {
     }
 
     #[test]
-    fn leak_gate_refuses_local_algedonic_and_done_gated_boards() {
+    fn leak_gate_refuses_local_gemba_walk_and_done_gated_boards() {
         let board = sample_board("Public Roadmap");
         let local_policy = NostrBoardPublishPolicy {
             visibility: BoardVisibility::Local,
@@ -983,11 +985,16 @@ mod tests {
             Err(KanbanNostrError::LocalOnlyBoard)
         );
 
-        let algedonic = sample_board("Algedonic review");
-        assert!(matches!(
-            encode_board_event(&algedonic, &sample_policy()),
-            Err(KanbanNostrError::ProtectedBoardRefused { .. })
-        ));
+        for name in [GEMBA_WALK_BOARD_NAME, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME] {
+            let protected = sample_board(name);
+            assert!(
+                matches!(
+                    encode_board_event(&protected, &sample_policy()),
+                    Err(KanbanNostrError::ProtectedBoardRefused { .. })
+                ),
+                "reserved name must be refused even with the structural flag false: {name}"
+            );
+        }
 
         let mut gated = sample_board("Verified Board");
         gated.done_requires_verification = true;
@@ -995,6 +1002,12 @@ mod tests {
             encode_board_event(&gated, &sample_policy()),
             Err(KanbanNostrError::ProtectedBoardRefused { .. })
         ));
+    }
+
+    #[allow(deprecated)]
+    #[test]
+    fn old_constant_name_aliases_the_canonical_value() {
+        assert_eq!(ALGEDONIC_REVIEW_BOARD_NAME, GEMBA_WALK_BOARD_NAME);
     }
 
     #[test]

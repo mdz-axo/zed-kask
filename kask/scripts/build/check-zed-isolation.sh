@@ -259,6 +259,22 @@ if assert_not_zed_owned_path "$fake_home/.local/state/zed" "state write" >/dev/n
     fail "installer accepted upstream Zed's state directory"
 fi
 
+# Upstream Zed resolves these roots through dirs/ on Linux, so custom XDG
+# locations are Zed-owned too, not just the HOME defaults above.
+custom_xdg="$sandbox/custom-xdg"
+if XDG_DATA_HOME="$custom_xdg/data" assert_not_zed_owned_path "$custom_xdg/data/zed" "data write" >/dev/null 2>&1; then
+    fail "installer accepted upstream Zed's custom XDG data directory"
+fi
+if XDG_CONFIG_HOME="$custom_xdg/config" assert_not_zed_owned_path "$custom_xdg/config/zed" "config write" >/dev/null 2>&1; then
+    fail "installer accepted upstream Zed's custom XDG config directory"
+fi
+if XDG_CACHE_HOME="$custom_xdg/cache" assert_not_zed_owned_path "$custom_xdg/cache/zed" "cache write" >/dev/null 2>&1; then
+    fail "installer accepted upstream Zed's custom XDG cache directory"
+fi
+if XDG_STATE_HOME="$custom_xdg/state" assert_not_zed_owned_path "$custom_xdg/state/zed" "state write" >/dev/null 2>&1; then
+    fail "installer accepted upstream Zed's custom XDG state directory"
+fi
+
 zed_after="$(sha256sum "$fake_home/.local/zed.app/bin/zed" "$fake_home/.local/bin/zed" "$fake_home/.local/share/zed/threads/threads.db" "$fake_home/.config/zed/settings.json" "$fake_home/.local/share/applications/dev.zed.Zed.desktop" "$fake_home/.cache/zed/cache.db" "$fake_home/.local/state/zed/state.json")"
 if [ "$zed_before" != "$zed_after" ]; then
     fail "installer confinement test modified a Zed-owned sentinel"

@@ -28,7 +28,10 @@
 //!   kanban:task  → {task_id}  → JSON Task
 //!   kanban:board_tasks:{board_id} → {task_id} → task_id (index)
 
-use hkask_ipc_wire::kanban_wire::{ALGEDONIC_BOARD_NAME, KANBAN_BOARD_NAME_MAX_CHARS};
+use hkask_ipc_wire::kanban_wire::{
+    GEMBA_WALK_BOARD_NAME, KANBAN_BOARD_NAME_MAX_CHARS, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME,
+    is_gemba_walk_board_name, is_legacy_algedonic_review_board_name,
+};
 use hkask_storage::{HMem, HMemError, HMemStore, TxnReads};
 use hkask_types::Dimension;
 use hkask_types::HMemOntology;
@@ -61,6 +64,9 @@ pub struct KanbanService {
     /// exist so no caller needs to reach through the service.
     pub(super) store: HMemStore,
     pub(super) goal_clock: std::sync::Arc<dyn Fn() -> chrono::DateTime<chrono::Utc> + Send + Sync>,
+    /// Serializes review-identity check-and-write sequences so concurrent
+    /// create/import/rename calls cannot introduce a second review board.
+    review_write_lock: std::sync::Arc<std::sync::Mutex<()>>,
     /// One-shot fault injection for the replay-protection integration
     /// suite: the next N `task_comment` calls fail instead of writing
     /// (`#[doc(hidden)]` arm below). Arc-shared across clones so a test can
@@ -104,6 +110,7 @@ impl KanbanService {
         Self {
             store,
             goal_clock: std::sync::Arc::new(chrono::Utc::now),
+            review_write_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
             #[cfg(feature = "test-fixture")]
             comment_faults: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(test)]
@@ -111,6 +118,34 @@ impl KanbanService {
             #[cfg(test)]
             before_board_write: Default::default(),
         }
+    }
+
+    fn lock_review_write(&self) -> Result<std::sync::MutexGuard<'_, ()>, KanbanError> {
+        self.review_write_lock
+            .lock()
+            .map_err(|_| KanbanError::Internal("review write lock is poisoned".into()))
+    }
+
+    fn ensure_no_duplicate_review_identity(
+        &self,
+        owner: &WebID,
+        candidate: &str,
+        exclude: Option<BoardId>,
+    ) -> Result<(), KanbanError> {
+        if !is_gemba_walk_board_name(candidate) {
+            return Ok(());
+        }
+        let duplicate = self
+            .board_list(owner)?
+            .boards
+            .iter()
+            .any(|board| Some(board.id) != exclude && is_gemba_walk_board_name(&board.name));
+        if duplicate {
+            return Err(KanbanError::InvalidInput(
+                "a Gemba walk review board already exists; migrate the existing board instead of creating a duplicate identity".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Goal lifecycle clock boundary; production defaults to UTC. An injected
@@ -268,9 +303,11 @@ impl KanbanService {
     /// import): names are trimmed, must be non-empty afterwards, and are
     /// capped at [`KANBAN_BOARD_NAME_MAX_CHARS`] characters (operator
     /// decision 2026-09-18, Planka-aligned — see
-    /// `kask/docs/research/kanban-board-reference-models.md` §6.6). Returns
-    /// the trimmed name.
-    fn validate_board_name(name: &str) -> Result<&str, KanbanError> {
+    /// `kask/docs/research/kanban-board-reference-models.md` §6.6). The
+    /// retired legacy review-board name is rejected for every new write with
+    /// a teaching error; existing rows remain readable. Returns the trimmed
+    /// name, normalized to the exact canonical spelling for Gemba walk.
+    pub fn validate_board_name(name: &str) -> Result<&str, KanbanError> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return Err(KanbanError::InvalidInput("board name is empty".into()));
@@ -280,6 +317,14 @@ impl KanbanService {
                 "board name is longer than {KANBAN_BOARD_NAME_MAX_CHARS} characters ({} given)",
                 trimmed.chars().count()
             )));
+        }
+        if is_legacy_algedonic_review_board_name(trimmed) {
+            return Err(KanbanError::InvalidInput(format!(
+                "legacy board name '{LEGACY_ALGEDONIC_REVIEW_BOARD_NAME}' cannot be used for create, import, or rename; use '{GEMBA_WALK_BOARD_NAME}' instead"
+            )));
+        }
+        if trimmed.eq_ignore_ascii_case(GEMBA_WALK_BOARD_NAME) {
+            return Ok(GEMBA_WALK_BOARD_NAME);
         }
         Ok(trimmed)
     }
@@ -315,14 +360,13 @@ impl KanbanService {
     ) -> Result<Board, KanbanError> {
         let name = Self::validate_board_name(name)?;
         Self::validate_columns(columns)?;
+        let reserved_review_board = is_gemba_walk_board_name(name);
         let mut board = Board::new(name.to_string(), owner, columns.to_vec());
-        // The Done-gate policy is structural, persisted on the row. An
-        // explicit choice wins; `None` falls back to the reserved-name
-        // convention (boards named "Algedonic review" are verification-
-        // gated) so the operator's existing review discipline needs no
-        // call-site change.
+        // The Done-gate policy is structural and persisted on the row. The
+        // canonical reserved name always stamps it, even when a caller passes
+        // `false`; other boards use the explicit choice or default to open.
         board.done_requires_verification =
-            done_requires_verification.unwrap_or(board.name == ALGEDONIC_BOARD_NAME);
+            reserved_review_board || done_requires_verification.unwrap_or(false);
         Ok(board)
     }
 
@@ -366,9 +410,9 @@ impl KanbanService {
     /// Create a board with an explicit Done-gate policy: when true, the
     /// Done column is reachable only through `kanban_task_verify`, never
     /// an ordinary column move. `None` defers to the reserved-name
-    /// convention stamping in `build_board` — the policy is always
-    /// persisted structurally, never re-derived from the name at move
-    /// time.
+    /// convention stamping in `build_board`. The policy is persisted
+    /// structurally, and the shared reserved-name predicate also protects
+    /// existing legacy rows at move time.
     pub fn board_create_with_policy(
         &self,
         owner: WebID,
@@ -376,7 +420,9 @@ impl KanbanService {
         columns: &[ColumnDef],
         done_requires_verification: Option<bool>,
     ) -> Result<Board, KanbanError> {
+        let _guard = self.lock_review_write()?;
         let board = Self::build_board(owner, name, columns, done_requires_verification)?;
+        self.ensure_no_duplicate_review_identity(&owner, &board.name, None)?;
         let h_mem = Self::board_h_mem(&board)?;
         self.store
             .insert(&h_mem)
@@ -412,6 +458,7 @@ impl KanbanService {
         name: &str,
         parsed: &ParsedBoard,
     ) -> Result<(Board, usize), KanbanError> {
+        let _guard = self.lock_review_write()?;
         let columns = columns_from_parsed(parsed)
             .map_err(|error| KanbanError::InvalidInput(error.to_string()))?;
         // The document is checked against its own declarations before
@@ -434,6 +481,7 @@ impl KanbanService {
             }
         }
         let board = Self::build_board(owner, name, &columns, parsed.done_requires_verification)?;
+        self.ensure_no_duplicate_review_identity(&owner, &board.name, None)?;
         let mut records = vec![Self::board_h_mem(&board)?];
         let mut task_count = 0usize;
         for (column, definition) in parsed.columns.iter().zip(&columns) {
@@ -477,10 +525,19 @@ impl KanbanService {
         mode: BoardMode,
         nostr_link: Option<NostrBoardLink>,
     ) -> Result<(Board, usize), KanbanError> {
+        let _guard = self.lock_review_write()?;
         for card in cards {
             Self::validate_task_title(&card.title)?;
         }
         let mut board = Self::build_board(owner, name, columns, done_requires_verification)?;
+        self.ensure_no_duplicate_review_identity(&owner, &board.name, None)?;
+        if board.done_requires_verification
+            && cards.iter().any(|card| card.status == TaskStatus::Done)
+        {
+            return Err(KanbanError::InvalidInput(
+                "cannot import pre-completed Done tasks onto a verification-gated board: import tasks in Review or earlier and complete them via kanban_task_verify".into(),
+            ));
+        }
         board.mode = mode;
         board.nostr_publication = nostr_link;
         let mut records = vec![Self::board_h_mem(&board)?];
@@ -651,8 +708,9 @@ impl KanbanService {
 
     /// Update a board's Nostr visibility mode and publication/mirror link.
     ///
-    /// Refuses promoting `"Algedonic review"` or `done_requires_verification`
-    /// boards to `BoardMode::NostrPublic` at the service seam, and bumps the
+    /// Refuses promoting `Gemba walk` (including existing legacy-named rows)
+    /// or `done_requires_verification` boards to `BoardMode::NostrPublic` at
+    /// the service seam, and bumps the
     /// monotonic change counter so `kanban_panel` repaints immediately.
     #[must_use = "result must be used"]
     pub fn board_set_nostr_link(
@@ -680,10 +738,10 @@ impl KanbanService {
                     })?;
                     if mode == BoardMode::NostrPublic
                         && (board.done_requires_verification
-                            || board.name.trim().eq_ignore_ascii_case(ALGEDONIC_BOARD_NAME))
+                            || is_gemba_walk_board_name(&board.name))
                     {
                         return Err(TaskWriteError(KanbanError::PermissionDenied(
-                            "Algedonic review and verification-gated boards are permanently local-only"
+                            "Gemba walk (including legacy-named records) and verification-gated boards are permanently local-only"
                                 .to_string(),
                         )));
                     }
@@ -709,7 +767,11 @@ impl KanbanService {
 
     #[must_use = "result must be used"]
     pub fn board_rename(&self, board_id: BoardId, new_name: &str) -> Result<Board, KanbanError> {
+        let _guard = self.lock_review_write()?;
         let new_name = Self::validate_board_name(new_name)?;
+        if let Some(existing) = self.board_get(board_id)? {
+            self.ensure_no_duplicate_review_identity(&existing.owner, &new_name, Some(board_id))?;
+        }
         // Atomic stable-key write — the same h_mem row (ID and confidence
         // preserved), so the PKO procedure anchoring (and the h_mem id
         // `board_get` resolves) genuinely survives the rename, per this
@@ -731,6 +793,15 @@ impl KanbanService {
                         )))
                     })?;
                     Self::require_mutable_board(&board).map_err(TaskWriteError)?;
+                    // Protection belongs to the review identity, not to a mutable
+                    // display name. Preserve it when a legacy or gated row is
+                    // renamed away, as well as when a row becomes the review board.
+                    if board.done_requires_verification
+                        || is_gemba_walk_board_name(&board.name)
+                        || is_gemba_walk_board_name(new_name)
+                    {
+                        board.done_requires_verification = true;
+                    }
                     board.name = new_name.to_string();
                     if let Some(ref mut link) = board.nostr_publication {
                         link.dirty = true;
@@ -1077,8 +1148,11 @@ impl KanbanService {
             Self::require_mutable_board(&board)?;
             Self::require_task_actor(task, actor)?;
             // On verification-gated boards, the Done status is a
-            // verification outcome, never an ordinary column move.
-            if (board.done_requires_verification && target == TaskStatus::Done)
+            // verification outcome, never an ordinary column move. The name
+            // predicate keeps existing legacy rows protected even if an old
+            // row predates the structural flag.
+            if ((board.done_requires_verification || is_gemba_walk_board_name(&board.name))
+                && target == TaskStatus::Done)
                 || !board.can_transition(task.status, target)
             {
                 return Err(KanbanError::InvalidTransition {

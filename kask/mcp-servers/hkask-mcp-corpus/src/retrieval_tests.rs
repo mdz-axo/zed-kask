@@ -3256,3 +3256,58 @@ async fn durable_embed_reports_not_warmed_budget_without_losing_rows() {
         .expect("retrieval");
     assert_eq!(retrieval.total_indexed, 0, "nothing was warmed");
 }
+
+/// expect: "salience_top_k condenses near-duplicate exemplars into one
+/// representative while preserving members, and leaves the durable corpus
+/// untouched. With no salience_top_k, retrieval is unchanged." [P3]
+#[tokio::test]
+async fn salience_top_k_condenses_retrieval_view_without_mutating_corpus() {
+    let directory = fixture();
+    let port = Arc::new(RecordingPort::default());
+    let server = server(Arc::clone(&port));
+    let database = embed_style_fixture(
+        &server,
+        &directory,
+        &[
+            ("style:test:1", "The same passage."),
+            ("style:test:2", "The same passage."),
+            ("style:test:3", "A different passage."),
+        ],
+    )
+    .await;
+    let store = crate::helpers::open_memory_store(
+        &test_registry(),
+        &database.to_string_lossy(),
+        PASSPHRASE,
+    )
+    .expect("store");
+    let before = store.h_mem_count().expect("count before");
+
+    // Default: no salience_top_k, no condensation, every match used.
+    let plain = crate::compose::ComposeService::compose(composition_request(
+        &database,
+        Arc::clone(&port),
+        Value::Null,
+    ))
+    .await
+    .expect("default retrieval");
+    assert!(plain.condensed_cliques.is_empty());
+    assert_eq!(plain.exemplar_count, 3);
+
+    // Requested: one clique (the offline fixture embeds every text to the
+    // same vector) contributes one representative and all member refs.
+    let mut request = composition_request(&database, Arc::clone(&port), Value::Null);
+    request.cognition.embedding.retrieval.salience_top_k = Some(2);
+    let condensed = crate::compose::ComposeService::compose(request)
+        .await
+        .expect("condensed retrieval");
+    assert_eq!(condensed.exemplar_count, 1);
+    assert_eq!(condensed.condensed_cliques.len(), 1);
+    assert_eq!(
+        condensed.condensed_cliques[0].member_entity_refs,
+        vec!["style:test:1", "style:test:2", "style:test:3"]
+    );
+
+    // Condensation is a read-side view: the durable rows are untouched.
+    assert_eq!(store.h_mem_count().expect("count after"), before);
+}

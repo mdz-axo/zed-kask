@@ -152,8 +152,6 @@ impl YtDlpRunner {
             "--no-exec".into(),
             "--no-update".into(),
             "--no-playlist".into(),
-            "--proto".into(),
-            "https".into(),
             "-f".into(),
             "bv*[height<=720]+ba/b[height<=720]/b".into(),
             "--merge-output-format".into(),
@@ -254,6 +252,7 @@ impl YtDlpRunner {
                     crate::MediaError::YtDlpExtractor(issue.actionable_message().to_string())
                 }
                 hkask_media::ytdlp::YtDlpIssue::MissingJavascriptRuntime
+                | hkask_media::ytdlp::YtDlpIssue::CliUsage
                 | hkask_media::ytdlp::YtDlpIssue::Other => {
                     crate::MediaError::YtDlpFailed(issue.actionable_message().to_string())
                 }
@@ -331,6 +330,36 @@ mod tests {
             sep_pos + 1,
             url_pos,
             "-- must immediately precede url: {args:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_args_are_accepted_by_detected_ytdlp() {
+        let mut args = YtDlpRunner::fetch_args("/tmp/out.mp4", "https://example.test/v");
+        assert!(
+            !args.iter().any(|arg| arg == "--proto"),
+            "unsupported --proto must not be passed: {args:?}"
+        );
+
+        let runner = YtDlpRunner::detect();
+        if !runner.available {
+            eprintln!("SKIP: yt-dlp not detected; real CLI parse oracle not run");
+            return;
+        }
+        let sep_pos = args
+            .iter()
+            .position(|arg| arg == "--")
+            .expect("-- terminator");
+        args.insert(sep_pos, "--version".into());
+        let output = tokio::process::Command::new(&runner.ytdlp_path)
+            .args(&args)
+            .output()
+            .await
+            .expect("spawn detected yt-dlp");
+        assert!(
+            output.status.success(),
+            "yt-dlp rejected fetch argv: {}",
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 

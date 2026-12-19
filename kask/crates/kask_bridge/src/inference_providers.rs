@@ -494,6 +494,22 @@ mod tests {
         );
     }
 
+    /// The keychain queue cap is sized from the real cold-boot burst: one
+    /// keychain read per distinct child credential URL in a full MCP launch
+    /// sweep, with at least 2x headroom for native provider reads and
+    /// retries. This is the measurement that justifies the production
+    /// constant — if the registry grows past it, this test forces a re-size
+    /// instead of a silent cold-boot Busy.
+    #[test]
+    fn keychain_queue_capacity_covers_a_full_credential_sweep() {
+        let distinct = super::credential_urls_for_mcp().len();
+        assert!(
+            hkask_keystore::KEYCHAIN_QUEUE_CAPACITY >= distinct.saturating_mul(2),
+            "queue capacity {} must hold at least two full credential sweeps of {distinct}",
+            hkask_keystore::KEYCHAIN_QUEUE_CAPACITY
+        );
+    }
+
     /// D69 embedding eligibility: only providers that serve an OpenAI-compatible
     /// `/embeddings` endpoint resolve an embedding port. Endpoint-discovery
     // RunPod is a recognized `INFERENCE_PROVIDERS` entry

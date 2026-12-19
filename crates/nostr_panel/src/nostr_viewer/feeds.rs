@@ -94,24 +94,39 @@ impl NostrViewer {
     }
 
     pub(super) fn show_feed(&mut self, feed: Feed, cx: &mut Context<Self>) {
-        let (attachments, previews) = media_index_of(&feed.rows);
+        self.feed = Some(feed);
+        self.rebuild_media_state(cx);
+    }
+
+    /// Rebuild the media state owned by the current archive/Following union.
+    /// A refresh must not retain media from rows that are no longer present
+    /// in either source, and it must not drop media the other source still
+    /// shows. Dropping a `video_widgets` entity releases its player.
+    pub(super) fn rebuild_media_state(&mut self, cx: &mut Context<Self>) {
+        let mut rows: Vec<Row> = Vec::new();
+        if let Some(feed) = &self.feed {
+            rows.extend(feed.rows.iter().cloned());
+        }
+        if let Some(feed) = &self.following_feed {
+            rows.extend(feed.rows.iter().cloned());
+        }
+        let ids: std::collections::BTreeSet<String> =
+            rows.iter().map(|row| row.event.id.clone()).collect();
+        let (attachments, previews) = media_index_of(&rows);
         self.media_attachments = attachments;
         self.media_previews = previews;
-        // A fetched image belongs to the page that offered its click; the
-        // next page re-offers its own.
-        self.fetched_images.clear();
-        self.image_requests.clear();
-        self.video_widgets.clear();
-        self.article_markdowns.clear();
+        self.video_widgets.retain(|id, _| ids.contains(id));
+        self.article_markdowns.retain(|id, _| ids.contains(id));
+        self.fetched_images.retain(|id, _| ids.contains(id));
+        self.image_requests.retain(|id, _| ids.contains(id));
         if self.tab == ViewerTab::Timeline
-            && !feed
-                .rows
-                .iter()
-                .any(|row| Some(&row.event.id) == self.selected.as_ref())
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|selected| !ids.contains(selected))
         {
             self.selected = None;
         }
-        self.feed = Some(feed);
         self.auto_fetch_followed_media(cx);
     }
 
@@ -520,12 +535,11 @@ impl NostrViewer {
             // NIP-23: an addressable article is one logical document;
             // show only its latest version in the reader feed.
             feed.rows = crate::reader::latest_article_rows(feed.rows);
-            let (mut attachments, mut previews) = media_index_of(&feed.rows);
-            self.media_attachments.append(&mut attachments);
-            self.media_previews.append(&mut previews);
             self.load_reactions(&feed, cx);
             self.following_feed = Some(feed);
-            self.auto_fetch_followed_media(cx);
+            // The refresh replaces the Following source; media from rows it
+            // no longer contains is dropped unless the archive still shows it.
+            self.rebuild_media_state(cx);
         }
         cx.notify();
     }
@@ -552,6 +566,11 @@ impl NostrViewer {
             widget.load(cx);
             widget
         });
+        // The row may have left the archive/Following union while the player
+        // was loading; do not resurrect it.
+        if !self.media_attachments.contains_key(&id) {
+            return;
+        }
         self.video_widgets.insert(id, widget);
         cx.notify();
     }

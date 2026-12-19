@@ -1,7 +1,7 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-17
+last_updated: 2026-12-18
 version: "3.1.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -20,7 +20,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 | Surface | Current inventory | Authority |
 | --- | ---: | --- |
-| Documentation corpus | **67 files: 66 Markdown + 1 YAML** | `find kask/docs -type f` |
+| Documentation corpus | **68 files: 67 Markdown + 1 YAML** | `find kask/docs -type f` |
 | MCP fleet | **12 servers / 272 tools** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `tool_surface_pin!` |
 | Skills | **69 skills / 10 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
 | Prompt templates | **259 `.j2` / 63 namespaces** | `kask/registry/templates/` |
@@ -30,7 +30,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Derived ontology registry | **333 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (333 top-level entries; the `v0.42.3` tag has 326, so the corpus must be re-synced before re-cutting the release) |
 | D-seam register | **D1–D144: 96 active + 14 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md) |
 
-**Corpus size (measured 2026-12-17):** 67 files total under `find kask/docs -type f | wc -l` — 66 Markdown documents plus the live `principle-constraints.yaml` inventory, below the 70-file working target and under the fewer-than-80 cap.
+**Corpus size (measured 2026-12-18):** 68 files total under `find kask/docs -type f | wc -l` — 67 Markdown documents plus the live `principle-constraints.yaml` inventory, below the 70-file working target and under the fewer-than-80 cap.
 `principle-constraints.yaml` is a live governance inventory consumed by
 `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 Counts are current-state claims: re-run the named source or gate before
@@ -164,11 +164,12 @@ seam register.
 
 ## Verification gate
 
-**Current pass:** docs gates green on the 2026-12-17 tree; the Phase 2
+**Current pass:** docs gates re-run on the 2026-12-18 tree; the Phase 2
 workspace validation remains. Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 67 (66 Markdown + 1 live `principle-constraints.yaml`), below the 70-file working target and under the fewer-than-80 cap; the working tree carries the consolidation's untracked survivors and all five deletions
-- [x] frontmatter (66 files), relative-link sweep (0 unresolved), citation sweep (1682 resolved, 0 rotted), citation anchors (129 matched), citation drift (0 `@sym` mismatches; 2 shifted-region and 33 ambiguous-name warnings)
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 68 (67 Markdown + 1 live `principle-constraints.yaml`), below the 70-file working target and under the fewer-than-80 cap; the working tree carries the consolidation's untracked survivors and all five deletions
+- [x] frontmatter (67 files), citation sweep (1685 resolved, 0 rotted), citation anchors (129 matched)
+- [ ] citation drift — 4 pre-existing `@sym` mismatches for `filter_config_env_for_server` in `kask/crates/kask_bridge/src/mcp_servers/env.rs`; re-anchor separately from this test-harness change
 - [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 78 implementation fences = 78 records = 78 index rows
 - [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 servers, 0 failed
 - [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — 110 live seams; 96 active + 14 removal records, 34 retired

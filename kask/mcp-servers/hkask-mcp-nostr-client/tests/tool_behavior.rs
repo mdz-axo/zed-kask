@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use hkask_ipc_wire::kanban_wire::{GEMBA_WALK_BOARD_NAME, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME};
 use hkask_mcp_nostr_client::config::{Config, Identity};
 use hkask_mcp_nostr_client::server::{
     AccountRequest, ArchiveBlossomRequest, AuthorRelaysRequest, DecodeRequest, FetchEventsRequest,
@@ -722,7 +723,7 @@ async fn deletion_kanban_git_and_list_publish_tools_enforce_policy_and_bounds() 
         .expect_err("21 deletion targets must fail");
     assert_eq!(del_over.kind, McpErrorKind::InvalidArgument, "{del_over}");
 
-    // nostr_publish_kanban: bad kind, Algedonic review refusal, card missing `a` tag
+    // nostr_publish_kanban: bad kind, Gemba walk refusal, card missing `a` tag
     let kb_kind = srv
         .nostr_publish_kanban(Parameters(PublishKanbanRequest {
             kind: 1,
@@ -736,22 +737,24 @@ async fn deletion_kanban_git_and_list_publish_tools_enforce_policy_and_bounds() 
         .expect_err("non-NIP-100 kind must fail");
     assert_eq!(kb_kind.kind, McpErrorKind::InvalidArgument, "{kb_kind}");
 
-    let kb_algedonic = srv
-        .nostr_publish_kanban(Parameters(PublishKanbanRequest {
-            kind: 30_301,
-            tags: vec![
-                vec!["d".to_string(), "alg".to_string()],
-                vec!["title".to_string(), "Algedonic review".to_string()],
-            ],
-            content: None,
-        }))
-        .await
-        .expect_err("Algedonic review board must be permanently refused");
-    assert_eq!(
-        kb_algedonic.kind,
-        McpErrorKind::PermissionDenied,
-        "{kb_algedonic}"
-    );
+    for title in [GEMBA_WALK_BOARD_NAME, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME] {
+        let kb_protected = srv
+            .nostr_publish_kanban(Parameters(PublishKanbanRequest {
+                kind: 30_301,
+                tags: vec![
+                    vec!["d".to_string(), "protected".to_string()],
+                    vec!["title".to_string(), title.to_string()],
+                ],
+                content: None,
+            }))
+            .await
+            .expect_err("reserved review-board names must be permanently refused");
+        assert_eq!(
+            kb_protected.kind,
+            McpErrorKind::PermissionDenied,
+            "{kb_protected}: {title}"
+        );
+    }
 
     let kb_card_no_a = srv
         .nostr_publish_kanban(Parameters(PublishKanbanRequest {

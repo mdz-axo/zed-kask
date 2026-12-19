@@ -1226,10 +1226,17 @@ impl MediaServer {
 
             // Pre-flight only: this resolves and screens the URL in-process,
             // but yt-dlp performs its own DNS resolution and follows redirects
-            // in a child process, so a DNS-rebinding window remains between
-            // this check and the fetch. `--proto https` constrains the scheme,
-            // not the host; downloads are operator-directed local tools.
-            validate_tool_url_with_dns(&url).await?;
+            // in a child process, so DNS-rebinding and redirect-scheme gaps
+            // remain. The initial URL is nevertheless required to be HTTPS.
+            let parsed_url = reqwest::Url::parse(url.trim()).map_err(|error| {
+                McpToolError::invalid_argument(format!("video_fetch URL is invalid: {error}"))
+            })?;
+            if parsed_url.scheme() != "https" {
+                return Err(McpToolError::invalid_argument(
+                    "video_fetch requires an https URL",
+                ));
+            }
+            validate_tool_url_with_dns(parsed_url.as_str()).await?;
             let ytdlp = self.require_yt_dlp()?;
             let scratch = tempfile::Builder::new()
                 .prefix(".video-fetch-")

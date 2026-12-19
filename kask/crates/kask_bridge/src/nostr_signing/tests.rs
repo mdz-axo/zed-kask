@@ -537,7 +537,7 @@ fn zap_and_nutzap_require_zap_grant_and_sign_and_verify() {
 }
 
 #[test]
-fn admit_nip100_kanban_enforces_grant_kind_and_algedonic_gate() {
+fn admit_nip100_kanban_enforces_grant_kind_and_gemba_walk_gate() {
     let server = format!("nip100-gate-test-{}", uuid::Uuid::new_v4());
     let grant = crate::delegation_grants::grant_for_server(
         &server,
@@ -564,20 +564,23 @@ fn admit_nip100_kanban_enforces_grant_kind_and_algedonic_gate() {
         "Auth"
     );
 
-    // Algedonic review refused with PermissionDenied.
-    let alg_wire = NostrKanbanNip100Wire {
-        tags: vec![
-            vec!["d".into(), "alg".into()],
-            vec!["title".into(), "Algedonic review".into()],
-        ],
-        ..board_wire.clone()
-    };
-    assert_eq!(
-        admit_nip100_kanban(Some(&grant), Some(&alg_wire))
-            .unwrap_err()
-            .code,
-        "PermissionDenied"
-    );
+    // Canonical and legacy review-board names refused with PermissionDenied.
+    for title in ["Gemba walk", "Algedonic review"] {
+        let protected_wire = NostrKanbanNip100Wire {
+            tags: vec![
+                vec!["d".into(), "protected".into()],
+                vec!["title".into(), title.into()],
+            ],
+            ..board_wire.clone()
+        };
+        assert_eq!(
+            admit_nip100_kanban(Some(&grant), Some(&protected_wire))
+                .unwrap_err()
+                .code,
+            "PermissionDenied",
+            "reserved title must be refused: {title}"
+        );
+    }
 
     // Valid 30301 board admitted and signs cleanly.
     let op = admit_nip100_kanban(Some(&grant), Some(&board_wire)).expect("board admitted");

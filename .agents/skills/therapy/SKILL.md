@@ -66,7 +66,7 @@ The scan's counts, the approved-proposal count, the execution check and the post
 - For routine memory consolidation (that runs automatically on the timer).
 - For adding new memories (use `memory_insert` directly).
 - For single-memory updates (use `memory_update` directly).
-- For evaluating a skill — `algedonic-review`'s gemba walk is where the operator evaluates skills and decides proposals.
+- For evaluating a skill — `gemba-walk`'s gemba walk is where the operator evaluates skills and decides proposals.
 - For mechanical pruning without diagnosis — `curator_memory_prune` is the tool; therapy is for contradictions, miscalibration, and reification.
 
 ## Grounding
@@ -223,7 +223,7 @@ The scan's counts, the approved-proposal count, the execution check and the post
    **For charter-alignment findings** — the values pass's resolution options (the charter is grounding, not a gate: every option requires operator approval, nothing auto-modifies):
    - **Annotate**: a true record that steers badly — use `memory_update` to lower confidence. For a `tool_observed` record, leave its value intact and propose a separate evidence-cited interpretation to capture the tension.
    - **Amend**: use `memory_update` with a `new_value` to revise a lesson, not to rewrite a `tool_observed` record.
-   - **Escalate to board**: the conflict indicates live system behavior, not just a stored lesson — file an algedonic card on the review board instead of editing memory.
+   - **Escalate to board**: the conflict indicates live system behavior, not just a stored lesson — file a Gemba walk card on the review board instead of editing memory.
    - **Record practice gap**: a thin or unpracticed value with no conflicting lesson — card the gap for the operator.
 
 3. Produce a structured proposal list. Each proposal includes:
@@ -291,7 +291,7 @@ The scan's counts, the approved-proposal count, the execution check and the post
 
    **Values-alignment proposals:**
    - `memory_update` for "annotate" and "amend" strategies. For an observed value, keep confidence changes on its original route and use a separately approved `memory_insert` for an interpretation citing the observation.
-   - `kanban_task_create` on the Algedonic review board for "escalate_to_board" and "record_practice_gap" strategies.
+   - `kanban_task_create` on the Gemba walk board for "escalate_to_board" and "record_practice_gap" strategies.
 
    **Reification proposals (the learning step):**
    - Create the skill/template/rule as approved by the user. Use `write_file` to write SKILL.md, .j2 templates, or .rules entries — then, for a reified SKILL.md/.j2 pair, route the created artifact through `create-skill`'s Phase 4 validation path (mechanical prescreen and contract checks, the `skill-maintenance` S1–S15 read, and one functional trial) before the reification is reported done: a lesson-born skill clears the same validation bar as any newly created skill. `.rules` entries are project files outside that path.

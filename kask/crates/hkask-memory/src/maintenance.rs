@@ -109,6 +109,41 @@ pub struct DedupReport {
 /// run of equal `valid_from` values therefore resumes inside the tie instead
 /// of re-reading the same page and then advancing a timestamp cursor past the
 /// remaining rows.
+/// Page size for streaming maintenance scans. Small enough that a sweep's
+/// working set is independent of store size; tests can cross several pages.
+const MAINTENANCE_PAGE: usize = 1_000;
+
+/// Visit every h_mem under `prefix` in `(valid_from, id)` keyset order without
+/// accumulating the store. The callback runs page by page.
+fn for_each_hmem_page(
+    memory: &MemoryStore,
+    prefix: &str,
+    mut on_page: impl FnMut(&[HMem]),
+) -> Result<(), MemoryStoreError> {
+    let mut cursor: Option<(String, String)> = None;
+    loop {
+        let page = memory.h_mems_by_prefix_keyset(
+            prefix,
+            cursor
+                .as_ref()
+                .map(|(valid_from, id)| (valid_from.as_str(), id.as_str())),
+            MAINTENANCE_PAGE,
+        )?;
+        let page_len = page.len();
+        if let Some(last) = page.last() {
+            cursor = Some((last.observed_at.to_rfc3339(), last.id.to_string()));
+        }
+        on_page(&page);
+        if page_len < MAINTENANCE_PAGE {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Scan every h_mem under `prefix`, paginating past the storage layer's
+/// 100,000-row page cap. For callers that genuinely need the whole set
+/// (backfill); maintenance streams through [`for_each_hmem_page`] instead.
 pub fn scan_hmems_by_prefix_uncapped(
     memory: &MemoryStore,
     prefix: &str,
@@ -136,6 +171,21 @@ pub fn scan_hmems_by_prefix_uncapped(
     Ok(all)
 }
 
+fn delete_duplicate_row(store: &MemoryStore, h_mem: &HMem, outcome: &mut DedupOutcome) {
+    match store.delete_h_mem(&h_mem.id) {
+        Ok(()) => outcome.deleted_count += 1,
+        Err(error) => {
+            outcome.failed_count += 1;
+            tracing::warn!(
+                target: "reg.memory.maintenance",
+                %error,
+                h_mem_id = %h_mem.id,
+                "Failed to delete duplicate h_mem during dedup_by_normalized_value_in_scope"
+            );
+        }
+    }
+}
+
 impl MemoryStore {
     /// Age-prune h_mems under the scope's prefixes and admission mode.
     ///
@@ -151,22 +201,10 @@ impl MemoryStore {
             .spare_recalled_within_days
             .map(|days| now - chrono::Duration::days(days));
 
-        let raw_rows = match &scope.prefixes {
-            Some(prefixes) => {
-                let mut seen = HashSet::new();
-                let mut out = Vec::new();
-                for prefix in prefixes {
-                    for row in scan_hmems_by_prefix_uncapped(self, prefix)? {
-                        if seen.insert(row.id) {
-                            out.push(row);
-                        }
-                    }
-                }
-                out
-            }
-            None => scan_hmems_by_prefix_uncapped(self, "")?,
+        let mut seen = match &scope.prefixes {
+            Some(prefixes) if prefixes.len() > 1 => Some(HashSet::new()),
+            _ => None,
         };
-
         let mut outcome = PruneOutcome {
             candidates: 0,
             deleted_count: 0,
@@ -175,32 +213,49 @@ impl MemoryStore {
         };
         let mut excluded_private = 0usize;
 
-        for h_mem in raw_rows {
-            if h_mem.observed_at >= cutoff {
-                continue;
-            }
-            if !scope.admission.admits(&h_mem) {
-                excluded_private += 1;
-                continue;
-            }
-            outcome.candidates += 1;
-            if let Some(ref spare_cutoff) = spare_cutoff {
-                if h_mem.recalled_at > *spare_cutoff {
-                    outcome.spared_count += 1;
-                    continue;
+        {
+            let mut process_page = |page: &[HMem]| {
+                for h_mem in page {
+                    if let Some(seen) = &mut seen
+                        && !seen.insert(h_mem.id)
+                    {
+                        continue;
+                    }
+                    if h_mem.observed_at >= cutoff {
+                        continue;
+                    }
+                    if !scope.admission.admits(h_mem) {
+                        excluded_private += 1;
+                        continue;
+                    }
+                    outcome.candidates += 1;
+                    if let Some(ref spare_cutoff) = spare_cutoff {
+                        if h_mem.recalled_at > *spare_cutoff {
+                            outcome.spared_count += 1;
+                            continue;
+                        }
+                    }
+                    match self.delete_h_mem(&h_mem.id) {
+                        Ok(()) => outcome.deleted_count += 1,
+                        Err(error) => {
+                            outcome.failed_count += 1;
+                            tracing::warn!(
+                                target: "reg.memory.maintenance",
+                                %error,
+                                h_mem_id = %h_mem.id,
+                                "Failed to delete aged h_mem during prune_by_age_in_scope"
+                            );
+                        }
+                    }
                 }
-            }
-            match self.delete_h_mem(&h_mem.id) {
-                Ok(()) => outcome.deleted_count += 1,
-                Err(error) => {
-                    outcome.failed_count += 1;
-                    tracing::warn!(
-                        target: "reg.memory.maintenance",
-                        %error,
-                        h_mem_id = %h_mem.id,
-                        "Failed to delete aged h_mem during prune_by_age_in_scope"
-                    );
+            };
+            match &scope.prefixes {
+                Some(prefixes) => {
+                    for prefix in prefixes {
+                        for_each_hmem_page(self, prefix, &mut process_page)?;
+                    }
                 }
+                None => for_each_hmem_page(self, "", &mut process_page)?,
             }
         }
 
@@ -221,79 +276,94 @@ impl MemoryStore {
         &self,
         scope: &MaintenanceScope,
     ) -> Result<DedupReport, MemoryStoreError> {
-        let mut all_rows = scan_hmems_by_prefix_uncapped(self, "")?;
-        all_rows.sort_by_key(|row| std::cmp::Reverse(row.observed_at));
-        let scanned_rows: Vec<HMem> = match scope.limit {
-            Some(limit) => all_rows.into_iter().take(limit).collect(),
-            None => all_rows,
-        };
-        let scanned = scanned_rows.len();
-
-        let mut groups: HashMap<(String, String, String, InferenceProvenance), Vec<&HMem>> =
+        let mut winners: HashMap<(String, String, String, InferenceProvenance), HMem> =
             HashMap::new();
+        let mut duplicate_groups: HashSet<(String, String, String, InferenceProvenance)> =
+            HashSet::new();
+        let mut scanned = 0usize;
         let mut skipped_non_string = 0usize;
         let mut skipped_turn_storage = 0usize;
         let mut excluded_private = 0usize;
-
-        for h_mem in &scanned_rows {
-            if !scope.admission.admits(h_mem) {
-                excluded_private += 1;
-                continue;
-            }
-            if h_mem.entity.starts_with(TURN_STORAGE_PREFIX) {
-                skipped_turn_storage += 1;
-                continue;
-            }
-            let Some(value_str) = h_mem.value.as_str() else {
-                skipped_non_string += 1;
-                continue;
-            };
-            let key = (
-                h_mem.entity.to_string(),
-                h_mem.attribute.clone(),
-                normalize_value(value_str),
-                h_mem.inference_provenance,
-            );
-            groups.entry(key).or_default().push(h_mem);
-        }
-
         let mut outcome = DedupOutcome {
-            scanned,
+            scanned: 0,
             groups_with_dupes: 0,
             deleted_count: 0,
             failed_count: 0,
-            skipped_non_string,
-            skipped_turn_storage,
+            skipped_non_string: 0,
+            skipped_turn_storage: 0,
         };
 
-        for group in groups.values() {
-            if group.len() < 2 {
-                continue;
+        let mut cursor: Option<(String, String)> = None;
+        let mut remaining = scope.limit;
+        loop {
+            if remaining == Some(0) {
+                break;
             }
-            outcome.groups_with_dupes += 1;
-            let mut sorted = group.clone();
-            sorted.sort_by(|a, b| {
-                b.confidence
-                    .value()
-                    .partial_cmp(&a.confidence.value())
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-            for h_mem in &sorted[1..] {
-                match self.delete_h_mem(&h_mem.id) {
-                    Ok(()) => outcome.deleted_count += 1,
-                    Err(error) => {
-                        outcome.failed_count += 1;
-                        tracing::warn!(
-                            target: "reg.memory.maintenance",
-                            %error,
-                            h_mem_id = %h_mem.id,
-                            "Failed to delete duplicate h_mem during dedup_by_normalized_value_in_scope"
-                        );
+            let page_limit = remaining.map_or(MAINTENANCE_PAGE, |left| left.min(MAINTENANCE_PAGE));
+            let page = self.h_mems_by_observed_at_keyset_desc(
+                "",
+                cursor
+                    .as_ref()
+                    .map(|(valid_from, id)| (valid_from.as_str(), id.as_str())),
+                page_limit,
+            )?;
+            if page.is_empty() {
+                break;
+            }
+            let page_len = page.len();
+            if let Some(last) = page.last() {
+                cursor = Some((last.observed_at.to_rfc3339(), last.id.to_string()));
+            }
+            for h_mem in page {
+                if let Some(remaining) = &mut remaining {
+                    if *remaining == 0 {
+                        break;
+                    }
+                    *remaining -= 1;
+                }
+                scanned += 1;
+                if !scope.admission.admits(&h_mem) {
+                    excluded_private += 1;
+                    continue;
+                }
+                if h_mem.entity.starts_with(TURN_STORAGE_PREFIX) {
+                    skipped_turn_storage += 1;
+                    continue;
+                }
+                let Some(value_str) = h_mem.value.as_str() else {
+                    skipped_non_string += 1;
+                    continue;
+                };
+                let key = (
+                    h_mem.entity.to_string(),
+                    h_mem.attribute.clone(),
+                    normalize_value(value_str),
+                    h_mem.inference_provenance,
+                );
+                match winners.get_mut(&key) {
+                    Some(winner) => {
+                        duplicate_groups.insert(key.clone());
+                        if h_mem.confidence.value() > winner.confidence.value() {
+                            let previous = std::mem::replace(winner, h_mem);
+                            delete_duplicate_row(self, &previous, &mut outcome);
+                        } else {
+                            delete_duplicate_row(self, &h_mem, &mut outcome);
+                        }
+                    }
+                    None => {
+                        winners.insert(key, h_mem);
                     }
                 }
             }
+            if page_len < page_limit {
+                break;
+            }
         }
 
+        outcome.scanned = scanned;
+        outcome.groups_with_dupes = duplicate_groups.len();
+        outcome.skipped_non_string = skipped_non_string;
+        outcome.skipped_turn_storage = skipped_turn_storage;
         Ok(DedupReport {
             outcome,
             excluded_private,
@@ -563,5 +633,82 @@ mod tests {
             100_002,
             "a page boundary inside the tied timestamp must not skip rows"
         );
+    }
+
+    #[test]
+    fn prune_streams_past_a_page_boundary() {
+        let (_driver, store) = store_with_driver();
+        let now = chrono::Utc::now();
+        let old = now - chrono::Duration::days(10);
+        let mut old_ids = Vec::new();
+        let mut new_ids = Vec::new();
+        for index in 0..(MAINTENANCE_PAGE + 5) {
+            let observed_at = if index % 2 == 0 { old } else { now };
+            let row = public_row(
+                &format!("bulk:prune:{index}"),
+                "fact",
+                "value",
+                1.0,
+                observed_at,
+            );
+            if index % 2 == 0 {
+                old_ids.push(row.id);
+            } else {
+                new_ids.push(row.id);
+            }
+            store.store(row).expect("seed row");
+        }
+
+        let scope = MaintenanceScope {
+            prefixes: Some(vec!["bulk:prune:".to_string()]),
+            max_age_days: 1,
+            spare_recalled_within_days: None,
+            limit: None,
+            admission: RowAdmission::All,
+        };
+        let report = store.prune_by_age_in_scope(&scope).expect("prune");
+
+        assert_eq!(report.outcome.deleted_count, old_ids.len());
+        assert_eq!(report.outcome.candidates, old_ids.len());
+        for id in old_ids {
+            assert!(store.get_by_id(&id).expect("lookup").is_none());
+        }
+        for id in new_ids {
+            assert!(store.get_by_id(&id).expect("lookup").is_some());
+        }
+    }
+
+    #[test]
+    fn dedup_streams_past_a_page_boundary_and_keeps_highest_confidence() {
+        let (_driver, store) = store_with_driver();
+        let now = chrono::Utc::now();
+        let count = MAINTENANCE_PAGE + 5;
+        let mut ids = Vec::new();
+        for index in 0..count {
+            let confidence = if index + 1 == count { 0.99 } else { 0.5 };
+            let row = public_row(
+                "bulk:dedup",
+                "fact",
+                "Same Value.",
+                confidence,
+                now - chrono::Duration::seconds(index as i64),
+            );
+            ids.push((row.id, confidence));
+            store.store(row).expect("seed row");
+        }
+
+        let report = store
+            .dedup_by_normalized_value_in_scope(&scope(None, RowAdmission::All))
+            .expect("dedup");
+
+        assert_eq!(report.outcome.scanned, count);
+        assert_eq!(report.outcome.groups_with_dupes, 1);
+        assert_eq!(report.outcome.deleted_count, count - 1);
+        let survivors: Vec<_> = ids
+            .iter()
+            .filter(|(id, _)| store.get_by_id(id).expect("lookup").is_some())
+            .collect();
+        assert_eq!(survivors.len(), 1);
+        assert_eq!(survivors[0].1, 0.99, "the highest-confidence row wins");
     }
 }

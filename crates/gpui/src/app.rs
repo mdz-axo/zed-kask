@@ -5177,7 +5177,14 @@ mod test {
                 timed = take_action_stats()
                     .longest_runtimes(false)
                     .find(|timing| timing.name.contains("SlowJournalTestAction"));
-                if timed.is_some() {
+                // A short sample is not the completed timing this test is
+                // waiting for. Keep retrying so the assertion below judges a
+                // completed timing; if none arrives, the final assertion
+                // still fails on the last short sample.
+                if timed
+                    .as_ref()
+                    .is_some_and(|timing| timing.duration() >= SLOW_ACTION)
+                {
                     break;
                 }
             }

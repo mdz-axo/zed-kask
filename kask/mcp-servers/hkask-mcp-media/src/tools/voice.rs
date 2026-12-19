@@ -988,6 +988,7 @@ mod tests {
                     transcript_id: transcript_id.clone(),
                     format: format.to_string(),
                     layer_id: None,
+                    tail_handle_secs: None,
                 }))
                 .await
                 .expect("export transcript");

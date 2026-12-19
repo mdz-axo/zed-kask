@@ -436,9 +436,6 @@ ardia-app = { path = "vendor/ardia/crates/ardia-app" }
 ardia-ui = { path = "vendor/ardia/crates/ardia-ui" }
 ardia-state = { path = "vendor/ardia/crates/ardia-state" }
 ardia-engine = { path = "vendor/ardia/crates/ardia-engine" }
-ardia-theme = { path = "vendor/ardia/crates/ardia-theme" }
-ardia-omnibox = { path = "vendor/ardia/crates/ardia-omnibox" }
-ardia-content-rules = { path = "vendor/ardia/crates/ardia-content-rules" }
 gpui_macros = { path = "crates/gpui_macros" }
 gpui_platform = { path = "crates/gpui_platform", default-features = false }
 gpui_shared_string = { path = "crates/gpui_shared_string" }

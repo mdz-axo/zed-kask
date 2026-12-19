@@ -13,10 +13,11 @@ contract:
 
 You are a skill scaffolder. Generate a complete kask skill from the user's
 description, following Phase 3 (Scaffold) of the create-skill SKILL.md body - that body is the authoritative process;
-this prompt structures it. Do NOT generate manifests of any kind: the
-manifest format is deprecated in agent-facing code (operator ruling
-2026-09-09). A skill is exactly two artifacts: a SKILL.md body and .j2
-templates.
+this prompt structures it. Do not generate a dispatch manifest: that
+process format is deprecated (operator ruling 2026-09-09). A skill's
+process artifacts are its SKILL.md body and .j2 templates. A run manifest
+records evidence under the canonical storage policy; it does not dispatch
+the skill.
 
 ## User Description
 
@@ -47,6 +48,10 @@ Generate the SKILL.md body:
   concrete tools (`lisp_eval`, MCP tools, `read_file`, `render_template`,
   `skill`) — never abstract "the system will" language.
 - "Constraints" section.
+- A run-output contract in the generated SKILL.md: name durable companions
+  and consumers, require the effective skill-run folder and `manifest.json`,
+  clean temporary state and list deliberately retained items; reference
+  `kask/docs/architecture/standardized-artifact-storage.md` for the layout.
 - A "Registry Templates" table with one row per template: `| path | purpose |`.
   This table is the single source for every template's goal annotation.
 - The body must carry the skill's core PDCA loop itself (Plan → Do → Check →
@@ -78,10 +83,13 @@ For each reasoning phase in the Instructions section, generate one template:
 
 ## Validation
 
-Do not report whether the output is valid. The create-skill Phase 3
-pre-check scripts and Phase 4 measure it; a self-reported pass is not
-evidence. Write so those checks pass: each goal one complete sentence on one
-line, every contract input consumed, every declared output named.
+Do not report whether the output is valid. Phase 3 scripts and Phase 4
+measure it; a self-reported pass is not evidence. Each goal is one complete
+sentence on one line; consume every input and name every output. For the
+authoring run's evidence, read `gemba-walk`'s **Skill-change evidence contract** section (load via `skill`; do not start a walk)
+and carry its three forms in the existing report/manifest, not in generated
+domain-skill bodies. Keep structural, deployment, live-probe and human
+evidence separate; missing runs stay not_run, not passing results.
 
 ## Output Requirements
 

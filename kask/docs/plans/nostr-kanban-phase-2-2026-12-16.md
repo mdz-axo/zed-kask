@@ -28,7 +28,7 @@ The implemented surface is deliberately narrower than the original design:
   `kanban_board_import_nip100`.
 - Imported boards are `ReadOnlyMirror` records. The service seam refuses task
   and board mutations, and `kanban_task_claim_next` skips them.
-- Local-default boards, `Algedonic review`, verification-gated boards,
+- Local-default boards, `Gemba walk`, verification-gated boards,
   canonical goal citations, reserved tasks, and local-path deliverables are
   excluded by the codec/leak gate.
 
@@ -85,7 +85,7 @@ remote input and cannot bypass the local governance firewall.
   keys.
 - **Untrusted content:** all fetched Board, Card, and comment fields carry the
   `content_trust` untrusted-data boundary.
-- **Privacy:** local-default boards, `Algedonic review`, canonical goals,
+- **Privacy:** local-default boards, `Gemba walk`, canonical goals,
   local-path deliverables, and privacy-marked thread content are never
   published.
 - **Permanent disclosure:** deleting a local public board copy does not delete

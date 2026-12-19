@@ -227,6 +227,12 @@ Tables live in a SQLCipher DB per store lane under the hKask data dir: public `a
 `kask/crates/hkask-storage/src/core/sql/schema.sql` and applied on every pool
 creation (`kask/crates/hkask-storage/src/hmem.rs:141-149`).
 
+Rows written before the tagging floor are repaired offline by
+`kask/scripts/backfill-memory-tags.sh`: it backs up each database, fills only
+missing structural fields with the current writers' shapes, verifies
+`untagged = 0`, and is idempotent. It deletes nothing unless the operator
+passes `--drop-memory-links`, which removes the retired table.
+
 ### `hmems` (relational EAV — `kask/crates/hkask-storage/src/core/sql/schema.sql:1`)
 
 | Column        | Type    | Description                                    |
@@ -237,7 +243,7 @@ creation (`kask/crates/hkask-storage/src/hmem.rs:141-149`).
 | `value`       | TEXT    | JSON string of the turn content               |
 | `valid_from`  | TEXT    | Creation timestamp (`observed_at`)            |
 | `recalled_at` | TEXT    | Last recall time (decay clock, `NOT NULL DEFAULT datetime('now')`) |
-| `confidence`  | REAL    | Confidence score (0.0–1.0, default 1.0)        |
+| `confidence`  | REAL    | Confidence score (0.0–1.0, default 0.5)        |
 | `perspective` | TEXT    | The WebID of the agent who wrote this          |
 | `visibility`  | TEXT    | `private` / `shared` / `public` (default `private`) |
 | `owner_webid` | TEXT    | The owning WebID                               |
@@ -266,7 +272,7 @@ Keyed on `rowid` (mirrors `embeddings.rowid`). KNN search via the `MATCH`
 operator returns nearest neighbors ordered by cosine distance. `vec_embeddings`
 stores `int8[$DIM]` exclusively (one byte per dimension, quantized via
 `vec_quantize_int8(v, 'unit')` and decoded via
-`hkask-storage/src/vec0.rs:238-250@decode_int8_blob`). Commit `c913fce3d4`
+`hkask-storage/src/vec0.rs:264-274@decode_int8_blob`). Commit `c913fce3d4`
 (2026-11-19) removed the legacy `float[$DIM]` query fallback and
 `convert-vec0-int8` binary. Sealed databases are never migrated on open
 because a read-write open of a sealed SQLCipher database rewrites its header
@@ -336,28 +342,30 @@ knowledge class:
 | Lessons / knowledge | bare lowercase-hyphen slug | `verification-protocol`, `workflow-gating`, `release-hygiene` |
 | Curator process records | `curator-process` (the attribute carries the record type) | see below |
 
-**Enforcement:** `MemoryStore::store` and
-`MemoryStore::store_batch_replacing_key_atomic` reject a non-canonical
-entity with a teaching error naming the canonical form per class
-(`hkask-memory/src/memory_store.rs`, pinned by
-`store_rejects_non_canonical_entity_keys`; classified `invalid_argument`
-at the MCP boundary). Every curator.db writer flows through these two
-entry points — the bridge's turn chunks and current goal records, the curator
-MCP tools, and distillation. Distillation additionally pre-gates at the
-per-candidate boundary: `prepare_lesson` skips a non-canonical key with
-a teaching warning (via the shared `is_canonical_entity_key` predicate)
-so one drifted model output skips as a lesson instead of failing the
-whole batch's atomic publication — a batch-level rejection would leave
-the watermark unadvanced and stall that thread's distillation forever
+**Enforcement:** the universal charset floor is `HMemStore`'s, not a
+receiver-name convention: `insert` and `insert_on` call
+`canonical_entity_key(h_mem)?` (`hkask-storage/src/hmem.rs`), so every
+crate and receiver binding is covered, including kata-kanban's direct
+store. MemoryStore adds the curator-specific retired `skill:` prefix rule
+(`validate_entity_key`) on top. `store`, `store_batch_replacing_key_atomic`,
+and `publish_corpus_batch` run that rule; a violation is classified
+`invalid_argument` at the MCP boundary (pinned by
+`store_rejects_non_canonical_entity_keys`). Distillation additionally
+pre-gates at the per-candidate boundary: `prepare_lesson` skips a
+non-canonical key with a teaching warning (via the shared
+`is_canonical_entity_key` predicate, re-exported from hkask-storage) so
+one drifted model output skips as a lesson instead of failing the whole
+batch's atomic publication — a batch-level rejection would leave the
+watermark unadvanced and stall that thread's distillation forever
 (therapy 2026-10-09, algedonic card 7d17d334; pinned by
 `non_canonical_entity_keys_skip_without_stalling_the_batch`). The
 extraction prompt also states the canonical slug form, because the
 prior-lessons list displays `- {entity} | {attribute}` and the model
 otherwise mimics the display separator into the key (the live drift
-source). `update_confidence` replaces an existing
-key and is deliberately unvalidated: existing rows are grandfathered
-until the mass-normalization session (algedonic card 7d17d334). The
-gate stops new drift; it does not migrate history.
+source). `update_confidence` replaces an existing key through an UPDATE
+and is deliberately unvalidated: existing rows are grandfathered until
+the mass-normalization session (algedonic card 7d17d334). The gate stops
+new drift; it does not migrate history.
 
 ### Curator process records (the record protocol)
 
@@ -592,11 +600,15 @@ status: VERIFIED
    (`start_consolidation_timer`), never in the ingestion path. Write-time
    LLM tagging is creation metadata, not consolidation — it does not
    modify existing h_mems (the sovereignty line).
-6. **Curator memory write paths set the 0.5 confidence floor explicitly** —
-   turn chunks, goal projections, distilled lessons, condensation records,
-   and `memory_insert`. Confidence is an injector threshold and a
-   consolidation gate, never a ranking term (§5). `HMem::new` still defaults
-   to 1.0; a writer that wants the floor must set it (open item).
+6. **A new h_mem starts at the neutral 0.5 confidence** — one observation
+   with no corroboration. Turn chunks, goal projections, distilled lessons,
+   condensation records, `memory_insert`, private notes, and unannotated
+   kanban/corpus metadata inherit that default; a writer with stronger
+   evidence sets confidence explicitly. Repetition raises confidence only
+   through `memory_update`'s log-odds pooling of independent evidence, not
+   by being repeated. Confidence is an injector threshold and a
+   consolidation gate, never a ranking term (§5). The schema default is
+   0.5 as well (`HMem::new`, `Confidence::neutral`, `schema.sql`).
 7. **Every persisted h_mem is tagged at the write boundary.** The floor is
    structural: at least one 5W1H dimension, a `dc_type`, and a `dc_source`
    (`HMemOntology::is_tagged`). Three layers hold it: production writers
@@ -645,7 +657,10 @@ foreground turn task, so no store statement may run on the calling thread
    `hkask_memory::salience::keyword_overlap_score`
    (`kask/crates/kask_bridge/src/memory.rs::RealMemoryPort::recall_from`, keyword search; T18, 2026-09-08).
    This replaces the constant score while preserving the keyword leg's
-   0.5 ceiling and semantic dedup precedence.
+   0.5 ceiling and semantic dedup precedence. The 0.5 ceiling is a design
+   parameter (D3), not a published constant: a full keyword match ties a
+   semantic relevance of 0.5, so exact keyword matches can outrank weak
+   semantic matches while a strong semantic match still wins.
 
 ### Merge, rank, inject
 
@@ -1007,12 +1022,12 @@ with sample ids, then emits a `RegulationSpan::Curation`
 ## 7. Decay
 
 **Source:** `kask/crates/hkask-memory/src/bayesian.rs:1-47`,
-`kask/crates/hkask-memory/src/memory_store.rs:827@MemoryStore::decayed`
+`kask/crates/hkask-memory/src/memory_store.rs:838@MemoryStore::decayed`
 
 Confidence decays by the Wozniak-Gorzelanczyk forgetting curve[^wg95]:
 `R(t) = exp(-t / S)` where `S` is `memory_life_days` (default 90) and `t`
 is days since `recalled_at`. Decay is applied at recall time (`decayed`,
-`kask/crates/hkask-memory/src/memory_store.rs:827@MemoryStore::decayed`), not at write time. At recall, `touch_recall`
+`kask/crates/hkask-memory/src/memory_store.rs:838@MemoryStore::decayed`), not at write time. At recall, `touch_recall`
 resets the decay clock (`kask/crates/hkask-memory/src/memory_store.rs:685@MemoryStore::touch_recall`; storage layer at
 `kask/crates/hkask-storage/src/hmem.rs:883`). Only h_mems that survive the
 `recall_limit` truncation are touched — this prevents a write storm under
@@ -1085,7 +1100,8 @@ The semantic leg ranks above the keyword leg when cosine distance < 0.5
 relevance is `0.5 × matched / query` (ceiling `0.5`, §5).
 This is the right default: a strong semantic match is more relevant than a
 keyword match, but a weak semantic match is less relevant than a keyword
-match.
+match. The ceiling is the operator's D3 design parameter, not a measured or
+published threshold; relevance alone still orders the merged list.
 
 ### Why fire-and-forget ingestion?
 
@@ -1407,7 +1423,7 @@ share one passphrase architecture:
   keychain entry → generate-and-store via the one canonical keystore chain
   (`kask/crates/kask_bridge/src/identity.rs:106-110`, backed by
   `hkask_keystore::provision_db_passphrase_string`,
-  `kask/crates/hkask-keystore/src/keychain.rs:936@provision_db_passphrase_string`). The username-independent
+  `kask/crates/hkask-keystore/src/keychain.rs:1205@provision_db_passphrase_string`). The username-independent
   half (`provision_db_passphrase`, `kask/crates/kask_bridge/src/identity.rs:132`) is spawned by
   `build_mcp_server_env_with_sweep` at MCP launch time so servers get a
   passphrase
@@ -1417,12 +1433,24 @@ share one passphrase architecture:
   One passphrase
   key: `hkask_db_passphrase`
   (`kask/crates/hkask-keystore/src/keychain_keys.rs:14`) — no per-DB key exists.
+- **Keychain admission:** every keychain operation runs through a
+  process-wide serial lane (concurrent Secret-Service session negotiation
+  crashed gnome-keyring on 2026-12-06). The lane admits at most
+  `KEYCHAIN_QUEUE_CAPACITY` (32) waiters; a full queue refuses the operation
+  with typed `KeychainError::Busy` before a worker thread is spawned, rather
+  than retaining unbounded 8 MiB worker stacks or misreporting overload as a
+  wedged portal (`kask/crates/hkask-keystore/src/keychain.rs@KEYCHAIN_QUEUE_CAPACITY`).
+  Read operations retry a Busy refusal twice with short backoff; writes
+  report it immediately. The MCP env sweep maps Busy to its own non-missing
+  state (`kask/crates/kask_bridge/src/mcp_servers/env.rs@KeychainCredentialRead`).
+  A caller that gives up cancels its queued waiter; a waiter already handed
+  the lane forwards it without touching execution accounting.
 - **MCP-server resolution:** the canonical helper is
   `hkask_mcp_server::server::resolve_db_passphrase(&credentials)` — a
   2-tier chain (credentials map → `resolve_credential`, which for
   `HKASK_DB_PASSPHRASE` delegates to the keystore's env → keychain chain)
   (`kask/crates/hkask-mcp-server/src/server/credentials.rs:80-90`,
-  `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:894-903@resolve_db_passphrase`).
+  `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:1163-1176@resolve_db_passphrase`).
 - **Rotation ordering invariant:** `run_pending_db_passphrase_rotation`
   (`kask/crates/kask_bridge/src/passphrase_rotation.rs:303`, called at
   startup from `crates/zed/src/main.rs:374@run`) must complete — every
@@ -1476,7 +1504,7 @@ already exposes this field; no UI omission is intended.
 | `HKASK_EMBEDDING_DIM`             | 1024                                  | Embedding vector dimension — the width embed requests ask MRL models for (`kask/crates/hkask-storage/src/core/connection.rs:105-116`) |
 | `HKASK_CURATOR_DB`                | `agents/curator/curator.db` under data dir | Public Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:63-68`) |
 | `HKASK_CURATOR_PRIVATE_DB`        | `agents/curator/curator-private.db` under data dir | Private Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:70-76`) |
-| `HKASK_DB_PASSPHRASE`             | keychain / generated per-install      | SQLCipher passphrase override — the ONE passphrase for every kask SQLCipher DB (`kask/crates/hkask-keystore/src/keychain.rs:894-903@resolve_db_passphrase`) |
+| `HKASK_DB_PASSPHRASE`             | keychain / generated per-install      | SQLCipher passphrase override — the ONE passphrase for every kask SQLCipher DB (`kask/crates/hkask-keystore/src/keychain.rs:1163-1176@resolve_db_passphrase`) |
 
 ### Settings UI
 
@@ -1519,7 +1547,7 @@ tests named beside each row.
 | ID | Invariant (the design decision) | Gate check | Behavior pin |
 | --- | --- | --- | --- |
 | MI-1 | Every `hmems` write goes through `HMemStore`; no raw SQL elsewhere | no production `INSERT INTO hmems` / `UPDATE hmems SET` outside `kask/crates/hkask-storage/src/hmem.rs` | `store_rejects_non_canonical_entity_keys` |
-| MI-2 | Every curator-memory write passes the canonical-key gate | no production `h_mem_store.insert*` / `update_value_atomic*` outside `MemoryStore` (`kask/crates/hkask-memory/src/memory_store.rs:530`) | `store_rejects_non_canonical_entity_keys` |
+| MI-2 | Every h_mem write passes the canonical charset floor; MemoryStore adds the curator-specific `skill:` rule | `HMemStore::insert` and `insert_on` call `canonical_entity_key(h_mem)?`; `is_canonical_entity_key` lives in hkask-storage; MemoryStore keeps `strip_prefix("skill:")` | `insert_refuses_a_non_canonical_entity_key`, `store_rejects_non_canonical_entity_keys` |
 | MI-3 | Provenance, privacy routing, the decay clock and confidence are always recorded; forgotten means deleted | the five columns are `NOT NULL` in `schema.sql`; `valid_to` is absent | the schema itself |
 | MI-4 | Canonical keys are enforced at every store entry | `validate_entity_key` runs inside `store`, `store_batch_replacing_key_atomic` and `publish_corpus_batch` | `store_rejects_non_canonical_entity_keys`, `non_canonical_entity_keys_skip_without_stalling_the_batch` |
 | MI-5 | A memory that is used stays fresh: every recall resets the decay clock | `touch_recall` appears in the production code of both recall surfaces (`kask_bridge/src/memory.rs`, `hkask_mcp_curator.rs`) | `recall_context_touches_only_injected_h_mems` |
@@ -1529,10 +1557,11 @@ tests named beside each row.
 | MI-9 | Recall orders by relevance only; co-occurrence ranking is retired | both recall surfaces call `rank_by_relevance`; no production `record_co_occurrence`, `.connectedness(`, or `memory_links` SQL | `recall_context_orders_by_relevance_not_confidence`, `orders_by_descending_relevance_and_truncates` |
 
 Coverage honesty: "production" excludes test paths and everything after a
-file's test module; MI-2 matches the `h_mem_store` receiver name `MemoryStore`
-uses; MI-5, MI-6, MI-8 and MI-9 are presence checks, MI-7 reads schema shape,
-not behavior tests. Read paths, retention bounds and private-store separation
-are not gated here — D100's pins own the privacy boundary.
+file's test module; MI-2 is a storage-boundary check, so a new receiver name
+cannot bypass it; MI-5, MI-6, MI-8 and MI-9 are presence checks, MI-7 reads
+schema shape, not behavior tests. Read paths, retention bounds and
+private-store separation are not gated here — D100's pins own the privacy
+boundary.
 
 **Stated but not yet enforced (each needs an operator decision before it
 changes behavior):**

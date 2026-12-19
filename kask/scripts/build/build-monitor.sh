@@ -32,8 +32,9 @@
 # n_build_procs (tree members) — pre-rewrite traces carry the old column
 # name.
 #
-# Self-terminating: exits when the parent shell (install.sh) is gone, so a
-# crashed build never leaks the sampler. install.sh stops the sampler with
+# Self-terminating: exits when the parent shell (install.sh) is gone or the
+# trace cannot be written, so a crashed build never leaks the sampler.
+# install.sh stops the sampler with
 # SIGTERM at build end so the trace covers exactly the build; there is no
 # exit-time summary epilogue — under that stop protocol one never ran (the
 # SIGTERM kills the sampler mid-loop; a former epilogue only executed when
@@ -46,7 +47,8 @@
 #   timestamp,n_build_procs,total_cpu_pct,total_rss_mb,busiest_proc
 
 set -uo pipefail
-# NOT set -e: one bad sample must not kill the sampler.
+# NOT set -e: one bad process sample must not kill the sampler. Trace-write
+# failures are different: they are explicit and fatal below.
 
 TRACE_FILE="${1:?usage: build-monitor.sh <trace-file> [interval-secs]}"
 INTERVAL="${2:-2}"
@@ -54,7 +56,10 @@ INTERVAL="${2:-2}"
 CLK_TCK="$(getconf CLK_TCK 2>/dev/null || echo 100)"
 PAGE_KB=$(( $(getconf PAGESIZE 2>/dev/null || echo 4096) / 1024 ))
 
-echo "timestamp,n_build_procs,total_cpu_pct,total_rss_mb,busiest_proc" > "$TRACE_FILE"
+if ! echo "timestamp,n_build_procs,total_cpu_pct,total_rss_mb,busiest_proc" > "$TRACE_FILE"; then
+    echo "build-monitor: cannot write trace file: $TRACE_FILE" >&2
+    exit 1
+fi
 
 # Per-pid cputime (clock ticks) at the previous sample.
 declare -A prev_ticks
@@ -153,7 +158,10 @@ while kill -0 "$PPID" 2>/dev/null; do
     # stderr — observed live failing check-build-monitor on the runner
     # 2026-10-31 ("date: write error: Broken pipe" in the silence
     # fixture). Same discipline as the vanished-pid /proc read below.
-    echo "$(date +%H:%M:%S 2>/dev/null),$n_procs,$cpu_pct,$rss_mb,$busiest" >> "$TRACE_FILE"
+    if ! echo "$(date +%H:%M:%S 2>/dev/null),$n_procs,$cpu_pct,$rss_mb,$busiest" >> "$TRACE_FILE"; then
+        echo "build-monitor: cannot write trace file: $TRACE_FILE" >&2
+        exit 1
+    fi
 
     # This sample becomes the next baseline.
     unset prev_ticks

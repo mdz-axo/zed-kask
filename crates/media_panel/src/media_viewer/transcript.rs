@@ -1071,6 +1071,7 @@ impl MediaViewer {
             transcript_id,
             format: format.to_string(),
             layer_id,
+            tail_handle_secs: None,
         })
         .expect("EductExportRequest serializes");
         let task = invoker.invoke_tool(MEDIA_SERVER, "educt_export", args);
@@ -1196,6 +1197,7 @@ impl MediaViewer {
                 serde_json::to_value(hkask_media::wire::EductRenderEdlRequest {
                     transcript_id,
                     layer_id: Some(edl_id),
+                    tail_handle_secs: None,
                 })
                 .expect("EductRenderEdlRequest serializes"),
             );

@@ -16,7 +16,10 @@
 
 use crate::transcript::TimedWord;
 use crate::transcript_layers::{EdlLayer, TranscriptLayer};
-use crate::transcript_select::{SelectionError, WordRange, word_range_to_time_range};
+use crate::transcript_select::{
+    SelectionError, WordRange, clip_plan_ms, clip_plan_secs, extend_plan_tail_secs,
+    word_range_to_time_range,
+};
 use crate::transcript_store::LayerRecord;
 use crate::{MediaError, map_media_error};
 use hkask_mcp_server::server::McpToolError;
@@ -639,24 +642,38 @@ fn rational_time_ms(ms: u64) -> serde_json::Value {
 /// the same `edl_to_clip_plan` output `educt_render_edl` cuts, so the
 /// timeline describes the media the render produces: `Cut` ops are
 /// subtracted from the keeps (or from the whole transcript when the EDL
-/// has no `Keep`), and word-adjacent keeps are one clip. Each clip's
-/// `media_reference` targets the recording. Structural keys follow the
-/// documented OTIO schema (Timeline/Stack/Track/Clip/TimeRange/
+/// has no `Keep`), and word-adjacent keeps are one clip. `tail_handle_secs`
+/// extends only the final clip's end through the same shared helper the
+/// render uses, so an export with the render's handle describes the same
+/// media; the semantic EDL and transcript timings are never touched. Each
+/// clip's `media_reference` targets the recording. Structural keys follow
+/// the documented OTIO schema (Timeline/Stack/Track/Clip/TimeRange/
 /// RationalTime/ExternalReference).
 pub fn otio_timeline(
     words: &[TimedWord],
     edl: &EdlLayer,
     media_target: &str,
     name: &str,
+    tail_handle_secs: Option<f32>,
 ) -> Result<serde_json::Value, SelectionError> {
-    let plan = crate::transcript_select::edl_to_clip_plan(
+    let plan_ms = crate::transcript_select::edl_to_clip_plan(
         words,
         &crate::transcript_select::Edl {
             ops: edl.ops.clone(),
         },
     )?;
+    // Keep the exact integer-millisecond path when no handle is supplied;
+    // only the render-matched handle needs the seconds round-trip.
+    let plan_ms = match tail_handle_secs {
+        Some(_) => {
+            let mut plan_secs = clip_plan_secs(&plan_ms);
+            extend_plan_tail_secs(&mut plan_secs, tail_handle_secs)?;
+            clip_plan_ms(&plan_secs)
+        }
+        None => plan_ms,
+    };
     let mut clips = Vec::new();
-    for (start_ms, end_ms) in plan {
+    for (start_ms, end_ms) in plan_ms {
         clips.push(serde_json::json!({
             "OTIO_SCHEMA": "Clip.1",
             "name": format!("clip-{}", clips.len() + 1),
@@ -1196,7 +1213,7 @@ mod tests {
                 },
             ],
         };
-        let timeline = otio_timeline(&words, &edl, "file:///recording.mp4", "reel-layer-1")
+        let timeline = otio_timeline(&words, &edl, "file:///recording.mp4", "reel-layer-1", None)
             .expect("otio builds");
         let expected = serde_json::json!({
             "OTIO_SCHEMA": "Timeline.1",
@@ -1240,5 +1257,71 @@ mod tests {
             },
         });
         assert_eq!(timeline, expected);
+    }
+
+    /// dcterms:identifier: `otio_timeline`
+    /// expect: A render-only tail handle extends only the final clip's
+    /// end through the same helper the render uses; earlier clips and the
+    /// semantic EDL stay unchanged, and an out-of-range handle is refused.
+    /// pre: 1-second-stride fixture words; two disjoint keeps; 0.711 s.
+    /// post: the final clip ends at 5211 ms; the first clip is untouched.
+    #[test]
+    fn otio_tail_handle_extends_only_the_final_clip() {
+        let words = timed_words(&["a", "b", "c", "d", "e"]);
+        let edl = EdlLayer {
+            provenance: LayerProvenance {
+                model: "user".into(),
+                prompt_template: "researcher_annotation".into(),
+                created_at: "2026-11-06T00:00:00Z".into(),
+            },
+            ops: vec![
+                EdlEntry {
+                    range: WordRange::new(0, 1),
+                    op: EdlOp::Keep,
+                },
+                EdlEntry {
+                    range: WordRange::new(3, 4),
+                    op: EdlOp::Keep,
+                },
+            ],
+        };
+        let timeline = otio_timeline(
+            &words,
+            &edl,
+            "file:///recording.mp4",
+            "reel-layer-1",
+            Some(0.711),
+        )
+        .expect("otio builds");
+        let clips = timeline["tracks"]["children"][0]["children"]
+            .as_array()
+            .expect("clips");
+        assert_eq!(clips.len(), 2);
+        assert_eq!(
+            clips[0]["source_range"]["duration"]["value"].as_f64(),
+            Some(1500.0),
+            "the first clip is untouched"
+        );
+        assert_eq!(
+            clips[1]["source_range"]["start_time"]["value"].as_f64(),
+            Some(3000.0),
+            "the final clip still starts at its word range"
+        );
+        assert_eq!(
+            clips[1]["source_range"]["duration"]["value"].as_f64(),
+            Some(2211.0),
+            "the render-only handle extends the final clip"
+        );
+        assert!(
+            otio_timeline(
+                &words,
+                &edl,
+                "file:///recording.mp4",
+                "reel-layer-1",
+                Some(5.1)
+            )
+            .is_err(),
+            "an out-of-range handle is refused"
+        );
     }
 }

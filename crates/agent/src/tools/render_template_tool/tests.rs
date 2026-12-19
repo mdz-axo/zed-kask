@@ -1536,6 +1536,60 @@ fn corpus_audit_repairs_are_pinned_at_template_handoffs() {
 }
 
 #[test]
+fn corpus_skill_evidence_contract_handoffs_preserve_scope_and_status() {
+    let fixtures = [
+        (
+            "create-skill/scaffold",
+            serde_json::json!({"skill_description": "fixture", "scope": "render only"}),
+        ),
+        (
+            "create-skill/translate",
+            serde_json::json!({"source_skill": {}, "target_domain": "fixture"}),
+        ),
+        (
+            "skill-maintenance/skill-maintenance-validate",
+            serde_json::json!({"target": "fixture", "skill_name": "gemba-walk"}),
+        ),
+        (
+            "skill-maintenance/logic-compose-proposal",
+            serde_json::json!({"goal": "fixture", "target_path": "fixture.j2", "original_content": "fixture", "valid_concerns": [], "comparison": {"proposal_status": "unverified"}, "winning_content": "", "user_counter_proposal": null}),
+        ),
+        (
+            "skill-maintenance/skill-maintenance-optimize",
+            serde_json::json!({"skill_name": "fixture", "objective": "render only", "baseline": {}, "tasks": [], "candidates": [], "observations": []}),
+        ),
+    ];
+    for (template_ref, context) in fixtures {
+        let rendered = render_template_for_test(template_ref, context).expect("fixture renders");
+        assert!(
+            rendered.contains("Skill-change evidence contract") && rendered.contains("gemba-walk"),
+            "{template_ref} must consume the shared evidence contract"
+        );
+        if template_ref.starts_with("create-skill/") {
+            assert!(rendered.contains("run-output contract"));
+            assert!(rendered.contains("manifest.json"));
+            assert!(!rendered.contains("\"tools_mapped\""));
+            assert!(
+                rendered.contains("temporary-state cleanup")
+                    || rendered.contains("clean temporary state")
+            );
+        }
+        if template_ref == "skill-maintenance/skill-maintenance-validate" {
+            assert!(rendered.contains("SM-status"));
+            assert!(rendered.contains("\"status\": \"pass | fail | unknown | blocked | not_run\""));
+            assert!(!rendered.contains("\"passed\": false"));
+        }
+    }
+    let contract = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../.agents/skills/gemba-walk/SKILL.md"
+    ));
+    assert!(contract.contains("If no identity behavior changes"));
+    assert!(contract.contains("Worked Gemba-board example"));
+    assert!(contract.contains("a prior stage's pass") || contract.contains("A prior stage's pass"));
+}
+
+#[test]
 fn optional_cross_skill_inputs_are_actually_optional() {
     for (template_ref, context) in [
         (

@@ -1580,6 +1580,50 @@ mod tests {
         );
     }
 
+    /// characterize: today the registry, not the Database handle, owns the
+    /// pool. Dropping every handle and clone leaves the entry and its shared
+    /// maintenance lease alive until the registry itself is dropped. This is
+    /// the retention the Slice 1 tracked-handle change must remove; the test
+    /// will be updated when that contract changes.
+    #[test]
+    fn characterizes_registry_pool_outlives_last_database_handle() {
+        let directory = tempfile::tempdir().expect("temporary database");
+        let path = directory
+            .path()
+            .join("retained-registry.db")
+            .to_string_lossy()
+            .into_owned();
+        let registry = DatabaseRegistry::new();
+        let database = Database::open(&path, "test-passphrase")
+            .expect("open")
+            .with_registry(registry.clone());
+        let pool = database.sqlite_pool().expect("pool");
+        let connection = pool.get().expect("connection");
+        drop(database);
+
+        assert_eq!(
+            registry.pools.lock().expect("registry lock").len(),
+            1,
+            "the registry retains the pool after its last Database handle"
+        );
+        assert!(
+            QuiescedDatabase::acquire(&path).is_err(),
+            "the retained pool's shared lease blocks exclusive maintenance"
+        );
+
+        drop(connection);
+        drop(pool);
+        assert_eq!(
+            registry.pools.lock().expect("registry lock").len(),
+            1,
+            "dropping escaped pool clones does not release the registry entry"
+        );
+        assert!(
+            QuiescedDatabase::acquire(&path).is_err(),
+            "the registry-owned pool retains the lease after every clone drops"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn registry_shares_one_pool_for_a_symlinked_database() {

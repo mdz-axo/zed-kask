@@ -47,14 +47,15 @@ fi
 [ ! -e "$ELAN_HOME/bin/elan" ]
 
 bash -n "$here/install-common.sh" "$here/install.sh"
-# The guarded call-site counts fail with a named message (a bare `[ -eq ]`
-# under set -e exits silently, leaving a selftest nothing to assert).
+# The fail-fast call-site counts fail with a named message (a bare test under
+# set -e exits silently, leaving a selftest nothing to assert). Simple
+# calls keep the caller's errexit active; conditional calls would disable it.
 # `|| true` because grep -c exits 1 on zero matches — the count is the
 # signal, not grep's status.
-install_sh_calls="$(grep -c '^[[:space:]]*install_lean_toolchain || return 1$' "$here/install.sh" || true)"
+install_sh_calls="$(grep -c '^[[:space:]]*install_lean_toolchain[[:space:]]*$' "$here/install.sh" || true)"
 if [ "$install_sh_calls" -ne 2 ]; then
-    echo "FAIL: guarded install_lean_toolchain call sites moved — install.sh carries $install_sh_calls (expected 2)." >&2
+    echo "FAIL: fail-fast install_lean_toolchain call sites moved — install.sh carries $install_sh_calls (expected 2)." >&2
     exit 1
 fi
 
-printf '%s\n' 'Lean installer contract: cached setup, invalid root, checksum gate and guarded call sites passed'
+printf '%s\n' 'Lean installer contract: cached setup, invalid root, checksum gate and fail-fast call sites passed'

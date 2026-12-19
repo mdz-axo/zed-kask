@@ -214,6 +214,7 @@ impl AgentTool for SkillTool {
             let skill = resolve_invocable_skill(&snapshot, &input.name, &self.invoker)
                 .map_err(|error| SkillToolOutput::Error { error })?;
             let skill_file_path = skill.skill_file_path.to_string_lossy().into_owned();
+            let migration_warning = skill_migration_warning(&input.name, &skill.name);
 
             // Core skills are pre-authorized (trusted by default) since they
             // are operator-controlled, uneditable, and always-on. User skills
@@ -232,10 +233,24 @@ impl AgentTool for SkillTool {
             // zed-kask: D1 — record resolver failures without bypassing authorization.
             let body = (self.body_resolver)(skill.clone(), cx).await;
             activate_skill(&skill, body, &self.invoker)
-                .map(|rendered| SkillToolOutput::Found { rendered })
+                .map(|rendered| {
+                    let rendered = match migration_warning {
+                        Some(warning) => format!("{warning}\n\n{rendered}"),
+                        None => rendered,
+                    };
+                    SkillToolOutput::Found { rendered }
+                })
                 .map_err(|error| SkillToolOutput::Error { error })
         })
     }
+}
+
+/// Visible migration guidance when a retired skill ID resolves to its
+/// canonical replacement. The alias never creates a second skill identity.
+pub fn skill_migration_warning(requested_name: &str, resolved_name: &str) -> Option<String> {
+    (requested_name != resolved_name).then(|| {
+        format!("Skill '{requested_name}' is a legacy alias; use '{resolved_name}' instead.")
+    })
 }
 
 /// Find a model-invocable skill and check its declared dependencies (the
@@ -245,9 +260,10 @@ pub fn resolve_invocable_skill(
     name: &str,
     invoker: &str,
 ) -> Result<Skill, String> {
+    let canonical_name = agent_skills::canonical_skill_name(name);
     let Some(skill) = snapshot
         .iter()
-        .find(|s| s.name == name && !s.disable_model_invocation)
+        .find(|s| s.name == canonical_name && !s.disable_model_invocation)
     else {
         return Err(format!(
             "Skill '{name}' not found. Available skills: {}",
@@ -412,6 +428,44 @@ mod tests {
                 panic!("expected Found, got Error: {error}");
             }
         }
+    }
+
+    #[gpui::test]
+    async fn test_skill_tool_legacy_alias_resolves_with_migration_warning(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let (skill, fs) = create_test_skill(
+            cx,
+            "gemba-walk",
+            "The canonical review skill",
+            "# Gemba Walk\n\nReview the work.",
+        )
+        .await;
+        let skills = Arc::new(vec![skill]);
+        let tool = Arc::new(SkillTool::new(
+            move |_cx| skills.clone(),
+            fs.clone() as Arc<dyn Fs>,
+        ));
+
+        let (mut sender, input) = ToolInput::<SkillToolInput>::test();
+        sender.send_full(json!({"name": "algedonic-review"}));
+        let (event_stream, _rx) = ToolCallEventStream::test();
+        let task = cx.update(|cx| tool.run(input, event_stream, cx));
+        let output = task.await.unwrap();
+
+        match output {
+            SkillToolOutput::Found { rendered } => {
+                assert!(rendered.starts_with(
+                    "Skill 'algedonic-review' is a legacy alias; use 'gemba-walk' instead."
+                ));
+                assert!(rendered.contains("<skill_content name=\"gemba-walk\">"));
+                assert!(rendered.contains("Review the work."));
+            }
+            SkillToolOutput::Error { error } => {
+                panic!("legacy alias must resolve to the canonical skill: {error}")
+            }
+        }
+        assert_eq!(skill_migration_warning("gemba-walk", "gemba-walk"), None);
     }
 
     #[gpui::test]

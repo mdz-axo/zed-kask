@@ -841,6 +841,32 @@ async fn video_fetch_rejects_unsafe_sources_before_downloader()
 }
 
 /// dcterms:identifier: `MediaServer::video_fetch`
+/// expect: Public HTTP is refused before the downloader starts.
+/// [P1] Motivating: The repaired argv must not silently drop the HTTPS-only source constraint.
+#[cfg(unix)]
+#[tokio::test]
+async fn video_fetch_rejects_public_http_before_downloader()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_env_lock, artifacts, _env, gallery_root, store, _driver, gallery) =
+        media_test_env().await?;
+    let marker = artifacts.path().join("downloader-started-public-http");
+    let script = format!("touch '{}'; exit 0", marker.display());
+    let runner = fake_ytdlp(artifacts.path(), &script)?;
+    let server = server_with_ytdlp(store, Some(gallery.id), gallery_root.path(), runner);
+
+    let error = server
+        .video_fetch(Parameters(VideoFetchRequest {
+            url: "http://93.184.216.34/video".into(),
+        }))
+        .await
+        .expect_err("public HTTP must be refused");
+
+    assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
+    assert!(!marker.exists(), "downloader started for public HTTP");
+    Ok(())
+}
+
+/// dcterms:identifier: `MediaServer::video_fetch`
 /// expect: Downloader failure or missing output leaves no file or database residue.
 /// [P1] Motivating: a failed fetch cannot masquerade as published user work.
 /// pre: yt-dlp either writes a partial file then fails or exits successfully without output.
@@ -3587,6 +3613,7 @@ async fn aligned_correction_drives_inspection_locate_and_srt_export() {
             transcript_id: transcript_id.clone(),
             format: "srt".to_string(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect("corrected SRT export");
@@ -3601,6 +3628,7 @@ async fn aligned_correction_drives_inspection_locate_and_srt_export() {
             transcript_id,
             format: "corpus_text".to_string(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect("aligned corpus export");
@@ -3755,6 +3783,7 @@ async fn unaligned_correction_blocks_timed_consumers_and_exports_text_with_degra
             transcript_id: transcript_id.clone(),
             format: "srt".to_string(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect_err("unaligned SRT must fail");
@@ -3768,6 +3797,7 @@ async fn unaligned_correction_blocks_timed_consumers_and_exports_text_with_degra
             transcript_id,
             format: "corpus_text".to_string(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect("corrected text-only corpus export");
@@ -4160,6 +4190,7 @@ async fn educt_render_edl_produces_a_clip_from_a_real_media_file()
         .educt_render_edl(Parameters(EductRenderEdlRequest {
             transcript_id: transcript_id.clone(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect("render succeeds");
@@ -4320,6 +4351,7 @@ async fn strike_annotation_renders_full_transcript_minus_the_strike()
         .educt_render_edl(Parameters(EductRenderEdlRequest {
             transcript_id: transcript_id.clone(),
             layer_id: Some(strike_id.clone()),
+            tail_handle_secs: None,
         }))
         .await
         .expect("the strike renders subtractively");
@@ -4752,6 +4784,74 @@ async fn otio_export_holds_the_clips_the_render_cuts() -> Result<(), Box<dyn std
             "otio clips for {ops}"
         );
     }
+
+    // The render-only tail handle must be visible in the exported timeline:
+    // one shared helper keeps the OTIO on the rendered media's plan while
+    // the semantic EDL words stay unchanged.
+    let ops = serde_json::json!([keep(0, 2), cut(1, 1)]);
+    let layer_id = store_layer_object(&server, &transcript_id, edl_layer(ops))
+        .await
+        .map_err(|error| error.message)?["stored"]["id"]
+        .as_str()
+        .ok_or("layer id")?
+        .to_string();
+    let rendered = hkask_mcp_test_support::parse_envelope(
+        &server
+            .educt_render_edl(wire(serde_json::json!({
+                "transcript_id": transcript_id,
+                "layer_id": layer_id,
+                "tail_handle_secs": 0.711,
+            }))?)
+            .await?,
+    );
+    let rendered_end = rendered["clip_plan"][1][1].as_f64().ok_or("render end")?;
+    assert!(
+        (rendered_end - 3.711).abs() < 1e-6,
+        "the render extends only the final clip: {}",
+        rendered["clip_plan"]
+    );
+    let exported = hkask_mcp_test_support::parse_envelope(
+        &server
+            .educt_export(wire(serde_json::json!({
+                "transcript_id": transcript_id,
+                "format": "otio",
+                "layer_id": layer_id,
+                "tail_handle_secs": 0.711,
+            }))?)
+            .await?,
+    );
+    let timeline: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+        exported["output"].as_str().ok_or("otio path")?,
+    )?)?;
+    let clips = timeline["tracks"]["children"][0]["children"]
+        .as_array()
+        .ok_or("clips")?;
+    assert_eq!(
+        clips[0]["source_range"]["duration"]["value"].as_f64(),
+        Some(500.0),
+        "the first clip stays on its word range"
+    );
+    assert_eq!(
+        clips[1]["source_range"]["duration"]["value"].as_f64(),
+        Some(1211.0),
+        "the OTIO tail matches the render's handle"
+    );
+
+    let error = server
+        .educt_export(wire(serde_json::json!({
+            "transcript_id": transcript_id,
+            "format": "otio",
+            "layer_id": layer_id,
+            "tail_handle_secs": 5.1,
+        }))?)
+        .await
+        .expect_err("an out-of-range tail handle must be refused");
+    assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
+    assert!(
+        error.message.contains("tail handle"),
+        "the refusal names the handle: {}",
+        error.message
+    );
     Ok(())
 }
 
@@ -5250,6 +5350,7 @@ async fn educt_render_edl_without_an_edl_is_not_found() {
         .educt_render_edl(Parameters(crate::types::EductRenderEdlRequest {
             transcript_id,
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect_err("no EDL layer must be not-found");
@@ -5277,6 +5378,7 @@ async fn export_content_and_metadata(
             transcript_id: transcript_id.to_string(),
             format: format.to_string(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect("export succeeds");
@@ -5484,6 +5586,7 @@ async fn educt_export_review_csv_without_paragraph_layer_is_not_found() {
             transcript_id,
             format: "review_csv".to_string(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect_err("review csv without a paragraph layer is not-found");
@@ -5888,6 +5991,7 @@ async fn educt_export_srt_writes_captions() {
             transcript_id: transcript_id.clone(),
             format: "srt".to_string(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect("srt export succeeds");
@@ -6014,6 +6118,7 @@ async fn educt_export_corpus_text_surfaces_the_no_timings_degradation() {
             transcript_id,
             format: "corpus_text".to_string(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect("corpus export still succeeds for text-only search");
@@ -6033,6 +6138,7 @@ async fn educt_export_rejects_unknown_format() {
             transcript_id,
             format: "bogus".to_string(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect_err("unknown format must be rejected");
@@ -6055,6 +6161,7 @@ async fn educt_export_highlights_csv_without_layers_is_not_found() {
             transcript_id,
             format: "highlights_csv".to_string(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect_err("no highlight layers must be not-found");
@@ -6295,6 +6402,7 @@ async fn realignment_restores_timed_consumers_after_cardinality_change() {
             transcript_id: transcript_id.clone(),
             format: "srt".to_string(),
             layer_id: None,
+            tail_handle_secs: None,
         }))
         .await
         .expect("SRT export succeeds after realignment");
@@ -8635,6 +8743,7 @@ async fn wire_response_dtos_deserialize_live_server_outputs()
                 transcript_id: transcript_id.clone(),
                 format: "srt".to_string(),
                 layer_id: None,
+                tail_handle_secs: None,
             }))
             .await?,
     );

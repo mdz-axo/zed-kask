@@ -602,8 +602,9 @@ pub fn sign_nip34_git(
 /// Sign one NIP-100 Kanban-on-Nostr event (`30301` Board or `30302` Card).
 ///
 /// Refuses any other kind, enforces required tags (`d`, `title`, and `a` for
-/// cards), enforces the 32 KiB content cap, and refuses `"Algedonic review"`
-/// board titles as defense-in-depth before touching the signing key.
+/// cards), enforces the 32 KiB content cap, and refuses `Gemba walk` board
+/// titles (including the retired legacy name) as defense-in-depth before
+/// touching the signing key.
 pub fn sign_nip100_kanban(
     key: &SecretKey,
     kind: u16,
@@ -633,9 +634,12 @@ pub fn sign_nip100_kanban(
                     reason: "kind 30301 kanban board requires a non-empty title tag",
                 });
             };
-            if title.eq_ignore_ascii_case("Algedonic review") {
+            if ["Gemba walk", "Algedonic review"]
+                .iter()
+                .any(|name| title.eq_ignore_ascii_case(name))
+            {
                 return Err(SignError::InvalidNip100 {
-                    reason: "Algedonic review boards are permanently local-only",
+                    reason: "Gemba walk boards (including legacy-named records) are permanently local-only",
                 });
             }
         }
@@ -1652,7 +1656,7 @@ mod tests {
     }
 
     #[test]
-    fn sign_nip100_kanban_signs_board_and_card_and_refuses_algedonic() {
+    fn sign_nip100_kanban_signs_board_and_card_and_refuses_gemba_walk() {
         let key = SecretKey::from_nsec(NIP19_NSEC).expect("published nsec parses");
         let board = sign_nip100_kanban(
             &key,
@@ -1684,20 +1688,25 @@ mod tests {
         assert_eq!(card.kind(), KANBAN_CARD_KIND);
         assert_eq!(Event::from_json(&card.to_json()).expect("verifies"), card);
 
-        // Defense-in-depth: Algedonic review refused at signer.
-        assert!(matches!(
-            sign_nip100_kanban(
-                &key,
-                KANBAN_BOARD_KIND,
-                1_700_000_002,
-                vec![
-                    vec!["d".into(), "alg".into()],
-                    vec!["title".into(), "Algedonic review".into()],
-                ],
-                "",
-            ),
-            Err(SignError::InvalidNip100 { .. })
-        ));
+        // Defense-in-depth: canonical and legacy review-board names refused.
+        for title in ["Gemba walk", "Algedonic review"] {
+            assert!(
+                matches!(
+                    sign_nip100_kanban(
+                        &key,
+                        KANBAN_BOARD_KIND,
+                        1_700_000_002,
+                        vec![
+                            vec!["d".into(), "protected".into()],
+                            vec!["title".into(), title.into()],
+                        ],
+                        "",
+                    ),
+                    Err(SignError::InvalidNip100 { .. })
+                ),
+                "reserved title must be refused: {title}"
+            );
+        }
 
         // Card missing 30301: a-tag refused.
         assert!(matches!(

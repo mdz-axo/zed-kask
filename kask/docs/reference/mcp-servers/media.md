@@ -208,6 +208,14 @@ network-manifest demuxer on an older library
 (`crates/hkask-media-widget/src/video_decoder.rs:1163-1207`). yt-dlp and
 FFmpeg still own their connect-time DNS, so preflight cannot eliminate
 subprocess DNS-rebinding TOCTOU; this is a documented transport limitation.
+Exact gallery approvals are a bounded recency-ordered cache (1024 paths;
+`crates/hkask-media-widget/src/media_ref.rs@APPROVED_GALLERY_FILE_CAPACITY`).
+An evicted path is a recoverable authorization state, not a missing file:
+when the block carries a stable `gallery_asset_id`, the widget's "Re-open
+from gallery" action re-fetches the authoritative path through
+`gallery_asset_detail` and re-approves that exact path; the assistant-authored
+`src` never grants authority
+(`crates/hkask-media-widget/src/media_widget.rs@on_reopen_from_gallery`).
 The widget clears stale failures on retry, synchronizes Pause/Stop into
 the visible transport immediately, surfaces missing image/SVG filesystem causes,
 and invalidates in-flight remote resolution when suspended so hidden media

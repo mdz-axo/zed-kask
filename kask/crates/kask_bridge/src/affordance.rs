@@ -142,9 +142,13 @@ impl AffordanceInjector {
             }
         }
 
-        // Embed only the descriptions not yet cached (one batch).
+        // Embed only the descriptions not yet cached (one batch). The cache
+        // is bounded by the current catalog: entries for skills that left it
+        // are dropped before this turn's lookup.
         let missing: Vec<(String, String)> = {
-            let cache = lock_or_recover(&self.description_vectors, "affordance cache");
+            let mut cache = lock_or_recover(&self.description_vectors, "affordance cache");
+            let current: std::collections::HashSet<&(String, String)> = catalog.iter().collect();
+            cache.retain(|key, _| current.contains(key));
             catalog
                 .iter()
                 .filter(|entry| !cache.contains_key(*entry))
@@ -455,6 +459,31 @@ mod tests {
             text.ends_with("--- End THIS TURN'S INSTRUMENTS ---"),
             "closing marker; got: {text}"
         );
+    }
+
+    /// The description-vector cache is bounded by the current catalog: a
+    /// skill removed from it does not stay embedded forever.
+    #[tokio::test]
+    async fn description_cache_drops_entries_not_in_the_current_catalog() {
+        let embedding = RecordingBagOfWords::honest();
+        let injector = test_injector(embedding, 0.05);
+        let prompt = "please diagnose the measured gradient in test coverage between the two \
+                      modules and investigate why the expectation disagrees with reality here";
+        let mut first = catalog();
+        first.push((
+            "retired-skill".to_string(),
+            "A skill that is no longer in the catalog.".to_string(),
+        ));
+        let _ = injector.inject_affordance(&first, prompt).await;
+        assert_eq!(injector.description_vectors.lock().expect("cache").len(), 3);
+
+        let second_prompt = "investigate why the measured gradients disagree with the expected \
+                             telemetry and diagnose which module changed behavior first because \
+                             this regression appeared after the latest deployment today";
+        let _ = injector.inject_affordance(&catalog(), second_prompt).await;
+        let cache = injector.description_vectors.lock().expect("cache");
+        assert_eq!(cache.len(), 2);
+        assert!(cache.keys().all(|(name, _)| name != "retired-skill"));
     }
 
     /// Short prompts are the turns the sensor excludes — no embed call, no

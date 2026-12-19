@@ -24,7 +24,7 @@ pub mod keychain_keys;
 pub mod passphrase;
 
 pub use keychain::{
-    Keychain, KeychainError, KeychainError as KeystoreError, provision_db_passphrase_string,
-    resolve, resolve_db_passphrase_string,
+    KEYCHAIN_QUEUE_CAPACITY, Keychain, KeychainError, KeychainError as KeystoreError,
+    provision_db_passphrase_string, resolve, resolve_db_passphrase_string,
 };
 pub use passphrase::{PassphraseError, generate_passphrase};

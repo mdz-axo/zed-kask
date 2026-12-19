@@ -11,6 +11,13 @@
 static TEMPLATE_CACHE: std::sync::OnceLock<std::sync::Mutex<minijinja::Environment<'static>>> =
     std::sync::OnceLock::new();
 
+/// Validate a template from owned storage, so a parse failure never leaks the
+/// source into the `'static` cache.
+fn validate_template_source(name: &str, source: &str) -> Result<(), minijinja::Error> {
+    let mut env = minijinja::Environment::new();
+    env.add_template_owned(name.to_string(), source.to_string())
+}
+
 /// Load a docproc template from registry and render with minijinja.
 ///
 /// Templates live in `registry/templates/docproc/` as Jinja2 files.
@@ -64,18 +71,27 @@ pub(crate) fn render_docproc_template(
             }
         };
 
-        // Leak only after successful read — avoids unbounded leak on missing files.
-        let template_key: &'static str = Box::leak(lookup_key.clone().into_boxed_str());
-        let source: &'static str = Box::leak(content.into_boxed_str());
-        if let Err(e) = env_guard.add_template(template_key, source) {
-            tracing::warn!(target: "hkask.mcp.docproc.template", error = %e, "Invalid template syntax");
-            // Cache a sentinel so subsequent calls skip the load path instead of
-            // re-reading and re-leaking on every call.
+        // Validate with owned storage first: a failed parse must not leak the
+        // source. Only a valid template's name/source become 'static.
+        if let Err(error) = validate_template_source(&lookup_key, &content) {
+            tracing::warn!(target: "hkask.mcp.docproc.template", error = %error, "Invalid template syntax");
+            // Cache a sentinel under a leaked name so subsequent calls skip
+            // the read path; the name is bounded by the template set.
+            let template_key: &'static str = Box::leak(lookup_key.clone().into_boxed_str());
             if let Err(sentinel_err) =
                 env_guard.add_template(template_key, "{# invalid template #}")
             {
                 tracing::warn!(target: "hkask.mcp.docproc.template", error = %sentinel_err, "Failed to cache sentinel for invalid template");
             }
+            return String::new();
+        }
+
+        let template_key: &'static str = Box::leak(lookup_key.clone().into_boxed_str());
+        let source: &'static str = Box::leak(content.into_boxed_str());
+        if let Err(e) = env_guard.add_template(template_key, source) {
+            // The source was validated above, so this should be unreachable;
+            // log it rather than leaking another copy.
+            tracing::warn!(target: "hkask.mcp.docproc.template", error = %e, "Validated template could not be cached");
             return String::new();
         }
     }
@@ -134,6 +150,26 @@ mod tests {
     //! the registry) would leak verbatim into corpus inference prompts
     //! with no error anywhere. This guard pins the convention at the
     //! registry source the host seeds from.
+
+    use super::validate_template_source;
+
+    #[test]
+    fn invalid_template_source_is_rejected_before_it_can_be_cached() {
+        assert!(validate_template_source("bad", "{% if %}").is_err());
+        assert!(validate_template_source("good", "Hello {{ name }}").is_ok());
+
+        let source = include_str!("template.rs");
+        let validate_at = source
+            .find("validate_template_source(&lookup_key")
+            .expect("validation call");
+        let leak_at = source
+            .find("Box::leak(content.into_boxed_str())")
+            .expect("source leak");
+        assert!(
+            validate_at < leak_at,
+            "the source must be validated before it is leaked"
+        );
+    }
 
     #[test]
     fn docproc_templates_stay_headerless() {

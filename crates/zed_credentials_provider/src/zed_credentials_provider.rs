@@ -84,16 +84,16 @@ impl CredentialsProvider for KeychainCredentialsProvider {
                         url,
                         error
                     );
-                    None
+                    return Err(anyhow::anyhow!(
+                        "the keychain is inaccessible for {url}: {error}"
+                    ));
                 }
                 // zed-kask: both keystore read paths are deadline-bounded at
                 // the same 5s deadline (the 2026-10-04 wedged-portal incident
                 // bounded the sync path; the async URL path this provider
                 // uses is bounded too — this arm fired live on 2026-10-25/26).
-                // The credentials-provider trait has no transient state, so
-                // a wedged portal surfaces here as `None` — the same signal
-                // as "absent" — with this warn carrying the visible reason.
-                // The startup credential-recovery sweep
+                // A wedged portal must not read as credential absence: the
+                // startup credential-recovery sweep
                 // (`kask_bridge::credential_recovery`, armed from zed's
                 // main.rs) re-reads after the portal recovers.
                 Err(hkask_keystore::KeychainError::Timeout {
@@ -105,7 +105,19 @@ impl CredentialsProvider for KeychainCredentialsProvider {
                          the secret portal may be wedged; the key may exist but is unreachable",
                         url
                     );
-                    None
+                    return Err(anyhow::anyhow!(
+                        "the keychain did not answer for {key} within {timeout_secs}s"
+                    ));
+                }
+                Err(hkask_keystore::KeychainError::Busy { key }) => {
+                    log::warn!(
+                        "Keychain read for credential at {} ({key}) was refused because the \
+                         keychain queue is full; the key may exist but is temporarily unreachable",
+                        url
+                    );
+                    return Err(anyhow::anyhow!(
+                        "the keychain queue is full for {key}; retry after it drains"
+                    ));
                 }
             }
             .filter(|s| !s.is_empty());
@@ -196,6 +208,32 @@ mod tests {
             assert!(provider.contains(operation), "{operation} must be awaited");
         }
         assert!(!provider.contains("background_spawn("));
+    }
+
+    #[test]
+    fn transient_failures_are_failed_reads_not_absent_credentials() {
+        let source = include_str!("zed_credentials_provider.rs");
+        for (variant, next_arm) in [
+            ("Platform(", "Err(hkask_keystore::KeychainError::Timeout"),
+            ("Timeout {", "Err(hkask_keystore::KeychainError::Busy"),
+            ("Busy {", ".filter"),
+        ] {
+            let arm = source
+                .split(&format!("Err(hkask_keystore::KeychainError::{variant}"))
+                .nth(1)
+                .expect("the transient arm must exist")
+                .split(next_arm)
+                .next()
+                .expect("the transient arm has a body");
+            assert!(
+                arm.contains("return Err("),
+                "{variant} must preserve a failed read, not collapse to Ok(None)"
+            );
+            assert!(
+                !arm.contains("None"),
+                "{variant} must not be reported as credential absence"
+            );
+        }
     }
 
     #[test]

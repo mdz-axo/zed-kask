@@ -82,9 +82,9 @@ pub enum AlertDeliveryOutcome {
 /// the variant carries the tool failure message.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum AlertPersistError {
-    #[error("algedonic board read failed: {0}")]
+    #[error("Gemba walk board read failed: {0}")]
     BoardRead(String),
-    #[error("algedonic board write failed: {0}")]
+    #[error("Gemba walk board write failed: {0}")]
     BoardWrite(String),
 }
 
@@ -597,7 +597,7 @@ impl AlgedonicManager {
     /// Whether the alert log is approaching the cap (≥
     /// `ALERT_CAP_APPROACHING_FRACTION * max_alerts`). When true, the
     /// cybernetics loop should emit an `AlgedonicLogApproachingCap` signal
-    /// so the operator (or the `algedonic-review` skill) can review and
+    /// so the operator (or the `gemba-walk` skill) can review and
     /// inspect recent diagnostics before they self-evict.
     pub(crate) fn log_approaching_cap(&self) -> bool {
         let threshold = (self.max_alerts as f64 * ALERT_CAP_APPROACHING_FRACTION) as usize;

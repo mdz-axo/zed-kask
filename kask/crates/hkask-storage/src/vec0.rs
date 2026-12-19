@@ -59,6 +59,8 @@ pub enum Vec0MigrationError {
     PrepareInsert(String),
     #[error("insert rowid {rowid}: {detail}")]
     Insert { rowid: i64, detail: String },
+    #[error("insert set: {0}")]
+    InsertSet(String),
     #[error("commit tx: {0}")]
     Commit(String),
     #[error("vacuum failed: {0}")]
@@ -126,28 +128,23 @@ pub(crate) fn migrate_vec0_connection(
         });
     }
 
-    // Read all legacy float32 (rowid, embedding) pairs inside the same
-    // IMMEDIATE transaction that replaces the table.
-    let pairs: Vec<(i64, Vec<u8>)> = {
-        let mut stmt = tx
-            .prepare("SELECT rowid, embedding FROM vec_embeddings ORDER BY rowid")
-            .map_err(|error| Vec0MigrationError::QueryRows(error.to_string()))?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
-            })
-            .map_err(|error| Vec0MigrationError::QueryRows(error.to_string()))?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.map_err(|error| Vec0MigrationError::ReadRow(error.to_string()))?);
-        }
-        out
-    };
+    let before_rows: i64 = tx
+        .query_row("SELECT COUNT(*) FROM vec_embeddings", [], |row| row.get(0))
+        .map_err(|error| Vec0MigrationError::Count(error.to_string()))?;
 
+    // Infer the dimension from the DDL or one row, never a full-table read.
+    let first_blob: Option<Vec<u8>> = {
+        use rusqlite::OptionalExtension;
+        tx.query_row("SELECT embedding FROM vec_embeddings LIMIT 1", [], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|error| Vec0MigrationError::QueryRows(error.to_string()))?
+    };
     let declared_dim = declared_vector_dim(&create_sql);
-    let dim = pairs
-        .first()
-        .map(|(_, blob)| blob.len() / 4)
+    let dim = first_blob
+        .as_ref()
+        .map(|blob| blob.len() / 4)
         .or(declared_dim)
         .unwrap_or_else(crate::embedding_dim);
     if dim == 0 {
@@ -162,43 +159,72 @@ pub(crate) fn migrate_vec0_connection(
         }
     }
 
+    // Validate every row set-wise: no per-row Rust buffer.
     let expected_bytes = dim * 4;
-    for (rowid, blob) in &pairs {
-        if blob.len() != expected_bytes {
-            return Err(Vec0MigrationError::ByteLength {
-                rowid: *rowid,
-                actual: blob.len(),
-                expected: expected_bytes,
-                dim,
-            });
-        }
+    let invalid: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM vec_embeddings \
+             WHERE embedding IS NULL OR length(embedding) != ?1",
+            rusqlite::params![expected_bytes as i64],
+            |row| row.get(0),
+        )
+        .map_err(|error| Vec0MigrationError::QueryRows(error.to_string()))?;
+    if invalid > 0 {
+        let (rowid, actual) = tx
+            .query_row(
+                "SELECT rowid, length(embedding) FROM vec_embeddings \
+                 WHERE embedding IS NULL OR length(embedding) != ?1 LIMIT 1",
+                rusqlite::params![expected_bytes as i64],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Option<usize>>(1)?.unwrap_or(0),
+                    ))
+                },
+            )
+            .map_err(|error| Vec0MigrationError::QueryRows(error.to_string()))?;
+        return Err(Vec0MigrationError::ByteLength {
+            rowid,
+            actual,
+            expected: expected_bytes,
+            dim,
+        });
     }
 
     let create_int8 = format!(
+        "CREATE VIRTUAL TABLE vec_embeddings_int8 USING vec0(\
+         embedding int8[{dim}] distance_metric=cosine)"
+    );
+    let create_final = format!(
         "CREATE VIRTUAL TABLE vec_embeddings USING vec0(\
          embedding int8[{dim}] distance_metric=cosine)"
     );
 
-    tx.execute("DROP TABLE vec_embeddings", [])
+    tx.execute("DROP TABLE IF EXISTS vec_embeddings_int8", [])
         .map_err(|error| Vec0MigrationError::Drop(error.to_string()))?;
     tx.execute(&create_int8, [])
         .map_err(|error| Vec0MigrationError::Create(error.to_string()))?;
-    {
-        let mut insert = tx
-            .prepare(
-                "INSERT INTO vec_embeddings (rowid, embedding) \
-                 VALUES (?1, vec_quantize_int8(?2, 'unit'))",
-            )
-            .map_err(|error| Vec0MigrationError::PrepareInsert(error.to_string()))?;
-        for (rowid, blob) in &pairs {
-            insert
-                .execute(rusqlite::params![rowid, blob])
-                .map_err(|error| Vec0MigrationError::Insert {
-                    rowid: *rowid,
-                    detail: error.to_string(),
-                })?;
-        }
-    }
+    tx.execute(
+        "INSERT INTO vec_embeddings_int8 (rowid, embedding) \
+         SELECT rowid, vec_quantize_int8(embedding, 'unit') FROM vec_embeddings",
+        [],
+    )
+    .map_err(|error| Vec0MigrationError::InsertSet(error.to_string()))?;
+    tx.execute("DROP TABLE vec_embeddings", [])
+        .map_err(|error| Vec0MigrationError::Drop(error.to_string()))?;
+    // A vec0 virtual table's shadow tables follow its name, so renaming the
+    // new table would leave the shadow names behind. Create the final name
+    // directly and copy the already-quantized bytes.
+    tx.execute(&create_final, [])
+        .map_err(|error| Vec0MigrationError::Create(error.to_string()))?;
+    tx.execute(
+        "INSERT INTO vec_embeddings (rowid, embedding) \
+         SELECT rowid, embedding FROM vec_embeddings_int8",
+        [],
+    )
+    .map_err(|error| Vec0MigrationError::InsertSet(error.to_string()))?;
+    tx.execute("DROP TABLE vec_embeddings_int8", [])
+        .map_err(|error| Vec0MigrationError::Drop(error.to_string()))?;
     tx.commit()
         .map_err(|error| Vec0MigrationError::Commit(error.to_string()))?;
 
@@ -209,9 +235,9 @@ pub(crate) fn migrate_vec0_connection(
     let after_rows: i64 = connection
         .query_row("SELECT COUNT(*) FROM vec_embeddings", [], |row| row.get(0))
         .map_err(|error| Vec0MigrationError::VerifyCount(error.to_string()))?;
-    if after_rows as usize != pairs.len() {
+    if after_rows != before_rows {
         return Err(Vec0MigrationError::RowCountMismatch {
-            before: pairs.len(),
+            before: before_rows as usize,
             after: after_rows,
         });
     }
@@ -219,7 +245,7 @@ pub(crate) fn migrate_vec0_connection(
     Ok(Vec0MigrationOutcome {
         status: "migrated_to_int8",
         dim,
-        rows: pairs.len(),
+        rows: before_rows as usize,
     })
 }
 

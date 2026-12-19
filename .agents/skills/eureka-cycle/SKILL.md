@@ -1,6 +1,6 @@
 ---
 name: eureka-cycle
-description: "Run one human-chaired discovery cycle over the Open Questions board: intake and routing (research-resolvable vs experiment-requiring vs forecasting), recall-cited candidate generation, the PI funding gate, delegated lifecycles (hypothesis-testing, self-improvement, research runs), sealed pre-registered experiments, resolution at the algedonic review, and a study report. A loop orchestrator and router — it owns no lifecycle."
+description: "Run one human-chaired discovery cycle over the Open Questions board: intake and routing (research-resolvable vs experiment-requiring vs forecasting), recall-cited candidate generation, the PI funding gate, delegated lifecycles (hypothesis-testing, self-improvement, research runs), sealed pre-registered experiments, resolution at the gemba walk, and a study report. A loop orchestrator and router — it owns no lifecycle."
 audience: user
 dependencies: [hypothesis-testing, self-improvement, superforecasting, scenario-planning]
 ---
@@ -35,7 +35,7 @@ itself; it routes to the owners and carries the cycle's memory.
   (`kask/docs/research/experimentation-reference-model.md`): declare / vary /
   test / select / retain; the pre-registered, Brier-scored prediction as the
   controller; Q1=b budgeted auto-run for deterministic-fitness experiments; Q4=A
-  the algedonic review as the single selection surface; the headroom pre-check.
+  the gemba walk as the single selection surface; the headroom pre-check.
 - **The delegated lifecycles**: `hypothesis-testing` (the one end-to-end
   scientific inquiry lifecycle — its SKILL.md pipeline is the protocol this loop
   hands each scientific candidate to) and `self-improvement` (artifact lifecycles
@@ -88,7 +88,7 @@ itself; it routes to the owners and carries the cycle's memory.
 | 6 | DECLARE + SEAL — the registry's contract path | D | schema validation, SHA-256 fingerprint, headroom |
 | 7 | EXECUTE — the delegated lifecycle's bound protocol | P execution, D measurement | sealed rubric evaluators |
 | 8 | MEASURE — `fitness_record` under the budget | D | the server's typed `BudgetExhausted` refusal |
-| 9 | RESOLVE — verdict at the algedonic review | human chair, D record | the single selection surface |
+| 9 | RESOLVE — verdict at the gemba walk | human chair, D record | the single selection surface |
 | 10 | DEPOSIT + BACK-EDGE — study report | P report, D gates | `EUR-1` reconciliation + `EUR-2` Brier receipts; `grounding-verify` |
 
 ## Instructions
@@ -193,7 +193,7 @@ itself; it routes to the owners and carries the cycle's memory.
 8. **MEASURE.** `fitness_record` under the server-enforced budget; a typed
    `BudgetExhausted` refusal is surfaced to the PI, never retried silently.
 9. **RESOLVE.** `final_evaluation_record` on the selection set; the verdict lands
-   at the algedonic review (the human chair — the single selection surface;
+   at the gemba walk (the human chair — the single selection surface;
    adoption is never recorded from this loop or the board's `Done` column).
    `selection_record` is the record path.
 10. **DEPOSIT + BACK-EDGE.** Compute the cycle's deterministic receipts through
@@ -250,7 +250,7 @@ itself; it routes to the owners and carries the cycle's memory.
     Render `eureka-cycle/eureka-study-report` with the copyable context below:
     per-candidate sections reference the delegated lifecycle's own report output,
     plus the cross-candidate outcomes table, the EUR-1 reconciliation result, the
-    EUR-2 Brier readback, and evaluator-hardening candidates (filed on the `Algedonic review` board via
+    EUR-2 Brier readback, and evaluator-hardening candidates (filed on the `Gemba walk` board via
     `kanban_task_create` or escalated via `curator_directive` `escalate_domain`
     when gaming was detected — as the search strengthens, the evaluator must
     strengthen too). Lessons from the cycle land in memory through the memory
@@ -354,7 +354,7 @@ empty candidates, and string/missing asks (`invalid_budget_ask`).
   framing, designing, executing or auditing experiments directly is the
   co-scientist failure mode and grounds for retirement.
 - **Single selection surface (Prohibition, Q4=A):** adoption verdicts happen only
-  at the algedonic review; the board's `Done` means the question is answered,
+  at the gemba walk; the board's `Done` means the question is answered,
   never that a variant was adopted.
 - **No memory-candidate machinery (Prohibition, corrected 2026-10-24):** lesson
   capture is automatic — the memory architecture's thread distillation parses

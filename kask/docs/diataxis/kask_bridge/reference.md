@@ -18,7 +18,7 @@ runtime facilities. Its governing dependency invariant and module root are at
 
 The crate root declares 36 top-level production modules
 (`kask/crates/kask_bridge/src/kask_bridge.rs:26-145`; two additional declarations,
-`test_support` and `algedonic_board_real_tests`, are `#[cfg(test)]`):
+`test_support` and `gemba_walk_board_real_tests`, are `#[cfg(test)]`):
 
 `affordance`, `baseline_snapshot`, `condenser_bridge`, `context_injector`,
 `credential_recovery`, `credentials`, `regulation_archive_recovery`,
@@ -29,7 +29,7 @@ The crate root declares 36 top-level production modules
 `nostr_bunker`, `nostr_dm`, `nostr_signing`, `nwc_rail`, `settings`,
 `wallet_approval`, `wallet_runtime`, `metacognition_bridge`,
 `directive_bridge`, `algedonic_log_bridge`, `context_server_health_bridge`,
-`ocr_health_bridge`, `experimentation_health_bridge`, `algedonic_board`.
+`ocr_health_bridge`, `experimentation_health_bridge`, `gemba_walk_board`.
 
 The public re-exports are defined at
 `kask/crates/kask_bridge/src/kask_bridge.rs:29-143`. Skill execution is not a

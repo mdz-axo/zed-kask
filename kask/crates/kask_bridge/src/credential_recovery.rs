@@ -81,10 +81,10 @@ pub enum ProbeOutcome {
     /// absent key is the operator's configuration state — the per-credential
     /// startup warnings own it; the sweep does not act on it.
     Absent,
-    /// The portal did not answer within its deadline (`Timeout`) or failed
-    /// at the platform layer (`Platform` — D-Bus, locked keyring): the
-    /// wedged-portal class. The key may exist and recovery is possible, so
-    /// the sweep arms.
+    /// The portal did not answer within its deadline (`Timeout`), failed at
+    /// the platform layer (`Platform` — D-Bus, locked keyring), or refused
+    /// the read because its bounded queue was full (`Busy`). The key may
+    /// exist and recovery is possible, so the sweep arms.
     Transient,
 }
 
@@ -96,7 +96,8 @@ impl ProbeOutcome {
             Ok(_) => Self::Healthy,
             Err(hkask_keystore::KeychainError::NotFound(_)) => Self::Absent,
             Err(hkask_keystore::KeychainError::Timeout { .. })
-            | Err(hkask_keystore::KeychainError::Platform(_)) => Self::Transient,
+            | Err(hkask_keystore::KeychainError::Platform(_))
+            | Err(hkask_keystore::KeychainError::Busy { .. }) => Self::Transient,
         }
     }
 }
@@ -222,6 +223,12 @@ mod tests {
         )
     }
 
+    fn busy_error() -> KeychainError {
+        KeychainError::Busy {
+            key: "kask://credentials/hkask_db_passphrase".to_string(),
+        }
+    }
+
     fn not_found_error() -> KeychainError {
         KeychainError::NotFound(NotFound {
             entity_type: "credential".to_string(),
@@ -255,11 +262,10 @@ mod tests {
         );
     }
 
-    /// Both transient classes arm the sweep: the deadline expiry (the
-    /// wedged-portal class, live 2026-10-25/26) and the platform failure
-    /// (the D-Bus disconnect class, live 2026-10-25).
+    /// All transient classes arm the sweep: the deadline expiry, the
+    /// platform failure, and the bounded queue's overload refusal.
     #[test]
-    fn timeout_and_platform_failures_arm_the_sweep() {
+    fn timeout_platform_and_busy_failures_arm_the_sweep() {
         let mut sweep = CredentialRecoverySweep::new();
         let timeout: Result<String, _> = Err(timeout_error());
         assert_eq!(
@@ -271,6 +277,13 @@ mod tests {
         let platform: Result<String, _> = Err(platform_error());
         assert_eq!(
             sweep.observe(ProbeOutcome::classify(&platform)),
+            RecoveryAction::ProbeAgain(Duration::from_secs(30))
+        );
+
+        let mut sweep = CredentialRecoverySweep::new();
+        let busy: Result<String, _> = Err(busy_error());
+        assert_eq!(
+            sweep.observe(ProbeOutcome::classify(&busy)),
             RecoveryAction::ProbeAgain(Duration::from_secs(30))
         );
     }

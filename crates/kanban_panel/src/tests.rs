@@ -1,57 +1,25 @@
+// test-pattern: gpui-fake-invoker
+// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+
 use super::{
     BOARD_CREATE_TOOL, BOARD_DELETE_TOOL, BOARD_IMPORT_TOOL, BOARD_UPDATE_TOOL, BoardInfo,
     ColumnDef, IDEMPOTENT_TOOLS, KANBAN_BOARD_NAME_MAX_CHARS, MAX_MUTATION_RETRIES, RefreshTarget,
     TASK_CREATE_TOOL, TASK_DELETE_TOOL, TASK_SPAWN_TOOL, TASK_UPDATE_TOOL, attach_idempotency_key,
     board_name_cap_error, classify_kanban_fetch_error, is_idempotent_tool, mutation_retry_delay,
     panel_tab_title, pending_board_to_select, refresh_target, selected_identity_from_boards,
-    selection_is_stale, steer_compact_prompt, steer_system_prompt, tasks_should_refetch,
+    selection_is_stale, should_retry_mutation, steer_compact_prompt, steer_system_prompt,
+    tasks_should_refetch,
 };
-use gpui::{AppContext, Entity, Task};
+use gpui::{AppContext, Entity};
 use hkask_panel_ui::response_is_current;
 use hkask_steer::SteerSurface;
 use hkask_tool_invoker::InvokeError;
+use hkask_tool_invoker::test_support::install_task_queue;
 use std::collections::HashMap;
 use std::time::Duration;
 use ui::PopoverMenuHandle;
 
 use super::KanbanPanel;
-
-fn install_invoker(
-    invoker: impl hkask_tool_invoker::ToolInvoker + 'static,
-) -> hkask_tool_invoker::ScopedToolInvoker {
-    hkask_tool_invoker::ScopedToolInvoker::install(Some(std::sync::Arc::new(invoker)))
-}
-
-/// An invoker that returns pre-built tasks, so a test decides exactly when
-/// each response lands.
-struct QueuedTaskInvoker {
-    tasks: std::sync::Arc<
-        std::sync::Mutex<std::collections::VecDeque<Task<Result<String, InvokeError>>>>,
-    >,
-}
-
-impl QueuedTaskInvoker {
-    fn new(tasks: Vec<Task<Result<String, InvokeError>>>) -> Self {
-        Self {
-            tasks: std::sync::Arc::new(std::sync::Mutex::new(tasks.into())),
-        }
-    }
-}
-
-impl hkask_tool_invoker::ToolInvoker for QueuedTaskInvoker {
-    fn invoke_tool(
-        &self,
-        _server: &str,
-        _tool: &str,
-        _args: serde_json::Value,
-    ) -> Task<Result<String, InvokeError>> {
-        self.tasks
-            .lock()
-            .expect("tasks")
-            .pop_front()
-            .expect("one queued task per invocation")
-    }
-}
 
 fn init_test_globals(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
@@ -285,26 +253,18 @@ fn non_object_args_are_reported_rather_than_silently_unprotected() {
 /// widens it only where a server-side key makes the replay safe.
 #[test]
 fn interrupted_is_retryable_only_for_replay_safe_tools() {
-    // Mirrors the guard in `dispatch_mutation`'s retry arm. Kept as one
-    // expression so the test fails if either half of the condition drifts,
-    // rather than asserting each half in isolation (where
-    // `A && B` / `!A || B` shapes can be trivially true).
-    let should_retry = |error: &InvokeError, tool: &str| {
-        error.is_retryable() || (is_idempotent_tool(tool) && error.is_outcome_unknown())
-    };
-
     let interrupted = InvokeError::Interrupted("connection reset".into());
     assert!(
         !interrupted.is_retryable(),
         "the transport-level verdict must stay conservative on its own"
     );
     assert!(
-        should_retry(&interrupted, TASK_CREATE_TOOL),
+        should_retry_mutation(&interrupted, is_idempotent_tool(TASK_CREATE_TOOL)),
         "an interrupted create IS retryable: the shared key makes the server \
          absorb the replay"
     );
     assert!(
-        !should_retry(&interrupted, TASK_UPDATE_TOOL),
+        !should_retry_mutation(&interrupted, is_idempotent_tool(TASK_UPDATE_TOOL)),
         "an interrupted call on an unprotected tool must NOT be retried"
     );
     // A clean failure is never retried, protected or not.
@@ -312,8 +272,14 @@ fn interrupted_is_retryable_only_for_replay_safe_tools() {
         message: "rejected".into(),
         kind: None,
     };
-    assert!(!should_retry(&failed, TASK_CREATE_TOOL));
-    assert!(!should_retry(&failed, TASK_UPDATE_TOOL));
+    assert!(!should_retry_mutation(
+        &failed,
+        is_idempotent_tool(TASK_CREATE_TOOL)
+    ));
+    assert!(!should_retry_mutation(
+        &failed,
+        is_idempotent_tool(TASK_UPDATE_TOOL)
+    ));
 }
 
 // ── Mutation retry policy ─────────────────────────────────────────
@@ -722,13 +688,8 @@ fn externally_deleted_board_must_be_detected_as_stale_selection() {
         mode: "local".into(),
     }];
 
-    // The invariant the fix checks: is the selected id in the list?
-    let selected_still_exists = selected_board_id
-        .as_ref()
-        .is_some_and(|id| fetched_boards.iter().any(|b| &b.board_id == id));
-
     assert!(
-        !selected_still_exists,
+        selection_is_stale(selected_board_id.as_deref(), &fetched_boards),
         "a selected board id that is not in the fetched list is stale \
          and must be cleared — the panel was showing a dead board's widget"
     );
@@ -747,12 +708,8 @@ fn still_existing_board_must_not_be_cleared() {
         mode: "local".into(),
     }];
 
-    let selected_still_exists = selected_board_id
-        .as_ref()
-        .is_some_and(|id| fetched_boards.iter().any(|b| &b.board_id == id));
-
     assert!(
-        selected_still_exists,
+        !selection_is_stale(selected_board_id.as_deref(), &fetched_boards),
         "a selected board id that IS in the fetched list must be kept — \
          clearing it would lose the operator's selection on every refresh"
     );
@@ -1008,16 +965,7 @@ fn dispatch_tool_literals_exist_in_wire_tool_lists() {
 async fn delete_completion_does_not_clear_a_newer_board_selection(cx: &mut gpui::TestAppContext) {
     let panel = test_panel(cx);
     let executor = cx.background_executor.clone();
-    let (tx1, rx1) = futures::channel::oneshot::channel();
-    let (tx2, rx2) = futures::channel::oneshot::channel();
-    let (tx3, rx3) = futures::channel::oneshot::channel();
-    let (tx4, rx4) = futures::channel::oneshot::channel();
-    let _invoker = install_invoker(QueuedTaskInvoker::new(vec![
-        executor.spawn(async move { rx1.await.expect("tx1") }),
-        executor.spawn(async move { rx2.await.expect("tx2") }),
-        executor.spawn(async move { rx3.await.expect("tx3") }),
-        executor.spawn(async move { rx4.await.expect("tx4") }),
-    ]));
+    let (tx, _invoker) = install_task_queue(&executor, 4);
     panel.update(cx, |panel, _| {
         panel.boards = vec![board("A"), board("B")];
         panel.selected_board_id = Some("A".into());
@@ -1026,12 +974,14 @@ async fn delete_completion_does_not_clear_a_newer_board_selection(cx: &mut gpui:
 
     panel.update(cx, |panel, cx| panel.execute_delete_board(cx));
     panel.update(cx, |panel, cx| panel.select_board("B".into(), cx));
-    tx1.send(Ok(serde_json::json!({ "content": {} }).to_string()))
+    tx[0]
+        .unbounded_send(Ok(serde_json::json!({ "content": {} }).to_string()))
         .unwrap();
-    tx2.send(Ok(task_list_response())).unwrap();
-    tx3.send(Ok(board_list_response(&[("A", "A"), ("B", "B")], 2)))
+    tx[1].unbounded_send(Ok(task_list_response())).unwrap();
+    tx[2]
+        .unbounded_send(Ok(board_list_response(&[("A", "A"), ("B", "B")], 2)))
         .unwrap();
-    tx4.send(Ok(task_list_response())).unwrap();
+    tx[3].unbounded_send(Ok(task_list_response())).unwrap();
     cx.run_until_parked();
 
     panel.read_with(cx, |panel, _| {
@@ -1045,16 +995,7 @@ async fn delete_completion_does_not_clear_a_newer_board_selection(cx: &mut gpui:
 async fn stale_board_list_does_not_clear_newer_selection(cx: &mut gpui::TestAppContext) {
     let panel = test_panel(cx);
     let executor = cx.background_executor.clone();
-    let (tx1, rx1) = futures::channel::oneshot::channel();
-    let (tx2, rx2) = futures::channel::oneshot::channel();
-    let (tx3, rx3) = futures::channel::oneshot::channel();
-    let (tx4, rx4) = futures::channel::oneshot::channel();
-    let _invoker = install_invoker(QueuedTaskInvoker::new(vec![
-        executor.spawn(async move { rx1.await.expect("tx1") }),
-        executor.spawn(async move { rx2.await.expect("tx2") }),
-        executor.spawn(async move { rx3.await.expect("tx3") }),
-        executor.spawn(async move { rx4.await.expect("tx4") }),
-    ]));
+    let (tx, _invoker) = install_task_queue(&executor, 4);
     panel.update(cx, |panel, _| {
         panel.boards = vec![board("B")];
         panel.selected_board_id = Some("B".into());
@@ -1064,12 +1005,15 @@ async fn stale_board_list_does_not_clear_newer_selection(cx: &mut gpui::TestAppC
 
     panel.update(cx, |panel, cx| panel.fetch_boards(cx));
     panel.update(cx, |panel, cx| panel.fetch_boards(cx));
-    tx2.send(Ok(board_list_response(&[("A", "A"), ("B", "B")], 2)))
+    tx[1]
+        .unbounded_send(Ok(board_list_response(&[("A", "A"), ("B", "B")], 2)))
         .unwrap();
-    tx3.send(Ok(task_list_response())).unwrap();
+    tx[2].unbounded_send(Ok(task_list_response())).unwrap();
     cx.run_until_parked();
-    tx1.send(Ok(board_list_response(&[("A", "A")], 1))).unwrap();
-    tx4.send(Ok(task_list_response())).unwrap();
+    tx[0]
+        .unbounded_send(Ok(board_list_response(&[("A", "A")], 1)))
+        .unwrap();
+    tx[3].unbounded_send(Ok(task_list_response())).unwrap();
     cx.run_until_parked();
 
     panel.read_with(cx, |panel, _| {

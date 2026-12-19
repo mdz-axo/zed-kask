@@ -1244,6 +1244,12 @@ fn prepare_lesson(
         .collect();
     let mut effective_provenance = inference_provenance;
     let mut evidence_text = String::new();
+    // Inherit content tags from the cited source rows: no model call, and
+    // no claim beyond what those rows actually carry. Dimensions are
+    // validated; terms are deduped and capped at the shared content-tag
+    // bound. Structural-only sources contribute nothing.
+    let mut evidence_dimensions: Vec<String> = Vec::new();
+    let mut evidence_terms: Vec<String> = Vec::new();
     for id in &evidence {
         let parsed = match id.parse::<hkask_storage::HMemId>() {
             Ok(parsed) => parsed,
@@ -1267,6 +1273,24 @@ fn prepare_lesson(
         };
         if source.inference_provenance == hkask_types::InferenceProvenance::PrivateInference {
             effective_provenance = hkask_types::InferenceProvenance::PrivateInference;
+        }
+        if let Some(source_ontology) = &source.ontology {
+            for raw in &source_ontology.dimensions {
+                if let Ok(dimension) = raw.parse::<hkask_types::Dimension>() {
+                    let dimension = dimension.as_str().to_string();
+                    if !evidence_dimensions.contains(&dimension) {
+                        evidence_dimensions.push(dimension);
+                    }
+                }
+            }
+            for term in &source_ontology.candidate_terms {
+                if evidence_terms.len() >= crate::tools_write::MAX_CONTENT_TAG_TERMS {
+                    break;
+                }
+                if !evidence_terms.contains(term) {
+                    evidence_terms.push(term.clone());
+                }
+            }
         }
         if let Some(passage) = hkask_memory::semantic_passage_for_h_mem(source) {
             evidence_text.push_str(&passage);
@@ -1353,21 +1377,30 @@ fn prepare_lesson(
         "mutable_state": mutable_state,
         "state_provenance": candidate.state_provenance.as_ref(),
     });
+    // Write invariant 7: tagged as written — a distilled assertion (state
+    // axis) sourced from the thread it distilled, answering why. Content
+    // dimensions and candidate terms are inherited from the cited evidence,
+    // never invented: structural-only sources stay structural-only.
+    let mut ontology = hkask_types::HMemOntology::state(
+        hkask_bridge_ontology::sepio::ASSERTION,
+        Vec::new(),
+        format!("curator-mcp:distillation:{thread_id}"),
+    )
+    .with_dimension(hkask_types::Dimension::Why);
+    for dimension in evidence_dimensions {
+        if !ontology.dimensions.contains(&dimension) {
+            ontology.dimensions.push(dimension);
+        }
+    }
+    if !evidence_terms.is_empty() {
+        ontology.merge_tag_judgments(&[], &evidence_terms, None);
+    }
     let h_mem = HMem::new(entity, attribute, value, webid)
-        .with_confidence(hkask_types::Confidence::new(0.5))
+        .with_confidence(hkask_types::Confidence::neutral())
         .with_visibility(hkask_types::Visibility::Shared)
         // FR-4 (D-2): the batch-derived mark folded with cited chunk provenance.
         .with_inference_provenance(effective_provenance)
-        // Write invariant 7: tagged as written — a distilled assertion (state
-        // axis) sourced from the thread it distilled, answering why.
-        .with_ontology(
-            hkask_types::HMemOntology::state(
-                hkask_bridge_ontology::sepio::ASSERTION,
-                Vec::new(),
-                format!("curator-mcp:distillation:{thread_id}"),
-            )
-            .with_dimension(hkask_types::Dimension::Why),
-        );
+        .with_ontology(ontology);
     let Some(recall_text) = hkask_memory::semantic_passage_for_h_mem(&h_mem) else {
         tracing::warn!(
             target: "hkask.mcp.curator.distillation",
@@ -4584,6 +4617,59 @@ pub(crate) mod tests {
             "private prior lessons must NEVER enter a cloud-provider distillation prompt: {}",
             prompts[1]
         );
+    }
+
+    /// A lesson inherits the content dimensions and candidate terms its cited
+    /// evidence already carries, without a new classifier call. Structural-
+    /// only evidence leaves the lesson structural-only.
+    #[test]
+    fn lesson_inherits_evidence_content_tags_without_a_model_call() {
+        let store = test_store();
+        let webid = WebID::from_persona(b"curator");
+        let mut source = HMem::new_fixture(
+            "curator:thread:t-tags",
+            "chunk:0",
+            serde_json::json!("user: weather\n\nassistant: climate"),
+            webid,
+        );
+        source
+            .ontology
+            .as_mut()
+            .expect("fixture ontology")
+            .merge_tag_judgments(
+                &["where".to_string()],
+                &["weather".to_string(), "climate".to_string()],
+                Some(hkask_types::corpus::ExpertiseLevel::Analyst),
+            );
+        let source_id = source.id;
+        store.store(source).expect("seed tagged source");
+        let stored = store
+            .get_by_id(&source_id)
+            .expect("read source")
+            .expect("source exists");
+        let candidate = LessonCandidate {
+            entity: "weather-pattern".to_string(),
+            attribute: "observed-pattern".to_string(),
+            text: "Weather patterns shift.".to_string(),
+            evidence: vec![source_id.to_string()],
+            mutable_state: Some(false),
+            state_provenance: None,
+        };
+
+        let lesson = prepare_lesson(
+            &store,
+            &[&stored],
+            &candidate,
+            "t-tags",
+            webid,
+            hkask_types::InferenceProvenance::PublicProvider,
+        )
+        .expect("prepare lesson")
+        .expect("lesson is publishable");
+        let ontology = lesson.h_mem.ontology.expect("lesson ontology");
+        assert!(ontology.dimensions.contains(&"where".to_string()));
+        assert!(ontology.dimensions.contains(&"why".to_string()));
+        assert_eq!(ontology.candidate_terms, ["weather", "climate"]);
     }
 
     /// S042-F04: `prepare_lesson` must resolve cited `evidence` IDs strictly

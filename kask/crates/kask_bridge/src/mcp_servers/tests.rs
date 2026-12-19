@@ -1193,7 +1193,7 @@ async fn build_mcp_server_env_forwards_allowlisted_operator_overrides() {
 }
 
 /// A-4: the keychain-read failure states are distinguishable —
-/// Loaded / Missing / Empty / InvalidUtf8 / ProviderError / Transient
+/// Loaded / Missing / Empty / InvalidUtf8 / ProviderError / Transient / Busy
 /// each classify distinctly over the keystore's TYPED error taxonomy
 /// (the `.ok()??` collapse this replaces made them read as "not set"),
 /// and a whitespace-only value classifies as Empty rather than
@@ -1352,6 +1352,27 @@ async fn timed_out_read_of_an_existing_key_warns_transient_never_missing() {
         warn_dedup_state_key(&KeychainCredentialRead::Transient { timeout_secs: 5 }),
         warn_dedup_state_key(&KeychainCredentialRead::Missing),
         "transient and missing must dedup under distinct state keys"
+    );
+
+    // Busy is a healthy keychain's queue refusing the read: distinct from
+    // both Missing and Transient, and never a reason to bypass via env var.
+    let busy = KeychainCredentialRead::Busy {
+        key: "hkask_db_passphrase".to_string(),
+    };
+    assert_ne!(
+        warn_dedup_state_key(&busy),
+        warn_dedup_state_key(&KeychainCredentialRead::Missing),
+        "busy and missing must dedup under distinct state keys"
+    );
+    let busy_message =
+        keychain_read_warning_message("curator", "HKASK_DB_PASSPHRASE", &passphrase_url, &busy);
+    assert!(
+        busy_message.contains("queue is full"),
+        "the busy message must name the queue: {busy_message}"
+    );
+    assert!(
+        !busy_message.contains("bypass the keychain"),
+        "a healthy keychain's queue refusal must not advise an env-var bypass: {busy_message}"
     );
 
     // Known-positive for the assertion instrument (a no-match is not
@@ -1627,6 +1648,9 @@ fn only_missing_reads_arm_default_provisioning() {
     assert!(!should_provision_default(
         &KeychainCredentialRead::Transient { timeout_secs: 5 }
     ));
+    assert!(!should_provision_default(&KeychainCredentialRead::Busy {
+        key: "hkask_db_passphrase".to_string(),
+    }));
 }
 
 /// Pin the load-bearing filter order in `build_mcp_server_env`: config is

@@ -1,4 +1,4 @@
-{# goal: Compose the comparison-backed artifact and unified diff for an Algedonic review proposal card, or report that no proposal is justified; the proposal is never applied here. #}
+{# goal: Compose the comparison-backed artifact and unified diff for a Gemba walk proposal card, or report that no proposal is justified; the proposal is never applied here. #}
 [inference]
 contract:
   input:
@@ -18,7 +18,7 @@ contract:
 
 ---
 
-You are a template proposal composer. Only a candidate the comparison names for proposal warrants a revised template; the operator decides it in the algedonic review. If baseline wins or the comparison is unverified, do not generate an edit.
+You are a template proposal composer. Only a candidate the comparison names for proposal warrants a revised template; the operator decides it in the gemba walk. If baseline wins or the comparison is unverified, do not generate an edit.
 
 ## Goal
 
@@ -53,7 +53,7 @@ You are a template proposal composer. Only a candidate the comparison names for 
 ```
 
 {% if user_counter_proposal %}
-## Operator Counter-Proposal (from the algedonic review)
+## Operator Counter-Proposal (from the gemba walk)
 
 The operator has provided edits or constraints on the review card to incorporate:
 
@@ -67,7 +67,7 @@ The operator has provided edits or constraints on the review card to incorporate
 1. Use only the supplied candidate artifact when the comparison names it for proposal. Confirm its ID and recorded evidence agree; do not invent a candidate from critique alone. This output is a proposal for the operator; it is never written to the target here. If no candidate improved the fixed tasks, return `no_change` with empty revised content and diff.
 2. Prefer the simplest candidate that attains the measured improvement; a replacement design can win even if its diff is large.
 3. Keep the `[inference]` contract structure intact if revising a `.j2` file.
-4. If the target is a legacy manifest, treat it as inert text; never claim its edits change skill execution.
+4. Read `gemba-walk`'s **Skill-change evidence contract** section (load via `skill`; do not start a walk) and carry its three forms in the existing proposal report/manifest: evidence ladder, read/write identity matrix, stable-tree/cleanup receipts. Do not inherit a prior stage's pass or imply human acceptance. If the target is a legacy dispatch manifest, treat it as inert text.
 5. Prefer explicit, typed contracts over prose where possible.
 6. If `user_counter_proposal` is present, evaluate it against the same hard gates and tasks and report the result; the operator decides.
 

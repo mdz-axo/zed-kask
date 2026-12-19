@@ -184,13 +184,14 @@ pub async fn build_mcp_server_env_with_sweep(
                 env.insert(env_var, value);
                 continue;
             }
-            // The five distinguishable failure states fall through to the
+            // The six distinguishable failure states fall through to the
             // per-state warnings below — never a single "not set or empty"
             // message, so the operator can tell "not configured" (Missing)
             // from "configured but broken" (ProviderError, InvalidUtf8,
             // Empty) from "temporarily unreachable" (Transient — the key
-            // may exist; the portal is wedged). Each state carries its own
-            // remediation.
+            // may exist; the portal is wedged) and "queue full" (Busy —
+            // the keychain is healthy but refused the read). Each state
+            // carries its own remediation.
             other => {
                 // Dedup per (server, env var, STATE): `build_mcp_server_env`
                 // runs on every SettingsStore observer fire, and a state
@@ -252,7 +253,7 @@ pub async fn build_mcp_server_env_with_sweep(
         // Neither the parent shell, the keychain, nor a startup-default
         // passphrase tier provided a value. The per-state warning already
         // fired inside the keychain-read match above (Missing, Empty,
-        // InvalidUtf8, ProviderError, Transient — each with its own
+        // InvalidUtf8, ProviderError, Transient, Busy — each with its own
         // remediation); this
         // fall-through carries no separate message. The MCP server will
         // surface `permission_denied` when it tries to use the credential
@@ -328,7 +329,7 @@ pub async fn build_mcp_server_env(
 pub(super) const DEFAULT_PASSPHRASE_ENV_VARS: [&str; 1] = ["HKASK_DB_PASSPHRASE"];
 
 /// The outcome of reading one MCP-server credential from the keychain —
-/// five failure states kept distinguishable (the `.ok()??` collapse this
+/// six failure states kept distinguishable (the `.ok()??` collapse this
 /// replaces made them indistinguishable: a locked keychain, a missing
 /// entry, an empty value, and non-UTF-8 bytes all read as "not set",
 /// so the operator could not tell "not configured" from "configured but
@@ -338,9 +339,10 @@ pub(super) const DEFAULT_PASSPHRASE_ENV_VARS: [&str; 1] = ["HKASK_DB_PASSPHRASE"
 /// The states map one-to-one from the keystore's typed `KeychainError`
 /// taxonomy via the read seam below the provider trait
 /// (`typed_keychain_read`): `NotFound` → `Missing`, `Platform` →
-/// `ProviderError`, `Timeout` → `Transient`. The provider trait's
-/// `read_credentials` has no transient state — it collapses `Timeout` and
-/// `Platform` to `Ok(None)` — which classified a timed-out read of an
+/// `ProviderError`, `Timeout` → `Transient`, `Busy` → `Busy`. The
+/// provider trait's `read_credentials` has no transient state — it
+/// collapses `Timeout` and `Platform` to `Ok(None)` — which classified a
+/// timed-out read of an
 /// EXISTING key as `Missing` and told the operator to set keys that exist
 /// (observed live 2026-10-25 21:36 and 2026-10-26 11:07, the wedged secret
 /// portal; card db0d8e88).
@@ -376,6 +378,9 @@ pub(super) enum KeychainCredentialRead {
     /// unreachable: this is NOT a missing entry. Carries the expired
     /// deadline from the keystore's typed `Timeout` error.
     Transient { timeout_secs: u64 },
+    /// The keychain's bounded queue refused the read. The key may exist
+    /// but is temporarily unreachable; this is NOT a missing entry.
+    Busy { key: String },
 }
 
 /// One typed keychain read at the seam below the `CredentialsProvider`
@@ -475,7 +480,16 @@ pub(super) async fn read_keychain_credential(
     env_var: &str,
     url: &str,
 ) -> KeychainCredentialRead {
-    let password = match typed_keychain_read(url).await {
+    let mut read = typed_keychain_read(url).await;
+    if matches!(&read, Err(hkask_keystore::KeychainError::Busy { .. })) {
+        // The queue is bounded and drains quickly; one short retry keeps a
+        // transient full queue from being memoized as a failure for every
+        // server sharing this URL in the sweep. The keystore's own read
+        // retries are shorter and can still lose the race.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        read = typed_keychain_read(url).await;
+    }
+    let password = match read {
         Ok(bytes) => bytes,
         // Typed `NotFound`: the keychain answered and holds no entry at
         // this URL — the honest "not configured" state.
@@ -492,6 +506,9 @@ pub(super) async fn read_keychain_credential(
         // unreachable: NOT Missing, never "has no keychain entry".
         Err(hkask_keystore::KeychainError::Timeout { timeout_secs, .. }) => {
             return KeychainCredentialRead::Transient { timeout_secs };
+        }
+        Err(hkask_keystore::KeychainError::Busy { key }) => {
+            return KeychainCredentialRead::Busy { key };
         }
     };
     // SEC-1: keep the secret in a zeroizing buffer through UTF-8 validation;
@@ -560,6 +577,13 @@ pub(super) fn keychain_read_warning_message(
              retry after the keychain recovers, or set the credential via \
              its env var to bypass the keychain."
         ),
+        KeychainCredentialRead::Busy { key } => format!(
+            "Reading credential {env_var} for server {server_id} from {url} \
+             was refused because the keychain queue is full ({key}) — the \
+             keychain is healthy and this is neither a missing entry nor a \
+             wedged portal. The server will fail with permission_denied when \
+             it tries to use the credential; retry after the queue drains."
+        ),
         KeychainCredentialRead::Loaded(_) => {
             unreachable!("Loaded reads inject the credential; they never reach the warn site")
         }
@@ -577,6 +601,7 @@ pub(super) fn warn_dedup_state_key(read: &KeychainCredentialRead) -> &'static st
         KeychainCredentialRead::InvalidUtf8 => "invalid-utf8",
         KeychainCredentialRead::ProviderError(_) => "provider-error",
         KeychainCredentialRead::Transient { .. } => "transient",
+        KeychainCredentialRead::Busy { .. } => "busy",
         KeychainCredentialRead::Loaded(_) => {
             unreachable!("Loaded reads inject the credential; they never reach the warn site")
         }

@@ -16,7 +16,7 @@ Keep scientific findings and the human judgment of the research goal separate. N
 
 ## Pipeline and ownership
 
-`hypothesis-framer` → `falsifiability` → `experimental-design` → domain executor → experimentation registry → `grounding-verify` → algedonic review.
+`hypothesis-framer` → `falsifiability` → `experimental-design` → domain executor → experimentation registry → `grounding-verify` → gemba walk.
 
 - `hypothesis-framer`: question, H1/H0 and framing.
 - `falsifiability`: admissibility, rivals, counterfactuals, falsifiers and discrimination matrix.
@@ -24,7 +24,7 @@ Keep scientific findings and the human judgment of the research goal separate. N
 - Domain executor: measurements and report references. Physical, biological and human-subject work remains human-operated.
 - Experimentation server: eight-tool registry (`experiment_propose`, `variant_register`, `experiment_seal`, `fitness_record`, `final_evaluation_record`, `selection_record`, `lineage_read`, `population_query`).
 - `grounding-verify`: claims/source audit and material omissions.
-- Algedonic review: human-chaired disposition and adoption.
+- Gemba walk: human-chaired disposition and adoption.
 
 ## When to Use
 
@@ -222,7 +222,7 @@ Run `grounding-verify` as a decoupled audit over the exact report and retained s
 
 ### 7. Resolve through human review
 
-The algedonic review chairs disposition. Pass `FindingsSpec.typed_scientific_outcome` **verbatim** into `selection_record`'s `scientific_outcome` field — never renamed, never re-encoded as a binary verdict. The six values are the ED-2 vocabulary exactly: `rejected`, `corroborated`, `evidence_of_practical_equivalence`, `inconclusive`, `measurement_void`, `design_void`.
+The gemba walk chairs disposition. Pass `FindingsSpec.typed_scientific_outcome` **verbatim** into `selection_record`'s `scientific_outcome` field — never renamed, never re-encoded as a binary verdict. The six values are the ED-2 vocabulary exactly: `rejected`, `corroborated`, `evidence_of_practical_equivalence`, `inconclusive`, `measurement_void`, `design_void`.
 
 Supply `scientific_outcome` **alone**. Do not also supply `verdict`: the tool layer synthesizes the stored resolution token from whichever single field is given, which is what satisfies the store's `verdict == outcome` equality check; supplying both is a typed `SelectionResolutionConflict` refusal. A `rejected` outcome still requires non-empty `reject_reasons`. For an affirmative outcome (`corroborated`, `evidence_of_practical_equivalence`), also pass `algedonic_reference` naming the review card — the registry refuses an affirmative resolution without it.
 

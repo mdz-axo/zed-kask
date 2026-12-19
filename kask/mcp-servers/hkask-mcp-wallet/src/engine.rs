@@ -426,7 +426,11 @@ impl WalletEngine {
             .consumed_approvals
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if consumed.contains(&approval.approval_id) {
+        // Expire old receipt IDs so a long-running wallet does not retain
+        // every approval it has ever consumed.
+        let now = now_unix_secs();
+        consumed.retain(|_, expires_at| *expires_at > now);
+        if consumed.contains_key(&approval.approval_id) {
             return Err(WalletError::Approval(ApprovalError::InvalidResponse(
                 "editor approval receipt was already used".to_string(),
             )));
@@ -468,7 +472,7 @@ impl WalletEngine {
         verify_approval_receipt(&key, &receipt, &intent, now_unix_secs()).map_err(|error| {
             WalletError::Approval(ApprovalError::InvalidResponse(error.to_string()))
         })?;
-        consumed.insert(approval.approval_id.clone());
+        consumed.insert(approval.approval_id.clone(), approval.expires_at);
         Ok(())
     }
     /// Record the outcome of cancelling a prepared Cashu send.
@@ -667,8 +671,9 @@ pub struct WalletEngine {
     /// Editor-only HMAC key for approval receipts. `None` in tests that do
     /// not exercise the editor-hosted custody path.
     approval_hmac_key: Option<[u8; 32]>,
-    /// Receipt IDs already consumed by a completed approval check.
-    consumed_approvals: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Receipt IDs already consumed by a completed approval check, with their
+    /// expiry. Expired entries are pruned on the next check.
+    consumed_approvals: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     /// Serializes fund-moving operations with `wallet_reconcile`. Recovery
     /// must never compensate a saga while its approval is still in flight.
     operation_lock: Arc<Mutex<()>>,
@@ -754,7 +759,7 @@ impl WalletEngine {
             wallets: RwLock::new(HashMap::new()),
             db_unlocked: true,
             approval_hmac_key: None,
-            consumed_approvals: std::sync::Mutex::new(std::collections::HashSet::new()),
+            consumed_approvals: std::sync::Mutex::new(std::collections::HashMap::new()),
             operation_lock: Arc::new(Mutex::new(())),
         })
     }
@@ -782,7 +787,7 @@ impl WalletEngine {
             wallets: RwLock::new(HashMap::new()),
             db_unlocked: true,
             approval_hmac_key: None,
-            consumed_approvals: std::sync::Mutex::new(std::collections::HashSet::new()),
+            consumed_approvals: std::sync::Mutex::new(std::collections::HashMap::new()),
             operation_lock: Arc::new(Mutex::new(())),
         })
     }

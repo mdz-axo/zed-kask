@@ -31,7 +31,7 @@
 #   HKASK_ALLOW_FALLBACK  Set to "true" to allow silent fallback to main when
 #                       the requested tag is missing (default: false — hard fail)
 #   INSTALL_DIR         Install prefix (default: $HOME/.local)
-#   HKASK_SYSTEM_INSTALL  Set to "true" to symlink into /usr/local/bin
+#   HKASK_SYSTEM_INSTALL  Force system-wide install (same as --system)
 #   HKASK_REMOVE_CONFIG  Remove config and data on uninstall (default: false)
 
 set -euo pipefail
@@ -248,10 +248,7 @@ install_binary_release() {
             return 1
         fi
     done
-    if ! "$HKASK_BINARY_DIR/zed-kask" --help >/dev/null 2>&1; then
-        log_error "Downloaded zed-kask binary failed its --help smoke probe"
-        return 1
-    fi
+    run_cli_smoke_probe "$HKASK_BINARY_DIR/zed-kask" || return 1
     log_success "Binary release extracted to $HKASK_SOURCE_DIR"
 }
 
@@ -382,15 +379,17 @@ run_preflight_checks() {
     fi
 
     log "Running fast pre-build hygiene checks..."
-    if [ -f "$workspace_root/kask/scripts/build/check-zed-isolation.sh" ]; then
-        bash "$workspace_root/kask/scripts/build/check-zed-isolation.sh"
-    fi
-    if [ -f "$workspace_root/kask/scripts/check-version-sync.sh" ]; then
-        bash "$workspace_root/kask/scripts/check-version-sync.sh"
-    fi
-    if [ -f "$workspace_root/kask/scripts/check-mcp-servers.sh" ]; then
-        bash "$workspace_root/kask/scripts/check-mcp-servers.sh"
-    fi
+    local check
+    for check in \
+        "$workspace_root/kask/scripts/build/check-zed-isolation.sh" \
+        "$workspace_root/kask/scripts/check-version-sync.sh" \
+        "$workspace_root/kask/scripts/check-mcp-servers.sh"; do
+        if [ ! -f "$check" ]; then
+            log_error "Required pre-build check is missing: $check"
+            return 1
+        fi
+        bash "$check"
+    done
 
     # Warn if the build volume has less than 15 GiB free (post-merge rebuilds
     # recompile most of the workspace). Advisory only — never blocks.
@@ -459,7 +458,7 @@ build_hkask() {
         # release-mcp (lto=false, codegen-units=16): parallel-friendly, no
         # one-core-per-crate pin. Building every MCP server on `release` was
         # the install CPU-burn defect.
-        log "Building zed binary in release mode (full LTO)..."
+        log "Building zed binary in release mode (thin LTO)..."
         log "Building with at most $jobs concurrent compile jobs..."
         # zed-kask: upstream parity — no default allocator divergence. The
         # 2026-09-29 D85 mimalloc default was removed 2026-09-30: it landed
@@ -486,14 +485,35 @@ build_hkask() {
         fi
     fi
 
-    # Stop the sampler before reporting, so the trace covers exactly the
-    # build. `kill` is best-effort: a sampler that already exited (parent
-    # death) must not fail the install.
-    kill "$monitor_pid" 2>/dev/null || true
-    wait "$monitor_pid" 2>/dev/null || true
+    # Stop the sampler before reporting. SIGTERM (wait status 143) is the
+    # expected shutdown; an early exit, kill failure, or missing trace is not.
+    local monitor_rc=0 monitor_kill_rc=0 monitor_was_running=false
+    if kill -0 "$monitor_pid" 2>/dev/null; then
+        monitor_was_running=true
+        kill "$monitor_pid" 2>/dev/null || monitor_kill_rc=$?
+    fi
+    if [ "$monitor_kill_rc" -eq 0 ]; then
+        wait "$monitor_pid" 2>/dev/null || monitor_rc=$?
+    fi
 
     if [ "$build_ok" -ne 1 ]; then
         log_error "Build failed — CPU/RSS trace left at $trace_file"
+        return 1
+    fi
+    if [ "$monitor_kill_rc" -ne 0 ]; then
+        log_error "Build monitor could not be stopped (kill exit $monitor_kill_rc) — trace may be incomplete: $trace_file"
+        return 1
+    fi
+    if [ "$monitor_was_running" = false ]; then
+        log_error "Build monitor exited before shutdown (exit $monitor_rc) — trace may be incomplete: $trace_file"
+        return 1
+    fi
+    if [ "$monitor_rc" -ne 0 ] && [ "$monitor_rc" -ne 143 ]; then
+        log_error "Build monitor failed (exit $monitor_rc) — trace may be incomplete: $trace_file"
+        return 1
+    fi
+    if [ ! -f "$trace_file" ] || [ ! -s "$trace_file" ]; then
+        log_error "Build monitor left no readable trace at $trace_file"
         return 1
     fi
 
@@ -693,11 +713,9 @@ install_icon() {
         fi
     done
 
-    # Best-effort icon cache refresh.
+    # Best-effort icon cache refresh; failures are warned about by the helper.
     local hicolor_root="$data_root/icons/hicolor"
-    if [ -d "$hicolor_root" ]; then
-        gtk-update-icon-cache -f "$hicolor_root" 2>/dev/null || true
-    fi
+    refresh_icon_cache "$hicolor_root"
 }
 
 # install_desktop_entry — install a NoDisplay .desktop entry that binds the
@@ -762,9 +780,7 @@ EOF
 
     # Best-effort: refresh the desktop database so the running GNOME Shell's
     # AppSystem reloads and picks up the new entry (it monitors this dir).
-    if command -v update-desktop-database >/dev/null 2>&1; then
-        update-desktop-database "$apps_dir" 2>/dev/null || true
-    fi
+    refresh_desktop_database "$apps_dir"
 }
 
 setup_environment() {
@@ -801,6 +817,7 @@ setup_environment() {
 # ============================================================================
 
 verify_installation() {
+    local corpus_status="${1:-unknown}"
     log "Verifying installation..."
     # Every check names its evidence class: [installed] = file presence,
     # [runtime-tested] = a process probe, [skipped] = not exercised here.
@@ -822,16 +839,10 @@ verify_installation() {
         log "[installed] Build info: $(tr '\n' ' ' < "$BIN_DIR/.zed-kask-build-info")"
     fi
 
-    # Runtime smoke probe: --help exercises the binary's CLI path (bounded,
-    # no GUI). A presence check cannot catch a wrong-architecture or
+    # Runtime smoke probe: --help exercises the binary's CLI path with a hard
+    # timeout. A presence check cannot catch a wrong-architecture, hung, or
     # otherwise unrunnable binary; this can.
-    local help_rc=0
-    "$BIN_DIR/zed-kask" --help >/dev/null 2>&1 || help_rc=$?
-    if [ "$help_rc" -ne 0 ]; then
-        log_error "[runtime-tested] CLI --help failed (exit $help_rc) — the binary is present but not runnable"
-        return 1
-    fi
-    log "[runtime-tested] CLI --help exited 0"
+    run_cli_smoke_probe "$BIN_DIR/zed-kask" || return 1
 
     local icon_data_root
     if [ "${HKASK_SYSTEM_INSTALL:-false}" = "true" ]; then
@@ -883,24 +894,63 @@ verify_installation() {
     fi
     log "[installed] Lean/Lake launcher: $elan_home/bin/lake"
 
-    # Corpus registrations — presence evidence for the installer's own
-    # artifacts (the corpus stage verifies its registration at write time;
-    # this reports what is on the machine now). A corpus that failed this
-    # run or was skipped reports [skipped], not failure: the product
-    # install (editor + MCP servers) does not depend on it.
+    # Corpus registrations — the shared generation predicate checks every
+    # registered file, metadata hash, commit/receipt schema, and any available
+    # live database digest. A failed or skipped stage never reports [installed].
+    # Legacy multi-part bundles without a whole-database digest also report
+    # [skipped], because runtime admission fails them closed pending re-export.
     local corpus_registry="$HKASK_SOURCE_DIR/$CORPUS_REGISTRY_RELATIVE"
+    local c_bundle_list="" c_enumeration_ok=false
     if [ -d "$corpus_registry" ]; then
-        local c_bundle c_sid c_db
+        if c_bundle_list=$(find "$corpus_registry" -name bundle.json -print); then
+            if c_bundle_list=$(sort <<< "$c_bundle_list"); then
+                c_enumeration_ok=true
+            else
+                log "[skipped] Corpus bundle sort failed: $corpus_registry"
+            fi
+        else
+            log "[skipped] Corpus bundle enumeration failed: $corpus_registry"
+        fi
+    fi
+    if [ "$c_enumeration_ok" = true ]; then
+        local c_bundle c_sid c_db c_bundle_db_digest c_generation_rc
         while IFS= read -r c_bundle; do
-            c_sid="$(jq -r '.source_id // empty' "$c_bundle" 2>/dev/null)" || true
-            [ -n "$c_sid" ] || continue
-            c_db="$(corpus_registered_field "$c_sid" database_path)"
-            if [ -n "$c_db" ] && [ -s "$c_db" ]; then
+            [ -n "$c_bundle" ] || continue
+            if ! c_sid="$(jq -r '.source_id // empty' "$c_bundle" 2>/dev/null)"; then
+                log "[skipped] Corpus bundle could not be read: $c_bundle"
+                continue
+            fi
+            if [ -z "$c_sid" ]; then
+                log "[skipped] Corpus bundle has no source_id: $c_bundle"
+                continue
+            fi
+            if [ "$corpus_status" != "ok" ]; then
+                log "[skipped] Corpus registration: $c_sid (corpus stage $corpus_status)"
+                continue
+            fi
+            if ! c_db="$(corpus_registered_field "$c_sid" database_path)"; then
+                log "[skipped] Corpus registration could not be read: $c_sid"
+                continue
+            fi
+            if ! c_bundle_db_digest="$(corpus_bundle_database_digest "$c_bundle")"; then
+                log "[skipped] Corpus registration: $c_sid has an invalid bundle database digest"
+                continue
+            fi
+            if [ -z "$c_bundle_db_digest" ]; then
+                log "[skipped] Corpus registration: $c_sid has no whole-database digest; runtime admission requires re-export"
+                continue
+            fi
+            if corpus_generation_current "$c_sid" "$c_bundle" "$c_bundle_db_digest"; then
                 log "[installed] Corpus registration: $c_sid ($c_db)"
             else
-                log "[skipped] Corpus registration: $c_sid not present (corpus stage failed or --skip-corpora)"
+                c_generation_rc=$?
+                if [ "$c_generation_rc" -eq 2 ]; then
+                    log "[skipped] Corpus registration could not be evaluated: $c_sid"
+                else
+                    log "[skipped] Corpus registration: $c_sid not complete"
+                fi
             fi
-        done < <(find "$corpus_registry" -name bundle.json | sort)
+        done <<< "$c_bundle_list"
     fi
 
     # Check symlink in /usr/local/bin
@@ -980,13 +1030,15 @@ Environment Variables:
     HKASK_REPO_URL        Git repository URL
     HKASK_ALLOW_FALLBACK  Allow silent fallback to main if tag missing (default: false)
     INSTALL_DIR           Installation directory (default: $HOME/.local)
-    HKASK_SYSTEM_INSTALL  Force system-wide install (default: false)
+    HKASK_SYSTEM_INSTALL  Force system-wide install (same as --system; default: false)
     HKASK_REMOVE_CONFIG   Remove config and data on uninstall (default: false)
     HKASK_CORPUS_URL_BASE Release URL base for corpus bundles
                           (default: the zed-kask GitHub releases; each corpus
                           reads the release_tag pinned by its bundle.json —
                           corpus-<id>-<run_id>; legacy manifests fall back to
                           the frozen rolling corpus-<id> tag)
+    HKASK_CORPUS_LOCK_TIMEOUT Seconds to wait for another corpus publisher
+                          (default: 3600; 0 fails immediately)
 
 Runtime tools for full media/PDF functionality (not installed automatically):
     ffmpeg ffprobe pdftotext pdftoppm pdfimages
@@ -1071,7 +1123,7 @@ main() {
     local skip_rust=false
     local ardia_engine_dir="${HKASK_ARDIA_ENGINE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/zed-kask/ardia-engine}"
     local skip_corpora=false
-    local saw_system=false
+    local saw_system="${HKASK_SYSTEM_INSTALL:-false}"
     local saw_install_dir=false
     local install_dir_arg=""
 
@@ -1187,18 +1239,26 @@ main() {
             exit 1
             ;;
     esac
+    case "${HKASK_SYSTEM_INSTALL:-false}" in
+        true | false) ;;
+        *)
+            log_error "HKASK_SYSTEM_INSTALL must be 'true' or 'false' (got '${HKASK_SYSTEM_INSTALL:-}')"
+            exit 1
+            ;;
+    esac
     if [ "$HKASK_BINARY_MODE" = "true" ] && [ "$action" != "install" ]; then
         log_error "--binary is only valid with --install"
         exit 1
     fi
 
-    # --system and --install-dir are mutually exclusive: --system installs
-    # to fixed system paths (/usr/local/libexec/hkask); --install-dir
-    # installs to a user-specified prefix. Combining them is a user
-    # error — reject it rather than silently discarding one (BH-19).
+    # System installation (--system or HKASK_SYSTEM_INSTALL=true) and
+    # --install-dir are mutually exclusive: the former uses fixed system paths
+    # (/usr/local/libexec/hkask), while the latter uses a user-specified prefix.
+    # Combining them is a user error — reject it rather than silently
+    # discarding one (BH-19).
     if [ "$saw_system" = true ] && [ "$saw_install_dir" = true ]; then
-        log_error "--system and --install-dir are mutually exclusive"
-        log_error "  --system installs to /usr/local/libexec/hkask (system PATH)"
+        log_error "--system/HKASK_SYSTEM_INSTALL and --install-dir are mutually exclusive"
+        log_error "  System installation uses /usr/local/libexec/hkask (system PATH)"
         log_error "  --install-dir installs to a custom prefix"
         exit 1
     fi
@@ -1219,7 +1279,7 @@ main() {
 
     case "$action" in
         ardia-engine)
-            install_ardia_engine "$ardia_engine_dir" || exit 1
+            install_ardia_engine "$ardia_engine_dir"
             ;;
         install)
             log "Starting hKask installation..."
@@ -1228,13 +1288,13 @@ main() {
                 # Binary installs do not compile or link, so the upstream-Zed
                 # build-environment guard does not apply. They still publish
                 # only through the zed-kask-owned path membrane.
-                install_binary_release || exit 1
+                install_binary_release
                 check_runtime_tools
             else
                 # Refuse to build/install from inside the upstream Zed (or
                 # Flatpak Zed) terminal — a contaminated LD_LIBRARY_PATH couples
                 # the build to upstream Zed's libraries.
-                assert_not_zed_contaminated_env "install" || exit 1
+                assert_not_zed_contaminated_env "install"
 
                 # Resolve the source dir early so install_system_dependencies
                 # can find script/linux (which lives at the repo root).
@@ -1255,7 +1315,7 @@ main() {
                 build_hkask
             fi
 
-            install_lean_toolchain || return 1
+            install_lean_toolchain
             install_binaries
             install_icon
             install_desktop_entry
@@ -1264,21 +1324,28 @@ main() {
             # raw context_servers entries in settings.json are stripped on
             # startup by sync_kask_mcp_servers, so the installer does not write them.
 
+            local corpus_status="skipped"
             if [ "$skip_corpora" = false ]; then
-                # The corpus stage's documented contract: a failure is loud
-                # but NOT fatal to the product install — the editor and MCP
-                # servers are already in place, and re-running retries from
-                # staging (verified assets are not re-downloaded, interrupted
-                # parts resume). The old bare call made the failure fatal
-                # under set -e, contradicting the contract.
-                if ! install_corpus_bundles; then
+                # A corpus failure is loud but NOT fatal to the product install.
+                # Keep errexit active inside the stage with an explicit subshell.
+                # This must be a simple parent command: `if ! ( ... )` would
+                # disable errexit inside the subshell as well.
+                local corpus_rc
+                set +e
+                ( set -e; install_corpus_bundles )
+                corpus_rc=$?
+                set -e
+                if [ "$corpus_rc" -ne 0 ]; then
+                    corpus_status="failed"
                     log_error "Corpus bundle installation failed — the editor and MCP servers remain installed; re-run the installer to retry"
+                else
+                    corpus_status="ok"
                 fi
             else
                 log "Skipping corpus bundle installation (--skip-corpora)"
             fi
 
-            verify_installation
+            verify_installation "$corpus_status"
 
             echo ""
             log_success "Installation complete!"
@@ -1305,7 +1372,7 @@ main() {
             uninstall_hkask
             ;;
         build-only)
-            assert_not_zed_contaminated_env "build" || exit 1
+            assert_not_zed_contaminated_env "build"
             clone_repo
             if [ "$skip_deps" = false ]; then
                 install_system_dependencies "$HKASK_SOURCE_DIR"
@@ -1314,7 +1381,7 @@ main() {
                 install_rust
             fi
             build_hkask
-            install_lean_toolchain || return 1
+            install_lean_toolchain
             ;;
     esac
 }

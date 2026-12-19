@@ -27,6 +27,14 @@ pub enum HMemError {
         "untagged h_mem {entity}:{attribute} refused — a write needs at least one 5W1H dimension, a dc_type and a dc_source"
     )]
     Untagged { entity: String, attribute: String },
+    /// The write-side charset floor refused the row: every h_mem entity key
+    /// is lowercase `[a-z0-9:._-]`, regardless of which crate or receiver
+    /// binding writes it. MemoryStore adds the curator-specific `skill:`
+    /// prefix rule above this floor.
+    #[error(
+        "h_mem {entity}:{attribute} refused — entity key '{entity}' is not canonical lowercase [a-z0-9:._-] (no spaces, pipes, or uppercase)"
+    )]
+    InvalidEntityKey { entity: String, attribute: String },
 }
 
 impl From<NotFound> for HMemError {
@@ -260,8 +268,11 @@ impl HMem {
     /// \[P1\] Constraining: User Sovereignty — owner_webid carries ownership
     /// pre:  entity and attribute are non-empty, owner_webid is valid
     /// post: returns HMem with defaults for temporal, confidence, access, and
-    ///        NO ontology. That h_mem is untagged: `HMemStore` refuses to
-    ///        persist it until tags are set (`with_ontology`, `with_dimension`).
+    ///        NO ontology. Confidence starts at the neutral 0.5 (one
+    ///        observation, no corroboration); a writer that has stronger
+    ///        evidence sets it explicitly. That h_mem is untagged:
+    ///        `HMemStore` refuses to persist it until tags are set
+    ///        (`with_ontology`, `with_dimension`).
     pub fn new(
         entity: impl Into<EntityRef>,
         attribute: &str,
@@ -275,7 +286,7 @@ impl HMem {
             attribute: attribute.to_string(),
             value,
             observed_at: now,
-            confidence: Confidence::full(),
+            confidence: Confidence::neutral(),
             access: AccessControl::new(owner_webid),
             recalled_at: now,
             ontology: None,
@@ -651,6 +662,16 @@ fn tagged_ontology(h_mem: &HMem) -> Result<String, HMemError> {
     }
 }
 
+fn canonical_entity_key(h_mem: &HMem) -> Result<(), HMemError> {
+    if crate::is_canonical_entity_key(h_mem.entity.as_str()) {
+        return Ok(());
+    }
+    Err(HMemError::InvalidEntityKey {
+        entity: h_mem.entity.as_str().to_string(),
+        attribute: h_mem.attribute.clone(),
+    })
+}
+
 impl HMemStore {
     /// Insert a h_mem into the store.
     ///
@@ -659,6 +680,7 @@ impl HMemStore {
     /// pre:  h_mem has valid entity, attribute, value
     /// post: h_mem inserted
     pub fn insert(&self, h_mem: &HMem) -> Result<(), HMemError> {
+        canonical_entity_key(h_mem)?;
         let value = serde_json::to_string(&h_mem.value)?;
         let ontology = DbValue::Text(tagged_ontology(h_mem)?);
         self.exec(
@@ -692,6 +714,7 @@ impl HMemStore {
         connection: &rusqlite::Connection,
         h_mem: &HMem,
     ) -> Result<(), HMemError> {
+        canonical_entity_key(h_mem)?;
         let ontology = tagged_ontology(h_mem)?;
         connection.execute(
             &format!("INSERT INTO hmems ({HMEM_COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"),
@@ -1270,6 +1293,38 @@ impl HMemStore {
         )
     }
 
+    /// Query h_mems by entity prefix in newest-first `(valid_from, id)`
+    /// keyset order. Dedup pages with this so its raw-row limit is applied
+    /// before admission, without loading the whole store.
+    #[must_use = "result must be used"]
+    pub fn query_by_observed_at_keyset_desc(
+        &self,
+        prefix: &str,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<HMem>, HMemError> {
+        let (predicate, bounds) = Self::prefix_predicate(prefix);
+        let mut params: Vec<DbValue> = bounds.into_iter().map(DbValue::Text).collect();
+        let cursor = match after {
+            Some((valid_from, id)) => {
+                params.push(DbValue::Text(valid_from.to_string()));
+                params.push(DbValue::Text(valid_from.to_string()));
+                params.push(DbValue::Text(id.to_string()));
+                "AND (valid_from < ? OR (valid_from = ? AND id > ?))"
+            }
+            None => "",
+        };
+        params.push(DbValue::Integer(limit as i64));
+        self.query_rows(
+            &format!(
+                "SELECT {HMEM_COLUMNS} FROM hmems \
+                 WHERE {predicate} {cursor} \
+                 ORDER BY valid_from DESC, id ASC LIMIT ?"
+            ),
+            &params,
+        )
+    }
+
     /// Query h_mems by entity and attribute.
     ///
     /// expect: "The system provides durable storage for h_mem data"
@@ -1490,6 +1545,41 @@ impl HMemStore {
             &[DbValue::Real(threshold), DbValue::Integer(limit as i64)],
         )
     }
+    /// Query h_mems below a confidence threshold in
+    /// `(confidence, valid_from, id)` keyset order. Consolidation pages with
+    /// this so a sweep never loads the whole below-floor set.
+    #[must_use = "result must be used"]
+    pub fn query_below_confidence_keyset(
+        &self,
+        threshold: f64,
+        after: Option<(f64, &str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<HMem>, HMemError> {
+        let mut params: Vec<DbValue> = vec![DbValue::Real(threshold)];
+        let cursor = match after {
+            Some((confidence, valid_from, id)) => {
+                params.push(DbValue::Real(confidence));
+                params.push(DbValue::Real(confidence));
+                params.push(DbValue::Text(valid_from.to_string()));
+                params.push(DbValue::Text(valid_from.to_string()));
+                params.push(DbValue::Text(id.to_string()));
+                "AND (confidence > ?2 OR (confidence = ?3 AND \
+                 (valid_from > ?4 OR (valid_from = ?5 AND id > ?6))))"
+            }
+            None => "",
+        };
+        params.push(DbValue::Integer(limit as i64));
+        let limit_param = params.len();
+        self.query_rows(
+            &format!(
+                "SELECT {HMEM_COLUMNS} FROM hmems \
+                 WHERE confidence <= ?1 {cursor} \
+                 ORDER BY confidence ASC, valid_from ASC, id ASC LIMIT ?{limit_param}"
+            ),
+            &params,
+        )
+    }
+
     /// Count all h_mems.
     #[must_use = "result must be used"]
     pub fn count(&self) -> Result<usize, HMemError> {
@@ -1968,6 +2058,53 @@ mod tests {
     use super::*;
     use crate::database::sqlite::SqliteDriver;
 
+    #[test]
+    fn new_h_mem_starts_at_neutral_confidence() {
+        let h_mem = HMem::new(
+            "curator:thread:t",
+            "turn",
+            serde_json::json!("text"),
+            WebID::new(),
+        );
+        assert_eq!(h_mem.confidence, Confidence::neutral());
+    }
+
+    #[test]
+    fn insert_refuses_a_non_canonical_entity_key() {
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
+        let h_mem = HMem::new("Bad Key", "fact", serde_json::json!("x"), WebID::new())
+            .with_ontology(HMemOntology::state("bibo:Note", Vec::new(), "test"));
+        assert!(matches!(
+            store.insert(&h_mem),
+            Err(HMemError::InvalidEntityKey { .. })
+        ));
+        assert!(matches!(
+            store.insert_batch_atomic(&[h_mem]),
+            Err(HMemError::InvalidEntityKey { .. })
+        ));
+    }
+
+    /// Seed a deliberately non-canonical legacy row through raw SQL: HMemStore
+    /// refuses new non-canonical keys (MI-2), but prefix/read/update paths
+    /// must keep handling grandfathered rows.
+    fn insert_legacy(store: &HMemStore, h_mem: &HMem) -> Result<(), HMemError> {
+        store.driver().execute(
+            "INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, owner_webid, ontology)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            &[
+                DbValue::Text(h_mem.id.to_string()),
+                DbValue::Text(h_mem.entity.as_str().to_string()),
+                DbValue::Text(h_mem.attribute.clone()),
+                DbValue::Text(serde_json::to_string(&h_mem.value)?),
+                DbValue::Text(h_mem.observed_at.to_rfc3339()),
+                DbValue::Text(h_mem.recalled_at.to_rfc3339()),
+                DbValue::Text(h_mem.access.owner_webid.to_string()),
+                DbValue::Text(serde_json::to_string(&h_mem.ontology)?),
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Write invariant 7: an untagged h_mem never reaches storage. The store
     /// refuses it before SQL, naming the row it refused.
     #[test]
@@ -2117,7 +2254,7 @@ mod tests {
             WebID::new(),
         ))?;
         store.insert(&HMem::new_fixture(
-            "skillXuseXissue:b",
+            "skillxusexissue:b",
             "note",
             serde_json::json!(2),
             WebID::new(),
@@ -2217,12 +2354,19 @@ mod tests {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let entities = ["a", "ab", "abc", "ab:x", "ab\u{007F}", "ac", "b"];
         for (index, entity) in entities.iter().enumerate() {
-            store.insert(&HMem::new_fixture(
+            let h_mem = HMem::new_fixture(
                 *entity,
                 &format!("fact{index}"),
                 serde_json::json!(index),
                 WebID::new(),
-            ))?;
+            );
+            if entity.contains('\u{007F}') {
+                // DEL is outside the canonical charset; seed the legacy
+                // boundary case through raw SQL (grandfathered row).
+                insert_legacy(&store, &h_mem)?;
+            } else {
+                store.insert(&h_mem)?;
+            }
         }
         let expected: Vec<&str> = vec!["ab", "abc", "ab:x", "ab\u{007F}"];
 
@@ -2282,7 +2426,7 @@ mod tests {
     fn provenance_round_trips_and_defaults_to_model_inference() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let unstamped = HMem::new_fixture(
-            "company:A",
+            "company:a",
             "lesson",
             serde_json::json!("mix shift"),
             WebID::new(),
@@ -2335,7 +2479,7 @@ mod tests {
     fn inference_mark_round_trips_and_defaults_to_public_provider() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let unmarked = HMem::new_fixture(
-            "company:A",
+            "company:a",
             "lesson",
             serde_json::json!("mix shift"),
             WebID::new(),
@@ -2378,7 +2522,7 @@ mod tests {
     fn update_carries_the_inference_mark_through() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let marked = HMem::new_fixture(
-            "company:A",
+            "company:a",
             "lesson",
             serde_json::json!("stale read"),
             WebID::new(),
@@ -2387,7 +2531,7 @@ mod tests {
         store.insert(&marked)?;
         store.update(&marked.id, serde_json::json!("refreshed"), 0.4)?;
         let replaced = store
-            .query_by_entity(&crate::EntityRef::from("company:A"))?
+            .query_by_entity(&crate::EntityRef::from("company:a"))?
             .into_iter()
             .find(|h_mem| h_mem.value == serde_json::json!("refreshed"))
             .expect("replacement row");
@@ -2776,7 +2920,11 @@ mod tests {
                 WebID::new(),
             );
             for memory in [&target, &retained, &lower] {
-                store.insert(memory)?;
+                if crate::is_canonical_entity_key(memory.entity.as_str()) {
+                    store.insert(memory)?;
+                } else {
+                    insert_legacy(&store, memory)?;
+                }
             }
             assert_eq!(
                 store.delete_by_entity_prefix_with_entities(prefix)?.0,

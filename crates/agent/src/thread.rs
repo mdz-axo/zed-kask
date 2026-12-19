@@ -19690,7 +19690,7 @@ mod tests {
         assert!(opening.contains("Level 3 — learning collaboration"));
         assert!(opening.contains("challenge in both directions"));
         assert!(!prompt.starts_with("You are the Z-K agent"));
-        assert!(prompt.contains("keep going only within that"));
+        assert!(prompt.contains("Keep going only within that"));
         assert!(!prompt.contains("Autonomously resolve the task"));
     }
 
@@ -19754,7 +19754,12 @@ mod tests {
             "memory_insert",
             "curator_federated_search",
             "skill",
+            "kanban_board_list",
             "kanban_task_list",
+            "kanban_task_comment",
+            "kanban_task_create",
+            "kanban_task_verify",
+            "spawn_agent",
         ]
         .into_iter()
         .map(SharedString::from)
@@ -19792,7 +19797,7 @@ mod tests {
             "curator_report_skill_use_issue",
             "memory_insert",
             "curator_federated_search",
-            "algedonic-review",
+            "gemba-walk",
             "### Reference models",
         ] {
             assert!(
@@ -19815,7 +19820,7 @@ mod tests {
             "curator_federated_search",
             "skill-maintenance",
             "therapy",
-            "algedonic-review",
+            "gemba-walk",
             "### Reference models",
         ] {
             assert!(

@@ -515,6 +515,11 @@ pub struct EductExportRequest {
     /// formats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer_id: Option<String>,
+    /// The render-only tail handle to include in an "otio" timeline. When
+    /// omitted, the OTIO describes the semantic EDL ranges. Ignored by the
+    /// other formats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_handle_secs: Option<f32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -524,6 +529,10 @@ pub struct EductRenderEdlRequest {
     /// Render a specific EDL layer by ID; defaults to the latest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer_id: Option<String>,
+    /// Extend the final clip's end by this many seconds. Used when the
+    /// source word timing ends just before the audible word completes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_handle_secs: Option<f32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

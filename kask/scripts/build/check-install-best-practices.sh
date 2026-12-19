@@ -16,14 +16,14 @@
 #      hardcoded HKASK_VERSION default == the workspace version), no
 #      silent main-branch fallback, non-fatal corpus dispatch, and
 #      registry integrity (every committed bundle.json is well-formed).
-#   B. Behavioral corpus suite — exercises the REAL install_corpus_bundle
-#      (install-common.sh) against a file:// fixture release: fresh
-#      install, idempotent same-run skip, different-run re-download from
-#      its own per-run release tag, partial resume (curl -C - observed
-#      through a recording wrapper), corrupt-partial recovery, transport
-#      failure (partial kept, the working registration preserved), atomic
-#      assembly (an injected cat failure preserves the registered
-#      database), legacy rolling-tag fallback, and malformed-tag refusal.
+#   B. Behavioral suite — exercises bounded CLI probes, system-prefix dispatch,
+#      required-preflight and cache-refresh failure paths, and the REAL corpus
+#      functions (install-common.sh) against a file:// fixture release: fresh
+#      install, idempotent same-run skip, different-run re-download, partial
+#      resume, corrupt-partial recovery, transport failure, atomic assembly,
+#      metadata-copy and nested-dispatch failure propagation, legacy rolling-tag
+#      fallback, malformed-tag refusal, generation/schema validation, publisher
+#      locking, and failure-atomic JSON publication.
 #
 # Overrides for the selftest (check-install-best-practices-selftest.sh):
 #   IBP_SCRIPTS_DIR       scripts dir under test (default: this dir)
@@ -125,12 +125,34 @@ if ! grep -q 'HKASK_ALLOW_FALLBACK:-false' "$IBP_SCRIPTS_DIR/install.sh"; then
     fail "install.sh: the main-branch fallback must default to false (HKASK_ALLOW_FALLBACK:-false) — reproducibility"
 fi
 
-# A6. Non-fatal corpus dispatch: a corpus failure is loud but NOT fatal to
-# the product install (the stage's documented contract) — the editor and
-# MCP servers are already in place when it runs.
-if ! grep -q 'if ! install_corpus_bundles' "$IBP_SCRIPTS_DIR/install.sh"; then
-    fail "install.sh: install_corpus_bundles must be dispatched under 'if !' — a corpus failure is loud but not fatal to the product install (documented contract)"
+# A6. Non-fatal corpus dispatch must not disable errexit inside the stage.
+# A subshell in an `if !` context also ignores errexit, so the parent captures
+# the status of a simple subshell command instead. Fatal stages likewise run
+# as simple commands rather than on the left of `||`.
+if ! grep -qF '( set -e; install_corpus_bundles )' "$IBP_SCRIPTS_DIR/install.sh"; then
+    fail "install.sh: corpus stage must run in an explicit fail-fast subshell"
 fi
+if ! grep -qF 'corpus_rc=$?' "$IBP_SCRIPTS_DIR/install.sh"; then
+    fail "install.sh: corpus stage status must be captured before reporting it"
+fi
+if grep -qF 'if ! install_corpus_bundles' "$IBP_SCRIPTS_DIR/install.sh"; then
+    fail "install.sh: conditional corpus dispatch disables errexit inside the stage"
+fi
+if ! grep -qF '( set -e; install_corpus_bundle "$corpus_id" "$bundle_json" )' "$IBP_SCRIPTS_DIR/install-common.sh"; then
+    fail "install-common.sh: each corpus bundle must run in an explicit fail-fast subshell"
+fi
+if ! grep -qF 'bundle_rc=$?' "$IBP_SCRIPTS_DIR/install-common.sh"; then
+    fail "install-common.sh: each corpus bundle status must be captured before continuing"
+fi
+if grep -qF 'if ! install_corpus_bundle' "$IBP_SCRIPTS_DIR/install-common.sh"; then
+    fail "install-common.sh: conditional bundle dispatch disables errexit inside the bundle"
+fi
+for stage in install_binary_release install_lean_toolchain install_ardia_engine assert_not_zed_contaminated_env; do
+    if grep -qE "^[[:space:]]*${stage}([[:space:]]|$).*(\||&&)" "$IBP_SCRIPTS_DIR/install.sh" \
+        || grep -qE "^[[:space:]]*((if|while|until)[[:space:]]+!?[[:space:]]*|![[:space:]]*)[({]?[[:space:]]*${stage}([[:space:];)}]|$)" "$IBP_SCRIPTS_DIR/install.sh"; then
+        fail "install.sh: $stage must not run in a conditional context that disables errexit"
+    fi
+done
 
 # A6b. Binary installs must verify the release checksum before extraction.
 if ! grep -q 'sha256sum -c "$archive_name.sha256"' "$IBP_SCRIPTS_DIR/install.sh"; then
@@ -158,6 +180,29 @@ while IFS= read -r hit; do
         *) fail "install path has an unbounded curl (missing CURL_BOUND_ARGS): $hit" ;;
     esac
 done < <(install_curl_lines)
+
+# A6d. Both CLI smoke probes share the bounded helper; neither may invoke the
+# editor directly without a timeout.
+smoke_calls="$(grep -c 'run_cli_smoke_probe' "$IBP_SCRIPTS_DIR/install.sh" || true)"
+if [ "$smoke_calls" -ne 2 ]; then
+    fail "install.sh: expected 2 bounded CLI smoke-probe call sites, found $smoke_calls"
+fi
+if grep -qF 'zed-kask" --help' "$IBP_SCRIPTS_DIR/install.sh"; then
+    fail "install.sh: a direct zed-kask --help probe bypasses the bounded helper"
+fi
+
+# A6e. Cache refreshes are connected and never silently discard failures.
+if grep -qE '(gtk-update-icon-cache|update-desktop-database).*\|\|[[:space:]]*true' \
+    "$IBP_SCRIPTS_DIR/install.sh" "$IBP_SCRIPTS_DIR/install-common.sh"; then
+    fail "installer cache refresh still discards failures with || true"
+fi
+for helper in refresh_icon_cache refresh_desktop_database; do
+    install_calls="$(grep -cE "^[[:space:]]*${helper}[[:space:]]" "$IBP_SCRIPTS_DIR/install.sh" || true)"
+    common_calls="$(grep -cE "^[[:space:]]*${helper}[[:space:]]" "$IBP_SCRIPTS_DIR/install-common.sh" || true)"
+    if [ "$install_calls" -ne 1 ] || [ "$common_calls" -ne 1 ]; then
+        fail "$helper is disconnected (install.sh=$install_calls, install-common.sh=$common_calls; expected 1 call in each)"
+    fi
+done
 
 # A7. Registry integrity: every committed bundle.json is well-formed —
 # required fields, a safe per-run release_tag, safe asset names, 64-hex
@@ -227,6 +272,117 @@ export MCP_SERVERS_LIST_FILE="$IBP_SCRIPTS_DIR/mcp-servers.txt"
 
 # shellcheck source=install-common.sh
 source "$IBP_SCRIPTS_DIR/install-common.sh"
+
+# --- B0. CLI smoke probes are bounded and report timeout vs success --------
+printf '#!/bin/bash\nexit 0\n' > "$sandbox/cli-smoke"
+chmod 700 "$sandbox/cli-smoke"
+# shellcheck disable=SC2329
+timeout() {
+    printf '%s\n' "$*" > "$sandbox/timeout-args"
+    return 124
+}
+set +e
+out="$(run_cli_smoke_probe "$sandbox/cli-smoke" 2>&1)"
+rc=$?
+set -e
+unset -f timeout
+if [ "$rc" -eq 0 ]; then
+    fail "B0: CLI smoke probe succeeded despite a timeout"
+fi
+if ! grep -q "failed or timed out (exit 124; limit 15s)" <<<"$out"; then
+    fail "B0: CLI smoke timeout-class status was not reported honestly with its bound"
+fi
+if [ ! -f "$sandbox/timeout-args" ] || ! grep -q -- '-k 5 15 ' "$sandbox/timeout-args"; then
+    fail "B0: CLI smoke probe did not pass the 15-second bound to timeout"
+fi
+set +e
+out="$(run_cli_smoke_probe "$sandbox/cli-smoke" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B0: successful CLI smoke probe returned rc=$rc"
+fi
+if ! grep -q "CLI --help exited 0" <<<"$out"; then
+    fail "B0: successful CLI smoke probe was not reported"
+fi
+
+# --- B0b. HKASK_SYSTEM_INSTALL selects the same prefix as --system ----------
+engine_key="$(awk -F'"' '/^ARDIA_ENGINE_KEY=/{print $2; exit}' "$IBP_SCRIPTS_DIR/install.sh")"
+mkdir -p "$sandbox/ardia/ardiacore-linux-x64" "$sandbox/home"
+printf '{"key":"%s"}\n' "$engine_key" > "$sandbox/ardia/ardiacore-linux-x64/manifest.json"
+set +e
+env HOME="$sandbox/home" HKASK_SYSTEM_INSTALL=true \
+    HKASK_ARDIA_ENGINE_DIR="$sandbox/ardia" \
+    bash -x "$IBP_SCRIPTS_DIR/install.sh" --ardia-engine \
+    >"$sandbox/system-env.log" 2>&1
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B0b: system-env ardia early-exit path returned rc=$rc"
+fi
+grep -q 'INSTALL_DIR=/usr/local/libexec/hkask' "$sandbox/system-env.log" \
+    || fail "B0b: HKASK_SYSTEM_INSTALL did not select the system prefix"
+grep -q 'BIN_DIR=/usr/local/libexec/hkask/bin' "$sandbox/system-env.log" \
+    || fail "B0b: HKASK_SYSTEM_INSTALL did not select the system binary directory"
+set +e
+env HOME="$sandbox/home" HKASK_SYSTEM_INSTALL=true \
+    HKASK_ARDIA_ENGINE_DIR="$sandbox/ardia" \
+    bash "$IBP_SCRIPTS_DIR/install.sh" --ardia-engine --install-dir "$sandbox/custom" \
+    >"$sandbox/system-env-conflict.log" 2>&1
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B0b: system env and --install-dir were accepted together"
+fi
+grep -q "mutually exclusive" "$sandbox/system-env-conflict.log" \
+    || fail "B0b: system env/--install-dir conflict was not named"
+
+# --- B0c. Missing required preflight checks stop before cargo ---------------
+mkdir -p "$sandbox/missing-checks-repo" "$sandbox/bin"
+printf 'version = "0.42.3"\n' > "$sandbox/missing-checks-repo/Cargo.toml"
+cat > "$sandbox/bin/cargo" <<'EOF'
+#!/bin/bash
+printf 'called\n' >> "$CARGO_MARKER"
+exit 99
+EOF
+printf '#!/bin/bash\nexit 0\n' > "$sandbox/bin/ps"
+chmod 700 "$sandbox/bin/cargo" "$sandbox/bin/ps"
+set +e
+env PATH="$sandbox/bin:$PATH" HOME="$sandbox/home" LD_LIBRARY_PATH= \
+    CARGO_MARKER="$sandbox/cargo-called" HKASK_SOURCE_DIR="$sandbox/missing-checks-repo" \
+    HKASK_SKIP_CHECKS=false HKASK_BUILD_TRACE="$sandbox/missing-checks-trace.csv" \
+    HKASK_SCCACHE_DIR="$sandbox/no-sccache" \
+    bash "$IBP_SCRIPTS_DIR/install.sh" --build-only --skip-deps --skip-rust \
+    >"$sandbox/missing-checks.log" 2>&1
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B0c: build-only succeeded with required preflight checks missing"
+fi
+grep -q "Required pre-build check is missing" "$sandbox/missing-checks.log" \
+    || fail "B0c: missing preflight check was not named"
+if [ -e "$sandbox/cargo-called" ]; then
+    fail "B0c: cargo ran despite missing required preflight checks"
+fi
+
+# --- B0d. Cache refresh failures warn without aborting best-effort work -----
+mkdir -p "$sandbox/cache-root" "$sandbox/apps"
+gtk-update-icon-cache() { return 1; }
+update-desktop-database() { return 1; }
+set +e
+out="$(refresh_icon_cache "$sandbox/cache-root" 2>&1)"
+icon_rc=$?
+out_desktop="$(refresh_desktop_database "$sandbox/apps" 2>&1)"
+desktop_rc=$?
+set -e
+unset -f gtk-update-icon-cache update-desktop-database
+if [ "$icon_rc" -ne 0 ] || [ "$desktop_rc" -ne 0 ]; then
+    fail "B0d: best-effort cache refresh became fatal (icon=$icon_rc desktop=$desktop_rc)"
+fi
+grep -q "Icon cache refresh failed" <<<"$out" \
+    || fail "B0d: icon cache failure was not surfaced"
+grep -q "Desktop database refresh failed" <<<"$out_desktop" \
+    || fail "B0d: desktop database failure was not surfaced"
 
 CID="ibp-fixture"
 SID="ibp-fixture"
@@ -493,6 +649,64 @@ if [ -e "$db.assembling" ]; then
     fail "B7: the .assembling temp was left behind"
 fi
 
+# --- B7b. Metadata publication failures propagate instead of reporting success
+write_bundle_run "$RUN_C"
+rm -rf "$staging"
+cp_fail_dest="$XDG_DATA_HOME/zed-kask/agents/curator/$CID/run-identity.json"
+# shellcheck disable=SC2329
+cp() {
+    if [ "$2" = "$cp_fail_dest" ]; then
+        echo "injected cp failure" >&2
+        return 1
+    fi
+    command cp "$@"
+}
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+unset -f cp
+if [ "$rc" -eq 0 ]; then
+    fail "B7b: corpus install succeeded despite an injected metadata-copy failure"
+fi
+if ! grep -q "failed copying corpus metadata" <<<"$out"; then
+    fail "B7b: metadata-copy failure was not reported loudly"
+fi
+
+# --- B7c. Nested bundle dispatch preserves fail-fast behavior ---------------
+write_bundle_run "$RUN_C"
+rm -rf "$staging"
+# shellcheck disable=SC2329
+mv() {
+    if [ "$1" = "-f" ] && [ "$2" = "$db.assembling" ]; then
+        echo "injected mv failure" >&2
+        return 1
+    fi
+    command mv "$@"
+}
+set +e
+out="$(install_corpus_bundles 2>&1)"
+rc=$?
+set -e
+unset -f mv
+if [ "$rc" -eq 0 ]; then
+    fail "B7c: nested corpus dispatch succeeded despite an injected assembly-rename failure"
+fi
+
+# --- B7d. Corpus dispatch preserves the caller's shell options --------------
+write_bundle_run "$RUN_C"
+rm -rf "$staging"
+set +e
+install_corpus_bundles >"$sandbox/corpus-errexit.log" 2>&1
+rc=$?
+if [[ "$-" == *e* ]]; then
+    fail "B7d: corpus dispatch enabled errexit in its caller"
+fi
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B7d: valid corpus dispatch returned rc=$rc"
+fi
+
 # --- B8. Legacy manifest (no release_tag) → rolling corpus-<id> tag -------
 legacy_release="$release_root/corpus-$CID"
 mkdir -p "$legacy_release"
@@ -717,6 +931,820 @@ if [ "$resolved" != "$XDG_DATA_HOME/zed-kask" ]; then
     fail "B12: a relative HKASK_DATA_DIR did not fall through to XDG ($resolved)"
 fi
 unset HKASK_DATA_DIR
+
+# --- B14. Corpus writes refuse upstream-Zed roots before mkdir ---------------
+write_bundle_run "$RUN_A"
+zed_data="$XDG_DATA_HOME/zed"
+mkdir -p "$zed_data"
+printf 'keep\n' > "$zed_data/sentinel"
+export HKASK_DATA_DIR="$zed_data"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+unset HKASK_DATA_DIR
+if [ "$rc" -eq 0 ]; then
+    fail "B14: corpus install succeeded beneath an upstream-Zed data root"
+fi
+if [ -d "$zed_data/agents" ]; then
+    fail "B14: corpus install created directories beneath an upstream-Zed data root"
+fi
+if [ ! -f "$zed_data/sentinel" ]; then
+    fail "B14: corpus refusal disturbed the upstream-Zed sentinel"
+fi
+
+# A complete generation must not bypass the root guard through the skip path.
+complete_data="$sandbox/complete-data"
+rm -rf "$complete_data"
+export HKASK_DATA_DIR="$complete_data"
+write_bundle_run "$RUN_A"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B14: complete-generation fixture setup failed: $out"
+fi
+cp -a "$complete_data/." "$zed_data/"
+export HKASK_DATA_DIR="$zed_data"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+unset HKASK_DATA_DIR
+if [ "$rc" -eq 0 ]; then
+    fail "B14: complete-generation skip bypassed the upstream-Zed root guard"
+fi
+
+# --- B15. Same-run retry repairs partial metadata before skipping ------------
+write_bundle_run "$RUN_A"
+registration="$XDG_DATA_HOME/zed-kask/agents/curator/federated-sources.json"
+mkdir -p "$corpus_home" "$(dirname "$registration")"
+cp "$sandbox/expected.db" "$db"
+rm -f "$corpus_home/run-identity.json" \
+    "$corpus_home/representations-manifest.json" \
+    "$corpus_home/bundle.json" "$corpus_home/receipt.json"
+rm -rf "$staging"
+jq -n --arg id "$SID" --arg db "$db" \
+    --arg identity "$corpus_home/run-identity.json" \
+    --arg representations "$corpus_home/representations-manifest.json" \
+    --arg bundle "$corpus_home/bundle.json" \
+    --arg receipt "$corpus_home/receipt.json" \
+    '{schema_version: 1, sources: [{
+        id: $id,
+        display_name: "IBP fixture",
+        database_path: $db,
+        run_identity_path: $identity,
+        representations_manifest_path: $representations,
+        index_name: "fine",
+        materialized_provenance: {
+            bundle_manifest_path: $bundle,
+            receipt_path: $receipt
+        }
+    }]}' > "$registration"
+cp_fail_dest="$corpus_home/representations-manifest.json"
+# shellcheck disable=SC2329
+cp() {
+    if [ "$2" = "$cp_fail_dest" ]; then
+        echo "injected representations copy failure" >&2
+        return 1
+    fi
+    command cp "$@"
+}
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+unset -f cp
+if [ "$rc" -eq 0 ]; then
+    fail "B15: injected metadata failure did not fail the first install"
+fi
+if [ ! -f "$corpus_home/run-identity.json" ]; then
+    fail "B15: first install did not reach the identity-copy precondition"
+fi
+rm -f "$corpus_home/representations-manifest.json"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] && [ ! -f "$corpus_home/representations-manifest.json" ]; then
+    fail "B15: same-run retry returned success while required metadata was missing"
+fi
+if [ "$rc" -ne 0 ]; then
+    fail "B15: same-run retry did not repair the partial registration: $out"
+fi
+if [ ! -f "$corpus_home/representations-manifest.json" ]; then
+    fail "B15: same-run retry left representations-manifest.json missing"
+fi
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B15: complete-generation install failed: $out"
+fi
+if ! grep -q "already up to date" <<<"$out"; then
+    fail "B15: complete generation did not take the idempotent skip"
+fi
+if ! jq -e 'keys == ["asset_sha256", "database_path", "schema_version"]' \
+    "$corpus_home/receipt.json" >/dev/null; then
+    fail "B15: materialization receipt schema gained incompatible fields"
+fi
+if [ ! -f "$corpus_home/generation-commit.json" ]; then
+    fail "B15: generation commit marker was not written"
+fi
+
+# Unsupported or extended commit schemas must not certify an idempotent skip.
+for mutation in schema extra; do
+    case "$mutation" in
+        schema) jq '.schema_version = 2' "$corpus_home/generation-commit.json" > "$corpus_home/generation-commit.json.tmp" ;;
+        extra) jq '.unexpected = true' "$corpus_home/generation-commit.json" > "$corpus_home/generation-commit.json.tmp" ;;
+    esac
+    mv "$corpus_home/generation-commit.json.tmp" "$corpus_home/generation-commit.json"
+    set +e
+    out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+    rc=$?
+    set -e
+    if [ "$rc" -ne 0 ]; then
+        fail "B15: $mutation commit-schema repair failed: $out"
+    fi
+    if grep -q "already up to date" <<<"$out"; then
+        fail "B15: $mutation commit schema certified an idempotent skip"
+    fi
+    if ! jq -e '(.schema_version == 1) and (keys == ["bundle_sha256", "run_id", "schema_version"])' \
+        "$corpus_home/generation-commit.json" >/dev/null; then
+        fail "B15: $mutation commit-schema repair did not restore the fixed schema"
+    fi
+done
+
+# Receipt schema types must match Serde, not merely render as the same text.
+jq '.schema_version = "1"' "$corpus_home/receipt.json" > "$corpus_home/receipt.json.tmp"
+mv "$corpus_home/receipt.json.tmp" "$corpus_home/receipt.json"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B15: string receipt-schema repair failed: $out"
+fi
+if grep -q "already up to date" <<<"$out"; then
+    fail "B15: string receipt schema certified an idempotent skip"
+fi
+if ! jq -e '(.schema_version | type) == "number" and .schema_version == 1' \
+    "$corpus_home/receipt.json" >/dev/null; then
+    fail "B15: string receipt-schema repair did not restore a numeric schema"
+fi
+
+# Floating-point and exponent tokens are not Serde u32 schema versions.
+for schema_token in 1.0 1e0; do
+    jq '.schema_version = 1' "$corpus_home/receipt.json" > "$corpus_home/receipt.json.tmp"
+    mv "$corpus_home/receipt.json.tmp" "$corpus_home/receipt.json"
+    sed "s/\"schema_version\": 1,/\"schema_version\": $schema_token,/" \
+        "$corpus_home/receipt.json" > "$corpus_home/receipt.json.tmp"
+    if cmp -s "$corpus_home/receipt.json" "$corpus_home/receipt.json.tmp"; then
+        fail "B15: $schema_token receipt fixture did not mutate the schema token"
+    fi
+    mv "$corpus_home/receipt.json.tmp" "$corpus_home/receipt.json"
+    set +e
+    out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+    rc=$?
+    set -e
+    if [ "$rc" -ne 0 ]; then
+        fail "B15: $schema_token receipt-schema repair failed: $out"
+    fi
+    if grep -q "already up to date" <<<"$out"; then
+        fail "B15: $schema_token receipt schema certified an idempotent skip"
+    fi
+    if ! grep -qF '"schema_version": 1,' "$corpus_home/receipt.json"; then
+        fail "B15: $schema_token receipt-schema repair did not restore an integer token"
+    fi
+done
+
+# A matching commit record must not hide stale or partial metadata.
+printf 'partial' > "$corpus_home/representations-manifest.json"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B15: stale-metadata repair failed: $out"
+fi
+if ! cmp -s "$corpus_home/representations-manifest.json" \
+    "$(release_dir_for "$RUN_A")/representations-manifest.json"; then
+    fail "B15: stale metadata was accepted without repair"
+fi
+
+# A failed repair invalidates the previous commit before any live write.
+printf 'partial-again' > "$corpus_home/representations-manifest.json"
+cp_fail_dest="$corpus_home/representations-manifest.json"
+# shellcheck disable=SC2329
+cp() {
+    if [ "$2" = "$cp_fail_dest" ]; then
+        echo "injected repair failure" >&2
+        return 1
+    fi
+    command cp "$@"
+}
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+unset -f cp
+if [ "$rc" -eq 0 ]; then
+    fail "B15: injected repair failure returned success"
+fi
+if [ -f "$corpus_home/generation-commit.json" ]; then
+    fail "B15: failed repair left the previous generation commit valid"
+fi
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B15: recovery after invalidated commit failed: $out"
+fi
+if [ ! -f "$corpus_home/generation-commit.json" ]; then
+    fail "B15: recovery did not write a fresh generation commit"
+fi
+
+# --- B16. Registration is verified before publication and final reporting ----
+registration_block="$(awk '/local manifest_tmp/{f=1} f{print} f&&/rm -rf "\$staging"/{exit}' \
+    "$IBP_SCRIPTS_DIR/install-common.sh")"
+invariant_line="$(printf '%s\n' "$registration_block" | grep -n 'jq -e --arg id' | cut -d: -f1)"
+publish_line="$(printf '%s\n' "$registration_block" | grep -n 'mv -T "\$manifest_tmp" "\$manifest"' | cut -d: -f1 || true)"
+if [ -z "$invariant_line" ] || [ -z "$publish_line" ] || [ "$invariant_line" -gt "$publish_line" ]; then
+    fail "B16: registration invariant does not precede publication"
+fi
+verify_block="$(awk '/# Corpus registrations/{f=1} f{print} f&&/# Check symlink/{exit}' \
+    "$IBP_SCRIPTS_DIR/install.sh")"
+if ! grep -q 'corpus_generation_current' <<<"$verify_block"; then
+    fail "B16: final verification does not share the complete generation predicate"
+fi
+if ! grep -q 'corpus_bundle_database_digest' <<<"$verify_block"; then
+    fail "B16: final verification does not validate the bundle database digest"
+fi
+if ! grep -qF 'if [ "$corpus_status" != "ok" ]' <<<"$verify_block"; then
+    fail "B16: failed or skipped corpus stages can still report installed generations"
+fi
+if ! grep -qF 'verify_installation "$corpus_status"' "$IBP_SCRIPTS_DIR/install.sh"; then
+    fail "B16: main does not pass corpus stage status into final verification"
+fi
+
+# Execute the real verification block with only its external helpers stubbed.
+verify_source="$sandbox/verify-source"
+mkdir -p "$verify_source/$CORPUS_REGISTRY_RELATIVE/fixture"
+printf '{"source_id":"verify-source"}\n' \
+    > "$verify_source/$CORPUS_REGISTRY_RELATIVE/fixture/bundle.json"
+run_verify_corpus_probe() {
+    # eval reads corpus_status through Bash dynamic scope, not a static reference.
+    # shellcheck disable=SC2034
+    local corpus_status="$1" generation_result="$2" find_result="${3:-0}" sort_result="${4:-0}"
+    local digest_output="${5-0000000000000000000000000000000000000000000000000000000000000000}"
+    local HKASK_SOURCE_DIR="$verify_source"
+    log() { printf '%s\n' "$1"; }
+    corpus_registered_field() {
+        printf 'registered\n' >> "$sandbox/verify-helper-called"
+        printf '%s\n' "$sandbox/verify.db"
+    }
+    corpus_bundle_database_digest() {
+        printf 'digest\n' >> "$sandbox/verify-helper-called"
+        printf '%s\n' "$digest_output"
+        return 0
+    }
+    corpus_generation_current() {
+        printf 'generation\n' >> "$sandbox/verify-helper-called"
+        return "$generation_result"
+    }
+    find() {
+        if [ "$find_result" -ne 0 ]; then
+            printf 'injected registry enumeration failure\n' >&2
+            return "$find_result"
+        fi
+        command find "$@"
+    }
+    sort() {
+        if [ "$sort_result" -ne 0 ]; then
+            printf 'injected registry sort failure\n' >&2
+            return "$sort_result"
+        fi
+        command sort "$@"
+    }
+    eval "$verify_block"
+}
+rm -f "$sandbox/verify-helper-called"
+out="$(run_verify_corpus_probe failed 0)"
+if ! grep -q "\[skipped\].*corpus stage failed" <<<"$out" \
+    || grep -q "\[installed\]" <<<"$out" \
+    || [ -f "$sandbox/verify-helper-called" ]; then
+    fail "B16: failed stage executed or reported a corpus generation as installed: $out"
+fi
+rm -f "$sandbox/verify-helper-called"
+out="$(run_verify_corpus_probe ok 0)"
+if ! grep -q "\[installed\] Corpus registration: verify-source" <<<"$out"; then
+    fail "B16: current generation was not reported as installed: $out"
+fi
+rm -f "$sandbox/verify-helper-called"
+out="$(run_verify_corpus_probe ok 0 0 0 "")"
+if ! grep -q "\[skipped\].*no whole-database digest" <<<"$out" \
+    || grep -q "\[installed\]" <<<"$out"; then
+    fail "B16: legacy multi-part generation was reported as runtime-admissible: $out"
+fi
+rm -f "$sandbox/verify-helper-called"
+out="$(run_verify_corpus_probe ok 2)"
+if ! grep -q "\[skipped\] Corpus registration could not be evaluated: verify-source" <<<"$out" \
+    || grep -q "\[installed\]" <<<"$out"; then
+    fail "B16: generation evaluation error was not reported distinctly: $out"
+fi
+rm -f "$sandbox/verify-helper-called"
+set +e
+out="$(run_verify_corpus_probe ok 0 1)"
+rc=$?
+set -e
+if ! grep -q "\[skipped\] Corpus bundle enumeration failed" <<<"$out" \
+    || grep -q "\[installed\]" <<<"$out"; then
+    fail "B16: registry enumeration failure was not reported: $out"
+fi
+rm -f "$sandbox/verify-helper-called"
+set +e
+out="$(run_verify_corpus_probe ok 0 0 1)"
+rc=$?
+set -e
+if ! grep -q "\[skipped\] Corpus bundle sort failed" <<<"$out" \
+    || grep -q "\[installed\]" <<<"$out"; then
+    fail "B16: registry sort failure was not reported distinctly: $out"
+fi
+
+# --- B17. Corpus publishers honor the manifest lock ---------------------------
+write_bundle_run "$RUN_A"
+rm -rf "$corpus_home" "$registration"
+lock_ready="$sandbox/lock-ready"
+bash -c 'exec 9>"$1"; flock -x 9; printf "ready\n" > "$2"; sleep 30' \
+    _ "${registration}.lock" "$lock_ready" &
+lock_holder=$!
+for _ in $(seq 100); do
+    [ -f "$lock_ready" ] && break
+    sleep 0.05
+done
+if [ ! -f "$lock_ready" ]; then
+    kill "$lock_holder" 2>/dev/null || true
+    wait "$lock_holder" 2>/dev/null || true
+    fail "B17: lock fixture did not become ready"
+fi
+install_corpus_bundle "$CID" "$bundle" >"$sandbox/locked-install.log" 2>&1 &
+install_pid=$!
+sleep 2
+lock_ignored=false
+install_exited=false
+if [ -f "$corpus_home/generation-commit.json" ]; then
+    lock_ignored=true
+fi
+if ! kill -0 "$install_pid" 2>/dev/null; then
+    install_exited=true
+fi
+kill "$lock_holder" 2>/dev/null || true
+wait "$lock_holder" 2>/dev/null || true
+set +e
+wait "$install_pid"
+rc=$?
+set -e
+if [ "$lock_ignored" = true ]; then
+    fail "B17: publisher ignored the manifest lock"
+fi
+if [ "$install_exited" = true ]; then
+    fail "B17: publisher exited while the manifest lock was held"
+fi
+if [ "$rc" -ne 0 ]; then
+    fail "B17: locked publisher failed after lock release: $rc"
+fi
+if [ ! -f "$corpus_home/generation-commit.json" ]; then
+    fail "B17: publisher did not commit after lock release"
+fi
+
+# A lock path must not follow a symlink or truncate an existing lock file.
+lock_file="${registration}.lock"
+lock_sentinel="$sandbox/lock-sentinel"
+printf 'keep-lock-sentinel\n' > "$lock_sentinel"
+rm -f "$lock_file"
+ln -s "$lock_sentinel" "$lock_file"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B17: symlinked corpus lock was accepted"
+fi
+if [ "$(cat "$lock_sentinel")" != "keep-lock-sentinel" ]; then
+    fail "B17: symlinked corpus lock truncated its target"
+fi
+if ! grep -q "lock file must not be a symlink" <<<"$out"; then
+    fail "B17: symlinked corpus lock refusal was not surfaced"
+fi
+rm -f "$lock_file"
+
+printf 'preserve-lock-contents\n' > "$lock_file"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B17: regular corpus lock prevented an idempotent skip: $out"
+fi
+if [ "$(cat "$lock_file")" != "preserve-lock-contents" ]; then
+    fail "B17: opening the regular corpus lock truncated its contents"
+fi
+
+rm -f "$lock_file"
+mkdir "$lock_file"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B17: non-regular corpus lock was accepted"
+fi
+if ! grep -q "lock file is not a regular file" <<<"$out"; then
+    fail "B17: non-regular corpus lock refusal was not surfaced"
+fi
+rmdir "$lock_file"
+
+# --- B18. Legacy single-part database corruption cannot be skipped -----------
+write_bundle_run "$RUN_A"
+single_bundle="$sandbox/single-bundle.json"
+jq 'del(.assets[1])' "$bundle" > "$single_bundle"
+rm -rf "$corpus_home" "$registration"
+set +e
+out="$(install_corpus_bundle "$CID" "$single_bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B18: legacy single-part fixture setup failed: $out"
+fi
+printf 'corrupt' > "$db"
+set +e
+out="$(install_corpus_bundle "$CID" "$single_bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B18: legacy single-part repair failed: $out"
+fi
+if ! cmp -s "$db" "$part0"; then
+    fail "B18: corrupted legacy single-part database was not repaired"
+fi
+
+# A legacy single part uses the runtime's source-prefix rule, not a numeric-
+# suffix-only rule; corruption must still force repair rather than a skip.
+write_bundle_run "$RUN_A"
+jq --arg source "$SID" 'del(.assets[1]) | .assets[0].name = ($source + ".db.part-alpha")' \
+    "$bundle" > "$single_bundle"
+alpha_part="$(release_dir_for "$RUN_A")/$SID.db.part-alpha"
+cp "$part0" "$alpha_part"
+rm -rf "$corpus_home" "$registration"
+rm -f "${registration}.lock"
+set +e
+out="$(install_corpus_bundle "$CID" "$single_bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B18b: nonnumeric legacy-part fixture setup failed: $out"
+fi
+printf 'corrupt' > "$db"
+set +e
+out="$(install_corpus_bundle "$CID" "$single_bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B18b: nonnumeric legacy-part repair failed: $out"
+fi
+if grep -q "already up to date" <<<"$out"; then
+    fail "B18b: corrupted nonnumeric legacy part was skipped"
+fi
+if ! cmp -s "$db" "$part0"; then
+    fail "B18b: corrupted nonnumeric legacy part was not repaired"
+fi
+
+# --- B19. Present-but-malformed database digests fail before publication ----
+write_bundle_run "$RUN_A"
+for malformed_json in '""' 'false' '"short"'; do
+    invalid_bundle="$sandbox/invalid-digest-bundle.json"
+    jq --argjson digest "$malformed_json" '.database_sha256 = $digest' \
+        "$bundle" > "$invalid_bundle"
+    rm -rf "$corpus_home" "$registration"
+    rm -f "${registration}.lock"
+    set +e
+    out="$(install_corpus_bundle "$CID" "$invalid_bundle" 2>&1)"
+    rc=$?
+    set -e
+    if [ "$rc" -eq 0 ]; then
+        fail "B19: malformed database_sha256 $malformed_json was accepted"
+    fi
+    if [ -e "$db" ] || [ -f "$corpus_home/generation-commit.json" ]; then
+        fail "B19: malformed database_sha256 $malformed_json reached publication"
+    fi
+    if ! grep -q "database_sha256" <<<"$out"; then
+        fail "B19: malformed database_sha256 $malformed_json did not produce its named error"
+    fi
+done
+
+# Absent and explicit-null digests retain the documented legacy behavior.
+null_bundle="$sandbox/null-digest-bundle.json"
+jq '.database_sha256 = null' "$bundle" > "$null_bundle"
+rm -rf "$corpus_home" "$registration"
+rm -f "${registration}.lock"
+set +e
+out="$(install_corpus_bundle "$CID" "$null_bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B19: explicit-null legacy database digest was rejected: $out"
+fi
+
+# --- B20. Uppercase hex pins remain valid without changing receipt case -----
+write_bundle_run "$RUN_A"
+jq 'del(.assets[1])' "$bundle" > "$single_bundle"
+uppercase_digest=$(sha256sum "$part0")
+uppercase_digest="${uppercase_digest%% *}"
+uppercase_digest=$(printf '%s' "$uppercase_digest" | tr 'a-f' 'A-F')
+upper_bundle="$sandbox/uppercase-bundle.json"
+jq --arg digest "$uppercase_digest" \
+    '.database_sha256 = $digest | .assets[0].sha256 = $digest' \
+    "$single_bundle" > "$upper_bundle"
+rm -rf "$corpus_home" "$registration"
+rm -f "${registration}.lock"
+set +e
+out="$(install_corpus_bundle "$CID" "$upper_bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B20: uppercase digest pins were rejected: $out"
+fi
+set +e
+out="$(install_corpus_bundle "$CID" "$upper_bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ] || ! grep -q "already up to date" <<<"$out"; then
+    fail "B20: uppercase generation did not take the idempotent skip: $out"
+fi
+if [ "$(jq -r '.assets[0].sha256' "$upper_bundle")" != "$(jq -r '.asset_sha256[0]' "$corpus_home/receipt.json")" ]; then
+    fail "B20: receipt asset hash case changed relative to the bundle"
+fi
+
+# --- B21. Corpus lock waits are bounded and retryable -------------------------
+write_bundle_run "$RUN_A"
+rm -rf "$corpus_home" "$registration"
+rm -f "${registration}.lock"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B21: lock-timeout fixture setup failed: $out"
+fi
+lock_file="${registration}.lock"
+lock_ready="$sandbox/timeout-lock-ready"
+rm -f "$lock_ready"
+bash -c 'exec 9>>"$1"; flock -x 9; printf "ready\n" > "$2"; sleep 10' \
+    _ "$lock_file" "$lock_ready" &
+lock_holder=$!
+for _ in $(seq 100); do
+    [ -f "$lock_ready" ] && break
+    sleep 0.05
+done
+if [ ! -f "$lock_ready" ]; then
+    kill "$lock_holder" 2>/dev/null || true
+    wait "$lock_holder" 2>/dev/null || true
+    fail "B21: timeout lock fixture did not become ready"
+fi
+export HKASK_CORPUS_LOCK_TIMEOUT=1
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+unset HKASK_CORPUS_LOCK_TIMEOUT
+kill "$lock_holder" 2>/dev/null || true
+wait "$lock_holder" 2>/dev/null || true
+if [ "$rc" -eq 0 ]; then
+    fail "B21: publisher ignored the lock timeout"
+fi
+if ! grep -q "within 1s" <<<"$out"; then
+    fail "B21: lock timeout did not produce its named error: $out"
+fi
+export HKASK_CORPUS_LOCK_TIMEOUT=5
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+unset HKASK_CORPUS_LOCK_TIMEOUT
+if [ "$rc" -ne 0 ]; then
+    fail "B21: publisher did not succeed after lock release: $out"
+fi
+export HKASK_CORPUS_LOCK_TIMEOUT=invalid
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+unset HKASK_CORPUS_LOCK_TIMEOUT
+if [ "$rc" -eq 0 ] || ! grep -q "invalid HKASK_CORPUS_LOCK_TIMEOUT 'invalid'" <<<"$out"; then
+    fail "B21: malformed lock timeout was not refused by name: $out"
+fi
+
+# --- B22. Generation evaluation errors abort before invalidation --------------
+commit_before=$(cat "$corpus_home/generation-commit.json")
+printf '{' > "$registration"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B22: malformed registration manifest returned success"
+fi
+if [ ! -f "$corpus_home/generation-commit.json" ] \
+    || [ "$(cat "$corpus_home/generation-commit.json")" != "$commit_before" ]; then
+    fail "B22: manifest evaluation error invalidated the previous commit"
+fi
+if ! grep -q "could not be evaluated" <<<"$out" \
+    || ! grep -q "federated-sources.json" <<<"$out"; then
+    fail "B22: manifest evaluation error did not name its path and outcome: $out"
+fi
+
+# An injected read/hash failure is an evaluation error, not a stale generation.
+rm -rf "$corpus_home" "$registration"
+rm -f "${registration}.lock"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B22: hash-error fixture setup failed: $out"
+fi
+commit_before=$(cat "$corpus_home/generation-commit.json")
+hash_fail_path="$corpus_home/run-identity.json"
+# shellcheck disable=SC2329
+sha256sum() {
+    if [ "${1:-}" = "$hash_fail_path" ]; then
+        echo "injected identity hash failure" >&2
+        return 1
+    fi
+    command sha256sum "$@"
+}
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+unset -f sha256sum
+if [ "$rc" -eq 0 ]; then
+    fail "B22: identity hash evaluation error returned success"
+fi
+if [ ! -f "$corpus_home/generation-commit.json" ] \
+    || [ "$(cat "$corpus_home/generation-commit.json")" != "$commit_before" ]; then
+    fail "B22: hash evaluation error invalidated the previous commit"
+fi
+if ! grep -q "could not be evaluated" <<<"$out" \
+    || ! grep -q "run-identity.json" <<<"$out"; then
+    fail "B22: hash evaluation error did not name its path and outcome: $out"
+fi
+
+# --- B23. Registry enumeration failures are distinct from an empty registry ---
+# shellcheck disable=SC2329
+find() {
+    echo "injected registry enumeration failure" >&2
+    return 1
+}
+set +e
+out="$(install_corpus_bundles 2>&1)"
+rc=$?
+set -e
+unset -f find
+if [ "$rc" -eq 0 ]; then
+    fail "B23: registry enumeration failure returned success"
+fi
+if ! grep -q "could not enumerate corpus bundles" <<<"$out"; then
+    fail "B23: registry enumeration failure was not named: $out"
+fi
+
+# shellcheck disable=SC2329
+sort() {
+    echo "injected registry sort failure" >&2
+    return 1
+}
+set +e
+out="$(install_corpus_bundles 2>&1)"
+rc=$?
+set -e
+unset -f sort
+if [ "$rc" -eq 0 ]; then
+    fail "B23: registry sort failure returned success"
+fi
+if ! grep -q "could not sort corpus bundle enumeration" <<<"$out"; then
+    fail "B23: registry sort failure was not named: $out"
+fi
+
+source_dir_before="$HKASK_SOURCE_DIR"
+HKASK_SOURCE_DIR="$sandbox/empty-source"
+mkdir -p "$HKASK_SOURCE_DIR/$CORPUS_REGISTRY_RELATIVE"
+set +e
+out="$(install_corpus_bundles 2>&1)"
+rc=$?
+set -e
+HKASK_SOURCE_DIR="$source_dir_before"
+if [ "$rc" -ne 0 ]; then
+    fail "B23: legitimately empty registry was rejected: $out"
+fi
+
+# --- B24. A non-regular manifest is refused before publication -----------------
+write_bundle_run "$RUN_A"
+rm -rf "$corpus_home" "$registration"
+rm -f "${registration}.lock"
+mkdir -p "$registration"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B24: directory manifest returned success"
+fi
+if [ ! -d "$registration" ]; then
+    fail "B24: directory manifest was replaced"
+fi
+if [ -e "$corpus_home" ]; then
+    fail "B24: directory manifest failure reached live corpus writes"
+fi
+if [ -n "$(find "$registration" -mindepth 1 -print -quit)" ]; then
+    fail "B24: manifest temporary file was published inside the directory"
+fi
+if grep -q "installed and registered" <<<"$out"; then
+    fail "B24: directory manifest produced a success claim: $out"
+fi
+if ! grep -q "not a regular file" <<<"$out"; then
+    fail "B24: directory manifest refusal did not name the file type: $out"
+fi
+rm -rf "$registration"
+
+# --- B25. Failed JSON publication never strands a partial live artifact ------
+for failure_kind in receipt commit; do
+    write_bundle_run "$RUN_A"
+    rm -rf "$corpus_home" "$registration"
+    rm -f "${registration}.lock"
+    set +e
+    out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+    rc=$?
+    set -e
+    if [ "$rc" -ne 0 ]; then
+        fail "B25: $failure_kind fixture setup failed: $out"
+    fi
+    receipt_before=$(cat "$corpus_home/receipt.json")
+    printf 'partial' > "$corpus_home/representations-manifest.json"
+    failure_count_file="$sandbox/json-failure-count"
+    printf '0\n' > "$failure_count_file"
+    # shellcheck disable=SC2329
+    jq() {
+        local filter="${!#}" count match=false
+        if [ "$failure_kind" = "receipt" ] \
+            && [[ "$filter" == *'asset_sha256: $bundle[0].assets'* ]]; then
+            match=true
+        fi
+        if [ "$failure_kind" = "commit" ] \
+            && [[ "$filter" == *'run_id: $run_id, bundle_sha256: $bundle_sha256'* ]]; then
+            match=true
+        fi
+        if [ "$match" = true ]; then
+            count=$(cat "$failure_count_file")
+            count=$((count + 1))
+            printf '%s\n' "$count" > "$failure_count_file"
+            if [ "$count" -eq 2 ]; then
+                printf '{"schema_version":'
+                return 1
+            fi
+        fi
+        command jq "$@"
+    }
+    set +e
+    out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+    rc=$?
+    set -e
+    unset -f jq
+    if [ "$rc" -eq 0 ]; then
+        fail "B25: injected $failure_kind write failure returned success"
+    fi
+    if [ "$failure_kind" = "receipt" ] \
+        && [ "$(cat "$corpus_home/receipt.json")" != "$receipt_before" ]; then
+        fail "B25: failed receipt write damaged the prior live receipt"
+    fi
+    if [ "$failure_kind" = "commit" ] && [ -f "$corpus_home/generation-commit.json" ]; then
+        fail "B25: failed commit write left a partial live marker"
+    fi
+
+    set +e
+    out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+    rc=$?
+    set -e
+    if [ "$rc" -ne 0 ]; then
+        fail "B25: retry after failed $failure_kind write did not recover: $out"
+    fi
+    if ! jq -e . "$corpus_home/receipt.json" >/dev/null \
+        || ! jq -e . "$corpus_home/generation-commit.json" >/dev/null; then
+        fail "B25: retry after failed $failure_kind write left malformed JSON"
+    fi
+done
 
 if [ "$errors" -gt 0 ]; then
     echo "REGRESSION: $errors install-best-practice violation(s) detected." >&2

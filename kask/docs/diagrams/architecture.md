@@ -512,11 +512,11 @@ returns `None` and falls through to the default code-block renderer.
 How the agent and the Curator turn skill and tool use into durable
 improvements. It is a cybernetic feedback loop (`onto_anchor` → derived
 `cybernetic_feedback_loop`: sense → compare against a set point → act → the
-effect is sensed again). The **algedonic review** is the one evaluation
-mechanism; its second half, the **gemba walk**, is where skills are evaluated
-and proposals decided. Evaluation is separated from execution (operator ruling
-2026-09-24, Goodhart's law): executing sessions record and propose, but only
-the review records verdicts and accepts changes.
+effect is sensed again). The **`gemba-walk` skill** is the one evaluation
+mechanism; its **gemba walk** phase on the **`Gemba walk` board** is where
+skills are evaluated and proposals decided. Evaluation is separated from
+execution (operator ruling 2026-09-24, Goodhart's law): executing sessions
+record and propose, but only the review records verdicts and accepts changes.
 
 Operator rulings 2026-09-26: capture is always on and covers every agent's
 skill use; proposal authority is the operator's by default and may be granted
@@ -532,8 +532,8 @@ flowchart TD
         C[Curator classifies an issue] -->|curator_report_skill_use_issue| O3[skill_use_issue h_mem - failure_origin]
         G[Native human goal closure] -->|durable host drainer| O4[Separate findings and optional forecast projection]
     end
-    subgraph Evaluate["Evaluate - algedonic review"]
-        S[curator_status - board cards not Done, log cap] --> R[Algedonic review board - alert cards triaged in standard columns]
+    subgraph Evaluate["Evaluate - gemba-walk"]
+        S[curator_status - board cards not Done, log cap] --> R[Gemba walk board - alert cards triaged in standard columns]
         R --> W[Gemba walk - reg_query reg.skill, issue memories, proposal cards]
         W --> V[record_skill_feedback - operator verdict, Curator session only]
         FD[Feedback drift sense - outcome or operator acceptance decline] -->|skill_feedback_drift condition| R
@@ -578,7 +578,7 @@ status: VERIFIED
 | Observe | `curator_report_skill_use_issue` | `skill_use_issue:<skill>` h_mem with `failure_origin` | Curator, unprompted |
 | Observe | native `kanban_goal_close` | Retained human choice, blinded findings and optional forecast projection (D58) | human ActionChoice; host drainer |
 | Sense (S4) | `MetacognitionLoop::sense_feedback_drift` | `skill_feedback_drift:{skill_id}` on outcome/operator decline and `skill_label_validity:{skill_id}` on `outcome >= 85%` (`>= 5` spans) vs `operator_feedback <= 50%` (`>= 3` spans); delivered to the review board | automatic |
-| Evaluate | `algedonic-review` (triage, then gemba walk) | one Algedonic review board + `reg.skill.<id>.operator_feedback` | operator with Curator |
+| Evaluate | `gemba-walk` (triage, then gemba walk) | one `Gemba walk` board + `reg.skill.<id>.operator_feedback` | operator with Curator |
 | Propose | `skill-maintenance`, delegated kanban task (schema evolution), `memory_insert` / `therapy` | proposal card, kanban task, curator memory | Curator / agent |
 | Execute | same card assigned or delegated to a spawned agent | card comments and deliverables | delegated agent |
 | Verify | `kanban_task_verify` in Review | evidence on card, then Done; unverified stays open | operator or Curator under recorded grant |

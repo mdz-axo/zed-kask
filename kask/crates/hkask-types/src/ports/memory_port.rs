@@ -65,8 +65,8 @@ pub struct MemorySnippet {
     /// The text content of the memory (e.g., a chat turn, a fact, a summary).
     pub text: String,
     /// The entity key this memory was stored under (e.g. `curator:thread:{id}`).
-    /// Used by the context injector to record co-occurrence links between
-    /// entities recalled in the same context — the `connectedness` signal.
+    /// The context injector uses it to distinguish durable knowledge from
+    /// thread/goal snippets.
     pub entity: String,
     /// The memory's confidence score (0.0–1.0), decayed by time since recall.
     pub confidence: f64,

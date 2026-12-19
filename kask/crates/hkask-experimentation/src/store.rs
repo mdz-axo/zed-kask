@@ -1855,7 +1855,7 @@ impl ExperimentationStore {
                 ));
             }
         }
-        // Q4: the algedonic review is the single selection surface. An
+        // Q4: the Gemba walk is the single selection surface. An
         // affirmative resolution must name its review record; the registry
         // records the review, it does not replace it.
         if is_affirmative && algedonic_reference.is_none_or(|s| s.trim().is_empty()) {
@@ -2930,7 +2930,7 @@ mod tests {
                 ResolutionToken::Selected,
                 Some(&challenger.id),
                 &[],
-                Some("algedonic review card 7"),
+                Some("gemba walk card 7"),
                 &[],
             )
             .expect("selection");
@@ -3006,7 +3006,7 @@ mod tests {
         );
         assert_eq!(
             resolution.algedonic_reference.as_deref(),
-            Some("algedonic review card 7")
+            Some("gemba walk card 7")
         );
     }
 

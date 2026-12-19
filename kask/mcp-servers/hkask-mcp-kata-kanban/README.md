@@ -10,7 +10,7 @@ Twenty-nine registered tools (pinned against the live `tool_router()` by
 ### Board management
 | Tool | Description |
 |------|-------------|
-| `kanban_board_create` | Create a new kanban board with optional custom columns; `done_requires_verification` gates Done behind `kanban_task_verify` (stamped by convention for the reserved "Algedonic review" name) |
+| `kanban_board_create` | Create a new kanban board with optional custom columns; `done_requires_verification` gates Done behind `kanban_task_verify` (always stamped for the reserved "Gemba walk" name; the retired legacy name is refused with a teaching error) |
 | `kanban_board_list` | List all kanban boards owned by the caller, with the change counter; a board row that fails to decode is reported in `undecodable_boards`; a board whose Done column is reachable only through `kanban_task_verify` carries `done_requires_verification: true` |
 | `kanban_board_update` | Rename a kanban board (owner only); the name is the board's addressing key |
 | `kanban_board_delete` | Delete a kanban board and all its tasks |
@@ -25,7 +25,7 @@ Twenty-nine registered tools (pinned against the live `tool_router()` by
 | `kanban_task_create` | Create a new task on a kanban board; `advances` cites the goal criteria the task serves (validated against the goal, captured as documentation) |
 | `kanban_task_update` | Update editable fields on a task (title, description, criteria, priority, labels, `advances` citations); only the task owner can edit |
 | `kanban_task_list` | List tasks on a kanban board, optionally filtered by status; `view=compact` returns token-frugal one-struct summaries with Done capped at 20 and operator-reserved tasks skipped, both disclosed by count |
-| `kanban_task_move` | Move a task to a new column (status transition); on verification-gated boards (e.g. the Algedonic review board), Done is reachable only via `kanban_task_verify` |
+| `kanban_task_move` | Move a task to a new column (status transition); on verification-gated boards (e.g. the Gemba walk board), Done is reachable only via `kanban_task_verify` |
 | `kanban_task_assign` | Claim an unassigned task as the authenticated caller (no arbitrary-agent assignment; the caller's identity is the assignee) |
 | `kanban_task_claim_next` | Pull the next claimable task: one transaction assigns the caller and moves the oldest unassigned Ready task to In Progress, skipping operator-reserved tasks and honoring the In Progress WIP limit (replay-protected by an optional idempotency key) |
 | `kanban_task_verify` | Record caller-supplied task-owner verification evidence for a Review task and move it to Done (criteria guide work but do not gate completion). The evidence is not a native human acceptance; goal closure carries that authority separately. |

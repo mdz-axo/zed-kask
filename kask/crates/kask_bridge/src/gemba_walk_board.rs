@@ -1,11 +1,13 @@
-//! Algedonic alerts on the operator's existing kanban board.
+//! Algedonic alerts on the operator's Gemba walk kanban board.
 //! Dispatch stays on the governed panel tool channel; the kanban service owns
 //! storage, transitions and verification.
 
 use std::sync::Arc;
 
-pub use hkask_ipc_wire::kanban_wire::ALGEDONIC_BOARD_NAME;
-use hkask_ipc_wire::kanban_wire::{KANBAN_SERVER_NAME, KANBAN_TASK_MOVE_TOOL};
+pub use hkask_ipc_wire::kanban_wire::GEMBA_WALK_BOARD_NAME;
+use hkask_ipc_wire::kanban_wire::{
+    KANBAN_SERVER_NAME, KANBAN_TASK_MOVE_TOOL, is_gemba_walk_board_name,
+};
 use hkask_regulation::{
     AlertDeliveryOutcome, AlertEscalationSink, AlertPersistError, ObservedOutcome,
     OpenConditionCard, OutcomeEvidence, OutcomeObservation, OutcomeProbe, Reconciliation, Signal,
@@ -50,13 +52,12 @@ struct TrackedCard {
 
 pub struct BoardAlertEscalationSink {
     invoker: Arc<dyn ToolInvoker>,
-    /// The resolved review-board id, cached after its first resolution: the
-    /// board is created once (idempotency key) and its id is stable, so the
-    /// per-call re-resolution below was pure waste — the regulation loop's
-    /// 10s sensing ticks made it 7,245 `kanban_board_list` calls/day against
-    /// ~300 real agent calls (measured 2026-09-30). Reset by
-    /// `list_board_tasks` when a fetch fails, so a deleted board re-resolves
-    /// (and re-creates) on the next call instead of erroring until restart.
+    /// The resolved review-board id, cached after its first resolution. The
+    /// kanban service refuses duplicate review identities at its write boundary,
+    /// so the cached id remains unique; first resolution and fetch-failure
+    /// recovery still re-read the board set and fail closed on any duplicate
+    /// already present. Reset by `list_board_tasks` when a fetch fails, so a
+    /// deleted board re-resolves (and re-creates) on the next call.
     board_id: tokio::sync::Mutex<Option<String>>,
     /// Last successful recovery reconciliation. `None` forces the next
     /// call to run: startup, a failed read or recovery write, a new alert,
@@ -106,11 +107,11 @@ impl BoardAlertEscalationSink {
             .ok_or_else(|| "kanban_board_list: missing boards".to_string())?;
         let mut matching = entries
             .iter()
-            .filter(|board| board["name"] == ALGEDONIC_BOARD_NAME);
+            .filter(|board| board["name"].as_str().is_some_and(is_gemba_walk_board_name));
         let id = if let Some(board) = matching.next() {
             if matching.next().is_some() {
                 return Err(
-                    "kanban_board_list: multiple Algedonic review boards; cannot choose a worklist"
+                    "kanban_board_list: multiple Gemba walk identities (canonical or legacy-named); cannot choose a worklist"
                         .into(),
                 );
             }
@@ -124,7 +125,7 @@ impl BoardAlertEscalationSink {
                     "kanban_board_create",
                     // First-use status reads and alerts may race. The kanban
                     // service atomically reserves this key across both callers.
-                    json!({ "name": ALGEDONIC_BOARD_NAME, "done_requires_verification": true, "idempotency_key": "algedonic-review-board" }),
+                    json!({ "name": GEMBA_WALK_BOARD_NAME, "done_requires_verification": true, "idempotency_key": "gemba-walk-board" }),
                 )
                 .await?;
             created["board_id"]
@@ -136,7 +137,7 @@ impl BoardAlertEscalationSink {
         Ok(id)
     }
 
-    /// Fetch the algedonic board's task list — the one fetch both consumers
+    /// Fetch the Gemba walk board's task list — the one fetch both consumers
     /// (`open_cards`, `awaiting_review_count`) read. A failed fetch resets
     /// the cached board id: the board may have been deleted, and the next
     /// call must re-resolve (and re-create) it rather than erroring until
@@ -367,13 +368,12 @@ impl BoardAlertEscalationSink {
                     outcome: Some(ObservedOutcome::Verified),
                     card_task_id: Some(task_id.clone()),
                     evidence: OutcomeEvidence {
-                        source: "algedonic_review_card".to_string(),
+                        source: "gemba_walk_card".to_string(),
                         card_task_id: Some(task_id.clone()),
                         card_status: Some("done".to_string()),
                         observed_at: now,
-                        detail:
-                            "card reached Done on the verification-gated Algedonic review board"
-                                .to_string(),
+                        detail: "card reached Done on the verification-gated Gemba walk board"
+                            .to_string(),
                     },
                 },
                 Some(card) => {
@@ -385,7 +385,7 @@ impl BoardAlertEscalationSink {
                         outcome: None,
                         card_task_id: Some(task_id.clone()),
                         evidence: OutcomeEvidence {
-                            source: "algedonic_review_card".to_string(),
+                            source: "gemba_walk_card".to_string(),
                             card_task_id: Some(task_id.clone()),
                             card_status: Some(card.status.as_str().to_string()),
                             observed_at: now,
@@ -405,13 +405,12 @@ impl BoardAlertEscalationSink {
                         outcome: Some(ObservedOutcome::Unknown),
                         card_task_id: Some(task_id.clone()),
                         evidence: OutcomeEvidence {
-                            source: "algedonic_review_card".to_string(),
+                            source: "gemba_walk_card".to_string(),
                             card_task_id: Some(task_id.clone()),
                             card_status: None,
                             observed_at: now,
-                            detail:
-                                "bound card absent from a successfully-read Algedonic review board"
-                                    .to_string(),
+                            detail: "bound card absent from a successfully-read Gemba walk board"
+                                .to_string(),
                         },
                     }
                 }
@@ -577,6 +576,7 @@ impl AlertEscalationSink for BoardAlertEscalationSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hkask_ipc_wire::kanban_wire::LEGACY_ALGEDONIC_REVIEW_BOARD_NAME;
     use hkask_tool_invoker::InvokeError;
     use std::sync::Mutex;
 
@@ -632,7 +632,7 @@ mod tests {
     }
 
     fn board() -> Value {
-        json!({ "boards": [{ "board_id": "b", "name": ALGEDONIC_BOARD_NAME }] })
+        json!({ "boards": [{ "board_id": "b", "name": GEMBA_WALK_BOARD_NAME }] })
     }
 
     fn outcome_condition_task(task_id: &str, status: &str, condition: &str) -> Value {
@@ -695,10 +695,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn duplicate_review_board_names_fail_instead_of_splitting_the_worklist() {
+    async fn existing_legacy_board_is_reused_without_creating_a_duplicate() {
+        let recorder = Recorder::with_replies(vec![
+            json!({ "boards": [{ "board_id": "legacy", "name": LEGACY_ALGEDONIC_REVIEW_BOARD_NAME }] }),
+            json!({ "tasks": [] }),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder.clone());
+        assert_eq!(
+            sink.awaiting_review_count()
+                .await
+                .expect("legacy board read"),
+            0
+        );
+        assert_eq!(
+            recorder.names(),
+            ["kanban_board_list", "kanban_task_list"],
+            "a legacy record satisfies lookup; no canonical create is issued"
+        );
+        assert_eq!(
+            recorder.calls.lock().expect("calls")[1].1["board_id"],
+            "legacy"
+        );
+    }
+
+    #[tokio::test]
+    async fn duplicate_gemba_walk_identities_fail_instead_of_splitting_the_worklist() {
         let recorder = Recorder::with_replies(vec![json!({ "boards": [
-            { "board_id": "b1", "name": ALGEDONIC_BOARD_NAME },
-            { "board_id": "b2", "name": ALGEDONIC_BOARD_NAME },
+            { "board_id": "b1", "name": GEMBA_WALK_BOARD_NAME },
+            { "board_id": "b2", "name": LEGACY_ALGEDONIC_REVIEW_BOARD_NAME },
         ] })]);
         let sink = BoardAlertEscalationSink::new(recorder.clone());
         assert!(sink.awaiting_review_count().await.is_err());
@@ -732,7 +756,7 @@ mod tests {
         );
         assert_eq!(
             recorder.calls.lock().expect("calls")[1].1["idempotency_key"],
-            "algedonic-review-board"
+            "gemba-walk-board"
         );
     }
 

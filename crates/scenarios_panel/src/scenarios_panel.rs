@@ -448,6 +448,8 @@ impl ScenariosPanel {
         };
         let generation = self.selection_generation.get();
         let Some(invoker) = shared_tool_invoker() else {
+            self.fetch_error = Some("MCP tool invoker unavailable".into());
+            cx.notify();
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -529,6 +531,8 @@ impl ScenariosPanel {
     fn fetch_linked_board_tasks(&mut self, board_id: String, cx: &mut Context<Self>) {
         let generation = self.selection_generation.get();
         let Some(invoker) = shared_tool_invoker() else {
+            self.fetch_error = Some("MCP tool invoker unavailable".into());
+            cx.notify();
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -828,6 +832,10 @@ impl ScenariosPanel {
         on_success: impl FnOnce(&mut Self, &mut Context<Self>, &str) + Send + 'static,
     ) {
         let Some(invoker) = shared_tool_invoker() else {
+            self.submitting = false;
+            self.mutation_error =
+                Some(format!("{error_prefix}: {}", hkask_tool_invoker::NOT_WIRED_MESSAGE).into());
+            cx.notify();
             return;
         };
         let mutation_generation = self.mutation_generation.bump();
@@ -1843,6 +1851,8 @@ impl ScenariosPanel {
             return;
         };
         let Some(invoker) = shared_tool_invoker() else {
+            self.mutation_error = Some("MCP tool invoker unavailable".into());
+            cx.notify();
             return;
         };
         let generation = self.selection_generation.get();

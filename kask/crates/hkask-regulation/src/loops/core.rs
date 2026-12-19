@@ -105,7 +105,7 @@ pub enum TriggerOrigin {
     /// that needs a person AND a model that obliges (prompted).
     /// Distinct from `Manual` (operator-initiated): `Prompted` is
     /// model-initiated, the human gates rather than drives. Example:
-    /// `algedonic-review` step 4 (ACT — Execute operator decisions) — the
+    /// `gemba-walk` step 4 (ACT — Execute operator decisions) — the
     /// skill presents the triage, the operator confirms each resolve/dismiss.
     /// The `skill_id` is tracked in the skill execution context, not here
     /// (keeping this enum `Copy` for `LoopMetrics`).
@@ -571,7 +571,7 @@ impl LoopView {
 /// executor. Without this registry, a new `Manual`/`Prompted` stage has no
 /// enforced door; the mapping is implicit (in the skill body), not declared.
 ///
-/// Example: `(Prompted, "algedonic_review_act")` maps to
+/// Example: `(Prompted, "gemba_walk_act")` maps to
 /// `["kanban_task_verify"]` — an authorized reviewer records the
 /// observation as verification evidence on the board.
 #[derive(Debug, Clone, Default)]

@@ -33,7 +33,7 @@ Context: {{ context | default({}) | tojson }}
    - The improvement procedure is itself implemented within the current scaffolding (self-referential: Σ_{t+1} = ℐ_{Σ_t}(Σ_t; 𝒮_t)).
    - Methods: AlphaEvolve (evolutionary), ShinkaEvolve (exploration-exploitation balanced), ADAS (search), Self-Taught Optimizer (recursive), Agent Symbolic Learning (symbolic backprop), Gödel Agent (monkey patching), Darwin Gödel Machine (archive-based open-ended evolution), Live-SWE-Agent (runtime self-evolution).
 
-3. **Produce a candidate, not an update**: Σ~_{t+1} is a candidate. The verifier's checks (functional correctness, tool permission boundaries, robustness to random state perturbations) become evidence in the proposal; the configuration in use stays Σ_t until the operator accepts the proposal in the algedonic review.
+3. **Produce a candidate, not an update**: Σ~_{t+1} is a candidate. The verifier's checks (functional correctness, tool permission boundaries, robustness to random state perturbations) become evidence in the proposal; the configuration in use stays Σ_t until the operator accepts the proposal in the gemba walk.
    - The paper requires: "a self-improving agent should be conceptualized as untrusted code executing in a protected runtime environment" (§9.1). Here the executing session is that untrusted code: it proposes, it does not apply.
 
 4. **Keep the candidate reversible**: express it as a diff against Σ_t so the review can see exactly what would change.

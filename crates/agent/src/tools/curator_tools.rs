@@ -274,7 +274,7 @@ pub struct CuratorStatusOutput {
     pub status: String,
     /// Alerts the metacognition loop raised in its most recent cycle only.
     pub escalation_count: Option<usize>,
-    /// Cards on the Algedonic review board not yet Done. `None` when the
+    /// Cards on the Gemba walk board not yet Done. `None` when the
     /// governed board reader cannot deliver a count — unknown, never 0.
     #[serde(default)]
     pub pending_escalations: Option<usize>,
@@ -807,11 +807,11 @@ mod status_snapshot_tests {
     fn status_labels_cycle_alerts_and_review_backlog_separately() {
         let text = rendered(Some(1), Some(5));
         assert!(text.contains("New Alerts (latest cycle): 1\n"));
-        assert!(text.contains("Algedonic Review Cards Not Done: 5\n"));
+        assert!(text.contains("Gemba walk Cards Not Done: 5\n"));
         assert!(!text.contains("\nEscalations: "));
 
         let unknown = rendered(Some(0), None);
-        assert!(unknown.contains("Algedonic Review Cards Not Done: unknown (board not readable)"));
+        assert!(unknown.contains("Gemba walk Cards Not Done: unknown (board not readable)"));
     }
 
     /// The status output carries the native-first drift reading — the
@@ -1266,7 +1266,7 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
             "Curator Status: {}\n\
              Regulation Enabled: {}\n\
              New Alerts (latest cycle): {}\n\
-             Algedonic Review Cards Not Done: {}\n\
+             Gemba walk Cards Not Done: {}\n\
              Critical Alerts: {}\n\
              Variety Deficit: {}\n\
              Editor Memory Store: {}\n\
@@ -1322,7 +1322,7 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
             match (output.alert_log_count, output.alert_log_cap) {
                 (Some(count), Some(cap)) => {
                     let suffix = if output.alert_log_approaching_cap == Some(true) {
-                        " — APPROACHING CAP, run algedonic-review"
+                        " — APPROACHING CAP, run gemba-walk"
                     } else {
                         ""
                     };
@@ -1461,7 +1461,7 @@ fn curator_directive_sink() -> Option<Arc<dyn CuratorDirectiveSink>> {
 /// agent crate can use it without depending on `hkask-regulation`.
 ///
 /// This is a separate, explicit log-maintenance operation, not a step in
-/// algedonic review. The in-memory log self-evicts; clearing it can discard
+/// gemba walk. The in-memory log self-evicts; clearing it can discard
 /// diagnostic history and never verifies a board card.
 ///
 /// Methods are async because the `RegulationLedger` is behind a
@@ -1482,7 +1482,7 @@ pub trait AlgedonicLogSink: Send + Sync {
     /// Clear ALL alerts from the in-memory log, including Critical alerts.
     /// Use with caution — this loses live signals. The operator should only
     /// call this only for a separately authorized log reset, not to complete
-    /// algedonic review.
+    /// gemba walk.
     ///
     /// Returns `Ok(cleared_count)` where `cleared_count` is the number of
     /// alerts removed.

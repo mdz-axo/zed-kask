@@ -1,9 +1,9 @@
 ---
 name: skill-maintenance
 core: true
-description: "Maintain existing skills: validate canonical SKILL.md instructions and companion .j2 templates, audit staleness, and compare distinct skill designs on fixed tasks, filing the result as a proposal for the operator's algedonic review."
+description: "Maintain existing skills: validate canonical SKILL.md instructions and companion .j2 templates, audit staleness, and compare distinct skill designs on fixed tasks, filing the result as a proposal for the operator's gemba walk."
 audience: platform
-dependencies: [algedonic-review]
+dependencies: [gemba-walk]
 ---
 
 # Skill Maintenance
@@ -36,7 +36,7 @@ The agent reads the SKILL.md, follows its instructions, and calls tools
 
 ## Reference models
 
-Fagan, "Design and code inspections to reduce errors in program development," IBM Systems Journal 15(3) (1976) — the audit method's spine: defect detection separated from correction (the audit finds and scores; the score is advisory; deletion and deprecation belong to the operator), severity classification (critical/high/medium/low), and follow-up verification (an accepted proposal is applied by a delegated agent and done only when verified). The inspection is a three-role discipline — author, inspector, follow-up verifier; a decoupled critic (an agent that neither designed nor edits nor judges acceptance) is the inspector role. Goodhart's law (`onto_anchor` → derived `goodharts_law`, operator ruling 2026-09-24) governs the evaluation separation: the session that designed a candidate cannot also be the judge that accepts it. The optimize loop copies Deming's PDCA; the S13 condition vocabulary follows Toyota Kata (Rother). The check set S1–S15/T1–T5, the Algedonic board, the gemba walk, and the proposal-card workflow are project machinery — unanchored, labeled as such.
+Fagan, "Design and code inspections to reduce errors in program development," IBM Systems Journal 15(3) (1976) — the audit method's spine: defect detection separated from correction (the audit finds and scores; the score is advisory; deletion and deprecation belong to the operator), severity classification (critical/high/medium/low), and follow-up verification (an accepted proposal is applied by a delegated agent and done only when verified). The inspection is a three-role discipline — author, inspector, follow-up verifier; a decoupled critic (an agent that neither designed nor edits nor judges acceptance) is the inspector role. Goodhart's law (`onto_anchor` → derived `goodharts_law`, operator ruling 2026-09-24) governs the evaluation separation: the session that designed a candidate cannot also be the judge that accepts it. The optimize loop is a project PDCA adaptation; the S13 condition vocabulary follows Toyota Kata (Rother). It is not Deming's PDSA: the Deming Institute explicitly distinguishes Study from Check (https://deming.org/explore/pdsa/). The check set S1–S15/T1–T5, the Gemba walk board and the proposal-card workflow are project machinery — unanchored, labeled as such.
 
 ## Initial and target condition
 
@@ -229,13 +229,44 @@ Fagan, "Design and code inspections to reduce errors in program development," IB
      ```
 3. Include specific evidence for any fail results (file path, line number).
 4. Provide actionable fix suggestions for any failures.
-5. Respond with a JSON object containing validation results and fix suggestions.
+5. Read `gemba-walk`'s **Skill-change evidence contract** section (load via `skill`; do not start a walk); use its evidence
+   classes and statuses for validation observations, not a blanket pass.
+   For material-change proposals, carry all three forms through the
+   Proposal card handoff below; do not infer deployment or acceptance.
+6. Compute `overall` with `lisp_eval` gate **`SM-status`**, after SM-2.
+   Project `evaluated_checks` and `statuses` from the same
+   `validation_results` array with `jq` (`map(.check)` and `map(.status)`);
+   `checks_complete` is SM-2's actual boolean result, never model-typed.
+   The reducer computes status only, not whether the evidence is true:
+   - form: `(begin (define allowed (list "pass" "fail" "unknown" "blocked" "not_run")) (define valid (lambda (xs) (if (is_null xs) true (and (stringp (car xs)) (member (car xs) allowed) (valid (cdr xs)))))) (if (not (and (eq checks_complete true) (listp statuses) (= (length statuses) 20) (valid statuses))) "unknown" (cond ((member "fail" statuses) "fail") ((member "blocked" statuses) "blocked") ((member "unknown" statuses) "unknown") ((member "not_run" statuses) "not_run") (t "pass"))))`
+   - env:
+     ```json
+     {
+       "checks_complete": "<replace with the boolean returned by SM-2>",
+       "statuses": ["<replace with jq's complete status array from those same rows>"]
+     }
+     ```
+   - receipts:
+     ```lisp-receipts
+     {"gate":"SM-status","case":"all-pass","env":{"checks_complete":true,"statuses":["pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"pass"}
+     {"gate":"SM-status","case":"failure-dominates","env":{"checks_complete":true,"statuses":["fail","blocked","unknown","not_run","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"fail"}
+     {"gate":"SM-status","case":"blocked-dominates-unknown","env":{"checks_complete":true,"statuses":["blocked","unknown","not_run","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"blocked"}
+     {"gate":"SM-status","case":"unknown-not-pass","env":{"checks_complete":true,"statuses":["unknown","not_run","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"unknown"}
+     {"gate":"SM-status","case":"not-run-not-pass","env":{"checks_complete":true,"statuses":["not_run","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"not_run"}
+     {"gate":"SM-status","case":"incomplete-ids-not-pass","env":{"checks_complete":false,"statuses":["pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"unknown"}
+     {"gate":"SM-status","case":"invalid-status","env":{"checks_complete":true,"statuses":["unverified","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass","pass"]},"expected":"unknown"}
+     {"gate":"SM-status","case":"null-statuses","env":{"checks_complete":true,"statuses":null},"expected":"unknown"}
+     {"gate":"SM-status","case":"missing-rows","env":{"checks_complete":true,"statuses":[]},"expected":"unknown"}
+     ```
+7. Respond with the validation rows, actionable fixes and tool-derived overall
+   status. A non-pass result reports the named gaps; it does not stop other
+   authorized work or imply human rejection. Missing evidence is never pass.
 
 ### skill-maintenance-audit
 
 0. **Predict before auditing (calibration, P).** From the skill's size, age of last edit (`git log -1 --format=%cs -- .agents/skills/<name>/SKILL.md`) and template count alone, state the expected number of distinct verified defects per severity and the expected band, with one sentence of basis. Record before reading the body; step 5 reconciles.
 1. Read `.agents/skills/<name>/SKILL.md` as the canonical process; if it is missing, report that as a critical loss of the skill. Inspect only the `.j2` templates the body references under `kask/registry/templates/<name>/`. Manifests do not dispatch skills and must not supply health penalties, retirements, or a substitute for a missing SKILL.md.
-2. Confirm each signal against the actual tree and live tool surface, citing file:line (or the expected path and directory listing for a missing file): missing SKILL.md; removed/nonexistent tool references; referenced templates that are missing or unreachable; removed manifest-dispatch vocabulary used as instructions (not historical quotations or live `render_template` parameters); missing Constraints; vague instructions with no actionable tool steps; malformed `[inference]` headers or more than one `[inference]` block (per T4); a skill that creates temporary state (kanban boards, scratch or `/tmp` files, jobs) with no step that deletes it or lists what it deliberately keeps (medium; `kask/docs/architecture/standardized-artifact-storage.md` Cleanup rule); a skill that names an artifacts folder after a UUID, hash or random run id instead of a readable `{YYYY-MM-DD}-{subject}` name (medium; same document, Readable names rule); **rubric label-validity drift** (high; Sadi et al. 2026 / `Notes on Architectural Grounding` Implication 16: check whether rubric/gate labels still mean what their categories say, not merely whether internal checks agree or pass); or a concrete contradiction with the runtime or project constraints. Do not penalize speculative or unverified claims. Keep real broken references and malformed templates as findings. When `outcome` and `operator_feedback` counts are available for the audited skill, compute the divergence check deterministically via `lisp_eval` gate **`SM-LV-1`** (exact integer cross-multiplication; inclusive bounds `outcome_rate >= out_floor_pct%` and `op_accept_rate <= op_ceiling_pct%`; Curator S4's live defaults are `label_validity_min_outcome_samples = 5` and `label_validity_min_operator_samples = 3`, so pass `min_samples: 3` at gemba-walk cadence once `outcome_total >= 5`):
+2. Confirm each signal against the actual tree and live tool surface, citing file:line (or the expected path and directory listing for a missing file): missing SKILL.md; removed/nonexistent tool references; referenced templates that are missing or unreachable; removed manifest-dispatch vocabulary used as instructions (not historical quotations or live `render_template` parameters); missing Constraints; vague instructions with no actionable tool steps; malformed `[inference]` headers or more than one `[inference]` block (per T4); a skill that creates temporary state (kanban boards, scratch or `/tmp` files, jobs) with no step that deletes it or lists what it deliberately keeps (medium; `kask/docs/architecture/standardized-artifact-storage.md` Cleanup rule); a skill that names an artifacts folder after a UUID, hash or random run id instead of a readable `{YYYY-MM-DD}-{subject}` name (medium; same document, Readable names rule); an unreferenced companion file or runtime residue under `.agents/skills/` (medium; `kask/scripts/check-skill-artifact-hygiene.sh`); run output outside the effective artifacts tree (medium; direct read-only directory/file evidence at the known wrong locations — the layout audit scans only beneath the resolved root and cannot see outside it), or a run directory without `manifest.json` (medium; `kask/scripts/audit/zk-data-layout-audit.sh`; report historical missing manifests, never invent them); **rubric label-validity drift** (high; Sadi et al. 2026 / `Notes on Architectural Grounding` Implication 16: check whether rubric/gate labels still mean what their categories say, not merely whether internal checks agree or pass); or a concrete contradiction with the runtime or project constraints. Do not penalize speculative or unverified claims. Keep real broken references and malformed templates as findings. When `outcome` and `operator_feedback` counts are available for the audited skill, compute the divergence check deterministically via `lisp_eval` gate **`SM-LV-1`** (exact integer cross-multiplication; inclusive bounds `outcome_rate >= out_floor_pct%` and `op_accept_rate <= op_ceiling_pct%`; Curator S4's live defaults are `label_validity_min_outcome_samples = 5` and `label_validity_min_operator_samples = 3`, so pass `min_samples: 3` at gemba-walk cadence once `outcome_total >= 5`):
    - form: `(if (not (and (numberp outcome_pass) (numberp outcome_total) (numberp op_accept) (numberp op_total) (numberp min_samples) (numberp out_floor_pct) (numberp op_ceiling_pct) (>= outcome_pass 0) (>= outcome_total 0) (<= outcome_pass outcome_total) (>= op_accept 0) (>= op_total 0) (<= op_accept op_total) (>= min_samples 1) (>= out_floor_pct 0) (<= out_floor_pct 100) (>= op_ceiling_pct 0) (<= op_ceiling_pct 100))) "invalid_inputs" (if (or (< outcome_total min_samples) (< op_total min_samples)) (list (list "status" "insufficient_samples") (list "outcome_n" outcome_total) (list "op_n" op_total)) (let ((out_high (>= (* outcome_pass 100) (* out_floor_pct outcome_total))) (op_low (<= (* op_accept 100) (* op_ceiling_pct op_total)))) (list (list "status" (if (and out_high op_low) "label_validity_divergence" "within_band")) (list "outcome_high_flag" out_high) (list "op_low_flag" op_low) (list "outcome_n" outcome_total) (list "op_n" op_total)))))`
    - env: `{ "outcome_pass": <int>, "outcome_total": <int>, "op_accept": <int>, "op_total": <int>, "min_samples": <int>, "out_floor_pct": <0-100>, "op_ceiling_pct": <0-100> }`
    - receipts:
@@ -262,20 +293,26 @@ Fagan, "Design and code inspections to reduce errors in program development," IB
 
 ### Proposal card handoff (all proposal-producing phases)
 
-File through `algedonic-review` **Proposal intake**, which owns board
+File through `gemba-walk` **Proposal intake**, which owns board
 lookup/creation, the shared board idempotency key, required card fields,
 attachments, the returned card ID, and blocked-filing behavior. Keep that card
 ID as the proposal reference and as `algedonic_reference` when a later
 `selection_record` carries the operator's verdict. This skill's card content is
-the target, full diff, predeclared tasks, measured before/after (or
-`unverified`), verification criteria and open falsifiers. An explicit operator
+the target, full diff, predeclared tasks, measured outcomes (or
+`unverified`), verification criteria and open falsifiers, with the three
+shared forms in `gemba-walk`'s **Skill-change evidence contract** section (load via `skill`; do not start a walk). Read that
+contract for evidence classes, read/write identity and stable-tree/cleanup
+receipts; attach them to this same card, not a second queue. Each follow-up
+stage produces or rechecks its own evidence. A design-only instruction
+repair may be proposed with efficacy explicitly unmeasured; this does not
+select a candidate or bypass the experimentation path for comparisons. An explicit operator
 direction may re-target the filing (for example, a program's gate reports
 replacing the card for its duration); agent-invented fallbacks remain
 forbidden.
 
 ### skill-maintenance-optimize — Plan → Do → Check → Act (proposal only)
 
-This loop runs within one session and ends in a **proposal card**, never an applied change or a verdict. Skill evaluation belongs to the operator in `algedonic-review`'s gemba walk (operator ruling 2026-09-24; Goodhart's law): the session that designed a candidate cannot also be the judge that accepts it.
+This loop runs within one session and ends in a **proposal card**, never an applied change or a verdict. Skill evaluation belongs to the operator in the `gemba-walk` review (operator ruling 2026-09-24; Goodhart's law): the session that designed a candidate cannot also be the judge that accepts it.
 
 **Registry routing (repair plan §P8.3 — the single record path).** A fixed-task comparison is an experiment: render `experimentation/experiment-protocol` and declare it with `experiment_propose` (layer `skill`; genotype_refs the compared SKILL.md and its companion `.j2` templates together — the composite genotype, §P8.7-Q2; eval_set the predeclared fixed tasks; fitness_fn the chosen measures; noise_band the declared cost band; prediction the expected winner with confidence; budget the run budget; experiment_key a stable comparison key); register every candidate — the baseline included — with `variant_register` (parent lineage where a candidate derives from another); record each candidate's measured results with `fitness_record` (runs the recorded harness report references — never simulated). Record the outcome with `selection_record` when the operator's card verdict is known — verdict `selected` with the proposed candidate on acceptance, `rejected` with reasons otherwise, `algedonic_reference` the card ID; the deciding session writes it, and a session that files and exits without a verdict leaves the experiment `running`.
 
@@ -283,13 +320,13 @@ This loop runs within one session and ends in a **proposal card**, never an appl
 2. **Do:** Render `skill-maintenance-optimize` to lay out at most four genuinely different candidates: unchanged baseline, surgical repair, remove/merge/simplify, and replacement of the process architecture. Permit elimination of a template, reallocation of responsibilities or a new skill boundary if the task justifies it; preserve only externally required contracts. Record why a candidate class is inapplicable rather than forcing a change. For .j2 reasoning defects, run the template-goal audit below on the template as a leaf; the optimize loop owns SKILL.md changes and integration. A template-contract change lands with its live render pin — a render on known inputs asserting the changed behavior, its counts checked against hand-computed expectations — and the corpus suites green; the pin is a step of this Do phase, not a precedent. Do not use a legacy manifest as the process specification.
 3. **Check (measure, do not judge):** Run baseline and candidate implementations against the **same** tasks and evaluator when a deterministic harness can run them; validate S1–S15/T1–T5 and render reachability for every finalist. Call `lisp_eval` to reconcile task IDs, run counts, arithmetic and hard-gate results from recorded data; retain measured run evidence with the proposal card (attach existing harness artifacts using `kanban_task_add_deliverable` when applicable). A self-scored answer, static template overlap, or a green structural check is not evidence of improved task outcomes. Missing runs and unavailable harnesses are `unverified`, never wins.
 4. **Formal gate when applicable:** Invoke `lean-prover` only if a candidate depends on a precisely stated finite decision rule or safety invariant whose proof changes the choice (e.g. no unapproved write transition). State assumptions, compile the exact declaration in the pinned Lean version, inspect `#print axioms` and negative controls, and test that the production decision rule matches the model. Lean cannot prove semantic quality or an absolute optimum. If no such obligation exists, record `not applicable`; if needed but uncheckable, record `unverified`.
-5. **Act (card or drop):** A candidate that satisfies hard constraints and has measured evidence becomes a proposal card using the Proposal card handoff above. Give it a title naming the skill and change, and a description containing the full diff, predeclared tasks, measured before/after (or `unverified`), verification criteria and open falsifiers. Attach existing harness artifacts with `kanban_task_add_deliverable` when relevant. Keep the returned card ID as the proposal reference. Otherwise drop the candidate and keep the baseline. For a new falsifier, revise the design and rerun the same held-out cases at most once in this session. Do not edit the SKILL.md, record a verdict, or claim an improvement in this session. The proposal is decided in the gemba walk by the operator, or by the Curator under an operator grant; an accepted proposal is applied by a delegated agent and is done only when verified (`algedonic-review`, Proposal authority and done).
+5. **Act (card or drop):** A candidate that satisfies hard constraints and has measured evidence becomes a proposal card using the Proposal card handoff above. Give it a title naming the skill and change, and a description containing the full diff, predeclared tasks, measured before/after (or `unverified`), verification criteria and open falsifiers. Attach existing harness artifacts with `kanban_task_add_deliverable` when relevant. Keep the returned card ID as the proposal reference. Otherwise drop the candidate and keep the baseline. For a new falsifier, revise the design and rerun the same held-out cases at most once in this session. Do not edit the SKILL.md, record a verdict, or claim an improvement in this session. The proposal is decided in the gemba walk by the operator, or by the Curator under an operator grant; an accepted proposal is applied by a delegated agent and is done only when verified (`gemba-walk`, Proposal authority and done).
 
 ### skill-maintenance template-goal audit (formerly template-logic audit, formerly skill-logic-audit)
 
 Audits one `.j2` template's logic against its `{# goal: ... #}` annotation and the SKILL.md phase that invokes it, and files a comparison-backed proposal (folded back in 2026-09-25; it was split out 2026-08-14). A template is a step-leaf: its goal must serve the invoking phase, its inputs must match what that phase passes, and its outputs must feed the phase that consumes them. SKILL.md bodies are not targets here — they go through `skill-maintenance-optimize`. A legacy `manifest.yaml` is inert: audit only its stated textual goal, when explicitly asked.
 
-**D/P labelling.** Goal loading, case/candidate reconciliation and hard-gate counts are D (`read_file`, `lisp_eval`, recorded harness outputs). Critique and candidate design are P: `logic-critique-template` is critiqued by the separate `logic-critique-critique` render, and candidates by the fixed-case comparison. The operator judges in the algedonic review (Goodhart's law, `onto_anchor` → derived `goodharts_law`).
+**D/P labelling.** Goal loading, case/candidate reconciliation and hard-gate counts are D (`read_file`, `lisp_eval`, recorded harness outputs). Critique and candidate design are P: `logic-critique-template` is critiqued by the separate `logic-critique-critique` render, and candidates by the fixed-case comparison. The operator judges in the gemba walk (Goodhart's law, `onto_anchor` → derived `goodharts_law`).
 
 1. **Plan — load the goal (`SM-1`, D).** `read_file` the target `.j2` template, extract its goal text with `terminal` (the form cannot slice strings; this jq is the extractor, saved verbatim as `goal.jq`): `jq -R -s -f goal.jq <template>` where `goal.jq` is
 
@@ -329,7 +366,7 @@ Validate both directions: render `skill-maintenance/skill-maintenance-validate` 
 | `logic-compose-proposal.j2` | Template-goal audit: compose the comparison-backed diff for a proposal card, or keep the baseline. |
 | `skill-maintenance-validate.j2` | Validate a skill or all skills against S1–S15 / T1–T5 with per-check evidence and fix suggestions. |
 | `skill-maintenance-audit.j2` | SKILL.md-first staleness audit: verified dead tools, missing referenced templates, removed dispatch vocabulary, vague instructions, malformed templates; traceable health penalties and advisory recommendations. |
-| `skill-maintenance-optimize.j2` | Compare distinct SKILL.md and companion-template architectures on fixed task outcomes, hard constraints and regressions, and package the measured comparison as a proposal for the operator's algedonic review; never select or apply a winner. |
+| `skill-maintenance-optimize.j2` | Compare distinct SKILL.md and companion-template architectures on fixed task outcomes, hard constraints and regressions, and package the measured comparison as a proposal for the operator's gemba walk; never select or apply a winner. |
 
 To render a template, call the `render_template` tool with the template ref (e.g., `skill-maintenance/skill-maintenance-validate`) and a context object with the required variables.
 
@@ -428,7 +465,7 @@ Copyable `render_template` context blocks (field names and types from each templ
   whose change cadence is quarterly or annual, not weekly or monthly.
 - Core skills (`core: true`) must have names in `CORE_SKILL_NAMES`.
 - Material SKILL.md process changes are never self-accepted. This skill
-  files them as cards on **Algedonic review**; the operator
+  files them as cards on **Gemba walk**; the operator
   accepts or rejects them in the gemba walk on that board, where the
   verdict is recorded. Measurements travel with the proposal as evidence;
   where no harness could run, the proposal says **unverified**.
