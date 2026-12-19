@@ -213,6 +213,11 @@ impl From<hkask_storage::HMemError> for McpToolError {
             hkask_storage::HMemError::Untagged { .. } => {
                 McpToolError::internal(format!("h_mem operation failed: {error}"))
             }
+            // A non-canonical entity key is caller input: the error names
+            // the canonical form.
+            hkask_storage::HMemError::InvalidEntityKey { .. } => {
+                McpToolError::invalid_argument(format!("h_mem operation failed: {error}"))
+            }
         }
     }
 }
@@ -242,6 +247,9 @@ pub fn map_memory_store_error(
         // 7), never caller input: internal.
         MemoryStoreError::HMem(hkask_storage::HMemError::Untagged { .. }) => {
             McpToolError::internal(format!("{context}: {error}"))
+        }
+        MemoryStoreError::HMem(hkask_storage::HMemError::InvalidEntityKey { .. }) => {
+            McpToolError::invalid_argument(format!("{context}: {error}"))
         }
         MemoryStoreError::Embedding(hkask_storage::EmbeddingError::NotFound(_)) => {
             McpToolError::not_found(format!("{context}: {error}"))

@@ -336,28 +336,30 @@ knowledge class:
 | Lessons / knowledge | bare lowercase-hyphen slug | `verification-protocol`, `workflow-gating`, `release-hygiene` |
 | Curator process records | `curator-process` (the attribute carries the record type) | see below |
 
-**Enforcement:** `MemoryStore::store` and
-`MemoryStore::store_batch_replacing_key_atomic` reject a non-canonical
-entity with a teaching error naming the canonical form per class
-(`hkask-memory/src/memory_store.rs`, pinned by
-`store_rejects_non_canonical_entity_keys`; classified `invalid_argument`
-at the MCP boundary). Every curator.db writer flows through these two
-entry points — the bridge's turn chunks and current goal records, the curator
-MCP tools, and distillation. Distillation additionally pre-gates at the
-per-candidate boundary: `prepare_lesson` skips a non-canonical key with
-a teaching warning (via the shared `is_canonical_entity_key` predicate)
-so one drifted model output skips as a lesson instead of failing the
-whole batch's atomic publication — a batch-level rejection would leave
-the watermark unadvanced and stall that thread's distillation forever
+**Enforcement:** the universal charset floor is `HMemStore`'s, not a
+receiver-name convention: `insert` and `insert_on` call
+`canonical_entity_key(h_mem)?` (`hkask-storage/src/hmem.rs`), so every
+crate and receiver binding is covered, including kata-kanban's direct
+store. MemoryStore adds the curator-specific retired `skill:` prefix rule
+(`validate_entity_key`) on top. `store`, `store_batch_replacing_key_atomic`,
+and `publish_corpus_batch` run that rule; a violation is classified
+`invalid_argument` at the MCP boundary (pinned by
+`store_rejects_non_canonical_entity_keys`). Distillation additionally
+pre-gates at the per-candidate boundary: `prepare_lesson` skips a
+non-canonical key with a teaching warning (via the shared
+`is_canonical_entity_key` predicate, re-exported from hkask-storage) so
+one drifted model output skips as a lesson instead of failing the whole
+batch's atomic publication — a batch-level rejection would leave the
+watermark unadvanced and stall that thread's distillation forever
 (therapy 2026-10-09, algedonic card 7d17d334; pinned by
 `non_canonical_entity_keys_skip_without_stalling_the_batch`). The
 extraction prompt also states the canonical slug form, because the
 prior-lessons list displays `- {entity} | {attribute}` and the model
 otherwise mimics the display separator into the key (the live drift
-source). `update_confidence` replaces an existing
-key and is deliberately unvalidated: existing rows are grandfathered
-until the mass-normalization session (algedonic card 7d17d334). The
-gate stops new drift; it does not migrate history.
+source). `update_confidence` replaces an existing key through an UPDATE
+and is deliberately unvalidated: existing rows are grandfathered until
+the mass-normalization session (algedonic card 7d17d334). The gate stops
+new drift; it does not migrate history.
 
 ### Curator process records (the record protocol)
 
@@ -1535,7 +1537,7 @@ tests named beside each row.
 | ID | Invariant (the design decision) | Gate check | Behavior pin |
 | --- | --- | --- | --- |
 | MI-1 | Every `hmems` write goes through `HMemStore`; no raw SQL elsewhere | no production `INSERT INTO hmems` / `UPDATE hmems SET` outside `kask/crates/hkask-storage/src/hmem.rs` | `store_rejects_non_canonical_entity_keys` |
-| MI-2 | Every curator-memory write passes the canonical-key gate | no production `h_mem_store.insert*` / `update_value_atomic*` outside `MemoryStore` (`kask/crates/hkask-memory/src/memory_store.rs:530`) | `store_rejects_non_canonical_entity_keys` |
+| MI-2 | Every h_mem write passes the canonical charset floor; MemoryStore adds the curator-specific `skill:` rule | `HMemStore::insert` and `insert_on` call `canonical_entity_key(h_mem)?`; `is_canonical_entity_key` lives in hkask-storage; MemoryStore keeps `strip_prefix("skill:")` | `insert_refuses_a_non_canonical_entity_key`, `store_rejects_non_canonical_entity_keys` |
 | MI-3 | Provenance, privacy routing, the decay clock and confidence are always recorded; forgotten means deleted | the five columns are `NOT NULL` in `schema.sql`; `valid_to` is absent | the schema itself |
 | MI-4 | Canonical keys are enforced at every store entry | `validate_entity_key` runs inside `store`, `store_batch_replacing_key_atomic` and `publish_corpus_batch` | `store_rejects_non_canonical_entity_keys`, `non_canonical_entity_keys_skip_without_stalling_the_batch` |
 | MI-5 | A memory that is used stays fresh: every recall resets the decay clock | `touch_recall` appears in the production code of both recall surfaces (`kask_bridge/src/memory.rs`, `hkask_mcp_curator.rs`) | `recall_context_touches_only_injected_h_mems` |
@@ -1545,10 +1547,11 @@ tests named beside each row.
 | MI-9 | Recall orders by relevance only; co-occurrence ranking is retired | both recall surfaces call `rank_by_relevance`; no production `record_co_occurrence`, `.connectedness(`, or `memory_links` SQL | `recall_context_orders_by_relevance_not_confidence`, `orders_by_descending_relevance_and_truncates` |
 
 Coverage honesty: "production" excludes test paths and everything after a
-file's test module; MI-2 matches the `h_mem_store` receiver name `MemoryStore`
-uses; MI-5, MI-6, MI-8 and MI-9 are presence checks, MI-7 reads schema shape,
-not behavior tests. Read paths, retention bounds and private-store separation
-are not gated here — D100's pins own the privacy boundary.
+file's test module; MI-2 is a storage-boundary check, so a new receiver name
+cannot bypass it; MI-5, MI-6, MI-8 and MI-9 are presence checks, MI-7 reads
+schema shape, not behavior tests. Read paths, retention bounds and
+private-store separation are not gated here — D100's pins own the privacy
+boundary.
 
 **Stated but not yet enforced (each needs an operator decision before it
 changes behavior):**

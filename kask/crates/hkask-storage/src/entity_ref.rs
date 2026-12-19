@@ -14,6 +14,22 @@
 use rusqlite::types::{FromSql, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use std::fmt;
 
+/// Whether an entity key is in canonical form: lowercase `[a-z0-9:._-]+`
+/// (no spaces, pipes, or uppercase). This is the universal charset floor for
+/// every h_mem write, enforced by `HMemStore` regardless of which crate or
+/// receiver binding constructs the store. MemoryStore adds the
+/// curator-specific retired `skill:`-prefix rule on top.
+///
+/// Dots are allowed because corpus entity refs embed source file names
+/// (`corpus:researcher:consolidated:river.txt:0`); a file extension is data,
+/// not drift. The live drift classes were pipes, spaces, and uppercase.
+pub fn is_canonical_entity_key(entity: &str) -> bool {
+    !entity.is_empty()
+        && entity.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b':' | b'_' | b'-' | b'.')
+        })
+}
+
 /// A validated, non-empty entity identifier shared by h_mem rows and
 /// embeddings. `From<&str>`/`From<String>` are provided for call sites that
 /// already hold an owned-or-borrowed string; they are the same check as

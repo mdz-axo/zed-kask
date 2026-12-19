@@ -27,6 +27,14 @@ pub enum HMemError {
         "untagged h_mem {entity}:{attribute} refused — a write needs at least one 5W1H dimension, a dc_type and a dc_source"
     )]
     Untagged { entity: String, attribute: String },
+    /// The write-side charset floor refused the row: every h_mem entity key
+    /// is lowercase `[a-z0-9:._-]`, regardless of which crate or receiver
+    /// binding writes it. MemoryStore adds the curator-specific `skill:`
+    /// prefix rule above this floor.
+    #[error(
+        "h_mem {entity}:{attribute} refused — entity key '{entity}' is not canonical lowercase [a-z0-9:._-] (no spaces, pipes, or uppercase)"
+    )]
+    InvalidEntityKey { entity: String, attribute: String },
 }
 
 impl From<NotFound> for HMemError {
@@ -654,6 +662,16 @@ fn tagged_ontology(h_mem: &HMem) -> Result<String, HMemError> {
     }
 }
 
+fn canonical_entity_key(h_mem: &HMem) -> Result<(), HMemError> {
+    if crate::is_canonical_entity_key(h_mem.entity.as_str()) {
+        return Ok(());
+    }
+    Err(HMemError::InvalidEntityKey {
+        entity: h_mem.entity.as_str().to_string(),
+        attribute: h_mem.attribute.clone(),
+    })
+}
+
 impl HMemStore {
     /// Insert a h_mem into the store.
     ///
@@ -662,6 +680,7 @@ impl HMemStore {
     /// pre:  h_mem has valid entity, attribute, value
     /// post: h_mem inserted
     pub fn insert(&self, h_mem: &HMem) -> Result<(), HMemError> {
+        canonical_entity_key(h_mem)?;
         let value = serde_json::to_string(&h_mem.value)?;
         let ontology = DbValue::Text(tagged_ontology(h_mem)?);
         self.exec(
@@ -695,6 +714,7 @@ impl HMemStore {
         connection: &rusqlite::Connection,
         h_mem: &HMem,
     ) -> Result<(), HMemError> {
+        canonical_entity_key(h_mem)?;
         let ontology = tagged_ontology(h_mem)?;
         connection.execute(
             &format!("INSERT INTO hmems ({HMEM_COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"),
@@ -2049,6 +2069,42 @@ mod tests {
         assert_eq!(h_mem.confidence, Confidence::neutral());
     }
 
+    #[test]
+    fn insert_refuses_a_non_canonical_entity_key() {
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
+        let h_mem = HMem::new("Bad Key", "fact", serde_json::json!("x"), WebID::new())
+            .with_ontology(HMemOntology::state("bibo:Note", Vec::new(), "test"));
+        assert!(matches!(
+            store.insert(&h_mem),
+            Err(HMemError::InvalidEntityKey { .. })
+        ));
+        assert!(matches!(
+            store.insert_batch_atomic(&[h_mem]),
+            Err(HMemError::InvalidEntityKey { .. })
+        ));
+    }
+
+    /// Seed a deliberately non-canonical legacy row through raw SQL: HMemStore
+    /// refuses new non-canonical keys (MI-2), but prefix/read/update paths
+    /// must keep handling grandfathered rows.
+    fn insert_legacy(store: &HMemStore, h_mem: &HMem) -> Result<(), HMemError> {
+        store.driver().execute(
+            "INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, owner_webid, ontology)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            &[
+                DbValue::Text(h_mem.id.to_string()),
+                DbValue::Text(h_mem.entity.as_str().to_string()),
+                DbValue::Text(h_mem.attribute.clone()),
+                DbValue::Text(serde_json::to_string(&h_mem.value)?),
+                DbValue::Text(h_mem.observed_at.to_rfc3339()),
+                DbValue::Text(h_mem.recalled_at.to_rfc3339()),
+                DbValue::Text(h_mem.access.owner_webid.to_string()),
+                DbValue::Text(serde_json::to_string(&h_mem.ontology)?),
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Write invariant 7: an untagged h_mem never reaches storage. The store
     /// refuses it before SQL, naming the row it refused.
     #[test]
@@ -2198,7 +2254,7 @@ mod tests {
             WebID::new(),
         ))?;
         store.insert(&HMem::new_fixture(
-            "skillXuseXissue:b",
+            "skillxusexissue:b",
             "note",
             serde_json::json!(2),
             WebID::new(),
@@ -2298,12 +2354,19 @@ mod tests {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let entities = ["a", "ab", "abc", "ab:x", "ab\u{007F}", "ac", "b"];
         for (index, entity) in entities.iter().enumerate() {
-            store.insert(&HMem::new_fixture(
+            let h_mem = HMem::new_fixture(
                 *entity,
                 &format!("fact{index}"),
                 serde_json::json!(index),
                 WebID::new(),
-            ))?;
+            );
+            if entity.contains('\u{007F}') {
+                // DEL is outside the canonical charset; seed the legacy
+                // boundary case through raw SQL (grandfathered row).
+                insert_legacy(&store, &h_mem)?;
+            } else {
+                store.insert(&h_mem)?;
+            }
         }
         let expected: Vec<&str> = vec!["ab", "abc", "ab:x", "ab\u{007F}"];
 
@@ -2363,7 +2426,7 @@ mod tests {
     fn provenance_round_trips_and_defaults_to_model_inference() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let unstamped = HMem::new_fixture(
-            "company:A",
+            "company:a",
             "lesson",
             serde_json::json!("mix shift"),
             WebID::new(),
@@ -2416,7 +2479,7 @@ mod tests {
     fn inference_mark_round_trips_and_defaults_to_public_provider() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let unmarked = HMem::new_fixture(
-            "company:A",
+            "company:a",
             "lesson",
             serde_json::json!("mix shift"),
             WebID::new(),
@@ -2459,7 +2522,7 @@ mod tests {
     fn update_carries_the_inference_mark_through() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let marked = HMem::new_fixture(
-            "company:A",
+            "company:a",
             "lesson",
             serde_json::json!("stale read"),
             WebID::new(),
@@ -2468,7 +2531,7 @@ mod tests {
         store.insert(&marked)?;
         store.update(&marked.id, serde_json::json!("refreshed"), 0.4)?;
         let replaced = store
-            .query_by_entity(&crate::EntityRef::from("company:A"))?
+            .query_by_entity(&crate::EntityRef::from("company:a"))?
             .into_iter()
             .find(|h_mem| h_mem.value == serde_json::json!("refreshed"))
             .expect("replacement row");
@@ -2857,7 +2920,11 @@ mod tests {
                 WebID::new(),
             );
             for memory in [&target, &retained, &lower] {
-                store.insert(memory)?;
+                if crate::is_canonical_entity_key(memory.entity.as_str()) {
+                    store.insert(memory)?;
+                } else {
+                    insert_legacy(&store, memory)?;
+                }
             }
             assert_eq!(
                 store.delete_by_entity_prefix_with_entities(prefix)?.0,

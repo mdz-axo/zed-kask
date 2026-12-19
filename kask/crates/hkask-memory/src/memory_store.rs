@@ -45,33 +45,13 @@ pub enum MemoryStoreError {
     InvalidEntityKey(String),
 }
 
-/// Canonical entity-key validation (operator instruction 2026-10-08;
-/// algedonic card ba0ac90d — different agents invented per-session key
-/// standards before this existed). A curator entity key is lowercase
-/// `[a-z0-9:._-]+`: no spaces, no pipes, no uppercase. The live audit
-/// (2026-10-08) measured the drift this closes — 56 pipe-concatenated
-/// entities (`category | lesson`), 68 space-containing entities (11 of
-/// them Capitalized With Spaces) against 881 canonical/namespaced keys.
-/// Dots are allowed (amendment 2026-10-10, algedonic card 91ea8f27): the
-/// corpus crate's production entity refs embed source file names
-/// (`corpus:researcher:consolidated:river.txt:0`), and a file extension
-/// is data, not drift — the audit's drift classes were pipes, spaces,
-/// and uppercase, and the dot was collateral exclusion.
+/// The charset floor is storage's universal h_mem write gate
+/// (`HMemStore::insert` / `insert_on`). Re-exported here so the distillation
+/// writer and other curator callers keep one predicate; MemoryStore's
+/// `validate_entity_key` adds the retired `skill:` prefix rule on top.
 /// Existing rows are grandfathered until the normalization session
-/// (card 7d17d334); `update_confidence` replaces an existing key and is
-/// deliberately unvalidated — this gate stops new drift, it does not
-/// migrate history.
-/// Whether an entity key is in the canonical form — lowercase
-/// [a-z0-9:._-]+ (no spaces, pipes, or uppercase). Shared by the store
-/// gate (`validate_entity_key`) and the distillation writer's
-/// per-candidate skip (therapy 2026-10-09, algedonic card 7d17d334) so
-/// the two cannot drift — one predicate, two callers.
-pub fn is_canonical_entity_key(entity: &str) -> bool {
-    !entity.is_empty()
-        && entity.bytes().all(|b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b':' | b'_' | b'-' | b'.')
-        })
-}
+/// (card 7d17d334); the gate stops new drift, it does not migrate history.
+pub use hkask_storage::is_canonical_entity_key;
 
 fn validate_entity_key(entity: &str) -> Result<(), MemoryStoreError> {
     if is_canonical_entity_key(entity) {
@@ -1540,6 +1520,27 @@ mod tests {
         MemoryStore::new(h_mem_store, embedding_store)
     }
 
+    /// Seed a deliberately non-canonical legacy row. HMemStore refuses new
+    /// non-canonical keys at both insert paths (MI-2), but cleanup/read
+    /// paths must still handle the grandfathered rows that already exist.
+    fn insert_legacy(store: &MemoryStore, h_mem: &HMem) -> anyhow::Result<()> {
+        store.h_mem_store.driver().execute(
+                "INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, owner_webid, ontology)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                &[
+                    DbValue::Text(h_mem.id.to_string()),
+                    DbValue::Text(h_mem.entity.as_str().to_string()),
+                    DbValue::Text(h_mem.attribute.clone()),
+                    DbValue::Text(serde_json::to_string(&h_mem.value)?),
+                    DbValue::Text(h_mem.observed_at.to_rfc3339()),
+                    DbValue::Text(h_mem.recalled_at.to_rfc3339()),
+                    DbValue::Text(h_mem.access.owner_webid.to_string()),
+                    DbValue::Text(serde_json::to_string(&h_mem.ontology)?),
+                ],
+            )?;
+        Ok(())
+    }
+
     fn prune_scope(
         prefixes: Option<&[&str]>,
         max_age_days: i64,
@@ -1966,7 +1967,10 @@ mod tests {
                 "fact",
                 serde_json::Value::String("probe".to_string()),
                 webid,
-            );
+            )
+            // This test pins the decay curve from full confidence; the
+            // new-h_mem default is neutral 0.5, so state the premise.
+            .with_confidence(Confidence::full());
             h_mem.recalled_at = chrono::Utc::now() - chrono::Duration::days(15);
             store.h_mem_store.insert(&h_mem).expect("seed probe");
         }
@@ -2107,7 +2111,7 @@ mod tests {
             .expect("insert aged turn");
 
         let mut aged_ruling = hkask_storage::HMem::new_fixture(
-            "zed-kask/provider_budget_blocks",
+            "zed-kask:provider_budget_blocks",
             "operator_ruling",
             serde_json::Value::String("do not touch the provider files".to_string()),
             webid,
@@ -2128,7 +2132,7 @@ mod tests {
         let ruling = store
             .h_mem_store
             .query_by_entity(&hkask_storage::EntityRef::from(
-                "zed-kask/provider_budget_blocks",
+                "zed-kask:provider_budget_blocks",
             ))
             .expect("query ruling");
         assert_eq!(ruling.len(), 1, "knowledge row survives the scoped valve");
@@ -2756,13 +2760,13 @@ mod tests {
         let prefix = "qa:%_Case:";
         // The entities here are deliberately non-canonical (LIKE wildcards,
         // case variants) — they pin that prefix deletion matches literally.
-        // They are seeded through the direct HMemStore path because
-        // MemoryStore::store now rejects non-canonical keys (card ba0ac90d):
-        // legacy rows like these exist in the live store (124 entities,
-        // 2026-10-08 audit) and the deletion/cleanup paths must keep
-        // handling them — grandfathered, not migrated.
+        // They are seeded through the raw-SQL legacy helper because
+        // HMemStore now refuses a new non-canonical key at both insert
+        // paths (MI-2): legacy rows like these exist in the live store (124
+        // entities, 2026-10-08 audit) and the deletion/cleanup paths must
+        // keep handling them — grandfathered, not migrated.
         let bulk = HMem::new_fixture("qa:%_Case:bulk", "qa", serde_json::json!("bulk"), owner);
-        store.h_mem_store.insert(&bulk)?;
+        insert_legacy(&store, &bulk)?;
         // One bulk entity fills the entire old discovery window; the oldest
         // row belongs to another entity whose coupled references must go too.
         store.h_mem_store.driver().execute(
@@ -2776,16 +2780,14 @@ mod tests {
         )?;
         let mut tail = HMem::new_fixture("qa:%_Case:tail", "qa", serde_json::json!("tail"), owner);
         tail.observed_at = chrono::Utc::now() - chrono::Duration::days(1);
-        store.h_mem_store.insert(&tail)?;
+        insert_legacy(&store, &tail)?;
         let retained = ["qa:%_case:keep", "qa:X_Case:keep", "qa:%XCase:keep"];
         let vector = vec![0.2; hkask_storage::embedding_dim()];
         for entity in &retained {
-            store.h_mem_store.insert(&HMem::new_fixture(
-                *entity,
-                "qa",
-                serde_json::json!("keep"),
-                owner,
-            ))?;
+            insert_legacy(
+                &store,
+                &HMem::new_fixture(*entity, "qa", serde_json::json!("keep"), owner),
+            )?;
             store.store_embedding(entity, &vector, "test-model", Some("keep"))?;
         }
         for entity in [&bulk.entity, &tail.entity] {
@@ -2855,10 +2857,11 @@ mod tests {
             );
             let retained =
                 HMem::new_fixture(unrelated, "qa", serde_json::json!("keep"), WebID::new());
-            // Deliberately non-canonical keys (wildcards, case) seeded via
-            // the direct path — same grandfathering as the query-cap test.
-            store.h_mem_store.insert(&target)?;
-            store.h_mem_store.insert(&retained)?;
+            // Deliberately non-canonical keys (wildcards, case) seeded via the
+            // raw-SQL legacy helper — same grandfathering as the query-cap
+            // test.
+            insert_legacy(&store, &target)?;
+            insert_legacy(&store, &retained)?;
             let vector = vec![0.2; hkask_storage::embedding_dim()];
             store.store_embedding(&target.entity, &vector, "test-model", None)?;
             store.store_embedding(&retained.entity, &vector, "test-model", None)?;

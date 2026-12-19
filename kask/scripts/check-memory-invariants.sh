@@ -10,10 +10,9 @@
 #   MI-1  Raw SQL: production Rust writes `hmems` only through HMemStore
 #         (kask/crates/hkask-storage/src/hmem.rs). No production
 #         `INSERT INTO hmems` / `UPDATE hmems SET` anywhere else.
-#   MI-2  Store API: production Rust calls HMemStore's insert / update_value
-#         methods only from MemoryStore
-#         (kask/crates/hkask-memory/src/memory_store.rs), where every write
-#         passes the canonical-key gate.
+#   MI-2  Canonical keys: HMemStore's insert / insert_on enforce the
+#         lowercase charset floor on every write, whoever the caller is.
+#         MemoryStore adds the curator-specific retired `skill:` prefix rule.
 #   MI-3  Schema: `provenance`, `inference_provenance`, `recalled_at`,
 #         `confidence` and `visibility` are NOT NULL; `valid_to` stays absent
 #         (the hard-delete ruling: forgotten means the row is deleted).
@@ -41,9 +40,10 @@
 # - "Production" means: not under a tests/ or benches/ directory, not a
 #   *tests.rs or test_support file, and not after the first `#[cfg(test)]`
 #   marker in its own file.
-# - MI-2 matches the `h_mem_store` receiver name MemoryStore uses. A new crate
-#   that binds an HMemStore under another name and writes through it is caught
-#   only by review; raw SQL is caught by MI-1 whatever the binding.
+# - MI-2 now lives at the storage boundary, so a new crate cannot bypass the
+#   charset floor by binding an HMemStore under another receiver name. The
+#   curator-specific `skill:` prefix rule remains a MemoryStore check; raw
+#   SQL is caught by MI-1 whatever the binding.
 # - MI-5, MI-6, MI-8 and MI-9 are presence tripwires, not behavior tests; MI-7
 #   reads schema shape only. The behavior pins are the crates' own suites
 #   (see the spec's Testing section). MI-9's banned-pattern scan is limited
@@ -107,11 +107,23 @@ check_all() {
     [ -z "$hits" ] || fail "MI-1 raw hmems write outside HMemStore: $hits"
     pass "MI-1 raw hmems writes stay inside HMemStore"
 
-    # MI-2 — the store API's write methods are called only from MemoryStore.
-    hits="$(production_hits '\bh_mem_store\.(insert|insert_batch_atomic|insert_batch_replacing_key_atomic|insert_batch_if_key_exists_atomic(_with_reads)?|update_value_atomic(_with_reads)?)\(' \
-        'kask/crates/hkask-memory/src/memory_store.rs')"
-    [ -z "$hits" ] || fail "MI-2 HMemStore write bypasses MemoryStore's canonical-key gate: $hits"
-    pass "MI-2 HMemStore writes go through MemoryStore"
+    # MI-2 — every HMemStore insert enforces the canonical charset floor;
+    # MemoryStore adds the curator-specific retired `skill:` prefix rule.
+    store="$KASK_ROOT/crates/hkask-storage/src/hmem.rs"
+    grep -q 'pub fn is_canonical_entity_key' \
+        "$KASK_ROOT/crates/hkask-storage/src/entity_ref.rs" \
+        || fail "MI-2 canonical charset predicate missing from hkask-storage"
+    for entry in 'pub fn insert(&self' 'pub(crate) fn insert_on('; do
+        awk -v fn="$entry" '
+            index($0, fn) { inside = 1 }
+            inside && index($0, "canonical_entity_key(h_mem)?") { print "ok"; exit }
+            inside && /^    (pub[^ ]* )?fn / && !index($0, fn) { exit }
+        ' "$store" | grep -q ok \
+            || fail "MI-2 HMemStore::$entry does not call canonical_entity_key(h_mem)?"
+    done
+    grep -q 'strip_prefix("skill:")' "$KASK_ROOT/crates/hkask-memory/src/memory_store.rs" \
+        || fail "MI-2 MemoryStore no longer enforces the retired skill: prefix rule"
+    pass "MI-2 HMemStore enforces canonical keys; MemoryStore adds the skill: rule"
 
     # MI-3 — schema columns the design decisions fix.
     schema="$KASK_ROOT/crates/hkask-storage/src/core/sql/schema.sql"
@@ -129,7 +141,11 @@ check_all() {
 
     # MI-4 — canonical-key validation at every store entry.
     store="$KASK_ROOT/crates/hkask-memory/src/memory_store.rs"
-    grep -q 'pub fn is_canonical_entity_key' "$store" || fail "MI-4 is_canonical_entity_key missing"
+    grep -q 'pub fn is_canonical_entity_key' \
+        "$KASK_ROOT/crates/hkask-storage/src/entity_ref.rs" \
+        || fail "MI-4 canonical charset predicate missing from hkask-storage"
+    grep -q 'pub use hkask_storage::is_canonical_entity_key' "$store" \
+        || fail "MI-4 MemoryStore does not re-export the canonical charset predicate"
     for entry in store store_batch_replacing_key_atomic publish_corpus_batch; do
         awk -v fn="$entry" '
             index($0, "pub fn " fn "(") { inside = 1 }
@@ -205,6 +221,7 @@ selftest() {
     trap 'rm -rf "$tmp"' EXIT
     for rel in kask/crates/hkask-storage/src/core/sql/schema.sql \
         kask/crates/hkask-storage/src/hmem.rs \
+        kask/crates/hkask-storage/src/entity_ref.rs \
         kask/crates/hkask-memory/src/memory_store.rs \
         kask/crates/hkask-types/src/visibility.rs \
         kask/crates/hkask-types/src/hmem_ontology.rs \
@@ -231,9 +248,15 @@ selftest() {
     expect_fail MI-1 "raw INSERT INTO hmems outside HMemStore"
     rm "$violator"
 
-    printf 'fn bypass(s: &MemoryStore) {\n    s.h_mem_store.insert(&h);\n}\n' > "$violator"
-    expect_fail MI-2 "HMemStore insert outside MemoryStore"
-    rm "$violator"
+    sed -i 's/canonical_entity_key(h_mem)?/canonical_entity_key_removed(h_mem)?/g' \
+        "$tmp/kask/crates/hkask-storage/src/hmem.rs"
+    expect_fail MI-2 "HMemStore insert path skips the canonical charset floor"
+    restore kask/crates/hkask-storage/src/hmem.rs
+
+    sed -i 's/strip_prefix("skill:")/strip_prefix_removed("skill:")/' \
+        "$tmp/kask/crates/hkask-memory/src/memory_store.rs"
+    expect_fail MI-2 "MemoryStore loses the retired skill: prefix rule"
+    restore kask/crates/hkask-memory/src/memory_store.rs
 
     sed -i "s/recalled_at TEXT NOT NULL/recalled_at TEXT NOT NULL, valid_to TEXT/" \
         "$tmp/kask/crates/hkask-storage/src/core/sql/schema.sql"
