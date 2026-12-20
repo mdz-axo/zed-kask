@@ -1293,14 +1293,20 @@ and did not touch concurrent dirty work:
 - `hkask-kanban-widget/src/view.rs`: local widget/body/stage/confirm/detail
   helpers removed all 14 self-clones while preserving the 61 tests.
 - `nostr_panel/src/nostr_viewer/tests.rs`: shared settings/theme setup,
-  `ViewerHost`, the photo fixture, and the publish-action dispatcher
-  reduced 13 self-clones to 4 while preserving the 109 tests.
+  `ViewerHost`, the photo fixture, relay reads, tracker fixtures, and the
+  publish-action dispatcher removed all 13 self-clones while preserving
+  the 109 tests.
+- `media_panel/src/media_viewer/viewer_layout_tests.rs`: shared transcript
+  state/words/events fixtures and interaction setup reduced 25
+  self-clones to 11 while preserving the 154 tests.
 
-Local jscpd runs over the shared working tree read 4278 before and 4248
+Local jscpd runs over the shared working tree read 4278 before and 4225
 after. That tree carries concurrent edits, so those raw numbers are not
-the gate reading; the attributable reduction is 23 clone pairs in the two
-owned files (14 kanban, 9 nostr). CI measured the clean tree at **4220**,
-below baseline 4240.
+the gate reading; the attributable reduction is 37 clone pairs in the
+three owned files (14 kanban, 9 nostr, 14 media-panel). CI first measured
+**4220**, but that low reading did not reproduce on the next commit;
+run 50586463343 measured **4247**. The additional media-panel consolidation
+followed that run, and a fresh clean-tree measurement is pending.
 
 That run also exposed a pin-gate defect: it treated the fork's own PR
 merge as an upstream sync and demanded a scan base on the fork's branch,
@@ -1316,10 +1322,13 @@ base `7abc5cfe5b`; the scan set and baseline are unchanged.
 | `ZED_HEADLESS=1 cargo nextest run -p nostr_panel --lib --all-features --no-fail-fast --no-tests auto` | **109 passed** |
 | `GITHUB_ACTIONS=1 ./script/clippy -p hkask-kanban-widget -p nostr_panel` | exit 0 |
 | Combined panel nextest command | **368 passed** |
-| Local jscpd 5.4.0, shared working tree, before/after | 4278 → 4248; concurrent edits present, not the clean gate reading |
-| PR run 50585320122 duplication ratchet | **4220 clusters**, below baseline 4240 |
+| Local jscpd 5.4.0, shared working tree, before/after | 4278 → 4225; concurrent edits present, not the clean gate reading |
+| PR run 50585320122 duplication ratchet | **4220 clusters**; did not reproduce on the next head |
+| PR run 50586463343 duplication ratchet | **4247 clusters**; pin gate passed after the fork-merge fix |
 | `bash kask/scripts/check-duplication-pin-selftest.sh` | 9 cases pass, including fork-local PR skip and custom-merge fail-closed |
 | `shellcheck kask/scripts/check-duplication-pin.sh kask/scripts/check-duplication-pin-selftest.sh` | pass |
+| `ZED_HEADLESS=1 cargo nextest run -p media_panel --lib --all-features --no-fail-fast --no-tests auto` | **154 passed** |
+| `GITHUB_ACTIONS=1 ./script/clippy -p media_panel` | exit 0 |
 
 ## 8. Residual gaps, operator decisions, and next action
 
@@ -1415,9 +1424,9 @@ media-panel, nostr-panel, and kanban-widget strangler slices are complete:
 `InvokerGuard`, and `GLOBAL_TEST_LOCK` are deleted. PR #2 awaits the
 operator's merge decision; it is not merged. Next audit the bridge
 recorder and MCP specialized fakes, or pause here if the operator prefers
-the remaining CI work first. The duplication ratchet now measures 4220 on the PR branch, below the
-unchanged baseline 4240, after the test-setup consolidation. The pin gate
-separately required a fork-local PR-merge classification fix; the real
-upstream scan base and baseline are unchanged. The pin gate and its
-selftest are part of the PR, and the full `check` job is the remaining
-verification.
+the remaining CI work first. The duplication ratchet measured 4220 on one PR head and 4247 on the
+next; the 4247 reading is the one the follow-up consolidation must beat.
+The pin gate now passes with the real upstream scan base unchanged and
+the baseline at 4240. The additional media-panel consolidation is pushed
+for a fresh `check` measurement, not declared green from the local
+shared-tree scan.

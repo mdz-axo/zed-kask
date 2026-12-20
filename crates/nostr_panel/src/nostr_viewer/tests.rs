@@ -15,6 +15,23 @@ fn kind_event(kind: u16, id: &str, at: u64, content: &str, tags: &[&[&str]]) -> 
     authored_event(&"a".repeat(64), kind, id, at, content, tags)
 }
 
+fn relay_read(events: Value) -> Value {
+    json!({
+        "events": events,
+        "relays": [
+            { "address": "wss://relay.example.com/", "state": "complete" },
+            { "address": "wss://down.example.com/", "state": "unreachable" },
+        ],
+        "every_relay_finished": false,
+        "more_may_exist": true,
+    })
+}
+
+fn refresh_following(viewer: &Entity<NostrViewer>, cx: &mut TestAppContext) {
+    viewer.update(cx, |viewer, cx| viewer.load_following_feed(cx));
+    cx.run_until_parked();
+}
+
 fn init_settings(cx: &mut TestAppContext) {
     cx.update(|cx| {
         if !cx.has_global::<settings::SettingsStore>() {
@@ -182,15 +199,7 @@ fn a_list_of_events_is_a_feed_named_for_where_it_came_from() {
 
     let mut served = event("e2", 200, "from relays");
     served["served_by"] = json!(["wss://relay.example.com/"]);
-    let read = json!({
-        "events": [served],
-        "relays": [
-            { "address": "wss://relay.example.com/", "state": "complete" },
-            { "address": "wss://down.example.com/", "state": "unreachable" },
-        ],
-        "every_relay_finished": false,
-        "more_may_exist": true,
-    });
+    let read = relay_read(json!([served]));
     let Some(Ok(Surfaced::Feed(feed))) = parse_surfaced(&read, FeedOrigin::Conversation) else {
         panic!("a read of relays is a feed");
     };
@@ -1174,8 +1183,7 @@ fn following_refresh_rebuilds_media_state_from_the_current_union(cx: &mut TestAp
         viewer.video_widgets.insert("feed-a-video".into(), widget);
     });
 
-    viewer.update(cx, |viewer, cx| viewer.load_following_feed(cx));
-    cx.run_until_parked();
+    refresh_following(&viewer, cx);
 
     viewer.read_with(cx, |viewer, _| {
         assert_eq!(
@@ -1252,8 +1260,7 @@ fn following_refresh_rebuilds_media_state_from_the_current_union(cx: &mut TestAp
     })
     .to_string());
 
-    viewer.update(cx, |viewer, cx| viewer.load_following_feed(cx));
-    cx.run_until_parked();
+    refresh_following(&viewer, cx);
 
     viewer.read_with(cx, |viewer, _| {
         assert_eq!(
@@ -2057,15 +2064,7 @@ fn relay_read_completeness_is_carried_on_the_feed() {
     };
     assert!(feed.complete, "a local archive read has no relay fan-out");
 
-    let read = json!({
-        "events": [],
-        "relays": [
-            { "address": "wss://relay.example.com/", "state": "complete" },
-            { "address": "wss://down.example.com/", "state": "unreachable" },
-        ],
-        "every_relay_finished": false,
-        "more_may_exist": true,
-    });
+    let read = relay_read(json!([]));
     let Some(Ok(Surfaced::Feed(feed))) = parse_surfaced(&read, FeedOrigin::Conversation) else {
         panic!("a read of relays is a feed");
     };
@@ -2477,6 +2476,39 @@ fn tracker_tag<const N: usize>(values: [&str; N]) -> Vec<String> {
     values.into_iter().map(str::to_string).collect()
 }
 
+fn tracker_root(author: &nostr::key::Keys, address: &str) -> hkask_nostr_core::Event {
+    tracker_signed(
+        author,
+        1618,
+        10,
+        vec![
+            tracker_tag(["a", address]),
+            tracker_tag(["c", &"a".repeat(40)]),
+            tracker_tag(["clone", "https://git.example/original"]),
+        ],
+    )
+}
+
+fn tracker_update(
+    author: &nostr::key::Keys,
+    address: &str,
+    root_id: &str,
+    clone_url: &str,
+) -> hkask_nostr_core::Event {
+    tracker_signed(
+        author,
+        1619,
+        20,
+        vec![
+            tracker_tag(["a", address]),
+            tracker_tag(["E", root_id]),
+            tracker_tag(["P", &author.public_key().to_hex()]),
+            tracker_tag(["c", &"c".repeat(40)]),
+            tracker_tag(["clone", clone_url]),
+        ],
+    )
+}
+
 #[test]
 fn tracker_projection_uses_reduced_status_and_latest_eligible_revision() {
     let owner = tracker_key(1);
@@ -2485,21 +2517,8 @@ fn tracker_projection_uses_reduced_status_and_latest_eligible_revision() {
     let owner_hex = owner.public_key().to_hex();
     let author_hex = author.public_key().to_hex();
     let address = format!("30617:{owner_hex}:project");
-    let root = tracker_signed(
-        &author,
-        1618,
-        10,
-        vec![
-            tracker_tag(["a", &address]),
-            tracker_tag(["c", &"a".repeat(40)]),
-            tracker_tag(["clone", "https://git.example/original"]),
-        ],
-    );
-    let root_hex = root
-        .id()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let root = tracker_root(&author, &address);
+    let root_hex = hex_id(&root);
     let eligible_update = tracker_signed(
         &author,
         1619,
@@ -2586,18 +2605,7 @@ fn tracker_projection_does_not_invent_rootless_prs_or_trust_unsigned_rows() {
     let owner_hex = owner.public_key().to_hex();
     let address = format!("30617:{owner_hex}:project");
     let root_id = "ab".repeat(32);
-    let update = tracker_signed(
-        &author,
-        1619,
-        20,
-        vec![
-            tracker_tag(["a", &address]),
-            tracker_tag(["E", &root_id]),
-            tracker_tag(["P", &author.public_key().to_hex()]),
-            tracker_tag(["c", &"c".repeat(40)]),
-            tracker_tag(["clone", "https://git.example/update"]),
-        ],
-    );
+    let update = tracker_update(&author, &address, &root_id, "https://git.example/update");
     let status = tracker_signed(
         &owner,
         1632,
@@ -2703,18 +2711,7 @@ fn tracker_projection_truncated_and_unrelated_rows_stay_degraded() {
     let author = tracker_key(2);
     let address = format!("30617:{}:project", owner.public_key().to_hex());
     let root_id = "ab".repeat(32);
-    let update = tracker_signed(
-        &author,
-        1619,
-        20,
-        vec![
-            tracker_tag(["a", &address]),
-            tracker_tag(["E", &root_id]),
-            tracker_tag(["P", &author.public_key().to_hex()]),
-            tracker_tag(["c", &"c".repeat(40)]),
-            tracker_tag(["clone", "https://git.example/update"]),
-        ],
-    );
+    let update = tracker_update(&author, &address, &root_id, "https://git.example/update");
     let mut truncated_value = tracker_signed_value(&update);
     truncated_value["tags_truncated"] = Value::Bool(true);
     let truncated_update = wire_row(&truncated_value);
@@ -2777,21 +2774,8 @@ fn tracker_projection_is_rendered_by_the_existing_row_and_detail(cx: &mut TestAp
     let owner = tracker_key(1);
     let author = tracker_key(2);
     let address = format!("30617:{}:project", owner.public_key().to_hex());
-    let root = tracker_signed(
-        &author,
-        1618,
-        10,
-        vec![
-            tracker_tag(["a", &address]),
-            tracker_tag(["c", &"a".repeat(40)]),
-            tracker_tag(["clone", "https://git.example/original"]),
-        ],
-    );
-    let root_hex = root
-        .id()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let root = tracker_root(&author, &address);
+    let root_hex = hex_id(&root);
     let update = tracker_signed(
         &author,
         1619,
@@ -2905,8 +2889,7 @@ fn following_feed_reads_the_cache_and_ingests_complete_signed_events(cx: &mut Te
         viewer
     });
 
-    viewer.update(cx, |viewer, cx| viewer.load_following_feed(cx));
-    cx.run_until_parked();
+    refresh_following(&viewer, cx);
 
     let calls = fake.calls();
     let fetch = calls
