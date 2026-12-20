@@ -3,9 +3,10 @@
 //! Uses the rodio 0.22+ API: `DeviceSinkBuilder` → `MixerDeviceSink`,
 //! `MixerDeviceSink::mixer()`, `Player::connect_new`, `Decoder`.
 
+use std::collections::VecDeque;
 use std::io::Cursor;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use rodio::{Decoder, DeviceSinkBuilder, Source};
@@ -20,6 +21,11 @@ use symphonia_core::formats::Packet;
 use symphonia_core::support_codec;
 
 use crate::transport::{media_elapsed, wall_deadline};
+#[cfg(test)]
+use crate::video_decoder::PlaybackBudgetConfig;
+use crate::video_decoder::{
+    DISPLAY_POLL_INTERVAL, PlaybackBudget, PlaybackBudgetError, PlaybackPermit, PlaybackWork,
+};
 
 /// Encoded source bytes shared with the decoder so `stop()` can re-park a
 /// fresh decoder at position zero without re-reading (or unloading) the
@@ -27,9 +33,58 @@ use crate::transport::{media_elapsed, wall_deadline};
 type SharedAudioBytes = Arc<[u8]>;
 type AudioDecoder = Decoder<Cursor<SharedAudioBytes>>;
 
+const AUDIO_COMMAND_QUEUE_LIMIT: usize = 16;
+
 /// Audio playback state and controls, backed by `rodio`.
 pub struct AudioPlayer {
     inner: Mutex<AudioInner>,
+    budget: Arc<PlaybackBudget>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AudioSnapshot {
+    pub is_playing: bool,
+    pub position: Duration,
+    pub duration: Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AudioPoll {
+    Snapshot(AudioSnapshot),
+    RetryAfter(Duration),
+}
+
+enum SeekTarget {
+    Absolute(Duration),
+    Fraction(f32),
+}
+
+enum AudioCommand {
+    Load(SharedAudioBytes),
+    SetSpeed(f32),
+    SetPlaying(bool),
+    Stop,
+    Seek(SeekTarget),
+}
+
+impl AudioCommand {
+    fn work(&self, inner: &AudioInner) -> PlaybackWork {
+        match self {
+            Self::Load(_) => PlaybackWork::Open,
+            Self::Seek(_) => PlaybackWork::Seek,
+            Self::SetPlaying(true) if inner.player.is_none() && inner.pending_source.is_some() => {
+                if inner.pending_seek.is_some() {
+                    PlaybackWork::Seek
+                } else {
+                    PlaybackWork::Open
+                }
+            }
+            Self::Stop if inner.pending_source.is_none() && inner.source_bytes.is_some() => {
+                PlaybackWork::Open
+            }
+            Self::SetSpeed(_) | Self::SetPlaying(_) | Self::Stop => PlaybackWork::Command,
+        }
+    }
 }
 
 struct AudioInner {
@@ -54,6 +109,10 @@ struct AudioInner {
     /// (media / rate) and expects wall-equivalent seek targets, so every
     /// media-time read multiplies by it and the seek target divides by it.
     speed: f32,
+    commands: VecDeque<AudioCommand>,
+    desired_playing: bool,
+    budget_frozen: bool,
+    last_poll_charge: Option<Instant>,
 }
 
 /// Supplies the mono/stereo channel metadata that Symphonia's MP4 demuxer
@@ -177,10 +236,180 @@ impl AudioInner {
         }
         self.player = Some(player);
     }
+
+    fn execute(&mut self, command: AudioCommand, permit: &PlaybackPermit) -> anyhow::Result<()> {
+        permit.ensure_work(command.work(self))?;
+        match command {
+            AudioCommand::Load(bytes) => self.load(bytes),
+            AudioCommand::SetSpeed(rate) => {
+                self.speed = rate;
+                if let Some(player) = &self.player {
+                    player.set_speed(rate);
+                }
+                Ok(())
+            }
+            AudioCommand::SetPlaying(desired) => {
+                if desired {
+                    self.ensure_output();
+                }
+                if let Some(player) = &self.player {
+                    if desired {
+                        player.play();
+                    } else {
+                        player.pause();
+                    }
+                }
+                Ok(())
+            }
+            AudioCommand::Stop => {
+                self.stop();
+                Ok(())
+            }
+            AudioCommand::Seek(target) => self.seek(target),
+        }
+    }
+
+    fn load(&mut self, bytes: SharedAudioBytes) -> anyhow::Result<()> {
+        let source = decode_shared(bytes.clone())?;
+        let duration = source.total_duration().unwrap_or(Duration::ZERO);
+
+        // A fresh load replaces the players (pending or live) at rodio's
+        // default 1× — the deferral applies the stored rate when the
+        // player is constructed.
+        self.player = None;
+        self.pending_source = Some(source);
+        self.source_bytes = Some(bytes);
+        self.pending_seek = None;
+        self.speed = 1.0;
+        self.duration = duration;
+        Ok(())
+    }
+
+    /// Stop playback and rewind to zero. The encoded source and parsed
+    /// duration are retained and a fresh decoder is parked, so a following
+    /// play replays from the start — Stop is a transport rewind, not an
+    /// eject (the old code dropped `pending_source` and zeroed `duration`,
+    /// leaving the next Play a silent no-op).
+    fn stop(&mut self) {
+        if let Some(player) = self.player.take() {
+            player.stop();
+        }
+        self.pending_seek = None;
+        // A source that was never handed to a player is already parked at
+        // zero; only re-decode after playback consumed it.
+        if self.pending_source.is_none() {
+            self.pending_source = self
+                .source_bytes
+                .as_ref()
+                .and_then(|bytes| match decode_shared(bytes.clone()) {
+                    Ok(source) => Some(source),
+                    Err(error) => {
+                        log::warn!(
+                            "hkask-media-widget: failed to re-arm audio after stop: {error}"
+                        );
+                        None
+                    }
+                });
+        }
+    }
+
+    fn seek(&mut self, target: SeekTarget) -> anyhow::Result<()> {
+        let position = match target {
+            SeekTarget::Absolute(position) => {
+                if self.duration > Duration::ZERO {
+                    position.min(self.duration)
+                } else {
+                    position
+                }
+            }
+            SeekTarget::Fraction(fraction) => {
+                self.clamped_seek_position(self.duration.as_secs_f64() * f64::from(fraction))?
+            }
+        };
+        self.ensure_output();
+        if let Some(player) = &self.player
+            && let Err(error) = player.try_seek(wall_deadline(position, self.speed))
+        {
+            log::warn!("hkask-media-widget: audio seek failed: {error}");
+        }
+        if self.player.is_none() {
+            // No output device (headless) — the seek parks as pending so
+            // the position still reports it and the first play lands on
+            // the target.
+            self.pending_seek = Some(position);
+        } else {
+            self.pending_seek = None;
+        }
+        Ok(())
+    }
+
+    fn clamped_seek_position(&self, seconds: f64) -> anyhow::Result<Duration> {
+        let seconds = if self.duration > Duration::ZERO {
+            seconds.clamp(0.0, self.duration.as_secs_f64())
+        } else {
+            seconds.max(0.0)
+        };
+        Duration::try_from_secs_f64(seconds)
+            .map_err(|error| anyhow::anyhow!("invalid audio seek target: {error}"))
+    }
+
+    fn freeze(&mut self) {
+        self.budget_frozen = true;
+        if let Some(player) = &self.player {
+            player.pause();
+        }
+    }
+
+    fn resume_after_freeze(&mut self) {
+        if !self.budget_frozen {
+            return;
+        }
+        self.budget_frozen = false;
+        if let Some(player) = &self.player {
+            if self.desired_playing {
+                player.play();
+            } else {
+                player.pause();
+            }
+        }
+    }
+
+    fn is_playing(&self) -> bool {
+        self.player
+            .as_ref()
+            .is_some_and(|player| !player.is_paused() && !player.empty())
+    }
+
+    fn position(&self) -> Duration {
+        self.player
+            .as_ref()
+            // get_pos() is wall-equivalent under rodio's Speed wrapper
+            // (media / rate) — scale back to media time so the transport
+            // position and the transcript click-to-seek clock stay in media
+            // seconds at any rate.
+            .map(|player| media_elapsed(player.get_pos(), self.speed))
+            // No player yet (headless, or nothing has played): a parked
+            // pre-play seek still reports its target — the transport and
+            // the transcript's follow-along read media seconds either way.
+            .or_else(|| self.pending_seek)
+            .unwrap_or(Duration::ZERO)
+    }
+
+    fn snapshot(&self) -> AudioSnapshot {
+        AudioSnapshot {
+            is_playing: self.is_playing(),
+            position: self.position(),
+            duration: self.duration,
+        }
+    }
 }
 
 impl AudioPlayer {
     pub fn new() -> Self {
+        Self::with_budget(Arc::new(PlaybackBudget::default()))
+    }
+
+    pub fn with_budget(budget: Arc<PlaybackBudget>) -> Self {
         Self {
             inner: Mutex::new(AudioInner {
                 device_sink: None,
@@ -190,7 +419,12 @@ impl AudioPlayer {
                 player: None,
                 duration: Duration::ZERO,
                 speed: 1.0,
+                commands: VecDeque::new(),
+                desired_playing: false,
+                budget_frozen: false,
+                last_poll_charge: None,
             }),
+            budget,
         }
     }
 
@@ -204,58 +438,30 @@ impl AudioPlayer {
     /// eager device open failed the whole load on CI's headless runners,
     /// reddening the panel's preview pin three consecutive runs,
     /// 2026-11-07).
-    pub fn load_bytes_paused(&self, bytes: Vec<u8>) -> anyhow::Result<()> {
-        let mut inner = self.inner.lock();
-
-        let bytes = SharedAudioBytes::from(bytes);
-        let source = decode_shared(bytes.clone())?;
-
-        let duration = source.total_duration().unwrap_or(Duration::ZERO);
-
-        // A fresh load replaces the players (pending or live) at rodio's
-        // default 1× — the deferral applies the stored rate when the
-        // player is constructed.
-        inner.player = None;
-        inner.pending_source = Some(source);
-        inner.source_bytes = Some(bytes);
-        inner.pending_seek = None;
-        inner.speed = 1.0;
-        inner.duration = duration;
-
-        Ok(())
+    pub fn load_bytes_paused(&self, bytes: Vec<u8>) -> anyhow::Result<Option<Duration>> {
+        self.submit(
+            AudioCommand::Load(SharedAudioBytes::from(bytes)),
+            Some(false),
+        )
     }
 
     /// Set the playback rate. rodio applies it live (re-read every ~5 ms), so
     /// a mid-playback change takes effect without rebuilding the source.
     /// The rate is resampling — pitch scales with it.
-    pub fn set_speed(&self, rate: f32) {
-        let mut inner = self.inner.lock();
-        inner.speed = rate;
-        if let Some(player) = &inner.player {
-            player.set_speed(rate);
-        }
+    pub fn set_speed(&self, rate: f32) -> anyhow::Result<Option<Duration>> {
+        self.submit(AudioCommand::SetSpeed(rate), None)
     }
 
-    pub fn pause(&self) {
-        let inner = self.inner.lock();
-        if let Some(player) = &inner.player {
-            player.pause();
-        }
+    #[cfg(test)]
+    pub fn pause(&self) -> anyhow::Result<Option<Duration>> {
+        self.submit(AudioCommand::SetPlaying(false), Some(false))
     }
 
-    pub fn toggle(&self) {
+    pub fn toggle(&self) -> anyhow::Result<Option<Duration>> {
         let mut inner = self.inner.lock();
-        // The deferred construction: the first play (or seek) opens the
-        // output device and appends the parked source — paused, so the
-        // is_paused arm below plays it.
-        inner.ensure_output();
-        if let Some(player) = &inner.player {
-            if player.is_paused() {
-                player.play();
-            } else {
-                player.pause();
-            }
-        }
+        // Resolve against requested state, never rodio's budget-frozen state.
+        let desired = !inner.desired_playing;
+        self.submit_locked(&mut inner, AudioCommand::SetPlaying(desired), Some(desired))
     }
 
     /// Stop playback and rewind to zero. The encoded source and parsed
@@ -263,53 +469,130 @@ impl AudioPlayer {
     /// `toggle()` replays from the start — Stop is a transport rewind, not an
     /// eject (the old code dropped `pending_source` and zeroed `duration`,
     /// leaving the next Play a silent no-op).
-    pub fn stop(&self) {
-        let mut inner = self.inner.lock();
-        if let Some(player) = inner.player.take() {
-            player.stop();
+    pub fn stop(&self) -> anyhow::Result<Option<Duration>> {
+        self.submit(AudioCommand::Stop, Some(false))
+    }
+
+    pub fn seek(&self, position: Duration) -> anyhow::Result<Option<Duration>> {
+        self.submit(AudioCommand::Seek(SeekTarget::Absolute(position)), None)
+    }
+
+    pub fn seek_fraction(&self, fraction: f32) -> anyhow::Result<Option<Duration>> {
+        if !fraction.is_finite() {
+            return Ok(None);
         }
-        inner.pending_seek = None;
-        // A source that was never handed to a player is already parked at
-        // zero; only re-decode after playback consumed it.
-        if inner.pending_source.is_none() {
-            inner.pending_source =
-                inner
-                    .source_bytes
-                    .as_ref()
-                    .and_then(|bytes| match decode_shared(bytes.clone()) {
-                        Ok(source) => Some(source),
-                        Err(error) => {
-                            log::warn!(
-                                "hkask-media-widget: failed to re-arm audio after stop: {error}"
-                            );
-                            None
-                        }
-                    });
+        self.submit(AudioCommand::Seek(SeekTarget::Fraction(fraction)), None)
+    }
+
+    /// Lifecycle suspension is a safety transition, not a queued playback
+    /// command: hidden output stops even when the cooperative queue is full.
+    pub(crate) fn suspend(&self) {
+        let mut inner = self.inner.lock();
+        inner.commands.clear();
+        inner.desired_playing = false;
+        inner.freeze();
+    }
+
+    pub(crate) fn poll(&self) -> anyhow::Result<AudioPoll> {
+        let mut inner = self.inner.lock();
+        if let Some(retry_after) = self.drain_commands_locked(&mut inner)? {
+            return Ok(AudioPoll::RetryAfter(retry_after));
+        }
+        let now = self.budget.now();
+        if inner
+            .last_poll_charge
+            .is_none_or(|last| now.saturating_duration_since(last) >= DISPLAY_POLL_INTERVAL)
+        {
+            if let Some(retry_after) =
+                self.charge_locked(&mut inner, PlaybackWork::ForegroundEvent)?
+            {
+                return Ok(AudioPoll::RetryAfter(retry_after));
+            }
+            inner.last_poll_charge = Some(now);
+        }
+        inner.resume_after_freeze();
+        Ok(AudioPoll::Snapshot(inner.snapshot()))
+    }
+
+    fn submit(
+        &self,
+        command: AudioCommand,
+        desired_playing: Option<bool>,
+    ) -> anyhow::Result<Option<Duration>> {
+        let mut inner = self.inner.lock();
+        self.submit_locked(&mut inner, command, desired_playing)
+    }
+
+    fn submit_locked(
+        &self,
+        inner: &mut AudioInner,
+        command: AudioCommand,
+        desired_playing: Option<bool>,
+    ) -> anyhow::Result<Option<Duration>> {
+        if inner.commands.len() >= AUDIO_COMMAND_QUEUE_LIMIT {
+            return Err(anyhow::anyhow!(
+                "audio command queue full ({AUDIO_COMMAND_QUEUE_LIMIT})"
+            ));
+        }
+        if let Some(desired) = desired_playing {
+            inner.desired_playing = desired;
+        }
+        inner.commands.push_back(command);
+        if let Some(retry_after) = self.drain_commands_locked(inner)? {
+            return Ok(Some(retry_after));
+        }
+        inner.resume_after_freeze();
+        Ok(None)
+    }
+
+    fn drain_commands_locked(&self, inner: &mut AudioInner) -> anyhow::Result<Option<Duration>> {
+        loop {
+            let Some(work) = inner.commands.front().map(|command| command.work(inner)) else {
+                return Ok(None);
+            };
+            let permit = match self.budget.admit(work) {
+                Ok(permit) => permit,
+                Err(PlaybackBudgetError::Exhausted { retry_after }) => {
+                    inner.freeze();
+                    return Ok(Some(retry_after));
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let Some(command) = inner.commands.pop_front() else {
+                return Ok(None);
+            };
+            if let Err(error) = inner.execute(command, &permit) {
+                inner.commands.clear();
+                if let Some(player) = &inner.player {
+                    player.pause();
+                }
+                return Err(error);
+            }
         }
     }
 
-    pub fn seek(&self, position: Duration) {
-        let mut inner = self.inner.lock();
-        inner.ensure_output();
-        if let Some(player) = &inner.player
-            && let Err(error) = player.try_seek(wall_deadline(position, inner.speed))
-        {
-            log::warn!("hkask-media-widget: audio seek failed: {error}");
-        }
-        if inner.player.is_none() {
-            // No output device (headless) — the seek parks as pending so
-            // the position still reports it and the first play lands on
-            // the target.
-            inner.pending_seek = Some(position);
+    fn charge_locked(
+        &self,
+        inner: &mut AudioInner,
+        work: PlaybackWork,
+    ) -> anyhow::Result<Option<Duration>> {
+        match self.budget.charge(work) {
+            Ok(()) => Ok(None),
+            Err(PlaybackBudgetError::Exhausted { retry_after }) => {
+                inner.freeze();
+                Ok(Some(retry_after))
+            }
+            Err(error) => Err(error.into()),
         }
     }
 
     pub fn is_playing(&self) -> bool {
+        self.inner.lock().is_playing()
+    }
+
+    pub(crate) fn has_pending_commands(&self) -> bool {
         let inner = self.inner.lock();
-        inner
-            .player
-            .as_ref()
-            .is_some_and(|player| !player.is_paused() && !player.empty())
+        !inner.commands.is_empty() || inner.budget_frozen
     }
 
     pub fn duration(&self) -> Duration {
@@ -317,20 +600,7 @@ impl AudioPlayer {
     }
 
     pub fn position(&self) -> Duration {
-        let inner = self.inner.lock();
-        inner
-            .player
-            .as_ref()
-            // get_pos() is wall-equivalent under rodio's Speed wrapper
-            // (media / rate) — scale back to media time so the transport
-            // position and the transcript click-to-seek clock stay in media
-            // seconds at any rate.
-            .map(|player| media_elapsed(player.get_pos(), inner.speed))
-            // No player yet (headless, or nothing has played): a parked
-            // pre-play seek still reports its target — the transport and
-            // the transcript's follow-along read media seconds either way.
-            .or_else(|| inner.pending_seek)
-            .unwrap_or(Duration::ZERO)
+        self.inner.lock().position()
     }
 }
 
@@ -353,6 +623,50 @@ impl Drop for AudioPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex as StdMutex;
+    use std::time::Instant;
+
+    fn assert_completed(result: anyhow::Result<Option<Duration>>) {
+        assert_eq!(result.expect("playback command completes"), None);
+    }
+
+    fn assert_retry(result: anyhow::Result<Option<Duration>>, retry_after: Duration) {
+        assert_eq!(
+            result.expect("playback command is retained"),
+            Some(retry_after)
+        );
+    }
+
+    fn poll_snapshot(player: &AudioPlayer) -> AudioSnapshot {
+        match player.poll().expect("poll succeeds") {
+            AudioPoll::Snapshot(snapshot) => snapshot,
+            AudioPoll::RetryAfter(retry_after) => {
+                panic!("unexpected poll retry: {retry_after:?}")
+            }
+        }
+    }
+
+    fn manual_budget(
+        cap: u64,
+        window: Duration,
+        open_cost: u64,
+        seek_cost: u64,
+        now: &std::sync::Arc<StdMutex<Instant>>,
+    ) -> Arc<PlaybackBudget> {
+        let clock_now = std::sync::Arc::clone(now);
+        Arc::new(
+            PlaybackBudget::with_clock(
+                PlaybackBudgetConfig {
+                    cap,
+                    window,
+                    open_cost,
+                    seek_cost,
+                },
+                move || *clock_now.lock().expect("test clock lock"),
+            )
+            .expect("valid test budget"),
+        )
+    }
 
     /// dcterms:identifier: `AudioPlayer::load_bytes_paused`
     /// expect: MP3, AAC/MP4, Ogg/Vorbis, FLAC, and Opus/MP4 fixtures each
@@ -406,7 +720,7 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-seek.wav"),
         )
         .expect("read the audio fixture");
-        player.load_bytes_paused(bytes).expect("the load decodes");
+        assert_completed(player.load_bytes_paused(bytes));
         {
             let inner = player.inner.lock();
             assert!(
@@ -428,7 +742,7 @@ mod tests {
         );
         // A pre-play seek parks as pending: the position reports the
         // target without a device, and nothing plays.
-        player.seek(Duration::from_millis(100));
+        assert_completed(player.seek(Duration::from_millis(100)));
         assert_eq!(
             player.position(),
             Duration::from_millis(100),
@@ -451,12 +765,12 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-seek.wav"),
         )
         .expect("read the audio fixture");
-        player.load_bytes_paused(bytes).expect("the load decodes");
+        assert_completed(player.load_bytes_paused(bytes));
         let duration = player.duration();
         assert!(duration > Duration::ZERO);
 
-        player.toggle(); // play
-        player.stop();
+        assert_completed(player.toggle()); // play
+        assert_completed(player.stop());
 
         assert_eq!(
             player.duration(),
@@ -472,7 +786,7 @@ mod tests {
             "stop drops the live player"
         );
 
-        player.toggle(); // replay
+        assert_completed(player.toggle()); // replay
         assert_eq!(player.duration(), duration, "replay keeps the duration");
         let inner = player.inner.lock();
         if let Some(rodio_player) = &inner.player {
@@ -488,5 +802,250 @@ mod tests {
                 "a device-less replay keeps the re-armed source pending"
             );
         }
+    }
+
+    #[test]
+    fn shared_budget_charges_open_and_commands() {
+        let now = std::sync::Arc::new(StdMutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let window = Duration::from_millis(10);
+        let budget = manual_budget(4, window, 2, 2, &now);
+        let player = AudioPlayer::with_budget(Arc::clone(&budget));
+        budget.charge(PlaybackWork::Command).expect("external work");
+        budget.charge(PlaybackWork::Command).expect("external work");
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-seek.wav"),
+        )
+        .expect("read the audio fixture");
+
+        assert_completed(player.load_bytes_paused(bytes));
+        assert_retry(player.pause(), window);
+        assert_eq!(player.inner.lock().commands.len(), 1);
+
+        *now.lock().expect("test clock lock") = start + window;
+        let snapshot = poll_snapshot(&player);
+        assert!(!snapshot.is_playing);
+        assert!(snapshot.duration > Duration::ZERO);
+        assert!(player.inner.lock().commands.is_empty());
+    }
+
+    #[test]
+    fn seek_retry_preserves_command_and_poll_snapshot() {
+        let _guard = crate::media_widget::tests::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let now = std::sync::Arc::new(StdMutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let window = Duration::from_millis(10);
+        let budget = manual_budget(3, window, 1, 2, &now);
+        let player = AudioPlayer::with_budget(Arc::clone(&budget));
+        player.inner.lock().duration = Duration::from_secs(3);
+        budget.charge(PlaybackWork::Command).expect("external work");
+        budget.charge(PlaybackWork::Command).expect("external work");
+
+        assert_retry(player.seek(Duration::from_millis(100)), window);
+        {
+            let inner = player.inner.lock();
+            assert_eq!(inner.commands.len(), 1);
+            assert_eq!(inner.pending_seek, None);
+            assert!(inner.budget_frozen);
+        }
+
+        *now.lock().expect("test clock lock") = start + window;
+        assert_eq!(
+            poll_snapshot(&player),
+            AudioSnapshot {
+                is_playing: false,
+                position: Duration::from_millis(100),
+                duration: Duration::from_secs(3),
+            }
+        );
+        let inner = player.inner.lock();
+        assert!(inner.commands.is_empty());
+        assert!(!inner.budget_frozen);
+    }
+
+    #[test]
+    fn rapid_toggles_keep_desired_state_across_freeze() {
+        let _guard = crate::media_widget::tests::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let now = std::sync::Arc::new(StdMutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let window = Duration::from_millis(10);
+        let budget = manual_budget(3, window, 1, 1, &now);
+        let player = AudioPlayer::with_budget(Arc::clone(&budget));
+        assert_completed(player.toggle());
+        budget.charge(PlaybackWork::Command).expect("external work");
+        budget.charge(PlaybackWork::Command).expect("external work");
+
+        assert_retry(player.toggle(), window);
+        assert_retry(player.toggle(), window);
+        {
+            let inner = player.inner.lock();
+            assert!(inner.desired_playing);
+            assert!(inner.budget_frozen);
+            assert_eq!(inner.commands.len(), 2);
+            assert!(matches!(
+                inner.commands.front(),
+                Some(AudioCommand::SetPlaying(false))
+            ));
+            assert!(matches!(
+                inner.commands.back(),
+                Some(AudioCommand::SetPlaying(true))
+            ));
+        }
+
+        *now.lock().expect("test clock lock") = start + window;
+        let _snapshot = poll_snapshot(&player);
+        let inner = player.inner.lock();
+        assert!(inner.desired_playing);
+        assert!(!inner.budget_frozen);
+        assert!(inner.commands.is_empty());
+    }
+
+    #[test]
+    fn poll_charges_at_display_cadence_not_every_wakeup() {
+        let now = std::sync::Arc::new(StdMutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let window = Duration::from_millis(10);
+        let budget = manual_budget(1, window, 1, 1, &now);
+        let player = AudioPlayer::with_budget(budget);
+
+        let first = poll_snapshot(&player);
+        assert_eq!(poll_snapshot(&player), first, "same-instant wakeup is idle");
+
+        *now.lock().expect("test clock lock") = start + DISPLAY_POLL_INTERVAL;
+        match player.poll().expect("cadence charge is evaluated") {
+            AudioPoll::RetryAfter(retry_after) => {
+                assert_eq!(retry_after, window - DISPLAY_POLL_INTERVAL)
+            }
+            AudioPoll::Snapshot(_) => panic!("the cadence charge must be enforced"),
+        }
+
+        *now.lock().expect("test clock lock") = start + window;
+        assert_eq!(poll_snapshot(&player), first, "refill resumes polling");
+    }
+
+    #[test]
+    fn output_open_and_rearm_require_open_permit() {
+        let _guard = crate::media_widget::tests::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let now = std::sync::Arc::new(StdMutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let window = Duration::from_millis(10);
+        let budget = manual_budget(3, window, 2, 2, &now);
+        let player = AudioPlayer::with_budget(Arc::clone(&budget));
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-seek.wav"),
+        )
+        .expect("read the audio fixture");
+        assert_completed(player.load_bytes_paused(bytes));
+
+        assert_retry(player.toggle(), window);
+        {
+            let inner = player.inner.lock();
+            assert!(
+                inner.player.is_none(),
+                "unauthorized output open did no work"
+            );
+            assert!(inner.device_sink.is_none());
+            assert_eq!(inner.commands.len(), 1);
+        }
+
+        *now.lock().expect("test clock lock") = start + window;
+        let _ = poll_snapshot(&player);
+        {
+            let inner = player.inner.lock();
+            assert!(inner.player.is_some(), "admitted output open completed");
+            assert!(inner.commands.is_empty());
+        }
+
+        *now.lock().expect("test clock lock") = start + window + window;
+        budget.charge(PlaybackWork::Command).expect("external work");
+        budget.charge(PlaybackWork::Command).expect("external work");
+        assert_retry(player.stop(), window);
+        {
+            let inner = player.inner.lock();
+            assert!(
+                inner.player.is_some(),
+                "unauthorized stop did not mutate output"
+            );
+            assert_eq!(inner.commands.len(), 1);
+        }
+
+        *now.lock().expect("test clock lock") = start + window + window + window;
+        let _ = poll_snapshot(&player);
+        let inner = player.inner.lock();
+        assert!(inner.player.is_none());
+        assert!(
+            inner.pending_source.is_some(),
+            "admitted stop re-armed the source"
+        );
+        assert!(inner.commands.is_empty());
+    }
+
+    #[test]
+    fn command_queue_bound_is_visible() {
+        let now = std::sync::Arc::new(StdMutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let window = Duration::from_millis(10);
+        let budget = manual_budget(1, window, 1, 1, &now);
+        let player = AudioPlayer::with_budget(Arc::clone(&budget));
+        budget.charge(PlaybackWork::Command).expect("external work");
+
+        for _ in 0..AUDIO_COMMAND_QUEUE_LIMIT {
+            assert_retry(player.set_speed(1.0), window);
+        }
+        let error = player.set_speed(1.0).expect_err("queue bound is enforced");
+        assert!(error.to_string().contains("queue full"));
+        let inner = player.inner.lock();
+        assert_eq!(inner.commands.len(), AUDIO_COMMAND_QUEUE_LIMIT);
+        assert_eq!(inner.speed, 1.0);
+        drop(inner);
+
+        for step in 1..=AUDIO_COMMAND_QUEUE_LIMIT {
+            *now.lock().expect("test clock lock") = start + window * step as u32;
+            assert!(matches!(player.poll(), Ok(AudioPoll::RetryAfter(_))));
+            assert_eq!(
+                player.inner.lock().commands.len(),
+                AUDIO_COMMAND_QUEUE_LIMIT - step,
+                "each refill admits exactly one retained command"
+            );
+        }
+        *now.lock().expect("test clock lock") =
+            start + window * (AUDIO_COMMAND_QUEUE_LIMIT as u32 + 1);
+        let _ = poll_snapshot(&player);
+        let inner = player.inner.lock();
+        assert!(inner.commands.is_empty(), "refill drains the retained FIFO");
+        assert!(!inner.budget_frozen);
+    }
+
+    #[test]
+    fn seek_forms_clamp_and_ignore_non_finite_inputs() {
+        let _guard = crate::media_widget::tests::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let now = std::sync::Arc::new(StdMutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let window = Duration::from_millis(10);
+        let budget = manual_budget(1, window, 1, 1, &now);
+        let player = AudioPlayer::with_budget(budget);
+        player.inner.lock().duration = Duration::from_secs(2);
+
+        assert_completed(player.seek_fraction(2.0));
+        assert_eq!(player.position(), Duration::from_secs(2));
+        assert_completed(player.seek_fraction(f32::NAN));
+        assert_completed(player.seek_fraction(f32::INFINITY));
+        assert_eq!(player.position(), Duration::from_secs(2));
+
+        *now.lock().expect("test clock lock") = start + window;
+        assert_completed(player.seek(Duration::ZERO));
+        assert_eq!(player.position(), Duration::ZERO);
+        *now.lock().expect("test clock lock") = start + window + window;
+        assert_completed(player.seek(Duration::from_secs(99)));
+        assert_eq!(player.position(), Duration::from_secs(2));
+        assert!(player.inner.lock().commands.is_empty());
     }
 }
