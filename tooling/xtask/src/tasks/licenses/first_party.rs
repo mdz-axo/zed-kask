@@ -102,8 +102,9 @@ fn verify_package(
             policy.multiple_links,
             FindingCode::MultipleLinks,
             format!(
-                "package {} has redundant or non-covering license links {:?}",
-                package.name, present
+                "package {} has redundant or non-covering license links {}",
+                package.name,
+                present_link_names(&present)
             ),
         ));
     }
@@ -231,6 +232,14 @@ fn verify_symlink(
     Ok(())
 }
 
+fn present_link_names(present: &BTreeSet<&LicenseLink>) -> String {
+    present
+        .iter()
+        .map(|link| link.filename)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn covers_expression(expression: &Expression, present: &BTreeSet<&LicenseLink>) -> bool {
     expression.evaluate(|requirement| requirement_covered(requirement, present))
 }
@@ -280,8 +289,10 @@ fn verify_expression_policy(
             findings.push(Finding::error(
                 FindingCode::DeniedLicense,
                 format!(
-                    "package {} has no SPDX OR branch that is both allowlisted and covered by links {:?} for manifest license {:?}",
-                    package.name, present, package.license
+                    "package {} has no SPDX OR branch that is both allowlisted and covered by links {} for manifest license {:?}",
+                    package.name,
+                    present_link_names(present),
+                    package.license
                 ),
             ));
         }
@@ -296,8 +307,10 @@ fn verify_expression_policy(
             policy.metadata_link_mismatch,
             FindingCode::MetadataMismatch,
             format!(
-                "package {} license links {:?} do not cover manifest license {:?}",
-                package.name, present, package.license
+                "package {} license links {} do not cover manifest license {:?}",
+                package.name,
+                present_link_names(present),
+                package.license
             ),
         ));
     }
@@ -427,6 +440,8 @@ mod tests {
             );
         let findings = verify(&repository, &[package("gpl", Some("GPL-3.0-or-later"))]);
         assert_eq!(codes(&findings), vec![FindingCode::MultipleLinks]);
+        assert!(findings[0].message.contains("LICENSE-APACHE, LICENSE-GPL"));
+        assert!(!findings[0].message.contains("LicenseLink"));
     }
 
     #[test]
