@@ -1201,6 +1201,18 @@ run cargo or playback, so the dispositions below carry their own oracles.
 | Starvation samples were taken at different times | The queue sample is taken before the position baseline and no pump runs between them, keeping the bound conservative. The real-device dependency remains explicit. |
 | A profiler comment described the removed single slot | Updated to describe window-keyed in-flight entries. |
 
+The first CI run of the landed change (run 50548902913) exposed a bad
+test premise rather than a clock defect. The ALSA null sink can consume
+ahead of wall time, so after the queue drains the lower candidate may
+advance while wall catches up by the audio lead before freezing. The
+previous assertion required the advance to fit the measured queue, which
+was zero, and failed at 291ms. The starvation test now bounds catch-up by
+`AUDIO_LEAD + 100ms` inside a 500ms starvation window; a free-running wall
+clock still exceeds that bound. The same run passed `gate-selftests`,
+`lean-spec-pins`, `zed-check`, and `panel-tests`; `check` failed on the
+known duplication ratchet. A fresh run is required for the corrected
+`kask-tests` job.
+
 Validation evidence for this review pass:
 
 | Command | Observed result |
@@ -1212,12 +1224,15 @@ Validation evidence for this review pass:
 | `cargo test -p hkask-media-widget --lib --all-features pump_target` | **1 passed** |
 | `cargo test -p hkask-media-widget --lib --all-features presentation_position` | **1 passed** |
 | `ZED_HEADLESS=1 cargo test -q -p hkask-media-widget --lib --all-features foreground_stall_does_not_suspend_visible_playback` | **1 passed** |
+| `ALSA_CONFIG_PATH=/tmp/zk-asound-null.conf ZED_HEADLESS=1 cargo test -q -p hkask-media-widget --lib --all-features playback_clock_freezes_when_audio_queue_starves` (5 runs) | **5/5 passed** under the CI null-sink configuration |
+| Same starvation test without `ALSA_CONFIG_PATH` (3 runs) | **3/3 passed** |
 | `ZED_HEADLESS=1 cargo test -p hkask-media-widget --lib --all-features` | **115 passed**, 1 ignored |
 | `cargo test -p hkask-media-widget --lib --no-default-features --no-run` | compiles; two pre-existing dead-code warnings |
 | `bash kask/scripts/check-gate-result-selftest.sh`; `shellcheck kask/scripts/gate-result.sh kask/scripts/check-gate-result-selftest.sh` | pass |
 | `GITHUB_ACTIONS=1 ./script/clippy -p hkask-media-widget`; `./script/clippy -p nostr_panel` | exit 0 |
 | `GITHUB_ACTIONS=1 ./script/clippy -p gpui` | **FAIL — 118 pre-existing warnings** under `--all-targets --all-features`; no diagnostic names a changed hunk except `profiler.rs:280`, whose `let_and_return` predates this change |
-| `bash kask/scripts/test --summary-json /tmp/zk-review-kask.json` | **4777 passed**, 5 skipped |
+| `bash kask/scripts/test --summary-json /tmp/zk-review-kask.json` | **4777 passed**, 5 skipped (first run; one later CI null-sink assertion failure corrected as described above) |
+| `bash kask/scripts/test --summary-json /tmp/zk-review-kask-2.json` | **4777 passed**, 5 skipped after the starvation-test correction |
 | Combined panel nextest command | **368 passed** |
 | `bash kask/scripts/check-duplication-ratchet.sh` | **FAIL — 4254 > 4240**; baseline unchanged |
 

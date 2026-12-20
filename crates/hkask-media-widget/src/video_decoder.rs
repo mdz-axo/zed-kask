@@ -3060,21 +3060,26 @@ mod tests {
         let position_before_starvation = player.position();
 
         // Starve: no pumping for one wall window (a busy editor's late
-        // callbacks). Window 1: rodio consumes the measured queued lead —
-        // the clock advances by at most that lead plus scheduler slack, not
-        // by the full wall window.
-        let starvation_window = Duration::from_millis(400);
+        // callbacks). A fast sink may have consumed ahead of wall, so the
+        // lower candidate can advance while wall catches up — but only by
+        // the audio lead the pump maintains, not by the full wall window.
+        let starvation_window = Duration::from_millis(500);
+        let max_audio_lead = AUDIO_LEAD + Duration::from_millis(100);
         assert!(
             queued_before_starvation < starvation_window,
             "starvation window must exceed the queued lead to distinguish the clocks: {queued_before_starvation:?}"
+        );
+        assert!(
+            max_audio_lead < starvation_window,
+            "the catch-up bound must be inside the starvation window"
         );
         std::thread::sleep(starvation_window);
         let position_after_lead = player.position();
         let window_one_advance = position_after_lead.saturating_sub(position_before_starvation);
         assert!(
-            window_one_advance <= queued_before_starvation + Duration::from_millis(50),
-            "clock advanced {window_one_advance:?} beyond the measured queue {queued_before_starvation:?} \
-             plus scheduler slack"
+            window_one_advance <= max_audio_lead,
+            "clock advanced {window_one_advance:?} beyond the audio lead {max_audio_lead:?} \
+             with queued={queued_before_starvation:?}"
         );
         assert!(
             window_one_advance < starvation_window,
