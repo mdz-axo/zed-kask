@@ -743,10 +743,13 @@ mod tests {
         // A pre-play seek parks as pending: the position reports the
         // target without a device, and nothing plays.
         assert_completed(player.seek(Duration::from_millis(100)));
-        assert_eq!(
-            player.position(),
-            Duration::from_millis(100),
-            "a pre-play seek's position is reportable headless"
+        // Rodio's cursor is floating-point-backed and can round by a
+        // nanosecond. The contract is a reportable target, not bit-exact
+        // equality with the device cursor.
+        let residual = player.position().abs_diff(Duration::from_millis(100));
+        assert!(
+            residual <= Duration::from_micros(1),
+            "a pre-play seek's position differs from its target by {residual:?}"
         );
         assert!(!player.is_playing());
     }
