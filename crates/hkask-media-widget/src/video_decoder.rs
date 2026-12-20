@@ -7272,6 +7272,10 @@ pub(crate) mod tests {
         );
 
         player.drain_audio_output_for_test();
+        // Freeze the post-drain cursor at the appended high-water mark so the
+        // manual clock and the audio reading describe one deterministic observation.
+        let drained_at = player.audio_appended();
+        player.set_virtual_audio_consumed(drained_at);
         player
             .advance_and_decode()
             .expect("advance applies the pending rate");
