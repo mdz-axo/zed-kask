@@ -96,7 +96,7 @@ fn verify_package(
     if present.len() > 1
         && expression
             .as_ref()
-            .is_none_or(|expression| has_redundant_link(expression, &present, covered))
+            .is_none_or(|expression| has_undeclared_link(expression, &present, covered))
     {
         findings.push(Finding::with_severity(
             policy.multiple_links,
@@ -316,7 +316,7 @@ fn verify_expression_policy(
     }
 }
 
-fn has_redundant_link(
+fn has_undeclared_link(
     expression: &Expression,
     present: &BTreeSet<&LicenseLink>,
     covered: bool,
@@ -325,12 +325,9 @@ fn has_redundant_link(
         return true;
     }
     present.iter().any(|candidate| {
-        let subset = present
-            .iter()
-            .copied()
-            .filter(|link| *link != *candidate)
-            .collect::<BTreeSet<_>>();
-        covers_expression(expression, &subset)
+        !expression
+            .requirements()
+            .any(|requirement| candidate.matches_license(&requirement.req.license.to_string()))
     })
 }
 
@@ -395,6 +392,39 @@ mod tests {
                 symlink("../../LICENSE-GPL", Some("/repo/LICENSE-GPL")),
             );
         assert!(verify(&repository, &packages).is_empty());
+    }
+
+    #[test]
+    fn mit_and_declared_or_links_are_covered() {
+        let packages = [
+            package("mit", Some("MIT")),
+            package("dual", Some("MIT OR Apache-2.0")),
+        ];
+        let repository = FakeRepository::new()
+            .with_inspection(
+                "crates/mit/LICENSE-MIT",
+                symlink("../../LICENSE-MIT", Some("/repo/LICENSE-MIT")),
+            )
+            .with_inspection(
+                "crates/dual/LICENSE-MIT",
+                symlink("../../LICENSE-MIT", Some("/repo/LICENSE-MIT")),
+            )
+            .with_inspection(
+                "crates/dual/LICENSE-APACHE",
+                symlink("../../LICENSE-APACHE", Some("/repo/LICENSE-APACHE")),
+            );
+        assert!(verify(&repository, &packages).is_empty());
+    }
+
+    #[test]
+    fn mit_family_does_not_claim_other_mit_prefixed_licenses() {
+        let repository = FakeRepository::new().with_inspection(
+            "crates/mit0/LICENSE-MIT",
+            symlink("../../LICENSE-MIT", Some("/repo/LICENSE-MIT")),
+        );
+        let findings = verify(&repository, &[package("mit0", Some("MIT-0"))]);
+        assert!(codes(&findings).contains(&FindingCode::DeniedLicense));
+        assert!(codes(&findings).contains(&FindingCode::MetadataMismatch));
     }
 
     #[test]

@@ -6,25 +6,25 @@ check_manifest_for_agpl () {
     local cargo_toml="$1"
 
     if grep -Eiq '(agpl|affero)' "$cargo_toml"; then
-        echo "Error: $cargo_toml references an AGPL license. First-party crates must use LICENSE-GPL or LICENSE-APACHE."
+        echo "Error: $cargo_toml references an AGPL license. First-party crates must use LICENSE-GPL, LICENSE-APACHE, or LICENSE-MIT."
         exit 1
     fi
 
     if grep -Eiq '^[[:space:]]*license-file[[:space:]]*=' "$cargo_toml"; then
-        echo "Error: $cargo_toml uses license-file. First-party crates must declare LICENSE-GPL or LICENSE-APACHE via the license field and symlink."
+        echo "Error: $cargo_toml uses license-file. First-party crates must declare LICENSE-GPL, LICENSE-APACHE, or LICENSE-MIT via the license field and symlink."
         exit 1
     fi
 }
 
 check_no_agpl_license_file () {
     if [[ -e "LICENSE-AGPL" || -L "LICENSE-AGPL" ]]; then
-        echo "Error: LICENSE-AGPL exists. First-party code must use LICENSE-GPL or LICENSE-APACHE."
+        echo "Error: LICENSE-AGPL exists. First-party code must use LICENSE-GPL, LICENSE-APACHE, or LICENSE-MIT."
         exit 1
     fi
 
     while IFS= read -r -d '' license_file; do
         if [[ -e "$license_file" || -L "$license_file" ]]; then
-            echo "Error: $license_file exists. First-party crates must use LICENSE-GPL or LICENSE-APACHE."
+            echo "Error: $license_file exists. First-party crates must use LICENSE-GPL, LICENSE-APACHE, or LICENSE-MIT."
             exit 1
         fi
     done < <(git ls-files -z -- "*/LICENSE-AGPL")
@@ -57,7 +57,7 @@ check_symlink_target () {
 
 check_license () {
     local dir="$1"
-    local allowed_licenses=("LICENSE-GPL" "LICENSE-APACHE")
+    local allowed_licenses=("LICENSE-GPL" "LICENSE-APACHE" "LICENSE-MIT")
 
     for license in "${allowed_licenses[@]}"; do
         if [[ -L "$dir/$license" ]]; then
@@ -69,7 +69,7 @@ check_license () {
         fi
     done
 
-    echo "Error: $dir does not contain a LICENSE-GPL or LICENSE-APACHE symlink"
+    echo "Error: $dir does not contain a LICENSE-GPL, LICENSE-APACHE, or LICENSE-MIT symlink"
     exit 1
 }
 

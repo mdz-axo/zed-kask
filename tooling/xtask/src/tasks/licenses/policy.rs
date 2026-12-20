@@ -27,6 +27,7 @@ pub enum FileMode {
 pub enum LicenseFamily {
     Apache,
     Gpl,
+    Mit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -47,6 +48,11 @@ pub const LICENSE_LINKS: &[LicenseLink] = &[
         family: LicenseFamily::Gpl,
         authoritative_root: true,
     },
+    LicenseLink {
+        filename: "LICENSE-MIT",
+        family: LicenseFamily::Mit,
+        authoritative_root: true,
+    },
 ];
 
 pub const ROOT_WORKSPACE_SCOPE: &str = "root Cargo workspace members";
@@ -56,6 +62,7 @@ impl LicenseLink {
         match self.family {
             LicenseFamily::Apache => license.starts_with("Apache-"),
             LicenseFamily::Gpl => license.starts_with("GPL-"),
+            LicenseFamily::Mit => license == "MIT",
         }
     }
 }

@@ -517,8 +517,8 @@ mod tests {
             &[record(FileMode::Regular, BLOB_A)],
         )
         .expect("inspect inventory");
-        assert_eq!(inspections.files.len(), 6);
-        assert_eq!(repository.inspection_calls(), 6);
+        assert_eq!(inspections.files.len(), 8);
+        assert_eq!(repository.inspection_calls(), 8);
         let _ = verify(&inspections, &[record(FileMode::Regular, BLOB_A)]);
         let _ = verify_packages(
             &repository,
@@ -527,7 +527,7 @@ mod tests {
             &inspections,
         )
         .expect("verify packages from the same cache");
-        assert_eq!(repository.inspection_calls(), 6);
+        assert_eq!(repository.inspection_calls(), 8);
     }
 
     #[test]
