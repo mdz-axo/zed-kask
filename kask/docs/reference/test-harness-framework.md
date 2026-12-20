@@ -1305,8 +1305,11 @@ after. That tree carries concurrent edits, so those raw numbers are not
 the gate reading; the attributable reduction is 37 clone pairs in the
 three owned files (14 kanban, 9 nostr, 14 media-panel). CI first measured
 **4220**, but that low reading did not reproduce on the next commit;
-run 50586463343 measured **4247**. The additional media-panel consolidation
-followed that run, and a fresh clean-tree measurement is pending.
+run 50586463343 measured **4247**. The additional media-panel consolidation followed that run. PR run
+50588607816 then measured **4225** on the clean tree and the `check` job
+passed, including the repaired pin gate. The baseline stays 4240; it was
+not bumped to manufacture the pass, and the below-baseline margin is left
+as regression headroom.
 
 That run also exposed a pin-gate defect: it treated the fork's own PR
 merge as an upstream sync and demanded a scan base on the fork's branch,
@@ -1325,6 +1328,7 @@ base `7abc5cfe5b`; the scan set and baseline are unchanged.
 | Local jscpd 5.4.0, shared working tree, before/after | 4278 → 4225; concurrent edits present, not the clean gate reading |
 | PR run 50585320122 duplication ratchet | **4220 clusters**; did not reproduce on the next head |
 | PR run 50586463343 duplication ratchet | **4247 clusters**; pin gate passed after the fork-merge fix |
+| PR run 50588607816 `check` job | **success**; ratchet **4225 clusters** against baseline 4240, pin current |
 | `bash kask/scripts/check-duplication-pin-selftest.sh` | 9 cases pass, including fork-local PR skip and custom-merge fail-closed |
 | `shellcheck kask/scripts/check-duplication-pin.sh kask/scripts/check-duplication-pin-selftest.sh` | pass |
 | `ZED_HEADLESS=1 cargo nextest run -p media_panel --lib --all-features --no-fail-fast --no-tests auto` | **154 passed** |
@@ -1416,17 +1420,18 @@ claim is made for it.
 ### 8.5 Next bounded action
 
 The `panel-tests` job passed on the `main` push (run 50516534727) and on
-PR #2 (run 50577059711), which also passed `kask-tests` in 73 minutes. The
-media-panel, nostr-panel, and kanban-widget strangler slices are complete:
-`JobListInvoker`, `GalleryPageInvoker`, `ScriptedInvoker`,
+PR #2 (run 50577059711), which also passed `kask-tests` in 73 minutes.
+The media-panel, nostr-panel, and kanban-widget strangler slices are
+complete: `JobListInvoker`, `GalleryPageInvoker`, `ScriptedInvoker`,
 `FakePublishInvoker`, `FakeToolRouter`, `RecordingNutzapInvoker`,
 `MockToolInvoker`, `ScriptedMoveInvoker`, `PendingInvoker`,
-`InvokerGuard`, and `GLOBAL_TEST_LOCK` are deleted. PR #2 awaits the
-operator's merge decision; it is not merged. Next audit the bridge
-recorder and MCP specialized fakes, or pause here if the operator prefers
-the remaining CI work first. The duplication ratchet measured 4220 on one PR head and 4247 on the
-next; the 4247 reading is the one the follow-up consolidation must beat.
-The pin gate now passes with the real upstream scan base unchanged and
-the baseline at 4240. The additional media-panel consolidation is pushed
-for a fresh `check` measurement, not declared green from the local
-shared-tree scan.
+`InvokerGuard`, and `GLOBAL_TEST_LOCK` are deleted. PR #2 is merged at
+`db493b65ac0d2c95e14f40f55abd72c2e4488096`.
+
+The duplication ratchet now measures 4225 on PR #3, below the unchanged
+baseline 4240, and the `check` job passes with the real upstream scan
+base. The 4220 reading on an earlier PR head did not reproduce and is not
+the claimed result. PR #3 carries the ratchet consolidation and awaits
+its final docs run and merge decision. Next audit the bridge recorder and
+MCP specialized fakes, or pause here if the operator prefers the
+remaining CI work first.
