@@ -1,0 +1,67 @@
+# Kask-owned unified license policy.
+# Legacy debt stays visible as warnings. Exit status follows error-severity findings;
+# warning acceptance and not_compared handling require explicit strict-adoption review.
+# First-party inventory means root Cargo workspace members, not nested workspaces.
+# Exclusions are report metadata, not a claim that excluded workspaces are healthy.
+version = 1
+inventory_scope = "root Cargo workspace members"
+[[excluded_workspaces]]
+path = "vendor/ardia"
+reason = "separate third-party workspace"
+
+[[excluded_workspaces]]
+path = "tooling/lints"
+reason = "standalone workspace and its fixtures"
+
+[[excluded_workspaces]]
+path = "script/rasterize-zk-icon"
+reason = "standalone tool workspace"
+
+[first_party]
+allowed_licenses = ["MIT", "Apache-2.0", "GPL-3.0-or-later"]
+denied_families = ["AGPL", "Affero"]
+missing_license_field = "warning"
+missing_link = "warning"
+metadata_link_mismatch = "warning"
+multiple_links = "warning"
+
+[backend.deny]
+config = "kask/deny.toml"
+
+[backend.generation]
+about_script = "script/generate-licenses"
+attribution_output = "assets/licenses.md"
+stale_attribution = "warning"
+# Strict adoption must explicitly accept this warning or promote it after choosing a tracked baseline.
+missing_attribution = "warning"
+
+# source uses repository@full-commit:path and license is an operator-reviewed
+# attestation. Mode and blob checks detect drift; they do not independently
+# re-fetch origin or reclassify license text.
+[[third_party]]
+path = "crates/gpui/LICENSE-APACHE"
+mode = "regular"
+blob = "d645695673349e3947e8e5ae42332d0ac3164cd7"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:third_party/gpui/gpui/LICENSE-APACHE"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/gpui_linux/LICENSE-APACHE"
+mode = "regular"
+blob = "d645695673349e3947e8e5ae42332d0ac3164cd7"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:third_party/gpui/gpui_linux/LICENSE-APACHE"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/gpui_platform/LICENSE-APACHE"
+mode = "regular"
+blob = "d645695673349e3947e8e5ae42332d0ac3164cd7"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:third_party/gpui/gpui_platform/LICENSE-APACHE"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/gpui_wgpu/LICENSE-APACHE"
+mode = "regular"
+blob = "e24bcbfe9a5de1adacae635c7cbe08bdf969b404"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:third_party/gpui/gpui_wgpu/LICENSE-APACHE"
+license = "Apache-2.0"
