@@ -964,8 +964,8 @@ pub(crate) fn apply_move_to_tasks(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{Task, TestAppContext};
-    use hkask_tool_invoker::{InvokeError, ToolInvoker, set_tool_invoker};
+    use gpui::TestAppContext;
+    use hkask_tool_invoker::{InvokeError, ScopedToolInvoker, test_support::FakeToolInvoker};
     use std::sync::Arc;
 
     fn task(task_id: &str, title: &str, status: &str) -> TaskBody {
@@ -1210,71 +1210,20 @@ mod tests {
 
     // ── Consent gate H (stage → confirm/cancel → dispatch) ──────────────────
     //
-    // The `ToolInvoker` is a process-global `static Mutex<Option<Arc<dyn
-    // ToolInvoker>>>`. Tests that mutate it via `set_tool_invoker` must
-    // serialize so parallel test threads never observe each other's invoker.
-    // `GLOBAL_TEST_LOCK` serializes the consent-gate tests within this binary;
-    // `InvokerGuard` restores the global invoker to `None` on drop so a later
-    // test never sees a stale mock (repo `.rules` racy-global trap).
-    static GLOBAL_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    /// RAII guard that clears the process-global `ToolInvoker` when dropped,
-    /// so a test wiring a mock invoker never leaks it into a sibling test.
-    struct InvokerGuard;
-    impl Drop for InvokerGuard {
-        fn drop(&mut self) {
-            set_tool_invoker(None);
-        }
+    // The tool invoker is process-global. `ScopedToolInvoker` serializes
+    // overrides and restores the previous invoker on drop, so tests never
+    // observe each other's fake (repo `.rules` racy-global trap).
+    fn wire_move_responses(responses: &[&str]) -> ScopedToolInvoker {
+        FakeToolInvoker::with_responses(
+            responses
+                .iter()
+                .map(|response| Ok::<String, InvokeError>((*response).to_string())),
+        )
+        .install()
     }
 
-    /// Records `invoke_tool` calls and resolves them immediately with `{}`.
-    /// The `calls` buffer is an `Arc<Mutex<…>>` so the test can read the
-    /// recorded calls through a clone held outside the trait object.
-    #[derive(Default)]
-    struct MockToolInvoker {
-        calls: Arc<std::sync::Mutex<Vec<(String, String, serde_json::Value)>>>,
-    }
-
-    impl ToolInvoker for MockToolInvoker {
-        fn invoke_tool(
-            &self,
-            server: &str,
-            tool: &str,
-            args: serde_json::Value,
-        ) -> Task<Result<String, InvokeError>> {
-            if let Ok(mut calls) = self.calls.lock() {
-                calls.push((server.to_string(), tool.to_string(), args));
-            }
-            Task::ready(Ok("{}".into()))
-        }
-    }
-
-    struct ScriptedMoveInvoker {
-        responses: std::sync::Mutex<std::collections::VecDeque<String>>,
-    }
-
-    impl ToolInvoker for ScriptedMoveInvoker {
-        fn invoke_tool(
-            &self,
-            _server: &str,
-            _tool: &str,
-            _args: serde_json::Value,
-        ) -> Task<Result<String, InvokeError>> {
-            let response = self
-                .responses
-                .lock()
-                .expect("scripted responses lock")
-                .pop_front()
-                .expect("one response per dispatched move");
-            Task::ready(Ok(response))
-        }
-    }
-
-    fn wire_move_responses(responses: &[&str]) -> InvokerGuard {
-        set_tool_invoker(Some(Arc::new(ScriptedMoveInvoker {
-            responses: std::sync::Mutex::new(responses.iter().map(|s| (*s).to_string()).collect()),
-        })));
-        InvokerGuard
+    fn empty_responder() -> FakeToolInvoker {
+        FakeToolInvoker::with_responder(|_| Ok("{}".to_string()))
     }
 
     /// Build a single-board `KanbanBlockBody` named "Test" with empty
@@ -1355,8 +1304,7 @@ mod tests {
 
     #[gpui::test]
     async fn stage_move_sets_pending(cx: &mut TestAppContext) {
-        let _lock = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
-        let _guard = InvokerGuard;
+        let _guard = ScopedToolInvoker::install(None);
         let body = kanban_body(vec![task("t1", "Write tests", "backlog")]);
         let widget = cx.new(|cx| KanbanWidget::new(body, cx));
 
@@ -1380,12 +1328,8 @@ mod tests {
 
     #[gpui::test]
     async fn confirm_move_dispatches_and_clears_pending(cx: &mut TestAppContext) {
-        let _lock = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
-        let mock = Arc::new(MockToolInvoker::default());
-        let recorded = mock.calls.clone();
-        let invoker: Arc<dyn ToolInvoker> = mock;
-        set_tool_invoker(Some(invoker));
-        let _guard = InvokerGuard;
+        let fake = empty_responder();
+        let _invoker = fake.clone().install();
 
         let body = body_with_board_and_provenance_with(vec![task("t1", "Write tests", "backlog")]);
         let widget = cx.new(|cx| KanbanWidget::new(body, cx));
@@ -1413,23 +1357,21 @@ mod tests {
             widget.read_with(cx, |this, _| this.move_controller.pending_move().is_none());
         assert!(pending_is_none, "confirm_move must clear the pending move");
 
-        let calls = recorded.lock().map(|c| c.clone()).unwrap_or_default();
+        let calls = fake.calls();
         assert_eq!(calls.len(), 1, "exactly one kanban_task_move dispatch");
-        let (server, tool, args) = calls.into_iter().next().expect("one call");
-        assert_eq!(server, "kata-kanban");
-        assert_eq!(tool, "kanban_task_move");
-        assert_eq!(args["task_id"], "t1");
-        assert_eq!(args["target_status"], "ready");
+        let call = calls.first().expect("one call");
+        assert_eq!(call.server, "kata-kanban");
+        assert_eq!(call.tool, "kanban_task_move");
+        assert_eq!(call.args["task_id"], "t1");
+        assert_eq!(call.args["target_status"], "ready");
     }
 
     #[gpui::test]
     async fn confirm_move_with_unwired_invoker_surfaces_error_and_clears_pending(
         cx: &mut TestAppContext,
     ) {
-        let _lock = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
-        // No invoker wired — ensure clean state regardless of prior tests.
-        set_tool_invoker(None);
-        let _guard = InvokerGuard;
+        // No invoker wired — install None to exercise the not-wired path.
+        let _guard = ScopedToolInvoker::install(None);
 
         let body = body_with_board_and_provenance_with(vec![task("t1", "Write tests", "backlog")]);
         let widget = cx.new(|cx| KanbanWidget::new(body, cx));
@@ -1471,12 +1413,8 @@ mod tests {
 
     #[gpui::test]
     async fn cancel_move_clears_without_dispatch(cx: &mut TestAppContext) {
-        let _lock = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
-        let mock = Arc::new(MockToolInvoker::default());
-        let recorded = mock.calls.clone();
-        let invoker: Arc<dyn ToolInvoker> = mock;
-        set_tool_invoker(Some(invoker));
-        let _guard = InvokerGuard;
+        let fake = empty_responder();
+        let _invoker = fake.clone().install();
 
         let body = kanban_body(vec![task("t1", "Write tests", "backlog")]);
         let widget = cx.new(|cx| KanbanWidget::new(body, cx));
@@ -1496,17 +1434,16 @@ mod tests {
         let pending_is_none =
             widget.read_with(cx, |this, _| this.move_controller.pending_move().is_none());
         assert!(pending_is_none, "cancel_move must clear the pending move");
-        let calls = recorded.lock().map(|c| c.len()).unwrap_or(0);
-        assert_eq!(calls, 0, "cancel_move must not dispatch kanban_task_move");
+        assert_eq!(
+            fake.calls().len(),
+            0,
+            "cancel_move must not dispatch kanban_task_move"
+        );
     }
 
     #[gpui::test]
     async fn cancel_during_dispatch_rolls_back_optimistic_move(cx: &mut TestAppContext) {
-        let _lock = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
-        let mock = Arc::new(MockToolInvoker::default());
-        let invoker: Arc<dyn ToolInvoker> = mock;
-        set_tool_invoker(Some(invoker));
-        let _guard = InvokerGuard;
+        let _invoker = empty_responder().install();
 
         let body = body_with_board_and_provenance_with(vec![task("t1", "Write tests", "backlog")]);
         let widget = cx.new(|cx| KanbanWidget::new(body, cx));
@@ -1597,14 +1534,8 @@ mod tests {
     /// the synchronous path alone.
     #[gpui::test]
     async fn confirm_move_notifies_before_the_dispatch_resolves(cx: &mut TestAppContext) {
-        let _lock = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
-        let never: Task<Result<String, InvokeError>> =
-            cx.spawn(|_| async { std::future::pending().await });
-        let invoker: Arc<dyn ToolInvoker> = Arc::new(PendingInvoker {
-            never: std::sync::Mutex::new(Some(never)),
-        });
-        set_tool_invoker(Some(invoker));
-        let _guard = InvokerGuard;
+        let never = cx.spawn(|_| async { std::future::pending().await });
+        let _invoker = FakeToolInvoker::with_tasks(vec![never]).install();
 
         let body = body_with_board_and_provenance_with(vec![task("t1", "Write tests", "backlog")]);
         let widget = cx.new(|cx| KanbanWidget::new(body, cx));
@@ -1657,11 +1588,7 @@ mod tests {
     /// pending, so the conversation's next block render lands.
     #[gpui::test]
     async fn authoritative_body_lands_after_dispatch_completes(cx: &mut TestAppContext) {
-        let _lock = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
-        let mock = Arc::new(MockToolInvoker::default());
-        let invoker: Arc<dyn ToolInvoker> = mock;
-        set_tool_invoker(Some(invoker));
-        let _guard = InvokerGuard;
+        let _invoker = empty_responder().install();
 
         let body = body_with_board_and_provenance_with(vec![task("t1", "Write tests", "backlog")]);
         let widget = cx.new(|cx| KanbanWidget::new(body, cx));
@@ -1702,31 +1629,8 @@ mod tests {
         );
     }
 
-    /// Hands over one never-resolving task: the completion callback cannot
-    /// run, isolating the synchronous dispatch path for the notify
-    /// measurement above.
-    struct PendingInvoker {
-        never: std::sync::Mutex<Option<Task<Result<String, InvokeError>>>>,
-    }
-
-    impl ToolInvoker for PendingInvoker {
-        fn invoke_tool(
-            &self,
-            _server: &str,
-            _tool: &str,
-            _args: serde_json::Value,
-        ) -> Task<Result<String, InvokeError>> {
-            self.never
-                .lock()
-                .expect("pending invoker lock")
-                .take()
-                .expect("invoke_tool called more than once")
-        }
-    }
-
     #[gpui::test]
     async fn server_refusal_envelopes_roll_back_and_surface_error(cx: &mut TestAppContext) {
-        let _lock = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
         for (kind, message) in [
             ("failed_precondition", "WIP limit reached"),
             ("permission_denied", "move not permitted"),
@@ -1773,7 +1677,6 @@ mod tests {
 
     #[gpui::test]
     async fn cancelled_completion_cannot_clobber_subsequent_move(cx: &mut TestAppContext) {
-        let _lock = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
         let old_refusal = r#"{"error":"old move refused","kind":"failed_precondition"}"#;
         let _guard = wire_move_responses(&[old_refusal, "{}"]);
         let body = body_with_board_and_provenance_with(vec![task("t1", "Card", "backlog")]);
@@ -1827,8 +1730,7 @@ mod tests {
 
     #[gpui::test]
     async fn chips_disabled_while_pending(cx: &mut TestAppContext) {
-        let _lock = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
-        let _guard = InvokerGuard;
+        let _guard = ScopedToolInvoker::install(None);
         let body = kanban_body(vec![task("t1", "Write tests", "backlog")]);
         let widget = cx.new(|cx| KanbanWidget::new(body, cx));
 
@@ -1858,8 +1760,7 @@ mod tests {
 
     #[gpui::test]
     async fn stage_move_replaces_existing_pending(cx: &mut TestAppContext) {
-        let _lock = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
-        let _guard = InvokerGuard;
+        let _guard = ScopedToolInvoker::install(None);
         let body = kanban_body(vec![
             task("t1", "First", "backlog"),
             task("t2", "Second", "backlog"),
@@ -1944,7 +1845,7 @@ mod tests {
     #[gpui::test]
     async fn description_expand_toggle_adds_and_removes_task_id(cx: &mut gpui::TestAppContext) {
         // Only mutates the widget's own `expanded_descriptions` field — no
-        // process global is touched, so `GLOBAL_TEST_LOCK` is not needed.
+        // process global is touched, so no invoker guard is needed.
         let mut t = task("t1", "Write tests", "backlog");
         t.description = Some("x".repeat(200));
         let body = kanban_body(vec![t]);

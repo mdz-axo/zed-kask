@@ -216,7 +216,11 @@ jobs:
 
   kask-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Clippy (~16 min) + the canonical suite (~20 min) + registry checks
+    # (~30 min) exceed the former 60-minute cap on a cold-cache runner.
+    # The cap is headroom, not a target; the job still stops at the first
+    # real failure.
+    timeout-minutes: 90
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-kask-tests
       cancel-in-progress: true

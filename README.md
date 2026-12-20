@@ -455,6 +455,10 @@ carries the full `LICENSE-GPL` and `LICENSE-APACHE` texts and the generated
 third-party license report. See
 [`script/licenses/zed-licenses.toml`](./script/licenses/zed-licenses.toml)
 and the `cargo-about` configuration for dependency-license verification.
+The original `ardia_browser` host-adapter source declares **Apache-2.0**
+([`crates/ardia_browser/Cargo.toml`](./crates/ardia_browser/Cargo.toml));
+the distributed Ardia browser and engine remain GPLv3, and third-party
+components retain their own notices.
 
 ## Disclaimer
 

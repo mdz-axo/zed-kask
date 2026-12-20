@@ -96,7 +96,9 @@ slow-timeout = { period = "300s", terminate-after = 1 }
 # (accessibility), 50.709s (list frames), and 54.938s (incremental frames)
 # in focused runs; all four exceeded or approached the 60s default under
 # full-suite/parallel load. Keep the coverage; give these CPU-heavy oracles
-# headroom instead of shrinking their histories.
+# headroom instead of shrinking their histories. The incremental
+# accessibility oracle is a separate test: it measured 25.040s locally but
+# timed out at 60s in PR run 50575353744, so it needs the same headroom.
 [[profile.default.overrides]]
-filter = 'package(gpui) and (test(frames_drawn_through_scroll_layers_match_frames_drawn_without) or test(list_frames_drawn_through_scroll_layers_match_frames_drawn_without) or test(incremental_frames_match_frames_drawn_from_scratch) or test(accessibility_trees_built_through_scroll_layers_match_trees_built_without))'
+filter = 'package(gpui) and (test(frames_drawn_through_scroll_layers_match_frames_drawn_without) or test(list_frames_drawn_through_scroll_layers_match_trees_built_without) or test(incremental_frames_match_frames_drawn_from_scratch) or test(accessibility_trees_built_through_scroll_layers_match_trees_built_without) or test(incremental_accessibility_trees_match_trees_built_from_scratch))'
 slow-timeout = { period = "300s", terminate-after = 1 }

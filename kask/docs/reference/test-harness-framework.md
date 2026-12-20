@@ -1244,6 +1244,46 @@ Validation evidence for this review pass:
 | Combined panel nextest command | **368 passed** |
 | `bash kask/scripts/check-duplication-ratchet.sh` | **FAIL — 4254 > 4240**; baseline unchanged |
 
+### 7.13 Kanban-widget migration and PR lane observations
+
+The kanban-widget strangler slice is implemented on branch
+`test/kanban-widget-strangler` (PR #2): the three local invokers,
+`InvokerGuard`, and `GLOBAL_TEST_LOCK` are deleted. `FakeToolInvoker` now
+supplies the responder, response queue, and task queue; `ScopedToolInvoker`
+supplies serialization and restoration. The widget suite passes 61/61 and
+scoped clippy exits 0. The migration is net −95 lines.
+
+PR run 50575353744 supplied the first `pull_request`-triggered observation:
+the panel state/action/render lane passed 368/368, but the GPUI step timed
+out `incremental_accessibility_trees_match_trees_built_from_scratch` at
+60s. That oracle is distinct from the already-covered
+`accessibility_trees_built_through_scroll_layers_match_trees_built_without`
+and measured 25.040s locally. It is now in the 300s override and passed a
+fresh isolated run in 41.127s. The same PR run's `check` job still failed
+only the duplication gate; its `kask-tests` job was cancelled when the
+superseding branch push replaced it, not by the 60-minute cap. The
+`kask-tests` timeout is now 90 minutes because a cold-cache run's clippy +
+canonical suite + registry checks exceeded 60 minutes after the tests had
+passed. PR run 50577059711 then verified both changes: `panel-tests` passed
+368/368 and 1507/1507 (the incremental accessibility oracle in 28.495s),
+`gate-selftests` passed, and `kask-tests` passed in 73 minutes after the
+90-minute cap allowed the registry tail to finish. Its `check` job failed
+only the duplication gate at 4252 clusters against baseline 4240, and the
+baseline is not bumped without owner consolidation or an operator ruling.
+
+| Command | Observed result |
+|---|---|
+| `ZED_HEADLESS=1 cargo nextest run -p hkask-kanban-widget --lib --all-features --no-fail-fast --no-tests auto` | **61 passed** |
+| `GITHUB_ACTIONS=1 ./script/clippy -p hkask-kanban-widget` | exit 0 |
+| `ZED_HEADLESS=1 cargo nextest run -p gpui --lib --all-features -E 'test(incremental_accessibility_trees_match_trees_built_from_scratch)'` | **1 passed**, 41.127s under the 300s override |
+| PR run 50575353744 panel state/action/render lane | **368 passed** |
+| PR run 50575353744 GPUI step | 1506 passed, **1 timed out** at 60s; oracle added to the 300s override |
+| PR run 50575353744 gate-result artifact | 55 rows; sole failure `Duplication ratchet` |
+| PR run 50577059711 `panel-tests` | **368 passed** panel; **1507 passed**, 7 skipped GPUI |
+| PR run 50577059711 `kask-tests` | **success in 73 min**: clippy, 4777-test suite, registry checks, MCP pins/reconnect, test evidence, principle constraints, primitive registry |
+| PR run 50577059711 `gate-selftests`, `lean-spec-pins` | success |
+| PR run 50577059711 `check` | **FAIL — 4252 > 4240**, sole failing gate; artifact has 55 rows |
+
 ## 8. Residual gaps, operator decisions, and next action
 
 ### 8.1 Reference-model and ontology rulings requested
@@ -1270,8 +1310,11 @@ Validation evidence for this review pass:
    `panel-tests` runs on main-branch pushes and pull requests with a
    60-minute budget, the `script/linux` dependency set, the panel command,
    and a separate `gpui` step. GitHub Actions run 50516534727 (main push)
-   completed `panel-tests` successfully; a `pull_request`-triggered run is
-   still unobserved. The five panel-only packages were removed from the
+   completed `panel-tests` successfully. PR #2 produced the first
+   `pull_request`-triggered observations (runs 50575353744 and
+   50577059711): the panel state/action/render lane passed, and the second
+   run passed the GPUI step after the incremental-accessibility oracle
+   override. The five panel-only packages were removed from the
    main-only `zed-check` command so they are not run twice; `media_panel`
    remains in its original zed-seam lane as well as the comprehensive panel
    lane. `actionlint` and `check-actions-pinned.sh` pass locally.
@@ -1285,6 +1328,11 @@ Validation evidence for this review pass:
 4. **Unrun operator checkpoints.** D141 live quit, D144 engine-hosted page
    load/persistence, and D138's offline compactor command remain operator
    checkpoints, not claimed passes.
+5. **CI job capacity.** The `kask-tests` 60-minute cap cancelled the job
+   after clippy and the canonical suite had passed but before the registry
+   tail finished. The cap is now 90 minutes; PR run 50577059711 completed
+   the job successfully in 73 minutes. The prior `gate-selftests` MI-9
+   failure did not reproduce locally or on the rerun PR job.
 
 ### 8.3 Strangler-fig and dead-code retirement plan
 
@@ -1298,7 +1346,7 @@ consumer.
 |---|---|---|---|
 | Media-panel invokers — complete | `JobListInvoker`, `GalleryPageInvoker`, and `ScriptedInvoker` are deleted; no `ToolInvoker` impl or direct `set_tool_invoker` remains in `crates/media_panel/src/media_viewer/tests.rs` | All three use `FakeToolInvoker` responders that preserve their server/tool/argument assertions. `install_scripted_invoker` now returns a `ScopedToolInvoker`; tests that install more than once scope each guard so the non-reentrant lock drops between installs. `INVOKER_TEST_LOCK` remains for the suite's ambient cross-test serialization. | `cargo nextest run -p media_panel --lib --all-features` — 154 passed; scoped clippy; combined panel lane — 368 passed |
 | Nostr-panel invokers — complete | `FakePublishInvoker`, `FakeToolRouter`, and `RecordingNutzapInvoker` are deleted; no direct `set_tool_invoker` remains in the nostr-panel tests | All three use `FakeToolInvoker::with_responder` with RAII `install()`: publish receipts still mutate per action, cache/fetch/ingest routing keeps tool/argument assertions, nutzap settlement stays `Interrupted` with the retry idempotency-key assertion, and the reentrancy test still asserts zero calls. A `test-support` dev-dependency enables the shared fake. | `cargo nextest run -p nostr_panel --lib --all-features` — 109 passed; scoped clippy exit 0; combined panel lane — 368 passed |
-| Kanban widget invokers | `MockToolInvoker`, `ScriptedMoveInvoker`, and `PendingInvoker` in `crates/hkask-kanban-widget/src/view.rs` | Move queued successes/failures to `with_responses` and pending move settlement to `with_tasks`; preserve move-controller call ordering, then delete the three impls. | Widget test suite plus panel stale-response tests; no local `ToolInvoker` impl remains |
+| Kanban widget invokers — complete | `MockToolInvoker`, `ScriptedMoveInvoker`, `PendingInvoker`, `InvokerGuard`, and `GLOBAL_TEST_LOCK` are deleted; no local `ToolInvoker` impl or direct `set_tool_invoker` remains in `crates/hkask-kanban-widget/src/view.rs` | `empty_responder()` uses `FakeToolInvoker::with_responder`, `wire_move_responses` uses `with_responses`, and the never-resolving dispatch uses `with_tasks`. `ScopedToolInvoker` supplies serialization and restoration. Move-controller call ordering, server/tool/argument assertions, and stale-response tests remain. | `cargo nextest run -p hkask-kanban-widget --lib --all-features` — 61 passed; scoped clippy exit 0; combined panel lane — 368 passed |
 | Bridge board recorder | `kask/crates/kask_bridge/src/gemba_walk_board.rs::tests::Recorder` | If the board tests can express their JSON replies as `FakeToolInvoker` responses without losing `names()`/call assertions, migrate them and delete `Recorder`; otherwise retain the adapter with this reason recorded. Do not force the migration. | `bash kask/scripts/test -p kask_bridge`; `RealKanbanInvoker` typed-kind test remains green |
 | MCP specialized fakes | In-crate fakes in media, corpus, research, nostr-client, and scenarios suites | Audit for duplicated response-only behavior. Migrate only a slice whose domain assertions remain local; leave media/OCR/network fakes local when the generic fake would erase their meaning. Remove their old helper only in the same green slice. | Affected server suite, `check-mcp-tool-tests.sh`, `check-duplication-ratchet.sh`, and clippy |
 | Shared harness surface | `hkask-mcp-test-support` and `hkask-tool-invoker::test_support` | After each migration, search every public helper and test-only feature. Remove unused helpers, `test-support` feature edges, and dev-dependencies; keep the negative controls that make the shared oracle falsifiable. | `rg` consumer census, `./script/clippy` on consumers, `cargo machete`, and the affected suites |
@@ -1321,12 +1369,15 @@ claim is made for it.
 
 ### 8.5 Next bounded action
 
-The `panel-tests` job passed on the `main` push (run 50516534727); a
-`pull_request`-triggered run still needs a branch/PR. The media-panel and
-nostr-panel strangler slices are complete: `JobListInvoker`,
-`GalleryPageInvoker`, `ScriptedInvoker`, `FakePublishInvoker`,
-`FakeToolRouter`, and `RecordingNutzapInvoker` are deleted. Next migrate
-the kanban-widget invokers, or pause here if the operator prefers the
-remaining CI work first. The duplication ratchet is still red at 4254
-against baseline 4240; the baseline is not bumped without owner
-consolidation or an operator ruling.
+The `panel-tests` job passed on the `main` push (run 50516534727) and on
+PR #2 (run 50577059711), which also passed `kask-tests` in 73 minutes. The
+media-panel, nostr-panel, and kanban-widget strangler slices are complete:
+`JobListInvoker`, `GalleryPageInvoker`, `ScriptedInvoker`,
+`FakePublishInvoker`, `FakeToolRouter`, `RecordingNutzapInvoker`,
+`MockToolInvoker`, `ScriptedMoveInvoker`, `PendingInvoker`,
+`InvokerGuard`, and `GLOBAL_TEST_LOCK` are deleted. PR #2 awaits the
+operator's merge decision; it is not merged. Next audit the bridge
+recorder and MCP specialized fakes, or pause here if the operator prefers
+the remaining CI work first. The duplication ratchet is still red at 4252
+on the PR branch (4254 on `main`) against baseline 4240; the baseline is
+not bumped without owner consolidation or an operator ruling.
