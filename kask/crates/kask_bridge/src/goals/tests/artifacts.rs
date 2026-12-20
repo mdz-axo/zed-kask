@@ -175,16 +175,28 @@ async fn fetched_local_bytes_support_and_contradict_without_overwriting_human_la
         let rows = memory
             .h_mems_by_entity_prefix(&format!("curator:goal:{}", goal.id))
             .expect("exact recall");
+        let projected = rows
+            .iter()
+            .find(|row| row.value["assessments"].is_array())
+            .expect("projected goal recall");
+        let attempt = &projected.value["assessments"][0];
         assert!(
-            rows.iter().any(
-                |row| row.value["assessments"]
-                    .as_array()
-                    .is_some_and(|attempts| attempts
-                        .iter()
-                        .any(|a| a["input"]["artifacts"][0]["outcome"]["content"] == bytes))
-            ),
-            "observed contents survive projection and restart"
+            attempt.get("input").is_none(),
+            "assessment input is omitted from recall"
         );
+        assert_eq!(attempt["artifact_receipts"][0]["evidence_id"], "artifact-1");
+        assert_eq!(attempt["artifact_receipts"][0]["outcome"]["sha256"], digest);
+        assert!(
+            attempt["artifact_receipts"][0]["outcome"]
+                .get("content")
+                .is_none(),
+            "raw artifact bytes are omitted from recall"
+        );
+        assert_eq!(
+            attempt["result"]["Ok"]["findings"][0]["evidence_ids"][0],
+            "artifact-1"
+        );
+        assert!(projected.value["closure"].is_object());
         assert!(
             !memory
                 .search_similar(
@@ -287,9 +299,11 @@ async fn mismatched_and_missing_artifacts_are_unknown_without_a_model_call_and_s
         .h_mems_by_entity_prefix(&format!("curator:goal:{}", goal.id))
         .expect("recall");
     assert!(
-        rows.iter()
-            .any(|row| row.value["assessments"][0]["input"] == input),
-        "recall retains exact read failure receipts"
+        rows.iter().any(|row| {
+            let attempt = &row.value["assessments"][0];
+            attempt.get("input").is_none() && attempt["artifact_receipts"] == input["artifacts"]
+        }),
+        "recall retains exact read failure receipts without assessment input"
     );
 }
 

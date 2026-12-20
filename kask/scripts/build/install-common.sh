@@ -859,6 +859,9 @@ uninstall_hkask() {
     assert_not_zed_owned_path "$BIN_DIR" "binary removal" || return 1
     assert_kask_binary_destination "$BIN_DIR/zed-kask" || return 1
 
+    local ardia_runtime="$INSTALL_DIR/lib/zed-kask/ardia"
+    assert_safe_recursive_delete "$ardia_runtime" "Ardia runtime removal" || return 1
+
     # Validate optional recursive deletions before touching anything else.
     # Custom roots remain operator-authorized, but Zed paths and catastrophic
     # roots/ancestors are refused.
@@ -884,6 +887,9 @@ uninstall_hkask() {
         else
             log "Keeping system symlink owned by another installation: $system_target"
         fi
+    fi
+    if [ -e "$ardia_runtime" ]; then
+        rm -rf -- "$ardia_runtime" || return 1
     fi
     # Remove CLI binary and MCP server binaries
     if [ -f "$BIN_DIR/zed-kask" ]; then

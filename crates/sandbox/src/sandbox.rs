@@ -1210,7 +1210,7 @@ impl Sandbox {
                     sandbox_socket_path: sender.sandbox_socket_path(),
                 });
 
-        let bridge_program = std::env::current_exe()
+        let bridge_program = ::util::current_zed_exe()
             .map_err(|error| SandboxError::BridgeExecutableUnavailable(error.to_string()))?;
         let bridge_program = bridge_program.to_str().ok_or_else(|| {
             SandboxError::BridgeExecutableUnavailable(format!(

@@ -86,7 +86,7 @@ fn validate_entity_key(entity: &str) -> Result<(), MemoryStoreError> {
 ///
 /// Plain chunks use their string value. Distilled mutable state requires its
 /// provenance-bearing `recall_text`; durable lessons use `text`. Goal projections
-/// preserve their complete canonical payload, without score-based redaction.
+/// use a bounded recall view; canonical goal payloads remain in the goal store.
 /// Tool observations without explicit text derive a passage without modifying the value.
 pub fn semantic_passage_for_h_mem(h_mem: &HMem) -> Option<String> {
     semantic_passage_for_value(

@@ -134,7 +134,7 @@ if [[ "$skip_build" = false ]]; then
         jobs=$(( $(nproc) < 16 ? $(nproc) : 16 ))
     fi
     log "Building zed-kask on the release profile (jobs=$jobs)..."
-    (cd "$repo_root" && cargo build --locked --jobs "$jobs" --release --package zed)
+    (cd "$repo_root" && cargo build --locked --jobs "$jobs" --release --package zed --package zed_ardia_host)
 
     server_args=()
     for server in "${mcp_servers[@]}"; do
@@ -154,6 +154,7 @@ mkdir -p "$root/bin" "$root/kask/assets" "$root/kask/scripts/build" "$root/crate
 
 log "Staging binaries..."
 cp "$zed_profile_dir/zed-kask" "$root/bin/zed-kask"
+cp "$zed_profile_dir/libzed_ardia_host.so" "$root/bin/libzed_ardia_host.so"
 for server in "${mcp_servers[@]}"; do
     if [[ ! -x "$mcp_profile_dir/$server" ]]; then
         log_error "Built binary not found or not executable: $mcp_profile_dir/$server"
@@ -187,6 +188,7 @@ cp "$repo_root/assets/licenses.md" "$root/THIRD-PARTY-LICENSES.md"
 cp "$repo_root/script/install.sh" "$root/"
 cp "$repo_root/kask/scripts/build/install.sh" \
    "$repo_root/kask/scripts/build/install-common.sh" \
+   "$repo_root/kask/scripts/build/ardia-runtime.sh" \
    "$repo_root/kask/scripts/build/mcp-servers.txt" \
    "$repo_root/kask/scripts/build/build-monitor.sh" \
    "$root/kask/scripts/build/"
@@ -212,7 +214,8 @@ cat > "$root/README.release.md" <<EOF
 # zed-kask $version ($target)
 
 Contents:
-- bin/zed-kask — the editor
+- bin/zed-kask — the editor launcher (CLI-only modes run without the browser)
+- bin/libzed_ardia_host.so — matching Ardia-hosted editor; installation provisions the pinned engine
 - bin/hkask-mcp-* — the ${#mcp_servers[@]} built-in MCP servers
 - THIRD-PARTY-LICENSES.md — generated dependency license attribution
 - kask/assets/icons — application icons

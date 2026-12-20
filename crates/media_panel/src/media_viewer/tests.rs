@@ -2323,23 +2323,22 @@ fn job_listing_preserves_strict_contract_and_rejects_legacy_shapes() {
     }
 }
 
-struct GalleryPageInvoker {
-    calls: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
-}
-
-impl hkask_tool_invoker::ToolInvoker for GalleryPageInvoker {
-    fn invoke_tool(
-        &self,
-        server: &str,
-        tool: &str,
-        args: Value,
-    ) -> gpui::Task<Result<String, hkask_tool_invoker::InvokeError>> {
-        assert_eq!(server, MEDIA_SERVER);
-        assert_eq!(tool, "gallery_list_assets");
-        self.calls.lock().expect("calls lock").push(args.clone());
-        let offset = args.get("offset").and_then(Value::as_u64).expect("offset");
-        let limit = args.get("limit").and_then(Value::as_u64).expect("limit");
-        gpui::Task::ready(Ok(serde_json::json!({
+fn gallery_page_invoker(calls: std::sync::Arc<std::sync::Mutex<Vec<Value>>>) -> FakeToolInvoker {
+    FakeToolInvoker::with_responder(move |call| {
+        assert_eq!(call.server, MEDIA_SERVER);
+        assert_eq!(call.tool, "gallery_list_assets");
+        calls.lock().expect("calls lock").push(call.args.clone());
+        let offset = call
+            .args
+            .get("offset")
+            .and_then(Value::as_u64)
+            .expect("offset");
+        let limit = call
+            .args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .expect("limit");
+        Ok(serde_json::json!({
             "content": {
                 "gallery_id": "gallery-pages",
                 "total": 250,
@@ -2353,8 +2352,8 @@ impl hkask_tool_invoker::ToolInvoker for GalleryPageInvoker {
                 }]
             }
         })
-        .to_string()))
-    }
+        .to_string())
+    })
 }
 
 /// dcterms:identifier: `MediaViewer::next_gallery_page`
@@ -2363,11 +2362,8 @@ impl hkask_tool_invoker::ToolInvoker for GalleryPageInvoker {
 #[gpui::test]
 fn gallery_previous_and_next_reach_adjacent_pages(cx: &mut gpui::TestAppContext) {
     let _invoker_guard = INVOKER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(GalleryPageInvoker {
-        calls: calls.clone(),
-    })));
+    let _invoker = gallery_page_invoker(calls.clone()).install();
     let viewer = cx.new(|_| MediaViewer::new());
     viewer.update(cx, |viewer, _| {
         viewer.gallery_total = Some(250);
@@ -5474,58 +5470,36 @@ fn events_workspace_viewer() -> MediaViewer {
     viewer
 }
 
-/// A scripted invoker for the S5 dispatches: records every (tool, args)
-/// call and answers from a queue of canned response texts.
-struct ScriptedInvoker {
-    calls: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
-    responses: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
-}
-
-impl hkask_tool_invoker::ToolInvoker for ScriptedInvoker {
-    fn invoke_tool(
-        &self,
-        server: &str,
-        tool: &str,
-        args: Value,
-    ) -> gpui::Task<Result<String, hkask_tool_invoker::InvokeError>> {
-        assert_eq!(server, MEDIA_SERVER);
-        self.calls
-            .lock()
-            .expect("calls lock")
-            .push((tool.to_string(), args));
-        let response = self
-            .responses
-            .lock()
-            .expect("responses lock")
-            .pop_front()
-            .unwrap_or_else(|| "{}".to_string());
-        gpui::Task::ready(Ok(response))
-    }
-}
-
-/// Install a scripted invoker, returning (recorded-calls, restore). The
+/// Install a scripted invoker, returning (recorded-calls, RAII guard). The
 /// caller holds INVOKER_TEST_LOCK for the test's lifetime — the same
 /// serialization discipline as the direct-install invoker tests.
-struct InvokerRestore(Option<std::sync::Arc<dyn hkask_tool_invoker::ToolInvoker>>);
-impl Drop for InvokerRestore {
-    fn drop(&mut self) {
-        hkask_tool_invoker::set_tool_invoker(self.0.take());
-    }
-}
-
 fn install_scripted_invoker(
     responses: Vec<String>,
 ) -> (
     std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
-    InvokerRestore,
+    hkask_tool_invoker::ScopedToolInvoker,
 ) {
-    let restore = InvokerRestore(hkask_tool_invoker::shared_tool_invoker());
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(ScriptedInvoker {
-        calls: calls.clone(),
-        responses: std::sync::Arc::new(std::sync::Mutex::new(responses.into_iter().collect())),
-    })));
-    (calls, restore)
+    let responses = std::sync::Arc::new(std::sync::Mutex::new(
+        responses
+            .into_iter()
+            .collect::<std::collections::VecDeque<String>>(),
+    ));
+    let responder_calls = calls.clone();
+    let invoker = FakeToolInvoker::with_responder(move |call| {
+        assert_eq!(call.server, MEDIA_SERVER);
+        responder_calls
+            .lock()
+            .expect("calls lock")
+            .push((call.tool.clone(), call.args.clone()));
+        let response = responses
+            .lock()
+            .expect("responses lock")
+            .pop_front()
+            .unwrap_or_else(|| "{}".to_string());
+        Ok(response)
+    });
+    (calls, invoker.install())
 }
 
 /// dcterms:identifier: `parse_visual_events`

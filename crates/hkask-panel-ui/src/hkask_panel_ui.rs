@@ -25,10 +25,11 @@ use workspace::{Workspace, item::Item};
 /// no-op when absent) on every new `Workspace`.
 ///
 /// Callers keep their own `register_serializable_item::<P>(cx)` call in `init`
-/// so panel-level serialization pins remain explicit.
+/// so panel-level serialization pins remain explicit. The builder may capture
+/// panel-specific state and runs only when no existing item is found.
 pub fn register_center_panel_actions<P, Toggle, ToggleFocus>(
     cx: &mut App,
-    build: fn(&Workspace, &mut Window, &mut Context<Workspace>) -> Entity<P>,
+    build: impl Fn(&Workspace, &mut Window, &mut Context<Workspace>) -> Entity<P> + Clone + 'static,
 ) where
     P: Item + Focusable,
     Toggle: Action,
@@ -38,6 +39,7 @@ pub fn register_center_panel_actions<P, Toggle, ToggleFocus>(
         let Some(_window) = window else {
             return;
         };
+        let build = build.clone();
         // View menu entries use `Toggle` (deploys a new item if none exists),
         // not `ToggleFocus` (silent no-op when absent).
         workspace
@@ -102,6 +104,14 @@ mod tests {
         assert!(
             source.contains("workspace.item_of_type::<P>(cx)"),
             "both actions must find a panel in any split, not only the active pane"
+        );
+        assert!(
+            source.contains("build: impl Fn") && source.contains("+ Clone + 'static"),
+            "the builder must support captured state and cloning across workspaces"
+        );
+        assert!(
+            source.contains("let build = build.clone();"),
+            "each workspace action must receive its own builder clone"
         );
         assert!(
             !source.contains("active_pane()"),

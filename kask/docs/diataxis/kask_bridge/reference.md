@@ -110,7 +110,7 @@ by `run_pending_db_passphrase_rotation` (`crates/zed/src/main.rs:373`) — see
 | `KaskGeneralSettings` | concurrency 96; timeout 300s; circuit threshold 3; open interval 30s | `kask/crates/kask_bridge/src/settings.rs:139-157@KaskGeneralSettings` |
 | `KaskMcpSettings` | load defaults; empty overrides; empty delegated-tool grants | `kask/crates/kask_bridge/src/settings.rs:182-193@KaskMcpSettings` |
 | `KaskCuratorSettings` | always on; algedonic threshold 0.8; `collaboration` interaction mode | `kask/crates/kask_bridge/src/settings.rs:212-223@KaskCuratorSettings` |
-| `KaskMemorySettings` | consolidation 300s; confidence 0.3; recall 5 at 0.3; auto-inject; federated auto-inject off with empty `federated_source_ids`; distillation 600s/300s; memory life 90 from `MemoryStore::default_memory_life_days`; forgetting 7 | `kask/crates/kask_bridge/src/settings.rs:237-291@KaskMemorySettings`; `kask/crates/hkask-memory/src/memory_store.rs:325@MemoryStore::default_memory_life_days` |
+| `KaskMemorySettings` | consolidation 300s; confidence 0.3; recall 5 at 0.3; auto-inject; federated auto-inject off with empty `federated_source_ids`; distillation 600s/300s; memory life 90 from `MemoryStore::default_memory_life_days`; forgetting 7 | `kask/crates/kask_bridge/src/settings.rs:237-291@KaskMemorySettings`; `kask/crates/hkask-memory/src/memory_store.rs:305@MemoryStore::default_memory_life_days` |
 | `KaskCondenserSettings` | normal profile; incoming-result compression off | `kask/crates/kask_bridge/src/settings.rs:317-328@KaskCondenserSettings` |
 | `KaskCorpusSettings` | dimension 1024; embedding default `OpenRouter/qwen/qwen3-embedding-8b` (MRL — every embed request carries `dimensions = embedding_dim`); template root `kask/registry` | `kask/crates/kask_bridge/src/settings.rs:357-368@KaskCorpusSettings` |
 | `KaskNostrSettings` | empty `npub`, `seed_relays`, `blossom_servers`; `autopublish: false`; `relay` (`port: 0`, empty allowlist/sync relays); `blossom` (`port: 0`, `max_bytes: 10 GiB`, empty `public_base_url`) | `kask/crates/kask_bridge/src/settings.rs:392-435@KaskNostrSettings` |
@@ -189,7 +189,7 @@ The media server's live router is pinned at 81 tools
 shared credential sweep, an optional inference socket, and an optional timeout
 (`kask/crates/kask_bridge/src/mcp_servers/env.rs:93-101@build_mcp_server_env_with_sweep`, full fn to `:276`);
 `build_mcp_server_env` is the fresh-sweep form for tests and single-call
-callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:295@build_mcp_server_env`). It then:
+callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:296@build_mcp_server_env`). It then:
 
 1. filters non-secret configuration and adds the database catalog and delegated
    tool grant (`kask/crates/kask_bridge/src/mcp_servers/env.rs:102-134@build_mcp_server_env_with_sweep`);
@@ -200,7 +200,7 @@ callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:295@build_mcp_server_en
    (`kask/crates/kask_bridge/src/mcp_servers/env.rs:252-273@build_mcp_server_env_with_sweep`).
 
 Unknown IDs receive neither credentials nor configuration
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server,661@filter_config_env_for_server`).
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server,686@filter_config_env_for_server`).
 
 ## Nonblocking composition
 
@@ -265,7 +265,7 @@ Add an allowlist-alignment test beside the existing per-server tests, such as
 Set `config_env` to `&[]` or an exact list of non-secret variables emitted
 by `KaskSettings::mcp_env` (`kask/crates/kask_bridge/src/settings.rs:1147@KaskSettings::mcp_env`). The
 config filter also fails closed for unknown IDs
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:661@filter_config_env_for_server`). Do not place database
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:686@filter_config_env_for_server`). Do not place database
 passphrases or API keys in this list.
 
 The current `media` descriptor is the worked example: four credentials

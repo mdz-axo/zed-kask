@@ -48,6 +48,8 @@ if [ ! -f "$_HKASK_INSTALL_DIR/install-common.sh" ]; then
 fi
 # shellcheck source=install-common.sh
 source "$_HKASK_INSTALL_DIR/install-common.sh"
+# shellcheck source=ardia-runtime.sh
+source "$_HKASK_INSTALL_DIR/ardia-runtime.sh"
 
 # ============================================================================
 # Configuration
@@ -468,7 +470,7 @@ build_hkask() {
         # as upstream. The glibc arena-ratchet memory finding (2026-09-28) is
         # real; if it recurs, address it without a code divergence
         # (MALLOC_ARENA_MAX in the launcher) and re-measure.
-        if cargo build --locked --jobs "$jobs" --release --package zed; then
+        if cargo build --locked --jobs "$jobs" --release --package zed --package zed_ardia_host; then
             build_mcp_servers "$jobs" && build_ok=1
         fi
     else
@@ -480,7 +482,7 @@ build_hkask() {
         # "rebuilt and worse" incident, two-symptom findings §7.9).
         log "Building zed binary on the release-fast profile (release flags, no LTO)..."
         log "Building with at most $jobs concurrent compile jobs..."
-        if cargo build --locked --jobs "$jobs" --profile release-fast --package zed; then
+        if cargo build --locked --jobs "$jobs" --profile release-fast --package zed --package zed_ardia_host; then
             build_mcp_servers "$jobs" && build_ok=1
         fi
     fi
@@ -577,6 +579,11 @@ install_binaries() {
             strip_binaries=false
         fi
     fi
+    # Publish a complete engine/host generation before replacing the launcher.
+    local engine_cache="${HKASK_ARDIA_ENGINE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/zed-kask/ardia-engine}"
+    install_ardia_engine "$engine_cache"
+    publish_ardia_runtime "$engine_cache/ardiacore-linux-x64" \
+        "$zed_profile_dir/libzed_ardia_host.so" "$INSTALL_DIR" "$strip_binaries"
     if [ "$HKASK_BINARY_MODE" = "true" ]; then
             publish_binaries "$zed_profile_dir" "$mcp_profile_dir" "$strip_binaries" "Publishing pre-stripped release archive"
         else
@@ -1009,8 +1016,7 @@ Options:
     --skip-corpora      Skip installing the corpus bundles (reference libraries)
     --skip-checks       Source mode: skip pre-build hygiene checks
     --ardia-engine      Download and verify the pinned Ardia browser engine only
-                        (nothing in the editor uses it yet; for the browser panel
-                        under development) into HKASK_ARDIA_ENGINE_DIR or
+                        (also provisioned by normal installation) into HKASK_ARDIA_ENGINE_DIR or
                         ~/.cache/zed-kask/ardia-engine. No sudo.
     --install-dir DIR   Install to custom directory (default: \$HOME/.local)
     --help              Show this help message
@@ -1071,8 +1077,8 @@ EOF
 # ============================================================================
 
 # The Ardia browser engine the browser panel is being built on: the Chromium
-# build Ardia publishes per engine key. Nothing in the editor links it yet;
-# this only fetches and verifies the pinned engine so the browser work has it.
+# build Ardia publishes per engine key. Normal installation combines these
+# engine resources with the matching Zed host library in an immutable runtime.
 # Pinned to Ardia source 9bba5d7d248be7a3733acef21f3f3f218c64a5e5.
 ARDIA_ENGINE_KEY="256880bff0f2fddcd1e32e7e91d05e30d2853eaa"
 ARDIA_ENGINE_TAG="engine-${ARDIA_ENGINE_KEY:0:12}"
@@ -1180,6 +1186,7 @@ main() {
                     exit 1
                 fi
                 ardia_engine_dir="$2"
+                HKASK_ARDIA_ENGINE_DIR="$2"
                 shift 2
                 ;;
             --skip-checks)

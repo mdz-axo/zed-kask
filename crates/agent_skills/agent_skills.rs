@@ -1053,6 +1053,7 @@ pub fn is_shipped_skill(name: &str) -> bool {
 const RETIRED_SKILL_NAMES: &[&str] = &[
     "adapter-lifecycle",
     "adversarial-red-team",
+    "algedonic-review",
     "attack-taxonomy-mapper",
     "calibration-stewardship",
     "capabilities-reasoner",
