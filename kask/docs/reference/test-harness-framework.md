@@ -1210,8 +1210,14 @@ was zero, and failed at 291ms. The starvation test now bounds catch-up by
 `AUDIO_LEAD + 100ms` inside a 500ms starvation window; a free-running wall
 clock still exceeds that bound. The same run passed `gate-selftests`,
 `lean-spec-pins`, `zed-check`, and `panel-tests`; `check` failed on the
-known duplication ratchet. A fresh run is required for the corrected
-`kask-tests` job.
+known duplication ratchet. The follow-up run 50568551820 passed the
+corrected canonical `kask-tests` runner step; the job was then cancelled
+at its 60-minute cap during the later registry-checks step, after clippy
+and the 4777-test suite had passed. Its `gate-selftests` job failed one
+unrelated memory-invariants selftest that passes locally. Its `check` job
+again failed only the duplication gate: the 55-row gate-result artifact
+records `Duplication ratchet` as the sole failing gate. `panel-tests`,
+`zed-check`, and `lean-spec-pins` passed again.
 
 Validation evidence for this review pass:
 
@@ -1233,6 +1239,8 @@ Validation evidence for this review pass:
 | `GITHUB_ACTIONS=1 ./script/clippy -p gpui` | **FAIL — 118 pre-existing warnings** under `--all-targets --all-features`; no diagnostic names a changed hunk except `profiler.rs:280`, whose `let_and_return` predates this change |
 | `bash kask/scripts/test --summary-json /tmp/zk-review-kask.json` | **4777 passed**, 5 skipped (first run; one later CI null-sink assertion failure corrected as described above) |
 | `bash kask/scripts/test --summary-json /tmp/zk-review-kask-2.json` | **4777 passed**, 5 skipped after the starvation-test correction |
+| GitHub run 50568551820 `kask-tests` canonical runner step | **4777 passed**, 5 skipped; job later cancelled at the 60-minute cap in registry checks |
+| GitHub run 50568551820 gate-result artifact | 55 rows; sole failure `Duplication ratchet` exit 1 |
 | Combined panel nextest command | **368 passed** |
 | `bash kask/scripts/check-duplication-ratchet.sh` | **FAIL — 4254 > 4240**; baseline unchanged |
 
