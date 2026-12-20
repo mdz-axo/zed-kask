@@ -15,6 +15,53 @@ fn kind_event(kind: u16, id: &str, at: u64, content: &str, tags: &[&[&str]]) -> 
     authored_event(&"a".repeat(64), kind, id, at, content, tags)
 }
 
+fn init_settings(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        if !cx.has_global::<settings::SettingsStore>() {
+            settings::init(cx);
+        }
+    });
+}
+
+fn init_viewer_globals(cx: &mut TestAppContext) {
+    init_settings(cx);
+    cx.update(|cx| {
+        if !cx.has_global::<theme::GlobalTheme>() {
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+        }
+    });
+}
+
+fn new_viewer(cx: &mut TestAppContext) -> Entity<NostrViewer> {
+    init_viewer_globals(cx);
+    cx.new(|_| NostrViewer::new())
+}
+
+fn photo_media() -> Value {
+    kind_event(
+        1,
+        "e7",
+        30,
+        "a photo",
+        &[&[
+            "imeta",
+            "url https://nostr.build/i/x.jpg",
+            "blurhash 00TSUA",
+            "dim 2x1",
+        ]],
+    )
+}
+
+struct ViewerHost {
+    viewer: Entity<NostrViewer>,
+}
+
+impl Render for ViewerHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.viewer.clone())
+    }
+}
+
 /// An event by a named author, as the tools return them.
 fn authored_event(
     author: &str,
@@ -1074,11 +1121,7 @@ fn the_following_feed_shows_your_follows_notes_only() {
 /// — the Following feed says so, without dispatching anything.
 #[gpui::test]
 fn with_no_identity_set_the_following_feed_says_so(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        if !cx.has_global::<settings::SettingsStore>() {
-            settings::init(cx);
-        }
-    });
+    init_settings(cx);
     let viewer = cx.new(|_| NostrViewer::new());
     viewer.update(cx, |viewer, cx| {
         viewer.load_follows(cx);
@@ -1091,11 +1134,7 @@ fn with_no_identity_set_the_following_feed_says_so(cx: &mut TestAppContext) {
 /// its embedded player; media still shown by the archive is retained.
 #[gpui::test]
 fn following_refresh_rebuilds_media_state_from_the_current_union(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        if !cx.has_global::<settings::SettingsStore>() {
-            settings::init(cx);
-        }
-    });
+    init_settings(cx);
     let friend = "b".repeat(64);
     let response = std::sync::Arc::new(std::sync::Mutex::new(Ok(json!({
         "content": { "events": [authored_event(
@@ -1555,40 +1594,12 @@ fn a_fetched_image_decodes_bounded_and_never_upscaled() {
 /// replaces the placeholder and the click is gone.
 #[gpui::test]
 fn a_media_row_offers_a_labelled_fetch_and_shows_the_fetched_image(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        if !cx.has_global::<settings::SettingsStore>() {
-            settings::init(cx);
-        }
-        if !cx.has_global::<theme::GlobalTheme>() {
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
-        }
-    });
-    let viewer = cx.new(|_| NostrViewer::new());
+    let viewer = new_viewer(cx);
     viewer.update(cx, |viewer, cx| {
-        let media = kind_event(
-            1,
-            "e7",
-            30,
-            "a photo",
-            &[&[
-                "imeta",
-                "url https://nostr.build/i/x.jpg",
-                "blurhash 00TSUA",
-                "dim 2x1",
-            ]],
-        );
-        viewer.ingest_tool_result(&json!({ "events": [media] }), cx);
+        viewer.ingest_tool_result(&json!({ "events": [photo_media()] }), cx);
     });
 
-    struct Host {
-        viewer: Entity<NostrViewer>,
-    }
-    impl Render for Host {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(self.viewer.clone())
-        }
-    }
-    let (_, cx) = cx.add_window_view(|_window, _cx| Host {
+    let (_, cx) = cx.add_window_view(|_window, _cx| ViewerHost {
         viewer: viewer.clone(),
     });
     cx.simulate_resize(size(px(280.), px(600.)));
@@ -1631,29 +1642,9 @@ fn a_media_row_offers_a_labelled_fetch_and_shows_the_fetched_image(cx: &mut Test
 #[gpui::test]
 fn a_fetch_refusal_is_visible_and_the_click_is_offered_again(cx: &mut TestAppContext) {
     let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(None);
-    cx.update(|cx| {
-        if !cx.has_global::<settings::SettingsStore>() {
-            settings::init(cx);
-        }
-        if !cx.has_global::<theme::GlobalTheme>() {
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
-        }
-    });
-    let viewer = cx.new(|_| NostrViewer::new());
+    let viewer = new_viewer(cx);
     viewer.update(cx, |viewer, cx| {
-        let media = kind_event(
-            1,
-            "e7",
-            30,
-            "a photo",
-            &[&[
-                "imeta",
-                "url https://nostr.build/i/x.jpg",
-                "blurhash 00TSUA",
-                "dim 2x1",
-            ]],
-        );
-        viewer.ingest_tool_result(&json!({ "events": [media] }), cx);
+        viewer.ingest_tool_result(&json!({ "events": [photo_media()] }), cx);
     });
 
     viewer.update(cx, |viewer, cx| {
@@ -1672,15 +1663,7 @@ fn a_fetch_refusal_is_visible_and_the_click_is_offered_again(cx: &mut TestAppCon
         );
     });
 
-    struct Host {
-        viewer: Entity<NostrViewer>,
-    }
-    impl Render for Host {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(self.viewer.clone())
-        }
-    }
-    let (_, cx) = cx.add_window_view(|_window, _cx| Host {
+    let (_, cx) = cx.add_window_view(|_window, _cx| ViewerHost {
         viewer: viewer.clone(),
     });
     cx.simulate_resize(size(px(280.), px(600.)));
@@ -1698,25 +1681,8 @@ fn a_fetch_refusal_is_visible_and_the_click_is_offered_again(cx: &mut TestAppCon
 #[gpui::test]
 fn decode_button_runs_the_decode_action(cx: &mut TestAppContext) {
     let _invoker = hkask_tool_invoker::ScopedToolInvoker::install(None);
-    cx.update(|cx| {
-        if !cx.has_global::<settings::SettingsStore>() {
-            settings::init(cx);
-        }
-        if !cx.has_global::<theme::GlobalTheme>() {
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
-        }
-    });
-    let viewer = cx.new(|_| NostrViewer::new());
-
-    struct Host {
-        viewer: Entity<NostrViewer>,
-    }
-    impl Render for Host {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(self.viewer.clone())
-        }
-    }
-    let (_, cx) = cx.add_window_view(|_window, _cx| Host {
+    let viewer = new_viewer(cx);
+    let (_, cx) = cx.add_window_view(|_window, _cx| ViewerHost {
         viewer: viewer.clone(),
     });
     cx.simulate_resize(size(px(400.), px(700.)));
@@ -1814,15 +1780,7 @@ fn a_profile_lookup_names_the_author_from_the_tool_result() {
 /// overflowing), so they are a floor, not the discriminating check.
 #[gpui::test]
 fn the_viewer_fits_a_narrow_pane(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        if !cx.has_global::<settings::SettingsStore>() {
-            settings::init(cx);
-        }
-        if !cx.has_global::<theme::GlobalTheme>() {
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
-        }
-    });
-    let viewer = cx.new(|_| NostrViewer::new());
+    let viewer = new_viewer(cx);
     let long = "x".repeat(600);
     let referenced: String = "f".repeat(64);
     viewer.update(cx, |viewer, cx| {
@@ -1836,18 +1794,7 @@ fn the_viewer_fits_a_narrow_pane(cx: &mut TestAppContext) {
             &[&["r", "wss://nostr.mom/"], &["r", "wss://nos.lol/"]],
         );
         let more = kind_event(10051, "e6", 100, "", &[&["relay", "wss://a.example/"]]);
-        let media = kind_event(
-            1,
-            "e7",
-            30,
-            "a photo",
-            &[&[
-                "imeta",
-                "url https://nostr.build/i/x.jpg",
-                "blurhash 00TSUA",
-                "dim 2x1",
-            ]],
-        );
+        let media = photo_media();
         let comment = kind_event(
             1111,
             "e3",
@@ -1874,15 +1821,7 @@ fn the_viewer_fits_a_narrow_pane(cx: &mut TestAppContext) {
             .insert("e4".to_string(), BTreeMap::from([("❤".to_string(), 1)]));
     });
 
-    struct Host {
-        viewer: Entity<NostrViewer>,
-    }
-    impl Render for Host {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(self.viewer.clone())
-        }
-    }
-    let (_, cx) = cx.add_window_view(|_window, _cx| Host {
+    let (_, cx) = cx.add_window_view(|_window, _cx| ViewerHost {
         viewer: viewer.clone(),
     });
     cx.simulate_resize(size(px(280.), px(600.)));
@@ -1934,14 +1873,7 @@ fn the_viewer_fits_a_narrow_pane(cx: &mut TestAppContext) {
 /// past `overflow_hidden` and clipped off.
 #[gpui::test]
 async fn video_widget_fits_frame_and_transport_inside_box(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        if !cx.has_global::<settings::SettingsStore>() {
-            settings::init(cx);
-        }
-        if !cx.has_global::<theme::GlobalTheme>() {
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
-        }
-    });
+    init_viewer_globals(cx);
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../hkask-media-widget/test_data/playback-opus.mp4"
@@ -1966,15 +1898,7 @@ async fn video_widget_fits_frame_and_transport_inside_box(cx: &mut TestAppContex
         viewer.load_video("clip1".to_string(), fixture.to_string(), cx);
     });
 
-    struct Host {
-        viewer: Entity<NostrViewer>,
-    }
-    impl Render for Host {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(self.viewer.clone())
-        }
-    }
-    let (_, cx) = cx.add_window_view(|_window, _cx| Host {
+    let (_, cx) = cx.add_window_view(|_window, _cx| ViewerHost {
         viewer: viewer.clone(),
     });
     cx.simulate_resize(size(px(520.), px(720.)));
@@ -2348,15 +2272,12 @@ fn publish_receipt(accepted: bool) -> String {
     }
 }
 
-fn run_publish_action(cx: &mut TestAppContext, action: PublishAction) -> (String, bool, String) {
-    let viewer = cx.new(|_| {
-        let mut viewer = NostrViewer::new();
-        viewer.follows_state = ReplaceableListState::ConfirmedEmpty;
-        viewer.bookmarks_state = ReplaceableListState::ConfirmedEmpty;
-        viewer.mutes_state = ReplaceableListState::ConfirmedEmpty;
-        viewer
-    });
-    viewer.update(cx, |viewer, cx| match action {
+fn dispatch_publish_action(
+    viewer: &mut NostrViewer,
+    action: PublishAction,
+    cx: &mut Context<NostrViewer>,
+) {
+    match action {
         PublishAction::Reaction => {
             viewer.send_reaction("e1".into(), "author".into(), "👍".into(), cx)
         }
@@ -2365,6 +2286,19 @@ fn run_publish_action(cx: &mut TestAppContext, action: PublishAction) -> (String
         PublishAction::Delete => viewer.request_delete("e1".into(), 1, cx),
         PublishAction::Bookmark => viewer.toggle_bookmark("e1".into(), cx),
         PublishAction::Mute => viewer.toggle_mute("e1".into(), "author".into(), cx),
+    }
+}
+
+fn run_publish_action(cx: &mut TestAppContext, action: PublishAction) -> (String, bool, String) {
+    let viewer = cx.new(|_| {
+        let mut viewer = NostrViewer::new();
+        viewer.follows_state = ReplaceableListState::ConfirmedEmpty;
+        viewer.bookmarks_state = ReplaceableListState::ConfirmedEmpty;
+        viewer.mutes_state = ReplaceableListState::ConfirmedEmpty;
+        viewer
+    });
+    viewer.update(cx, |viewer, cx| {
+        dispatch_publish_action(viewer, action, cx);
     });
     cx.run_until_parked();
     viewer.read_with(cx, |viewer, _| {
@@ -2375,11 +2309,7 @@ fn run_publish_action(cx: &mut TestAppContext, action: PublishAction) -> (String
 
 #[gpui::test]
 fn publish_feedback_preserves_each_action_message(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        if !cx.has_global::<settings::SettingsStore>() {
-            settings::init(cx);
-        }
-    });
+    init_settings(cx);
     let response = std::sync::Arc::new(std::sync::Mutex::new(Ok(publish_receipt(true))));
     let fake = {
         let response = response.clone();
@@ -2475,16 +2405,7 @@ fn publish_actions_keep_the_reentrancy_guard(cx: &mut TestAppContext) {
     for action in PublishAction::all() {
         viewer.update(cx, |viewer, cx| {
             viewer.reaction_in_flight = Some("busy".into());
-            match action {
-                PublishAction::Reaction => {
-                    viewer.send_reaction("e1".into(), "author".into(), "👍".into(), cx)
-                }
-                PublishAction::Repost => viewer.send_repost("e1".into(), "author".into(), 1, cx),
-                PublishAction::Follow => viewer.toggle_follow("author".into(), cx),
-                PublishAction::Delete => viewer.request_delete("e1".into(), 1, cx),
-                PublishAction::Bookmark => viewer.toggle_bookmark("e1".into(), cx),
-                PublishAction::Mute => viewer.toggle_mute("e1".into(), "author".into(), cx),
-            }
+            dispatch_publish_action(viewer, action, cx);
         });
     }
     cx.run_until_parked();
@@ -2852,14 +2773,7 @@ fn tracker_projection_leaves_other_event_text_untouched() {
 
 #[gpui::test]
 fn tracker_projection_is_rendered_by_the_existing_row_and_detail(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        if !cx.has_global::<settings::SettingsStore>() {
-            settings::init(cx);
-        }
-        if !cx.has_global::<theme::GlobalTheme>() {
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
-        }
-    });
+    init_viewer_globals(cx);
     let owner = tracker_key(1);
     let author = tracker_key(2);
     let address = format!("30617:{}:project", owner.public_key().to_hex());
@@ -2917,15 +2831,7 @@ fn tracker_projection_is_rendered_by_the_existing_row_and_detail(cx: &mut TestAp
         viewer.selected = Some("tracker-card".to_string());
     });
 
-    struct Host {
-        viewer: Entity<NostrViewer>,
-    }
-    impl Render for Host {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(self.viewer.clone())
-        }
-    }
-    let (_, cx) = cx.add_window_view(|_window, _cx| Host { viewer });
+    let (_, cx) = cx.add_window_view(|_window, _cx| ViewerHost { viewer });
     cx.simulate_resize(size(px(360.), px(600.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("nostr-tracker-projection-1").is_some());
@@ -2967,11 +2873,7 @@ fn following_merge_prefers_fresh_rows_and_orders_newest_first() {
 /// complete signed events, ingests them, and shows the merged cache window.
 #[gpui::test]
 fn following_feed_reads_the_cache_and_ingests_complete_signed_events(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        if !cx.has_global::<settings::SettingsStore>() {
-            settings::init(cx);
-        }
-    });
+    init_settings(cx);
     let key = tracker_key(7);
     let author = key.public_key().to_hex();
     let cached_event = tracker_signed(&key, 1, 100, vec![]);

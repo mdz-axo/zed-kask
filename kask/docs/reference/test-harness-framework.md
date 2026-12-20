@@ -1284,6 +1284,31 @@ baseline is not bumped without owner consolidation or an operator ruling.
 | PR run 50577059711 `gate-selftests`, `lean-spec-pins` | success |
 | PR run 50577059711 `check` | **FAIL — 4252 > 4240**, sole failing gate; artifact has 55 rows |
 
+### 7.14 Duplication-ratchet consolidation
+
+The ratchet was 4252 on the merged PR branch and 4254 on `main` against
+baseline 4240. The consolidation stayed inside this thread's test files
+and did not touch concurrent dirty work:
+
+- `hkask-kanban-widget/src/view.rs`: local widget/body/stage/confirm/detail
+  helpers removed all 14 self-clones while preserving the 61 tests.
+- `nostr_panel/src/nostr_viewer/tests.rs`: shared settings/theme setup,
+  `ViewerHost`, the photo fixture, and the publish-action dispatcher
+  reduced 13 self-clones to 4 while preserving the 109 tests.
+
+Local jscpd runs over the shared working tree read 4278 before and 4248
+after. That tree carries concurrent edits, so those raw numbers are not
+the gate reading; the attributable reduction is 23 clone pairs in the two
+owned files (14 kanban, 9 nostr). The clean-tree result is measured by CI.
+
+| Command | Observed result |
+|---|---|
+| `ZED_HEADLESS=1 cargo nextest run -p hkask-kanban-widget --lib --all-features --no-fail-fast --no-tests auto` | **61 passed** |
+| `ZED_HEADLESS=1 cargo nextest run -p nostr_panel --lib --all-features --no-fail-fast --no-tests auto` | **109 passed** |
+| `GITHUB_ACTIONS=1 ./script/clippy -p hkask-kanban-widget -p nostr_panel` | exit 0 |
+| Combined panel nextest command | **368 passed** |
+| Local jscpd 5.4.0, shared working tree, before/after | 4278 → 4248; concurrent edits present, not the clean gate reading |
+
 ## 8. Residual gaps, operator decisions, and next action
 
 ### 8.1 Reference-model and ontology rulings requested
