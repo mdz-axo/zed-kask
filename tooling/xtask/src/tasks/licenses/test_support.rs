@@ -69,7 +69,7 @@ impl RepositoryPort for FakeRepository {
 
 pub fn first_party_policy() -> FirstPartyPolicy {
     FirstPartyPolicy {
-        allowed_licenses: ["MIT", "Apache-2.0", "GPL-3.0-or-later"]
+        allowed_licenses: ["MIT", "Apache-2.0", "GPL-3.0-only", "GPL-3.0-or-later"]
             .into_iter()
             .map(str::to_owned)
             .collect(),

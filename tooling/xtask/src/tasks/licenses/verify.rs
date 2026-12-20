@@ -2,16 +2,17 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fmt,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use serde::{Serialize, Serializer};
 
 use super::{
     git::{FileInspection, Package, RepositoryPort, package_directory},
     policy::{
-        ExcludedWorkspace, FileMode, LICENSE_LINKS, NoticeRecord, Severity, is_denied_family,
+        ExcludedWorkspace, FileMode, LICENSE_LINKS, NoticeRecord, Severity, WorkspacePolicy,
+        is_denied_family,
     },
 };
 
@@ -137,6 +138,7 @@ pub struct BackendReport {
 #[derive(Debug, Default, Serialize)]
 pub struct Report {
     pub policy_version: u32,
+    pub additional_workspaces: BTreeSet<WorkspacePolicy>,
     pub inventory_scope: String,
     pub excluded_workspaces: BTreeSet<ExcludedWorkspace>,
     pub findings: Vec<Finding>,
@@ -193,13 +195,19 @@ pub fn inspect_notices(
     repository: &dyn RepositoryPort,
     packages: &[Package],
     records: &[NoticeRecord],
+    workspace: &Path,
+    required_root_files: &BTreeSet<String>,
+    additional_package_files: &BTreeSet<PathBuf>,
 ) -> Result<NoticeInspections> {
     let mut paths = BTreeSet::new();
-    for link in LICENSE_LINKS {
-        paths.insert(PathBuf::from(link.filename));
+    for filename in required_root_files {
+        paths.insert(PathBuf::from(filename));
     }
     paths.insert(PathBuf::from("LICENSE-AGPL"));
-    let mut package_files = BTreeSet::new();
+    let mut package_files = additional_package_files.clone();
+    for path in additional_package_files {
+        paths.insert(path.clone());
+    }
     for package in packages {
         let directory = package_directory(repository.root(), package)?;
         for link in LICENSE_LINKS {
@@ -211,7 +219,10 @@ pub fn inspect_notices(
         paths.insert(path.clone());
         package_files.insert(path);
     }
-    for record in records {
+    for record in records
+        .iter()
+        .filter(|record| record.workspace == workspace)
+    {
         paths.insert(record.path.clone());
     }
 
@@ -230,9 +241,16 @@ pub fn verify_notices(
     inspections: &NoticeInspections,
     records: &[NoticeRecord],
     denied_families: &BTreeSet<String>,
-) -> Vec<Finding> {
+    workspace: &Path,
+    required_root_files: &BTreeSet<String>,
+    require_notice_records: bool,
+    canonical_root: &Path,
+) -> Result<Vec<Finding>> {
     let mut findings = Vec::new();
-    for record in records {
+    for record in records
+        .iter()
+        .filter(|record| record.workspace == workspace)
+    {
         let Some(inspection) = inspections.files.get(&record.path) else {
             findings.push(Finding::error(
                 FindingCode::MissingNotice,
@@ -246,9 +264,12 @@ pub fn verify_notices(
     }
 
     for (path, inspection) in &inspections.files {
-        if is_root_license(path) {
+        let registered = records
+            .iter()
+            .any(|record| record.workspace == workspace && record.path == *path);
+        if is_root_license(path, required_root_files) {
             if inspection.mode == FileMode::Missing {
-                if !records.iter().any(|record| record.path == *path) {
+                if !registered {
                     findings.push(Finding::error(
                         FindingCode::MissingNotice,
                         format!("authoritative root license {} is missing", path.display()),
@@ -261,6 +282,14 @@ pub fn verify_notices(
                     FindingCode::WrongLinkTarget,
                     format!(
                         "authoritative root license {} must be a regular file, not a symlink or directory",
+                        path.display()
+                    ),
+                ));
+            } else if require_notice_records && !registered {
+                findings.push(Finding::error(
+                    FindingCode::UnregisteredNotice,
+                    format!(
+                        "authoritative root artifact {} has no provenance record",
                         path.display()
                     ),
                 ));
@@ -278,30 +307,99 @@ pub fn verify_notices(
             ));
         }
 
-        if inspections.package_files.contains(path) && inspection.mode == FileMode::Regular {
-            if inspection.resolved_is_file != Some(true) {
+        if inspections.package_files.contains(path) && inspection.mode != FileMode::Missing {
+            if inspection.mode == FileMode::Symlink {
+                verify_symlink(path, canonical_root, inspection, &mut findings)?;
+            }
+            if inspection.mode == FileMode::Regular && inspection.resolved_is_file != Some(true) {
                 findings.push(Finding::error(
                     FindingCode::WrongLinkTarget,
                     format!("{} is not a regular license file", path.display()),
                 ));
-            } else if !records.iter().any(|record| record.path == *path) {
+            } else if (inspection.mode == FileMode::Regular || require_notice_records)
+                && !registered
+            {
                 findings.push(Finding::error(
                     FindingCode::UnregisteredNotice,
-                    format!(
-                        "{} is a regular file without a provenance record",
-                        path.display()
-                    ),
+                    format!("{} has no provenance record", path.display()),
                 ));
             }
         }
     }
-    findings
+    Ok(findings)
 }
 
-fn is_root_license(path: &Path) -> bool {
-    LICENSE_LINKS
+fn is_root_license(path: &Path, required_root_files: &BTreeSet<String>) -> bool {
+    required_root_files
         .iter()
-        .any(|link| link.authoritative_root && path == Path::new(link.filename))
+        .any(|filename| path == Path::new(filename))
+}
+
+fn verify_symlink(
+    path: &Path,
+    canonical_root: &Path,
+    inspection: &FileInspection,
+    findings: &mut Vec<Finding>,
+) -> Result<()> {
+    let directory = path.parent().unwrap_or_else(|| Path::new(""));
+    let filename = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| anyhow!("license path has no UTF-8 filename: {}", path.display()))?;
+    let expected = expected_link_target(directory, filename)?;
+    if inspection.link_target.as_deref() != Some(expected.as_path()) {
+        findings.push(Finding::error(
+            FindingCode::WrongLinkTarget,
+            format!(
+                "{} points to {:?}; expected {}",
+                path.display(),
+                inspection.link_target,
+                expected.display()
+            ),
+        ));
+    }
+
+    if inspection.resolved_is_file != Some(true) {
+        findings.push(Finding::error(
+            FindingCode::BrokenLink,
+            format!(
+                "{} does not resolve to a regular file; target {:?}",
+                path.display(),
+                inspection.link_target
+            ),
+        ));
+    } else {
+        let expected_canonical = canonical_root.join(filename);
+        if inspection.canonical_path.as_deref() != Some(expected_canonical.as_path()) {
+            findings.push(Finding::error(
+                FindingCode::WrongLinkTarget,
+                format!(
+                    "{} resolves to {:?}; expected {}",
+                    path.display(),
+                    inspection.canonical_path,
+                    expected_canonical.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn expected_link_target(directory: &Path, filename: &str) -> Result<PathBuf> {
+    let mut target = PathBuf::new();
+    for component in directory.components() {
+        match component {
+            Component::Normal(_) => target.push(".."),
+            _ => {
+                return Err(anyhow!(
+                    "cannot construct a license target from {}",
+                    directory.display()
+                ));
+            }
+        }
+    }
+    target.push(filename);
+    Ok(target)
 }
 
 fn verify_notice(inspection: &FileInspection, record: &NoticeRecord) -> Option<Finding> {
@@ -374,7 +472,10 @@ mod tests {
     use super::*;
     use crate::tasks::licenses::{
         first_party::verify_packages,
-        test_support::{FakeRepository, denied_families, first_party_policy, index, inspection},
+        policy::root_license_files,
+        test_support::{
+            FakeRepository, denied_families, first_party_policy, index, inspection, symlink,
+        },
     };
 
     const BLOB_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -384,6 +485,7 @@ mod tests {
     fn record(mode: FileMode, blob: &str) -> NoticeRecord {
         NoticeRecord {
             path: PathBuf::from(PATH),
+            workspace: PathBuf::new(),
             mode,
             blob: blob.to_owned(),
             source:
@@ -401,7 +503,16 @@ mod tests {
     }
 
     fn verify(inventory: &NoticeInspections, records: &[NoticeRecord]) -> Vec<Finding> {
-        verify_notices(inventory, records, &BTreeSet::new())
+        verify_notices(
+            inventory,
+            records,
+            &BTreeSet::new(),
+            Path::new(""),
+            &root_license_files(),
+            false,
+            Path::new("/repo"),
+        )
+        .expect("verify notices")
     }
 
     #[test]
@@ -497,9 +608,118 @@ mod tests {
             "crates/gpui/LICENSE-AGPL",
             inspection(FileMode::Regular, None, Some(BLOB_A)),
         );
-        let findings = verify_notices(&inventory, &[], &denied_families());
+        let findings = verify_notices(
+            &inventory,
+            &[],
+            &denied_families(),
+            Path::new(""),
+            &root_license_files(),
+            false,
+            Path::new("/repo"),
+        )
+        .expect("verify notices");
         assert_eq!(findings[0].code, FindingCode::DeniedLicense);
         assert!(verify(&inventory, &[]).is_empty());
+    }
+
+    #[test]
+    fn workspace_records_are_isolated() {
+        let inventory = inventory(
+            PATH,
+            inspection(FileMode::Regular, index("100644", BLOB_A), Some(BLOB_A)),
+        );
+        let mut record_a = record(FileMode::Regular, BLOB_A);
+        record_a.workspace = PathBuf::from("a");
+        let mut record_b = record(FileMode::Regular, BLOB_B);
+        record_b.workspace = PathBuf::from("b");
+        let records = vec![record_a, record_b];
+
+        assert!(
+            verify_notices(
+                &inventory,
+                &records,
+                &BTreeSet::new(),
+                Path::new("a"),
+                &BTreeSet::new(),
+                false,
+                Path::new("/repo"),
+            )
+            .expect("verify workspace a")
+            .is_empty()
+        );
+        let findings = verify_notices(
+            &inventory,
+            &records,
+            &BTreeSet::new(),
+            Path::new("b"),
+            &BTreeSet::new(),
+            false,
+            Path::new("/repo"),
+        )
+        .expect("verify workspace b");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].code, FindingCode::ProvenanceMismatch);
+    }
+
+    #[test]
+    fn required_symlink_record_cannot_be_deleted() {
+        let mut inventory = inventory(
+            PATH,
+            symlink("../../LICENSE-APACHE", Some("/repo/LICENSE-APACHE")),
+        );
+        inventory.package_files.insert(PathBuf::from(PATH));
+        let findings = verify_notices(
+            &inventory,
+            &[],
+            &BTreeSet::new(),
+            Path::new(""),
+            &root_license_files(),
+            true,
+            Path::new("/repo"),
+        )
+        .expect("verify required symlink record");
+        assert_eq!(findings[0].code, FindingCode::UnregisteredNotice);
+    }
+
+    #[test]
+    fn required_root_artifact_record_cannot_be_deleted() {
+        let inventory = inventory("NOTICE", inspection(FileMode::Regular, None, Some(BLOB_A)));
+        let findings = verify_notices(
+            &inventory,
+            &[],
+            &BTreeSet::new(),
+            Path::new(""),
+            &BTreeSet::from(["NOTICE".to_owned()]),
+            true,
+            Path::new("/repo"),
+        )
+        .expect("verify required root artifact");
+        assert_eq!(findings[0].code, FindingCode::UnregisteredNotice);
+    }
+
+    #[test]
+    fn virtual_root_symlink_is_checked() {
+        let path = "tooling/lints/test_fixture/LICENSE-APACHE";
+        let mut inventory = inventory(
+            path,
+            symlink("../../../LICENSE-APACHE", Some("/repo/LICENSE-GPL")),
+        );
+        inventory.package_files.insert(PathBuf::from(path));
+        let findings = verify(&inventory, &[]);
+        assert_eq!(findings[0].code, FindingCode::WrongLinkTarget);
+    }
+
+    #[test]
+    fn license_targets_account_for_repository_depth() {
+        assert_eq!(
+            expected_link_target(Path::new(""), "LICENSE-GPL").expect("root target"),
+            PathBuf::from("LICENSE-GPL")
+        );
+        assert_eq!(
+            expected_link_target(Path::new("crates/nested/example"), "LICENSE-APACHE")
+                .expect("nested target"),
+            PathBuf::from("../../../LICENSE-APACHE")
+        );
     }
 
     #[test]
@@ -515,6 +735,9 @@ mod tests {
             &repository,
             std::slice::from_ref(&package),
             &[record(FileMode::Regular, BLOB_A)],
+            Path::new(""),
+            &root_license_files(),
+            &BTreeSet::new(),
         )
         .expect("inspect inventory");
         assert_eq!(inspections.files.len(), 8);

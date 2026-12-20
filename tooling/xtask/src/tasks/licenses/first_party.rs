@@ -1,13 +1,10 @@
-use std::{
-    collections::BTreeSet,
-    path::{Component, Path, PathBuf},
-};
+use std::{collections::BTreeSet, path::Path};
 
 use anyhow::{Result, anyhow};
 use spdx::Expression;
 
 use super::{
-    git::{FileInspection, Package, RepositoryPort},
+    git::{Package, RepositoryPort},
     policy::{
         FileMode, FirstPartyPolicy, LICENSE_LINKS, LicenseLink, is_denied_family,
         license_link_names,
@@ -21,18 +18,10 @@ pub fn verify_packages(
     policy: &FirstPartyPolicy,
     inspections: &NoticeInspections,
 ) -> Result<Vec<Finding>> {
-    let canonical_root = repository.canonical_root()?;
     let mut findings = Vec::new();
     for package in packages {
         let directory = super::git::package_directory(repository.root(), package)?;
-        verify_package(
-            package,
-            &directory,
-            &canonical_root,
-            policy,
-            inspections,
-            &mut findings,
-        )?;
+        verify_package(package, &directory, policy, inspections, &mut findings)?;
     }
     Ok(findings)
 }
@@ -40,7 +29,6 @@ pub fn verify_packages(
 fn verify_package(
     package: &Package,
     directory: &Path,
-    canonical_root: &Path,
     policy: &FirstPartyPolicy,
     inspections: &NoticeInspections,
     findings: &mut Vec<Finding>,
@@ -61,17 +49,6 @@ fn verify_package(
             continue;
         }
         present.insert(link);
-
-        if inspection.mode == FileMode::Symlink {
-            verify_symlink(
-                &path,
-                directory,
-                filename,
-                canonical_root,
-                inspection,
-                findings,
-            )?;
-        }
     }
 
     if present.is_empty() {
@@ -185,53 +162,6 @@ fn verify_metadata(
     Some(expression)
 }
 
-fn verify_symlink(
-    path: &Path,
-    directory: &Path,
-    filename: &str,
-    canonical_root: &Path,
-    inspection: &FileInspection,
-    findings: &mut Vec<Finding>,
-) -> Result<()> {
-    let expected = expected_link_target(directory, filename)?;
-    if inspection.link_target.as_deref() != Some(expected.as_path()) {
-        findings.push(Finding::error(
-            FindingCode::WrongLinkTarget,
-            format!(
-                "{} points to {:?}; expected {}",
-                path.display(),
-                inspection.link_target,
-                expected.display()
-            ),
-        ));
-    }
-
-    if inspection.resolved_is_file != Some(true) {
-        findings.push(Finding::error(
-            FindingCode::BrokenLink,
-            format!(
-                "{} does not resolve to a regular file; target {:?}",
-                path.display(),
-                inspection.link_target
-            ),
-        ));
-    } else {
-        let expected_canonical = canonical_root.join(filename);
-        if inspection.canonical_path.as_deref() != Some(expected_canonical.as_path()) {
-            findings.push(Finding::error(
-                FindingCode::WrongLinkTarget,
-                format!(
-                    "{} resolves to {:?}; expected {}",
-                    path.display(),
-                    inspection.canonical_path,
-                    expected_canonical.display()
-                ),
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn present_link_names(present: &BTreeSet<&LicenseLink>) -> String {
     present
         .iter()
@@ -331,30 +261,15 @@ fn has_undeclared_link(
     })
 }
 
-fn expected_link_target(directory: &Path, filename: &str) -> Result<PathBuf> {
-    let mut target = PathBuf::new();
-    for component in directory.components() {
-        match component {
-            Component::Normal(_) => target.push(".."),
-            _ => {
-                return Err(anyhow!(
-                    "repository operation failed: cannot construct a license target from {}",
-                    directory.display()
-                ));
-            }
-        }
-    }
-    target.push(filename);
-    Ok(target)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use crate::tasks::licenses::{
         policy::Severity,
         test_support::{FakeRepository, first_party_policy, symlink},
-        verify::inspect_notices,
+        verify::{inspect_notices, verify_notices},
     };
 
     fn package(name: &str, license: Option<&str>) -> Package {
@@ -367,9 +282,31 @@ mod tests {
     }
 
     fn verify(repository: &FakeRepository, packages: &[Package]) -> Vec<Finding> {
-        let inspections = inspect_notices(repository, packages, &[]).expect("inspect packages");
-        verify_packages(repository, packages, &first_party_policy(), &inspections)
-            .expect("verify packages")
+        let policy = first_party_policy();
+        let inspections = inspect_notices(
+            repository,
+            packages,
+            &[],
+            Path::new(""),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        )
+        .expect("inspect packages");
+        let canonical_root = repository.canonical_root().expect("canonical root");
+        let mut findings = verify_notices(
+            &inspections,
+            &[],
+            &policy.denied_families,
+            Path::new(""),
+            &BTreeSet::new(),
+            false,
+            &canonical_root,
+        )
+        .expect("verify notices");
+        findings.extend(
+            verify_packages(repository, packages, &policy, &inspections).expect("verify packages"),
+        );
+        findings
     }
 
     fn codes(findings: &[Finding]) -> Vec<FindingCode> {
@@ -581,18 +518,5 @@ mod tests {
             ]
         );
         assert_eq!(findings[0].severity, Severity::Error);
-    }
-
-    #[test]
-    fn license_targets_account_for_repository_depth() {
-        assert_eq!(
-            expected_link_target(Path::new(""), "LICENSE-GPL").expect("root package target"),
-            PathBuf::from("LICENSE-GPL")
-        );
-        assert_eq!(
-            expected_link_target(Path::new("crates/nested/example"), "LICENSE-APACHE")
-                .expect("nested package target"),
-            PathBuf::from("../../../LICENSE-APACHE")
-        );
     }
 }

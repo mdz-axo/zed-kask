@@ -39,7 +39,7 @@ pub(crate) fn run_tests() -> Workflow {
     );
     let should_check_licences = PathCondition::new(
         "run_licenses",
-        r"^(Cargo\.lock$|script/.*licenses|(?:.*/)?LICENSE[^/]*$)",
+        r"^((?:.*/)?Cargo\.(?:toml|lock)$|(?:.*/)?LICENSE[^/]*$|(?:.*/)?NOTICE$|script/.*licenses|assets/(?:licenses\.md|themes/LICENSES|icons/LICENSES)$|kask/deny\.toml$|kask/registry/licenses/|tooling/xtask/|\.gitignore$)",
     );
 
     let orchestrate = orchestrate(&[
@@ -896,8 +896,9 @@ fn check_licenses() -> NamedJob {
             .add_step(steps::harden_runner())
             .add_step(steps::checkout_repo())
             .add_step(steps::cache_rust_dependencies_namespace())
-            .add_step(steps::script("./script/check-licenses"))
-            .add_step(steps::script("./script/generate-licenses")),
+            .add_step(steps::taiki_install_action("cargo-deny@0.20.2"))
+            .add_step(steps::taiki_install_action("cargo-about@0.8.2"))
+            .add_step(steps::script("cargo run -p xtask -- licenses")),
     )
 }
 

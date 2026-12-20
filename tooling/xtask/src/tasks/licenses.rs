@@ -9,11 +9,12 @@ mod test_support;
 mod verify;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
 use anyhow::{Result, bail};
+use cargo_metadata::MetadataCommand;
 use clap::Parser;
 
 use crate::workspace::load_workspace;
@@ -41,36 +42,105 @@ pub fn run_licenses(args: LicensesArgs) -> Result<()> {
         root.join(&args.policy)
     };
     let policy = Policy::load(&policy_path)?;
-    let repository = git::GitRepository::new(root.clone());
-    let packages = git::workspace_packages(&workspace);
+    let mut groups: BTreeMap<PathBuf, Vec<git::Package>> = BTreeMap::new();
+    groups
+        .entry(PathBuf::new())
+        .or_default()
+        .extend(git::workspace_packages(&workspace));
+    for workspace_policy in &policy.workspaces {
+        let metadata = MetadataCommand::new()
+            .current_dir(root.join(&workspace_policy.metadata_path))
+            .no_deps()
+            .exec()?;
+        groups
+            .entry(workspace_policy.repository_root.clone())
+            .or_default()
+            .extend(git::workspace_packages(&metadata));
+    }
+    let packages = groups
+        .values()
+        .flatten()
+        .cloned()
+        .collect::<Vec<git::Package>>();
+    validate_no_duplicate_packages(&packages)?;
     validate_exclusions(
         &root,
         &policy.excluded_workspaces,
         &packages,
         &policy.third_party,
     )?;
-    let process_backend = ProcessBackend::new(root);
     let mut report = Report {
         policy_version: policy.version,
+        additional_workspaces: policy.workspaces.clone(),
         inventory_scope: policy.inventory_scope.clone(),
         excluded_workspaces: policy.excluded_workspaces.clone(),
         packages_checked: packages.len(),
-        notices_checked: policy.third_party.len(),
         ..Report::default()
     };
 
-    let inspections = verify::inspect_notices(&repository, &packages, &policy.third_party)?;
-    report.findings.extend(verify::verify_notices(
-        &inspections,
-        &policy.third_party,
-        &policy.first_party.denied_families,
-    ));
-    report.findings.extend(first_party::verify_packages(
-        &repository,
-        &packages,
-        &policy.first_party,
-        &inspections,
-    )?);
+    for (workspace_root, packages) in groups {
+        let workspace_policy = policy
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.repository_root == workspace_root);
+        let mut required_root_files = if workspace_root.as_os_str().is_empty() {
+            policy::root_license_files()
+        } else {
+            workspace_policy
+                .map(|workspace| workspace.required_root_licenses.clone())
+                .unwrap_or_default()
+        };
+        if let Some(workspace) = workspace_policy {
+            required_root_files.extend(workspace.required_notice_files.clone());
+        }
+        let require_notice_records = workspace_policy
+            .map(|workspace| workspace.require_notice_records)
+            .unwrap_or(false);
+        let additional_package_files = policy
+            .workspaces
+            .iter()
+            .filter(|workspace| workspace.repository_root == workspace_root)
+            .flat_map(|workspace| {
+                workspace
+                    .required_metadata_root_licenses
+                    .iter()
+                    .map(move |filename| workspace.metadata_path.join(filename))
+            })
+            .collect::<BTreeSet<PathBuf>>();
+        let repository = git::GitRepository::new(root.join(&workspace_root));
+        let canonical_root = git::RepositoryPort::canonical_root(&repository)?;
+        let inspections = verify::inspect_notices(
+            &repository,
+            &packages,
+            &policy.third_party,
+            &workspace_root,
+            &required_root_files,
+            &additional_package_files,
+        )?;
+        report.notices_checked += policy
+            .third_party
+            .iter()
+            .filter(|record| record.workspace == workspace_root)
+            .count();
+        report.findings.extend(verify::verify_notices(
+            &inspections,
+            &policy.third_party,
+            &policy.first_party.denied_families,
+            &workspace_root,
+            &required_root_files,
+            require_notice_records,
+            &canonical_root,
+        )?);
+        report.findings.extend(first_party::verify_packages(
+            &repository,
+            &packages,
+            &policy.first_party,
+            &inspections,
+        )?);
+    }
+
+    let repository = git::GitRepository::new(root.clone());
+    let process_backend = ProcessBackend::new(root);
     report.push_backends(backend::verify_backends(
         &repository,
         &process_backend,
@@ -93,6 +163,19 @@ pub fn run_licenses(args: LicensesArgs) -> Result<()> {
     Ok(())
 }
 
+fn validate_no_duplicate_packages(packages: &[git::Package]) -> Result<()> {
+    let mut manifests = BTreeSet::new();
+    for package in packages {
+        if !manifests.insert(&package.manifest_path) {
+            bail!(
+                "duplicate package manifest in registered workspaces: {}",
+                package.manifest_path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 fn validate_exclusions(
     root: &Path,
     excluded: &BTreeSet<policy::ExcludedWorkspace>,
@@ -100,10 +183,12 @@ fn validate_exclusions(
     records: &[policy::NoticeRecord],
 ) -> Result<()> {
     for excluded in excluded {
-        if let Some(record) = records
-            .iter()
-            .find(|record| record.path.starts_with(&excluded.path))
-        {
+        if let Some(record) = records.iter().find(|record| {
+            record
+                .workspace
+                .join(&record.path)
+                .starts_with(&excluded.path)
+        }) {
             bail!(
                 "excluded workspace {} overlaps registered notice {}: {}",
                 excluded.path.display(),
@@ -183,6 +268,16 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_package_manifest_is_rejected() {
+        let packages = vec![
+            package("/repo/crates/app/Cargo.toml"),
+            package("/repo/crates/app/Cargo.toml"),
+        ];
+        let error = validate_no_duplicate_packages(&packages).expect_err("duplicate accepted");
+        assert!(error.to_string().contains("duplicate package manifest"));
+    }
+
+    #[test]
     fn excluded_workspace_overlap_is_rejected() {
         let error = validate_exclusions(
             Path::new("/repo"),
@@ -209,6 +304,7 @@ mod tests {
     fn excluded_workspace_notice_overlap_is_rejected() {
         let record = policy::NoticeRecord {
             path: PathBuf::from("vendor/ardia/LICENSE-APACHE"),
+            workspace: PathBuf::new(),
             mode: policy::FileMode::Regular,
             blob: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
             source: "ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE-APACHE".into(),

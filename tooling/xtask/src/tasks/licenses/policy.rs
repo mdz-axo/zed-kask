@@ -55,7 +55,7 @@ pub const LICENSE_LINKS: &[LicenseLink] = &[
     },
 ];
 
-pub const ROOT_WORKSPACE_SCOPE: &str = "root Cargo workspace members";
+pub const ROOT_WORKSPACE_SCOPE: &str = "root and registered additional Cargo workspaces";
 
 impl LicenseLink {
     pub fn matches_license(&self, license: &str) -> bool {
@@ -110,10 +110,28 @@ pub struct BackendPolicy {
     pub generation: Option<GenerationPolicy>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspacePolicy {
+    pub metadata_path: PathBuf,
+    #[serde(default)]
+    pub repository_root: PathBuf,
+    #[serde(default)]
+    pub required_root_licenses: BTreeSet<String>,
+    #[serde(default)]
+    pub required_notice_files: BTreeSet<String>,
+    #[serde(default)]
+    pub required_metadata_root_licenses: BTreeSet<String>,
+    #[serde(default)]
+    pub require_notice_records: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NoticeRecord {
     pub path: PathBuf,
+    #[serde(default)]
+    pub workspace: PathBuf,
     pub mode: FileMode,
     pub blob: String,
     /// Operator-reviewed origin attestation; the verifier does not fetch it.
@@ -136,6 +154,8 @@ pub struct Policy {
     pub inventory_scope: String,
     pub excluded_workspaces: BTreeSet<ExcludedWorkspace>,
     pub first_party: FirstPartyPolicy,
+    #[serde(default)]
+    pub workspaces: BTreeSet<WorkspacePolicy>,
     #[serde(default)]
     pub third_party: Vec<NoticeRecord>,
     pub backend: BackendPolicy,
@@ -182,6 +202,66 @@ impl Policy {
                 ));
             }
         }
+        let mut metadata_paths = BTreeSet::new();
+        let mut repository_roots = BTreeSet::new();
+        for workspace in &self.workspaces {
+            validate_relative_path(&workspace.metadata_path, "workspaces.metadata_path")?;
+            if !workspace.repository_root.as_os_str().is_empty()
+                && !repository_roots.insert(&workspace.repository_root)
+            {
+                return Err(anyhow!(
+                    "invalid license policy: duplicate repository root {}",
+                    workspace.repository_root.display()
+                ));
+            }
+            validate_optional_relative_path(
+                &workspace.repository_root,
+                "workspaces.repository_root",
+            )?;
+            for filename in &workspace.required_root_licenses {
+                if !LICENSE_LINKS
+                    .iter()
+                    .any(|link| link.filename == filename.as_str())
+                {
+                    return Err(anyhow!(
+                        "invalid license policy: unsupported required root license {filename:?}"
+                    ));
+                }
+            }
+            for path in &workspace.required_notice_files {
+                validate_relative_path(Path::new(path), "workspaces.required_notice_files")?;
+            }
+            for filename in &workspace.required_metadata_root_licenses {
+                if !LICENSE_LINKS
+                    .iter()
+                    .any(|link| link.filename == filename.as_str())
+                {
+                    return Err(anyhow!(
+                        "invalid license policy: unsupported metadata-root license {filename:?}"
+                    ));
+                }
+            }
+            if !metadata_paths.insert(&workspace.metadata_path) {
+                return Err(anyhow!(
+                    "invalid license policy: duplicate metadata path {}",
+                    workspace.metadata_path.display()
+                ));
+            }
+        }
+        for notice in &self.third_party {
+            if !notice.workspace.as_os_str().is_empty()
+                && !self
+                    .workspaces
+                    .iter()
+                    .any(|workspace| workspace.repository_root == notice.workspace)
+            {
+                return Err(anyhow!(
+                    "invalid license policy: notice {} uses unregistered workspace {}",
+                    notice.path.display(),
+                    notice.workspace.display()
+                ));
+            }
+        }
         if self.first_party.allowed_licenses.is_empty() {
             return Err(anyhow!(
                 "invalid license policy: first_party.allowed_licenses must not be empty"
@@ -223,6 +303,7 @@ impl Policy {
         let mut paths = BTreeSet::new();
         for notice in &self.third_party {
             validate_relative_path(&notice.path, "notice path")?;
+            validate_optional_relative_path(&notice.workspace, "notice workspace")?;
             if notice.mode == FileMode::Missing {
                 return Err(anyhow!(
                     "invalid license policy: notice {} has no verifiable file mode",
@@ -247,9 +328,10 @@ impl Policy {
                     notice.path.display()
                 )
             })?;
-            if !paths.insert(notice.path.clone()) {
+            if !paths.insert((&notice.workspace, &notice.path)) {
                 return Err(anyhow!(
-                    "invalid license policy: duplicate notice path: {}",
+                    "invalid license policy: duplicate notice path: {}:{}",
+                    notice.workspace.display(),
                     notice.path.display()
                 ));
             }
@@ -280,6 +362,13 @@ fn validate_source(source: &str) -> Result<()> {
     validate_relative_path(Path::new(path), "source path")
 }
 
+fn validate_optional_relative_path(path: &Path, field: &str) -> Result<()> {
+    if path.as_os_str().is_empty() {
+        return Ok(());
+    }
+    validate_relative_path(path, field)
+}
+
 fn validate_relative_path(path: &Path, field: &str) -> Result<()> {
     if path.as_os_str().is_empty()
         || path.is_absolute()
@@ -295,6 +384,13 @@ fn validate_relative_path(path: &Path, field: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn root_license_files() -> BTreeSet<String> {
+    LICENSE_LINKS
+        .iter()
+        .map(|link| link.filename.to_owned())
+        .collect()
+}
+
 fn valid_blob(blob: &str) -> bool {
     matches!(blob.len(), 40 | 64) && blob.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -308,14 +404,14 @@ mod tests {
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
     const VALID_POLICY: &str = r#"
 version = 1
-inventory_scope = "root Cargo workspace members"
+inventory_scope = "root and registered additional Cargo workspaces"
 
 [[excluded_workspaces]]
 path = "vendor/ardia"
 reason = "separate workspace"
 
 [first_party]
-allowed_licenses = ["MIT", "Apache-2.0", "GPL-3.0-or-later"]
+allowed_licenses = ["MIT", "Apache-2.0", "GPL-3.0-only", "GPL-3.0-or-later"]
 denied_families = ["AGPL", "Affero"]
 missing_license_field = "warning"
 missing_link = "warning"
@@ -352,10 +448,15 @@ license = "Apache-2.0"
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kask/registry/licenses/policy.toml");
         let policy = Policy::load(&path).expect("load production policy");
         assert_eq!(policy.version, 1);
-        assert_eq!(policy.inventory_scope, "root Cargo workspace members");
+        assert_eq!(
+            policy.inventory_scope,
+            "root and registered additional Cargo workspaces"
+        );
         assert!(policy.backend.deny.is_some());
         assert!(policy.backend.generation.is_some());
-        assert_eq!(policy.third_party.len(), 4);
+        assert_eq!(policy.workspaces.len(), 4);
+        assert!(policy.excluded_workspaces.is_empty());
+        assert_eq!(policy.third_party.len(), 32);
     }
 
     #[test]
@@ -363,6 +464,41 @@ license = "Apache-2.0"
         let text = VALID_POLICY.replace("missing_link = \"warning\"\n", "");
         let error = Policy::load(&write_policy(&text)).expect_err("missing key accepted");
         assert!(error.to_string().contains("missing field"));
+    }
+
+    #[test]
+    fn allows_same_notice_path_in_different_registered_workspaces() {
+        let record = VALID_POLICY
+            .split("[[third_party]]")
+            .nth(1)
+            .expect("notice fixture")
+            .replacen("path =", "workspace = \"vendor/ardia\"\npath =", 1);
+        let workspace = "[[workspaces]]\nmetadata_path = \"vendor/ardia\"\nrepository_root = \"vendor/ardia\"\nrequired_root_licenses = []\n\n";
+        let text = format!("{VALID_POLICY}\n{workspace}[[third_party]]{record}");
+        let policy = Policy::load(&write_policy(&text)).expect("load workspace-scoped notices");
+        assert_eq!(policy.third_party.len(), 2);
+    }
+
+    #[test]
+    fn rejects_duplicate_nonempty_repository_roots() {
+        let text = format!(
+            "{VALID_POLICY}\n[[workspaces]]\nmetadata_path = \"a\"\nrepository_root = \"shared\"\n\n[[workspaces]]\nmetadata_path = \"b\"\nrepository_root = \"shared\"\n"
+        );
+        let error = Policy::load(&write_policy(&text)).expect_err("duplicate root accepted");
+        assert!(error.to_string().contains("duplicate repository root"));
+    }
+
+    #[test]
+    fn rejects_notice_with_unregistered_workspace() {
+        let record = VALID_POLICY
+            .split("[[third_party]]")
+            .nth(1)
+            .expect("notice fixture")
+            .replacen("path =", "workspace = \"unregistered\"\npath =", 1);
+        let text = format!("{VALID_POLICY}\n[[third_party]]{record}");
+        let error =
+            Policy::load(&write_policy(&text)).expect_err("unregistered workspace accepted");
+        assert!(error.to_string().contains("unregistered workspace"));
     }
 
     #[test]
