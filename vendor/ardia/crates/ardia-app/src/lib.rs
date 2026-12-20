@@ -245,7 +245,8 @@ mod webui_pages_tests;
 
 pub use boot::run;
 pub use coordinator::{
-    AppCoordinator, CoordinatorConfig, HostedWindow, Presentation, PumpReport, ShellEffect,
+    AppCoordinator, CoordinatorConfig, HostedWindow, Presentation, PumpReport, SettingsOpenEffect,
+    ShellEffect,
 };
 pub(crate) mod desktop_update_worker;
 pub mod synthetic_input;

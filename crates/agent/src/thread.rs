@@ -3053,12 +3053,9 @@ impl Thread {
         if self.kask.is_private_inference() == private {
             return;
         }
-        // S109-F01: monotonic one-way latch once any private turn or private
-        // memory recall has touched the thread.
-        if !private
-            && self.kask.is_private_inference()
-            && (!self.messages.is_empty() || self.kask.has_private_history())
-        {
+        // S109-F01: monotonic one-way latch once private turn provenance
+        // has touched the thread.
+        if !private && self.kask.is_private_inference() && self.kask.has_private_history() {
             log::warn!(
                 target: "agent.thread",
                 "S109-F01: private thread {} refused unmark after private history",
@@ -17895,6 +17892,46 @@ mod tests {
                 assert!(
                     thread.model().is_some(),
                     "unmarking restores free selection (the PI toggle)"
+                );
+            });
+        });
+    }
+
+    /// Regression: public message history alone must not latch the privacy
+    /// mark. The PI can unmark after public-only turns; private provenance
+    /// remains the separate refusal condition.
+    #[gpui::test]
+    async fn private_thread_unmarks_with_public_only_message_history(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+
+        let events = cx
+            .update(|cx| {
+                thread.update(cx, |thread, cx| {
+                    thread.set_model(model.clone(), cx);
+                    thread.send(ClientUserMessageId::new(), vec!["public question"], cx)
+                })
+            })
+            .expect("an unmarked thread sends a public turn");
+        cx.run_until_parked();
+
+        let request = fake
+            .pending_completions_for(&model)
+            .pop()
+            .expect("the public turn dispatched to the fake provider");
+        fake.send_text(&model, &request, "public answer");
+        fake.end_stream(&model, &request);
+        cx.run_until_parked();
+        drop(events);
+
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_private_inference(true, cx);
+                assert!(thread.is_private_inference());
+                thread.set_private_inference(false, cx);
+                assert!(
+                    !thread.is_private_inference(),
+                    "public-only message history must not refuse unmarking"
                 );
             });
         });

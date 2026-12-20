@@ -37,12 +37,17 @@ Never state OUGHT as IS.
 * Experiment evals use the experimentation MCP — always. Any variant/efficacy
   comparison (A/B, with/without, before/after, selection) is designed with
   `experimental-design` and resolved through `hypothesis-testing` +
-  `experiment_propose` → `variant_register` → `experiment_seal` →
-  `fitness_record` → `final_evaluation_record` → `selection_record`. No
-  hand-rolled harnesses; the MCP is the system of record, execution stays in
-  Zed's thread/Curator/Regulation seams with a bound executor. Unit tests,
-  regression fixtures, and smoke checks are not experiments: label them as
-  such and never use them for efficacy claims.
+  `experiment_propose` → `variant_register` (every arm before measurement) →
+  `fitness_record` (baseline only, `seal_id=null`) → `experiment_seal` →
+  `fitness_record` (post-seal, `seal_id=active`) →
+  `final_evaluation_record` (disjoint held-out runs) → `selection_record`
+  (after human review). Apply the compatible registry and pre-seal rubric
+  checks before writes. Baseline-only pre-seal fitness is required headroom
+  evidence, not challenger/confirmatory peeking; do not redesign after baseline
+  inspection. No hand-rolled harnesses; the MCP is the system of record,
+  execution stays in Zed's thread/Curator/Regulation seams with a bound
+  executor. Unit tests, regression fixtures, and smoke checks are not
+  experiments: label them as such and never use them for efficacy claims.
 * The shared tree: check the staged index, commit with a pathspec, verify
   the numstat against what you measured. Never run a working-tree-wide
   mutation (bare stash, restore ., reset --hard, fmt --all). Preserve other

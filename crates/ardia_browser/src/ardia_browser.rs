@@ -13,15 +13,16 @@ mod murmur;
 
 #[cfg(target_os = "linux")]
 use ardia_app::coordinator::AppCoordinator;
+use ardia_app::coordinator::SettingsOpenEffect;
 use ardia_engine::{BrowserEngine, EngineTabId};
 use ardia_state::{Action, WindowId, windows::WindowKind};
 use ardia_ui::window::browser_window::BrowserWindowViewEvent;
 use ardia_ui::{BrowserWindowView, UiHost};
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Element, Entity, EventEmitter, FocusHandle,
-    Focusable, Global, GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement,
-    LayoutId, ParentElement as _, Pixels, Refineable as _, Render, SharedString, Style,
-    StyleRefinement, Styled, Window, actions, div,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Element, Entity,
+    EventEmitter, FocusHandle, Focusable, Global, GlobalElementId, InspectorElementId,
+    InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, Refineable as _,
+    Render, SharedString, Style, StyleRefinement, Styled, Window, actions, div,
 };
 use ui::IconName;
 use workspace::{Item, Workspace, item::ItemEvent};
@@ -121,6 +122,56 @@ impl Global for ArdiaBrowserHost {}
 /// Returns the app-lifetime Ardia host when the embedded browser is available.
 pub fn browser_host(cx: &App) -> Option<&ArdiaBrowserHost> {
     cx.try_global::<ArdiaBrowserHost>()
+}
+
+/// Owns the native Ardia settings popup associated with an embedded browser host.
+#[derive(Default)]
+pub struct ArdiaSettingsPopup {
+    window: Option<AnyWindowHandle>,
+}
+
+impl ArdiaSettingsPopup {
+    /// Opens or focuses Ardia's settings window, preserving any deep-link destination.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Ardia cannot open the settings window.
+    pub fn handle_open_effect(
+        &mut self,
+        destination: SettingsOpenEffect,
+        host: Arc<dyn UiHost>,
+        cx: &mut App,
+    ) -> anyhow::Result<()> {
+        if let Some(destination) = destination {
+            ardia_ui::settings::request(destination, cx);
+        }
+        self.open_or_focus(host, cx)
+    }
+
+    fn open_or_focus(&mut self, host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result<()> {
+        if let Some(handle) = self.window.take()
+            && ardia_ui::bring_forward_utility(handle, true, cx)
+        {
+            self.window = Some(handle);
+            return Ok(());
+        }
+        self.window = Some(ardia_ui::open_settings_window(host, cx)?);
+        Ok(())
+    }
+}
+
+/// Routes queued settings-open requests to the native popup owned by `popup`.
+#[cfg(target_os = "linux")]
+pub fn pump_settings_open_effects(
+    cx: &mut App,
+    coordinator: &Arc<AppCoordinator>,
+    popup: &mut ArdiaSettingsPopup,
+) {
+    for destination in coordinator.take_settings_open_effects() {
+        if let Err(problem) = popup.handle_open_effect(destination, coordinator.clone(), cx) {
+            log::error!("could not open Ardia settings: {problem:#}");
+        }
+    }
 }
 
 /// Status-bar button for opening or focusing the Ardia browser panel.
@@ -546,6 +597,15 @@ mod tests {
         (host, window_id, engine)
     }
 
+    fn init_settings_test(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            ardia_ui::bind_global_keybindings(cx);
+            let settings_store = settings::SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+        });
+    }
+
     fn test_slot_host() -> (Arc<MockUiHost>, WindowId, Arc<dyn BrowserEngine>) {
         let (coordinator, window_id, engine) = test_host();
         coordinator
@@ -574,6 +634,74 @@ mod tests {
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
         });
+    }
+
+    #[gpui::test]
+    fn settings_popup_reuse_close_and_reopen_preserve_the_browser_window(cx: &mut TestAppContext) {
+        init_settings_test(cx);
+        let (host, window_id, _engine) = test_host();
+        let (browser, cx) = cx.add_window_view(|window, cx| {
+            ArdiaBrowserView::new(host.clone(), window_id, window, cx)
+        });
+        let mut popup = ArdiaSettingsPopup::default();
+
+        cx.update(|_, cx| popup.handle_open_effect(None, host.clone(), cx))
+            .expect("open the settings popup");
+        cx.run_until_parked();
+        assert_eq!(cx.cx.windows().len(), 2);
+        let first_popup = popup.window.expect("the first popup").window_id();
+
+        cx.update(|_, cx| popup.handle_open_effect(None, host.clone(), cx))
+            .expect("focus the existing settings popup");
+        cx.run_until_parked();
+        assert_eq!(cx.cx.windows().len(), 2);
+        assert_eq!(
+            popup.window.expect("the reused popup").window_id(),
+            first_popup
+        );
+
+        cx.update(|_, cx| {
+            popup
+                .window
+                .take()
+                .expect("the popup to close")
+                .update(cx, |_, window, _| window.remove_window())
+        })
+        .expect("close only the settings popup");
+        cx.run_until_parked();
+        assert_eq!(cx.cx.windows().len(), 1);
+        browser.read_with(cx, |view, _| assert!(view.browser().is_some()));
+
+        cx.update(|_, cx| popup.handle_open_effect(None, host.clone(), cx))
+            .expect("reopen the settings popup");
+        cx.run_until_parked();
+        assert_eq!(cx.cx.windows().len(), 2);
+        assert_ne!(
+            popup.window.expect("the replacement popup").window_id(),
+            first_popup
+        );
+    }
+
+    #[gpui::test]
+    fn coordinator_settings_open_effect_reaches_the_native_popup(cx: &mut TestAppContext) {
+        init_settings_test(cx);
+        let (store, window_id) = test_store();
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::new());
+        let coordinator = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        let (browser, cx) = cx.add_window_view(|window, cx| {
+            ArdiaBrowserView::new(coordinator.clone(), window_id, window, cx)
+        });
+        let mut popup = ArdiaSettingsPopup::default();
+        coordinator
+            .run_command("openSettings", None)
+            .expect("queue the settings-open effect");
+
+        cx.update(|_, cx| pump_settings_open_effects(cx, &coordinator, &mut popup));
+        cx.run_until_parked();
+
+        assert_eq!(cx.cx.windows().len(), 2);
+        assert!(coordinator.take_settings_open_effects().is_empty());
+        browser.read_with(cx, |view, _| assert!(view.browser().is_some()));
     }
 
     #[gpui::test]

@@ -212,6 +212,11 @@ pub enum ShellEffect {
     TrimMemory,
 }
 
+/// A destination for opening or focusing Ardia's native settings window.
+///
+/// `None` opens the general settings window; `Some` preserves a deep-link destination.
+pub type SettingsOpenEffect = Option<ardia_ui::settings::SettingsDestination>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presentation {
     Activate,
@@ -1468,6 +1473,25 @@ impl AppCoordinator {
 
     pub fn take_effects(&self) -> Vec<ShellEffect> {
         std::mem::take(&mut *self.effects.lock())
+    }
+
+    /// Takes only requests that open or focus the native settings window.
+    ///
+    /// Unrelated effects remain queued in their original order.
+    pub fn take_settings_open_effects(&self) -> Vec<SettingsOpenEffect> {
+        let mut taken = Vec::new();
+        self.effects.lock().retain(|effect| match effect {
+            ShellEffect::OpenSettings(destination) => {
+                taken.push(destination.clone());
+                false
+            }
+            ShellEffect::OpenUtility(UtilityWindowKind::Settings) => {
+                taken.push(None);
+                false
+            }
+            _ => true,
+        });
+        taken
     }
 
     pub(crate) fn mark_dirty(&self) {
