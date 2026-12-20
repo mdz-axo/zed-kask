@@ -55,7 +55,7 @@ pub(crate) enum PlaybackAdvance {
     RetryAfter(Duration),
 }
 
-#[cfg(test)]
+#[cfg(all(feature = "video", test))]
 impl PlaybackAdvance {
     fn into_frame(self) -> Option<DecodedFrame> {
         match self {
@@ -531,7 +531,7 @@ impl VideoPlayer {
     }
 
     /// Whether the opened source carries an audio pipeline.
-    #[cfg(any(feature = "video", test))]
+    #[cfg(feature = "video")]
     #[must_use]
     fn has_audio(&self) -> bool {
         #[cfg(feature = "video")]
@@ -641,7 +641,7 @@ impl VideoPlayer {
         None
     }
 
-    #[cfg(test)]
+    #[cfg(all(feature = "video", test))]
     pub fn play(&mut self) {
         let work = if self.state == PlaybackState::Finished {
             PlaybackWork::Seek
@@ -718,7 +718,7 @@ impl VideoPlayer {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(feature = "video", test))]
     pub fn pause(&mut self) {
         let permit = self
             .budget
@@ -799,7 +799,7 @@ impl VideoPlayer {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(all(feature = "video", test))]
     pub fn seek(&mut self, position: Duration) {
         let permit = self.budget.admit(PlaybackWork::Seek).expect("test seek");
         self.seek_with_permit(position, &permit).expect("test seek");
@@ -1105,8 +1105,10 @@ pub(crate) struct WidgetVideoPlayer {
     duration: Duration,
     pending_error: Option<String>,
     pending_event: Option<VideoWorkerEvent>,
+    pending_transport_acks: usize,
     generation: u64,
-    last_sequence: u64,
+    last_transport_sequence: u64,
+    last_frame_sequence: u64,
     worker_disconnected_reported: bool,
     /// Set before a command that must interrupt a blocking FFmpeg open/read
     /// in the worker; the worker clears it when it handles the command.
@@ -1210,6 +1212,11 @@ enum VideoWorkerEvent {
         sequence: u64,
         snapshot: VideoSnapshot,
     },
+    TransportState {
+        generation: u64,
+        sequence: u64,
+        snapshot: VideoSnapshot,
+    },
     Completed {
         generation: u64,
         sequence: u64,
@@ -1229,6 +1236,7 @@ impl VideoWorkerEvent {
         match self {
             Self::Opened { sequence, .. }
             | Self::Seeked { sequence, .. }
+            | Self::TransportState { sequence, .. }
             | Self::Completed { sequence, .. }
             | Self::Failed { sequence, .. } => *sequence,
         }
@@ -1280,6 +1288,7 @@ struct LatestFrameState {
     generation: u64,
     sequence: u64,
     stats: VideoDeliveryStats,
+    delivery_backpressure: bool,
 }
 
 struct LatestFrameUpdate {
@@ -1321,6 +1330,15 @@ impl LatestFrameMailbox {
 
     fn has_update(&self) -> bool {
         self.state.lock().snapshot.is_some()
+    }
+
+    fn set_delivery_backpressure(&self, enabled: bool) {
+        self.state.lock().delivery_backpressure = enabled;
+    }
+
+    fn waits_for_consumer(&self) -> bool {
+        let state = self.state.lock();
+        state.delivery_backpressure && state.frame.is_some()
     }
 
     fn take(&self) -> Option<LatestFrameUpdate> {
@@ -1407,7 +1425,9 @@ impl WidgetVideoPlayer {
             pending_error: None,
             pending_event: None,
             generation: 0,
-            last_sequence: 0,
+            last_transport_sequence: 0,
+            last_frame_sequence: 0,
+            pending_transport_acks: 0,
             worker_disconnected_reported: false,
             cancel,
         })
@@ -1445,6 +1465,7 @@ impl WidgetVideoPlayer {
         let accepted = self.send(command);
         if accepted {
             self.state = PlaybackState::Playing;
+            self.pending_transport_acks = self.pending_transport_acks.saturating_add(1);
         }
         accepted
     }
@@ -1453,6 +1474,7 @@ impl WidgetVideoPlayer {
         let accepted = self.send(VideoCommand::Pause);
         if accepted {
             self.state = PlaybackState::Paused;
+            self.pending_transport_acks = self.pending_transport_acks.saturating_add(1);
         }
         accepted
     }
@@ -1549,10 +1571,13 @@ impl WidgetVideoPlayer {
             }
             if let Some(update) = self.frames.take()
                 && update.generation == self.generation
-                && update.sequence >= self.last_sequence
+                && update.sequence >= self.last_frame_sequence
             {
-                self.last_sequence = update.sequence;
-                self.apply_snapshot(update.snapshot);
+                self.last_frame_sequence = update.sequence;
+                if update.sequence > self.last_transport_sequence {
+                    self.last_transport_sequence = update.sequence;
+                    self.apply_snapshot(update.snapshot);
+                }
                 if let Some(frame) = update.frame {
                     self.frames.record_consumed(&frame);
                     poll.frame = Some(frame);
@@ -1575,6 +1600,7 @@ impl WidgetVideoPlayer {
                         }
                         self.worker_disconnected_reported = true;
                         self.state = PlaybackState::Stopped;
+                        self.pending_transport_acks = 0;
                         poll.events.push(VideoPlaybackEvent::Failed(
                             "video playback worker stopped unexpectedly".to_string(),
                         ));
@@ -1594,8 +1620,8 @@ impl WidgetVideoPlayer {
                 } => {
                     if generation == self.generation {
                         poll.events.push(VideoPlaybackEvent::Opened);
-                        if sequence > self.last_sequence {
-                            self.last_sequence = sequence;
+                        if sequence > self.last_transport_sequence {
+                            self.last_transport_sequence = sequence;
                             self.apply_snapshot(snapshot);
                         }
                     }
@@ -1607,8 +1633,21 @@ impl WidgetVideoPlayer {
                 } => {
                     if generation == self.generation {
                         poll.events.push(VideoPlaybackEvent::Seeked);
-                        if sequence > self.last_sequence {
-                            self.last_sequence = sequence;
+                        if sequence > self.last_transport_sequence {
+                            self.last_transport_sequence = sequence;
+                            self.apply_snapshot(snapshot);
+                        }
+                    }
+                }
+                VideoWorkerEvent::TransportState {
+                    generation,
+                    sequence,
+                    snapshot,
+                } => {
+                    if generation == self.generation {
+                        self.pending_transport_acks = self.pending_transport_acks.saturating_sub(1);
+                        if sequence > self.last_transport_sequence {
+                            self.last_transport_sequence = sequence;
                             self.apply_snapshot(snapshot);
                         }
                     }
@@ -1620,8 +1659,8 @@ impl WidgetVideoPlayer {
                 } => {
                     if generation == self.generation {
                         poll.events.push(VideoPlaybackEvent::Completed);
-                        if sequence > self.last_sequence {
-                            self.last_sequence = sequence;
+                        if sequence > self.last_transport_sequence {
+                            self.last_transport_sequence = sequence;
                             self.apply_snapshot(snapshot);
                         }
                     }
@@ -1633,8 +1672,8 @@ impl WidgetVideoPlayer {
                 } => {
                     if generation == self.generation {
                         poll.events.push(VideoPlaybackEvent::Failed(error));
-                        if sequence > self.last_sequence {
-                            self.last_sequence = sequence;
+                        if sequence > self.last_transport_sequence {
+                            self.last_transport_sequence = sequence;
                             self.state = PlaybackState::Stopped;
                         }
                     }
@@ -1665,6 +1704,10 @@ impl WidgetVideoPlayer {
         }
     }
 
+    pub(crate) fn set_delivery_backpressure(&self, enabled: bool) {
+        self.frames.set_delivery_backpressure(enabled);
+    }
+
     #[cfg(any(test, feature = "bench-support"))]
     #[must_use]
     pub fn delivery_stats(&self) -> VideoDeliveryStats {
@@ -1680,6 +1723,7 @@ impl WidgetVideoPlayer {
     fn begin_generation(&mut self) -> u64 {
         self.generation = self.generation.saturating_add(1);
         self.pending_event = None;
+        self.pending_transport_acks = 0;
         self.foreground_retry = None;
         self.frames.invalidate(self.generation);
         self.generation
@@ -1788,12 +1832,14 @@ impl WidgetVideoPlayer {
         self.pending_error = Some("video playback worker stopped unexpectedly".to_string());
         self.pending_commands.clear();
         self.pending_event = None;
+        self.pending_transport_acks = 0;
         self.frames.invalidate(self.generation);
         self.retry_after = None;
         self.foreground_retry = None;
     }
 
     pub(crate) fn suspend(&mut self) {
+        self.frames.set_delivery_backpressure(false);
         let generation = self.begin_generation();
         self.pending_commands.clear();
         self.retry_after = None;
@@ -1830,6 +1876,7 @@ impl WidgetVideoPlayer {
             }
         }
         !self.pending_commands.is_empty()
+            || self.pending_transport_acks > 0
             || self.retry_after.is_some()
             || self.foreground_retry.is_some()
             || self.pending_event.is_some()
@@ -1840,6 +1887,7 @@ impl WidgetVideoPlayer {
 
 impl Drop for WidgetVideoPlayer {
     fn drop(&mut self) {
+        self.frames.set_delivery_backpressure(false);
         self.cancel.store(true, Ordering::Relaxed);
         if self.commands.send(VideoWorkerCommand::Shutdown).is_err() {
             log::debug!("hkask-media-widget: video worker already stopped");
@@ -1893,6 +1941,7 @@ struct VideoWorker {
     frames: LatestFrameMailbox,
     cancel: Arc<AtomicBool>,
     generation: u64,
+    completed_generation: Option<u64>,
     sequence: u64,
     pending_commands: std::collections::VecDeque<AdmittedVideoCommand>,
     pending_publications: std::collections::VecDeque<PendingPublication>,
@@ -1922,6 +1971,7 @@ impl VideoWorker {
             frames,
             cancel,
             generation: 0,
+            completed_generation: None,
             sequence: 0,
             pending_commands: std::collections::VecDeque::new(),
             pending_publications: std::collections::VecDeque::new(),
@@ -1937,6 +1987,9 @@ impl VideoWorker {
                 self.player.pause_for_budget();
                 #[cfg(not(feature = "video"))]
                 self.player.pause_lifecycle();
+                if self.has_pending_work() {
+                    return self.defer_publication();
+                }
                 self.tick_retry_at = None;
                 return WorkerControl::Continue;
             }
@@ -1951,9 +2004,11 @@ impl VideoWorker {
             }
             VideoWorkerCommand::Work(command) => {
                 self.pending_commands.push_back(command);
-                // A transport command supersedes a deferred decode tick. Paid
-                // commands retain their FIFO order.
-                self.tick_retry_at = None;
+                // A transport command supersedes a deferred decode tick, but
+                // never an older publication waiting for its consumer.
+                if !self.frames.waits_for_consumer() {
+                    self.tick_retry_at = None;
+                }
                 self.drain_commands()
             }
         }
@@ -1979,8 +2034,19 @@ impl VideoWorker {
 
     fn execute_command(&mut self, admitted: AdmittedVideoCommand) -> WorkerControl {
         let AdmittedVideoCommand { command, permit } = admitted;
+        let restarts_playback = matches!(&command, VideoCommand::Restart)
+            || (matches!(&command, VideoCommand::Play)
+                && self.player.state() == PlaybackState::Finished);
+        let reports_transport = matches!(
+            &command,
+            VideoCommand::Play | VideoCommand::Restart | VideoCommand::Pause
+        );
         if let Err(error) = permit.ensure_admitted() {
-            return self.fail(error.to_string());
+            return if reports_transport {
+                self.fail_transport(error.to_string())
+            } else {
+                self.fail(error.to_string())
+            };
         }
         self.cancel.store(false, Ordering::Relaxed);
         match command {
@@ -2046,17 +2112,17 @@ impl VideoWorker {
                         self.tick_retry_at = Some(self.budget.now() + *retry_after);
                         return WorkerControl::Continue;
                     }
-                    return self.fail(error.to_string());
+                    return self.fail_transport(error.to_string());
                 }
             }
             VideoCommand::Restart => {
                 if let Err(error) = self.player.play_with_permit(&permit) {
-                    return self.fail(error.to_string());
+                    return self.fail_transport(error.to_string());
                 }
             }
             VideoCommand::Pause => {
                 if let Err(error) = self.player.pause_with_permit(&permit) {
-                    return self.fail(error.to_string());
+                    return self.fail_transport(error.to_string());
                 }
             }
             VideoCommand::Stop {
@@ -2100,6 +2166,12 @@ impl VideoWorker {
                 }
             }
         }
+        if reports_transport && self.publish_transport() == WorkerControl::Shutdown {
+            return WorkerControl::Shutdown;
+        }
+        if restarts_playback {
+            self.completed_generation = None;
+        }
         WorkerControl::Continue
     }
 
@@ -2126,8 +2198,19 @@ impl VideoWorker {
         if !self.pending_publications.is_empty() {
             return self.publish_oldest();
         }
+        if self.player.state() == PlaybackState::Finished
+            && self.completed_generation == Some(self.generation)
+        {
+            return WorkerControl::Continue;
+        }
+        if self.frames.waits_for_consumer() {
+            return self.defer_publication();
+        }
         match self.player.advance_and_decode() {
             Ok(PlaybackAdvance::Decoded(frame)) => {
+                if frame.is_none() && self.player.state() != PlaybackState::Finished {
+                    return WorkerControl::Continue;
+                }
                 let snapshot = VideoSnapshot::from_player(&self.player);
                 self.pending_publications
                     .push_back(PendingPublication { frame, snapshot });
@@ -2142,12 +2225,21 @@ impl VideoWorker {
         }
     }
 
+    fn defer_publication(&mut self) -> WorkerControl {
+        let retry_at = self.budget.now() + DECODE_POLL_INTERVAL;
+        self.tick_retry_at.get_or_insert(retry_at);
+        WorkerControl::Continue
+    }
+
     /// Publish the oldest decoded result only after its own charge succeeds.
     /// A successful publication is also the resume point, so retry never emits
     /// the same frame twice and a one-unit allowance cannot starve publication.
     fn publish_oldest(&mut self) -> WorkerControl {
         if self.pending_publications.is_empty() {
             return WorkerControl::Continue;
+        }
+        if self.frames.waits_for_consumer() {
+            return self.defer_publication();
         }
         if let Err(error) = self.budget.charge(PlaybackWork::WorkerSnapshot) {
             match error {
@@ -2186,6 +2278,7 @@ impl VideoWorker {
             {
                 return WorkerControl::Shutdown;
             }
+            self.completed_generation = Some(self.generation);
         } else {
             self.frames.publish(
                 publication.frame,
@@ -2195,6 +2288,31 @@ impl VideoWorker {
             );
         }
         WorkerControl::Continue
+    }
+
+    fn publish_transport(&mut self) -> WorkerControl {
+        self.sequence = self.sequence.saturating_add(1);
+        if self
+            .events
+            .send(VideoWorkerEvent::TransportState {
+                generation: self.generation,
+                sequence: self.sequence,
+                snapshot: VideoSnapshot::from_player(&self.player),
+            })
+            .is_err()
+        {
+            return WorkerControl::Shutdown;
+        }
+        WorkerControl::Continue
+    }
+
+    fn fail_transport(&mut self, error: String) -> WorkerControl {
+        let control = self.fail(error);
+        if control == WorkerControl::Shutdown {
+            control
+        } else {
+            self.publish_transport()
+        }
     }
 
     fn fail(&mut self, error: String) -> WorkerControl {
@@ -2221,6 +2339,13 @@ impl VideoWorker {
     fn is_playing(&self) -> bool {
         self.player.is_playing()
     }
+
+    fn has_pending_work(&self) -> bool {
+        !self.pending_commands.is_empty()
+            || !self.pending_publications.is_empty()
+            || self.tick_retry_at.is_some()
+            || self.frames.waits_for_consumer()
+    }
 }
 
 fn run_video_worker(
@@ -2238,7 +2363,7 @@ fn run_video_worker(
         let retry_at = worker.next_retry_at();
         let received = if let Some(retry_at) = retry_at {
             commands.recv_timeout(retry_at.saturating_duration_since(worker.budget.now()))
-        } else if worker.is_playing() {
+        } else if worker.is_playing() || worker.has_pending_work() {
             commands.recv_timeout(DECODE_POLL_INTERVAL)
         } else {
             match commands.recv() {
@@ -4243,7 +4368,9 @@ pub(crate) mod tests {
             pending_error: None,
             pending_event: None,
             generation: 0,
-            last_sequence: 0,
+            last_transport_sequence: 0,
+            last_frame_sequence: 0,
+            pending_transport_acks: 0,
             worker_disconnected_reported: false,
             cancel: Arc::new(AtomicBool::new(false)),
         }
@@ -4487,6 +4614,579 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn delivery_backpressure_waits_for_consumer_without_reordering() {
+        let frame = |pts_ms| DecodedFrame {
+            width: 1,
+            height: 1,
+            bgra: vec![0; 4],
+            presentation_time: Duration::from_millis(pts_ms),
+        };
+        let snapshot = VideoSnapshot {
+            state: PlaybackState::Playing,
+            position: Duration::ZERO,
+            duration: Duration::from_secs(1),
+        };
+        let now = Arc::new(std::sync::Mutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let budget = manual_budget(10, Duration::from_secs(60), &now);
+        let (event_sender, _events) = std::sync::mpsc::channel();
+        let frames = LatestFrameMailbox::default();
+        frames.invalidate(1);
+        frames.set_delivery_backpressure(true);
+        frames.publish(Some(frame(100)), snapshot, 1, 1);
+        let mut worker = VideoWorker::new(
+            Arc::clone(&budget),
+            frames.clone(),
+            event_sender,
+            Arc::new(AtomicBool::new(false)),
+        );
+        worker.generation = 1;
+        worker.sequence = 1;
+        worker.pending_publications.push_back(PendingPublication {
+            frame: Some(frame(200)),
+            snapshot,
+        });
+
+        assert_eq!(worker.advance(), WorkerControl::Continue);
+        assert_eq!(worker.sequence, 1);
+        assert_eq!(worker.pending_publications.len(), 1);
+        assert!(worker.tick_retry_at.is_some());
+        assert_eq!(budget.state.lock().remaining, 10);
+        assert_eq!(frames.stats().published_frames, 1);
+
+        let first = frames.take().expect("first frame is consumed");
+        let first = first.frame.expect("first frame payload");
+        assert_eq!(first.presentation_time, Duration::from_millis(100));
+        frames.record_consumed(&first);
+
+        *now.lock().expect("test clock lock") = start + DECODE_POLL_INTERVAL;
+        assert_eq!(worker.retry(), WorkerControl::Continue);
+        assert_eq!(worker.sequence, 2);
+        assert!(worker.pending_publications.is_empty());
+        let stats = frames.stats();
+        assert_eq!(stats.published_frames, 2);
+        assert_eq!(stats.replaced_frames, 0);
+        let second = frames.take().expect("second frame is published");
+        assert_eq!(
+            second
+                .frame
+                .expect("second frame payload")
+                .presentation_time,
+            Duration::from_millis(200)
+        );
+    }
+
+    #[cfg(feature = "video")]
+    #[test]
+    fn pause_waits_for_older_backpressured_publication() {
+        let frame = |pts_ms| DecodedFrame {
+            width: 1,
+            height: 1,
+            bgra: vec![0; 4],
+            presentation_time: Duration::from_millis(pts_ms),
+        };
+        let snapshot = VideoSnapshot {
+            state: PlaybackState::Playing,
+            position: Duration::ZERO,
+            duration: Duration::from_secs(1),
+        };
+        let now = Arc::new(std::sync::Mutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let budget = manual_budget(10, Duration::from_millis(10), &now);
+        let (event_sender, events) = std::sync::mpsc::channel();
+        let frames = LatestFrameMailbox::default();
+        frames.invalidate(1);
+        frames.set_delivery_backpressure(true);
+        frames.publish(Some(frame(100)), snapshot, 1, 1);
+        let mut worker = VideoWorker::new(
+            Arc::clone(&budget),
+            frames.clone(),
+            event_sender,
+            Arc::new(AtomicBool::new(false)),
+        );
+        worker.generation = 1;
+        worker.sequence = 1;
+        worker.player.state = PlaybackState::Playing;
+        worker.pending_publications.push_back(PendingPublication {
+            frame: Some(frame(200)),
+            snapshot,
+        });
+
+        assert_eq!(
+            worker.enqueue_command(admitted_command(&budget, VideoCommand::Pause)),
+            WorkerControl::Continue
+        );
+        assert_eq!(worker.player.state(), PlaybackState::Playing);
+        assert_eq!(worker.pending_commands.len(), 1);
+        assert!(worker.tick_retry_at.is_some());
+
+        let first = frames.take().expect("first frame is consumed");
+        frames.record_consumed(&first.frame.expect("first frame payload"));
+        *now.lock().expect("test clock lock") = start + DECODE_POLL_INTERVAL;
+        assert_eq!(worker.retry(), WorkerControl::Continue);
+
+        assert_eq!(worker.sequence, 3);
+        assert_eq!(worker.player.state(), PlaybackState::Paused);
+        assert!(worker.pending_commands.is_empty());
+        let second = frames.take().expect("older publication precedes pause");
+        assert_eq!(
+            second
+                .frame
+                .expect("second frame payload")
+                .presentation_time,
+            Duration::from_millis(200)
+        );
+        assert!(matches!(
+            events.try_recv().expect("pause acknowledgement"),
+            VideoWorkerEvent::TransportState {
+                generation: 1,
+                sequence: 3,
+                snapshot,
+            } if snapshot.state == PlaybackState::Paused
+        ));
+    }
+
+    #[test]
+    fn pause_acknowledgement_preserves_older_frame_and_final_state() {
+        let snapshot = VideoSnapshot {
+            state: PlaybackState::Playing,
+            position: Duration::from_millis(100),
+            duration: Duration::from_secs(1),
+        };
+        let now = Arc::new(std::sync::Mutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let budget = manual_budget(100, Duration::from_secs(60), &now);
+        let (commands, command_receiver) = std::sync::mpsc::channel();
+        let (event_sender, events) = std::sync::mpsc::channel();
+        let frames = LatestFrameMailbox::default();
+        let mut widget =
+            widget_player_for_test(Arc::clone(&budget), commands, events, frames.clone());
+        let mut worker = VideoWorker::new(
+            Arc::clone(&budget),
+            frames.clone(),
+            event_sender,
+            Arc::clone(&widget.cancel),
+        );
+        frames.invalidate(1);
+        frames.set_delivery_backpressure(true);
+        widget.generation = 1;
+        widget.state = PlaybackState::Playing;
+        widget.duration = Duration::from_secs(1);
+        worker.generation = 1;
+        worker.player.state = PlaybackState::Playing;
+        worker.player.duration = Duration::from_secs(1);
+        worker.player.timeline.rebase(Duration::ZERO, start, true);
+        worker.pending_publications.push_back(PendingPublication {
+            frame: Some(DecodedFrame {
+                width: 1,
+                height: 1,
+                bgra: vec![0; 4],
+                presentation_time: Duration::from_millis(100),
+            }),
+            snapshot,
+        });
+
+        assert!(widget.pause());
+        let work = command_receiver.try_recv().expect("pause command");
+        assert_eq!(worker.enqueue_command(work), WorkerControl::Continue);
+        assert_eq!(worker.player.state(), PlaybackState::Paused);
+
+        let poll = widget.poll();
+        assert!(
+            poll.frame.is_some(),
+            "the older frame is still delivered before the acknowledgement"
+        );
+        assert_eq!(
+            widget.state,
+            PlaybackState::Paused,
+            "the foreground converges to the acknowledged pause"
+        );
+    }
+
+    #[test]
+    fn play_acknowledgement_restores_state_after_queued_completion() {
+        let now = Arc::new(std::sync::Mutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let budget = manual_budget(100, Duration::from_secs(60), &now);
+        let (commands, command_receiver) = std::sync::mpsc::channel();
+        let (event_sender, events) = std::sync::mpsc::channel();
+        let frames = LatestFrameMailbox::default();
+        let mut widget =
+            widget_player_for_test(Arc::clone(&budget), commands, events, frames.clone());
+        let mut worker = VideoWorker::new(
+            Arc::clone(&budget),
+            frames.clone(),
+            event_sender,
+            Arc::clone(&widget.cancel),
+        );
+        frames.invalidate(1);
+        widget.generation = 1;
+        widget.state = PlaybackState::Playing;
+        widget.duration = Duration::from_secs(1);
+        worker.generation = 1;
+        worker.player.state = PlaybackState::Finished;
+        worker.player.duration = Duration::from_secs(1);
+        worker
+            .player
+            .timeline
+            .rebase(Duration::from_secs(1), start, false);
+
+        assert_eq!(worker.advance(), WorkerControl::Continue);
+        assert!(widget.play());
+        let work = command_receiver.try_recv().expect("play command");
+        assert_eq!(worker.enqueue_command(work), WorkerControl::Continue);
+        assert_eq!(worker.player.state(), PlaybackState::Playing);
+
+        let _ = widget.poll();
+        let _ = widget.poll();
+        assert_eq!(
+            widget.state,
+            PlaybackState::Playing,
+            "a queued completion cannot re-terminate the acknowledged restart"
+        );
+    }
+
+    #[test]
+    fn acknowledgement_does_not_suppress_older_frame_payload() {
+        let (commands, _command_receiver) = std::sync::mpsc::channel();
+        let (event_sender, events) = std::sync::mpsc::channel();
+        let frames = LatestFrameMailbox::default();
+        frames.invalidate(1);
+        let mut widget =
+            widget_player_for_test(default_test_budget(), commands, events, frames.clone());
+        widget.generation = 1;
+        widget.state = PlaybackState::Playing;
+        widget.duration = Duration::from_secs(1);
+        let paused = VideoSnapshot {
+            state: PlaybackState::Paused,
+            position: Duration::from_millis(100),
+            duration: Duration::from_secs(1),
+        };
+
+        event_sender
+            .send(VideoWorkerEvent::TransportState {
+                generation: 1,
+                sequence: 2,
+                snapshot: paused,
+            })
+            .expect("queue newer acknowledgement");
+        let _ = widget.poll();
+
+        // Model the worker publishing between the mailbox check and event drain.
+        frames.publish(
+            Some(DecodedFrame {
+                width: 1,
+                height: 1,
+                bgra: vec![0; 4],
+                presentation_time: Duration::from_millis(100),
+            }),
+            VideoSnapshot {
+                state: PlaybackState::Playing,
+                position: Duration::from_millis(100),
+                duration: Duration::from_secs(1),
+            },
+            1,
+            1,
+        );
+        let poll = widget.poll();
+        assert!(
+            poll.frame.is_some(),
+            "a newer acknowledgement cannot discard the older frame payload"
+        );
+        assert_eq!(
+            widget.state,
+            PlaybackState::Paused,
+            "payload delivery does not reapply the older transport snapshot"
+        );
+    }
+
+    #[test]
+    fn pause_keeps_pending_work_until_acknowledgement_drains() {
+        let (commands, _command_receiver) = std::sync::mpsc::channel();
+        let (event_sender, events) = std::sync::mpsc::channel();
+        let frames = LatestFrameMailbox::default();
+        frames.invalidate(1);
+        let mut widget = widget_player_for_test(default_test_budget(), commands, events, frames);
+        widget.generation = 1;
+        widget.state = PlaybackState::Playing;
+
+        assert!(widget.pause());
+        assert!(
+            widget.has_pending_commands(),
+            "a sent Pause remains pending until its acknowledgement drains"
+        );
+
+        event_sender
+            .send(VideoWorkerEvent::TransportState {
+                generation: 1,
+                sequence: 1,
+                snapshot: VideoSnapshot {
+                    state: PlaybackState::Paused,
+                    position: Duration::ZERO,
+                    duration: Duration::from_secs(1),
+                },
+            })
+            .expect("queue pause acknowledgement");
+        let _ = widget.poll();
+        assert!(
+            !widget.has_pending_commands(),
+            "a drained acknowledgement returns the paused player to idle"
+        );
+    }
+
+    #[test]
+    fn failed_event_does_not_clear_newer_transport_acknowledgement() {
+        let now = Arc::new(std::sync::Mutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let window = Duration::from_millis(10);
+        let budget = manual_budget(1, window, &now);
+        budget
+            .charge(PlaybackWork::Command)
+            .expect("spend allowance");
+        let (commands, _command_receiver) = std::sync::mpsc::channel();
+        let (event_sender, events) = std::sync::mpsc::channel();
+        let frames = LatestFrameMailbox::default();
+        frames.invalidate(1);
+        let mut widget = widget_player_for_test(budget, commands, events, frames);
+        widget.generation = 1;
+        event_sender
+            .send(VideoWorkerEvent::Failed {
+                generation: 1,
+                sequence: 1,
+                error: "older failure".to_string(),
+            })
+            .expect("queue older failure");
+
+        let first = widget.poll();
+        assert_eq!(first.retry_after, Some(window));
+        *now.lock().expect("test clock lock") = start + window;
+        assert!(widget.play());
+
+        *now.lock().expect("test clock lock") = start + window + window;
+        let failed = widget.poll();
+        assert!(failed.error().is_some());
+        assert!(
+            widget.has_pending_commands(),
+            "an older failure cannot erase a newer Play's pending acknowledgement"
+        );
+
+        event_sender
+            .send(VideoWorkerEvent::TransportState {
+                generation: 1,
+                sequence: 2,
+                snapshot: VideoSnapshot {
+                    state: PlaybackState::Playing,
+                    position: Duration::ZERO,
+                    duration: Duration::from_secs(1),
+                },
+            })
+            .expect("queue newer Play acknowledgement");
+        *now.lock().expect("test clock lock") = start + window + window + window;
+        let _ = widget.poll();
+        assert_eq!(widget.state, PlaybackState::Playing);
+        assert!(!widget.has_pending_commands());
+    }
+
+    #[test]
+    fn failed_transport_command_drains_its_acknowledgement() {
+        let now = Arc::new(std::sync::Mutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let budget = manual_budget(100, Duration::from_secs(60), &now);
+        let (commands, command_receiver) = std::sync::mpsc::channel();
+        let (event_sender, events) = std::sync::mpsc::channel();
+        let frames = LatestFrameMailbox::default();
+        let mut widget =
+            widget_player_for_test(Arc::clone(&budget), commands, events, frames.clone());
+        let mut worker = VideoWorker::new(
+            Arc::clone(&budget),
+            frames.clone(),
+            event_sender,
+            Arc::clone(&widget.cancel),
+        );
+        frames.invalidate(1);
+        widget.generation = 1;
+        widget.state = PlaybackState::Paused;
+        widget.duration = Duration::from_secs(1);
+        worker.generation = 1;
+        worker.player.state = PlaybackState::Paused;
+        worker.player.duration = Duration::from_secs(1);
+        worker.player.timeline.rebase(Duration::ZERO, start, false);
+
+        assert!(widget.play());
+        let work = command_receiver.try_recv().expect("Play command");
+        let VideoWorkerCommand::Work(AdmittedVideoCommand { command, .. }) = work else {
+            panic!("expected admitted Play");
+        };
+        let wrong_work = budget.admit(PlaybackWork::Open).expect("wrong-work permit");
+        assert_eq!(
+            worker.enqueue_command(VideoWorkerCommand::Work(AdmittedVideoCommand {
+                command,
+                permit: wrong_work,
+            })),
+            WorkerControl::Continue
+        );
+
+        let poll = widget.poll();
+        assert!(poll.error().is_some());
+        assert_eq!(widget.pending_transport_acks, 0);
+        assert!(!widget.has_pending_commands());
+    }
+
+    #[test]
+    fn idle_decode_does_not_charge_or_publish_a_snapshot() {
+        let now = Arc::new(std::sync::Mutex::new(Instant::now()));
+        let budget = manual_budget(1, Duration::from_millis(10), &now);
+        let (event_sender, _events) = std::sync::mpsc::channel();
+        let frames = LatestFrameMailbox::default();
+        let mut worker = VideoWorker::new(
+            Arc::clone(&budget),
+            frames.clone(),
+            event_sender,
+            Arc::new(AtomicBool::new(false)),
+        );
+        worker.player.state = PlaybackState::Playing;
+
+        assert_eq!(worker.advance(), WorkerControl::Continue);
+
+        assert_eq!(budget.state.lock().remaining, 1);
+        assert!(worker.pending_publications.is_empty());
+        assert!(!frames.has_update());
+    }
+
+    #[test]
+    fn finished_backpressure_preserves_final_frame_and_completes_once() {
+        let frame = DecodedFrame {
+            width: 1,
+            height: 1,
+            bgra: vec![0; 4],
+            presentation_time: Duration::from_millis(900),
+        };
+        let snapshot = VideoSnapshot {
+            state: PlaybackState::Playing,
+            position: Duration::from_millis(900),
+            duration: Duration::from_secs(1),
+        };
+        let now = Arc::new(std::sync::Mutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let budget = manual_budget(10, Duration::from_secs(60), &now);
+        let (event_sender, events) = std::sync::mpsc::channel();
+        let frames = LatestFrameMailbox::default();
+        frames.invalidate(1);
+        frames.set_delivery_backpressure(true);
+        frames.publish(Some(frame), snapshot, 1, 1);
+        let mut worker = VideoWorker::new(
+            Arc::clone(&budget),
+            frames.clone(),
+            event_sender,
+            Arc::new(AtomicBool::new(false)),
+        );
+        worker.generation = 1;
+        worker.sequence = 1;
+        worker.player.state = PlaybackState::Finished;
+        worker.player.duration = Duration::from_secs(1);
+        worker
+            .player
+            .timeline
+            .rebase(Duration::from_secs(1), start, false);
+
+        assert_eq!(worker.advance(), WorkerControl::Continue);
+        assert_eq!(worker.advance(), WorkerControl::Continue);
+        assert!(
+            events.try_recv().is_err(),
+            "Completed overtook or repeated before final-frame consumption"
+        );
+
+        let final_frame = frames
+            .take()
+            .expect("final frame remains available")
+            .frame
+            .expect("final frame payload");
+        assert_eq!(
+            final_frame.presentation_time,
+            Duration::from_millis(900),
+            "terminal publication preserves the final frame"
+        );
+
+        *now.lock().expect("test clock lock") = start + DECODE_POLL_INTERVAL;
+        assert_eq!(worker.retry(), WorkerControl::Continue);
+        assert!(matches!(
+            events.try_recv().expect("one terminal event"),
+            VideoWorkerEvent::Completed { generation: 1, .. }
+        ));
+
+        assert_eq!(worker.advance(), WorkerControl::Continue);
+        assert_eq!(worker.advance(), WorkerControl::Continue);
+        assert!(
+            events.try_recv().is_err(),
+            "Completed repeats after its generation finished"
+        );
+    }
+
+    #[test]
+    fn restart_rearms_completed_publication() {
+        let now = Arc::new(std::sync::Mutex::new(Instant::now()));
+        let start = *now.lock().expect("test clock lock");
+        let budget = manual_budget(10, Duration::from_secs(60), &now);
+        let (event_sender, events) = std::sync::mpsc::channel();
+        let frames = LatestFrameMailbox::default();
+        frames.invalidate(1);
+        let mut worker = VideoWorker::new(
+            Arc::clone(&budget),
+            frames,
+            event_sender,
+            Arc::new(AtomicBool::new(false)),
+        );
+        worker.generation = 1;
+        worker.player.state = PlaybackState::Finished;
+        worker.player.duration = Duration::from_secs(1);
+        worker
+            .player
+            .timeline
+            .rebase(Duration::from_secs(1), start, false);
+
+        assert_eq!(worker.advance(), WorkerControl::Continue);
+        assert!(matches!(
+            events.try_recv().expect("initial terminal event"),
+            VideoWorkerEvent::Completed { generation: 1, .. }
+        ));
+
+        let permit = budget.admit(PlaybackWork::Seek).expect("restart admission");
+        assert_eq!(
+            worker.enqueue_command(VideoWorkerCommand::Work(AdmittedVideoCommand {
+                command: VideoCommand::Restart,
+                permit,
+            })),
+            WorkerControl::Continue
+        );
+        assert_eq!(worker.player.state(), PlaybackState::Playing);
+        assert!(matches!(
+            events.try_recv().expect("restart acknowledgement"),
+            VideoWorkerEvent::TransportState {
+                generation: 1,
+                sequence: 2,
+                snapshot,
+            } if snapshot.state == PlaybackState::Playing
+        ));
+
+        worker.player.state = PlaybackState::Finished;
+        worker
+            .player
+            .timeline
+            .rebase(Duration::from_secs(1), start, false);
+        assert_eq!(worker.advance(), WorkerControl::Continue);
+        assert!(matches!(
+            events
+                .try_recv()
+                .expect("restart rearms terminal publication"),
+            VideoWorkerEvent::Completed {
+                generation: 1,
+                sequence: 3,
+                ..
+            }
+        ));
+    }
+
     #[cfg(feature = "video")]
     #[test]
     fn publication_retry_preserves_the_frame_without_duplicates() {
@@ -4719,6 +5419,14 @@ pub(crate) mod tests {
         worker.retry();
         assert!(worker.pending_commands.is_empty());
         assert_eq!(worker.player.state, PlaybackState::Playing);
+        assert!(matches!(
+            events.try_recv().expect("retry acknowledgement"),
+            VideoWorkerEvent::TransportState {
+                generation: 1,
+                sequence: 2,
+                snapshot,
+            } if snapshot.state == PlaybackState::Playing
+        ));
         assert!(
             events.try_recv().is_err(),
             "retry emits no duplicate failure"
@@ -4829,6 +5537,20 @@ pub(crate) mod tests {
         *now.lock().expect("test clock lock") = start + window + window;
         let resumed = player.poll();
         assert!(resumed.has_completed());
+
+        *now.lock().expect("test clock lock") = start + window + window + window;
+        event_sender
+            .send(VideoWorkerEvent::TransportState {
+                generation: 1,
+                sequence: 2,
+                snapshot: VideoSnapshot {
+                    state: PlaybackState::Paused,
+                    position: Duration::from_secs(1),
+                    duration: Duration::from_secs(1),
+                },
+            })
+            .expect("queue pause acknowledgement");
+        let _ = player.poll();
         assert!(!player.has_pending_commands());
     }
 
@@ -5841,7 +6563,7 @@ pub(crate) mod tests {
     /// [P9] Motivating: busy editor frames cannot turn video decoding into an
     /// unbounded memory or foreground-drain queue.
     /// pre: playback advances while the foreground does not poll for 450ms.
-    /// post: pending-frame high-water is one and one poll drains the latest frame.
+    /// post: pending-frame high-water is one and bounded polling drains the latest frame.
     /// [P1] Constraining: coalescing may replace stale frames but never duplicate them.
     #[cfg(feature = "video")]
     #[test]
@@ -5866,7 +6588,23 @@ pub(crate) mod tests {
             stats.replaced_frames > 0,
             "later due frames should replace an unconsumed earlier frame"
         );
-        assert!(player.poll().frame.is_some(), "latest frame is delivered");
+        let delivery_deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let mut latest_frame = None;
+        while std::time::Instant::now() < delivery_deadline && latest_frame.is_none() {
+            let poll = player.poll();
+            if poll.frame.is_some() {
+                latest_frame = poll.frame;
+            } else if let Some(retry_after) = poll.retry_after {
+                std::thread::sleep(retry_after.max(Duration::from_millis(1)));
+            } else {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert!(
+            latest_frame.is_some(),
+            "latest frame is delivered within the retry bound: stats={:?}",
+            player.delivery_stats()
+        );
         assert!(
             player.poll().frame.is_none(),
             "the mailbox contains no stale frame backlog"
@@ -5949,7 +6687,8 @@ pub(crate) mod tests {
         player.state = PlaybackState::Playing;
         player.duration = Duration::from_secs(1);
         player.generation = 1;
-        player.last_sequence = 2;
+        player.last_transport_sequence = 2;
+        player.last_frame_sequence = 2;
 
         assert!(player.poll().frame.is_none());
         assert_eq!(player.delivery_stats().consumed_frames, 0);
@@ -6177,7 +6916,7 @@ pub(crate) mod tests {
         assert!(!player.has_pending_commands());
 
         assert!(
-            !player.open(&opus_fixture()),
+            !player.open(&playback_fixture()),
             "reopen is rejected after disconnect"
         );
         assert!(player.pending_error.is_some());
@@ -6209,6 +6948,7 @@ pub(crate) mod tests {
             LatestFrameMailbox::default(),
         );
         player.state = PlaybackState::Playing;
+        player.pending_transport_acks = 1;
 
         assert_eq!(
             player.poll().error(),
@@ -6219,6 +6959,7 @@ pub(crate) mod tests {
             "fatal event is delivered once"
         );
         assert!(!player.is_playing(), "disconnection is terminal");
+        assert_eq!(player.pending_transport_acks, 0);
     }
 
     /// expect: Replacing a source invalidates its unconsumed frame and
@@ -7408,6 +8149,7 @@ pub(crate) mod tests {
     /// video, and queue audio. `#[ignore]`d because it needs network and
     /// live YouTube URLs (which expire); run explicitly with
     /// `cargo test -p hkask-media-widget -- --ignored`.
+    #[cfg(feature = "video")]
     #[test]
     #[ignore = "requires network + live YouTube stream URLs"]
     fn streams_youtube_video_with_audio_end_to_end() {

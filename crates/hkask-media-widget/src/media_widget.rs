@@ -685,6 +685,11 @@ impl MediaWidget {
     /// loading, playing, or waiting for budgeted foreground work. Rendering
     /// occurs only when transport state changes or a new frame arrives.
     fn tick_playback(&mut self, delta: Duration, cx: &mut Context<Self>) -> bool {
+        let delivery_backpressure =
+            !self.visibility_managed || self.last_visible_at.elapsed() <= VISIBILITY_GRACE;
+        if let Some(player) = &self.video_player {
+            player.set_delivery_backpressure(delivery_backpressure);
+        }
         self.next_playback_poll = DISPLAY_POLL_INTERVAL;
         if self.visibility_managed && self.last_visible_at.elapsed() > VISIBILITY_GRACE {
             // A tick delayed past the grace window is itself evidence that
@@ -785,7 +790,11 @@ impl MediaWidget {
             cx.notify();
         }
 
-        transport_state.is_loading || transport_state.is_playing || playback_retry
+        let video_pending = self
+            .video_player
+            .as_mut()
+            .is_some_and(WidgetVideoPlayer::has_pending_commands);
+        transport_state.is_loading || transport_state.is_playing || playback_retry || video_pending
     }
 
     fn finish_rejected_video_open(&mut self, cx: &mut Context<Self>) {
@@ -814,6 +823,7 @@ impl MediaWidget {
             player.suspend();
         }
         if let Some(player) = &mut self.video_player {
+            player.set_delivery_backpressure(false);
             player.suspend();
         }
         self.video_load_generation = self.video_load_generation.saturating_add(1);
@@ -831,6 +841,9 @@ impl MediaWidget {
         self.visibility_managed = true;
         self.last_visible_at = Instant::now();
         self.visibility_recheck_deadline = None;
+        if let Some(player) = &self.video_player {
+            player.set_delivery_backpressure(true);
+        }
         self.activate(cx);
     }
 

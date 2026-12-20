@@ -17,6 +17,8 @@ Use **Option A**: one cooperative, resumable work allowance per `MediaWidget`, s
 
 Exhaustion returns a retry duration and preserves the current command or resume state. It is backpressure, not playback failure. FIFO command order and resumable packet/sample/event state survive refill. `LatestFrameMailbox` intentionally coalesces an unconsumed older frame to the newest frame when the foreground is slow; that explicit latest-frame policy is separate from retry duplication. Lifecycle suspend and shutdown may stop or cancel output without admission; they perform no decode, seek, resample, or publication work. Operator suspension also fences the old generation, while budget suspension retains resumable work.
 
+A visible widget with a fresh render heartbeat applies delivery backpressure: the worker waits for the current frame to be consumed before decoding or publishing another. Each wait arms a bounded `DECODE_POLL_INTERVAL` retry, newer paid commands cannot overtake the older publication, and the worker never enters an unbounded receive with pending work. Direct player use and stale or suspended heartbeats retain latest-frame coalescing, so a stalled foreground can still catch up to the newest presentation. Idle `Decoded(None)` ticks neither charge `WorkerSnapshot` nor publish a mailbox update; real frames and the terminal `Finished` notification still publish. Terminal completion is recorded per generation and rearmed by restart. Play, Pause, and Restart emit an internal sequence-numbered transport acknowledgement; once drained, an older frame or `Completed` snapshot cannot remain the foreground's final transport state. Outstanding acknowledgements keep foreground polling alive until they drain or their generation is fenced. Terminal transport outcomes acknowledge once; delayed failures do not erase newer pending acknowledgements, and disconnect clears them. Frame payloads and transport snapshots use separate sequence cursors, so fencing an older snapshot never discards its payload. Acknowledgements add no public event or duplicate worker charge; foreground delivery retains its normal `ForegroundEvent` charge.
+
 ## One governing timeline
 
 Audio and video use one `MediaTimeline`: anchored media time plus elapsed monotonic time at the current rate, rebased before transitions. Independent wall/audio candidates, clamping, catch-up debt, and correction clocks are removed.
@@ -29,7 +31,7 @@ The sync invariant is **no independent drift**, not zero physical latency. Resid
 
 ## Consequences
 
-- Cooperative exhaustion can reduce decode or delivery throughput; it must not drop, reorder, or duplicate resumable work. Intentional latest-frame mailbox coalescing is the explicit exception for an unconsumed older presentation frame.
+- Cooperative exhaustion can reduce decode or delivery throughput; it must not drop, reorder, or duplicate resumable work. Fresh-visible backpressure preserves every publication in order. Latest-frame mailbox coalescing remains the explicit exception only for direct player use or a stale/suspended foreground heartbeat.
 - Whole-command open/seek admission is coarser than incremental admission. If measurements show that it causes unacceptable stalls, replace it with resumable open/seek state machines rather than adding a bypass.
 - A foreground-priority reserve was considered and removed: priority must not create a second allowance or starve one-unit worker windows.
 - Current defaults—16 units per 4 ms, open 8, seek 4, other work 1—are **provisional scheduling values, not calibrated production capacities**.
@@ -43,7 +45,7 @@ The sync invariant is **no independent drift**, not zero physical latency. Resid
 
 ## Removed legacy paths
 
-The strangler phase deleted the independent position/wall-debt/tail clocks, umbrella `WorkerTick` charging, blocking retry sleeps, independent stream origins and late NOPTS fallback, the single best-frame slot, duplicate audio-seek wrappers, the unused direct stop wrapper, and the proposed foreground reserve. Due frames now use an ordered ready queue with discard-before-target on reset. Obsolete tests and comments were removed or rewritten with the replacement behavior; this was not an additions-only change.
+The strangler phase deleted the independent position/wall-debt/tail clocks, umbrella `WorkerTick` charging, blocking retry sleeps, independent stream origins and late NOPTS fallback, the single best-frame slot, duplicate audio-seek wrappers, the unused direct stop wrapper, idle snapshot publications, and the proposed foreground reserve. Due frames now use an ordered ready queue with discard-before-target on reset. Obsolete tests and comments were removed or rewritten with the replacement behavior; this was not an additions-only change.
 
 ## Calibration required before production values
 
@@ -59,4 +61,8 @@ Measure operation-cost distributions on the target hardware for open, seek, pack
 - Diataxis documentation framework: <https://diataxis.fr/>
 - Nygard, *Release It!*, 2nd ed., integration timeouts and bounded retries: <https://pragprog.com/titles/mnee2/release-it-second-edition/>
 
-Clock research run: `59404b9896f029c1`. Private permit fields, explicit `Result` boundaries, feature-gated implementation details, and rustdoc on retry/suspension semantics follow the Rust API guidance above; no new public settings or blanket `allow(dead_code)` were added.
+Clock research runs: `59404b9896f029c1` and `c543cfe94f1108a7`. Private permit fields, explicit `Result` boundaries, feature-gated implementation details, and rustdoc on retry/suspension semantics follow the Rust API guidance above; no new public settings or blanket `allow(dead_code)` were added.
+
+## Delivery verification
+
+`cargo bench -p hkask-media-benchmarks --bench playback` covers visible and cached players at 1, 8, and 32 instances. Its ready-wait loop refreshes `mark_visible` so the visibility watchdog does not suspend fixtures before their poster arrives; cached mode still suspends after the widgets leave the render tree. This is a delivery and lifecycle check, not a CPU-time measurement or proof of physical output synchronization. Hardware performance counters and physical speaker/frame latency remain unmeasured on the current machine.
