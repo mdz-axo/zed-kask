@@ -763,7 +763,11 @@ mod tests {
         let _guard = crate::media_widget::tests::GLOBAL_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let player = AudioPlayer::new();
+        // This test owns stop/re-arm, not budget exhaustion. A sufficient
+        // independent allowance keeps host speed from changing the result.
+        let now = Arc::new(StdMutex::new(Instant::now()));
+        let player =
+            AudioPlayer::with_budget(manual_budget(64, Duration::from_secs(60), 8, 4, &now));
         let bytes = std::fs::read(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-seek.wav"),
         )
