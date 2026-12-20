@@ -8,8 +8,8 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Context, Poll};
 
 use ardia_engine::{
-    BrowserEngine, CastRoute, EngineBackend, EngineProfileId, EngineTabId, EngineWindowId,
-    NativeView, NativeWindow, Rect,
+    BrowserEngine, CastRoute, EngineBackend, EngineError, EngineProfileId, EngineTabId,
+    EngineWindowId, NativeView, NativeWindow, Rect,
 };
 use ardia_state::actions::{Action, ActionError, Outcome};
 use ardia_state::windows::WindowKind;
@@ -1580,8 +1580,14 @@ impl AppCoordinator {
             && !self.started.swap(true, Ordering::AcqRel)
         {
             if let Err(problem) = engine.ask_before_terminating() {
-                ardia_telemetry::counts::count("quit_asks_not_installed");
-                log::error!("a quit from the system won't ask first: {problem}");
+                if matches!(&problem, EngineError::Unsupported(_)) {
+                    log::debug!(
+                        "the engine has no system quit hook; continuing without an engine quit prompt"
+                    );
+                } else {
+                    ardia_telemetry::counts::count("quit_asks_not_installed");
+                    log::error!("a quit from the system won't ask first: {problem}");
+                }
             }
             self.boot_session();
         }

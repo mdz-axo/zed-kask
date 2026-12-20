@@ -1,6 +1,7 @@
 # Vendored Ardia browser workspace (D144), pinned at
-# 9bba5d7d248be7a3733acef21f3f3f218c64a5e5. Crate sources are kept
-# unchanged; only this workspace binding is adapted for zed-kask.
+# 9bba5d7d248be7a3733acef21f3f3f218c64a5e5. Workspace bindings and quit-hook error
+# classification/test controls are adapted for zed-kask; other crate sources
+# are kept unchanged.
 [workspace]
 members = [
     "crates/ardia-theme",

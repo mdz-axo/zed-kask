@@ -254,6 +254,20 @@ jobs:
         run: bash kask/scripts/check-clippy.sh
       - name: Kask subtree — canonical runner (nextest --profile kask; fails if zero tests ran)
         run: bash kask/scripts/test
+      - name: Ardia quit-hook classification — focused format and nested regressions
+        run: |
+          rustfmt --edition 2024 --check \
+            vendor/ardia/crates/ardia-app/src/coordinator.rs \
+            vendor/ardia/crates/ardia-engine/src/mock.rs \
+            vendor/ardia/crates/ardia-app/tests/quit_hook_startup.rs
+          bash kask/scripts/cargo-test-nonzero.sh \
+            --manifest-path vendor/ardia/Cargo.toml \
+            -p ardia-app --test quit_hook_startup -- --test-threads=1
+          bash kask/scripts/cargo-test-nonzero.sh \
+            --manifest-path vendor/ardia/Cargo.toml \
+            -p ardia-engine --lib \
+            desktop::ops::tests::a_quit_answer_without_an_attempt_never_reaches_the_host \
+            -- --exact
       - name: Registry checks — primitives & composition checks execute and pass
         run: bash kask/scripts/check-primitives.sh --run-checks --max-gaps 4
       - name: MCP registration pins — every server's exact-name pin executes

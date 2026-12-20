@@ -187,10 +187,11 @@ rather than reimplementing the browser, toolbar, or input forwarding. The
 `crates/zed_ardia_host` cdylib exports `ArdiaAppAbiVersion`, `ArdiaAppStart`,
 `ArdiaAppStop`, and `ArdiaAppStartFailureText`
 (`crates/zed_ardia_host/src/lib.rs:69-101`) and starts the editor GPUI app in
-embedded mode. Vendored Ardia sources stay byte-faithful: `cargo fmt --all`
-would rewrite them, so `kask/scripts/check-rustfmt.sh` enumerates root
-workspace members; `script/clippy --no-deps` and the duplication ratchet
-exclude `vendor/` and the four vendored GPUI roots. `cargo deny` evaluates the
+embedded mode. Unmodified vendored Ardia sources stay byte-faithful, while
+recorded D144 adaptations use focused checks: `cargo fmt --all` would rewrite
+the baseline, so `kask/scripts/check-rustfmt.sh` enumerates root workspace
+members; `script/clippy --no-deps` and the duplication ratchet exclude
+`vendor/` and the four vendored GPUI roots. `cargo deny` evaluates the
 combined graph, including the Ardia-only `RUSTSEC-2026-0620` ignore whose
 AVX-512 backend is nightly-only on stable 1.100.0.
 

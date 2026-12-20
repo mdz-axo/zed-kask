@@ -167,9 +167,9 @@ run_rustfmt_scoped_async() {
   local dir="$RESULTS_DIR/$slot"
   mkdir -p "$dir"
   printf 'rustfmt\n' > "$dir/name"
-  # Vendored Ardia sources (D144) are byte-faithful third-party code, not
-  # first-party formatting surface. Drop them before the scoped check;
-  # CI's check-rustfmt.sh already enumerates root workspace members only.
+  # Vendored Ardia sources (D144) stay outside this first-party formatting
+  # surface; recorded adaptations use focused checks. Drop them before the
+  # scoped check; CI's check-rustfmt.sh enumerates root members only.
   local first_party_rs="$dir/changed-rs-first-party.txt"
   grep -v '^vendor/' "$changed_rs_file" > "$first_party_rs" || true
   if [ ! -s "$first_party_rs" ]; then

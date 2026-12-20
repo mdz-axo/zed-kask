@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Gate: the zed-kask workspace is rustfmt-clean. Path dependencies under
 # vendor/ are excluded from the root workspace and are not part of this
-# check — D144 keeps Ardia's vendored source byte-faithful rather than
-# reformatting it with zed-kask's style.
+# check — D144 keeps unmodified Ardia sources byte-faithful; recorded
+# adaptations use focused workflow checks rather than reformatting here.
 #
 # This is the CI check job's Formatting step
 # (.github/workflows/kask-invariants.yml) moved to the pre-push point: fmt
