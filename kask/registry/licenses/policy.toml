@@ -1,0 +1,297 @@
+# Kask-owned unified license policy.
+# Exit status follows error-severity findings; warnings remain visible for operator review.
+# Registered workspace scope and exclusions are explicit report metadata.
+# Inventory includes the root workspace and explicitly registered additional workspaces.
+# Exclusions remain report metadata, never an implicit health claim.
+version = 1
+inventory_scope = "root and registered additional Cargo workspaces"
+excluded_workspaces = []
+
+[[workspaces]]
+metadata_path = "tooling/lints"
+
+[[workspaces]]
+metadata_path = "tooling/lints/test_fixture"
+required_metadata_root_licenses = ["LICENSE-APACHE"]
+
+[[workspaces]]
+metadata_path = "script/rasterize-zk-icon"
+
+[[workspaces]]
+metadata_path = "vendor/ardia"
+repository_root = "vendor/ardia"
+required_root_licenses = ["LICENSE-APACHE", "LICENSE-GPL"]
+required_notice_files = ["NOTICE"]
+require_notice_records = true
+
+[first_party]
+allowed_licenses = ["MIT", "Apache-2.0", "GPL-3.0-only", "GPL-3.0-or-later"]
+denied_families = ["AGPL", "Affero"]
+missing_license_field = "warning"
+missing_link = "warning"
+metadata_link_mismatch = "warning"
+multiple_links = "warning"
+
+[backend.deny]
+config = "kask/deny.toml"
+
+[backend.generation]
+about_script = "script/generate-licenses"
+attribution_output = "assets/licenses.md"
+stale_attribution = "error"
+# The regenerated attribution baseline is tracked so missing or stale output fails closed.
+missing_attribution = "error"
+
+# source uses repository@full-commit:path and license is an operator-reviewed
+# attestation. Mode and blob checks detect drift; they do not independently
+# re-fetch origin or reclassify license text.
+[[third_party]]
+path = "crates/gpui/LICENSE-APACHE"
+mode = "regular"
+blob = "d645695673349e3947e8e5ae42332d0ac3164cd7"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:third_party/gpui/gpui/LICENSE-APACHE"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/gpui_linux/LICENSE-APACHE"
+mode = "regular"
+blob = "d645695673349e3947e8e5ae42332d0ac3164cd7"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:third_party/gpui/gpui_linux/LICENSE-APACHE"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/gpui_platform/LICENSE-APACHE"
+mode = "regular"
+blob = "d645695673349e3947e8e5ae42332d0ac3164cd7"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:third_party/gpui/gpui_platform/LICENSE-APACHE"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/gpui_wgpu/LICENSE-APACHE"
+mode = "regular"
+blob = "e24bcbfe9a5de1adacae635c7cbe08bdf969b404"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:third_party/gpui/gpui_wgpu/LICENSE-APACHE"
+license = "Apache-2.0"
+[[third_party]]
+path = "LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "regular"
+blob = "d645695673349e3947e8e5ae42332d0ac3164cd7"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "LICENSE-GPL"
+workspace = "vendor/ardia"
+mode = "regular"
+blob = "f288702d2fa16d3cdf0035b15a9fcbc552cd88e7"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE"
+license = "GPL-3.0-only"
+
+[[third_party]]
+path = "NOTICE"
+workspace = "vendor/ardia"
+mode = "regular"
+blob = "e3b6a3c6f65332a677e9d34db5c2b5238a02930b"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:NOTICE"
+license = "GPL-3.0-only"
+
+[[third_party]]
+path = "crates/ardia-app/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-browsing-core/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-content-rules/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-dev-dylib/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-engine/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-fs/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-import-readers/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-mobile-sync/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-omnibox/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-platform/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-profile/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-shell/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-state/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-sync-merge/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-sync-protocol/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-sync/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-telemetry/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-theme/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-ui/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "crates/ardia-webkit/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "packages/core-rs/crates/ardia-crypto/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "15824831a24d7753b6e945b8190dd7d15413aed1"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "packages/core-rs/crates/ardia-import-core/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "15824831a24d7753b6e945b8190dd7d15413aed1"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "packages/core-rs/crates/ardia-shell-migration/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "15824831a24d7753b6e945b8190dd7d15413aed1"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "packages/core-rs/crates/ardia-sync-core/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "15824831a24d7753b6e945b8190dd7d15413aed1"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
+path = "packages/core-rs/crates/ardia-update-core/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "15824831a24d7753b6e945b8190dd7d15413aed1"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"

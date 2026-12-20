@@ -141,6 +141,7 @@ struct MockState {
     refused_captures: HashSet<EngineTabId>,
     gone_frames: HashSet<String>,
     refuses_terminate_answers: bool,
+    ask_before_terminating_error: Option<EngineError>,
     refuses_prompt_answers: bool,
     refuses_download_answers: bool,
     icons: HashMap<String, Vec<u8>>,
@@ -876,6 +877,10 @@ impl MockBrowserEngine {
         self.state.lock().refuses_terminate_answers = refuse;
     }
 
+    pub fn set_ask_before_terminating_error(&self, error: Option<EngineError>) {
+        self.state.lock().ask_before_terminating_error = error;
+    }
+
     pub fn refuse_prompt_answers(&self, refuse: bool) {
         self.state.lock().refuses_prompt_answers = refuse;
     }
@@ -1247,6 +1252,12 @@ impl BrowserEngine for MockBrowserEngine {
     fn global(&self, command: GlobalCommand) -> EngineResult<()> {
         command.validate()?;
         let mut state = self.state.lock();
+        if matches!(&command, GlobalCommand::AskBeforeTerminating)
+            && let Some(error) = state.ask_before_terminating_error.clone()
+        {
+            state.calls.push(MockCall::Global(command));
+            return Err(error);
+        }
         match &command {
             GlobalCommand::SetAutoPictureInPicture { enabled } => state.auto_pip = *enabled,
             GlobalCommand::SetPictureInPictureClosePausesVideo { pauses } => {

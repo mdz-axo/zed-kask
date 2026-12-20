@@ -430,7 +430,7 @@
     "usage_counts.profile_wheel_line_pages": "Times a horizontal notch of a line-based mouse wheel (a thumb or tilt wheel) over the sidebar turned to the next or previous profile",
     "usage_counts.prompt_answers_refused": "Answers to a save password or save card prompt that the engine refused, so the prompt stayed on screen to answer again",
     "usage_counts.quit_answers_for_ended_attempts": "Answers to a quit warning or quit downloads question that arrived after that quit had already ended, so they changed nothing",
-    "usage_counts.quit_asks_not_installed": "Launches where a quit from the Dock, the system or another app couldn't be set up to ask Ardia first",
+    "usage_counts.quit_asks_not_installed": "Launches where a quit from the Dock, the system or another app hit an unexpected error setting up Ardia's quit hook; expected Unsupported capability boundaries are excluded",
     "usage_counts.quit_download_questions_merged": "Chromium download questions at quit answered for the user because they had already chosen Quit for WebKit's downloads",
     "usage_counts.quit_holds_for_rejected_update_timed_out": "Quits that waited for a downloaded update's check or drop and went ahead at the 8 s limit",
     "usage_counts.quits_held_for_rejected_update": "Quits that waited for a downloaded update's feed check or for Sparkle to drop a downloaded update Ardia rejected (older than the newest, or on the wrong channel)",

@@ -228,6 +228,9 @@ fn init_context(cx: &mut BenchAppContext) {
 fn wait_until_ready(widgets: &[Entity<MediaWidget>], cx: &mut BenchAppContext) {
     let deadline = Instant::now() + PLAYBACK_TIMEOUT;
     loop {
+        for widget in widgets {
+            widget.update(cx, |widget, cx| widget.mark_visible(cx));
+        }
         cx.run_until_idle();
         let ready = widgets.iter().all(|widget| {
             widget.read_with(cx, |widget, _cx| {

@@ -23,14 +23,14 @@ use smallvec::SmallVec;
 use theme::ActiveTheme;
 use ui::prelude::*;
 
-use crate::audio_player::AudioPlayer;
+use crate::audio_player::{AudioPlayer, AudioPoll};
 use crate::media_ref::{
     MediaBlockBody, MediaKind, MediaRef, MediaStorage, PathMediaStorage, ResolvedMedia,
     approve_gallery_media_path, is_gallery_reauthorization_error,
 };
 use crate::transport::{TransportBar, TransportEvent, TransportState, next_speed};
 use crate::video_decoder::{
-    DISPLAY_POLL_INTERVAL, DecodedFrame, VideoPlaybackEvent, WidgetVideoPlayer,
+    DISPLAY_POLL_INTERVAL, DecodedFrame, PlaybackBudget, VideoPlaybackEvent, WidgetVideoPlayer,
 };
 #[cfg(feature = "bench-support")]
 use crate::video_decoder::{PlaybackState, VideoDeliveryStats};
@@ -73,6 +73,7 @@ pub struct MediaWidget {
     storage: Arc<dyn MediaStorage>,
     http_client: Arc<dyn HttpClient>,
     focus_handle: FocusHandle,
+    playback_budget: Arc<PlaybackBudget>,
     audio_player: Option<Arc<AudioPlayer>>,
     video_player: Option<WidgetVideoPlayer>,
     transport: Option<Entity<TransportBar>>,
@@ -81,6 +82,7 @@ pub struct MediaWidget {
     image_load_task: Option<Task<()>>,
     playback_task: Option<Task<()>>,
     playback_loop_active: bool,
+    next_playback_poll: Duration,
     /// True when an embedding surface hid this shared player. Suspension is
     /// distinct from an operator pause: it is the lifecycle signal that no
     /// hidden audio/decode polling may continue.
@@ -311,6 +313,7 @@ impl MediaWidget {
             storage,
             http_client: cx.http_client(),
             focus_handle,
+            playback_budget: Arc::new(PlaybackBudget::default()),
             audio_player: None,
             video_player: None,
             transport: None,
@@ -319,6 +322,7 @@ impl MediaWidget {
             image_load_task: None,
             playback_task: None,
             playback_loop_active: false,
+            next_playback_poll: DISPLAY_POLL_INTERVAL,
             suspended: false,
             visibility_managed: false,
             last_visible_at: Instant::now(),
@@ -363,7 +367,7 @@ impl MediaWidget {
         match kind {
             MediaKind::Image | MediaKind::Svg => {}
             MediaKind::Audio => {
-                let player = Arc::new(AudioPlayer::new());
+                let player = Arc::new(AudioPlayer::with_budget(Arc::clone(&self.playback_budget)));
                 self.audio_player = Some(player);
                 let transport = cx.new(TransportBar::new);
                 self._subscriptions.push(cx.subscribe(
@@ -375,7 +379,7 @@ impl MediaWidget {
                 self.transport = Some(transport);
             }
             MediaKind::Video => {
-                match WidgetVideoPlayer::new() {
+                match WidgetVideoPlayer::with_budget(Arc::clone(&self.playback_budget)) {
                     Ok(player) => self.video_player = Some(player),
                     Err(error) => {
                         self.error = Some(SharedString::from(error.to_string()));
@@ -393,6 +397,27 @@ impl MediaWidget {
             }
         }
         cx.notify();
+    }
+
+    /// Apply one audio control result. Exhaustion is backpressure, not a
+    /// playback failure: the player retains the command and the timer retries it.
+    fn handle_audio_control(
+        &mut self,
+        result: anyhow::Result<Option<Duration>>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match result {
+            Ok(Some(retry_after)) => {
+                self.next_playback_poll = retry_after;
+                self.start_playback_loop(cx);
+                true
+            }
+            Ok(None) => false,
+            Err(error) => {
+                self.error = Some(SharedString::from(error.to_string()));
+                false
+            }
+        }
     }
 
     pub fn load(&mut self, cx: &mut Context<Self>) {
@@ -433,9 +458,8 @@ impl MediaWidget {
                 if let Some(bytes) = resolved.bytes {
                     if let Some(player) = &self.audio_player {
                         // No unsolicited audio: load paused.
-                        if let Err(error) = player.load_bytes_paused(bytes) {
-                            self.error = Some(SharedString::from(error.to_string()));
-                        }
+                        let result = player.load_bytes_paused(bytes);
+                        self.handle_audio_control(result, cx);
                     }
                 } else if let Some(path) = resolved.path {
                     self.load_audio_file_async(path, cx);
@@ -446,16 +470,24 @@ impl MediaWidget {
             MediaKind::Video => {
                 if let Some(path) = &resolved.path {
                     if let Some(player) = &mut self.video_player {
-                        self.video_loading = true;
-                        player.open(path);
-                        self.start_playback_loop(cx);
+                        let accepted = player.open(path);
+                        self.video_loading = accepted;
+                        if accepted {
+                            self.start_playback_loop(cx);
+                        } else {
+                            self.finish_rejected_video_open(cx);
+                        }
                     }
                 } else if let Some(url) = &resolved.url {
                     if let Some(path) = url.as_str().strip_prefix("file://") {
                         if let Some(player) = &mut self.video_player {
-                            self.video_loading = true;
-                            player.open(std::path::Path::new(path));
-                            self.start_playback_loop(cx);
+                            let accepted = player.open(std::path::Path::new(path));
+                            self.video_loading = accepted;
+                            if accepted {
+                                self.start_playback_loop(cx);
+                            } else {
+                                self.finish_rejected_video_open(cx);
+                            }
                         }
                     } else if url.as_str().starts_with("http://")
                         || url.as_str().starts_with("https://")
@@ -495,10 +527,9 @@ impl MediaWidget {
         self.audio_loading = false;
         match result {
             Ok(bytes) => {
-                if let Some(player) = &self.audio_player
-                    && let Err(error) = player.load_bytes_paused(bytes)
-                {
-                    self.error = Some(SharedString::from(error.to_string()));
+                if let Some(player) = &self.audio_player {
+                    let result = player.load_bytes_paused(bytes);
+                    self.handle_audio_control(result, cx);
                 }
             }
             Err(error) => self.error = Some(error),
@@ -565,8 +596,13 @@ impl MediaWidget {
                         widget.error = None;
                         widget.warning = stream_urls.warning.map(SharedString::from);
                         if let Some(player) = &mut widget.video_player {
-                            player.open_stream(&stream_urls.video, stream_urls.audio.as_deref());
-                            widget.start_playback_loop(cx);
+                            let accepted = player
+                                .open_stream(&stream_urls.video, stream_urls.audio.as_deref());
+                            if accepted {
+                                widget.start_playback_loop(cx);
+                            } else {
+                                widget.finish_rejected_video_open(cx);
+                            }
                         }
                     }
                     Err(error) => {
@@ -616,23 +652,26 @@ impl MediaWidget {
         }
 
         self.playback_loop_active = true;
+        let next_playback_poll = self.next_playback_poll;
         let entity = cx.entity().downgrade();
         self.playback_task = Some(cx.spawn(async move |_this, cx| {
             let mut last_tick = Instant::now();
+            let mut poll_interval = next_playback_poll;
             loop {
-                cx.background_executor().timer(DISPLAY_POLL_INTERVAL).await;
+                cx.background_executor().timer(poll_interval).await;
 
-                let keep_going = match entity.update(cx, |widget, cx| {
+                let (keep_going, next_poll) = match entity.update(cx, |widget, cx| {
                     let keep_going = widget.tick_playback(last_tick.elapsed(), cx);
                     last_tick = Instant::now();
-                    keep_going
+                    (keep_going, widget.next_playback_poll)
                 }) {
-                    Ok(keep_going) => keep_going,
+                    Ok(update) => update,
                     Err(_) => break,
                 };
                 if !keep_going {
                     break;
                 }
+                poll_interval = next_poll;
             }
             if let Some(entity) = entity.upgrade() {
                 entity.update(cx, |widget, _cx| {
@@ -642,11 +681,16 @@ impl MediaWidget {
         }));
     }
 
-    /// Drain one non-blocking playback update. Returns `true` only while media
-    /// is loading or playing; pause, stop, finish, and failure close the timer
-    /// loop. Rendering occurs only when transport state changes or a new frame
-    /// arrives.
+    /// Drain one non-blocking playback update. Returns `true` while media is
+    /// loading, playing, or waiting for budgeted foreground work. Rendering
+    /// occurs only when transport state changes or a new frame arrives.
     fn tick_playback(&mut self, delta: Duration, cx: &mut Context<Self>) -> bool {
+        let delivery_backpressure =
+            !self.visibility_managed || self.last_visible_at.elapsed() <= VISIBILITY_GRACE;
+        if let Some(player) = &self.video_player {
+            player.set_delivery_backpressure(delivery_backpressure);
+        }
+        self.next_playback_poll = DISPLAY_POLL_INTERVAL;
         if self.visibility_managed && self.last_visible_at.elapsed() > VISIBILITY_GRACE {
             // A tick delayed past the grace window is itself evidence that
             // the foreground could not render — the heartbeat is starved by
@@ -668,23 +712,41 @@ impl MediaWidget {
             return false;
         }
         self.visibility_recheck_deadline = None;
-        let mut transport_state = TransportState {
+        let mut transport_state = self.last_transport.unwrap_or(TransportState {
             is_playing: false,
             position: Duration::ZERO,
             duration: Duration::ZERO,
-            is_loading: self.audio_loading || self.video_loading,
+            is_loading: false,
             speed: self.playback_speed,
-        };
+        });
+        transport_state.is_loading = self.audio_loading || self.video_loading;
+        transport_state.speed = self.playback_speed;
         let mut frame_decoded = false;
+        let mut playback_retry = false;
 
         if let Some(player) = &self.audio_player {
-            transport_state.is_playing = player.is_playing();
-            transport_state.position = player.position();
-            transport_state.duration = player.duration();
+            match player.poll() {
+                Ok(AudioPoll::Snapshot(snapshot)) => {
+                    transport_state.is_playing = snapshot.is_playing;
+                    transport_state.position = snapshot.position;
+                    transport_state.duration = snapshot.duration;
+                }
+                Ok(AudioPoll::RetryAfter(retry_after)) => {
+                    self.next_playback_poll = retry_after;
+                    playback_retry = true;
+                }
+                Err(error) => {
+                    self.error = Some(SharedString::from(error.to_string()));
+                }
+            }
         }
 
         if let Some(player) = &mut self.video_player {
             let poll = player.poll();
+            if let Some(retry_after) = poll.retry_after {
+                self.next_playback_poll = retry_after;
+                playback_retry = true;
+            }
             if let Some(frame) = poll.frame {
                 self.current_frame = Some(render_video_frame(frame));
                 frame_decoded = true;
@@ -728,7 +790,26 @@ impl MediaWidget {
             cx.notify();
         }
 
-        transport_state.is_loading || transport_state.is_playing
+        let video_pending = self
+            .video_player
+            .as_mut()
+            .is_some_and(WidgetVideoPlayer::has_pending_commands);
+        transport_state.is_loading || transport_state.is_playing || playback_retry || video_pending
+    }
+
+    fn finish_rejected_video_open(&mut self, cx: &mut Context<Self>) {
+        self.video_loading = false;
+        let keep_polling = self.tick_playback(Duration::ZERO, cx);
+        let pending = self
+            .video_player
+            .as_mut()
+            .is_some_and(WidgetVideoPlayer::has_pending_commands);
+        if keep_polling || pending {
+            self.start_playback_loop(cx);
+        } else {
+            self.playback_task = None;
+            self.playback_loop_active = false;
+        }
     }
 
     /// expect: Hidden media produces no audio, decode playback, or foreground polling.
@@ -739,10 +820,11 @@ impl MediaWidget {
         self.suspended = true;
         self.visibility_recheck_deadline = None;
         if let Some(player) = &self.audio_player {
-            player.pause();
+            player.suspend();
         }
         if let Some(player) = &mut self.video_player {
-            player.pause();
+            player.set_delivery_backpressure(false);
+            player.suspend();
         }
         self.video_load_generation = self.video_load_generation.saturating_add(1);
         self.video_load_task = None;
@@ -759,6 +841,9 @@ impl MediaWidget {
         self.visibility_managed = true;
         self.last_visible_at = Instant::now();
         self.visibility_recheck_deadline = None;
+        if let Some(player) = &self.video_player {
+            player.set_delivery_backpressure(true);
+        }
         self.activate(cx);
     }
 
@@ -770,6 +855,17 @@ impl MediaWidget {
             return;
         }
         self.suspended = false;
+        let mut audio_retry = false;
+        if let Some(player) = &self.audio_player {
+            match player.poll() {
+                Ok(AudioPoll::Snapshot(_)) => {}
+                Ok(AudioPoll::RetryAfter(retry_after)) => {
+                    self.next_playback_poll = retry_after;
+                    audio_retry = true;
+                }
+                Err(error) => self.error = Some(SharedString::from(error.to_string())),
+            }
+        }
         let needs_reload = match self.reference.kind() {
             MediaKind::Video => self.current_frame.is_none() && self.error.is_none(),
             MediaKind::Audio => {
@@ -785,6 +881,9 @@ impl MediaWidget {
         } else {
             self.sync_transport_state(cx);
         }
+        if audio_retry {
+            self.start_playback_loop(cx);
+        }
     }
 
     pub fn is_suspended(&self) -> bool {
@@ -795,8 +894,10 @@ impl MediaWidget {
         match event {
             TransportEvent::TogglePlay => {
                 self.suspended = false;
+                let mut audio_retry = false;
                 if let Some(player) = &self.audio_player {
-                    player.toggle();
+                    let result = player.toggle();
+                    audio_retry = self.handle_audio_control(result, cx);
                 }
                 if let Some(player) = &mut self.video_player {
                     if player.is_playing() {
@@ -813,7 +914,15 @@ impl MediaWidget {
                         .video_player
                         .as_ref()
                         .is_some_and(WidgetVideoPlayer::is_playing);
-                if is_playing {
+                let video_retry = self
+                    .video_player
+                    .as_mut()
+                    .is_some_and(WidgetVideoPlayer::has_pending_commands);
+                let audio_pending = self
+                    .audio_player
+                    .as_ref()
+                    .is_some_and(|player| player.has_pending_commands());
+                if is_playing || audio_retry || audio_pending || video_retry {
                     self.start_playback_loop(cx);
                 } else {
                     self.playback_task = None;
@@ -822,9 +931,10 @@ impl MediaWidget {
             }
             TransportEvent::Seek(fraction) => {
                 self.suspended = false;
+                let mut audio_retry = false;
                 if let Some(player) = &self.audio_player {
-                    let duration = player.duration();
-                    player.seek(Duration::from_secs_f32(duration.as_secs_f32() * fraction));
+                    let result = player.seek_fraction(*fraction);
+                    audio_retry = self.handle_audio_control(result, cx);
                 }
                 let video_seek = if let Some(player) = &mut self.video_player {
                     let duration = player.duration();
@@ -833,33 +943,68 @@ impl MediaWidget {
                 } else {
                     false
                 };
-                if video_seek {
-                    self.video_loading = true;
+                let audio_pending = self
+                    .audio_player
+                    .as_ref()
+                    .is_some_and(|player| player.has_pending_commands());
+                if video_seek || audio_retry || audio_pending {
+                    if video_seek {
+                        self.video_loading = true;
+                    }
                     self.start_playback_loop(cx);
                 }
             }
 
             TransportEvent::Stop => {
                 self.suspended = false;
+                let mut audio_retry = false;
                 if let Some(player) = &self.audio_player {
-                    player.stop();
+                    let result = player.stop();
+                    audio_retry = self.handle_audio_control(result, cx);
                 }
                 if let Some(player) = &mut self.video_player {
                     player.stop();
                 }
-                self.playback_task = None;
-                self.playback_loop_active = false;
+                let video_retry = self
+                    .video_player
+                    .as_mut()
+                    .is_some_and(WidgetVideoPlayer::has_pending_commands);
+                let audio_pending = self
+                    .audio_player
+                    .as_ref()
+                    .is_some_and(|player| player.has_pending_commands());
+                if !audio_retry && !audio_pending && !video_retry {
+                    self.playback_task = None;
+                    self.playback_loop_active = false;
+                }
             }
 
             TransportEvent::CycleSpeed => {
                 self.suspended = false;
+                let mut audio_retry = false;
+                let mut speed_accepted = true;
                 let next = next_speed(self.playback_speed);
-                self.playback_speed = next;
                 if let Some(player) = &self.audio_player {
-                    player.set_speed(next);
+                    let result = player.set_speed(next);
+                    speed_accepted = result.is_ok();
+                    audio_retry = self.handle_audio_control(result, cx);
                 }
                 if let Some(player) = &mut self.video_player {
-                    player.set_speed(next);
+                    speed_accepted &= player.set_speed(next);
+                }
+                if speed_accepted {
+                    self.playback_speed = next;
+                }
+                let video_retry = self
+                    .video_player
+                    .as_mut()
+                    .is_some_and(WidgetVideoPlayer::has_pending_commands);
+                let audio_pending = self
+                    .audio_player
+                    .as_ref()
+                    .is_some_and(|player| player.has_pending_commands());
+                if audio_retry || audio_pending || video_retry {
+                    self.start_playback_loop(cx);
                 }
             }
         }
@@ -1334,7 +1479,8 @@ impl MediaWidget {
         self.suspended = false;
         if let Some(player) = &self.audio_player {
             let target = clamp_seek_target(secs, player.duration());
-            player.seek(Duration::from_secs_f64(target));
+            let result = player.seek(Duration::from_secs_f64(target));
+            self.handle_audio_control(result, cx);
         }
         let video_seek = if let Some(player) = &mut self.video_player {
             let target = clamp_seek_target(secs, player.duration());
@@ -1490,7 +1636,9 @@ fn truncate_explain_result(result: &str) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::media_ref::MediaBlockBody;
-    use gpui::{AppContext, TestAppContext, VisualContext};
+    #[cfg(feature = "video")]
+    use gpui::VisualContext;
+    use gpui::{AppContext, TestAppContext};
     use std::sync::{Arc, Mutex};
 
     async fn wait_until(
@@ -1582,8 +1730,9 @@ pub(crate) mod tests {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-seek.wav")
     }
 
-    /// A 2s video WITH an audio stream — exercises the audio-bound candidate
-    /// (as opposed to the wall-candidate fallback arm).
+    /// A 2s video WITH an audio stream — exercises the shared timeline with
+    /// a live audio output cursor.
+    #[cfg(feature = "video")]
     fn video_with_audio_fixture() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-opus.mp4")
     }
@@ -1623,6 +1772,50 @@ pub(crate) mod tests {
         0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
         0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
     ];
+
+    #[gpui::test]
+    async fn audio_budget_retry_preserves_visible_transport(cx: &mut TestAppContext) {
+        let reference = MediaRef::new(SharedString::from("audio.wav"), MediaKind::Audio);
+        let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new(reference, cx)));
+        let now = Arc::new(Mutex::new(Instant::now()));
+        let clock_now = Arc::clone(&now);
+        let budget = Arc::new(
+            PlaybackBudget::with_clock(
+                crate::video_decoder::PlaybackBudgetConfig {
+                    cap: 1,
+                    window: Duration::from_secs(60),
+                    open_cost: 1,
+                    seek_cost: 1,
+                },
+                move || *clock_now.lock().expect("test clock lock"),
+            )
+            .expect("valid test budget"),
+        );
+        budget
+            .charge(crate::video_decoder::PlaybackWork::Command)
+            .expect("spend the allowance");
+        let previous = TransportState {
+            is_playing: true,
+            position: Duration::from_secs(12),
+            duration: Duration::from_secs(34),
+            is_loading: false,
+            speed: 1.0,
+        };
+
+        cx.update(|cx| {
+            widget.update(cx, |widget, cx| {
+                widget.playback_budget = Arc::clone(&budget);
+                widget.audio_player = Some(Arc::new(AudioPlayer::with_budget(Arc::clone(&budget))));
+                widget.last_transport = Some(previous);
+                assert!(widget.tick_playback(Duration::ZERO, cx));
+            })
+        });
+
+        assert_eq!(
+            widget.read_with(cx, |widget, _| widget.last_transport),
+            Some(previous)
+        );
+    }
 
     /// expect: Pause and Stop update the visible transport state in the same event turn.
     /// [P1] Motivating: controls never display playback state that the child player has already left.
@@ -1730,6 +1923,7 @@ pub(crate) mod tests {
 
     /// expect: A visible embedding can restart a local video load cancelled by suspension.
     /// [P1] Motivating: Shared panel/inline ownership must not strand controls at Loading/0:00.
+    #[cfg(feature = "video")]
     #[allow(clippy::await_holding_lock)]
     #[gpui::test]
     async fn activate_restarts_suspended_local_video_load(cx: &mut TestAppContext) {
@@ -1868,6 +2062,7 @@ pub(crate) mod tests {
     /// pre: the video fixture is present and decodable.
     /// post: load is paused with a frame; play owns one task; suspend pauses the player and owns none.
     /// [P2] Constraining: loading never produces unsolicited audio.
+    #[cfg(feature = "video")]
     #[allow(clippy::await_holding_lock)]
     #[gpui::test]
     async fn video_loads_first_frame_paused_and_polls_only_while_playing(cx: &mut TestAppContext) {
@@ -1960,6 +2155,36 @@ pub(crate) mod tests {
             !widget.read_with(cx, |widget, _cx| widget.playback_loop_active),
             "paused seek polling stops after delivering the frame"
         );
+    }
+
+    #[gpui::test]
+    async fn rejected_open_surfaces_disconnect_without_loading(cx: &mut TestAppContext) {
+        let _guard = GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let path = video_fixture();
+        let reference = MediaRef::new(
+            SharedString::from(path.to_string_lossy().to_string()),
+            MediaKind::Video,
+        );
+        let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new(reference, cx)));
+        cx.update(|cx| {
+            widget.update(cx, |widget, cx| {
+                widget.video_player =
+                    Some(crate::video_decoder::tests::disconnected_widget_player_for_test());
+                widget.load(cx);
+            })
+        });
+
+        let error = widget.read_with(cx, |widget, _cx| widget.error.clone());
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|error| error.contains("stopped unexpectedly")),
+            "rejected open must surface its terminal error: {error:?}"
+        );
+        assert!(!widget.read_with(cx, |widget, _cx| widget.video_loading));
+        assert!(!widget.read_with(cx, |widget, _cx| widget.playback_loop_active));
     }
 
     /// expect: A fatal video-source failure is visible once and closes polling.
@@ -2590,8 +2815,7 @@ pub(crate) mod tests {
 
     /// expect: At 2× speed the VIDEO position advances at twice wall-clock —
     /// the CycleSpeed command reaches the worker, the audio pipeline's output
-    /// player speeds, and the audio candidate (consumed audio scaled back to
-    /// media time per read) advances at rate.
+    /// player speeds, and the shared timeline rebases at the new rate.
     /// [P1] Motivating: speed on both media kinds is the S4 objective; the
     /// video chain (transport → command → worker → decoder pipeline) must
     /// actually speed, not just the audio-kind path.
@@ -2602,6 +2826,7 @@ pub(crate) mod tests {
     /// bounds discriminate on a real-time-cadenced output device — a CI null
     /// sink that drains faster than real time satisfies them vacuously.
     /// Serializes on GLOBAL_TEST_LOCK like every sink-opening test.
+    #[cfg(feature = "video")]
     #[allow(clippy::await_holding_lock)]
     #[gpui::test]
     async fn speed_two_x_advances_video_position_at_double_wall_clock(cx: &mut TestAppContext) {
@@ -2723,6 +2948,7 @@ pub(crate) mod tests {
     /// dcterms:identifier: `MediaWidget::seek_to_secs`
     /// expect: An absolute seek moves video playback to the requested frame.
     /// [P1] Motivating: click-to-seek must land on the clicked word, not near it.
+    #[cfg(feature = "video")]
     #[allow(clippy::await_holding_lock)]
     #[gpui::test]
     async fn seek_to_secs_positions_loaded_video(cx: &mut TestAppContext) {
@@ -2775,6 +3001,7 @@ pub(crate) mod tests {
     /// pre: a mounted, visibility-managed widget playing a video with audio.
     /// post: after a 400ms foreground stall, playback is still active, the
     /// widget is not suspended, and the media position has advanced past it.
+    #[cfg(feature = "video")]
     #[allow(clippy::await_holding_lock)]
     #[gpui::test]
     async fn foreground_stall_does_not_suspend_visible_playback(cx: &mut TestAppContext) {

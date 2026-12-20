@@ -54,6 +54,13 @@ jobs:
         uses: taiki-e/install-action@6e06ae492485e6fb46d19b2658b80975e90a0b9e # v2
         with:
           tool: cargo-deny
+          version: 0.20.2
+          fallback: none
+      - name: Install cargo-about
+        uses: taiki-e/install-action@6e06ae492485e6fb46d19b2658b80975e90a0b9e # v2
+        with:
+          tool: cargo-about
+          version: 0.8.2
           fallback: none
       - name: Static, hygiene, citation, duplication, installer & supply-chain gates (non-masking)
         run: |
@@ -114,7 +121,7 @@ jobs:
           run_gate "Memory invariants — single write gate, schema, canonical keys, decay clock" bash kask/scripts/check-memory-invariants.sh
           run_gate "CI actions — every uses: is SHA-pinned" bash kask/scripts/check-actions-pinned.sh
           run_gate "zstd-safe floor — RUSTSEC-2026-0395..0406 stay patched (R6)" bash kask/scripts/check-zstd-safe-version.sh
-          run_gate "Supply chain — cargo-deny advisories/bans/licenses/sources" cargo deny --config kask/deny.toml check
+
           run_gate "Supply chain — cargo-deny re-review dates current" bash kask/scripts/check-deny-review-freshness.sh
 
           pin="$(head -n1 kask/scripts/duplication-scan-base.txt | tr -d '[:space:]')"
@@ -140,6 +147,34 @@ jobs:
             exit 1
           fi
           echo "All static, hygiene, citation, duplication, and installer gates passed."
+      - name: Unified license verification — strict report
+        if: always()
+        run: |
+          mkdir -p target
+          report=target/kask-license-report.json
+          rm -f "$report"
+          set +e
+          cargo run -p xtask -- licenses --json > "$report"
+          rc=$?
+          set -e
+          if ! jq -e '
+            (.policy_version|type == "number") and
+            (.additional_workspaces|type == "array") and
+            all(.additional_workspaces[]; (.metadata_path|type == "string") and (.repository_root|type == "string") and (.required_root_licenses|type == "array") and all(.required_root_licenses[]; type == "string")) and
+            (.inventory_scope|type == "string") and (.inventory_scope|length > 0) and
+            (.excluded_workspaces|type == "array") and
+            all(.excluded_workspaces[]; (.path|type == "string") and (.reason|type == "string") and (.reason|length > 0)) and
+            (.packages_checked|type == "number") and (.notices_checked|type == "number") and
+            (.findings|type == "array") and
+            all(.findings[]; (.severity == "warning" or .severity == "error") and (.code|type == "string") and (.message|type == "string")) and
+            (.backends|type == "array") and
+            all(.backends[]; (.status == "passed" or .status == "warning" or .status == "failed" or .status == "not_compared") and (.name|type == "string") and (.detail|type == "string"))
+          ' "$report" >/dev/null 2>&1; then
+            rm -f "$report"
+            echo "::error::Unified license verifier did not produce a valid JSON report (exit $rc)"
+            exit 1
+          fi
+          exit "$rc"
       - name: Summarize gate results
         if: always()
         run: |
@@ -158,6 +193,13 @@ jobs:
         with:
           name: kask-gate-results
           path: ${{ github.workspace }}/target/kask-gate-results.jsonl
+          if-no-files-found: warn
+      - name: Upload unified license report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kask-license-report
+          path: ${{ github.workspace }}/target/kask-license-report.json
           if-no-files-found: warn
 
   gate-selftests:
@@ -254,6 +296,22 @@ jobs:
         run: bash kask/scripts/check-clippy.sh
       - name: Kask subtree — canonical runner (nextest --profile kask; fails if zero tests ran)
         run: bash kask/scripts/test
+      - name: Ardia focused format and lifecycle regressions
+        run: |
+          rustfmt --edition 2024 --check \
+            vendor/ardia/crates/ardia-app/src/coordinator.rs \
+            vendor/ardia/crates/ardia-engine/src/mock.rs \
+            vendor/ardia/crates/ardia-ui/src/window/browser_window.rs \
+            vendor/ardia/crates/ardia-app/tests/quit_hook_startup.rs
+          bash kask/scripts/cargo-test-nonzero.sh \
+            --manifest-path vendor/ardia/Cargo.toml \
+            -p ardia-app --test quit_hook_startup -- --test-threads=1
+          bash kask/scripts/cargo-test-nonzero.sh \
+            --manifest-path vendor/ardia/Cargo.toml \
+            -p ardia-engine --lib \
+            desktop::ops::tests::a_quit_answer_without_an_attempt_never_reaches_the_host \
+            -- --exact
+          ZED_HEADLESS=1 bash kask/scripts/cargo-test-nonzero.sh -p ardia_browser --lib
       - name: Registry checks — primitives & composition checks execute and pass
         run: bash kask/scripts/check-primitives.sh --run-checks --max-gaps 4
       - name: MCP registration pins — every server's exact-name pin executes

@@ -17,9 +17,9 @@ use ardia_state::{
 };
 use ardia_theme::FieldSurface;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, NativeView,
-    ParentElement, Render, SharedString, Styled, Subscription, Task, Window, deferred, div,
-    prelude::*,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    NativeView, ParentElement, Render, SharedString, Styled, Subscription, Task, Window, deferred,
+    div, prelude::*,
 };
 
 use crate::chrome_slots::{Portal, SlotId};
@@ -125,6 +125,11 @@ struct OverlayState {
     sidebar_editor_open: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserWindowViewEvent {
+    Close,
+}
+
 pub struct BrowserWindowView {
     pub(crate) host: Arc<dyn UiHost>,
     pub(crate) asked_decorations: gpui::WindowDecorations,
@@ -183,6 +188,7 @@ pub struct BrowserWindowView {
     toast_seen: std::collections::HashSet<u64>,
     toast_stack: crate::popovers::toast::ToastStack,
     toast_focus: [FocusHandle; 2],
+    owns_window: bool,
     pub(crate) removed: bool,
     frame_removed_in_full_screen: bool,
     sidebar_field: bool,
@@ -227,6 +233,8 @@ pub struct BrowserWindowView {
     _host: HostLink,
     _subscriptions: Vec<Subscription>,
 }
+
+impl EventEmitter<BrowserWindowViewEvent> for BrowserWindowView {}
 
 impl Focusable for BrowserWindowView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -375,6 +383,25 @@ impl BrowserWindowView {
         window_id: WindowId,
         window: &mut Window,
         cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_with_window_ownership(host, window_id, window, cx, true)
+    }
+
+    pub fn new_embedded(
+        host: Arc<dyn UiHost>,
+        window_id: WindowId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_with_window_ownership(host, window_id, window, cx, false)
+    }
+
+    fn new_with_window_ownership(
+        host: Arc<dyn UiHost>,
+        window_id: WindowId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        owns_window: bool,
     ) -> Self {
         crate::sidebar::tab_strip::forget_window(&window_id);
         crate::sidebar::strip_drag::note_window_visibility(&window_id, window.is_visible());
@@ -595,6 +622,7 @@ impl BrowserWindowView {
             toast_seen: std::collections::HashSet::new(),
             toast_stack: crate::popovers::toast::ToastStack::default(),
             toast_focus,
+            owns_window,
             removed: false,
             frame_removed_in_full_screen: false,
             sidebar_field: false,
@@ -1085,7 +1113,11 @@ impl BrowserWindowView {
         self.sync_app_appearance(cx);
         let Some(browser) = self.state.window(self.window_id.as_str()).cloned() else {
             self.release(cx);
-            window.remove_window();
+            if self.owns_window {
+                window.remove_window();
+            } else {
+                cx.emit(BrowserWindowViewEvent::Close);
+            }
             return;
         };
         crate::popovers::menu_target::drop_menu_without_target(&self.state, &mut self.ui.menu);

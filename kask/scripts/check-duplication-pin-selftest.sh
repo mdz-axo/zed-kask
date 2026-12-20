@@ -15,6 +15,8 @@
 #   5. A synthetic pull_request trial merge does not dictate the pin.
 #   6. A pin that is not an ancestor of HEAD FAILS.
 #   7. A missing pin file FAILS.
+#   8. A GitHub PR merged into the fork does not dictate the pin.
+#   9. A custom-message fork merge still FAILS (fail-closed preserved).
 #
 # Runs in CI via the kask/scripts/check-*-selftest.sh glob.
 # Exit codes: 0 = all cases behaved as expected, 1 = the gate is vacuous
@@ -114,4 +116,29 @@ rm "$WORK/scripts/duplication-scan-base.txt"
 bash "$WORK/scripts/check-duplication-pin.sh" >/dev/null 2>&1
 expect $? 1 "a missing pin file fails"
 
-selftest_finish "duplication scan-base pin gate is alive (current/post-merge/PR-trial pass; stale/first-parent/non-ancestor/missing fail)"
+# Case 8: a GitHub PR merged into the fork is fork-local — its first
+# parent is an ancestor of its second — and must not dictate the pin.
+git -C "$WORK" checkout -q main
+git -C "$WORK" checkout -qb fork-pr
+printf 'fork pr\n' > "$WORK/fork-pr.txt"
+git -C "$WORK" add -A
+git -C "$WORK" commit -qm fork-pr
+git -C "$WORK" checkout -q main
+git -C "$WORK" merge --no-ff -q -m "Merge pull request #9 from mdz-axo/fork-pr" fork-pr
+printf '%s\n' "$POST" > "$WORK/scripts/duplication-scan-base.txt"
+bash "$WORK/scripts/check-duplication-pin.sh" >/dev/null 2>&1
+expect $? 0 "a fork-local GitHub PR merge does not dictate the pin"
+
+# Case 9: a custom-message fork merge is not recognized as a PR merge and
+# stays fail-closed, proving the skip is narrow.
+git -C "$WORK" checkout -qb custom-merge
+printf 'custom\n' > "$WORK/custom.txt"
+git -C "$WORK" add -A
+git -C "$WORK" commit -qm custom
+git -C "$WORK" checkout -q main
+git -C "$WORK" merge --no-ff -q -m "Merge branch 'custom-merge'" custom-merge
+printf '%s\n' "$POST" > "$WORK/scripts/duplication-scan-base.txt"
+bash "$WORK/scripts/check-duplication-pin.sh" >/dev/null 2>&1
+expect $? 1 "a custom-message fork merge still fails closed"
+
+selftest_finish "duplication scan-base pin gate is alive (current/post-merge/PR-trial/fork-PR pass; stale/first-parent/non-ancestor/missing/custom-merge fail)"
