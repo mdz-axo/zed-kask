@@ -1299,7 +1299,16 @@ and did not touch concurrent dirty work:
 Local jscpd runs over the shared working tree read 4278 before and 4248
 after. That tree carries concurrent edits, so those raw numbers are not
 the gate reading; the attributable reduction is 23 clone pairs in the two
-owned files (14 kanban, 9 nostr). The clean-tree result is measured by CI.
+owned files (14 kanban, 9 nostr). CI measured the clean tree at **4220**,
+below baseline 4240.
+
+That run also exposed a pin-gate defect: it treated the fork's own PR
+merge as an upstream sync and demanded a scan base on the fork's branch,
+which would have collapsed the scan set to `kask/`. `check-duplication-pin.sh`
+now skips GitHub PR merges whose first parent is an ancestor of their
+second parent — the fork-local topology — while custom-message merges stay
+fail-closed. The selftest covers both. The pin remains the real upstream
+base `7abc5cfe5b`; the scan set and baseline are unchanged.
 
 | Command | Observed result |
 |---|---|
@@ -1308,6 +1317,9 @@ owned files (14 kanban, 9 nostr). The clean-tree result is measured by CI.
 | `GITHUB_ACTIONS=1 ./script/clippy -p hkask-kanban-widget -p nostr_panel` | exit 0 |
 | Combined panel nextest command | **368 passed** |
 | Local jscpd 5.4.0, shared working tree, before/after | 4278 → 4248; concurrent edits present, not the clean gate reading |
+| PR run 50585320122 duplication ratchet | **4220 clusters**, below baseline 4240 |
+| `bash kask/scripts/check-duplication-pin-selftest.sh` | 9 cases pass, including fork-local PR skip and custom-merge fail-closed |
+| `shellcheck kask/scripts/check-duplication-pin.sh kask/scripts/check-duplication-pin-selftest.sh` | pass |
 
 ## 8. Residual gaps, operator decisions, and next action
 
@@ -1403,6 +1415,9 @@ media-panel, nostr-panel, and kanban-widget strangler slices are complete:
 `InvokerGuard`, and `GLOBAL_TEST_LOCK` are deleted. PR #2 awaits the
 operator's merge decision; it is not merged. Next audit the bridge
 recorder and MCP specialized fakes, or pause here if the operator prefers
-the remaining CI work first. The duplication ratchet is still red at 4252
-on the PR branch (4254 on `main`) against baseline 4240; the baseline is
-not bumped without owner consolidation or an operator ruling.
+the remaining CI work first. The duplication ratchet now measures 4220 on the PR branch, below the
+unchanged baseline 4240, after the test-setup consolidation. The pin gate
+separately required a fork-local PR-merge classification fix; the real
+upstream scan base and baseline are unchanged. The pin gate and its
+selftest are part of the PR, and the full `check` job is the remaining
+verification.

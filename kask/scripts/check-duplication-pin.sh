@@ -28,8 +28,11 @@
 #
 # A pull_request checkout is itself a synthetic trial merge
 # ("Merge <head-sha> into <base-sha>", both full 40-hex SHAs). It is a CI
-# artifact, not an upstream sync, so it is skipped; every other post-pin
-# merge stays fail-closed.
+# artifact, not an upstream sync, so it is skipped. A GitHub PR merged into
+# the fork is also fork-local: its first parent (the fork's base) is an
+# ancestor of its second parent (the PR branch). Skipping it keeps the scan
+# base on the real upstream pin instead of collapsing the scan set to the
+# fork's own branch. Other post-pin merges stay fail-closed.
 #
 # Exit codes: 0 = pin current, 1 = pin stale/missing/unverifiable.
 set -uo pipefail
@@ -57,6 +60,10 @@ while IFS= read -r candidate; do
   [ -n "$candidate" ] || continue
   subject="$(git log -1 --format=%s "$candidate" 2>/dev/null)"
   if [[ "$subject" =~ ^Merge\ [0-9a-f]{40}\ into\ [0-9a-f]{40}$ ]]; then
+    continue
+  fi
+  if [[ "$subject" =~ ^Merge\ pull\ request\ \#[0-9]+\ from\  ]] \
+    && git merge-base --is-ancestor "${candidate}^1" "${candidate}^2" 2>/dev/null; then
     continue
   fi
   MERGE="$candidate"
