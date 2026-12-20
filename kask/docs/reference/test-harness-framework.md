@@ -1298,7 +1298,7 @@ consumer.
 |---|---|---|---|
 | Media-panel invokers — complete | `JobListInvoker`, `GalleryPageInvoker`, and `ScriptedInvoker` are deleted; no `ToolInvoker` impl or direct `set_tool_invoker` remains in `crates/media_panel/src/media_viewer/tests.rs` | All three use `FakeToolInvoker` responders that preserve their server/tool/argument assertions. `install_scripted_invoker` now returns a `ScopedToolInvoker`; tests that install more than once scope each guard so the non-reentrant lock drops between installs. `INVOKER_TEST_LOCK` remains for the suite's ambient cross-test serialization. | `cargo nextest run -p media_panel --lib --all-features` — 154 passed; scoped clippy; combined panel lane — 368 passed |
 | Nostr-panel invokers — complete | `FakePublishInvoker`, `FakeToolRouter`, and `RecordingNutzapInvoker` are deleted; no direct `set_tool_invoker` remains in the nostr-panel tests | All three use `FakeToolInvoker::with_responder` with RAII `install()`: publish receipts still mutate per action, cache/fetch/ingest routing keeps tool/argument assertions, nutzap settlement stays `Interrupted` with the retry idempotency-key assertion, and the reentrancy test still asserts zero calls. A `test-support` dev-dependency enables the shared fake. | `cargo nextest run -p nostr_panel --lib --all-features` — 109 passed; scoped clippy exit 0; combined panel lane — 368 passed |
-| Kanban widget invokers | `MockToolInvoker`, `ScriptedMoveInvoker`, and `PendingInvoker` in `crates/hkask-kanban-widget/src/view.rs` | Move queued successes/failures to `with_responses` and pending move settlement to `with_tasks`; preserve move-controller call ordering, then delete the three impls. | Widget test suite plus panel stale-response tests; no local `ToolInvoker` impl remains |
+| Kanban widget invokers — complete | `MockToolInvoker`, `ScriptedMoveInvoker`, `PendingInvoker`, `InvokerGuard`, and `GLOBAL_TEST_LOCK` are deleted; no local `ToolInvoker` impl or direct `set_tool_invoker` remains in `crates/hkask-kanban-widget/src/view.rs` | `empty_responder()` uses `FakeToolInvoker::with_responder`, `wire_move_responses` uses `with_responses`, and the never-resolving dispatch uses `with_tasks`. `ScopedToolInvoker` supplies serialization and restoration. Move-controller call ordering, server/tool/argument assertions, and stale-response tests remain. | `cargo nextest run -p hkask-kanban-widget --lib --all-features` — 61 passed; scoped clippy exit 0; combined panel lane — 368 passed |
 | Bridge board recorder | `kask/crates/kask_bridge/src/gemba_walk_board.rs::tests::Recorder` | If the board tests can express their JSON replies as `FakeToolInvoker` responses without losing `names()`/call assertions, migrate them and delete `Recorder`; otherwise retain the adapter with this reason recorded. Do not force the migration. | `bash kask/scripts/test -p kask_bridge`; `RealKanbanInvoker` typed-kind test remains green |
 | MCP specialized fakes | In-crate fakes in media, corpus, research, nostr-client, and scenarios suites | Audit for duplicated response-only behavior. Migrate only a slice whose domain assertions remain local; leave media/OCR/network fakes local when the generic fake would erase their meaning. Remove their old helper only in the same green slice. | Affected server suite, `check-mcp-tool-tests.sh`, `check-duplication-ratchet.sh`, and clippy |
 | Shared harness surface | `hkask-mcp-test-support` and `hkask-tool-invoker::test_support` | After each migration, search every public helper and test-only feature. Remove unused helpers, `test-support` feature edges, and dev-dependencies; keep the negative controls that make the shared oracle falsifiable. | `rg` consumer census, `./script/clippy` on consumers, `cargo machete`, and the affected suites |
@@ -1321,12 +1321,15 @@ claim is made for it.
 
 ### 8.5 Next bounded action
 
-The `panel-tests` job passed on the `main` push (run 50516534727); a
-`pull_request`-triggered run still needs a branch/PR. The media-panel and
-nostr-panel strangler slices are complete: `JobListInvoker`,
+The `panel-tests` job passed on the `main` push (run 50516534727); the
+kanban-widget migration is the branch/PR candidate for the first
+`pull_request`-triggered observation. The media-panel, nostr-panel, and
+kanban-widget strangler slices are complete: `JobListInvoker`,
 `GalleryPageInvoker`, `ScriptedInvoker`, `FakePublishInvoker`,
-`FakeToolRouter`, and `RecordingNutzapInvoker` are deleted. Next migrate
-the kanban-widget invokers, or pause here if the operator prefers the
-remaining CI work first. The duplication ratchet is still red at 4254
-against baseline 4240; the baseline is not bumped without owner
-consolidation or an operator ruling.
+`FakeToolRouter`, `RecordingNutzapInvoker`, `MockToolInvoker`,
+`ScriptedMoveInvoker`, `PendingInvoker`, `InvokerGuard`, and
+`GLOBAL_TEST_LOCK` are deleted. Next audit the bridge recorder and MCP
+specialized fakes, or pause here if the operator prefers the remaining CI
+work first. The duplication ratchet is still red at 4254 against baseline
+4240; the baseline is not bumped without owner consolidation or an
+operator ruling.
