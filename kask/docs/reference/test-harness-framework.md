@@ -1244,6 +1244,38 @@ Validation evidence for this review pass:
 | Combined panel nextest command | **368 passed** |
 | `bash kask/scripts/check-duplication-ratchet.sh` | **FAIL — 4254 > 4240**; baseline unchanged |
 
+### 7.13 Kanban-widget migration and PR lane observations
+
+The kanban-widget strangler slice is implemented on branch
+`test/kanban-widget-strangler` (PR #2): the three local invokers,
+`InvokerGuard`, and `GLOBAL_TEST_LOCK` are deleted. `FakeToolInvoker` now
+supplies the responder, response queue, and task queue; `ScopedToolInvoker`
+supplies serialization and restoration. The widget suite passes 61/61 and
+scoped clippy exits 0. The migration is net −95 lines.
+
+PR run 50575353744 supplied the first `pull_request`-triggered observation:
+the panel state/action/render lane passed 368/368, but the GPUI step timed
+out `incremental_accessibility_trees_match_trees_built_from_scratch` at
+60s. That oracle is distinct from the already-covered
+`accessibility_trees_built_through_scroll_layers_match_trees_built_without`
+and measured 25.040s locally. It is now in the 300s override and passed a
+fresh isolated run in 41.127s. The same PR run's `check` job still failed
+only the duplication gate; its `kask-tests` job was cancelled when the
+superseding branch push replaced it, not by the 60-minute cap. The
+`kask-tests` timeout is now 90 minutes because a cold-cache run's clippy +
+canonical suite + registry checks exceeded 60 minutes after the tests had
+passed. Fresh PR verification is pending for both the oracle override and
+the timeout change.
+
+| Command | Observed result |
+|---|---|
+| `ZED_HEADLESS=1 cargo nextest run -p hkask-kanban-widget --lib --all-features --no-fail-fast --no-tests auto` | **61 passed** |
+| `GITHUB_ACTIONS=1 ./script/clippy -p hkask-kanban-widget` | exit 0 |
+| `ZED_HEADLESS=1 cargo nextest run -p gpui --lib --all-features -E 'test(incremental_accessibility_trees_match_trees_built_from_scratch)'` | **1 passed**, 41.127s under the 300s override |
+| PR run 50575353744 panel state/action/render lane | **368 passed** |
+| PR run 50575353744 GPUI step | 1506 passed, **1 timed out** at 60s; oracle added to the 300s override |
+| PR run 50575353744 gate-result artifact | 55 rows; sole failure `Duplication ratchet` |
+
 ## 8. Residual gaps, operator decisions, and next action
 
 ### 8.1 Reference-model and ontology rulings requested
@@ -1270,8 +1302,11 @@ Validation evidence for this review pass:
    `panel-tests` runs on main-branch pushes and pull requests with a
    60-minute budget, the `script/linux` dependency set, the panel command,
    and a separate `gpui` step. GitHub Actions run 50516534727 (main push)
-   completed `panel-tests` successfully; a `pull_request`-triggered run is
-   still unobserved. The five panel-only packages were removed from the
+   completed `panel-tests` successfully. PR #2 produced the first
+   `pull_request`-triggered observation (run 50575353744): the panel
+   state/action/render lane passed, and its GPUI timeout led to the
+   incremental-accessibility oracle override. A fresh PR run is pending
+   for that fix. The five panel-only packages were removed from the
    main-only `zed-check` command so they are not run twice; `media_panel`
    remains in its original zed-seam lane as well as the comprehensive panel
    lane. `actionlint` and `check-actions-pinned.sh` pass locally.
