@@ -1264,8 +1264,12 @@ only the duplication gate; its `kask-tests` job was cancelled when the
 superseding branch push replaced it, not by the 60-minute cap. The
 `kask-tests` timeout is now 90 minutes because a cold-cache run's clippy +
 canonical suite + registry checks exceeded 60 minutes after the tests had
-passed. Fresh PR verification is pending for both the oracle override and
-the timeout change.
+passed. PR run 50577059711 then verified both changes: `panel-tests` passed
+368/368 and 1507/1507 (the incremental accessibility oracle in 28.495s),
+`gate-selftests` passed, and `kask-tests` passed in 73 minutes after the
+90-minute cap allowed the registry tail to finish. Its `check` job failed
+only the duplication gate at 4252 clusters against baseline 4240, and the
+baseline is not bumped without owner consolidation or an operator ruling.
 
 | Command | Observed result |
 |---|---|
@@ -1275,6 +1279,10 @@ the timeout change.
 | PR run 50575353744 panel state/action/render lane | **368 passed** |
 | PR run 50575353744 GPUI step | 1506 passed, **1 timed out** at 60s; oracle added to the 300s override |
 | PR run 50575353744 gate-result artifact | 55 rows; sole failure `Duplication ratchet` |
+| PR run 50577059711 `panel-tests` | **368 passed** panel; **1507 passed**, 7 skipped GPUI |
+| PR run 50577059711 `kask-tests` | **success in 73 min**: clippy, 4777-test suite, registry checks, MCP pins/reconnect, test evidence, principle constraints, primitive registry |
+| PR run 50577059711 `gate-selftests`, `lean-spec-pins` | success |
+| PR run 50577059711 `check` | **FAIL — 4252 > 4240**, sole failing gate; artifact has 55 rows |
 
 ## 8. Residual gaps, operator decisions, and next action
 
@@ -1303,10 +1311,10 @@ the timeout change.
    60-minute budget, the `script/linux` dependency set, the panel command,
    and a separate `gpui` step. GitHub Actions run 50516534727 (main push)
    completed `panel-tests` successfully. PR #2 produced the first
-   `pull_request`-triggered observation (run 50575353744): the panel
-   state/action/render lane passed, and its GPUI timeout led to the
-   incremental-accessibility oracle override. A fresh PR run is pending
-   for that fix. The five panel-only packages were removed from the
+   `pull_request`-triggered observations (runs 50575353744 and
+   50577059711): the panel state/action/render lane passed, and the second
+   run passed the GPUI step after the incremental-accessibility oracle
+   override. The five panel-only packages were removed from the
    main-only `zed-check` command so they are not run twice; `media_panel`
    remains in its original zed-seam lane as well as the comprehensive panel
    lane. `actionlint` and `check-actions-pinned.sh` pass locally.
@@ -1320,6 +1328,11 @@ the timeout change.
 4. **Unrun operator checkpoints.** D141 live quit, D144 engine-hosted page
    load/persistence, and D138's offline compactor command remain operator
    checkpoints, not claimed passes.
+5. **CI job capacity.** The `kask-tests` 60-minute cap cancelled the job
+   after clippy and the canonical suite had passed but before the registry
+   tail finished. The cap is now 90 minutes; PR run 50577059711 completed
+   the job successfully in 73 minutes. The prior `gate-selftests` MI-9
+   failure did not reproduce locally or on the rerun PR job.
 
 ### 8.3 Strangler-fig and dead-code retirement plan
 
@@ -1356,15 +1369,15 @@ claim is made for it.
 
 ### 8.5 Next bounded action
 
-The `panel-tests` job passed on the `main` push (run 50516534727); the
-kanban-widget migration is the branch/PR candidate for the first
-`pull_request`-triggered observation. The media-panel, nostr-panel, and
-kanban-widget strangler slices are complete: `JobListInvoker`,
-`GalleryPageInvoker`, `ScriptedInvoker`, `FakePublishInvoker`,
-`FakeToolRouter`, `RecordingNutzapInvoker`, `MockToolInvoker`,
-`ScriptedMoveInvoker`, `PendingInvoker`, `InvokerGuard`, and
-`GLOBAL_TEST_LOCK` are deleted. Next audit the bridge recorder and MCP
-specialized fakes, or pause here if the operator prefers the remaining CI
-work first. The duplication ratchet is still red at 4254 against baseline
-4240; the baseline is not bumped without owner consolidation or an
-operator ruling.
+The `panel-tests` job passed on the `main` push (run 50516534727) and on
+PR #2 (run 50577059711), which also passed `kask-tests` in 73 minutes. The
+media-panel, nostr-panel, and kanban-widget strangler slices are complete:
+`JobListInvoker`, `GalleryPageInvoker`, `ScriptedInvoker`,
+`FakePublishInvoker`, `FakeToolRouter`, `RecordingNutzapInvoker`,
+`MockToolInvoker`, `ScriptedMoveInvoker`, `PendingInvoker`,
+`InvokerGuard`, and `GLOBAL_TEST_LOCK` are deleted. PR #2 awaits the
+operator's merge decision; it is not merged. Next audit the bridge
+recorder and MCP specialized fakes, or pause here if the operator prefers
+the remaining CI work first. The duplication ratchet is still red at 4252
+on the PR branch (4254 on `main`) against baseline 4240; the baseline is
+not bumped without owner consolidation or an operator ruling.
