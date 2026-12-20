@@ -2,7 +2,7 @@
 #
 # Recomposed 2026-11-26 for fast, non-masking, bounded CI:
 # - check (seconds, every push + PR, NO cancel-in-progress): single upfront
-#   apt-get (jq, ripgrep, mold), installs cargo-deny, runs every
+#   apt-get (jq, ripgrep, mold), installs pinned Cargo tools, runs every
 #   static/hygiene/citation/duplication/installer/supply-chain gate in a
 #   non-masking battery so one red gate never hides downstream failures
 #   (fixing the streak where reg-canonical masked duplication-pin/ratchet
@@ -53,14 +53,12 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@6e06ae492485e6fb46d19b2658b80975e90a0b9e # v2
         with:
-          tool: cargo-deny
-          version: 0.20.2
+          tool: cargo-deny@0.20.2
           fallback: none
       - name: Install cargo-about
         uses: taiki-e/install-action@6e06ae492485e6fb46d19b2658b80975e90a0b9e # v2
         with:
-          tool: cargo-about
-          version: 0.8.2
+          tool: cargo-about@0.8.2
           fallback: none
       - name: Static, hygiene, citation, duplication, installer & supply-chain gates (non-masking)
         run: |
