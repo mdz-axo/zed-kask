@@ -110,6 +110,9 @@ jobs:
           run_gate "http_client manifest — serde derive self-declared (D99)" bash kask/scripts/check-http-client-derive.sh
           run_gate "Fork layout — no mod.rs" bash kask/scripts/check-no-mod-rs.sh
           run_gate "GPUI-side timers — no smol::Timer" bash kask/scripts/check-no-smol-timer.sh
+          if ! git show-ref --verify --quiet refs/remotes/upstream/main; then
+            run_gate "Duplication scan-base prerequisite — fetch upstream/main" git fetch --no-tags https://github.com/zed-industries/zed.git main:refs/remotes/upstream/main
+          fi
           run_gate "Duplication scan-base pin — current with upstream base" bash kask/scripts/check-duplication-pin.sh
           run_gate "Agent image URL policy — https/public-literal + byte cap" bash kask/scripts/check-agent-image-url-policy.sh
           run_gate "No source-shipped DB passphrase" bash kask/scripts/check-no-default-passphrase.sh

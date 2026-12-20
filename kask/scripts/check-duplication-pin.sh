@@ -28,11 +28,12 @@
 #
 # A pull_request checkout is itself a synthetic trial merge
 # ("Merge <head-sha> into <base-sha>", both full 40-hex SHAs). It is a CI
-# artifact, not an upstream sync, so it is skipped. A GitHub PR merged into
-# the fork is also fork-local: its first parent (the fork's base) is an
-# ancestor of its second parent (the PR branch). Skipping it keeps the scan
-# base on the real upstream pin instead of collapsing the scan set to the
-# fork's own branch. Other post-pin merges stay fail-closed.
+# artifact, not an upstream sync, so it is skipped. Fork-local merges are
+# classified by topology, not subject: a second parent outside
+# refs/remotes/upstream/main is not upstream history and is skipped even when
+# the merge has a custom subject. A post-pin merge without that ref fails
+# closed with a fetch instruction; linear history without a post-pin merge
+# still verifies the pin directly.
 #
 # Exit codes: 0 = pin current, 1 = pin stale/missing/unverifiable.
 set -uo pipefail
@@ -55,6 +56,10 @@ PIN="$(head -n1 "$PIN_FILE" | tr -d '[:space:]')"
   exit 1
 }
 
+if ! MERGE_CANDIDATES="$(git log --merges --format=%H --ancestry-path "$PIN"..HEAD 2>/dev/null)"; then
+  echo "FAIL: cannot enumerate post-pin merges; fetch complete upstream history."
+  exit 1
+fi
 MERGE=""
 while IFS= read -r candidate; do
   [ -n "$candidate" ] || continue
@@ -62,13 +67,26 @@ while IFS= read -r candidate; do
   if [[ "$subject" =~ ^Merge\ [0-9a-f]{40}\ into\ [0-9a-f]{40}$ ]]; then
     continue
   fi
-  if [[ "$subject" =~ ^Merge\ pull\ request\ \#[0-9]+\ from\  ]] \
-    && git merge-base --is-ancestor "${candidate}^1" "${candidate}^2" 2>/dev/null; then
-    continue
+  if ! git show-ref --verify --quiet refs/remotes/upstream/main; then
+    echo "FAIL: cannot classify post-pin merge $candidate without refs/remotes/upstream/main."
+    echo "  Fetch upstream/main so fork-local merges can be distinguished from upstream merges."
+    exit 1
   fi
-  MERGE="$candidate"
-  break
-done < <(git log --merges --format=%H --ancestry-path "$PIN"..HEAD 2>/dev/null)
+  if git merge-base --is-ancestor "${candidate}^2" refs/remotes/upstream/main 2>/dev/null; then
+    MERGE="$candidate"
+    break
+  else
+    status=$?
+    if [ "$status" -eq 1 ]; then
+      # Fork-local topic branches are not upstream history and must not
+      # redefine the upstream scan base, regardless of the merge subject.
+      continue
+    fi
+    echo "FAIL: cannot verify second-parent ancestry for $candidate (git merge-base exited $status)."
+    echo "  Fetch complete upstream history and retry."
+    exit 1
+  fi
+done <<< "$MERGE_CANDIDATES"
 if [ -n "$MERGE" ]; then
   SECOND="$(git rev-parse --verify -q "${MERGE}^2" 2>/dev/null)"
   [ -n "$SECOND" ] || {
@@ -96,8 +114,15 @@ if ! git merge-base --is-ancestor "$PIN" HEAD 2>/dev/null; then
   exit 1
 fi
 if git show-ref --verify --quiet refs/remotes/upstream/main; then
-  UPSTREAM_BASE="$(git merge-base HEAD refs/remotes/upstream/main 2>/dev/null)"
-  if [ -n "$UPSTREAM_BASE" ] && [ "$PIN" != "$UPSTREAM_BASE" ]; then
+  if ! UPSTREAM_BASE="$(git merge-base HEAD refs/remotes/upstream/main 2>/dev/null)"; then
+    echo "FAIL: cannot compute the merge-base with upstream/main; fetch complete upstream history."
+    exit 1
+  fi
+  if [ -z "$UPSTREAM_BASE" ]; then
+    echo "FAIL: upstream/main and HEAD have no verifiable merge-base."
+    exit 1
+  fi
+  if [ "$PIN" != "$UPSTREAM_BASE" ]; then
     echo "FAIL: duplication scan-base pin is stale."
     echo "  pin:      $PIN"
     echo "  expected: $UPSTREAM_BASE (merge-base with upstream/main)"
