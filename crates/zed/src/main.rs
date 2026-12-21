@@ -4104,7 +4104,7 @@ fn sync_kask_mcp_runtime_servers(
                 .unwrap_or_else(|e| e.into_inner())
                 .get(server_id)
                 .cloned();
-            match previous.clone() {
+            match previous {
                 Some(previous) => {
                     if !loaded {
                         // Unload: the server was launched (baseline exists) and

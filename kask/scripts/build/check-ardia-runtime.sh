@@ -8,6 +8,19 @@ log_error() { printf '%s\n' "$*" >&2; }
 log_success() { printf '%s\n' "$*"; }
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
+
+# Verify external launchers through a fixture, never a host installation.
+fake_bin="$root/fixture-bin"
+mkdir -p "$fake_bin"
+cat > "$fake_bin/ardia" <<'EOF'
+#!/bin/sh
+printf 'fixture ardia launcher must not be executed: %s\n' "$*" >&2
+exit 97
+EOF
+chmod 755 "$fake_bin/ardia"
+export PATH="$fake_bin:$PATH"
+[[ $(command -v ardia) == "$fake_bin/ardia" ]]
+
 ARDIA_ENGINE_KEY=fixture-engine-key
 mkdir -p "$root/cache" "$root/prefix with spaces/bin"
 printf '{"key":"%s"}\n' "$ARDIA_ENGINE_KEY" > "$root/cache/manifest.json"
