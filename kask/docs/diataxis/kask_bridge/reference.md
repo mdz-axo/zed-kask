@@ -121,9 +121,9 @@ by `run_pending_db_passphrase_rotation` (`crates/zed/src/main.rs:373`) — see
 ## Built-in MCP registry
 
 `BUILT_IN_MCP_SERVERS` contains 12 descriptors
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`). IDs and descriptions
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`). IDs and descriptions
 are derived from that registry
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:502@builtin_mcp_server_ids,549@builtin_mcp_server_pairs`).
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:524@builtin_mcp_server_ids,571@builtin_mcp_server_pairs`).
 
 ```mermaid
 classDiagram
@@ -161,7 +161,7 @@ verified_date: 2026-12-01
 ### Allowlist sizes
 
 Sizes below are counted directly from each descriptor in
-`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS` (method: extraction of the
+`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS` (method: extraction of the
 env-var names — quoted strings and const references — inside each
 `credentials` / `config_env` array).
 
@@ -189,7 +189,7 @@ The media server's live router is pinned at 81 tools
 shared credential sweep, an optional inference socket, and an optional timeout
 (`kask/crates/kask_bridge/src/mcp_servers/env.rs:93-101@build_mcp_server_env_with_sweep`, full fn to `:276`);
 `build_mcp_server_env` is the fresh-sweep form for tests and single-call
-callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:296@build_mcp_server_env`). It then:
+callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:314@build_mcp_server_env`). It then:
 
 1. filters non-secret configuration and adds the database catalog and delegated
    tool grant (`kask/crates/kask_bridge/src/mcp_servers/env.rs:102-134@build_mcp_server_env_with_sweep`);
@@ -200,7 +200,7 @@ callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:296@build_mcp_server_en
    (`kask/crates/kask_bridge/src/mcp_servers/env.rs:252-273@build_mcp_server_env_with_sweep`).
 
 Unknown IDs receive neither credentials nor configuration
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server,686@filter_config_env_for_server`).
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server,705@filter_config_env_for_server`).
 
 ## Nonblocking composition
 
@@ -220,7 +220,7 @@ provision → open → upgrade without blocking the rest
 
 Use this procedure to add a managed MCP server without leaking unrelated
 configuration or credentials. The canonical registry currently contains 12
-servers (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`).
+servers (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`).
 
 ```mermaid
 flowchart TD
@@ -243,9 +243,9 @@ status: VERIFIED
 Add one `BuiltinMcpServer` value to `BUILT_IN_MCP_SERVERS`. Supply a unique
 `id`, the binary name, the settings description, and both allowlists. The
 registry order is stable and used by the panel
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`). The ID and description
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`). The ID and description
 views derive from the registry, so no companion list is maintained
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:502@builtin_mcp_server_ids,549@builtin_mcp_server_pairs`).
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:524@builtin_mcp_server_ids,571@builtin_mcp_server_pairs`).
 
 #### 2. Declare the credential boundary
 
@@ -258,14 +258,14 @@ non-optional, so every server declares its credential boundary explicitly
 unknown ID no credentials (`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server`).
 Add an allowlist-alignment test beside the existing per-server tests, such as
 `research_allowlist_matches_actual_reads`
-(`kask/crates/kask_bridge/src/mcp_servers/tests.rs:674@research_allowlist_matches_actual_reads`).
+(`kask/crates/kask_bridge/src/mcp_servers/tests.rs:717@research_allowlist_matches_actual_reads`).
 
 #### 3. Declare the non-secret configuration boundary
 
 Set `config_env` to `&[]` or an exact list of non-secret variables emitted
 by `KaskSettings::mcp_env` (`kask/crates/kask_bridge/src/settings.rs:1147@KaskSettings::mcp_env`). The
 config filter also fails closed for unknown IDs
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:686@filter_config_env_for_server`). Do not place database
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:705@filter_config_env_for_server`). Do not place database
 passphrases or API keys in this list.
 
 The current `media` descriptor is the worked example: four credentials
@@ -310,7 +310,7 @@ Run the focused server tests, the bridge allowlist tests, and then
 
 The composed-path regression test is
 `build_mcp_server_env_composition_respects_allowlists`
-(`kask/crates/kask_bridge/src/mcp_servers/tests.rs:902@build_mcp_server_env_composition_respects_allowlists`).
+(`kask/crates/kask_bridge/src/mcp_servers/tests.rs:913@build_mcp_server_env_composition_respects_allowlists`).
 
 ## Further reading
 

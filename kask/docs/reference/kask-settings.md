@@ -63,8 +63,8 @@ queued or running work and releases capacity.
 ## MCP Servers (`KaskMcpSettings`)
 
 Toggle which of the built-in kask MCP servers are loaded.[^mcp-spec-settings]
-The 12 servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`,
-IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:502@builtin_mcp_server_ids`):
+The 12 servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`,
+IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:524@builtin_mcp_server_ids`):
 `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`,
 `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
 The crates live under `kask/mcp-servers/` (12 `hkask-mcp-*` crates).
