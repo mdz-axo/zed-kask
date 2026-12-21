@@ -1,5 +1,7 @@
 use super::*;
-use hkask_lisp::eval_sandboxed;
+use hkask_lisp::{
+    MAX_ENV_JSON_BYTES, MAX_SKILL_GATE_SOURCE_BYTES, MAX_SOURCE_BYTES, eval_sandboxed,
+};
 use serde_json::json;
 
 fn skill_candidate(skill: &str, needle: &str) -> String {
@@ -504,6 +506,16 @@ fn temp_form(name: &str, content: &str) -> PathBuf {
     path
 }
 
+fn temp_env(name: &str, content: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "check-skill-lisp-forms-eval-{name}-{}.json",
+        std::process::id()
+    ));
+    fs::write(&path, content)
+        .unwrap_or_else(|error| panic!("failed to write {}: {error}", path.display()));
+    path
+}
+
 #[test]
 fn eval_form_file_prints_the_env_bound_result() {
     let form = temp_form("ok", "(+ a 2)");
@@ -585,19 +597,120 @@ fn eval_form_file_with_budget_applies_the_requested_step_ceiling() {
 }
 
 #[test]
-fn eval_budget_args_reject_zero_and_values_above_the_engine_ceiling() {
-    assert!(parse_budget_arg(std::ffi::OsString::from("0"), "MAX_STEPS", MAX_STEPS).is_err());
+fn eval_budget_args_reject_zero_and_values_above_the_gate_ceiling() {
     assert!(
         parse_budget_arg(
-            std::ffi::OsString::from((MAX_STEPS + 1).to_string()),
+            std::ffi::OsString::from("0"),
             "MAX_STEPS",
-            MAX_STEPS
+            MAX_SKILL_GATE_STEPS
+        )
+        .is_err()
+    );
+    assert!(
+        parse_budget_arg(
+            std::ffi::OsString::from((MAX_SKILL_GATE_STEPS + 1).to_string()),
+            "MAX_STEPS",
+            MAX_SKILL_GATE_STEPS
         )
         .is_err()
     );
     assert_eq!(
-        parse_budget_arg(std::ffi::OsString::from("2000000"), "MAX_STEPS", MAX_STEPS),
-        Ok(2_000_000)
+        parse_budget_arg(
+            std::ffi::OsString::from("4000000"),
+            "MAX_STEPS",
+            MAX_SKILL_GATE_STEPS
+        ),
+        Ok(4_000_000)
+    );
+}
+
+#[test]
+fn gate_budget_admits_work_above_the_public_ceiling() {
+    let mut source = String::from(
+        r#"(begin
+  (define dbl (lambda (xs) (append xs xs)))
+  (define x1 (dbl (quote (1))))
+  (define x2 (dbl x1))
+  (define x3 (dbl x2))
+  (define x4 (dbl x3))
+  (define x5 (dbl x4))
+  (define x6 (dbl x5))
+  (define x7 (dbl x6))
+  (define x8 (dbl x7))
+  (define x9 (dbl x8))
+  (define x10 (dbl x9))
+  (define x11 (dbl x10))
+  (define x12 (dbl x11))
+  (define x13 (dbl x12))
+  (define x14 (dbl x13))
+  (define x15 (dbl x14))
+  (define x16 (dbl x15))
+"#,
+    );
+    for _ in 0..40 {
+        source.push_str("(length x16)\n");
+    }
+    source.push(')');
+    let form = temp_form("gate-budget", &source);
+    assert!(
+        matches!(
+            eval_form_file_with_budget(&form, OsStr::new("{}"), 2_000_000, 1024),
+            EvalOutcome::Failed(message) if message.contains("max_steps (2000000)")
+        ),
+        "the same work must still fail at the old budget"
+    );
+    assert_eq!(
+        eval_form_file_with_budget(&form, OsStr::new("{}"), 4_000_000, 1024),
+        EvalOutcome::Ok(json!(65536)),
+        "the doubled gate budget must admit the same work"
+    );
+    assert!(
+        hkask_lisp::eval_sandboxed_with_budget("1", &json!({}), 4_000_000, 1024).is_err(),
+        "the public tool ceiling must remain unchanged"
+    );
+    assert_eq!(
+        hkask_lisp::eval_skill_gate_with_budget("1", &json!({}), 4_000_000, 1024)
+            .expect("the gate ceiling admits four million steps"),
+        json!(1)
+    );
+}
+
+#[test]
+fn gate_env_bytes_double_the_public_cap_and_remain_bounded() {
+    let above_public = " ".repeat(MAX_ENV_JSON_BYTES + 1);
+    assert!(validate_env_json_bytes(&above_public).is_ok());
+    let above_gate = " ".repeat(MAX_SKILL_GATE_ENV_JSON_BYTES + 1);
+    assert!(validate_env_json_bytes(&above_gate).is_err());
+}
+
+#[test]
+fn gate_source_bytes_double_the_public_cap_and_remain_bounded() {
+    let source = format!("(begin 1 ;{}\n)", "x".repeat(MAX_SOURCE_BYTES));
+    assert!(
+        hkask_lisp::eval_sandboxed_with_budget(&source, &json!({}), 100_000, 1024).is_err(),
+        "the public source ceiling must remain unchanged"
+    );
+    assert_eq!(
+        hkask_lisp::eval_skill_gate_with_budget(&source, &json!({}), 100_000, 1024)
+            .expect("the gate admits a source above the public cap"),
+        json!(1)
+    );
+    let above_gate = format!("(begin 1 ;{}\n)", "x".repeat(MAX_SKILL_GATE_SOURCE_BYTES));
+    assert!(
+        hkask_lisp::eval_skill_gate_with_budget(&above_gate, &json!({}), 100_000, 1024).is_err()
+    );
+}
+
+#[test]
+fn eval_files_admits_an_env_above_the_public_cap() {
+    let form = temp_form("large-env", "1");
+    let env = temp_env(
+        "large-env",
+        &format!("{{\"pad\":\"{}\"}}", "x".repeat(MAX_ENV_JSON_BYTES)),
+    );
+    assert_eq!(
+        eval_form_and_env_files_with_budget(&form, &env, MAX_SKILL_GATE_STEPS, 1024),
+        EvalOutcome::Ok(json!(1))
     );
 }
 

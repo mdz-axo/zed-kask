@@ -78,6 +78,30 @@ pub const MAX_ENV_JSON_BYTES: usize = 1_048_576;
 pub const MAX_STEPS: u64 = 2_000_000;
 /// Provisional H4A requested-depth ceiling; the default remains 1,024.
 pub const MAX_DEPTH: u64 = 8192;
+/// Repository skill-gate source ceiling: twice the public tool ceiling.
+pub const MAX_SKILL_GATE_SOURCE_BYTES: usize = 2 * MAX_SOURCE_BYTES;
+/// Repository skill-gate raw JSON env ceiling, enforced by the gate CLI.
+pub const MAX_SKILL_GATE_ENV_JSON_BYTES: usize = 2 * MAX_ENV_JSON_BYTES;
+/// Repository skill-gate requested-work ceiling: twice the public tool ceiling.
+pub const MAX_SKILL_GATE_STEPS: u64 = 2 * MAX_STEPS;
+
+#[derive(Clone, Copy)]
+struct EvalCeiling {
+    source_bytes: usize,
+    steps: u64,
+    depth: u64,
+}
+
+const DEFAULT_EVAL_CEILING: EvalCeiling = EvalCeiling {
+    source_bytes: MAX_SOURCE_BYTES,
+    steps: MAX_STEPS,
+    depth: MAX_DEPTH,
+};
+const SKILL_GATE_EVAL_CEILING: EvalCeiling = EvalCeiling {
+    source_bytes: MAX_SKILL_GATE_SOURCE_BYTES,
+    steps: MAX_SKILL_GATE_STEPS,
+    depth: MAX_DEPTH,
+};
 /// H4B ceiling for the pretty JSON result document, excluding tool/MCP envelopes.
 pub const MAX_OUTPUT_BYTES: usize = 1_048_576;
 /// Maximum UTF-8 byte length of any single `LispValue::String` (4 MiB).
@@ -278,14 +302,22 @@ impl Env {
 // ── Parser ─────────────────────────────────────────────────────────────────
 
 pub fn parse(source: &str) -> Result<Vec<LispValue>, LispError> {
-    parse_with_budget(source, &mut EvalBudget::new(100_000, 1024))
+    parse_with_budget(
+        source,
+        &mut EvalBudget::new(100_000, 1024),
+        DEFAULT_EVAL_CEILING.source_bytes,
+    )
 }
 
-fn parse_with_budget(source: &str, budget: &mut EvalBudget) -> Result<Vec<LispValue>, LispError> {
+fn parse_with_budget(
+    source: &str,
+    budget: &mut EvalBudget,
+    max_source_bytes: usize,
+) -> Result<Vec<LispValue>, LispError> {
     // Refuse oversized input before tokenization allocates a copy of every token.
-    if source.len() > MAX_SOURCE_BYTES {
+    if source.len() > max_source_bytes {
         return Err(LispError::Parse(format!(
-            "source requested {} UTF-8 bytes; allowed {MAX_SOURCE_BYTES}",
+            "source requested {} UTF-8 bytes; allowed {max_source_bytes}",
             source.len()
         )));
     }
@@ -2638,7 +2670,14 @@ pub fn eval_sandboxed_with_cancellation(
     max_depth: u64,
     cancellation: Arc<AtomicBool>,
 ) -> Result<Value, LispError> {
-    eval_sandboxed_inner(form, env_json, max_steps, max_depth, Some(cancellation))
+    eval_sandboxed_inner(
+        form,
+        env_json,
+        max_steps,
+        max_depth,
+        Some(cancellation),
+        DEFAULT_EVAL_CEILING,
+    )
 }
 
 pub fn eval_sandboxed_with_budget(
@@ -2647,7 +2686,32 @@ pub fn eval_sandboxed_with_budget(
     max_steps: u64,
     max_depth: u64,
 ) -> Result<Value, LispError> {
-    eval_sandboxed_inner(form, env_json, max_steps, max_depth, None)
+    eval_sandboxed_inner(
+        form,
+        env_json,
+        max_steps,
+        max_depth,
+        None,
+        DEFAULT_EVAL_CEILING,
+    )
+}
+
+/// Evaluate a repository skill gate under its larger admission ceiling.
+/// The public `eval_sandboxed_with_budget` contract is unchanged.
+pub fn eval_skill_gate_with_budget(
+    form: &str,
+    env_json: &Value,
+    max_steps: u64,
+    max_depth: u64,
+) -> Result<Value, LispError> {
+    eval_sandboxed_inner(
+        form,
+        env_json,
+        max_steps,
+        max_depth,
+        None,
+        SKILL_GATE_EVAL_CEILING,
+    )
 }
 
 fn eval_sandboxed_inner(
@@ -2656,11 +2720,12 @@ fn eval_sandboxed_inner(
     max_steps: u64,
     max_depth: u64,
     cancellation: Option<Arc<AtomicBool>>,
+    ceiling: EvalCeiling,
 ) -> Result<Value, LispError> {
     check_cancellation(cancellation.as_deref(), "entry", 0)?;
     for (field, requested, allowed) in [
-        ("max_steps", max_steps, MAX_STEPS),
-        ("max_depth", max_depth, MAX_DEPTH),
+        ("max_steps", max_steps, ceiling.steps),
+        ("max_depth", max_depth, ceiling.depth),
     ] {
         if requested > allowed {
             return Err(LispError::Runtime(format!(
@@ -2673,7 +2738,7 @@ fn eval_sandboxed_inner(
     // This guard belongs only to the stateless JSON boundary. Raw eval callers
     // retain ownership of their environments and may reuse escaping closures.
     budget.invocation_scopes = Some(Rc::new(InvocationScopes::default()));
-    let parsed = parse_with_budget(form, &mut budget)?;
+    let parsed = parse_with_budget(form, &mut budget, ceiling.source_bytes)?;
     charge_json(env_json, &mut budget, 0)?;
     if parsed.is_empty() {
         pretty_json_output_size_with_cancellation(&Value::Null, budget.cancellation.as_deref())?;

@@ -106,6 +106,11 @@ No hKask crate dependencies — this is a standalone computation library.
   Oversized requests reject, never clamp, naming field, requested and allowed values.
   Already-parsed `Value` has no recoverable wire length; work/depth guards still apply.
   Zero and budget aliases are unchanged: depth-zero atoms pass, compound forms refuse.
+- Repository skill gates use a separate admission profile (operator ruling 2026-12-21):
+  `MAX_SKILL_GATE_SOURCE_BYTES` = 131072; `MAX_SKILL_GATE_ENV_JSON_BYTES` = 2097152;
+  `MAX_SKILL_GATE_STEPS` = 4000000; `MAX_DEPTH` is unchanged. The `check-skill-lisp-forms`
+  `--eval-files` path reads form and environment ledgers from files, avoiding argument-length
+  limits. These gate-specific ceilings do not raise the public `lisp_eval` tool limits above.
 - Raw `from_json` / `to_json` bypass sandbox work/depth and admission checks:
   unsigned integers can become floats; non-finite floats become JSON null.
   Use the sandbox boundary for its checks.
