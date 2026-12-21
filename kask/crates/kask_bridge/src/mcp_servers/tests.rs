@@ -1082,11 +1082,58 @@ fn shell_set_credential_survives_env_clear() {
 // filter order: config filtered first, then credentials merged into the
 // already-filtered map (the two filters apply to disjoint key sets).
 
-/// expect: "Settings unload revokes delegated authority before stopping the child" [P1]
+/// expect: "Settings unload revokes delegated authority before stopping the child,
+/// and a pre-removal cleanup failure leaves the baseline for the next pass" [P1]
 #[test]
-fn main_unload_revokes_before_stop() {
+fn main_unload_revokes_before_stop_and_preserves_retry_baseline() {
     let main = include_str!("../../../../../crates/zed/src/main.rs");
-    assert!(main.contains("for server_id in to_stop {\n                kask_bridge::revoke_delegation_grant(server_id);\n                runtime.stop_server(server_id).await;"));
+    let unload = main
+        .split("for server_id in to_stop {")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("for (server_id, server, env) in to_start {")
+                .next()
+        })
+        .expect("unload loop must remain distinct from the start loop");
+    let revoke = unload
+        .find("kask_bridge::revoke_delegation_grant(server_id);")
+        .expect("unload revokes the delegation grant");
+    let stop = unload
+        .find("runtime.stop_server_detailed(server_id).await")
+        .expect("unload must observe whether cleanup removed the runtime entry");
+    assert!(revoke < stop, "grant revocation must precede process stop");
+
+    let success = unload
+        .split("Ok(_) => {")
+        .nth(1)
+        .and_then(|tail| tail.split("Err(error) => {").next())
+        .expect("successful unload has its own baseline transition");
+    assert!(
+        success.contains(".remove(server_id)"),
+        "successful unload clears the baseline"
+    );
+
+    let failure = unload
+        .split("Err(error) => {")
+        .nth(1)
+        .expect("failed unload has its own baseline transition");
+    let confirmed_removal = failure
+        .find("if error.entry_removed {")
+        .expect("only confirmed entry removal clears the failed-unload baseline");
+    let failure_removals: Vec<_> = failure.match_indices(".remove(server_id)").collect();
+    assert_eq!(
+        failure_removals.len(),
+        1,
+        "pre-removal failure must retain the baseline for the next settings pass"
+    );
+    assert!(
+        confirmed_removal < failure_removals[0].0,
+        "the failed-unload baseline is cleared only inside the confirmed-removal arm"
+    );
+    assert!(
+        failure.contains("next settings pass will retry"),
+        "pre-removal failure must surface that the next settings pass retries"
+    );
 }
 
 static ENV_TEST_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
@@ -1534,7 +1581,66 @@ fn all_mcp_servers_allowlists_match_source_env_reads() {
         "credentials.get(\"",
     ];
 
-    for server in BUILT_IN_MCP_SERVERS {
+    // External executables live outside this Cargo workspace, so they cannot
+    // use the workspace source scan. Reconcile their inventory and require
+    // named dedicated contract tests instead of silently skipping them.
+    let external_servers: Vec<_> = BUILT_IN_MCP_SERVERS
+        .iter()
+        .filter(|server| !server.binary.starts_with("hkask-mcp-"))
+        .collect();
+    let inventory_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/build/mcp-servers-external.txt");
+    let inventory = std::fs::read_to_string(&inventory_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", inventory_path.display()));
+    let inventoried_binaries: std::collections::BTreeSet<&str> = inventory
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    let registered_binaries: std::collections::BTreeSet<&str> = external_servers
+        .iter()
+        .map(|server| server.binary)
+        .collect();
+    assert_eq!(
+        inventoried_binaries, registered_binaries,
+        "external MCP catalog entries and their installer inventory must agree"
+    );
+
+    let dedicated_contracts: &[(&str, &[&str])] = &[(
+        "ardia",
+        &[
+            "ardia_registration_entry_is_pinned",
+            "ardia_env_targets_the_embedded_profile",
+        ],
+    )];
+    let external_ids: std::collections::BTreeSet<&str> =
+        external_servers.iter().map(|server| server.id).collect();
+    let covered_ids: std::collections::BTreeSet<&str> = dedicated_contracts
+        .iter()
+        .map(|(server_id, _)| *server_id)
+        .collect();
+    assert_eq!(
+        external_ids, covered_ids,
+        "every external MCP server needs dedicated registration/env contract tests"
+    );
+    let test_source = include_str!("tests.rs");
+    for (server_id, test_names) in dedicated_contracts {
+        assert!(
+            !test_names.is_empty(),
+            "external MCP server '{server_id}' has no dedicated contract test"
+        );
+        for test_name in *test_names {
+            assert!(
+                test_source.contains(format!("fn {test_name}(").as_str()),
+                "external MCP server '{server_id}' names missing contract test '{test_name}'"
+            );
+        }
+    }
+
+    for server in BUILT_IN_MCP_SERVERS
+        .iter()
+        .filter(|server| server.binary.starts_with("hkask-mcp-"))
+    {
         let src_dir = mcp_servers_root.join(server.binary).join("src");
         let mut files = Vec::new();
         collect_rs_files(&src_dir, &mut files);

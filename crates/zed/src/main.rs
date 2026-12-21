@@ -4108,10 +4108,11 @@ fn sync_kask_mcp_runtime_servers(
                 Some(previous) => {
                     if !loaded {
                         // Unload: the server was launched (baseline exists) and
-                        // the settings no longer load it. `stop_server` is
+                        // the settings no longer load it. The detailed stop is
                         // idempotent and drops the launch spec, so neither the
                         // health supervisor nor the on-demand reconnect
-                        // resurrects it.
+                        // resurrects it. Its result determines whether the
+                        // baseline must remain for a later settings-pass retry.
                         to_stop.push(server_id);
                     } else if previous != env {
                         // Name the keys that changed. A restart tears down live
@@ -4179,18 +4180,34 @@ fn sync_kask_mcp_runtime_servers(
         gpui_tokio::Tokio::spawn(cx, async move {
             for server_id in to_stop {
                 kask_bridge::revoke_delegation_grant(server_id);
-                let cleanup_result = runtime.stop_server(server_id).await;
-                last_env
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(server_id);
-                match cleanup_result {
-                    Ok(()) => log::info!(
-                        "Kask MCP server '{server_id}' unloaded by settings — stopped (McpRuntime)"
-                    ),
-                    Err(error) => log::warn!(
-                        "Kask MCP server '{server_id}' unloaded by settings, but process cleanup failed: {error}"
-                    ),
+                match runtime.stop_server_detailed(server_id).await {
+                    Ok(_) => {
+                        last_env
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(server_id);
+                        log::info!(
+                            "Kask MCP server '{server_id}' unloaded by settings — stopped (McpRuntime)"
+                        );
+                    }
+                    Err(error) => {
+                        if error.entry_removed {
+                            last_env
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .remove(server_id);
+                            log::warn!(
+                                "Kask MCP server '{server_id}' was removed by settings, but process cleanup failed after entry removal: {error}"
+                            );
+                        } else {
+                            // Keep the unload baseline: without it, the next
+                            // disabled-server pass would see no launched server
+                            // and skip the stop instead of retrying cleanup.
+                            log::warn!(
+                                "Kask MCP server '{server_id}' unloaded by settings, but process cleanup failed before entry removal: {error}; the next settings pass will retry"
+                            );
+                        }
+                    }
                 }
             }
             for (server_id, server, env) in to_start {

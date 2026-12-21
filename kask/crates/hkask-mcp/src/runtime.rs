@@ -3184,6 +3184,36 @@ mod reconnect_path_tests {
         );
     }
 
+    #[tokio::test]
+    async fn stop_server_lifecycle_timeout_preserves_entry_for_retry() {
+        let runtime = McpRuntime::new();
+        runtime
+            .entries
+            .write()
+            .await
+            .insert("fixture".to_string(), ServerEntry::default());
+        let lifecycle = runtime.lifecycle.lock().await;
+
+        let error = runtime
+            .stop_server_detailed("fixture")
+            .await
+            .expect_err("the held lifecycle lock must reach the shutdown deadline");
+        assert_eq!(error.error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(!error.entry_removed);
+        assert!(
+            runtime.entries.read().await.contains_key("fixture"),
+            "a lifecycle-lock timeout happens before entry removal"
+        );
+
+        drop(lifecycle);
+        let entry_removed = runtime
+            .stop_server_detailed("fixture")
+            .await
+            .expect("releasing the lifecycle lock permits the next stop");
+        assert!(entry_removed);
+        assert!(runtime.entries.read().await.is_empty());
+    }
+
     /// `shutdown_all` clears every launch spec and reconnect pacing, so a
     /// deliberate full shutdown is not resurrected.
     #[tokio::test]
