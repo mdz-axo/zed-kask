@@ -1,6 +1,6 @@
 ---
 name: onto-anchor
-description: Anchor domain terms via the onto_anchor tool and the P8.3 ladder — pinned domain sources (including RDF Data Cube `qb:`), derived, full SUMO, full schema.org, published DC/BIBO/CiTO state-axis senses, 5W1H core. Returns source definitions when supplied and alternative senses; nothing is ever untagged.
+description: Anchor domain terms via the onto_anchor tool and the P8.3 ladder — pinned domain sources (including RDF Data Cube `qb:`), derived, full SUMO, full schema.org, published DC/BIBO/CiTO state-axis senses, 5W1H core. Returns source definitions, match-type provenance, and alternative senses; validates existing concept claims; nothing is ever untagged.
 audience: user
 ---
 
@@ -33,6 +33,13 @@ mechanical step.
   constituent of the sustainable growth rate?") — use `relation_query`.
 - When a term lands on the core rung and needs an operator ruling recorded in
   the derived registry.
+- **To check match provenance** — every resolution carries a `match_type`
+  field indicating how the match was found (exact concept ID, exact name,
+  exact label, exact alias, or normalized via word-order reversal). Read it
+  before trusting a match.
+- **To validate an existing concept claim** — use the `validate` parameter
+  to check that a concept exists, is current, is in the right namespace, and
+  has a consistent label. Catches copy-paste drift and hallucinated IDs.
 
 ## When NOT to Use
 
@@ -89,6 +96,53 @@ several vocabularies publish the same word, every other sense
 is listed in `alternatives` (schema.org's `Game` is a creative work; SUMO's
 is a contest) — read them before relying on the chosen sense.
 
+**Match provenance (`match_type`).** Every resolution — primary and each
+alternative — carries a `match_type` from a closed vocabulary:
+
+| `match_type` | Meaning |
+|---|---|
+| `exact_concept_id` | Input matched the full concept URI (e.g. `sumo:Game`) |
+| `exact_name` | Input matched the local name after `normalize()` |
+| `exact_label` | Input matched a published label after `normalize()` |
+| `exact_alias` | Input matched a derived-concept alias after `normalize()` |
+| `normalized_name` | Matched name only after word-order reversal |
+| `normalized_label` | Matched label only after word-order reversal |
+| `normalized_alias` | Matched alias only after word-order reversal |
+| `core_fallback` | No match; terminated on 5W1H core |
+
+A `normalized_*` match type means the input required transformation (word-order
+reversal: `"margin, net"` → `"net margin"`) to match. Read `match_type`
+before trusting a resolution — a `normalized_*` match is weaker evidence
+than an `exact_*` match.
+
+**Normalisation ladder.** When the baseline `normalize()` match fails, one
+bounded deterministic strategy is tried: word-order reversal (splits on
+comma, reverses parts). Singularisation was considered and rejected — it
+caused false positives on deliberately-coarse terms. Concept-ID inputs
+(containing `:`) skip the ladder. The ladder never applies fuzzy or
+statistical matching.
+
+**Validation mode.** Pass `validate: {concept, expect_namespace?, expect_label?}`
+to check an existing concept claim. Returns a `validation` object with a
+`status` from a closed vocabulary:
+
+| Status | Meaning | Severity |
+|---|---|---|
+| `ok` | Exists, current, consistent | pass |
+| `matched_synonym` | Label is a synonym; primary differs | warn |
+| `not_a_class` | Concept is a property/relation, not a class | warn |
+| `obsolete_label_prefix` | Name/label carries `obsolete_` prefix (heuristic) | warn |
+| `not_found` | Not in any loaded vocabulary | fail |
+| `deprecated` | Publisher marked deprecated | fail |
+| `superseded` | Publisher marked superseded; `replacement` given | fail |
+| `label_mismatch` | Label matches neither name nor labels | fail |
+| `wrong_namespace` | Right concept, wrong namespace | fail |
+
+`not_found` means absent from our pinned sources, not proof of global
+nonexistence. Warnings (`matched_synonym`, `not_a_class`,
+`obsolete_label_prefix`) indicate the concept exists but something is off;
+failures indicate the claim should not be trusted.
+
 **The invariant: nothing is ever untagged.** The walk always terminates on a
 real anchor. There is no "unanchored" verdict — a term that lands on the core
 rung carries the ruling path: the anchor is real but coarse, and an operator
@@ -115,11 +169,21 @@ ruling (recorded in the derived registry) improves it.
   parent (`has_parent`) and inverse property (`inverse_of`). It adds no
   inferred or transitive edges and contains no facts about particular
   instances.
+- **Match provenance**: every resolution carries a `match_type` field
+  (`exact_concept_id`, `exact_name`, `exact_label`, `exact_alias`,
+  `normalized_name`, `normalized_label`, `normalized_alias`, `core_fallback`)
+  so the caller can judge how the match was found.
+- **Validation mode**: an optional `validate` parameter checks an existing
+  concept claim against the pinned registries — existence, publisher status,
+  namespace, label consistency, and kind. Returns a status from a closed
+  vocabulary of 9 values (5 failures, 3 warnings, 1 pass).
 
 ## Instructions
 
 1. **Resolve before reasoning.** Call `onto_anchor` with the term before
-   naming, categorizing, or computing with it.
+   naming, categorizing, or computing with it. Read the returned
+   `match_type` — an `exact_*` match is stronger evidence than a
+   `normalized_*` match.
 2. **Optional context** → read both results before choosing a sense. The
    top-level exact `TermResolution` is unchanged; context does not mutate the
    exact index. The additional `disambiguation` result is contextual
@@ -141,10 +205,17 @@ ruling (recorded in the derived registry) improves it.
    report it as bounded, never as absence. An inverse-property edge connects
    property *concepts*, never proves an instance has or is part of another
    instance. Do not call the graph when the task needs no relation.
-4. **Domain or derived rung** → compute from the published identity (rung 1)
+4. **Validate an existing claim** → pass `validate: {concept, expect_namespace?, expect_label?}`
+   to check that a concept URI exists, is current, is in the expected
+   namespace, and has a consistent label. Read the returned `status` —
+   warnings (`matched_synonym`, `not_a_class`, `obsolete_label_prefix`)
+   mean the concept exists but something is off; failures (`not_found`,
+   `deprecated`, `superseded`, `label_mismatch`, `wrong_namespace`) mean
+   the claim should not be trusted.
+5. **Domain or derived rung** → compute from the published identity (rung 1)
    or the recorded identity (rung 2). Cite the concept in your output so
    the claim is redeemable against the published anchor.
-5. **Core rung** → the anchor is real but coarse. Surface the term with its
+6. **Core rung** → the anchor is real but coarse. Surface the term with its
    core anchor and request a ruling from the operator. The ruling closes the
    loop through a deliberate, build-gated code change: it lands as an entry
    in the derived registry (`hkask-bridge-ontology/src/derived.rs`) with its
@@ -161,7 +232,8 @@ ruling (recorded in the derived registry) improves it.
 
 ## Regression case
 
-All receipts executed live through `onto_anchor` (2026-10-01, batch-13 audit):
+All receipts executed live through `onto_anchor` (2026-10-01, batch-13 audit;
+2026-12-20, Phases 1-4):
 
 - Derived rung: `net margin` → tier `derived`, identity "net income / revenue",
   authority "operator ruling 2026-09-10 (stated three times)" — the ruling
@@ -177,6 +249,15 @@ All receipts executed live through `onto_anchor` (2026-10-01, batch-13 audit):
   (sustainable_growth_rate —has_constituent→ return_on_equity
   —has_constituent→ net_margin), each edge carrying its authority — only the
   relationship actually stated by the directed path is asserted.
+- Match provenance (2026-12-20): `"sumo:Game"` → `match_type: "exact_concept_id"`;
+  `"Game"` → `match_type: "exact_name"`; `"npm"` → `match_type: "exact_alias"`;
+  `"margin, net"` → `match_type: "normalized_name"` (word-order reversal fired);
+  `"zephyr coefficient"` → `match_type: "core_fallback"`.
+- Validation mode (2026-12-20): `validate: {concept: "sumo:Game", expect_namespace: "SUMO", expect_label: "Game"}`
+  → `status: "ok"`; `expect_label: "Contest"` → `status: "label_mismatch"`;
+  `expect_namespace: "schema.org"` → `status: "wrong_namespace"`;
+  `concept: "sumo:ProbabilityFn"` → `status: "not_a_class"` (warning);
+  `concept: "sumo:Nonexistent"` → `status: "not_found"`.
 
 ## Registry Templates
 
@@ -187,13 +268,17 @@ This skill owns no registry templates — it is the process surface over the
 
 - Use only the anchors and edges `onto_anchor` returns; never invent a URI,
   an intermediate link, or a private definition.
+- Read `match_type` before trusting a resolution. A `normalized_*` match
+  required word-order reversal and is weaker evidence than an `exact_*` match.
 - Optional context never mutates the exact index or the unchanged top-level
   exact `TermResolution`. `disambiguation.selected.concept` is not the
-  top-level exact `concept` and is not independent published authority;
-  matching remains exact, never fuzzy. Ambiguous or unresolved contextual
-  selection requires operator review and no nearest-hit filling.
+  top-level exact `concept` and is not independent published authority.
+  Ambiguous or unresolved contextual selection requires operator review and
+  no nearest-hit filling.
 - A core result keeps the existing operator-ruling path; contextual selection
   does not replace it.
+- Validation `not_found` means absent from our pinned sources, not proof of
+  global nonexistence. Validation warnings are advisories, not blocks.
 - Implementation evidence for the exact/context distinction:
   `TOR:24-85` (`kask/crates/hkask-bridge-ontology/src/term_resolution.rs`),
   `DIS:72-99,263-330` (`kask/crates/hkask-bridge-ontology/src/disambiguation.rs`),
