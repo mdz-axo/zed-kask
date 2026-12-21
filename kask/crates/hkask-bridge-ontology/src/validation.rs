@@ -31,8 +31,9 @@ pub struct ValidationResult {
 }
 
 /// Closed vocabulary of validation outcomes. Warnings (`MatchedSynonym`,
-/// `NotAClass`) indicate the concept exists but something is slightly off;
-/// failures indicate the claim should not be trusted.
+/// `NotAClass`, `ObsoleteLabelPrefix`) indicate the concept exists but
+/// something is slightly off; failures indicate the claim should not be
+/// trusted.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ValidationStatus {
@@ -54,6 +55,10 @@ pub enum ValidationStatus {
     WrongNamespace,
     /// Concept is a property/relation/instance, not a class. (warn)
     NotAClass,
+    /// The term's name or a label carries an `obsolete_` prefix — a
+    /// heuristic smell that the term may be obsolete even when the
+    /// publisher has not explicitly marked it deprecated. (warn)
+    ObsoleteLabelPrefix,
 }
 
 impl ValidationStatus {
@@ -67,6 +72,7 @@ impl ValidationStatus {
             ValidationStatus::LabelMismatch => "label_mismatch",
             ValidationStatus::WrongNamespace => "wrong_namespace",
             ValidationStatus::NotAClass => "not_a_class",
+            ValidationStatus::ObsoleteLabelPrefix => "obsolete_label_prefix",
         }
     }
 
@@ -75,7 +81,9 @@ impl ValidationStatus {
     pub fn is_warning(&self) -> bool {
         matches!(
             self,
-            ValidationStatus::MatchedSynonym | ValidationStatus::NotAClass
+            ValidationStatus::MatchedSynonym
+                | ValidationStatus::NotAClass
+                | ValidationStatus::ObsoleteLabelPrefix
         )
     }
 }
@@ -221,6 +229,32 @@ fn validate_published(term: &published::PublishedTerm, query: &ValidateQuery) ->
         return ValidationResult {
             concept: concept.to_string(),
             status: ValidationStatus::NotAClass,
+            detail,
+            actual_label: Some(actual_label),
+            replacement: None,
+        };
+    }
+
+    // Heuristic: detect `obsolete_` prefix in the name or any label.
+    // From K-Dense curation rules: "Obsoletion is not deletion — the ID
+    // keeps resolving, and its label is usually prefixed `obsolete_`.
+    // That prefix is a useful smell in any metadata file." This catches
+    // terms the publisher has not explicitly marked deprecated.
+    let name_has_prefix = term.name.to_lowercase().starts_with("obsolete_");
+    let label_has_prefix = term
+        .labels
+        .iter()
+        .any(|label| label.to_lowercase().starts_with("obsolete_"));
+    if name_has_prefix || label_has_prefix {
+        let detail = format!(
+            "'{concept}' carries an `obsolete_` prefix in its name or labels — \
+             a heuristic smell that the term may be obsolete even though the \
+             publisher has not explicitly marked it deprecated. Verify against \
+             the publisher's current release before relying on this term."
+        );
+        return ValidationResult {
+            concept: concept.to_string(),
+            status: ValidationStatus::ObsoleteLabelPrefix,
             detail,
             actual_label: Some(actual_label),
             replacement: None,
@@ -416,12 +450,17 @@ mod tests {
         assert_eq!(ValidationStatus::LabelMismatch.as_str(), "label_mismatch");
         assert_eq!(ValidationStatus::WrongNamespace.as_str(), "wrong_namespace");
         assert_eq!(ValidationStatus::NotAClass.as_str(), "not_a_class");
+        assert_eq!(
+            ValidationStatus::ObsoleteLabelPrefix.as_str(),
+            "obsolete_label_prefix"
+        );
     }
 
     #[test]
     fn warnings_are_distinguished_from_failures() {
         assert!(ValidationStatus::MatchedSynonym.is_warning());
         assert!(ValidationStatus::NotAClass.is_warning());
+        assert!(ValidationStatus::ObsoleteLabelPrefix.is_warning());
         assert!(!ValidationStatus::Ok.is_warning());
         assert!(!ValidationStatus::NotFound.is_warning());
         assert!(!ValidationStatus::Deprecated.is_warning());
