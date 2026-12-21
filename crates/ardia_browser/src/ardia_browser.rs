@@ -1098,9 +1098,48 @@ mod tests {
         );
     }
 
+    fn assert_native_page_hit_test(
+        cx: &mut VisualTestContext,
+        window: gpui::AnyWindowHandle,
+    ) -> gpui::NativeViewId {
+        let page = cx.debug_bounds("page").expect("rendered Ardia page");
+        let center = page.center();
+        let region_takes = cx.update(|window, _| window.native_view_input_region_takes(center));
+        assert!(
+            region_takes,
+            "the native input region must take input at the rendered page center {center:?}"
+        );
+
+        let native_id = cx
+            .cx
+            .hit_test_native_view(window, center)
+            .expect("the native page must receive input at its rendered center");
+        let outside = gpui::point(gpui::px(1.0), gpui::px(1.0));
+        assert!(
+            cx.cx.hit_test_native_view(window, outside).is_none(),
+            "input outside the panel must not reach the native page at {outside:?}"
+        );
+        native_id
+    }
+
     #[gpui::test]
-    async fn browser_layout_tracks_center_pane_bounds_across_resizes(cx: &mut TestAppContext) {
+    async fn browser_layout_and_native_hit_testing_track_center_pane_bounds_across_resizes(
+        cx: &mut TestAppContext,
+    ) {
         let (host, window_id, engine) = test_slot_host();
+        let tab = host
+            .store()
+            .snapshot()
+            .active_tab(window_id.as_str())
+            .expect("an active tab")
+            .id
+            .clone();
+        let raw = std::ptr::NonNull::<u32>::dangling().as_ptr() as usize;
+        host.set_native_views(
+            tab,
+            Some(ardia_engine::NativeViewHandle(raw as *mut std::ffi::c_void)),
+            None,
+        );
         cx.update(|cx| {
             let settings_store = settings::SettingsStore::test(cx);
             cx.set_global(settings_store);
@@ -1120,6 +1159,24 @@ mod tests {
         let workspace = window
             .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
             .expect("inner workspace");
+        let native_id = assert_native_page_hit_test(cx, window.into());
+        let page_center = cx
+            .debug_bounds("page")
+            .expect("rendered Ardia page")
+            .center();
+        cx.simulate_event(gpui::FileDropEvent::Entered {
+            position: page_center,
+            paths: gpui::ExternalPaths::default(),
+        });
+        assert!(
+            cx.cx
+                .hit_test_native_view(window.into(), page_center)
+                .is_none(),
+            "the active drop target must cover the native page during a drag"
+        );
+        cx.simulate_event(gpui::FileDropEvent::Exited);
+        assert_eq!(assert_native_page_hit_test(cx, window.into()), native_id);
+
         let browser_pane = workspace.update_in(cx, |workspace, window, cx| {
             let original_pane = workspace.active_pane().clone();
             workspace.split_and_move(original_pane, workspace::SplitDirection::Right, window, cx);
@@ -1137,10 +1194,12 @@ mod tests {
         });
         cx.run_until_parked();
         assert_browser_layout_bounds(cx, &workspace, &browser_pane, &host);
+        assert_eq!(assert_native_page_hit_test(cx, window.into()), native_id);
 
         cx.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(700.0)));
         cx.run_until_parked();
         assert_browser_layout_bounds(cx, &workspace, &browser_pane, &host);
+        assert_eq!(assert_native_page_hit_test(cx, window.into()), native_id);
 
         let viewport = cx.update(|window, _| window.viewport_size());
         assert_eq!(viewport, gpui::size(gpui::px(900.0), gpui::px(700.0)));
