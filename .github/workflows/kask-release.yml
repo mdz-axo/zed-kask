@@ -147,11 +147,10 @@ jobs:
           fake_bin="$home_dir/external-mcp-presence-fixtures"
           mkdir -p "$fake_bin"
           for server in "${expected_external_servers[@]}"; do
-            cat > "$fake_bin/$server" <<'EOF'
-#!/bin/sh
-echo "external MCP presence fixture was executed unexpectedly: $0 $*" >&2
-exit 97
-EOF
+            printf '%s\n' \
+              '#!/bin/sh' \
+              "echo \"external MCP presence fixture was executed unexpectedly: \$0 \$*\" >&2" \
+              'exit 97' > "$fake_bin/$server"
             chmod +x "$fake_bin/$server"
           done
           export PATH="$fake_bin:$PATH"
