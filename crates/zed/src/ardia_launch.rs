@@ -40,6 +40,7 @@ fn command(launcher: &Path, arguments: &[OsString], data_dir: &Path) -> Result<C
             "--ozone-platform=x11",
             "--no-first-run",
             "--no-default-browser-check",
+            "--disable-notifications",
         ])
         .arg(profile_argument)
         .env("WAYLAND_DISPLAY", "")
@@ -99,6 +100,11 @@ mod tests {
                 .get_args()
                 .any(|arg| arg == "--user-data-dir=/tmp/custom profile/ardia-browser/Chromium")
         );
+        assert!(
+            command
+                .get_args()
+                .any(|arg| arg == "--disable-notifications")
+        );
     }
 
     #[test]
@@ -138,6 +144,7 @@ mod tests {
         );
         assert!(output.contains("--ozone-platform=x11"));
         assert!(output.contains("ardia-browser/Chromium"));
+        assert!(output.contains("--disable-notifications"));
     }
 
     #[test]
