@@ -1226,6 +1226,78 @@ mod tests {
         FakeToolInvoker::with_responder(|_| Ok("{}".to_string()))
     }
 
+    fn widget_with_body(
+        cx: &mut TestAppContext,
+        body: KanbanBlockBody,
+    ) -> gpui::Entity<KanbanWidget> {
+        cx.new(|cx| KanbanWidget::new(body, cx))
+    }
+
+    fn write_tests_body(status: &str) -> KanbanBlockBody {
+        body_with_board_and_provenance_with(vec![task("t1", "Write tests", status)])
+    }
+
+    fn card_body() -> KanbanBlockBody {
+        body_with_board_and_provenance_with(vec![task("t1", "Card", "backlog")])
+    }
+
+    fn stage_ready(widget: &gpui::Entity<KanbanWidget>, cx: &mut TestAppContext, title: &str) {
+        widget.update(cx, |this, cx| {
+            this.stage_move(
+                "t1".into(),
+                title.into(),
+                "ready".into(),
+                "Ready".into(),
+                cx,
+            );
+        });
+    }
+
+    fn confirm_move(widget: &gpui::Entity<KanbanWidget>, cx: &mut TestAppContext) {
+        widget.update(cx, |this, cx| {
+            this.move_controller.confirm_move(
+                &mut this.columns,
+                &this.column_meta,
+                &this.provenance,
+                cx,
+            );
+        });
+    }
+
+    fn stage_and_confirm_ready(
+        widget: &gpui::Entity<KanbanWidget>,
+        cx: &mut TestAppContext,
+        title: &str,
+    ) {
+        stage_ready(widget, cx, title);
+        confirm_move(widget, cx);
+    }
+
+    fn open_detail(widget: &gpui::Entity<KanbanWidget>, cx: &mut TestAppContext) {
+        widget.update(cx, |this, cx| {
+            this.detail_open = Some("t1".to_string());
+            cx.notify();
+        });
+    }
+
+    fn close_detail(widget: &gpui::Entity<KanbanWidget>, cx: &mut TestAppContext) {
+        widget.update(cx, |this, cx| {
+            this.detail_open = None;
+            cx.notify();
+        });
+    }
+
+    fn in_progress_column(tasks: Vec<TaskBody>, wip_limit: u32) -> KanbanColumn {
+        let meta = vec![crate::block::ColumnBody {
+            status: "in_progress".to_string(),
+            wip_limit: Some(wip_limit),
+        }];
+        group_tasks_into_columns(tasks, &meta)
+            .into_iter()
+            .find(|column| column.title == "In Progress")
+            .expect("in_progress column")
+    }
+
     /// Build a single-board `KanbanBlockBody` named "Test" with empty
     /// (non-dispatchable) provenance. Use `body_with_board_and_provenance_with`
     /// for move-dispatch tests that need dispatchable provenance.
@@ -1305,18 +1377,8 @@ mod tests {
     #[gpui::test]
     async fn stage_move_sets_pending(cx: &mut TestAppContext) {
         let _guard = ScopedToolInvoker::install(None);
-        let body = kanban_body(vec![task("t1", "Write tests", "backlog")]);
-        let widget = cx.new(|cx| KanbanWidget::new(body, cx));
-
-        widget.update(cx, |this, cx| {
-            this.stage_move(
-                "t1".into(),
-                "Write tests".into(),
-                "ready".into(),
-                "Ready".into(),
-                cx,
-            );
-        });
+        let widget = widget_with_body(cx, write_tests_body("backlog"));
+        stage_ready(&widget, cx, "Write tests");
 
         let pending = widget.read_with(cx, |this, _| this.move_controller.pending_move().cloned());
         let pending = pending.expect("pending move staged");
@@ -1331,26 +1393,8 @@ mod tests {
         let fake = empty_responder();
         let _invoker = fake.clone().install();
 
-        let body = body_with_board_and_provenance_with(vec![task("t1", "Write tests", "backlog")]);
-        let widget = cx.new(|cx| KanbanWidget::new(body, cx));
-
-        widget.update(cx, |this, cx| {
-            this.stage_move(
-                "t1".into(),
-                "Write tests".into(),
-                "ready".into(),
-                "Ready".into(),
-                cx,
-            );
-        });
-        widget.update(cx, |this, cx| {
-            this.move_controller.confirm_move(
-                &mut this.columns,
-                &this.column_meta,
-                &this.provenance,
-                cx,
-            );
-        });
+        let widget = widget_with_body(cx, write_tests_body("backlog"));
+        stage_and_confirm_ready(&widget, cx, "Write tests");
         cx.run_until_parked();
 
         let pending_is_none =
@@ -1373,26 +1417,8 @@ mod tests {
         // No invoker wired — install None to exercise the not-wired path.
         let _guard = ScopedToolInvoker::install(None);
 
-        let body = body_with_board_and_provenance_with(vec![task("t1", "Write tests", "backlog")]);
-        let widget = cx.new(|cx| KanbanWidget::new(body, cx));
-
-        widget.update(cx, |this, cx| {
-            this.stage_move(
-                "t1".into(),
-                "Write tests".into(),
-                "ready".into(),
-                "Ready".into(),
-                cx,
-            );
-        });
-        widget.update(cx, |this, cx| {
-            this.move_controller.confirm_move(
-                &mut this.columns,
-                &this.column_meta,
-                &this.provenance,
-                cx,
-            );
-        });
+        let widget = widget_with_body(cx, write_tests_body("backlog"));
+        stage_and_confirm_ready(&widget, cx, "Write tests");
 
         let (pending_is_none, error) = widget.read_with(cx, |this, _| {
             (
@@ -1416,18 +1442,8 @@ mod tests {
         let fake = empty_responder();
         let _invoker = fake.clone().install();
 
-        let body = kanban_body(vec![task("t1", "Write tests", "backlog")]);
-        let widget = cx.new(|cx| KanbanWidget::new(body, cx));
-
-        widget.update(cx, |this, cx| {
-            this.stage_move(
-                "t1".into(),
-                "Write tests".into(),
-                "ready".into(),
-                "Ready".into(),
-                cx,
-            );
-        });
+        let widget = widget_with_body(cx, write_tests_body("backlog"));
+        stage_ready(&widget, cx, "Write tests");
         widget.update(cx, |this, cx| this.move_controller.cancel_move(cx));
         cx.run_until_parked();
 
@@ -1445,29 +1461,12 @@ mod tests {
     async fn cancel_during_dispatch_rolls_back_optimistic_move(cx: &mut TestAppContext) {
         let _invoker = empty_responder().install();
 
-        let body = body_with_board_and_provenance_with(vec![task("t1", "Write tests", "backlog")]);
-        let widget = cx.new(|cx| KanbanWidget::new(body, cx));
+        let widget = widget_with_body(cx, write_tests_body("backlog"));
 
         // Stage + confirm the move. `dispatch_move` applies the optimistic
         // move synchronously (task t1 → ready) and sets `dispatch_in_flight`
         // before the spawned completion task is polled.
-        widget.update(cx, |this, cx| {
-            this.stage_move(
-                "t1".into(),
-                "Write tests".into(),
-                "ready".into(),
-                "Ready".into(),
-                cx,
-            );
-        });
-        widget.update(cx, |this, cx| {
-            this.move_controller.confirm_move(
-                &mut this.columns,
-                &this.column_meta,
-                &this.provenance,
-                cx,
-            );
-        });
+        stage_and_confirm_ready(&widget, cx, "Write tests");
 
         // The optimistic move is reflected locally before the dispatch resolves.
         let in_flight = widget.read_with(cx, |this, _| {
@@ -1536,9 +1535,7 @@ mod tests {
     async fn confirm_move_notifies_before_the_dispatch_resolves(cx: &mut TestAppContext) {
         let never = cx.spawn(|_| async { std::future::pending().await });
         let _invoker = FakeToolInvoker::with_tasks(vec![never]).install();
-
-        let body = body_with_board_and_provenance_with(vec![task("t1", "Write tests", "backlog")]);
-        let widget = cx.new(|cx| KanbanWidget::new(body, cx));
+        let widget = widget_with_body(cx, write_tests_body("backlog"));
 
         let notified = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = Arc::clone(&notified);
@@ -1549,27 +1546,12 @@ mod tests {
             .detach();
         });
 
-        widget.update(cx, |this, cx| {
-            this.stage_move(
-                "t1".into(),
-                "Write tests".into(),
-                "ready".into(),
-                "Ready".into(),
-                cx,
-            );
-        });
+        stage_ready(&widget, cx, "Write tests");
         // stage_move's view wrapper notifies; reset so only the confirm path
         // is measured.
         notified.store(false, std::sync::atomic::Ordering::SeqCst);
 
-        widget.update(cx, |this, cx| {
-            this.move_controller.confirm_move(
-                &mut this.columns,
-                &this.column_meta,
-                &this.provenance,
-                cx,
-            );
-        });
+        confirm_move(&widget, cx);
         // Drain effects. The dispatch never resolves, so the completion
         // callback's notify cannot fire — any observer hit is the
         // synchronous path's.
@@ -1590,32 +1572,13 @@ mod tests {
     async fn authoritative_body_lands_after_dispatch_completes(cx: &mut TestAppContext) {
         let _invoker = empty_responder().install();
 
-        let body = body_with_board_and_provenance_with(vec![task("t1", "Write tests", "backlog")]);
-        let widget = cx.new(|cx| KanbanWidget::new(body, cx));
-
-        widget.update(cx, |this, cx| {
-            this.stage_move(
-                "t1".into(),
-                "Write tests".into(),
-                "ready".into(),
-                "Ready".into(),
-                cx,
-            );
-        });
-        widget.update(cx, |this, cx| {
-            this.move_controller.confirm_move(
-                &mut this.columns,
-                &this.column_meta,
-                &this.provenance,
-                cx,
-            );
-        });
+        let widget = widget_with_body(cx, write_tests_body("backlog"));
+        stage_and_confirm_ready(&widget, cx, "Write tests");
         // The mock resolves immediately; the completion callback clears the
         // in-flight marker.
         cx.run_until_parked();
 
-        let authoritative =
-            body_with_board_and_provenance_with(vec![task("t1", "Write tests", "done")]);
+        let authoritative = write_tests_body("done");
         widget.update(cx, |this, cx| {
             this.set_body(authoritative, cx);
         });
@@ -1638,23 +1601,8 @@ mod tests {
         ] {
             let response = serde_json::json!({"error": message, "kind": kind}).to_string();
             let _guard = wire_move_responses(&[&response]);
-            let body = body_with_board_and_provenance_with(vec![task("t1", "Card", "backlog")]);
-            let widget = cx.new(|cx| KanbanWidget::new(body, cx));
-            widget.update(cx, |this, cx| {
-                this.stage_move(
-                    "t1".into(),
-                    "Card".into(),
-                    "ready".into(),
-                    "Ready".into(),
-                    cx,
-                );
-                this.move_controller.confirm_move(
-                    &mut this.columns,
-                    &this.column_meta,
-                    &this.provenance,
-                    cx,
-                );
-            });
+            let widget = widget_with_body(cx, card_body());
+            stage_and_confirm_ready(&widget, cx, "Card");
             assert_eq!(
                 widget.read_with(cx, |this, _| {
                     crate::move_controller::find_task_status(&this.columns, "t1")
@@ -1679,38 +1627,13 @@ mod tests {
     async fn cancelled_completion_cannot_clobber_subsequent_move(cx: &mut TestAppContext) {
         let old_refusal = r#"{"error":"old move refused","kind":"failed_precondition"}"#;
         let _guard = wire_move_responses(&[old_refusal, "{}"]);
-        let body = body_with_board_and_provenance_with(vec![task("t1", "Card", "backlog")]);
-        let widget = cx.new(|cx| KanbanWidget::new(body, cx));
+        let widget = widget_with_body(cx, card_body());
+        stage_and_confirm_ready(&widget, cx, "Card");
         widget.update(cx, |this, cx| {
-            this.stage_move(
-                "t1".into(),
-                "Card".into(),
-                "ready".into(),
-                "Ready".into(),
-                cx,
-            );
-            this.move_controller.confirm_move(
-                &mut this.columns,
-                &this.column_meta,
-                &this.provenance,
-                cx,
-            );
             this.move_controller
                 .cancel_dispatch(&mut this.columns, &this.column_meta, cx);
-            this.stage_move(
-                "t1".into(),
-                "Card".into(),
-                "ready".into(),
-                "Ready".into(),
-                cx,
-            );
-            this.move_controller.confirm_move(
-                &mut this.columns,
-                &this.column_meta,
-                &this.provenance,
-                cx,
-            );
         });
+        stage_and_confirm_ready(&widget, cx, "Card");
         assert_eq!(
             widget.read_with(cx, |this, _| {
                 crate::move_controller::find_task_status(&this.columns, "t1")
@@ -1875,23 +1798,16 @@ mod tests {
     #[gpui::test]
     async fn card_click_opens_detail_popover(cx: &mut gpui::TestAppContext) {
         // B3: clicking a card opens the detail panel (sets `detail_open`).
-        let body = kanban_body(vec![task("t1", "Write tests", "backlog")]);
-        let widget = cx.update(|cx| cx.new(|cx| KanbanWidget::new(body, cx)));
+        let widget = widget_with_body(cx, kanban_body(vec![task("t1", "Write tests", "backlog")]));
 
         let open = widget.read_with(cx, |this, _| this.detail_open.clone());
         assert!(open.is_none(), "detail panel starts closed");
 
-        widget.update(cx, |this, cx| {
-            this.detail_open = Some("t1".to_string());
-            cx.notify();
-        });
+        open_detail(&widget, cx);
         let open = widget.read_with(cx, |this, _| this.detail_open.clone());
         assert_eq!(open.as_deref(), Some("t1"), "detail panel open after click");
 
-        widget.update(cx, |this, cx| {
-            this.detail_open = None;
-            cx.notify();
-        });
+        close_detail(&widget, cx);
         let open = widget.read_with(cx, |this, _| this.detail_open.clone());
         assert!(open.is_none(), "detail panel closed");
     }
@@ -1906,13 +1822,8 @@ mod tests {
             body: "Looks good".to_string(),
             created_at: "2026-08-09T10:00:00Z".to_string(),
         }];
-        let body = kanban_body(vec![t]);
-        let widget = cx.update(|cx| cx.new(|cx| KanbanWidget::new(body, cx)));
-
-        widget.update(cx, |this, cx| {
-            this.detail_open = Some("t1".to_string());
-            cx.notify();
-        });
+        let widget = widget_with_body(cx, kanban_body(vec![t]));
+        open_detail(&widget, cx);
 
         let (criteria_count, comments_count) = widget.read_with(cx, |this, _| {
             let task = this
@@ -1934,13 +1845,8 @@ mod tests {
             passed: true,
             reason: "tests pass".to_string(),
         });
-        let body = kanban_body(vec![t]);
-        let widget = cx.update(|cx| cx.new(|cx| KanbanWidget::new(body, cx)));
-
-        widget.update(cx, |this, cx| {
-            this.detail_open = Some("t1".to_string());
-            cx.notify();
-        });
+        let widget = widget_with_body(cx, kanban_body(vec![t]));
+        open_detail(&widget, cx);
 
         let verification_present = widget.read_with(cx, |this, _| {
             this.columns
@@ -1959,13 +1865,8 @@ mod tests {
     async fn detail_popover_empty_when_no_extras(cx: &mut gpui::TestAppContext) {
         // B3: a task with no criteria/comments/verification still
         // opens the detail panel (it shows the title + description only).
-        let body = kanban_body(vec![task("t1", "Write tests", "backlog")]);
-        let widget = cx.update(|cx| cx.new(|cx| KanbanWidget::new(body, cx)));
-
-        widget.update(cx, |this, cx| {
-            this.detail_open = Some("t1".to_string());
-            cx.notify();
-        });
+        let widget = widget_with_body(cx, kanban_body(vec![task("t1", "Write tests", "backlog")]));
+        open_detail(&widget, cx);
 
         let open = widget.read_with(cx, |this, _| this.detail_open.clone());
         assert_eq!(
@@ -1993,14 +1894,10 @@ mod tests {
     async fn escape_closes_detail_panel(cx: &mut gpui::TestAppContext) {
         // B3: Escape closes the detail panel (clears `detail_open`). The root
         // element's `on_key_down` handler checks for the `escape` key.
-        let body = kanban_body(vec![task("t1", "Write tests", "backlog")]);
-        let widget = cx.update(|cx| cx.new(|cx| KanbanWidget::new(body, cx)));
+        let widget = widget_with_body(cx, kanban_body(vec![task("t1", "Write tests", "backlog")]));
 
         // Open the detail panel.
-        widget.update(cx, |this, cx| {
-            this.detail_open = Some("t1".to_string());
-            cx.notify();
-        });
+        open_detail(&widget, cx);
         let open = widget.read_with(cx, |this, _| this.detail_open.clone());
         assert_eq!(open.as_deref(), Some("t1"), "detail panel open");
 
@@ -2018,39 +1915,24 @@ mod tests {
     #[test]
     fn column_at_wip_limit_renders_red() {
         // S8: a column at or over its WIP limit flags red (Warning color).
-        let tasks = vec![
-            task("t1", "A", "in_progress"),
-            task("t2", "B", "in_progress"),
-        ];
-        let meta = vec![crate::block::ColumnBody {
-            status: "in_progress".to_string(),
-            wip_limit: Some(2),
-        }];
-        let columns = group_tasks_into_columns(tasks, &meta);
-        let in_progress = columns
-            .iter()
-            .find(|column| column.title == "In Progress")
-            .expect("in_progress column");
-        let count = in_progress.tasks.len() as u32;
-        let limit = in_progress.wip_limit.expect("wip limit set");
+        let column = in_progress_column(
+            vec![
+                task("t1", "A", "in_progress"),
+                task("t2", "B", "in_progress"),
+            ],
+            2,
+        );
+        let count = column.tasks.len() as u32;
+        let limit = column.wip_limit.expect("wip limit set");
         assert!(count >= limit, "column at limit flags red");
     }
 
     #[test]
     fn column_under_wip_renders_normal() {
         // S8: a column under its WIP limit renders normal (Muted color).
-        let tasks = vec![task("t1", "A", "in_progress")];
-        let meta = vec![crate::block::ColumnBody {
-            status: "in_progress".to_string(),
-            wip_limit: Some(3),
-        }];
-        let columns = group_tasks_into_columns(tasks, &meta);
-        let in_progress = columns
-            .iter()
-            .find(|column| column.title == "In Progress")
-            .expect("in_progress column");
-        let count = in_progress.tasks.len() as u32;
-        let limit = in_progress.wip_limit.expect("wip limit set");
+        let column = in_progress_column(vec![task("t1", "A", "in_progress")], 3);
+        let count = column.tasks.len() as u32;
+        let limit = column.wip_limit.expect("wip limit set");
         assert!(count < limit, "column under limit renders normal");
     }
 

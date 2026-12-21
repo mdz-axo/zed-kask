@@ -36,9 +36,10 @@ BASELINE="$SCRIPT_DIR/dead-code-allow-baseline.txt"
 
 # Per-file counts of allow(dead_code) across tracked first-party .rs files
 # (the whole fork — crates/ and kask/), `path:count` per line, zero-count
-# files omitted. vendor/ holds byte-faithful third-party Ardia sources
-# (D144); their allows are upstream facts, not zed-kask dead surface, and
-# must not be "reaped" or baseline-counted here. -H forces the filename
+# files omitted. vendor/ holds third-party Ardia sources (D144), including
+# recorded adaptations; this gate's existing exclusion is not a claim that
+# those files are unchanged, and their allows are not reaped or counted here.
+# -H forces the filename
 # prefix even when a batch contains a single file (bare counts would
 # corrupt the parse); -r skips the run entirely on empty input.
 current_counts() {

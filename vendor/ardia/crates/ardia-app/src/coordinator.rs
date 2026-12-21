@@ -8,8 +8,8 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Context, Poll};
 
 use ardia_engine::{
-    BrowserEngine, CastRoute, EngineBackend, EngineProfileId, EngineTabId, EngineWindowId,
-    NativeView, NativeWindow, Rect,
+    BrowserEngine, CastRoute, EngineBackend, EngineError, EngineProfileId, EngineTabId,
+    EngineWindowId, NativeView, NativeWindow, Rect,
 };
 use ardia_state::actions::{Action, ActionError, Outcome};
 use ardia_state::windows::WindowKind;
@@ -211,6 +211,11 @@ pub enum ShellEffect {
     ToggleLittleSearch,
     TrimMemory,
 }
+
+/// A destination for opening or focusing Ardia's native settings window.
+///
+/// `None` opens the general settings window; `Some` preserves a deep-link destination.
+pub type SettingsOpenEffect = Option<ardia_ui::settings::SettingsDestination>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presentation {
@@ -1470,6 +1475,25 @@ impl AppCoordinator {
         std::mem::take(&mut *self.effects.lock())
     }
 
+    /// Takes only requests that open or focus the native settings window.
+    ///
+    /// Unrelated effects remain queued in their original order.
+    pub fn take_settings_open_effects(&self) -> Vec<SettingsOpenEffect> {
+        let mut taken = Vec::new();
+        self.effects.lock().retain(|effect| match effect {
+            ShellEffect::OpenSettings(destination) => {
+                taken.push(destination.clone());
+                false
+            }
+            ShellEffect::OpenUtility(UtilityWindowKind::Settings) => {
+                taken.push(None);
+                false
+            }
+            _ => true,
+        });
+        taken
+    }
+
     pub(crate) fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Release);
         self.wake();
@@ -1580,8 +1604,14 @@ impl AppCoordinator {
             && !self.started.swap(true, Ordering::AcqRel)
         {
             if let Err(problem) = engine.ask_before_terminating() {
-                ardia_telemetry::counts::count("quit_asks_not_installed");
-                log::error!("a quit from the system won't ask first: {problem}");
+                if matches!(&problem, EngineError::Unsupported(_)) {
+                    log::debug!(
+                        "the engine has no system quit hook; continuing without an engine quit prompt"
+                    );
+                } else {
+                    ardia_telemetry::counts::count("quit_asks_not_installed");
+                    log::error!("a quit from the system won't ask first: {problem}");
+                }
             }
             self.boot_session();
         }

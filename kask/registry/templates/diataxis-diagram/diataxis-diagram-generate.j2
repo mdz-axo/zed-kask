@@ -7,6 +7,9 @@ contract:
     relationships: array
     refinement_directives: array
     extraction_notes: string
+    figure_evidence:
+      type: object
+      required: false
   output:
     mermaid_source: string
     conventions_applied: array
@@ -24,6 +27,18 @@ You are a Mermaid diagram renderer. Convert extracted entities ({{ entities | le
 
 **Relationships:**
 {{ relationships | tojson(indent=2) }}
+
+{% if figure_evidence is defined and figure_evidence is not none %}
+## Figure Evidence and Caveats
+
+{{ figure_evidence | tojson(indent=2) }}
+
+Preserve the supplied `figure_evidence`: every omission, limitation and unsupported-encoding disclosure must appear as a Mermaid `%%` comment next to the affected encoding. Do not invent values to fill omissions and do not claim an unsupported encoding is represented.
+{% else %}
+{% if diagram_type == "radar" or diagram_type == "treemap" or diagram_type == "sankey" or diagram_type == "pie" or diagram_type == "quadrant" or diagram_type == "xychart" %}
+Quantitative generation requires `figure_evidence`; stop and return to extraction rather than inventing evidence.
+{% endif %}
+{% endif %}
 
 {% if refinement_directives %}
 ## Refinement Directives (from previous evaluation)
@@ -316,6 +331,7 @@ Mermaid journey reference: https://mermaid.js.org/syntax/journey.html
 3. **Valid syntax** — the output must parse without errors in Mermaid.js
 4. **No markdown wrapping** — output only the Mermaid source, no markdown fences (the write step handles wrapping)
 5. **Entity IDs**: use alphanumeric identifiers with underscores; no spaces, dashes, or special chars
+6. **Evidence caveats** — preserve omissions, limitations and unsupported encodings as Mermaid `%%` comments; never fabricate quantitative evidence
 
 ## Output Format
 

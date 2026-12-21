@@ -2825,6 +2825,8 @@ async fn slice1_project_list_get_update_forecast_list_and_history() {
                 target_event_id: Some("e1".into()),
                 status: IndicatorStatus::Watching,
                 note: Some("Check monthly supplier report".into()),
+                trigger: None,
+                evidence: None,
             }]),
             clear_tree: None,
         }
@@ -3026,6 +3028,8 @@ async fn project_list_and_get_match_the_literal_wire_shape() {
                 target_event_id: Some("e1".into()),
                 status: IndicatorStatus::Watching,
                 note: Some("Check monthly supplier report".into()),
+                trigger: None,
+                evidence: None,
             }]),
             clear_tree: None,
         }
@@ -3556,5 +3560,520 @@ async fn re_framing_a_project_clears_the_old_subjects_tree_and_history() {
         project["update_history"].as_array().map(Vec::len),
         Some(0),
         "the old subject's belief history must be cleared: {project}"
+    );
+}
+
+#[tokio::test]
+async fn scenario_project_update_rejects_blank_indicator_label() {
+    let server = make_server();
+    let indicator: EarlyWarningIndicator = serde_json::from_value(serde_json::json!({
+        "id": "ind-blank",
+        "label": " "
+    }))
+    .expect("the legacy indicator shape deserializes with defaults");
+    let error = server
+        .scenario_project_update(Parameters(ProjectUpdateRequest {
+            project_id: "missing".into(),
+            linked_board_id: None,
+            clear_linked_board: None,
+            linked_goal_id: None,
+            clear_linked_goal: None,
+            indicators: Some(vec![indicator]),
+            clear_tree: None,
+        }))
+        .await
+        .expect_err("a blank indicator label must be rejected before project lookup");
+    assert!(
+        matches!(error.kind, hkask_types::McpErrorKind::InvalidArgument),
+        "a blank label is a caller-input defect, got: {error:?}"
+    );
+    assert!(
+        error.message.contains("label must be non-empty"),
+        "the error must name the defect, got: {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn framing_evidence_ledger_is_additive_and_round_trips_through_public_tools() {
+    let server = make_server();
+
+    let legacy = invoke_tool!(
+        server,
+        scenario_frame_document,
+        FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: Some("legacy-framing".into()),
+            answers: serde_json::from_value(framing_answers()).expect("legacy answers"),
+        }
+    );
+    assert!(
+        legacy["framing_document"].get("evidence_ledger").is_none(),
+        "an empty ledger must not change the legacy wire shape: {legacy}"
+    );
+
+    let entry = serde_json::json!({
+        "claim": "Supplier lead times are rising",
+        "source_refs": ["supplier-report-2026-12"],
+        "population_protocol": "all active suppliers, monthly",
+        "observed_at": "2026-12-01T00:00:00Z",
+        "basis": "observed",
+        "uncertainty": "one reporting period only",
+        "confidence": "low",
+        "conflicts": ["expediting requests may be selective"]
+    });
+    let parsed = invoke_tool!(
+        server,
+        scenario_frame_document,
+        FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: Some("ledger-framing".into()),
+            answers: serde_json::from_value(serde_json::json!({
+                "focal_question": "Will lead times disrupt ACME?",
+                "evidence_ledger": [entry.clone()]
+            }))
+            .expect("ledger answers deserialize"),
+        }
+    );
+    assert_eq!(
+        parsed["framing_document"]["evidence_ledger"],
+        serde_json::json!([entry.clone()]),
+        "the frame response must carry evidence strength, not event likelihood: {parsed}"
+    );
+
+    let detail = invoke_tool!(
+        server,
+        scenario_project_get,
+        ProjectGetRequest {
+            project_id: "ledger-framing".into(),
+        }
+    );
+    assert_eq!(
+        detail["framing_document"]["evidence_ledger"],
+        serde_json::json!([entry]),
+        "the persisted project must round-trip the same ledger: {detail}"
+    );
+}
+
+#[tokio::test]
+async fn complete_indicator_trigger_and_evidence_round_trip_without_changing_legacy_keys() {
+    let legacy: EarlyWarningIndicator = serde_json::from_value(serde_json::json!({
+        "id": "ind-legacy",
+        "label": "Lead time > 16 weeks",
+        "target_event_id": "evt-1",
+        "status": "watching",
+        "note": "Check monthly"
+    }))
+    .expect("legacy indicator deserializes");
+    let legacy_wire = serde_json::to_value(&legacy).expect("legacy indicator serializes");
+    assert_eq!(
+        legacy_wire,
+        serde_json::json!({
+            "id": "ind-legacy",
+            "label": "Lead time > 16 weeks",
+            "target_event_id": "evt-1",
+            "status": "watching",
+            "note": "Check monthly"
+        }),
+        "old records must keep their exact wire keys: {legacy_wire}"
+    );
+
+    let trigger = serde_json::json!({
+        "measure": "median supplier lead time",
+        "threshold": "> 16 weeks for two consecutive months",
+        "review_at": "2027-01-15T12:00:00Z",
+        "owner": "procurement lead",
+        "action": "convene the contingent sourcing review"
+    });
+    let evidence = serde_json::json!({
+        "confidence": "unknown",
+        "basis": "assumed",
+        "source_refs": ["supplier-report-2026-12"],
+        "discriminating_observation": "two monthly reports above threshold",
+        "residual_risk": "reports may lag the actual disruption"
+    });
+    let complete: EarlyWarningIndicator = serde_json::from_value(serde_json::json!({
+        "id": "ind-complete",
+        "label": "Sustained lead-time breach",
+        "trigger": trigger.clone(),
+        "evidence": evidence.clone()
+    }))
+    .expect("complete trigger and evidence deserialize");
+    let complete_wire = serde_json::to_value(&complete).expect("complete indicator serializes");
+    assert_eq!(complete_wire["trigger"], trigger);
+    assert_eq!(
+        complete_wire["evidence"], evidence,
+        "unknown confidence is retained as unverified, not rejected or checked: {complete_wire}"
+    );
+
+    let server = make_server();
+    let _ = invoke_tool!(
+        server,
+        scenario_frame_document,
+        FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: Some("indicator-project".into()),
+            answers: Default::default(),
+        }
+    );
+    let updated = invoke_tool!(
+        server,
+        scenario_project_update,
+        ProjectUpdateRequest {
+            project_id: "indicator-project".into(),
+            linked_board_id: None,
+            clear_linked_board: None,
+            linked_goal_id: None,
+            clear_linked_goal: None,
+            indicators: Some(vec![complete]),
+            clear_tree: None,
+        }
+    );
+    assert_eq!(
+        updated["indicators"][0]["trigger"],
+        complete_wire["trigger"]
+    );
+    assert_eq!(
+        updated["indicators"][0]["evidence"],
+        complete_wire["evidence"]
+    );
+}
+
+#[test]
+fn incomplete_trigger_and_evidence_objects_are_refused_by_serde() {
+    let incomplete_trigger = serde_json::from_value::<EarlyWarningIndicator>(serde_json::json!({
+        "id": "ind-incomplete-trigger",
+        "label": "Incomplete trigger",
+        "trigger": {
+            "measure": "lead time",
+            "threshold": "> 16 weeks",
+            "review_at": "2027-01-15T12:00:00Z",
+            "owner": "procurement lead"
+        }
+    }));
+    assert!(
+        incomplete_trigger.is_err(),
+        "a trigger missing action must not deserialize: {incomplete_trigger:?}"
+    );
+
+    let incomplete_evidence = serde_json::from_value::<EarlyWarningIndicator>(serde_json::json!({
+        "id": "ind-incomplete-evidence",
+        "label": "Incomplete evidence",
+        "evidence": {
+            "confidence": "unknown",
+            "basis": "assumed",
+            "source_refs": [],
+            "discriminating_observation": "two reports above threshold"
+        }
+    }));
+    assert!(
+        incomplete_evidence.is_err(),
+        "evidence missing residual_risk must not deserialize: {incomplete_evidence:?}"
+    );
+}
+
+#[tokio::test]
+async fn scenario_project_update_rejects_invalid_trigger_review_at() {
+    let server = make_server();
+    let indicator: EarlyWarningIndicator = serde_json::from_value(serde_json::json!({
+        "id": "ind-bad-review",
+        "label": "Bad review timestamp",
+        "trigger": {
+            "measure": "lead time",
+            "threshold": "> 16 weeks",
+            "review_at": "next month",
+            "owner": "procurement lead",
+            "action": "review sourcing"
+        }
+    }))
+    .expect("the timestamp's format is validated by the tool, not serde");
+    let error = server
+        .scenario_project_update(Parameters(ProjectUpdateRequest {
+            project_id: "missing".into(),
+            linked_board_id: None,
+            clear_linked_board: None,
+            linked_goal_id: None,
+            clear_linked_goal: None,
+            indicators: Some(vec![indicator]),
+            clear_tree: None,
+        }))
+        .await
+        .expect_err("an invalid review_at must be rejected before project lookup");
+    assert_eq!(
+        error.kind,
+        hkask_types::McpErrorKind::InvalidArgument,
+        "{error:?}"
+    );
+    assert!(error.message.contains("review_at"), "{error:?}");
+    assert!(error.message.contains("RFC 3339"), "{error:?}");
+}
+
+#[tokio::test]
+async fn scenario_project_update_rejects_blank_trigger_required_strings() {
+    let server = make_server();
+    let indicator: EarlyWarningIndicator = serde_json::from_value(serde_json::json!({
+        "id": "ind-blank-owner",
+        "label": "Blank owner",
+        "trigger": {
+            "measure": "lead time",
+            "threshold": "> 16 weeks",
+            "review_at": "2027-01-15T12:00:00Z",
+            "owner": " ",
+            "action": "review sourcing"
+        }
+    }))
+    .expect("blank strings are validated by the tool, not serde");
+    let error = server
+        .scenario_project_update(Parameters(ProjectUpdateRequest {
+            project_id: "missing".into(),
+            linked_board_id: None,
+            clear_linked_board: None,
+            linked_goal_id: None,
+            clear_linked_goal: None,
+            indicators: Some(vec![indicator]),
+            clear_tree: None,
+        }))
+        .await
+        .expect_err("a blank trigger owner must be rejected before project lookup");
+    assert_eq!(
+        error.kind,
+        hkask_types::McpErrorKind::InvalidArgument,
+        "{error:?}"
+    );
+    assert!(error.message.contains("owner"), "{error:?}");
+    assert!(error.message.contains("non-empty"), "{error:?}");
+}
+
+#[tokio::test]
+async fn scenario_frame_document_rejects_blank_evidence_claim() {
+    let server = make_server();
+    let error = server
+        .scenario_frame_document(Parameters(FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: Some("blank-evidence-claim".into()),
+            answers: serde_json::from_value(serde_json::json!({
+                "evidence_ledger": [{
+                    "claim": " ",
+                    "source_refs": ["report"],
+                    "population_protocol": "monthly",
+                    "observed_at": "2026-12-01T00:00:00Z",
+                    "basis": "observed",
+                    "uncertainty": "one period",
+                    "confidence": "low",
+                    "conflicts": []
+                }]
+            }))
+            .expect("blank claim deserializes before validation"),
+        }))
+        .await
+        .expect_err("a blank evidence claim must be rejected");
+    assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
+    assert!(error.message.contains("claim"), "{error:?}");
+}
+
+#[tokio::test]
+async fn scenario_frame_document_rejects_empty_evidence_source_refs() {
+    let server = make_server();
+    let error = server
+        .scenario_frame_document(Parameters(FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: Some("empty-evidence-sources".into()),
+            answers: serde_json::from_value(serde_json::json!({
+                "evidence_ledger": [{
+                    "claim": "Supplier lead times are rising",
+                    "source_refs": [],
+                    "population_protocol": "monthly",
+                    "observed_at": "2026-12-01T00:00:00Z",
+                    "basis": "observed",
+                    "uncertainty": "one period",
+                    "confidence": "low",
+                    "conflicts": []
+                }]
+            }))
+            .expect("empty source refs deserialize before validation"),
+        }))
+        .await
+        .expect_err("empty evidence source refs must be rejected");
+    assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
+    assert!(error.message.contains("source_refs"), "{error:?}");
+}
+
+#[tokio::test]
+async fn scenario_frame_document_rejects_invalid_evidence_observed_at() {
+    let server = make_server();
+    let error = server
+        .scenario_frame_document(Parameters(FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: Some("invalid-evidence-time".into()),
+            answers: serde_json::from_value(serde_json::json!({
+                "evidence_ledger": [{
+                    "claim": "Supplier lead times are rising",
+                    "source_refs": ["report"],
+                    "population_protocol": "monthly",
+                    "observed_at": "yesterday",
+                    "basis": "observed",
+                    "uncertainty": "one period",
+                    "confidence": "low",
+                    "conflicts": []
+                }]
+            }))
+            .expect("invalid observed_at deserializes before validation"),
+        }))
+        .await
+        .expect_err("an invalid evidence observed_at must be rejected");
+    assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
+    assert!(error.message.contains("observed_at"), "{error:?}");
+    assert!(error.message.contains("RFC 3339"), "{error:?}");
+}
+
+#[tokio::test]
+async fn scenario_project_update_rejects_empty_trigger_source_refs() {
+    let server = make_server();
+    let indicator: EarlyWarningIndicator = serde_json::from_value(serde_json::json!({
+        "id": "ind-empty-sources",
+        "label": "Empty evidence sources",
+        "trigger": {
+            "measure": "lead time",
+            "threshold": "> 16 weeks",
+            "review_at": "2027-01-15T12:00:00Z",
+            "owner": "procurement lead",
+            "action": "review sourcing"
+        },
+        "evidence": {
+            "confidence": "unknown",
+            "basis": "assumed",
+            "source_refs": [],
+            "discriminating_observation": "two reports",
+            "residual_risk": "reporting lag"
+        }
+    }))
+    .expect("empty source refs deserialize before tool validation");
+    let error = server
+        .scenario_project_update(Parameters(ProjectUpdateRequest {
+            project_id: "missing".into(),
+            linked_board_id: None,
+            clear_linked_board: None,
+            linked_goal_id: None,
+            clear_linked_goal: None,
+            indicators: Some(vec![indicator]),
+            clear_tree: None,
+        }))
+        .await
+        .expect_err("empty trigger source refs must be rejected before project lookup");
+    assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
+    assert!(error.message.contains("source_refs"), "{error:?}");
+}
+
+#[tokio::test]
+async fn rendered_indicator_shape_merges_with_legacy_and_round_trips() {
+    let server = make_server();
+    let _ = invoke_tool!(
+        server,
+        scenario_frame_document,
+        FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: Some("merge-indicators".into()),
+            answers: Default::default(),
+        }
+    );
+    let keep: EarlyWarningIndicator = serde_json::from_value(serde_json::json!({
+        "id": "ind-keep",
+        "label": "Keep legacy",
+        "note": "retain this signpost"
+    }))
+    .expect("legacy indicator deserializes");
+    let old_shared: EarlyWarningIndicator = serde_json::from_value(serde_json::json!({
+        "id": "ind-shared",
+        "label": "Old shared label"
+    }))
+    .expect("shared legacy indicator deserializes");
+    let _ = invoke_tool!(
+        server,
+        scenario_project_update,
+        ProjectUpdateRequest {
+            project_id: "merge-indicators".into(),
+            linked_board_id: None,
+            clear_linked_board: None,
+            linked_goal_id: None,
+            clear_linked_goal: None,
+            indicators: Some(vec![keep.clone(), old_shared]),
+            clear_tree: None,
+        }
+    );
+
+    let rendered_shared: EarlyWarningIndicator = serde_json::from_value(serde_json::json!({
+        "id": "ind-shared",
+        "label": "New shared label",
+        "target_event_id": "evt-1",
+        "status": "watching",
+        "note": "rendered note",
+        "trigger": {
+            "measure": "lead time",
+            "threshold": "> 16 weeks",
+            "review_at": "2027-01-15T12:00:00Z",
+            "owner": "procurement",
+            "action": "review sourcing"
+        },
+        "evidence": {
+            "confidence": "unknown",
+            "basis": "assumed",
+            "source_refs": ["report"],
+            "discriminating_observation": "two reports",
+            "residual_risk": "reporting lag"
+        }
+    }))
+    .expect("the rendered wire shape deserializes without a mapping shim");
+    let rendered_new: EarlyWarningIndicator = serde_json::from_value(serde_json::json!({
+        "id": "ind-new",
+        "label": "New indicator"
+    }))
+    .expect("a new rendered indicator deserializes");
+
+    let updated = invoke_tool!(
+        server,
+        scenario_project_update,
+        ProjectUpdateRequest {
+            project_id: "merge-indicators".into(),
+            linked_board_id: None,
+            clear_linked_board: None,
+            linked_goal_id: None,
+            clear_linked_goal: None,
+            indicators: Some(vec![keep, rendered_shared, rendered_new]),
+            clear_tree: None,
+        }
+    );
+    let indicators = updated["indicators"]
+        .as_array()
+        .expect("updated indicators are an array");
+    assert_eq!(indicators.len(), 3, "legacy keep + replaced shared + new");
+    assert!(
+        indicators
+            .iter()
+            .any(|row| row["id"].as_str() == Some("ind-keep")),
+        "the unrelated legacy signpost must survive the merge: {updated}"
+    );
+    let shared = indicators
+        .iter()
+        .find(|row| row["id"].as_str() == Some("ind-shared"))
+        .expect("the shared indicator remains present");
+    assert_eq!(shared["label"], serde_json::json!("New shared label"));
+    assert_eq!(shared["target_event_id"], serde_json::json!("evt-1"));
+    assert_eq!(shared["trigger"]["measure"], serde_json::json!("lead time"));
+    assert!(
+        indicators
+            .iter()
+            .any(|row| row["id"].as_str() == Some("ind-new")),
+        "the new rendered indicator must persist: {updated}"
+    );
+
+    let detail = invoke_tool!(
+        server,
+        scenario_project_get,
+        ProjectGetRequest {
+            project_id: "merge-indicators".into(),
+        }
+    );
+    assert_eq!(
+        detail["indicators"], updated["indicators"],
+        "the public read-back must return the same merged wire objects"
     );
 }

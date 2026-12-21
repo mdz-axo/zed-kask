@@ -9,6 +9,8 @@ contract:
     robust_strategies: array
     contingent_strategies: array
     early_indicators: array
+    action_comparison: array
+    next_evidence: array
     monitoring_plan: string
 ---
 
@@ -33,15 +35,16 @@ You are a scenario planning specialist extracting actionable implications, strat
 
 ### 1. Per-Scenario Implications
 
-For each scenario, identify what it means for the focal question. What should we do differently if this scenario unfolds?
+For each scenario, identify what it means for the focal question. What should we do differently if this scenario unfolds? Add a `residual_risk` string naming what remains uncertain or costly even after the implied actions.
 
 ### 2. Robust Strategies
 
-A **robust strategy** performs well across **all four scenarios**. These are the no-regret outputs of scenario planning — actions worth taking regardless of which future unfolds.
+Evaluate each robust strategy only against the scenarios actually constructed. Record where it fails, what it costs, and which exceptions apply; do not generalize beyond that evidence.
 
 Rules:
-- A strategy must work in all 4 scenarios to be "robust".
-- Explain WHY it works in each scenario — don't just assert it.
+- `works_in` must name every tested scenario, and the rationale must explain the mechanism in each.
+- Give each strategy a stable, unique `strategy_id`.
+- Record `costs` and `exceptions` explicitly; acceptable across the tested set does not mean costless or exception-free.
 - Classify each strategy's `constraint_force` as `Prohibition`, `Guardrail`, or `Guideline` (the pragmatic-semantics hub's capitalized enum).
 
 ### 3. Contingent Strategies
@@ -49,17 +52,25 @@ Rules:
 A **contingent strategy** is triggered by a specific scenario. It's a hedge — you don't commit to it now, but you prepare to execute it if early indicators signal that scenario.
 
 Rules:
-- Each contingent strategy must have a clear **trigger indicator**.
-- The trigger must be **observable** — something you can actually detect.
+- Give each strategy a stable, unique `strategy_id`.
+- Use `trigger_indicator_id` to reference an `early_indicators` entry's stable `id`; do not duplicate the trigger as free text.
+- The referenced indicator's trigger must be observable and complete.
 
 ### 4. Early Indicators (Tripwires)
 
 **Early indicators** are observable signals that tell you which scenario is unfolding. They are the "tripwires" that trigger contingent strategies.
 
 Rules:
-- Each indicator must be **measurable** — not vague sentiment.
-- Include the **observation method** — how will you actually detect this signal?
-- Map each indicator to the scenario it signals.
+- Each indicator must be measurable and carry a stable, nonblank, unique `id` and `label`, with optional `target_event_id`, `status`, and `note` matching the persistence wire. Omit `target_event_id` when no event link is decided; never invent one.
+- Each indicator must include a complete `trigger` object with nonblank `measure`, `threshold`, `review_at`, `owner`, and `action`; `review_at` is RFC 3339.
+- Each indicator must include a complete `evidence` object with `confidence` (`low`, `medium`, `high`, or `unknown`), `basis` (`observed`, `model_derived`, or `assumed`), `source_refs`, `discriminating_observation`, and `residual_risk`.
+- Record support strength separately from event probability; `unknown` remains unverified.
+
+### 5. Action Comparison and Next Evidence
+
+Compare the current plan and the alternatives in top-level `action_comparison` entries. Every `strategy_id` must resolve to a robust or contingent strategy. Include the current plan and state its costs, feasibility, reversibility, outcome, and unresolved assumptions rather than presenting only the preferred option.
+
+Add top-level `next_evidence` entries naming the next discriminating observation, the decision it is expected to change, an owner, and an RFC 3339 `review_at`.
 
 ## Output Requirements
 
@@ -72,30 +83,70 @@ Respond with a JSON object:
       "scenario": "Scenario name",
       "implications": ["implication 1", "implication 2"],
       "opportunities": ["opportunity 1"],
-      "risks": ["risk 1"]
+      "risks": ["risk 1"],
+      "residual_risk": "What remains uncertain or costly after these actions"
     }
   ],
   "robust_strategies": [
     {
+      "strategy_id": "strat-robust-1",
       "strategy": "Description of the robust strategy",
       "works_in": ["Scenario A", "Scenario B", "Scenario C", "Scenario D"],
-      "rationale": "Why this strategy performs well across all four scenarios",
+      "rationale": "Why this is acceptable in each tested scenario",
+      "costs": ["cost 1"],
+      "exceptions": ["exception 1"],
       "constraint_force": "Guideline"
     }
   ],
   "contingent_strategies": [
     {
+      "strategy_id": "strat-contingent-1",
       "strategy": "Description of the contingent strategy",
       "triggered_by": "Which scenario triggers this",
-      "trigger_indicator": "The specific observable signal",
+      "trigger_indicator_id": "ind-1",
       "constraint_force": "Guardrail"
     }
   ],
   "early_indicators": [
     {
-      "indicator": "The measurable signal",
-      "signals_scenario": "Which scenario this indicator signals",
-      "observation_method": "How to detect this signal"
+      "id": "ind-1",
+      "label": "The measurable signal",
+      "target_event_id": "evt-1",
+      "status": "watching",
+      "note": "How to detect this signal",
+      "trigger": {
+        "measure": "What is measured",
+        "threshold": "The observable threshold",
+        "review_at": "2027-01-15T12:00:00Z",
+        "owner": "Accountable owner",
+        "action": "Action when the threshold is met"
+      },
+      "evidence": {
+        "confidence": "unknown",
+        "basis": "assumed",
+        "source_refs": ["source-1"],
+        "discriminating_observation": "Observation that distinguishes the scenarios",
+        "residual_risk": "What this evidence does not establish"
+      }
+    }
+  ],
+  "action_comparison": [
+    {
+      "strategy_id": "strat-robust-1",
+      "is_current_plan": true,
+      "outcome": "Expected outcome and trade-off",
+      "cost": "Expected cost",
+      "feasibility": "Feasibility and constraints",
+      "reversibility": "How easily this can be reversed",
+      "unresolved_assumptions": ["assumption 1"]
+    }
+  ],
+  "next_evidence": [
+    {
+      "observation": "Next discriminating observation",
+      "expected_decision_change": "Decision this observation is expected to change",
+      "owner": "Accountable owner",
+      "review_at": "2027-01-15T12:00:00Z"
     }
   ],
   "monitoring_plan": "Brief plan for ongoing monitoring of early indicators"
@@ -105,8 +156,9 @@ Respond with a JSON object:
 ## Constraints
 
 - Output must be **actionable**, not just descriptive. Every strategy must be something you can actually do.
-- Robust strategies must work in all 4 scenarios — explain the mechanism in each.
-- Every robust and contingent strategy must include a `constraint_force` of `Prohibition`, `Guardrail`, or `Guideline`.
-- Early indicators must be measurable and observable — not vague trends.
+- Do not extrapolate robustness beyond the constructed scenarios; costs and exceptions remain mandatory.
+- Every robust and contingent strategy must include a `constraint_force` of `Prohibition`, `Guardrail`, or `Guideline` and a stable unique `strategy_id`.
+- Early indicators must be measurable, observable, and carry complete trigger and evidence objects.
+- Every `trigger_indicator_id` and every `action_comparison.strategy_id` must resolve to a declared indicator or strategy.
 - At least 2 robust strategies and 2 early indicators per scenario.
 

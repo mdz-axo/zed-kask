@@ -41,6 +41,12 @@ thread_local! {
 }
 
 #[cfg(target_os = "linux")]
+thread_local! {
+    static SETTINGS_POPUP: RefCell<ardia_browser::ArdiaSettingsPopup> =
+        RefCell::new(ardia_browser::ArdiaSettingsPopup::default());
+}
+
+#[cfg(target_os = "linux")]
 struct Running {
     engine: Arc<linux::LinuxEngine>,
     host: Rc<host_loop::TableLoop>,
@@ -158,6 +164,9 @@ fn start_coordinator(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
 #[cfg(target_os = "linux")]
 fn pump_coordinator(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
     let report = coordinator.pump();
+    let mut settings_popup = SETTINGS_POPUP.with(|popup| std::mem::take(&mut *popup.borrow_mut()));
+    ardia_browser::pump_settings_open_effects(cx, coordinator, &mut settings_popup);
+    SETTINGS_POPUP.with(|popup| *popup.borrow_mut() = settings_popup);
     for window in report.refresh {
         let Some(handle) = coordinator.gpui_window(&window) else {
             continue;

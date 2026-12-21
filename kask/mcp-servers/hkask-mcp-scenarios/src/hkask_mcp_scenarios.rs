@@ -872,6 +872,58 @@ impl ScenariosServer {
                             ind.id
                         )));
                     }
+                    if let Some(trigger) = &ind.trigger {
+                        for (field, value) in [
+                            ("measure", trigger.measure.as_str()),
+                            ("threshold", trigger.threshold.as_str()),
+                            ("review_at", trigger.review_at.as_str()),
+                            ("owner", trigger.owner.as_str()),
+                            ("action", trigger.action.as_str()),
+                        ] {
+                            if value.trim().is_empty() {
+                                return Err(McpToolError::invalid_argument(format!(
+                                    "indicator '{}' trigger {field} must be non-empty",
+                                    ind.id
+                                )));
+                            }
+                        }
+                        if chrono::DateTime::parse_from_rfc3339(&trigger.review_at).is_err() {
+                            return Err(McpToolError::invalid_argument(format!(
+                                "indicator '{}' trigger review_at must be RFC 3339",
+                                ind.id
+                            )));
+                        }
+                    }
+                    if let Some(evidence) = &ind.evidence {
+                        for (field, value) in [
+                            (
+                                "discriminating_observation",
+                                evidence.discriminating_observation.as_str(),
+                            ),
+                            ("residual_risk", evidence.residual_risk.as_str()),
+                        ] {
+                            if value.trim().is_empty() {
+                                return Err(McpToolError::invalid_argument(format!(
+                                    "indicator '{}' evidence {field} must be non-empty",
+                                    ind.id
+                                )));
+                            }
+                        }
+                        if evidence.source_refs.is_empty() {
+                            return Err(McpToolError::invalid_argument(format!(
+                                "indicator '{}' evidence source_refs must be non-empty",
+                                ind.id
+                            )));
+                        }
+                        for source_ref in &evidence.source_refs {
+                            if source_ref.trim().is_empty() {
+                                return Err(McpToolError::invalid_argument(format!(
+                                    "indicator '{}' evidence source_refs must contain only non-empty references",
+                                    ind.id
+                                )));
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1159,6 +1211,8 @@ impl ScenariosServer {
                 operation
             };
 
+            let has_evidence_ledger = !document.evidence_ledger.is_empty();
+            let evidence_ledger = wire_value(document.evidence_ledger.clone())?;
             let output = serde_json::json!({
                 "subject": req.subject,
                 "project_id": project_id,
@@ -1197,6 +1251,10 @@ impl ScenariosServer {
                 ]
             });
 
+            let mut output = output;
+            if has_evidence_ledger {
+                output["framing_document"]["evidence_ledger"] = evidence_ledger;
+            }
             Ok(output)
         })
         .await

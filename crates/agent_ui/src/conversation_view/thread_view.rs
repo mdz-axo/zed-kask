@@ -6787,7 +6787,8 @@ impl ThreadView {
                     "Private inference: on — this thread runs only local models \
                      served by Zed's Ollama or llama.cpp provider; no request \
                      dispatches to a public provider while the mark is on.{provenance_fragment}{perimeter} \
-                     Click to allow public providers."
+                     Click to allow public providers and restore the current default model \
+                     when this thread has no usable selection."
                 )),
             )
         } else {
@@ -6796,7 +6797,8 @@ impl ThreadView {
                 Color::Muted,
                 SharedString::from(
                     "Private inference: off — click to restrict this thread to local \
-                     models served by Zed's Ollama or llama.cpp provider.",
+                     models served by Zed's Ollama or llama.cpp provider and clear any \
+                     non-local model and summarization model.",
                 ),
             )
         }
@@ -16272,6 +16274,12 @@ mod private_inference_toggle_tests {
             "the marked tooltip names the privacy boundary — the per-request \
              claim the gates enforce, transition-true for a mid-turn mark: {marked_text}"
         );
+        assert!(
+            marked_text.contains(
+                "restore the current default model when this thread has no usable selection"
+            ),
+            "the marked tooltip discloses policy B default restoration: {marked_text}"
+        );
         // F5: the perimeter's disabled-server set surfaces on the marked
         // tooltip — every server named, and the policy field that owns it.
         assert!(
@@ -16302,6 +16310,10 @@ mod private_inference_toggle_tests {
         assert!(
             unmarked_text.contains("Ollama or llama.cpp"),
             "the unmarked tooltip names the providers that serve it: {unmarked_text}"
+        );
+        assert!(
+            unmarked_text.contains("clear any non-local model and summarization model"),
+            "the unmarked tooltip discloses what marking clears: {unmarked_text}"
         );
         assert!(
             !unmarked_text.contains("Tools off"),

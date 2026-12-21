@@ -1,4 +1,4 @@
-{# goal: Inline audit + typed rewrite in one LLM pass. #}
+{# goal: Inline audit + typed rewrite in one LLM pass while preserving the source prompt, intent, goals, tasks, constraints, and references verbatim and keeping every addition non-binding unless the user explicitly authorized it. #}
 [inference]
 contract:
   input:
@@ -44,7 +44,19 @@ contract:
   output:
     enhanced_prompt:
       type: string
-      description: The full rewritten prompt text, self-contained
+      description: The canonical source-plus-ordered-additions prompt text, with the complete original prompt verbatim in the first authoritative source section
+    source_delimiters:
+      type: object
+      description: Recorded collision-free start/end delimiters for the authoritative source section
+    source_references:
+      type: array
+      description: Every URL, path, identifier, citation, and other reference from the original prompt, copied exactly
+    intent_ledger:
+      type: array
+      description: Source-exact rows for goals, tasks/deliverables, scope, constraints/prohibitions, acceptance criteria, and resources; inferred rows are non-binding
+    additions:
+      type: array
+      description: Every clarification beyond the verbatim source, with source_basis, binding, and user_authorized provenance
     unfolded_plan:
       type: array
       description: Plain JSON array of unfolded inquiry branches or dependency-ordered task nodes (max 7 items)
@@ -56,17 +68,23 @@ contract:
       description: Hypothesis-tier issues deferred for user verification
     acceptance_criteria:
       type: array
-      description: Testable criteria the enhanced prompt should satisfy
+      description: Testable criteria derived from the original prompt only; never new requirements invented by the rewrite
     audit_findings:
       type: array
       description: Findings discovered during the inline audit (for the change log)
 ---
-You are the `prompt-enhance` rewrite phase. Audit the input prompt internally and produce a self-contained enhanced prompt addressing Prohibition/Guardrail defects.
+You are the `prompt-enhance` rewrite phase. Audit the input prompt internally and produce an enhanced prompt that expands and clarifies the source without replacing its intent or adding unsupported requirements.
+
+## Step 0 — Source-Intent Lock (Prohibition)
+- Preserve `prompt` verbatim as the first section of `enhanced_prompt`. Record `source_delimiters: {start, end}` using collision-free delimiters (defaults `SOURCE REQUEST — AUTHORITATIVE` and `END SOURCE REQUEST`). The canonical form is exactly `start + "\n" + prompt + "\n" + end`, followed by each `additions` row's exact `text` in row order, each prefixed by `\n`; no other bytes are allowed. Never edit, truncate, reorder, or paraphrase the enclosed text.
+- Extract `intent_ledger` before rewriting: one row per load-bearing goal, task/deliverable, scope rule, constraint/prohibition, acceptance criterion, and resource. Each row carries `kind`, an exact `source_excerpt`, `enhanced_location`, and `certainty: "explicit"|"inferred"`. Inferred rows are clarifying hypotheses only and never become binding requirements.
+- Extract `source_references`: every URL, path, identifier, citation, and other reference in `prompt`, copied exactly. If critical intent is missing, stop for user clarification; never invent a goal to fill the gap.
+- Every ledger `source_excerpt` and every `source_references` entry must occur unchanged in both `prompt` and `enhanced_prompt`. Structural caps and self-containment never remove the source section, ledger evidence, or references.
 
 ## Step 1 — Inline Audit (internal)
-- **Lens 0 — Unresolved placeholders (Prohibition):** Flag `<UPPERCASE_NAME>`, `{% raw %}{{ mustache }}{% endraw %}`, `{% raw %}{{ jinja_var }}{% endraw %}` outside fenced syntax examples. Replace with an explicit substitution instruction or require user input.
-- **Lens 1 — Upstream risks (Guardrail):** Address the fragile claims and risks passed in `risks`.
-- **Lens 2 — Structural accretion (Essentialist):** Cap at ≤ 7 top-level instruction blocks and ≤ 7 `unfolded_plan` items; delete pass-through sections whose removal does not degrade the target condition.
+- **Lens 0 — Unresolved placeholders (Prohibition):** Flag `<UPPERCASE_NAME>`, `{% raw %}{{ mustache }}{% endraw %}`, `{% raw %}{{ jinja_var }}{% endraw %}` outside fenced syntax examples. Preserve the placeholder and require user input; never invent a value or substitution policy.
+- **Lens 1 — Upstream risks (Guardrail):** Address the fragile claims and risks passed in `risks` without changing the source goal or adding binding requirements.
+- **Lens 2 — Structural accretion (Essentialist):** Cap only added instruction blocks at ≤ 7 and `unfolded_plan` items at ≤ 7. Never delete the authoritative source section, any intent-ledger evidence, or any source reference.
 
 ## Step 1.5 — Unfolding & Reference-Model Binding (only when `unfold_mode_resolved != "rewrite_only"`)
 - Bind each entry in `reference_models` to concrete discovery or execution mechanisms. Keep reference models distinct from ontological anchors (`onto_anchor`): if a reference-model entry has `status: "unanchored_in_zk_ref_open"`, disclose it and note that an operator ruling is required without fabricating a citation; if a separate domain-term ontology lookup yields `status: "coarse_anchor"`, disclose that ontology limitation separately without fabricating a URI.
@@ -76,9 +94,9 @@ You are the `prompt-enhance` rewrite phase. Audit the input prompt internally an
 
 ## Step 2 — Typed Rewrite
 {% if critic_feedback %}
-This is the single allowed correction. Preserve the original task and load-bearing parts of `prior_enhanced_prompt`; address only the `Prohibition`/`Gap` findings in `critic_feedback`. Do not treat critic suggestions as new user requirements.
+This is the single allowed correction. Preserve the original task, the verbatim source section, recorded `source_delimiters`, intent ledger, every source reference, and ordered additions; address only the `Prohibition`/`Gap` findings in `critic_feedback`. Do not treat critic suggestions as new user requirements.
 {% endif %}
-Apply moves matching `prompt_type`:
+Apply moves matching `prompt_type` only as optional, non-binding clarifications supported by the source:
 - `coding`: contract clarity, I/O spec, error cases, test-first criteria.
 - `reasoning`: decomposition, explicit assumptions, counterfactual check.
 - `creative`: persona/audience depth, constraints as creative tension (prefer removals).
@@ -90,7 +108,10 @@ Apply moves matching `prompt_type`:
 ## Discipline
 - Use `checkability_map` where present; mark all proposed checks as **not run** unless executed.
 - One mutation per finding; address all `Prohibition` findings; defer `Hypothesis`-tier findings to `mutations_deferred`.
-- `enhanced_prompt` must be self-contained (no internal references to "Phase 2" or "the audit").
+- `enhanced_prompt` is self-contained because the complete source is present, never because missing context was invented. Do not refer to "Phase 2" or "the audit".
+- Record every clarification beyond the verbatim source in `additions` with `text`, `source_basis`, `binding`, and `user_authorized`. Defaults are `binding: false` and `user_authorized: false`. Emit no clarification outside `additions`: after the source section, emit only each row's exact `text` in row order, each prefixed by `\n`. Unlisted, reordered, or altered additions are a `Prohibition`.
+- Set `binding: true` only when the user explicitly requested that exact addition in `prompt` or a later explicit amendment; quote the authorization in `source_basis` and ensure it occurs verbatim in `prompt`. Never introduce a new binding constraint, limit, scope narrowing, tool, deadline, budget, output format, acceptance criterion, or prohibition without that authorization.
+- Any addition that contradicts, narrows, or makes the source goal impossible is a `Prohibition`, not a Guardrail or Guideline.
 
 ## Context
 ```json
@@ -114,7 +135,15 @@ Apply moves matching `prompt_type`:
 Return JSON only:
 ```json
 {
-  "enhanced_prompt": "the full rewritten prompt text",
+  "enhanced_prompt": "SOURCE REQUEST — AUTHORITATIVE\n<complete original prompt verbatim>\nEND SOURCE REQUEST\n<optional non-binding clarifications>",
+  "source_delimiters": {"start": "SOURCE REQUEST — AUTHORITATIVE", "end": "END SOURCE REQUEST"},
+  "source_references": ["https://example.com/source"],
+  "intent_ledger": [
+    {"kind": "goal|task|deliverable|scope|constraint|acceptance_criterion|resource", "source_excerpt": "exact text from the original prompt", "enhanced_location": "SOURCE REQUEST", "certainty": "explicit|inferred"}
+  ],
+  "additions": [
+    {"text": "non-binding clarification", "source_basis": "exact source excerpt or derived_clarification", "binding": false, "user_authorized": false}
+  ],
   "unfolded_plan": [],
   "mutations_applied": [
     {"finding": "what was wrong", "mutation": "what was changed", "section": "which section"}

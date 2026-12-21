@@ -7,21 +7,25 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use anyhow::{Context as _, anyhow};
+
 mod murmur;
 
 #[cfg(target_os = "linux")]
 use ardia_app::coordinator::AppCoordinator;
+use ardia_app::coordinator::SettingsOpenEffect;
 use ardia_engine::{BrowserEngine, EngineTabId};
-use ardia_state::WindowId;
+use ardia_state::{Action, WindowId, windows::WindowKind};
+use ardia_ui::window::browser_window::BrowserWindowViewEvent;
 use ardia_ui::{BrowserWindowView, UiHost};
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Element, Entity, EventEmitter, FocusHandle,
-    Focusable, Global, GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement,
-    LayoutId, ParentElement as _, Pixels, Refineable as _, Render, SharedString, Style,
-    StyleRefinement, Styled, Window, actions, div,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Element, Entity,
+    EventEmitter, FocusHandle, Focusable, Global, GlobalElementId, InspectorElementId,
+    InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, Refineable as _,
+    Render, SharedString, Style, StyleRefinement, Styled, Window, actions, div,
 };
 use ui::IconName;
-use workspace::{Item, Workspace};
+use workspace::{Item, Workspace, item::ItemEvent};
 
 actions!(
     ardia_browser,
@@ -64,6 +68,39 @@ impl ArdiaBrowserHost {
         self
     }
 
+    fn for_panel(&self, cx: &mut App) -> anyhow::Result<Self> {
+        if self
+            .host
+            .store()
+            .snapshot()
+            .window(self.window_id.as_str())
+            .is_some()
+        {
+            return Ok(self.clone());
+        }
+        let window_id = self
+            .host
+            .store()
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: Some("https://example.com".into()),
+                frame: None,
+            })
+            .context("opening a fresh Ardia window")?
+            .window
+            .ok_or_else(|| anyhow!("the fresh Ardia window had no window ID"))?;
+        let fresh = Self {
+            host: self.host.clone(),
+            window_id,
+            engine: self.engine.clone(),
+            #[cfg(target_os = "linux")]
+            coordinator: self.coordinator.clone(),
+        };
+        cx.set_global(fresh.clone());
+        Ok(fresh)
+    }
+
     fn page_target(&self, tab_id: &str) -> Option<(String, String, EngineTabId)> {
         let state = self.host.store().snapshot();
         let tab = state.tab(tab_id)?;
@@ -87,6 +124,56 @@ pub fn browser_host(cx: &App) -> Option<&ArdiaBrowserHost> {
     cx.try_global::<ArdiaBrowserHost>()
 }
 
+/// Owns the native Ardia settings popup associated with an embedded browser host.
+#[derive(Default)]
+pub struct ArdiaSettingsPopup {
+    window: Option<AnyWindowHandle>,
+}
+
+impl ArdiaSettingsPopup {
+    /// Opens or focuses Ardia's settings window, preserving any deep-link destination.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Ardia cannot open the settings window.
+    pub fn handle_open_effect(
+        &mut self,
+        destination: SettingsOpenEffect,
+        host: Arc<dyn UiHost>,
+        cx: &mut App,
+    ) -> anyhow::Result<()> {
+        if let Some(destination) = destination {
+            ardia_ui::settings::request(destination, cx);
+        }
+        self.open_or_focus(host, cx)
+    }
+
+    fn open_or_focus(&mut self, host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result<()> {
+        if let Some(handle) = self.window.take()
+            && ardia_ui::bring_forward_utility(handle, true, cx)
+        {
+            self.window = Some(handle);
+            return Ok(());
+        }
+        self.window = Some(ardia_ui::open_settings_window(host, cx)?);
+        Ok(())
+    }
+}
+
+/// Routes queued settings-open requests to the native popup owned by `popup`.
+#[cfg(target_os = "linux")]
+pub fn pump_settings_open_effects(
+    cx: &mut App,
+    coordinator: &Arc<AppCoordinator>,
+    popup: &mut ArdiaSettingsPopup,
+) {
+    for destination in coordinator.take_settings_open_effects() {
+        if let Err(problem) = popup.handle_open_effect(destination, coordinator.clone(), cx) {
+            log::error!("could not open Ardia settings: {problem:#}");
+        }
+    }
+}
+
 /// Status-bar button for opening or focusing the Ardia browser panel.
 pub type ArdiaBrowserPanelButton = hkask_panel_ui::PanelToggleButton<OpenArdiaBrowser>;
 
@@ -101,10 +188,16 @@ pub fn panel_button() -> ArdiaBrowserPanelButton {
     )
 }
 
+enum BrowserContent {
+    Ready(Entity<BrowserWindowView>),
+    Unavailable(SharedString),
+}
+
 /// A GPUI view that hosts Ardia's browser chrome and page content.
 pub struct ArdiaBrowserView {
-    browser: Entity<BrowserWindowView>,
+    content: BrowserContent,
     focus_handle: FocusHandle,
+    window_id: WindowId,
 }
 
 impl ArdiaBrowserView {
@@ -115,22 +208,39 @@ impl ArdiaBrowserView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // Register the containing window, not a standalone BrowserWindowView root: the
-        // coordinator uses this mapping to release tab startup and route refreshes.
+        // Register the containing window for engine startup and refreshes, but construct
+        // the view in embedded mode so Ardia-window loss closes only this panel item.
         host.register_gpui_window(window_id.clone(), window.window_handle());
-        let browser = cx.new(|cx| BrowserWindowView::new(host, window_id, window, cx));
+        let browser =
+            cx.new(|cx| BrowserWindowView::new_embedded(host, window_id.clone(), window, cx));
+        cx.subscribe(&browser, |_, _, event, cx| match event {
+            BrowserWindowViewEvent::Close => cx.emit(ItemEvent::CloseItem),
+        })
+        .detach();
         Self {
-            browser,
+            content: BrowserContent::Ready(browser),
             focus_handle: cx.focus_handle(),
+            window_id,
         }
     }
 
-    pub fn browser(&self) -> &Entity<BrowserWindowView> {
-        &self.browser
+    fn unavailable(window_id: WindowId, message: SharedString, cx: &mut Context<Self>) -> Self {
+        Self {
+            content: BrowserContent::Unavailable(message),
+            focus_handle: cx.focus_handle(),
+            window_id,
+        }
+    }
+
+    pub fn browser(&self) -> Option<&Entity<BrowserWindowView>> {
+        match &self.content {
+            BrowserContent::Ready(browser) => Some(browser),
+            BrowserContent::Unavailable(_) => None,
+        }
     }
 }
 
-// Mirrors Ardia shell's private app_window_surface; vendor/ardia stays unchanged.
+// Mirrors Ardia shell's private app_window_surface for native page attachment.
 #[cfg(target_os = "linux")]
 fn app_window_surface(
     window: &mut Window,
@@ -167,20 +277,22 @@ fn install_browser_window_lifecycle(
     let Some(coordinator) = host.coordinator.clone() else {
         return;
     };
-    let window_id = host.window_id.clone();
-    cx.observe_new::<ArdiaBrowserView>(move |_, window, _| {
+    cx.observe_new::<ArdiaBrowserView>(move |view, window, _| {
+        if !matches!(&view.content, BrowserContent::Ready(_)) {
+            return;
+        }
         let Some(window) = window else {
             return;
         };
         let Some((native, content)) = surface(window) else {
             return;
         };
-        coordinator.attach_app_window(&window_id, native, content);
+        coordinator.attach_app_window(&view.window_id, native, content);
     })
     .detach();
 }
 
-impl EventEmitter<()> for ArdiaBrowserView {}
+impl EventEmitter<ItemEvent> for ArdiaBrowserView {}
 
 impl Focusable for ArdiaBrowserView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -189,10 +301,14 @@ impl Focusable for ArdiaBrowserView {
 }
 
 impl Item for ArdiaBrowserView {
-    type Event = ();
+    type Event = ItemEvent;
 
     fn tab_content_text(&self, _detail: usize, _cx: &App) -> SharedString {
         "Browser".into()
+    }
+
+    fn to_item_events(event: &Self::Event, f: &mut dyn FnMut(ItemEvent)) {
+        f(*event);
     }
 }
 
@@ -274,12 +390,21 @@ impl Element for BrowserElement {
 
 impl Render for ArdiaBrowserView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .relative()
-            .debug_selector(|| "ardia-browser-panel-content".into())
-            .overflow_hidden()
-            .child(BrowserElement::new(self.browser.clone()).size_full())
+        match &self.content {
+            BrowserContent::Ready(browser) => div()
+                .size_full()
+                .relative()
+                .debug_selector(|| "ardia-browser-panel-content".into())
+                .overflow_hidden()
+                .child(BrowserElement::new(browser.clone()).size_full())
+                .into_any_element(),
+            BrowserContent::Unavailable(message) => div()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .child(message.clone())
+                .into_any_element(),
+        }
     }
 }
 
@@ -296,12 +421,20 @@ pub fn init(cx: &mut App) {
     cx.set_global(ArdiaBrowserRegistered);
     #[cfg(target_os = "linux")]
     install_browser_window_lifecycle(cx, &host, app_window_surface);
-    let ui_host = host.host.clone();
-    let window_id = host.window_id.clone();
+    let unavailable_window_id = host.window_id.clone();
     hkask_panel_ui::register_center_panel_actions::<ArdiaBrowserView, OpenArdiaBrowser, ToggleFocus>(
         cx,
         move |_workspace, window, cx| {
-            cx.new(|cx| ArdiaBrowserView::new(ui_host.clone(), window_id.clone(), window, cx))
+            let Some(host) = browser_host(cx).cloned() else {
+                return cx.new(|cx| {
+                    ArdiaBrowserView::unavailable(
+                        unavailable_window_id.clone(),
+                        "Browser unavailable: the browser host is gone".into(),
+                        cx,
+                    )
+                });
+            };
+            build_browser_view(&host, window, cx)
         },
     );
     let auto_opened = Rc::new(Cell::new(false));
@@ -360,22 +493,27 @@ fn register_murmur_toolbar(cx: &mut App) {
     );
 }
 
+fn build_browser_view(
+    host: &ArdiaBrowserHost,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> Entity<ArdiaBrowserView> {
+    cx.new(|cx| match host.for_panel(cx) {
+        Ok(host) => ArdiaBrowserView::new(host.host, host.window_id, window, cx),
+        Err(error) => ArdiaBrowserView::unavailable(
+            host.window_id.clone(),
+            format!("Browser unavailable: {error:#}").into(),
+            cx,
+        ),
+    })
+}
+
 fn open_browser(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
     let Some(host) = browser_host(cx).cloned() else {
         return;
     };
-    let view = cx.new(|cx| ArdiaBrowserView::new(host.host, host.window_id, window, cx));
+    let view = build_browser_view(&host, window, cx);
     workspace.add_item_to_active_pane(Box::new(view), None, true, window, cx);
-}
-
-/// Convenience constructor for embedding Ardia's browser view in a GPUI entity.
-pub fn browser_view(
-    host: Arc<dyn UiHost>,
-    window_id: WindowId,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<ArdiaBrowserView> {
-    cx.new(|cx| ArdiaBrowserView::new(host, window_id, window, cx))
 }
 
 #[cfg(test)]
@@ -459,6 +597,15 @@ mod tests {
         (host, window_id, engine)
     }
 
+    fn init_settings_test(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            ardia_ui::bind_global_keybindings(cx);
+            let settings_store = settings::SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+        });
+    }
+
     fn test_slot_host() -> (Arc<MockUiHost>, WindowId, Arc<dyn BrowserEngine>) {
         let (coordinator, window_id, engine) = test_host();
         coordinator
@@ -487,6 +634,74 @@ mod tests {
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
         });
+    }
+
+    #[gpui::test]
+    fn settings_popup_reuse_close_and_reopen_preserve_the_browser_window(cx: &mut TestAppContext) {
+        init_settings_test(cx);
+        let (host, window_id, _engine) = test_host();
+        let (browser, cx) = cx.add_window_view(|window, cx| {
+            ArdiaBrowserView::new(host.clone(), window_id, window, cx)
+        });
+        let mut popup = ArdiaSettingsPopup::default();
+
+        cx.update(|_, cx| popup.handle_open_effect(None, host.clone(), cx))
+            .expect("open the settings popup");
+        cx.run_until_parked();
+        assert_eq!(cx.cx.windows().len(), 2);
+        let first_popup = popup.window.expect("the first popup").window_id();
+
+        cx.update(|_, cx| popup.handle_open_effect(None, host.clone(), cx))
+            .expect("focus the existing settings popup");
+        cx.run_until_parked();
+        assert_eq!(cx.cx.windows().len(), 2);
+        assert_eq!(
+            popup.window.expect("the reused popup").window_id(),
+            first_popup
+        );
+
+        cx.update(|_, cx| {
+            popup
+                .window
+                .take()
+                .expect("the popup to close")
+                .update(cx, |_, window, _| window.remove_window())
+        })
+        .expect("close only the settings popup");
+        cx.run_until_parked();
+        assert_eq!(cx.cx.windows().len(), 1);
+        browser.read_with(cx, |view, _| assert!(view.browser().is_some()));
+
+        cx.update(|_, cx| popup.handle_open_effect(None, host.clone(), cx))
+            .expect("reopen the settings popup");
+        cx.run_until_parked();
+        assert_eq!(cx.cx.windows().len(), 2);
+        assert_ne!(
+            popup.window.expect("the replacement popup").window_id(),
+            first_popup
+        );
+    }
+
+    #[gpui::test]
+    fn coordinator_settings_open_effect_reaches_the_native_popup(cx: &mut TestAppContext) {
+        init_settings_test(cx);
+        let (store, window_id) = test_store();
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::new());
+        let coordinator = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        let (browser, cx) = cx.add_window_view(|window, cx| {
+            ArdiaBrowserView::new(coordinator.clone(), window_id, window, cx)
+        });
+        let mut popup = ArdiaSettingsPopup::default();
+        coordinator
+            .run_command("openSettings", None)
+            .expect("queue the settings-open effect");
+
+        cx.update(|_, cx| pump_settings_open_effects(cx, &coordinator, &mut popup));
+        cx.run_until_parked();
+
+        assert_eq!(cx.cx.windows().len(), 2);
+        assert!(coordinator.take_settings_open_effects().is_empty());
+        browser.read_with(cx, |view, _| assert!(view.browser().is_some()));
     }
 
     #[gpui::test]
@@ -657,6 +872,104 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn ardia_window_close_and_reopen_preserve_the_containing_window(cx: &mut TestAppContext) {
+        let (host, window_id, engine) = test_host();
+        let store = host.store().clone();
+        cx.update(|cx| {
+            let settings_store = settings::SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            cx.set_global(ArdiaBrowserHost::new(host, window_id.clone(), engine));
+            init(cx);
+        });
+        let fake_fs = fs::FakeFs::new(cx.executor());
+        let project = project::Project::test(fake_fs, [], cx).await;
+        let window = cx.add_window(|window, cx| MultiWorkspace::test_new(project, window, cx));
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        let workspace = window
+            .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
+            .expect("inner workspace");
+        cx.run_until_parked();
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            let welcome = cx.new(|cx| {
+                workspace::welcome::WelcomePage::new(workspace.weak_handle(), false, window, cx)
+            });
+            workspace.add_item_to_active_pane(Box::new(welcome), None, true, window, cx);
+        });
+        assert_eq!(
+            workspace.read_with(cx, |workspace, cx| workspace
+                .items_of_type::<ArdiaBrowserView>(cx)
+                .count()),
+            1
+        );
+
+        store
+            .dispatch(Action::CloseWindow {
+                window: window_id.clone(),
+            })
+            .expect("close the Ardia window");
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.cx.windows().len(),
+            1,
+            "closing the Ardia window must not close the containing Zed window"
+        );
+        workspace.read_with(cx, |workspace, cx| {
+            assert_eq!(workspace.items_of_type::<ArdiaBrowserView>(cx).count(), 0);
+        });
+
+        cx.dispatch_action(OpenArdiaBrowser);
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.cx.windows().len(),
+            1,
+            "reopening Browser must not close the containing Zed window"
+        );
+        workspace.read_with(cx, |workspace, cx| {
+            assert_eq!(workspace.items_of_type::<ArdiaBrowserView>(cx).count(), 1);
+        });
+        let snapshot = store.snapshot();
+        assert!(snapshot.window(window_id.as_str()).is_none());
+        assert_eq!(snapshot.window_order.len(), 1);
+        let replacement_window_id = snapshot.window_order[0].clone();
+        assert_ne!(replacement_window_id, window_id);
+
+        let close = workspace.update_in(cx, |workspace, window, cx| {
+            workspace.active_pane().update(cx, |pane, cx| {
+                pane.close_active_item(&workspace::CloseActiveItem::default(), window, cx)
+            })
+        });
+        close.await.expect("close only the browser panel item");
+        cx.run_until_parked();
+
+        workspace.read_with(cx, |workspace, cx| {
+            assert_eq!(workspace.items_of_type::<ArdiaBrowserView>(cx).count(), 0);
+        });
+        assert_eq!(
+            store.snapshot().window_order.to_vec(),
+            vec![replacement_window_id.clone()],
+            "closing the panel item must not close its Ardia window"
+        );
+
+        cx.dispatch_action(OpenArdiaBrowser);
+        cx.run_until_parked();
+
+        workspace.read_with(cx, |workspace, cx| {
+            assert_eq!(workspace.items_of_type::<ArdiaBrowserView>(cx).count(), 1);
+        });
+        let snapshot = store.snapshot();
+        assert_eq!(
+            snapshot.window_order.to_vec(),
+            vec![replacement_window_id.clone()],
+            "reopening the panel must reuse the replacement Ardia window"
+        );
+        assert!(snapshot.window(replacement_window_id.as_str()).is_some());
+    }
+
+    #[gpui::test]
     async fn toggle_focus_does_not_create_browser_item(cx: &mut TestAppContext) {
         let (host, window_id, engine) = test_host();
         cx.update(|cx| {
@@ -720,6 +1033,7 @@ mod tests {
         });
         let layout = browser.read_with(cx, |view, cx| {
             view.browser()
+                .expect("browser content")
                 .read(cx)
                 .chrome_layout()
                 .expect("computed browser layout")
@@ -784,9 +1098,48 @@ mod tests {
         );
     }
 
+    fn assert_native_page_hit_test(
+        cx: &mut VisualTestContext,
+        window: gpui::AnyWindowHandle,
+    ) -> gpui::NativeViewId {
+        let page = cx.debug_bounds("page").expect("rendered Ardia page");
+        let center = page.center();
+        let region_takes = cx.update(|window, _| window.native_view_input_region_takes(center));
+        assert!(
+            region_takes,
+            "the native input region must take input at the rendered page center {center:?}"
+        );
+
+        let native_id = cx
+            .cx
+            .hit_test_native_view(window, center)
+            .expect("the native page must receive input at its rendered center");
+        let outside = gpui::point(gpui::px(1.0), gpui::px(1.0));
+        assert!(
+            cx.cx.hit_test_native_view(window, outside).is_none(),
+            "input outside the panel must not reach the native page at {outside:?}"
+        );
+        native_id
+    }
+
     #[gpui::test]
-    async fn browser_layout_tracks_center_pane_bounds_across_resizes(cx: &mut TestAppContext) {
+    async fn browser_layout_and_native_hit_testing_track_center_pane_bounds_across_resizes(
+        cx: &mut TestAppContext,
+    ) {
         let (host, window_id, engine) = test_slot_host();
+        let tab = host
+            .store()
+            .snapshot()
+            .active_tab(window_id.as_str())
+            .expect("an active tab")
+            .id
+            .clone();
+        let raw = std::ptr::NonNull::<u32>::dangling().as_ptr() as usize;
+        host.set_native_views(
+            tab,
+            Some(ardia_engine::NativeViewHandle(raw as *mut std::ffi::c_void)),
+            None,
+        );
         cx.update(|cx| {
             let settings_store = settings::SettingsStore::test(cx);
             cx.set_global(settings_store);
@@ -806,6 +1159,24 @@ mod tests {
         let workspace = window
             .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
             .expect("inner workspace");
+        let native_id = assert_native_page_hit_test(cx, window.into());
+        let page_center = cx
+            .debug_bounds("page")
+            .expect("rendered Ardia page")
+            .center();
+        cx.simulate_event(gpui::FileDropEvent::Entered {
+            position: page_center,
+            paths: gpui::ExternalPaths::default(),
+        });
+        assert!(
+            cx.cx
+                .hit_test_native_view(window.into(), page_center)
+                .is_none(),
+            "the active drop target must cover the native page during a drag"
+        );
+        cx.simulate_event(gpui::FileDropEvent::Exited);
+        assert_eq!(assert_native_page_hit_test(cx, window.into()), native_id);
+
         let browser_pane = workspace.update_in(cx, |workspace, window, cx| {
             let original_pane = workspace.active_pane().clone();
             workspace.split_and_move(original_pane, workspace::SplitDirection::Right, window, cx);
@@ -823,10 +1194,12 @@ mod tests {
         });
         cx.run_until_parked();
         assert_browser_layout_bounds(cx, &workspace, &browser_pane, &host);
+        assert_eq!(assert_native_page_hit_test(cx, window.into()), native_id);
 
         cx.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(700.0)));
         cx.run_until_parked();
         assert_browser_layout_bounds(cx, &workspace, &browser_pane, &host);
+        assert_eq!(assert_native_page_hit_test(cx, window.into()), native_id);
 
         let viewport = cx.update(|window, _| window.viewport_size());
         assert_eq!(viewport, gpui::size(gpui::px(900.0), gpui::px(700.0)));

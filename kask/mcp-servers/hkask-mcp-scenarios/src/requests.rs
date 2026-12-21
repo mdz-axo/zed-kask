@@ -3,7 +3,9 @@ use hkask_types::tool_schema::optional_string_enum;
 use schemars::{JsonSchema, json_schema};
 use serde::Deserialize;
 
-use crate::types::{EarlyWarningIndicator, Perspective, ScenarioEvent, SubQuestion};
+use crate::types::{
+    EarlyWarningIndicator, Perspective, ScenarioEvent, ScenarioEvidenceEntry, SubQuestion,
+};
 
 // ── Closed vocabularies ─────────────────────────────────────────────────────
 // One list per vocabulary: the schema enumerates it and the refusal names it.
@@ -109,6 +111,8 @@ pub struct FramingAnswers {
     pub constraints: Vec<String>,
     pub surfaced_assumptions: Vec<String>,
     pub exploration_prompts: Vec<String>,
+    #[serde(default)]
+    pub evidence_ledger: Vec<ScenarioEvidenceEntry>,
 }
 
 fn max_events_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {

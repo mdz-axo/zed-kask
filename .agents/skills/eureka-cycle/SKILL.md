@@ -82,7 +82,7 @@ itself; it routes to the owners and carries the cycle's memory.
 | --- | --- | --- | --- |
 | 1 | ORIENT — board + registry + lineage + curator reads | D | the kanban and experimentation servers |
 | 2 | ROUTE — research-resolvable / experiment-requiring / forecasting | P:propose-verify | the PI's confirmation at the funding gate |
-| 3 | GENERATE — recall-cited fanout | P:propose-verify | the triage brief's grounding check |
+| 3 | GENERATE — recall-cited fanout | P:propose-verify; D:EU-G | the triage brief's grounding check + `lisp_eval` EU-G (provenance shape only) |
 | 4 | FUNDING GATE — the PI chairs | human chair | the gate for steps 2-3; the board's `ready` state |
 | 5 | FRAME (the handoff) — route each funded candidate to its owning lifecycle: scientific → `hypothesis-testing` (its pipeline runs hypothesis-framer → falsifiability → experimental-design), artifact → `self-improvement`, research-resolvable → the research-run path | P:propose-verify | the funded-kind confirmation at the funding gate; the delegated lifecycle's own gates (`falsifiability-admit`, the declare boundary) apply downstream — this loop never runs them |
 | 6 | DECLARE + SEAL — the registry's contract path | D | schema validation, SHA-256 fingerprint, headroom |
@@ -111,11 +111,25 @@ itself; it routes to the owners and carries the cycle's memory.
    resolution lands as a card comment when it resolves (the forecasting
    lifecycle owns the resolution; this loop never scores it).
 3. **GENERATE.** Render `eureka-cycle/eureka-generate` with the copyable
-   context below. Every candidate cites at least one prior artifact; when the
-   question's lineage is empty, the source signals ride `prior_context` and the
-   brief states the empty context explicitly (the citation requirement never
-   silently drops all candidates). Include one recombination candidate over
-   previously selected lineages. Uncited candidates are dropped.
+   context below. Every candidate carries a unique, non-empty, stable
+   `candidate_id` and `recombination_evidence` (`object|null`), and cites at
+   least one prior artifact; when the question's lineage is empty, the source
+   signals ride `prior_context` and the brief states the empty context
+   explicitly (the citation requirement never silently drops all candidates).
+   Include one recombination candidate over previously selected lineages with
+   complete provenance: `changed_constraint`, `constraint_basis`
+   (`hard|soft|hidden|unknown`), a non-empty `mechanism_mapping` whose entries
+   have nonblank `source_concept`, `target_concept`, `relation` and
+   `evidence_ref`, and `review_note`. These fields are provenance for PI
+   review, not proof of structural fidelity or efficacy; a surface-only analogy
+   remains marked for downstream discrimination. Explicit `null` marks a
+   non-recombination candidate; a missing `recombination_evidence` key is a
+   contract defect, not legacy null. Legacy candidates must first be normalized
+   outside EU-G to carry their stable `candidate_id` and explicit
+   `recombination_evidence:null`; EU-G does not invent IDs or normalize keys,
+   and a missing `candidate_id` remains invalid. Run EU-G below before funding:
+   `shape_pass` is only a shape result. Uncited candidates are dropped. Framing,
+   design, execution and audit remain with their downstream owners (router-not-owner).
 
    `eureka-cycle/eureka-generate`:
    ```json
@@ -127,6 +141,60 @@ itself; it routes to the owners and carries the cycle's memory.
      "n_candidates": <the candidate count>
    }
    ```
+
+   **EU-G (candidate provenance shape; D):** `shape_pass` checks only candidate
+   ID presence/uniqueness and recombination-evidence key presence/shape. Explicit
+   null is valid non-recombination evidence; a missing key emits
+   `missing_recombination_evidence_keys`. An empty object or array is supplied
+   evidence, not null, and is invalid when incomplete. Every non-null evidence
+   object must be complete, and at least one complete object is required. `assessment_scope`
+   is constant: EU-G does not rate structural analogy, structural fidelity, or
+   efficacy.
+
+   form:
+   ```lisp
+   (begin
+     (define exact-null (lambda (v) (and (is_null v) (not (eq v (list))))))
+     (define text-of (lambda (row key) (if (and (listp row) (stringp (assoc key row))) (assoc key row) "")))
+     (define nonblank (lambda (row key) (boundary-ok "" (text-of row key))))
+     (define has-key (lambda (row key) (if (not (listp row)) false (if (is_null row) false (if (and (listp (car row)) (stringp (car (car row))) (string= (car (car row)) key)) true (has-key (cdr row) key))))))
+     (define evidence-of (lambda (c) (if (listp c) (assoc "recombination_evidence" c) nil)))
+     (define valid-entry (lambda (m) (and (listp m) (nonblank m "source_concept") (nonblank m "target_concept") (nonblank m "relation") (nonblank m "evidence_ref"))))
+     (define entries-ok (lambda (ms) (if (is_null ms) t (and (valid-entry (car ms)) (entries-ok (cdr ms))))))
+     (define mapping-ok (lambda (ms) (and (listp ms) (not (is_null ms)) (entries-ok ms))))
+     (define complete-evidence (lambda (e) (and (listp e) (nonblank e "changed_constraint") (member (text-of e "constraint_basis") (list "hard" "soft" "hidden" "unknown")) (nonblank e "review_note") (mapping-ok (assoc "mechanism_mapping" e)))))
+     (define complete-ids (lambda (cs) (if (is_null cs) (list) (if (complete-evidence (evidence-of (car cs))) (cons (text-of (car cs) "candidate_id") (complete-ids (cdr cs))) (complete-ids (cdr cs))))))
+     (define invalid-evidence (lambda (cs) (if (is_null cs) nil (if (and (not (exact-null (evidence-of (car cs)))) (not (complete-evidence (evidence-of (car cs))))) t (invalid-evidence (cdr cs))))))
+     (define missing-evidence (lambda (cs) (if (is_null cs) nil (if (and (listp (car cs)) (not (has-key (car cs) "recombination_evidence"))) t (missing-evidence (cdr cs))))))
+     (define missing-ids (lambda (cs) (if (is_null cs) 0 (+ (if (nonblank (car cs) "candidate_id") 0 1) (missing-ids (cdr cs))))))
+     (define duplicate-ids (lambda (cs seen) (if (is_null cs) nil (let ((id (text-of (car cs) "candidate_id"))) (if (string= id "") (duplicate-ids (cdr cs) seen) (if (member id seen) t (duplicate-ids (cdr cs) (cons id seen))))))))
+     (define objects-ok (lambda (cs) (if (is_null cs) t (and (listp (car cs)) (objects-ok (cdr cs))))))
+     (define result (lambda (cs) (let ((ids (complete-ids cs)) (bad-evidence (invalid-evidence cs)) (missing-keys (missing-evidence cs)) (missing (missing-ids cs)) (dupe (duplicate-ids cs (list)))) (let ((problems (append (if (objects-ok cs) (list) (list "invalid_candidates")) (if (= missing 0) (list) (list "missing_candidate_ids")) (if missing-keys (list "missing_recombination_evidence_keys") (list)) (if dupe (list "duplicate_candidate_ids") (list)) (if bad-evidence (list "invalid_recombination_evidence") (list)) (if (is_null ids) (list "missing_complete_recombination_evidence") (list))))) (list (list "shape_pass" (is_null problems)) (list "problems" problems) (list "complete_recombination_candidates" ids) (list "assessment_scope" "provenance_shape_only_not_structural_fidelity_or_efficacy"))))))
+     (if (listp candidates)
+         (result candidates)
+         (list (list "shape_pass" (not t)) (list "problems" (list "invalid_candidates")) (list "complete_recombination_candidates" (list)) (list "assessment_scope" "provenance_shape_only_not_structural_fidelity_or_efficacy"))))
+   ```
+   - env: `{ "candidates": <the generated candidate objects> }`
+
+   ```lisp-receipts
+   {"gate":"EU-G","case":"complete-recombination-and-null-candidate","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":null},{"candidate_id":"c2","recombination_evidence":{"changed_constraint":"Require a mechanism citation","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"constraint rotation","target_concept":"mechanism mapping","relation":"documents","evidence_ref":"lineage-2"}],"review_note":"PI must discriminate the mechanism downstream."}},{"candidate_id":"c3","recombination_evidence":{"changed_constraint":"Soften the citation rule","constraint_basis":"soft","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r3"}],"review_note":"Review soft constraint."}},{"candidate_id":"c4","recombination_evidence":{"changed_constraint":"Expose a hidden assumption","constraint_basis":"hidden","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r4"}],"review_note":"Review hidden constraint."}},{"candidate_id":"c5","recombination_evidence":{"changed_constraint":"Unknown basis","constraint_basis":"unknown","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r5"}],"review_note":"Review unknown basis."}}]},"expected":{"shape_pass":true,"problems":[],"complete_recombination_candidates":["c2","c3","c4","c5"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"missing-recombination-evidence-key","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}},{"candidate_id":"c2"}]},"expected":{"shape_pass":false,"problems":["missing_recombination_evidence_keys"],"complete_recombination_candidates":["c1"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"duplicate-candidate-ids","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}},{"candidate_id":"c1","recombination_evidence":null}]},"expected":{"shape_pass":false,"problems":["duplicate_candidate_ids"],"complete_recombination_candidates":["c1"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"missing-candidate-id","env":{"candidates":[{"candidate_id":"","recombination_evidence":null},{"candidate_id":"c2","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}}]},"expected":{"shape_pass":false,"problems":["missing_candidate_ids"],"complete_recombination_candidates":["c2"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"no-complete-recombination","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":null},{"candidate_id":"c2","recombination_evidence":null}]},"expected":{"shape_pass":false,"problems":["missing_complete_recombination_evidence"],"complete_recombination_candidates":[],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"open-constraint-basis","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":{"changed_constraint":"x","constraint_basis":"medium","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}},{"candidate_id":"c2","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}}]},"expected":{"shape_pass":false,"problems":["invalid_recombination_evidence"],"complete_recombination_candidates":["c2"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"empty-mechanism-mapping","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[],"review_note":"review"}},{"candidate_id":"c2","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}}]},"expected":{"shape_pass":false,"problems":["invalid_recombination_evidence"],"complete_recombination_candidates":["c2"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"incomplete-mapping-entry","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":""}],"review_note":"review"}},{"candidate_id":"c2","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}}]},"expected":{"shape_pass":false,"problems":["invalid_recombination_evidence"],"complete_recombination_candidates":["c2"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"blank-mapping-fields","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"","target_concept":"","relation":"","evidence_ref":"r"}],"review_note":"review"}},{"candidate_id":"c2","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}}]},"expected":{"shape_pass":false,"problems":["invalid_recombination_evidence"],"complete_recombination_candidates":["c2"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"blank-changed-constraint","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":{"changed_constraint":"","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}},{"candidate_id":"c2","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}}]},"expected":{"shape_pass":false,"problems":["invalid_recombination_evidence"],"complete_recombination_candidates":["c2"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"blank-review-note","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":""}},{"candidate_id":"c2","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}}]},"expected":{"shape_pass":false,"problems":["invalid_recombination_evidence"],"complete_recombination_candidates":["c2"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"surface-only-analogy-remains-shape-only","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":null},{"candidate_id":"c2","recombination_evidence":{"changed_constraint":"Use an analogy","constraint_basis":"unknown","mechanism_mapping":[{"source_concept":"alpha","target_concept":"beta","relation":"sounds similar","evidence_ref":"persona-prose"}],"review_note":"Surface-only analogy; downstream falsifiability must discriminate it."}}]},"expected":{"shape_pass":true,"problems":[],"complete_recombination_candidates":["c2"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"whitespace-only-fields","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":{"changed_constraint":"   ","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"\t","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}},{"candidate_id":"c2","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}}]},"expected":{"shape_pass":false,"problems":["invalid_recombination_evidence"],"complete_recombination_candidates":["c2"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"empty-evidence-object","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}},{"candidate_id":"c2","recombination_evidence":{}}]},"expected":{"shape_pass":false,"problems":["invalid_recombination_evidence"],"complete_recombination_candidates":["c1"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"empty-evidence-array","env":{"candidates":[{"candidate_id":"c1","recombination_evidence":{"changed_constraint":"x","constraint_basis":"hard","mechanism_mapping":[{"source_concept":"a","target_concept":"b","relation":"maps","evidence_ref":"r"}],"review_note":"review"}},{"candidate_id":"c2","recombination_evidence":[]}]},"expected":{"shape_pass":false,"problems":["invalid_recombination_evidence"],"complete_recombination_candidates":["c1"],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   {"gate":"EU-G","case":"non-list-candidates-refused","env":{"candidates":"bad"},"expected":{"shape_pass":false,"problems":["invalid_candidates"],"complete_recombination_candidates":[],"assessment_scope":"provenance_shape_only_not_structural_fidelity_or_efficacy"}}
+   ```
+
 4. **FUNDING GATE.** Render `eureka-cycle/eureka-triage-brief` with the copyable
    context below: candidates ranked, each with citations, expected-value sketch,
    and a structured `budget_ask` (`{unit, amount}`) **in the unit its lifecycle
@@ -165,7 +233,7 @@ itself; it routes to the owners and carries the cycle's memory.
    ```json
    {
      "question": "<the funded question verbatim>",
-     "candidates": [{"hypothesis": "...", "citations": ["..."], "expected_value_sketch": "...", "budget_ask": {"unit": "max_runs", "amount": 0}, "resolution_path_guess": "..."}],
+     "candidates": [{"candidate_id": "c1", "hypothesis": "...", "citations": ["..."], "expected_value_sketch": "...", "budget_ask": {"unit": "max_runs", "amount": 0}, "resolution_path_guess": "...", "recombination_evidence": {"changed_constraint": "...", "constraint_basis": "hard", "mechanism_mapping": [{"source_concept": "...", "target_concept": "...", "relation": "...", "evidence_ref": "..."}], "review_note": "..."}}],
      "budget_totals": {"max_runs": 0, "call_cap": 0},
      "empty_context_note": "<stated when the lineage is empty, else null>"
    }
@@ -336,8 +404,8 @@ typed `failed_precondition` taught the order); (2) at the time, `kanban_task_lis
 did not surface card labels — the description was the provenance carrier (the
 full view now carries `labels`; they remain advisory).
 
-`bash kask/scripts/check-skill-lisp-forms.sh` evaluates the authored `EUR-1`,
-`EUR-2`, and budget-totals forms (their `lisp-receipts` blocks beside the
+`bash kask/scripts/check-skill-lisp-forms.sh` evaluates the authored `EU-G`,
+`EUR-1`, `EUR-2`, and budget-totals forms (their `lisp-receipts` blocks beside the
 forms): `EUR-1` over two funded candidates
 with two sections resolving to two sealed experiments (reconciled), a
 funded candidate with no section, a section citing an experiment absent
@@ -346,7 +414,13 @@ section with no experiment id (allowed — a research-run resolution), and
 no funded candidates; `EUR-2` over held 0.7, refuted 0.4 and an open claim
 (0.09, 0.16, null; mean 0.125 over the two scored), a confidence above 1
 (unscored) and no predictions (null mean); budget-totals over mixed units,
-empty candidates, and string/missing asks (`invalid_budget_ask`).
+empty candidates, and string/missing asks (`invalid_budget_ask`). `EU-G` covers
+complete evidence beside a null non-recombination candidate, a missing
+recombination-evidence key beside complete evidence, all four closed
+`constraint_basis` values, duplicate and missing candidate IDs, no complete
+recombination, an open basis, empty and incomplete mappings, blank required
+strings, a surface-only analogy (shape only, never structural validity), and
+non-list input.
 
 ## Constraints
 

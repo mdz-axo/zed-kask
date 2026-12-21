@@ -16,6 +16,84 @@ fn admit_fixture() {
         .expect("the committed layout fixture must be admittable");
 }
 
+/// The shared 12-word transcript fixture used by the pointer and context
+/// menu interaction tests. `transcript_id` and `media_path` vary; the words,
+/// paragraph breaks, and empty annotation layers do not.
+fn pane_state(
+    transcript_id: &str,
+    media_path: &str,
+    words: Option<Vec<PaneWord>>,
+) -> TranscriptPaneState {
+    TranscriptPaneState {
+        transcript_id: transcript_id.into(),
+        media_path: media_path.into(),
+        gallery_asset_id: None,
+        alignment: "original".into(),
+        alignment_note: None,
+        words,
+        working_text: String::new(),
+        paragraph_breaks: None,
+        speaker_spans: None,
+        review: None,
+        layers: Vec::new(),
+        highlights: Vec::new(),
+        strikes: Vec::new(),
+        correction_edits: Vec::new(),
+        source_words: Vec::new(),
+    }
+}
+
+fn set_transcript_state(
+    viewer: &mut MediaViewer,
+    cx: &mut Context<MediaViewer>,
+    state: TranscriptPaneState,
+) {
+    viewer.transcript = Some(state);
+    viewer.active_tab = ViewerTab::Workspace;
+    viewer.inspector_open = false;
+    cx.notify();
+}
+
+fn generated_words(prefix: &str, count: u64) -> Vec<PaneWord> {
+    (0..count)
+        .map(|index| PaneWord {
+            word: format!("{prefix}-{index}"),
+            start_ms: index * 100,
+            end_ms: index * 100 + 90,
+        })
+        .collect()
+}
+
+fn diag_transcript_state(transcript_id: &str, media_path: &str) -> TranscriptPaneState {
+    TranscriptPaneState {
+        transcript_id: transcript_id.into(),
+        media_path: media_path.into(),
+        gallery_asset_id: None,
+        alignment: "original".into(),
+        alignment_note: None,
+        words: Some(
+            (0..12)
+                .map(|index| PaneWord {
+                    word: format!("word{index:02}"),
+                    start_ms: index as u64 * 100,
+                    end_ms: index as u64 * 100 + 90,
+                })
+                .collect(),
+        ),
+        working_text:
+            "word00 word01 word02 word03 word04 word05 word06 word07 word08 word09 word10 word11"
+                .into(),
+        paragraph_breaks: Some(vec![5, 11]),
+        speaker_spans: None,
+        review: None,
+        layers: Vec::new(),
+        highlights: Vec::new(),
+        strikes: Vec::new(),
+        correction_edits: Vec::new(),
+        source_words: Vec::new(),
+    }
+}
+
 /// Layout ground truth at the VIEWER level — the full production chain
 /// (tab bar → tab content → toolbar → player), not the widget in
 /// isolation. The widget-level test passed while the app was broken,
@@ -193,15 +271,7 @@ fn transcript_pane_wraps_within_narrow_dock(cx: &mut TestAppContext) {
             gallery_asset_id: None,
             alignment: "original".into(),
             alignment_note: None,
-            words: Some(
-                (0..200)
-                    .map(|index| PaneWord {
-                        word: format!("unwrappable-word-{index}"),
-                        start_ms: index as u64 * 100,
-                        end_ms: index as u64 * 100 + 90,
-                    })
-                    .collect(),
-            ),
+            words: Some(generated_words("unwrappable-word", 200)),
             working_text: String::new(),
             paragraph_breaks: None,
             speaker_spans: None,
@@ -258,21 +328,8 @@ fn label_editor_fits_narrow_dock(cx: &mut TestAppContext) {
     let viewer = cx.new(|_| MediaViewer::new());
     viewer.update(cx, |viewer, cx| {
         viewer.transcript = Some(TranscriptPaneState {
-            transcript_id: "t-edit".into(),
-            media_path: "/generated/edit.wav".into(),
-            gallery_asset_id: None,
-            alignment: "original".into(),
-            alignment_note: None,
-            words: None,
             working_text: "words in the workspace".into(),
-            paragraph_breaks: None,
-            speaker_spans: None,
-            review: None,
-            layers: Vec::new(),
-            highlights: Vec::new(),
-            strikes: Vec::new(),
-            correction_edits: Vec::new(),
-            source_words: Vec::new(),
+            ..pane_state("t-edit", "/generated/edit.wav", None)
         });
         // The open path's post-state (T3).
         viewer.active_tab = ViewerTab::Workspace;
@@ -555,34 +612,15 @@ fn selection_popover_opens_for_drag_and_two_click_ranges(cx: &mut TestAppContext
     init_layout_test_globals(cx);
     let viewer = cx.new(|_| MediaViewer::new());
     viewer.update(cx, |viewer, cx| {
-        viewer.transcript = Some(TranscriptPaneState {
-            transcript_id: "t-popover-gestures".into(),
-            media_path: "/generated/popover.wav".into(),
-            gallery_asset_id: None,
-            alignment: "original".into(),
-            alignment_note: None,
-            words: Some(
-                (0..30)
-                    .map(|index| PaneWord {
-                        word: format!("popover-word-{index}"),
-                        start_ms: index as u64 * 100,
-                        end_ms: index as u64 * 100 + 90,
-                    })
-                    .collect(),
+        set_transcript_state(
+            viewer,
+            cx,
+            pane_state(
+                "t-popover-gestures",
+                "/generated/popover.wav",
+                Some(generated_words("popover-word", 30)),
             ),
-            working_text: String::new(),
-            paragraph_breaks: None,
-            speaker_spans: None,
-            review: None,
-            layers: Vec::new(),
-            highlights: Vec::new(),
-            strikes: Vec::new(),
-            correction_edits: Vec::new(),
-            source_words: Vec::new(),
-        });
-        viewer.active_tab = ViewerTab::Workspace;
-        viewer.inspector_open = false;
-        cx.notify();
+        );
     });
     let cx = attach_narrow_viewer(cx, viewer.clone());
     resize_and_park(cx, 480., 600.);
@@ -647,34 +685,15 @@ fn selection_popover_keys_highlight_cut_and_dismiss(cx: &mut TestAppContext) {
         function: false,
     };
     viewer.update(cx, |viewer, cx| {
-        viewer.transcript = Some(TranscriptPaneState {
-            transcript_id: "t-popover-keys".into(),
-            media_path: "/generated/popover-keys.wav".into(),
-            gallery_asset_id: None,
-            alignment: "original".into(),
-            alignment_note: None,
-            words: Some(
-                (0..30)
-                    .map(|index| PaneWord {
-                        word: format!("keys-word-{index}"),
-                        start_ms: index as u64 * 100,
-                        end_ms: index as u64 * 100 + 90,
-                    })
-                    .collect(),
+        set_transcript_state(
+            viewer,
+            cx,
+            pane_state(
+                "t-popover-keys",
+                "/generated/popover-keys.wav",
+                Some(generated_words("keys-word", 30)),
             ),
-            working_text: String::new(),
-            paragraph_breaks: None,
-            speaker_spans: None,
-            review: None,
-            layers: Vec::new(),
-            highlights: Vec::new(),
-            strikes: Vec::new(),
-            correction_edits: Vec::new(),
-            source_words: Vec::new(),
-        });
-        viewer.active_tab = ViewerTab::Workspace;
-        viewer.inspector_open = false;
-        cx.notify();
+        );
     });
     let cx = attach_narrow_viewer(cx, viewer.clone());
     resize_and_park(cx, 480., 600.);
@@ -807,36 +826,23 @@ fn reanchored_selection_tray_corrects_only(cx: &mut gpui::TestAppContext) {
     };
     let viewer = cx.new(|_| MediaViewer::new());
     viewer.update(cx, |viewer, cx| {
-        viewer.transcript = Some(TranscriptPaneState {
-            transcript_id: "t-reanchored-tray".into(),
-            media_path: "/m.wav".into(),
-            gallery_asset_id: None,
-            alignment: "re_anchored".into(),
-            alignment_note: None,
-            words: Some(
-                ["alpha", "bravo", "charlie"]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, word)| PaneWord {
-                        word: word.into(),
-                        start_ms: index as u64 * 100,
-                        end_ms: index as u64 * 100 + 90,
-                    })
-                    .collect(),
-            ),
-            working_text: String::new(),
-            paragraph_breaks: None,
-            speaker_spans: None,
-            review: None,
-            layers: Vec::new(),
-            highlights: Vec::new(),
-            strikes: Vec::new(),
-            correction_edits: Vec::new(),
-            source_words: Vec::new(),
-        });
-        viewer.active_tab = ViewerTab::Workspace;
-        viewer.inspector_open = false;
-        cx.notify();
+        let words = ["alpha", "bravo", "charlie"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, word)| PaneWord {
+                word: word.into(),
+                start_ms: index as u64 * 100,
+                end_ms: index as u64 * 100 + 90,
+            })
+            .collect();
+        set_transcript_state(
+            viewer,
+            cx,
+            TranscriptPaneState {
+                alignment: "re_anchored".into(),
+                ..pane_state("t-reanchored-tray", "/m.wav", Some(words))
+            },
+        );
     });
     let cx = attach_narrow_viewer(cx, viewer.clone());
     resize_and_park(cx, 480., 600.);
@@ -1424,29 +1430,9 @@ fn follow_along_scrolls_the_marked_block_into_view(cx: &mut TestAppContext) {
     let viewer = cx.new(|_| MediaViewer::new());
     viewer.update(cx, |viewer, cx| {
         viewer.transcript = Some(TranscriptPaneState {
-            transcript_id: "t-follow".into(),
-            media_path: "/generated/follow.wav".into(),
-            gallery_asset_id: None,
-            alignment: "original".into(),
-            alignment_note: None,
-            words: Some(
-                (0..200)
-                    .map(|index| PaneWord {
-                        word: format!("follow-word-{index}"),
-                        start_ms: index as u64 * 100,
-                        end_ms: index as u64 * 100 + 90,
-                    })
-                    .collect(),
-            ),
-            working_text: String::new(),
+            words: Some(generated_words("follow-word", 200)),
             paragraph_breaks: Some((1..20).map(|block| block * 10 - 1).collect()),
-            speaker_spans: None,
-            review: None,
-            layers: Vec::new(),
-            highlights: Vec::new(),
-            strikes: Vec::new(),
-            correction_edits: Vec::new(),
-            source_words: Vec::new(),
+            ..pane_state("t-follow", "/generated/follow.wav", None)
         });
         // The open path's post-state (T3).
         viewer.active_tab = ViewerTab::Workspace;
@@ -1969,55 +1955,8 @@ fn events_surface_renders_rows_and_authoring_section(cx: &mut TestAppContext) {
     init_layout_test_globals(cx);
     let viewer = cx.new(|_| {
         let mut viewer = MediaViewer::new();
-        viewer.transcript = Some(TranscriptPaneState {
-            transcript_id: "t-events".into(),
-            media_path: "/generated/one.mp4".into(),
-            gallery_asset_id: None,
-            alignment: "original".into(),
-            alignment_note: None,
-            words: None,
-            working_text: String::new(),
-            paragraph_breaks: None,
-            speaker_spans: None,
-            review: None,
-            layers: Vec::new(),
-            highlights: Vec::new(),
-            strikes: Vec::new(),
-            correction_edits: Vec::new(),
-            source_words: Vec::new(),
-        });
-        viewer.visual_events = Some(VisualEventsState {
-            status: "completed".into(),
-            events: vec![
-                PaneEventRow {
-                    start_sec: 0.0,
-                    end_sec: Some(4.2),
-                    kind: "shot".into(),
-                    layer_id: "layer_shot".into(),
-                    item_id: "item_s0".into(),
-                    searchable_text: "shot 0".into(),
-                    model: "ffmpeg:scdet".into(),
-                    box_norm: None,
-                    object_label: None,
-                    evidence: vec!["seen".into()],
-                },
-                PaneEventRow {
-                    start_sec: 3.5,
-                    end_sec: Some(9.0),
-                    kind: "object".into(),
-                    layer_id: "layer_obj".into(),
-                    item_id: "item_a".into(),
-                    searchable_text: "object: person".into(),
-                    model: "qwen3-vl".into(),
-                    box_norm: Some([0.1, 0.2, 0.3, 0.4]),
-                    object_label: Some("person".into()),
-                    evidence: vec!["seen".into()],
-                },
-            ],
-            events_total: 2,
-            kinds_present: vec!["shot".into(), "object".into()],
-            note: None,
-        });
+        viewer.transcript = Some(pane_state("t-events", "/generated/one.mp4", None));
+        viewer.visual_events = Some(events_state(2));
         viewer.transcript_surface = TranscriptSurface::Events;
         // The open path's post-state (T3).
         viewer.active_tab = ViewerTab::Workspace;
@@ -2119,23 +2058,7 @@ fn events_state(events_total: usize) -> VisualEventsState {
 /// given event log — the truncation tests' shared viewer.
 fn events_surface_viewer(state: VisualEventsState) -> MediaViewer {
     let mut viewer = MediaViewer::new();
-    viewer.transcript = Some(TranscriptPaneState {
-        transcript_id: "t-events".into(),
-        media_path: "/generated/one.mp4".into(),
-        gallery_asset_id: None,
-        alignment: "original".into(),
-        alignment_note: None,
-        words: None,
-        working_text: String::new(),
-        paragraph_breaks: None,
-        speaker_spans: None,
-        review: None,
-        layers: Vec::new(),
-        highlights: Vec::new(),
-        strikes: Vec::new(),
-        correction_edits: Vec::new(),
-        source_words: Vec::new(),
-    });
+    viewer.transcript = Some(pane_state("t-events", "/generated/one.mp4", None));
     viewer.visual_events = Some(state);
     viewer.transcript_surface = TranscriptSurface::Events;
     // The open path's post-state (T3).
@@ -2244,35 +2167,11 @@ fn pointer_two_click_selection_opens_the_tray(cx: &mut TestAppContext) {
     init_layout_test_globals(cx);
     let viewer = cx.new(|_| MediaViewer::new());
     viewer.update(cx, |viewer, cx| {
-            viewer.transcript = Some(TranscriptPaneState {
-                transcript_id: "t-diag-click".into(),
-                media_path: "/generated/diag.wav".into(),
-                gallery_asset_id: None,
-                alignment: "original".into(),
-                alignment_note: None,
-                words: Some(
-                    (0..12)
-                        .map(|index| PaneWord {
-                            word: format!("word{index:02}"),
-                            start_ms: index as u64 * 100,
-                            end_ms: index as u64 * 100 + 90,
-                        })
-                        .collect(),
-                ),
-                working_text: "word00 word01 word02 word03 word04 word05 word06 word07 word08 word09 word10 word11".into(),
-                paragraph_breaks: Some(vec![5, 11]),
-                speaker_spans: None,
-                review: None,
-                layers: Vec::new(),
-                highlights: Vec::new(),
-                strikes: Vec::new(),
-                correction_edits: Vec::new(),
-                source_words: Vec::new(),
-            });
-            viewer.active_tab = ViewerTab::Workspace;
-            viewer.inspector_open = false;
-            cx.notify();
-        });
+        viewer.transcript = Some(diag_transcript_state("t-diag-click", "/generated/diag.wav"));
+        viewer.active_tab = ViewerTab::Workspace;
+        viewer.inspector_open = false;
+        cx.notify();
+    });
     let cx = attach_narrow_viewer(cx, viewer.clone());
     resize_and_park(cx, 480., 600.);
 
@@ -2369,35 +2268,14 @@ fn right_click_opens_context_menu_with_highlight_and_strike(cx: &mut TestAppCont
     init_layout_test_globals(cx);
     let viewer = cx.new(|_| MediaViewer::new());
     viewer.update(cx, |viewer, cx| {
-            viewer.transcript = Some(TranscriptPaneState {
-                transcript_id: "t-context-menu".into(),
-                media_path: "/generated/context-menu.wav".into(),
-                gallery_asset_id: None,
-                alignment: "original".into(),
-                alignment_note: None,
-                words: Some(
-                    (0..12)
-                        .map(|index| PaneWord {
-                            word: format!("word{index:02}"),
-                            start_ms: index as u64 * 100,
-                            end_ms: index as u64 * 100 + 90,
-                        })
-                        .collect(),
-                ),
-                working_text: "word00 word01 word02 word03 word04 word05 word06 word07 word08 word09 word10 word11".into(),
-                paragraph_breaks: Some(vec![5, 11]),
-                speaker_spans: None,
-                review: None,
-                layers: Vec::new(),
-                highlights: Vec::new(),
-                strikes: Vec::new(),
-                correction_edits: Vec::new(),
-                source_words: Vec::new(),
-            });
-            viewer.active_tab = ViewerTab::Workspace;
-            viewer.inspector_open = false;
-            cx.notify();
-        });
+        viewer.transcript = Some(diag_transcript_state(
+            "t-context-menu",
+            "/generated/context-menu.wav",
+        ));
+        viewer.active_tab = ViewerTab::Workspace;
+        viewer.inspector_open = false;
+        cx.notify();
+    });
     let cx = attach_narrow_viewer(cx, viewer.clone());
     resize_and_park(cx, 480., 600.);
     cx.update_window_entity(&viewer, |_, window, _| window.activate_window());
@@ -2462,35 +2340,14 @@ fn context_menu_escape_dismisses(cx: &mut TestAppContext) {
     init_layout_test_globals(cx);
     let viewer = cx.new(|_| MediaViewer::new());
     viewer.update(cx, |viewer, cx| {
-            viewer.transcript = Some(TranscriptPaneState {
-                transcript_id: "t-context-escape".into(),
-                media_path: "/generated/context-escape.wav".into(),
-                gallery_asset_id: None,
-                alignment: "original".into(),
-                alignment_note: None,
-                words: Some(
-                    (0..12)
-                        .map(|index| PaneWord {
-                            word: format!("word{index:02}"),
-                            start_ms: index as u64 * 100,
-                            end_ms: index as u64 * 100 + 90,
-                        })
-                        .collect(),
-                ),
-                working_text: "word00 word01 word02 word03 word04 word05 word06 word07 word08 word09 word10 word11".into(),
-                paragraph_breaks: Some(vec![5, 11]),
-                speaker_spans: None,
-                review: None,
-                layers: Vec::new(),
-                highlights: Vec::new(),
-                strikes: Vec::new(),
-                correction_edits: Vec::new(),
-                source_words: Vec::new(),
-            });
-            viewer.active_tab = ViewerTab::Workspace;
-            viewer.inspector_open = false;
-            cx.notify();
-        });
+        viewer.transcript = Some(diag_transcript_state(
+            "t-context-escape",
+            "/generated/context-escape.wav",
+        ));
+        viewer.active_tab = ViewerTab::Workspace;
+        viewer.inspector_open = false;
+        cx.notify();
+    });
     let cx = attach_narrow_viewer(cx, viewer.clone());
     resize_and_park(cx, 480., 600.);
     cx.update_window_entity(&viewer, |_, window, _| window.activate_window());
@@ -2531,35 +2388,14 @@ fn right_click_after_selection_strikes_the_selection(cx: &mut TestAppContext) {
     init_layout_test_globals(cx);
     let viewer = cx.new(|_| MediaViewer::new());
     viewer.update(cx, |viewer, cx| {
-            viewer.transcript = Some(TranscriptPaneState {
-                transcript_id: "t-context-strike".into(),
-                media_path: "/generated/context-strike.wav".into(),
-                gallery_asset_id: None,
-                alignment: "original".into(),
-                alignment_note: None,
-                words: Some(
-                    (0..12)
-                        .map(|index| PaneWord {
-                            word: format!("word{index:02}"),
-                            start_ms: index as u64 * 100,
-                            end_ms: index as u64 * 100 + 90,
-                        })
-                        .collect(),
-                ),
-                working_text: "word00 word01 word02 word03 word04 word05 word06 word07 word08 word09 word10 word11".into(),
-                paragraph_breaks: Some(vec![5, 11]),
-                speaker_spans: None,
-                review: None,
-                layers: Vec::new(),
-                highlights: Vec::new(),
-                strikes: Vec::new(),
-                correction_edits: Vec::new(),
-                source_words: Vec::new(),
-            });
-            viewer.active_tab = ViewerTab::Workspace;
-            viewer.inspector_open = false;
-            cx.notify();
-        });
+        viewer.transcript = Some(diag_transcript_state(
+            "t-context-strike",
+            "/generated/context-strike.wav",
+        ));
+        viewer.active_tab = ViewerTab::Workspace;
+        viewer.inspector_open = false;
+        cx.notify();
+    });
     let cx = attach_narrow_viewer(cx, viewer.clone());
     resize_and_park(cx, 480., 600.);
     cx.update_window_entity(&viewer, |_, window, _| window.activate_window());

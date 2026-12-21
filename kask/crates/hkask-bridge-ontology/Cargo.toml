@@ -23,6 +23,7 @@ sha2.workspace = true
 # The literal guard test (tests/ontology_literal_guard.rs) scans source
 # trees for ontology-shaped string literals.
 regex.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

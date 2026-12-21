@@ -8,6 +8,7 @@ use hkask_bridge_ontology::{
     disambiguation::Disambiguation,
     ontology_graph::{TraversalResult, graph},
     term_resolution::{TermResolution, resolve_term},
+    validation::{ValidationResult, validate_concept},
 };
 use language_model::LanguageModelToolResultContent;
 use schemars::JsonSchema;
@@ -52,8 +53,9 @@ use ui::SharedString;
 /// registry) improves it.
 ///
 /// Matching is exact on the full prefixed URI, then case/separator-
-/// insensitive on the term name — never fuzzy. A false anchor is worse
-/// than a coarse one.
+/// insensitive on the term name, plus one bounded deterministic
+/// normalisation (word-order reversal) — never fuzzy or statistical.
+/// A false anchor is worse than a coarse one.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct OntoAnchorToolInput {
     /// The domain term to anchor (e.g. "net margin", "corporation",
@@ -69,6 +71,42 @@ pub struct OntoAnchorToolInput {
     /// result when this is non-empty.
     #[serde(default)]
     context: Vec<String>,
+    /// Optional validation query. When provided, the response additionally
+    /// carries a `validation` result checking the concept against
+    /// expectations.
+    #[serde(default, deserialize_with = "deserialize_validate_field")]
+    validate: Option<ValidateQueryInput>,
+}
+
+/// A validation query from the tool caller: check an existing concept claim
+/// against expectations. Owned strings for JSON deserialization; converted
+/// to `hkask_bridge_ontology::validation::ValidateQuery` at the boundary.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ValidateQueryInput {
+    /// The concept URI to validate (e.g. "sumo:Game", "schema:Game").
+    /// Can also be a derived term name (e.g. "net margin").
+    concept: String,
+    /// Expected namespace (e.g. "SUMO", "schema.org", "derived").
+    #[serde(default)]
+    expect_namespace: Option<String>,
+    /// Expected label — checked against the primary name and published labels.
+    #[serde(default)]
+    expect_label: Option<String>,
+}
+
+fn deserialize_validate_field<'de, D>(
+    deserializer: D,
+) -> Result<Option<ValidateQueryInput>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    super::deserialize_teaching_field(
+        deserializer,
+        "validate",
+        "an optional object like {\"concept\": \"sumo:Game\", \"expect_namespace\": \"SUMO\", \"expect_label\": \"Game\"} (stringified JSON or null also accepted)",
+        true,
+    )
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -118,6 +156,8 @@ pub struct OntoAnchorToolOutput {
     traversal: Option<TraversalResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     disambiguation: Option<Disambiguation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    validation: Option<ValidationResult>,
 }
 
 impl std::ops::Deref for OntoAnchorToolOutput {
@@ -134,6 +174,7 @@ impl From<TermResolution> for OntoAnchorToolOutput {
             resolution: value,
             traversal: None,
             disambiguation: None,
+            validation: None,
         }
     }
 }
@@ -208,10 +249,18 @@ pub fn resolve_onto_anchor(input: &OntoAnchorToolInput) -> OntoAnchorToolOutput 
             &context,
         ))
     };
+    let validation = input.validate.as_ref().map(|query| {
+        validate_concept(&hkask_bridge_ontology::validation::ValidateQuery {
+            concept: &query.concept,
+            expect_namespace: query.expect_namespace.as_deref(),
+            expect_label: query.expect_label.as_deref(),
+        })
+    });
     OntoAnchorToolOutput {
         resolution: resolve_term(&input.term),
         traversal,
         disambiguation,
+        validation,
     }
 }
 

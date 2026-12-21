@@ -2398,3 +2398,388 @@ async fn context_path_enforces_worktree_private_files_and_admits_public_worktree
         }
     }
 }
+
+#[test]
+fn experimental_design_complexity_fields_stay_at_their_own_stages() {
+    let synthesis = render_template_for_test(
+        "experimental-design/synthesize-designs",
+        serde_json::json!({
+            "hypothesis_spec": {},
+            "discrimination_matrix": {},
+            "domain_evidence": [],
+            "executor_inventory": [],
+            "design_constraints": {}
+        }),
+    )
+    .expect("candidate synthesis renders");
+    assert!(synthesis.contains("complexity_claim"));
+    assert!(synthesis.contains("expected_discrimination"));
+    assert!(
+        !synthesis.contains("what_complexity_buys"),
+        "the selection-only benefit field must not leak into the draft contract"
+    );
+
+    let selection = render_template_for_test(
+        "experimental-design/select-design",
+        serde_json::json!({
+            "hypothesis_spec": {},
+            "candidate_drafts": [],
+            "design_constraints": {}
+        }),
+    )
+    .expect("design selection renders");
+    assert!(selection.contains("complexity_comparison"));
+    assert!(selection.contains("what_complexity_buys"));
+    assert!(
+        !selection.contains("expected_discrimination"),
+        "the draft-only prediction must not replace the selection comparison"
+    );
+}
+
+#[test]
+fn experimental_design_allocation_evidence_flows_through_findings() {
+    let synthesis = render_template_for_test(
+        "experimental-design/synthesize-designs",
+        serde_json::json!({
+            "hypothesis_spec": {},
+            "discrimination_matrix": {},
+            "domain_evidence": [],
+            "executor_inventory": [],
+            "design_constraints": {}
+        }),
+    )
+    .expect("candidate synthesis renders");
+    for field in [
+        "allocation_evidence",
+        "assignment_unit",
+        "observation_units",
+        "independent_replicate_unit",
+        "allocation_schedule",
+    ] {
+        assert!(synthesis.contains(field), "synthesis missing {field}");
+    }
+
+    let selection = render_template_for_test(
+        "experimental-design/select-design",
+        serde_json::json!({
+            "hypothesis_spec": {},
+            "candidate_drafts": [],
+            "design_constraints": {}
+        }),
+    )
+    .expect("design selection renders");
+    assert!(selection.contains("allocation_evidence"));
+    assert!(selection.contains("strongest_rejected_alternative"));
+
+    let findings = render_template_for_test(
+        "experimental-design/interpret-findings",
+        serde_json::json!({
+            "design_spec": {},
+            "registry_identity": null,
+            "run_reports": [],
+            "observations": [],
+            "deviations": [],
+            "audit_sources": []
+        }),
+    )
+    .expect("findings interpretation renders");
+    assert!(findings.contains("allocation_evidence"));
+    assert!(findings.contains("analysis/nesting match"));
+    assert!(findings.contains("allocation-schedule"));
+}
+
+#[test]
+fn scenario_implication_contract_preserves_owner_complete_triggers() {
+    let rendered = render_template_for_test(
+        "scenario-planning/implications-indicators",
+        serde_json::json!({"focal_question": "Q", "scenarios": []}),
+    )
+    .expect("scenario implications render");
+    for field in [
+        "trigger_indicator_id",
+        "discriminating_observation",
+        "residual_risk",
+        "action_comparison",
+        "is_current_plan",
+        "next_evidence",
+        "expected_decision_change",
+        "label",
+        "target_event_id",
+        "status",
+        "note",
+    ] {
+        assert!(
+            rendered.contains(field),
+            "scenario contract missing {field}"
+        );
+    }
+    assert!(
+        !rendered.contains("\"trigger_indicator\":"),
+        "the replaced free-text trigger reference must stay removed"
+    );
+    assert!(
+        !rendered.contains("\"indicator\":"),
+        "the Rust wire field is label, not indicator"
+    );
+}
+
+#[test]
+fn eureka_recombination_provenance_does_not_duplicate_diversity_rules() {
+    let rendered = render_template_for_test(
+        "eureka-cycle/eureka-generate",
+        serde_json::json!({
+            "question": "Q",
+            "prior_context": [],
+            "personas": [],
+            "aperture": "open",
+            "n_candidates": 2
+        }),
+    )
+    .expect("Eureka generation renders");
+    for field in [
+        "recombination_evidence",
+        "changed_constraint",
+        "mechanism_mapping",
+        "review_note",
+    ] {
+        assert!(rendered.contains(field), "Eureka contract missing {field}");
+    }
+    assert!(rendered.contains("structurally valid"));
+    assert!(rendered.contains("downstream"));
+    assert!(!rendered.contains("unlikely candidate"));
+    assert!(!rendered.contains("obvious explanation"));
+}
+
+#[test]
+fn diataxis_review_failure_is_displayed_without_a_write_claim() {
+    let rendered = render_template_for_test(
+        "diataxis-diagram/present-diagram",
+        serde_json::json!({
+            "file_content": "```mermaid\nflowchart TD\n  A --> B\n```",
+            "file_path": "/tmp/unwritten-diagram.md",
+            "written": false,
+            "review_receipt": {
+                "status": "unverified",
+                "score": null,
+                "review_error": "review failed",
+                "termination_reason": "review failed",
+                "checks": [],
+                "figure_evidence": {
+                    "applicability": "not_applicable",
+                    "reason": "flowchart has no quantitative encoding",
+                    "facts": {},
+                    "omissions": [],
+                    "unsupported_encodings": []
+                }
+            }
+        }),
+    )
+    .expect("diagram presentation renders");
+    assert!(rendered.contains("Preview only — no file was written."));
+    assert!(!rendered.contains("Written file:"));
+    assert!(rendered.contains("\"status\": \"unverified\""));
+    assert!(rendered.contains("\"score\": null"));
+    assert!(rendered.contains("\"review_error\": \"review failed\""));
+    assert!(rendered.contains("\"applicability\": \"not_applicable\""));
+}
+
+#[test]
+fn diataxis_quantitative_evidence_flows_from_extraction_to_review() {
+    let figure_evidence = serde_json::json!({
+        "applicability": "required",
+        "reason": "weighted flows",
+        "facts": {
+            "destination": "reader",
+            "source_refs": ["flows.csv"],
+            "units": "requests",
+            "replicate_structure": "one aggregate per edge",
+            "estimator": "sum",
+            "uncertainty": "two-period reporting lag",
+            "missing_data": "none observed",
+            "transformations": "none",
+            "scale_justification": "linear",
+            "limitations": ["aggregate only"]
+        },
+        "omissions": [],
+        "unsupported_encodings": []
+    });
+    let extract = render_template_for_test(
+        "diataxis-diagram/diataxis-diagram-extract",
+        serde_json::json!({
+            "diagram_type": "sankey",
+            "target": "flows",
+            "source_files": [],
+            "extracted_entities": "",
+            "figure_evidence": figure_evidence
+        }),
+    )
+    .expect("quantitative extraction renders");
+    for expected in ["figure_evidence", "flows.csv", "scale_justification"] {
+        assert!(extract.contains(expected), "extraction missing {expected}");
+    }
+
+    let generate = render_template_for_test(
+        "diataxis-diagram/diataxis-diagram-generate",
+        serde_json::json!({
+            "diagram_type": "sankey",
+            "entities": [],
+            "relationships": [],
+            "refinement_directives": [],
+            "extraction_notes": "",
+            "figure_evidence": figure_evidence
+        }),
+    )
+    .expect("quantitative generation renders");
+    for expected in ["figure_evidence", "flows.csv", "aggregate only"] {
+        assert!(generate.contains(expected), "generation missing {expected}");
+    }
+
+    let evaluate = render_template_for_test(
+        "diataxis-diagram/diataxis-diagram-evaluate",
+        serde_json::json!({
+            "diagram_type": "sankey",
+            "diataxis_quadrant": "reference",
+            "mermaid_source": "sankey-beta",
+            "entities": [],
+            "relationships": [],
+            "extraction_notes": "",
+            "related_docs": [],
+            "figure_evidence": figure_evidence
+        }),
+    )
+    .expect("quantitative evaluation renders");
+    for expected in ["review_receipt", "figure_evidence", "flows.csv"] {
+        assert!(evaluate.contains(expected), "evaluation missing {expected}");
+    }
+
+    render_template_for_test(
+        "diataxis-diagram/diataxis-diagram-extract",
+        serde_json::json!({
+            "diagram_type": "flowchart",
+            "target": "legacy",
+            "source_files": [],
+            "extracted_entities": ""
+        }),
+    )
+    .expect("legacy nonquantitative extraction remains valid");
+}
+
+#[test]
+fn diataxis_quantitative_evaluate_missing_evidence_is_blocked() {
+    let rendered = render_template_for_test(
+        "diataxis-diagram/diataxis-diagram-evaluate",
+        serde_json::json!({
+            "diagram_type": "sankey",
+            "diataxis_quadrant": "reference",
+            "mermaid_source": "sankey-beta",
+            "entities": [],
+            "relationships": [],
+            "extraction_notes": "",
+            "related_docs": []
+        }),
+    )
+    .expect("missing quantitative evidence renders failure guidance");
+    for expected in ["missing figure_evidence", "blocked", "review_error"] {
+        assert!(rendered.contains(expected), "evaluation missing {expected}");
+    }
+    assert!(!rendered.contains("Score each criterion"));
+    assert!(!rendered.contains("\"scores\": {"));
+
+    let legacy = render_template_for_test(
+        "diataxis-diagram/diataxis-diagram-evaluate",
+        serde_json::json!({
+            "diagram_type": "flowchart",
+            "diataxis_quadrant": "reference",
+            "mermaid_source": "flowchart TD\n  A --> B",
+            "entities": [],
+            "relationships": [],
+            "extraction_notes": "",
+            "related_docs": []
+        }),
+    )
+    .expect("legacy nonquantitative evaluation renders");
+    assert!(legacy.contains("Score each criterion"));
+}
+
+#[test]
+fn experimental_design_allocation_json_types_are_checked_before_lisp() {
+    let valid = serde_json::json!({
+        "allocation_evidence": {
+            "assignment_unit": "plate",
+            "observation_units": ["plate"],
+            "independent_replicate_unit": "plate",
+            "unit_relationship": "same",
+            "randomization_status": "randomized",
+            "nesting_analysis": null,
+            "allocation_schedule": {
+                "reference": "alloc/v1",
+                "seed": 17,
+                "run_order": "A-B-C"
+            },
+            "limitations": []
+        }
+    });
+    assert_eq!(
+        authored_jq(
+            "experimental-design",
+            "ED-UNIT JSON type gate",
+            valid.clone()
+        )
+        .expect("valid allocation JSON types"),
+        serde_json::json!(true)
+    );
+    for (path, value) in [
+        (vec!["limitations"], serde_json::json!({})),
+        (vec!["observation_units"], serde_json::json!({})),
+        (vec!["allocation_schedule"], serde_json::json!([])),
+        (vec!["nesting_analysis"], serde_json::json!({})),
+        (
+            vec!["allocation_schedule", "reference"],
+            serde_json::json!({}),
+        ),
+        (vec!["allocation_schedule", "seed"], serde_json::json!({})),
+        (vec!["allocation_schedule", "seed"], serde_json::json!(1.5)),
+        (
+            vec!["allocation_schedule", "run_order"],
+            serde_json::json!({}),
+        ),
+    ] {
+        let description = path.join(".");
+        let mut invalid = valid.clone();
+        let mut target = &mut invalid["allocation_evidence"];
+        for key in path {
+            target = &mut target[key];
+        }
+        *target = value;
+        let result = authored_jq("experimental-design", "ED-UNIT JSON type gate", invalid);
+        assert!(result.is_err(), "{description} must retain its JSON type");
+    }
+}
+
+#[test]
+fn scenario_indicator_json_types_are_checked_before_lisp() {
+    let valid = serde_json::json!({
+        "early_indicators": [],
+        "robust_strategies": [],
+        "contingent_strategies": [],
+        "action_comparison": [],
+        "next_evidence": []
+    });
+    assert_eq!(
+        authored_jq("scenario-planning", "SP-4 JSON type gate", valid)
+            .expect("valid indicator arrays"),
+        serde_json::json!([])
+    );
+    let invalid = serde_json::json!({
+        "early_indicators": {},
+        "robust_strategies": [],
+        "contingent_strategies": [],
+        "action_comparison": [],
+        "next_evidence": {}
+    });
+    assert_eq!(
+        authored_jq("scenario-planning", "SP-4 JSON type gate", invalid)
+            .expect("invalid indicator types are named"),
+        serde_json::json!(["early_indicators", "next_evidence"])
+    );
+}

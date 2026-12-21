@@ -3036,29 +3036,30 @@ impl Thread {
     }
 
     /// zed-kask: D100 (Seam A) — mark or unmark this thread for private
-    /// inference routing. The PI's surface (the thread-header
-    /// toggle) calls this; no agent-callable tool does (unmarking widens
-    /// exposure, so it lives on PI-owned surfaces). Marking clears any held non-local
-    /// model and summarization model — the storage gate could not have
-    /// admitted them on a marked thread, and the request path then fails
-    /// typed (`PrivateModelUnavailableError`) until a local model is
-    /// selected: never a public fallback. Curator sessions mark and route
-    /// identically (PI ruling 2026-10-30 — the enforcement reads this flag,
-    /// never the agent identity). Pinned by
-    /// `private_thread_refuses_a_public_model_at_the_storage_gate` (the
-    /// storage leg: set-before-mark accepted, the mark-time clear, re-set
-    /// refused, unmark re-admits — the review's F3 correction: the two pin
-    /// names this comment previously cited do not exist).
+    /// inference routing. The PI's thread-header toggle is the only caller;
+    /// no agent-callable tool can widen exposure. Marking clears any held
+    /// non-local model and summarization model, and the request path fails
+    /// typed (`PrivateModelUnavailableError`) until a local model is selected:
+    /// never a public fallback. Curator sessions mark and route identically.
+    ///
+    /// Policy B: an allowed unlock preserves eligible existing choices and
+    /// reconciles missing or unresolved thread slots through `ensure_model`
+    /// (saved selection first, then the current default), filling an empty
+    /// summarization slot from the current summary default. Actual transitions
+    /// emit `PrivateInferenceChanged` after reconciliation; same-state and
+    /// private-history-refused transitions return before reconciliation or
+    /// notification.
+    ///
+    /// Pins: `private_thread_refuses_a_public_model_at_the_storage_gate`,
+    /// `private_thread_unlock_restores_default_models_after_clearing`, and
+    /// `private_inference_transition_refreshes_model_watch_after_reconciliation`.
     pub fn set_private_inference(&mut self, private: bool, cx: &mut Context<Self>) {
         if self.kask.is_private_inference() == private {
             return;
         }
-        // S109-F01: monotonic one-way latch once any private turn or private
-        // memory recall has touched the thread.
-        if !private
-            && self.kask.is_private_inference()
-            && (!self.messages.is_empty() || self.kask.has_private_history())
-        {
+        // S109-F01: monotonic one-way latch once private turn provenance
+        // has touched the thread.
+        if !private && self.kask.is_private_inference() && self.kask.has_private_history() {
             log::warn!(
                 target: "agent.thread",
                 "S109-F01: private thread {} refused unmark after private history",
@@ -3116,6 +3117,18 @@ impl Thread {
                 })
                 .ok();
         }
+        if !private {
+            // Policy B: preserve eligible existing choices, but fill missing or
+            // unresolved slots from the current defaults after an allowed unlock.
+            let default_model = LanguageModelRegistry::read_global(cx).default_model();
+            self.ensure_model(default_model.as_ref(), cx);
+            if self.summarization_model.is_none() {
+                let summarization_model =
+                    LanguageModelRegistry::read_global(cx).thread_summary_model(cx);
+                self.set_summarization_model(summarization_model, cx);
+            }
+        }
+        cx.emit(PrivateInferenceChanged);
         cx.notify();
     }
 
@@ -5483,6 +5496,9 @@ impl Thread {
         let tool_use_id = tool_result.tool_use_id.clone();
         let tool_name = tool_result.tool_name.clone();
         this.update(cx, |this, cx| {
+            if let Some(turn) = this.running_turn.as_ref() {
+                turn.streaming_retry_state.borrow_mut().remove(&tool_use_id);
+            }
             this.ensure_ifc_tool_mark(&tool_use_id, tool_name.as_ref(), cx);
         })?;
         log::debug!("Tool finished {:?}", tool_result);
@@ -5853,6 +5869,17 @@ impl Thread {
             }
         };
 
+        let retry_state = self.running_turn.as_ref()?.streaming_retry_state.clone();
+        if retry_state.borrow().contains_key(&tool_use.id) {
+            // Partial or final input can arrive after an early result, or be
+            // duplicated. No event for a finalized call may dispatch or check again.
+            self.running_turn
+                .as_mut()?
+                .streaming_tool_inputs
+                .remove(&tool_use.id);
+            return None;
+        }
+
         if !tool_use.is_input_complete {
             if tool.supports_input_streaming() {
                 // [DIAG-T0001] Streaming path: tool supports input streaming and
@@ -5890,6 +5917,7 @@ impl Thread {
                     cancellation_rx,
                     cx,
                     input_for_tracking,
+                    true,
                 ));
             } else {
                 // [DIAG-T0002] Non-streaming path: tool does not support input
@@ -5905,12 +5933,53 @@ impl Thread {
             }
         }
 
-        if let Some(mut sender) = self
+        let streaming_sender = self
             .running_turn
             .as_mut()?
             .streaming_tool_inputs
-            .remove(&tool_use.id)
-        {
+            .remove(&tool_use.id);
+        if let Some(mut sender) = streaming_sender {
+            let mut retry_warning = None;
+            let mut before_tool = crate::turn_hooks::ToolBeforeContext {
+                tool_use_id: tool_use.id.clone(),
+                tool_name: tool_use.name.as_ref(),
+                input: &input,
+                owning_message_ix,
+                retry_warning: &mut retry_warning,
+            };
+            let report = self
+                .kask
+                .turn_hooks()
+                .invoke_sync(crate::turn_hooks::HookCall::BeforeTool(&mut before_tool));
+            if let crate::turn_hooks::HookOutcome::ShortCircuit(result) = report.outcome {
+                if let Some(audit) = report
+                    .audits
+                    .iter()
+                    .find(|audit| audit.action == "short_circuit")
+                {
+                    log::warn!(
+                        target: "agent.hooks",
+                        "hook '{}' vetoed tool '{}' at {:?}",
+                        audit.hook,
+                        tool_use.name,
+                        audit.point
+                    );
+                }
+                // Dropping the sender closes the input channel. run_tool returns
+                // this stored refusal instead of the resulting input error and
+                // skips AfterTool, matching the complete-input short-circuit.
+                retry_state
+                    .borrow_mut()
+                    .insert(tool_use.id.clone(), StreamingToolRetry::Rejected(result));
+                return None;
+            }
+            retry_state.borrow_mut().insert(
+                tool_use.id.clone(),
+                StreamingToolRetry::Ready {
+                    input: input.clone(),
+                    warning: retry_warning,
+                },
+            );
             sender.send_full(input);
             return None;
         }
@@ -5999,6 +6068,7 @@ impl Thread {
             cancellation_rx,
             cx,
             input,
+            false,
         ))
     }
 
@@ -6098,6 +6168,7 @@ impl Thread {
         cancellation_rx: watch::Receiver<bool>,
         cx: &mut Context<Self>,
         input_for_tracking: serde_json::Value,
+        defer_before_tool: bool,
     ) -> Task<(usize, LanguageModelToolResult)> {
         // Recheck the hard ceiling even for calls cached or streamed before narrowing.
         if !self.delegation_allows(tool.as_ref()) {
@@ -6137,11 +6208,12 @@ impl Thread {
             ));
         }
 
-        // BeforeTool hooks run after the hard delegation/workspace preconditions
-        // and before the tool executes. A short-circuit (retry/repetition
-        // refusal) returns a typed result without running the tool.
+        // Complete-input calls run BeforeTool here. Streaming calls defer the
+        // sole BeforeTool hook (RetryGuardHook) until final input arrives, so
+        // the pre-execution check never uses a partial payload. A short-circuit
+        // returns a typed result without running the tool.
         let mut retry_warning = None;
-        {
+        if !defer_before_tool {
             let mut before_tool = crate::turn_hooks::ToolBeforeContext {
                 tool_use_id: tool_use_id.clone(),
                 tool_name: tool_name.as_ref(),
@@ -6352,6 +6424,10 @@ impl Thread {
             .running_turn
             .as_ref()
             .map(|turn| turn.interrupted_streaming_tool_ids.clone());
+        let streaming_retry_state = self
+            .running_turn
+            .as_ref()
+            .map(|turn| turn.streaming_retry_state.clone());
         let tool_use_id_for_abandonment = tool_use_id.clone();
         let turn_hooks = self.kask.turn_hooks().clone();
         cx.foreground_executor().spawn(async move {
@@ -6415,10 +6491,39 @@ impl Thread {
                 }
             };
 
+            let mut deferred_input = None;
+            let mut deferred_warning = None;
+            if defer_before_tool {
+                if let Some(state) = streaming_retry_state.as_ref() {
+                    let previous = {
+                        let mut state = state.borrow_mut();
+                        let previous = state.remove(&tool_use_id_for_abandonment);
+                        state.insert(
+                            tool_use_id_for_abandonment.clone(),
+                            StreamingToolRetry::Completed,
+                        );
+                        previous
+                    };
+                    match previous {
+                        Some(StreamingToolRetry::Rejected(result)) => {
+                            return (owning_message_ix, result);
+                        }
+                        Some(StreamingToolRetry::Ready { input, warning }) => {
+                            deferred_input = Some(input);
+                            deferred_warning = warning;
+                        }
+                        Some(StreamingToolRetry::Completed) | None => {}
+                    }
+                }
+            }
+
+            // Early completion keeps the existing partial-input outcome
+            // identity; Completed prevents any later final input from rechecking it.
+            let input_for_after_tool = deferred_input.as_ref().unwrap_or(&input_for_tracking);
             let mut content = output.llm_output.clone();
             let mut after_tool = crate::turn_hooks::ToolAfterContext {
                 tool_name: tool_name.as_ref(),
-                input: &input_for_tracking,
+                input: input_for_after_tool,
                 owning_message_ix,
                 is_error,
                 abandoned: was_abandoned,
@@ -6434,7 +6539,7 @@ impl Thread {
             // agent sees it in the model context, not just in the logs. The
             // warning carries the Bayesian probability of success and a
             // directive to switch tools.
-            if let Some(warning) = retry_warning {
+            if let Some(warning) = retry_warning.or(deferred_warning) {
                 content.push(LanguageModelToolResultContent::Text(Arc::from(warning)));
             }
 
@@ -6558,6 +6663,7 @@ impl Thread {
             cancellation_rx,
             cx,
             serde_json::Value::Null,
+            false,
         ))
     }
 
@@ -8687,6 +8793,16 @@ pub(crate) enum PromptTooLargeRescue {
     NotApplicable,
 }
 
+pub(crate) enum StreamingToolRetry {
+    Ready {
+        input: serde_json::Value,
+        warning: Option<String>,
+    },
+    Rejected(LanguageModelToolResult),
+    /// Blocks late final input until the result is published and the entry is removed.
+    Completed,
+}
+
 pub(crate) struct RunningTurn {
     /// Holds the task that handles agent interaction until the end of the turn.
     /// Survives across multiple requests as the model performs tool calls and
@@ -8704,6 +8820,10 @@ pub(crate) struct RunningTurn {
     /// Senders for tools that support input streaming and have already been
     /// started but are still receiving input from the LLM.
     pub(crate) streaming_tool_inputs: HashMap<LanguageModelToolUseId, ToolInputSender>,
+    /// Final-input retry state for streaming calls. Entries are removed when
+    /// the corresponding result is delivered.
+    pub(crate) streaming_retry_state:
+        std::rc::Rc<std::cell::RefCell<HashMap<LanguageModelToolUseId, StreamingToolRetry>>>,
     /// D36-1: tool calls started from partial input whose stream then ended
     /// in a truncation. Their results must not count against the retry
     /// tracker — the model never finished emitting the call.
@@ -8728,6 +8848,7 @@ impl RunningTurn {
             tools,
             cancellation_tx,
             streaming_tool_inputs: HashMap::default(),
+            streaming_retry_state: std::rc::Rc::new(std::cell::RefCell::new(HashMap::default())),
             abandoned_streaming_tool_ids: std::rc::Rc::new(std::cell::RefCell::new(
                 HashSet::default(),
             )),
@@ -9014,6 +9135,12 @@ impl EventEmitter<TitleUpdated> for Thread {}
 pub struct ModelChanged;
 
 impl EventEmitter<ModelChanged> for Thread {}
+
+/// Emitted after an actual privacy-mark transition and its model reconciliation.
+/// Same-state and private-history-refused transitions do not emit this event.
+pub struct PrivateInferenceChanged;
+
+impl EventEmitter<PrivateInferenceChanged> for Thread {}
 
 /// A channel-based wrapper that delivers tool input to a running tool.
 ///
@@ -16969,6 +17096,7 @@ mod tests {
                     watch::channel(false).1,
                     cx,
                     serde_json::Value::Null,
+                    false,
                 )
             })
             .await
@@ -17895,6 +18023,150 @@ mod tests {
                 assert!(
                     thread.model().is_some(),
                     "unmarking restores free selection (the PI toggle)"
+                );
+            });
+        });
+    }
+
+    /// Policy B: an allowed unlock restores the current default thread and
+    /// summarization models after marking cleared their public predecessors.
+    #[gpui::test]
+    async fn private_thread_unlock_restores_default_models_after_clearing(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_model(model.clone(), cx);
+                thread.set_summarization_model(Some(model.clone()), cx);
+                thread.set_private_inference(true, cx);
+                assert!(thread.model().is_none());
+                assert!(thread.summarization_model().is_none());
+
+                thread.set_private_inference(false, cx);
+                assert_eq!(thread.model().map(|model| model.id()), Some(model.id()));
+                assert_eq!(
+                    thread.summarization_model().map(|model| model.id()),
+                    Some(model.id())
+                );
+            });
+        });
+    }
+
+    /// Policy B preserves an admitted local thread and summarization choice
+    /// instead of overwriting it with the public registry default.
+    #[gpui::test]
+    async fn private_thread_unlock_preserves_admitted_local_choices(cx: &mut TestAppContext) {
+        let (thread, _event_stream, public) = setup_thread_for_test(cx).await;
+        let local = crate::tests::register_local_fake_provider(cx);
+        let local_model = local.model("fake");
+        let public_model = public.model("fake");
+
+        cx.update(|cx| {
+            LanguageModelRegistry::global(cx).update(cx, |registry, cx| {
+                registry.set_default_model(Some(public_model.clone()), cx);
+                registry.set_thread_summary_model(Some(public_model), cx);
+            });
+            thread.update(cx, |thread, cx| {
+                thread.set_model(local_model.clone(), cx);
+                thread.set_summarization_model(Some(local_model.clone()), cx);
+                thread.set_private_inference(true, cx);
+                thread.set_private_inference(false, cx);
+
+                assert_eq!(
+                    thread.model().map(|model| model.id()),
+                    Some(local_model.id())
+                );
+                assert_eq!(
+                    thread.summarization_model().map(|model| model.id()),
+                    Some(local_model.id())
+                );
+            });
+        });
+    }
+
+    /// Policy B does not manufacture a model when both registry defaults are
+    /// absent after an allowed unlock.
+    #[gpui::test]
+    async fn private_thread_unlock_with_no_defaults_leaves_slots_empty(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+
+        cx.update(|cx| {
+            LanguageModelRegistry::global(cx).update(cx, |registry, cx| {
+                registry.set_default_model(None, cx);
+                registry.set_thread_summary_model(None, cx);
+            });
+            thread.update(cx, |thread, cx| {
+                thread.set_model(model.clone(), cx);
+                thread.set_summarization_model(Some(model), cx);
+                thread.set_private_inference(true, cx);
+                thread.set_private_inference(false, cx);
+
+                assert!(thread.model().is_none());
+                assert!(thread.summarization_model().is_none());
+            });
+        });
+    }
+
+    /// A private-history-refused unlock returns before policy B reconciliation.
+    #[gpui::test]
+    async fn private_thread_refused_unlock_does_not_reconcile_defaults(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_model(model.clone(), cx);
+                thread.set_summarization_model(Some(model), cx);
+                thread.set_private_inference(true, cx);
+                // Direct fixture for the provenance latch; full private-turn
+                // composition is covered by the existing perimeter tests.
+                thread.kask.set_private_history_seen(true);
+                thread.set_private_inference(false, cx);
+
+                assert!(thread.is_private_inference());
+                assert!(thread.model().is_none());
+                assert!(thread.summarization_model().is_none());
+            });
+        });
+    }
+
+    /// Regression: public message history alone must not latch the privacy
+    /// mark. The PI can unmark after public-only turns; private provenance
+    /// remains the separate refusal condition.
+    #[gpui::test]
+    async fn private_thread_unmarks_with_public_only_message_history(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+
+        let events = cx
+            .update(|cx| {
+                thread.update(cx, |thread, cx| {
+                    thread.set_model(model.clone(), cx);
+                    thread.send(ClientUserMessageId::new(), vec!["public question"], cx)
+                })
+            })
+            .expect("an unmarked thread sends a public turn");
+        cx.run_until_parked();
+
+        let request = fake
+            .pending_completions_for(&model)
+            .pop()
+            .expect("the public turn dispatched to the fake provider");
+        fake.send_text(&model, &request, "public answer");
+        fake.end_stream(&model, &request);
+        cx.run_until_parked();
+        drop(events);
+
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_private_inference(true, cx);
+                assert!(thread.is_private_inference());
+                thread.set_private_inference(false, cx);
+                assert!(
+                    !thread.is_private_inference(),
+                    "public-only message history must not refuse unmarking"
                 );
             });
         });

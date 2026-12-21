@@ -250,8 +250,8 @@ printf 'pub fn fixture() {}\n' > "$WORK/fixture.rs"
 fcommit "restore rustfmt"
 
 # Case 4b: vendored Ardia sources are outside the scoped rustfmt surface.
-# D144 keeps vendor/ardia byte-faithful; an unformatted vendored file must
-# not block a push whose first-party changed files are clean.
+# D144 keeps unmodified sources byte-faithful and gives recorded adaptations
+# focused checks; an unformatted vendored fixture must not block a clean push.
 mkdir -p "$WORK/vendor/ardia"
 printf 'pub fn vendored_fixture(){}\n' > "$WORK/vendor/ardia/fixture.rs"
 fcommit "vendored Ardia formatting stays out of scope"

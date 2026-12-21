@@ -25,10 +25,12 @@ indexmap.workspace = true
 itertools.workspace = true
 regex = { workspace = true, features = ["unicode-perl"] }
 semver.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+spdx = "0.10.9"
 serde_yaml = "0.9.34"
 strum.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 toml.workspace = true
@@ -39,4 +41,3 @@ url.workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros"] }
 crates_io_client = { workspace = true, features = ["test-support"] }
-tempfile.workspace = true
