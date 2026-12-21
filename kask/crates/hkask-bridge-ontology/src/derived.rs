@@ -678,6 +678,33 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         authority: "operator ruling 2026-11-13 (mcp-tool-review of hkask-mcp-experimentation, EX-A1); SUMO controlGroup (ontologyportal/sumo, UXExperimentalTerms.kif); Lange, Grillotti, Yamada, Charakorn & Ha, The Agentic Scientist, arXiv:2610.18933 (2026)",
     },
     DerivedConcept {
+        term: "baseline_measurement",
+        aliases: &["baseline-only measurement"],
+        identity: "fitness evidence recorded for the baseline-role variant alone before experiment seal, establishing the comparison point and headroom attestation",
+        definition: "The act and receipt of measuring only the baseline-role variant under the declared eval contract later fingerprinted by experiment_seal, before any challenger measurement. In zed-kask it records caller-asserted report references and run counts through fitness_record(seal_id=null) and supplies baseline_pass_rate or scientific_headroom to experiment_seal. It is distinct from baseline_variant (the arm) and from post-seal or challenger measurement. Before seal, only the baseline may dispatch or record fitness; after seal, the fingerprinted contract and existing records are permanent. A saturated baseline follows the documented no-headroom rejection and re-declaration path, not silent redesign. The nameable violation is challenger evidence collected before baseline evidence and seal, or fitness evidence lacking required report references or run-count records; authenticity remains a separate check.",
+        constituents: &[
+            "baseline variant",
+            "fitness",
+            "headroom",
+            "sealed eval contract",
+            "preregistration",
+        ],
+        authority: "operator ruling 2026-12-21 (Boole–LLM research thread request, research run 07192e03c5f5688f; derived-definitions-research.md); experimentation-reference-model.md §3 step 3 and §5 Q6/Q7; hkask-mcp-experimentation server.rs:645-647,674-676,915-917; hkask-experimentation store.rs:1105-1145,1311-1351,1563-1591; Lange et al., The Agentic Scientist, arXiv:2610.18933 (general methodology); Nosek et al., PNAS 2018, doi:10.1073/pnas.1708274114 (general preregistration)",
+    },
+    DerivedConcept {
+        term: "semantic_fidelity",
+        aliases: &[],
+        identity: "an indirect, scope-bound comparison of source and returned artifacts for preservation of task-relevant meaning under a declared model, task set, and rubric",
+        definition: "An operational comparison of source and transformed or returned artifacts against the same tasks and rubric. Ratings and paired results on those tasks may provide fallible evidence; neither directly measures meaning or guarantees the intended result. Formal-semantics checks are separate evidence and do not alone establish semantic fidelity. Performance-difference evidence requires declaring that no external knowledge is added and how the returned artifact is consumed. Results are relative to the declared model, tasks, and rubric, not absolute meaning. Before empirical use, the evidence-producing procedure, adjudication authority, and analysis/stopping parameters must be versioned; this entry does not supply them. The nameable violation is calling a formally valid but meaning-losing transformation semantically faithful.",
+        constituents: &[
+            "formal semantics",
+            "measurement",
+            "experimental design",
+            "language model",
+        ],
+        authority: "operator ruling 2026-12-21 (Boole–LLM research thread request, research run 07192e03c5f5688f; derived-definitions-research.md); LINC, doi:10.18653/v1/2023.emnlp-main.313, printed pp.5154-5155,5159,5166; Lahiri, Evaluating LLM-driven User-Intent Formalization for Verification-Aware Languages, arXiv:2406.09757v2, abstract and §§I-C,II-B; Sadowski & Chudziak, On Measuring Semantic Preservation in Legal Ontology Learning, arXiv:2608.12326v1, §§1,3.2,3-4,6 (preprint and domain limitations); OMC Measurement and CSO formal semantics/language model are ontology anchors, not scientific authority for the composition",
+    },
+    DerivedConcept {
         term: "fitness",
         aliases: &["fitness score", "recorded fitness", "fitness record"],
         identity: "the value of a declared fitness function evaluated over recorded runs of one variant — a measurement cited by report references, never a simulated or model-asserted number",
@@ -4059,6 +4086,68 @@ mod tests {
             assert!(
                 concept.authority.starts_with("operator ruling 2026-12-09"),
                 "{query} cites the 2026-12-09 ruling"
+            );
+        }
+    }
+
+    /// expect: [P5] The 2026-12-21 measurement rulings resolve with authority
+    /// and with every constituent anchored above the coarse core rung.
+    #[test]
+    fn measurement_rulings_resolve_with_authority() {
+        for (query, expected_term, authority_marker) in [
+            (
+                "baseline measurement",
+                "baseline_measurement",
+                "experimentation-reference-model.md",
+            ),
+            (
+                "baseline-only measurement",
+                "baseline_measurement",
+                "experimentation-reference-model.md",
+            ),
+            ("semantic fidelity", "semantic_fidelity", "LINC"),
+        ] {
+            let concept = resolve_derived(query).expect("measurement ruling must resolve");
+            assert_eq!(concept.term, expected_term);
+            assert!(
+                concept.authority.starts_with("operator ruling 2026-12-21"),
+                "{query} cites the 2026-12-21 ruling"
+            );
+            assert!(concept.authority.contains("07192e03c5f5688f"));
+            assert!(concept.authority.contains(authority_marker));
+            assert!(!concept.identity.is_empty());
+            assert!(!concept.definition.is_empty());
+
+            let resolved = crate::term_resolution::resolve_term(query);
+            assert_eq!(resolved.tier, "derived", "{query}: {resolved:?}");
+            assert_eq!(resolved.concept, expected_term, "{query}: {resolved:?}");
+        }
+
+        let baseline = resolve_derived("baseline_measurement").expect("baseline entry");
+        assert!(baseline.aliases.contains(&"baseline-only measurement"));
+        assert!(!baseline.aliases.contains(&"baseline measurement"));
+        let semantic = resolve_derived("semantic_fidelity").expect("semantic entry");
+        assert!(semantic.aliases.is_empty());
+
+        for (constituent, expected_concept) in [
+            ("baseline variant", "baseline_variant"),
+            ("fitness", "fitness"),
+            ("headroom", "headroom"),
+            ("sealed eval contract", "sealed_eval_contract"),
+            ("preregistration", "preregistration"),
+            ("formal semantics", "cso:formal_semantics"),
+            ("measurement", "omc:Measurement"),
+            ("experimental design", "experimental_design"),
+            ("language model", "cso:language_model"),
+        ] {
+            let resolved = crate::term_resolution::resolve_term(constituent);
+            assert_eq!(
+                resolved.concept, expected_concept,
+                "{constituent}: {resolved:?}"
+            );
+            assert_ne!(
+                resolved.tier, "core",
+                "{constituent} must resolve above the coarse core anchor"
             );
         }
     }

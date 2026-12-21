@@ -1,7 +1,7 @@
 ---
 title: "D-seam audit ledger"
 audience: [developers, architects, agents]
-last_updated: 2026-12-18
+last_updated: 2026-12-20
 version: "1.3.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -12,7 +12,7 @@ mds_categories: [trust, lifecycle]
 
 This is a resumable **worklist**, not an assertion that every row below was audited. The live set comes only from the `## The divergence surface` table in `DIVERGENCE.md`; `bash kask/scripts/check-d-seam-audit-ledger.sh` checks identity and counts coverage (the preamble's claimed active/retired counts must agree with the table rows and the retired-seams list), not evidence quality. A seam may contain multiple behaviors with different verdicts. `pending` means no current-session verdict, `partial` means some behavior/record/verification remains open, and `audited` requires every behavior in the row to have evidence, verified pins, checked upstream status and aligned record. Do not promote `pending` from inherited row claims.
 
-**Snapshot:** 2026-12-18; 110 live table rows (96 active + 14 removal records) and 34 retired numbers. D139–D144 are registered `pending`; no inherited verdicts. D143/D144 implementation evidence is recorded in `DIVERGENCE.md`, not promoted to an audited verdict here. The detailed 2026-09-28 snapshot below is historical and retained for audit provenance.
+**Snapshot:** 2026-12-20; 111 live table rows (97 active + 14 removal records) and 34 retired numbers. D139–D145 are registered `pending`; no inherited verdicts. D143–D145 implementation evidence is recorded in `DIVERGENCE.md`, not promoted to an audited verdict here. The detailed 2026-09-28 snapshot below is historical and retained for audit provenance.
 
 Historical old-name citations in the dated snapshots below — including `algedonic-review`, `Algedonic review`, and `algedonic_review` test identifiers — are intentional references to the former skill/board name, now `gemba-walk` / `Gemba walk`, retained verbatim for audit accuracy.
 
@@ -133,6 +133,7 @@ Historical old-name citations in the dated snapshots below — including `algedo
 | D141 | pending / registered for identity coverage only | Quit-time multi-workspace serialization runs on the background executor | registered; pins not re-executed in this session | kask-additive; `crates/workspace/src/multi_workspace.rs`, `crates/workspace/src/persistence.rs` | 2026-12-16 | this session |
 | D143 | pending / registered for identity coverage only | Ardia GPUI framework migration — four crates replaced as one unit at `9bba5d7d`; non-Linux backends retired; D67/D127/D141 behavior preserved | implemented 2026-12-17 (`be43645787`); `cargo check -p zed`, `gpui_linux` 218, editor lib suites 640/101/106, `./script/clippy` exit 0, `check-no-python.sh` + selftest | Ardia replacement baseline; `script/clippy` excludes the four vendored crates; `kask/scripts/check-no-python.sh` scans them | 2026-12-17 | this session |
 | D144 | pending / registered for identity coverage only | Ardia browser panel host — vendored Ardia browser crates plus the zed-kask host adapter; real UiHost/engine lifecycle and center-pane Item registration remain open | registered from the current `DIVERGENCE.md` row; host-adapter and vendor checks not re-executed by this ledger | `vendor/ardia/` plus `crates/ardia_browser/`; D143 GPUI/GPUI-platform bindings | 2026-12-18 | this session |
+| D145 | pending / registered for identity coverage only | Kask-owned unified workspace license verification — root and registered additional workspace inventory, SPDX/link coverage, third-party notice provenance, and generated attribution; not yet audited against a loss test | registered from the current `DIVERGENCE.md` row; implementation evidence and pins not re-executed by this ledger; hosted CI remains pending separate push authorization | fork-owned policy/verifier with `xtask` CLI adapter; root and Ardia workspace-scoped license contexts | 2026-12-20 | this session |
 
 ## D6 — curator-scoped recall; the non-curator no-op ceremony removed
 
