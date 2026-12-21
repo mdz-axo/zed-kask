@@ -3,8 +3,8 @@
 # These built-ins are launched by the same governed McpRuntime as the
 # workspace servers, but their executables are packaged outside this Cargo
 # workspace. Ardia's standalone Command Line client is provisioned from its
-# pinned official tarball into the embedded profile with checksum, archive, and
-# --version checks;
+# pinned official tarball into ARDIA_CLI_HOME (default ardia/cli) with checksum,
+# archive, tree-digest, and bounded --version checks;
 # other external executables are verified on PATH. Runtime arguments and the
 # config allowlist remain canonical in kask/crates/kask_bridge/src/mcp_servers/catalog.rs.
 ardia

@@ -48,21 +48,44 @@ const _: ArdiaAppStartFailureTextFn = ArdiaAppStartFailureText;
 const _: ardia_engine::engine_api::ArdiaAppPreTranslateMessageFn = ArdiaAppPreTranslateMessage;
 
 fn remember_failure(text: &str) {
-    let clean: String = text.chars().filter(|c| *c != '\0').collect();
+    const MAX_FAILURE_CHARS: usize = 4096;
+
+    let clean: String = text
+        .chars()
+        .filter(|c| *c != '\0')
+        .take(MAX_FAILURE_CHARS)
+        .collect();
     log::error!("the app refused to start: {clean}");
     #[cfg(windows)]
     {
-        let wide: Vec<u16> = clean.encode_utf16().chain(std::iter::once(0)).collect();
-        let wide: &'static [u16] = Box::leak(wide.into_boxed_slice());
         if let Ok(mut slot) = FAILURE_WIDE.lock() {
-            *slot = Some(wide);
+            let unchanged = slot.as_ref().is_some_and(|existing| {
+                existing
+                    .iter()
+                    .copied()
+                    .eq(clean.encode_utf16().chain(std::iter::once(0)))
+            });
+            if !unchanged {
+                let wide: Vec<u16> = clean.encode_utf16().chain(std::iter::once(0)).collect();
+                *slot = Some(Box::leak(wide.into_boxed_slice()));
+            }
         }
+    }
+    let Ok(mut slot) = FAILURE.lock() else {
+        return;
+    };
+    // Repeated `START_AGAIN` calls report the same text; do not leak a fresh
+    // C string for every repetition. Distinct messages retain their earlier
+    // allocations so pointers already returned through the FFI stay valid.
+    if slot
+        .as_ref()
+        .is_some_and(|existing| existing.to_bytes() == clean.as_bytes())
+    {
+        return;
     }
     let narrow: &'static CStr =
         Box::leak(CString::new(clean).unwrap_or_default().into_boxed_c_str());
-    if let Ok(mut slot) = FAILURE.lock() {
-        *slot = Some(narrow);
-    }
+    *slot = Some(narrow);
 }
 
 fn refuse(code: i32, text: &str) -> i32 {
@@ -256,6 +279,19 @@ mod tests {
         let first = unsafe { ArdiaAppStartFailureText() };
         assert_eq!(refuse(START_AGAIN, TEXT), START_AGAIN);
         let second = unsafe { ArdiaAppStartFailureText() };
+
+        assert_eq!(first, second);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn repeated_start_again_failure_reuses_the_same_wide_string() {
+        const TEXT: &str = "the app was already started in this process";
+
+        assert_eq!(refuse(START_AGAIN, TEXT), START_AGAIN);
+        let first = unsafe { super::ArdiaAppStartFailure() };
+        assert_eq!(refuse(START_AGAIN, TEXT), START_AGAIN);
+        let second = unsafe { super::ArdiaAppStartFailure() };
 
         assert_eq!(first, second);
     }

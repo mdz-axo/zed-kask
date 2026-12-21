@@ -2108,6 +2108,47 @@ mod tests {
     }
 
     #[test]
+    fn attached_quit_waits_for_pending_observers_before_requesting_engine_quit() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let host = Rc::new(RecordingHostLoop {
+            events: events.clone(),
+        });
+        let platform = LinuxPlatform::attached_shell(host, WindowingModes::HEADLESS);
+        let application = gpui::Application::with_platform(platform.clone());
+        let (release_tx, release_rx) = futures::channel::oneshot::channel();
+        let release_rx = Rc::new(RefCell::new(Some(release_rx)));
+        let handle = application.run_embedded({
+            let events = events.clone();
+            move |cx| {
+                cx.on_app_quit(move |_| {
+                    let events = events.clone();
+                    let release_rx = release_rx.clone();
+                    async move {
+                        events.borrow_mut().push("observers started");
+                        let release = release_rx.borrow_mut().take();
+                        if let Some(release) = release {
+                            let _ = release.await;
+                        }
+                        events.borrow_mut().push("observers finished");
+                    }
+                })
+                .detach();
+            }
+        });
+
+        handle.update(|cx| cx.quit());
+        platform.try_quit_attached();
+        assert_eq!(&*events.borrow(), &["observers started"]);
+
+        release_tx.send(()).expect("release the quit observer");
+        platform.try_quit_attached();
+        assert_eq!(
+            &*events.borrow(),
+            &["observers started", "observers finished", "engine"]
+        );
+    }
+
+    #[test]
     fn power_mode_callbacks_can_reenter_and_replace_themselves() -> anyhow::Result<()> {
         let event_loop = EventLoop::<()>::try_new()?;
         let (common, _, _) = LinuxCommon::new(event_loop.get_signal());

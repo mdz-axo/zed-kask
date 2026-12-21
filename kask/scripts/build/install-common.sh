@@ -7,7 +7,7 @@
 #   - log/log_success/log_warning/log_error
 #   - run_cli_smoke_probe (bounded editor CLI smoke probe)
 #   - MCP_SERVERS array (loaded from mcp-servers.txt — single source of truth)
-#   - MCP_EXTERNAL_SERVERS array (external built-ins; Ardia's plugin is provisioned)
+#   - MCP_EXTERNAL_SERVERS array (external built-ins; Ardia's standalone CLI is provisioned)
 #   - publish_binaries (staged, per-file-atomic binary publication)
 #   - add_to_path (symlink-then-shell-config strategy)
 #   - print_banner
@@ -134,37 +134,22 @@ ardia_mcp_client_path() {
     if [[ "$data_home" != /* ]]; then
         data_home="${HOME:?HOME is required}/.local/share"
     fi
-    local candidate data_dir
+    local candidate data_dir primary
 
-    # Match ardia-launch: explicit overrides win before legacy and defaults.
+    # Match ardia-launch exactly: explicit ARDIA_CLI_HOME or the legacy home
+    # is tried first, then ARDIA_DATA_DIR (default ardia-gpui) ProgramsV3.
     if [ -n "${ARDIA_CLI_HOME:-}" ]; then
-        candidate="${ARDIA_CLI_HOME%/}/current/bin/ardia"
-        if [ -f "$candidate" ] && [ -x "$candidate" ]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
+        primary="${ARDIA_CLI_HOME%/}"
+    else
+        primary="$data_home/ardia/cli"
     fi
-    if [ -n "${ARDIA_DATA_DIR:-${HKASK_ARDIA_DATA_DIR:-}}" ]; then
-        data_dir="${ARDIA_DATA_DIR:-$HKASK_ARDIA_DATA_DIR}"
-        candidate="${data_dir%/}/ProgramsV3/cli/current/bin/ardia"
-        if [ -f "$candidate" ] && [ -x "$candidate" ]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    fi
-    if [ -z "${ARDIA_CLI_HOME:-}" ]; then
-        candidate="$data_home/ardia/cli/current/bin/ardia"
-        if [ -f "$candidate" ] && [ -x "$candidate" ]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    fi
-    candidate="$data_home/zed-kask/ardia-browser/ProgramsV3/cli/current/bin/ardia"
+    candidate="$primary/current/bin/ardia"
     if [ -f "$candidate" ] && [ -x "$candidate" ]; then
         printf '%s\n' "$candidate"
         return 0
     fi
-    candidate="$data_home/ardia-gpui/ProgramsV3/cli/current/bin/ardia"
+    data_dir="${ARDIA_DATA_DIR:-$data_home/ardia-gpui}"
+    candidate="${data_dir%/}/ProgramsV3/cli/current/bin/ardia"
     if [ -f "$candidate" ] && [ -x "$candidate" ]; then
         printf '%s\n' "$candidate"
         return 0
@@ -173,7 +158,7 @@ ardia_mcp_client_path() {
 }
 
 # Verify external executables without running them here. Ardia provisioning
-# separately runs the pinned plugin's --version probe. The caller chooses the
+# separately runs the pinned client's --version probe. The caller chooses the
 # evidence label because the same probe runs before installation and during
 # final verification.
 verify_external_mcp_servers() {

@@ -382,19 +382,27 @@ async fn shutdown_all_kills_live_and_pending_children() {
     let (result, pending_pid) = futures::join!(start, stop);
     runtime.shutdown_all().await.expect("MCP shutdown cleanup");
     let mut leaked = Vec::new();
+    let mut groups = Vec::new();
     for pid in [live_pid, pending_pid] {
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        // SAFETY: signal 0 only checks the PID written by this test's own fixture.
-        while unsafe { libc::kill(pid as i32, 0) } == 0 {
-            if std::time::Instant::now() >= deadline {
-                leaked.push(pid);
-                Fixture::kill(pid);
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        // The shutdown contract is reap-before-return, not eventual disappearance.
+        // Signal 0 checks only the PID/PGID written by this test's own fixture.
+        if unsafe { libc::kill(pid as i32, 0) } == 0 {
+            leaked.push(pid);
+            Fixture::kill(pid);
+        }
+        if unsafe { libc::killpg(pid as i32, 0) } == 0 {
+            groups.push(pid);
+            unsafe { libc::killpg(pid as i32, libc::SIGKILL) };
         }
     }
-    assert!(leaked.is_empty(), "shutdown leaked children: {leaked:?}");
+    assert!(
+        leaked.is_empty(),
+        "shutdown returned before reaping children: {leaked:?}"
+    );
+    assert!(
+        groups.is_empty(),
+        "shutdown returned with live process groups: {groups:?}"
+    );
     assert!(result.is_err(), "cancelled discovery must not publish");
     assert!(runtime.registered_servers().await.is_empty());
     assert!(!runtime.is_connected("live").await);

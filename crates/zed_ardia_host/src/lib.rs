@@ -434,15 +434,18 @@ fn tear_down() {
             return;
         }
     };
+    // External stop shares the native quit observer path before any Ardia
+    // coordinator or engine teardown. A borrowed app stays owned so a later
+    // stop can retry without partially tearing down the coordinator first.
+    if !stop_hosted() {
+        log::error!(
+            "the Ardia application was borrowed during teardown; shutdown was deferred and ArdiaAppStop must be called again"
+        );
+        return;
+    }
     #[cfg(target_os = "linux")]
     if let Some(coordinator) = coordinator {
         stop_coordinator(&coordinator);
-    }
-    // External stop shares the native quit observer path before the engine/host
-    // owner is released. A borrowed app stays owned so a later stop can retry.
-    if !stop_hosted() {
-        log::error!("the Ardia application was borrowed during teardown; shutdown will be retried");
-        return;
     }
     let running = RUNNING.with(|slot| match slot.try_borrow_mut() {
         Ok(mut slot) => slot.take(),

@@ -46,11 +46,12 @@ fi
 # network, real Ardia binary, GUI, shell-profile edit, or background refresh.
 make_cli_fixture() {
     local version=$1 format=${2:-standalone}
+    local reported=${3:-$version}
     local package_dir="$root/package-$version-$format"
     local archive="$root/ardia-cli-$version-linux-x64.tar.gz"
     local package_root
     case "$format" in
-        standalone) package_root="ardia-cli-$version" ;;
+        standalone|hanging|special) package_root="ardia-cli-$version" ;;
         plugin) package_root=cli ;;
         *) printf 'unknown fixture format: %s\n' "$format" >&2; return 1 ;;
     esac
@@ -59,7 +60,7 @@ make_cli_fixture() {
     cat > "$package_dir/$package_root/bin/ardia" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "\${FAKE_CLI_CALL_LOG:?}"
-printf 'ardia-cli $version\n'
+printf 'ardia-cli $reported\n'
 EOF
     chmod 755 "$package_dir/$package_root/bin/ardia"
     if [ "$format" = plugin ]; then
@@ -74,6 +75,11 @@ EOF
         mkdir -p "$package_dir/$package_root/libexec"
         printf 'fake esbuild\n' > "$package_dir/$package_root/libexec/esbuild"
     fi
+    if [ "$format" = hanging ]; then
+        sed -i '2i sleep 5' "$package_dir/$package_root/bin/ardia"
+    elif [ "$format" = special ]; then
+        ln -s ardia "$package_dir/$package_root/bin/link"
+    fi
     (cd "$package_dir" && tar -czf "$archive" "$package_root")
     (cd "$root" && sha256sum "$(basename "$archive")" > "$archive.sha256")
     cut -d' ' -f1 "$archive.sha256"
@@ -83,14 +89,14 @@ export FAKE_CLI_CALL_LOG="$root/cli-calls.log"
 : > "$FAKE_CLI_CALL_LOG"
 export XDG_DATA_HOME="$root/xdg"
 unset ARDIA_CLI_HOME
-cli_profile="$root/embedded profile"
+cli_profile="$root/standalone profile"
 mkdir -p "$cli_profile"
 chmod 775 "$cli_profile"
 ARDIA_CLI_VERSION=0.0.1
 HKASK_ARDIA_CLI_URL="file://$root/ardia-cli-0.0.1-linux-x64.tar.gz"
 HKASK_ARDIA_CLI_SHA256=$(make_cli_fixture 0.0.1)
 install_ardia_command_line "$cli_profile"
-cli_home="$cli_profile/ProgramsV3/cli"
+cli_home="$cli_profile"
 [[ $(readlink "$cli_home/current") == 0.0.1 ]]
 [[ -x $cli_home/current/bin/ardia ]]
 [[ -f $cli_home/current/bin/ardia-core ]]
@@ -138,14 +144,116 @@ if install_ardia_command_line "$cli_profile"; then
 fi
 [[ $(readlink "$cli_home/current") == 0.0.2 ]]
 
-# The governed verifier accepts both the installer override and the runtime's
-# embedded-data variable, in that order of deployment concern.
+# A tampered existing binary is rejected by its tree digest before it can run,
+# and verification failure leaves the current selection untouched.
+export ARDIA_CLI_VERSION=0.0.2
+export HKASK_ARDIA_CLI_URL="file://$root/ardia-cli-0.0.2-linux-x64.tar.gz"
+HKASK_ARDIA_CLI_SHA256=$(make_cli_fixture 0.0.2)
+export HKASK_ARDIA_CLI_SHA256
+cp -a "$cli_home/0.0.2" "$root/valid-0.0.2"
+cat > "$cli_home/0.0.2/bin/ardia" <<'EOF'
+#!/bin/sh
+printf 'tamper-executed\n' >> "${FAKE_CLI_CALL_LOG:?}"
+printf 'ardia-cli 0.0.2\n'
+EOF
+chmod 755 "$cli_home/0.0.2/bin/ardia"
+: > "$FAKE_CLI_CALL_LOG"
+if install_ardia_command_line "$cli_profile"; then
+    printf 'tampered CLI was accepted\n' >&2
+    exit 1
+fi
+if grep -q 'tamper-executed' "$FAKE_CLI_CALL_LOG"; then
+    printf 'tampered CLI executed before rejection\n' >&2
+    exit 1
+fi
+[[ $(readlink "$cli_home/current") == 0.0.2 ]]
+rm -rf "$cli_home/0.0.2"
+cp -a "$root/valid-0.0.2" "$cli_home/0.0.2"
+
+# A transient probe failure cannot delete a digest-valid current tree.
+mkdir -p "$root/fake-bin"
+printf '#!/bin/sh\nexit 124\n' > "$root/fake-bin/timeout"
+chmod 755 "$root/fake-bin/timeout"
+before=$(cat "$FAKE_CLI_CALL_LOG")
+if PATH="$root/fake-bin:$PATH" install_ardia_command_line "$cli_profile"; then
+    printf 'failed probe replaced a valid current tree\n' >&2
+    exit 1
+fi
+[[ $(readlink "$cli_home/current") == 0.0.2 ]]
+[[ $(cat "$FAKE_CLI_CALL_LOG") == "$before" ]]
+rm -rf "$root/fake-bin"
+
+# The destination symlink refusal also covers the already-current fast path.
+mv "$cli_home/0.0.2" "$cli_home/real-0.0.2"
+ln -s real-0.0.2 "$cli_home/0.0.2"
+before=$(cat "$FAKE_CLI_CALL_LOG")
+if install_ardia_command_line "$cli_profile"; then
+    printf 'symlinked CLI destination was accepted\n' >&2
+    exit 1
+fi
+[[ $(cat "$FAKE_CLI_CALL_LOG") == "$before" ]]
+rm -f "$cli_home/0.0.2"
+mv "$cli_home/real-0.0.2" "$cli_home/0.0.2"
+
+# Version matching is exact, not a substring match.
+export ARDIA_CLI_VERSION=0.0.8
+export HKASK_ARDIA_CLI_URL="file://$root/ardia-cli-0.0.8-linux-x64.tar.gz"
+HKASK_ARDIA_CLI_SHA256=$(make_cli_fixture 0.0.8 standalone 10.0.8)
+export HKASK_ARDIA_CLI_SHA256
+if install_ardia_command_line "$cli_profile"; then
+    printf 'substring version match was accepted\n' >&2
+    exit 1
+fi
+[[ $(readlink "$cli_home/current") == 0.0.2 ]]
+
+# A sleeping version probe is bounded and cannot replace the working client.
+export CLI_SMOKE_TIMEOUT_SECONDS=1
+export ARDIA_CLI_VERSION=0.0.9
+export HKASK_ARDIA_CLI_URL="file://$root/ardia-cli-0.0.9-linux-x64.tar.gz"
+HKASK_ARDIA_CLI_SHA256=$(make_cli_fixture 0.0.9 hanging)
+export HKASK_ARDIA_CLI_SHA256
+if install_ardia_command_line "$cli_profile"; then
+    printf 'hanging CLI version probe was accepted\n' >&2
+    exit 1
+fi
+export CLI_SMOKE_TIMEOUT_SECONDS=15
+[[ $(readlink "$cli_home/current") == 0.0.2 ]]
+
+# The checksum record must name this archive as well as carrying its pin.
+export ARDIA_CLI_VERSION=0.0.10
+export HKASK_ARDIA_CLI_URL="file://$root/ardia-cli-0.0.10-linux-x64.tar.gz"
+HKASK_ARDIA_CLI_SHA256=$(make_cli_fixture 0.0.10)
+export HKASK_ARDIA_CLI_SHA256
+printf '%s  other.tar.gz\n' "$HKASK_ARDIA_CLI_SHA256" > "$root/ardia-cli-0.0.10-linux-x64.tar.gz.sha256"
+if install_ardia_command_line "$cli_profile"; then
+    printf 'wrong-file checksum record was accepted\n' >&2
+    exit 1
+fi
+[[ $(readlink "$cli_home/current") == 0.0.2 ]]
+
+# Links and special files are refused before extraction.
+export ARDIA_CLI_VERSION=0.0.11
+export HKASK_ARDIA_CLI_URL="file://$root/ardia-cli-0.0.11-linux-x64.tar.gz"
+HKASK_ARDIA_CLI_SHA256=$(make_cli_fixture 0.0.11 special)
+export HKASK_ARDIA_CLI_SHA256
+if install_ardia_command_line "$cli_profile"; then
+    printf 'CLI archive containing a link was accepted\n' >&2
+    exit 1
+fi
+[[ $(readlink "$cli_home/current") == 0.0.2 ]]
+
+# The governed verifier follows the launcher's explicit-home and data-dir
+# fallback order.
 unset ARDIA_DATA_DIR
-export HKASK_ARDIA_DATA_DIR="$cli_profile"
+export ARDIA_CLI_HOME="$cli_profile"
 verify_external_mcp_servers "fixture"
-unset HKASK_ARDIA_DATA_DIR
-export ARDIA_DATA_DIR="$cli_profile"
+unset ARDIA_CLI_HOME
+fallback_profile="$root/fallback profile"
+mkdir -p "$fallback_profile/ProgramsV3/cli/current/bin"
+cp "$cli_home/current/bin/ardia" "$fallback_profile/ProgramsV3/cli/current/bin/ardia"
+export ARDIA_DATA_DIR="$fallback_profile"
 verify_external_mcp_servers "fixture"
+unset ARDIA_DATA_DIR
 
 # The actual main-action path provisions and verifies without a full build.
 unset ARDIA_DATA_DIR
@@ -155,10 +263,11 @@ export HKASK_ARDIA_CLI_URL="file://$root/ardia-cli-0.0.4-linux-x64.tar.gz"
 HKASK_ARDIA_CLI_SHA256=$(make_cli_fixture 0.0.4)
 export HKASK_ARDIA_CLI_SHA256
 action_profile="$root/action profile"
-export HKASK_ARDIA_DATA_DIR="$action_profile"
+export ARDIA_CLI_HOME="$action_profile"
 bash "$script_dir/install.sh" --ardia-cli
-[[ $(readlink "$action_profile/ProgramsV3/cli/current") == 0.0.4 ]]
-[[ -x $action_profile/ProgramsV3/cli/current/bin/ardia ]]
+[[ $(readlink "$action_profile/current") == 0.0.4 ]]
+[[ -x $action_profile/current/bin/ardia ]]
+unset ARDIA_CLI_HOME
 
 # With no override, main resolves one shared default for provision+verify.
 ARDIA_CLI_VERSION=0.0.5
@@ -169,17 +278,17 @@ export HKASK_ARDIA_CLI_SHA256
 default_home="$root/default-home"
 default_xdg="$root/default-xdg"
 mkdir -p "$default_home" "$default_xdg"
-env -u HKASK_ARDIA_DATA_DIR -u ARDIA_DATA_DIR \
+env -u HKASK_ARDIA_DATA_DIR -u ARDIA_DATA_DIR -u ARDIA_CLI_HOME \
     HOME="$default_home" XDG_DATA_HOME="$default_xdg" \
     bash "$script_dir/install.sh" --ardia-cli
-[[ $(readlink "$default_xdg/zed-kask/ardia-browser/ProgramsV3/cli/current") == 0.0.5 ]]
-[[ -x $default_xdg/zed-kask/ardia-browser/ProgramsV3/cli/current/bin/ardia ]]
+[[ $(readlink "$default_xdg/ardia/cli/current") == 0.0.5 ]]
+[[ -x $default_xdg/ardia/cli/current/bin/ardia ]]
 
 # A contended install lock fails without creating or switching current.
 lock_profile="$root/lock profile"
-mkdir -p "$lock_profile/ProgramsV3/cli"
+mkdir -p "$lock_profile"
 (
-    exec 9>"$lock_profile/ProgramsV3/cli/.lock"
+    exec 9>"$lock_profile/.lock"
     flock -x 9
     printf 'ready\n' > "$root/cli-lock-ready"
     sleep 2
@@ -201,14 +310,19 @@ if install_ardia_command_line "$lock_profile"; then
 fi
 wait "$lock_pid"
 unset HKASK_ARDIA_CLI_LOCK_TIMEOUT
-[[ ! -e $lock_profile/ProgramsV3/cli/current ]]
+[[ ! -e $lock_profile/current ]]
 
 # The source and release installer must build/carry the host, not only zed.
 grep -Fq -- '--package zed --package zed_ardia_host' "$script_dir/install.sh"
 grep -Fq -- '--package zed --package zed_ardia_host' "$script_dir/package-release.sh"
 grep -Fq '"$root/bin/libzed_ardia_host.so"' "$script_dir/package-release.sh"
 grep -Fq 'publish_ardia_runtime "$engine_cache/ardiacore-linux-x64"' "$script_dir/install.sh"
-grep -Fq 'ARDIA_CLI_VERSION="${HKASK_ARDIA_CLI_VERSION:-0.11.0}"' "$script_dir/ardia-runtime.sh"
-grep -Fq 'ARDIA_CLI_SHA256_LINUX_X64="2b1d92816ee2f6fe50765cc98eaa9713c27f70975ca14d627efc3d62905a54bb"' "$script_dir/ardia-runtime.sh"
+catalog="$script_dir/../../../vendor/ardia/apps/browser/official-plugins.json"
+catalog_version=$(jq -er '.plugins[] | select(.name == "cli") | .version' "$catalog")
+catalog_file=$(jq -er '.plugins[] | select(.name == "cli") | .artifacts["linux-x64-standalone"].file' "$catalog")
+catalog_sha256=$(jq -er '.plugins[] | select(.name == "cli") | .artifacts["linux-x64-standalone"].sha256' "$catalog")
+[[ $catalog_file == "ardia-cli-$catalog_version-linux-x64.tar.gz" ]]
+grep -Fq "ARDIA_CLI_VERSION=\"\${HKASK_ARDIA_CLI_VERSION:-$catalog_version}\"" "$script_dir/ardia-runtime.sh"
+grep -Fq "ARDIA_CLI_SHA256_LINUX_X64=\"$catalog_sha256\"" "$script_dir/ardia-runtime.sh"
 grep -Fq 'ardia-cli-$version-$asset_platform.tar.gz' "$script_dir/ardia-runtime.sh"
 printf 'Ardia installed-runtime fixtures passed (no GUI or network used)\n'

@@ -120,6 +120,21 @@ pub async fn build_mcp_server_env_with_sweep(
             }
         }
     }
+    if find_server(server_id).is_some_and(|server| server.config_env.contains(&"ARDIA_CLI_HOME")) {
+        match std::env::var("ARDIA_CLI_HOME") {
+            Ok(path) if !path.is_empty() => {
+                env.insert("ARDIA_CLI_HOME".to_string(), path);
+            }
+            Ok(_) | Err(std::env::VarError::NotPresent) => {}
+            Err(std::env::VarError::NotUnicode(_)) => {
+                tracing::warn!(
+                    target: "reg.mcp",
+                    server_id = %server_id,
+                    "ARDIA_CLI_HOME is not UTF-8; the child will use Ardia's default CLI home"
+                );
+            }
+        }
+    }
     if !env.contains_key("HKASK_WEBID")
         && let Some(webid) = default_server_webid(server_id)
     {

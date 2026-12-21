@@ -21,8 +21,8 @@ use futures::{
 use git::GitHostingProviderRegistry;
 use git_ui::clone::clone_and_open;
 use gpui::{
-    App, AppContext, Application, ApplicationHandle, AsyncApp, EntityId, QuitMode, Task, TaskExt,
-    UpdateGlobal as _, WindowHandle,
+    App, AppContext, Application, ApplicationHandle, AsyncApp, EntityId, QuitMode, ShutdownStatus,
+    Task, TaskExt, UpdateGlobal as _, WindowHandle,
 };
 
 use gpui_tokio::Tokio;
@@ -158,21 +158,26 @@ pub fn run_hosted(application: Application, browser: ArdiaBrowserHost, startup: 
 
 /// Shuts down and drops the engine-hosted application handle.
 ///
-/// Returns `false` and retains the handle when a borrow prevents shutdown so
-/// the embedder can retry instead of skipping quit observers.
+/// Pending quit observers are polled until they finish. Returns `false` only
+/// when a borrow prevents shutdown, retaining all hosted state for a later retry.
 pub fn stop_hosted() -> bool {
-    HOSTED_APPLICATION.with(|slot| {
-        slot.borrow_mut().take();
-    });
-    let handle = HOSTED_APPLICATION_HANDLE.with(|slot| slot.borrow_mut().take());
-    let Some(handle) = handle else {
-        return true;
-    };
-    if handle.shutdown() {
-        true
-    } else {
-        HOSTED_APPLICATION_HANDLE.with(|slot| *slot.borrow_mut() = Some(handle));
-        false
+    loop {
+        let status = HOSTED_APPLICATION_HANDLE.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .map_or(ShutdownStatus::Complete, |handle| handle.shutdown_status())
+        });
+        match status {
+            ShutdownStatus::Complete => {
+                HOSTED_APPLICATION_HANDLE.with(|slot| slot.borrow_mut().take());
+                HOSTED_APPLICATION.with(|slot| slot.borrow_mut().take());
+                return true;
+            }
+            ShutdownStatus::Borrowed => return false,
+            ShutdownStatus::ObserversPending => {
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+        }
     }
 }
 
@@ -3975,12 +3980,23 @@ fn wire_kask_mcp_shutdown(runtime: std::sync::Arc<hkask_mcp::McpRuntime>, cx: &m
         let runtime = runtime.clone();
         let handle = handle.clone();
         async move {
-            // Quit-only: block until bounded kill-and-reap finishes; these
-            // futures use tokio locks, never GPUI re-entry.
-            match handle.block_on(runtime.shutdown_all()) {
-                Ok(()) => log::info!("hKask MCP runtime shut down for session exit"),
-                Err(error) => {
-                    log::error!("hKask MCP runtime shutdown failed for session exit: {error}")
+            // GPUI quit cannot be cancelled from this observer. Do not turn
+            // incomplete cleanup into successful observer completion: retry
+            // until the registered owners finish so embedded teardown cannot
+            // overtake them. Persistent failure stays visible and requires
+            // operator intervention rather than a silent process leak.
+            loop {
+                match handle.block_on(runtime.shutdown_all()) {
+                    Ok(()) => {
+                        log::info!("hKask MCP runtime shut down for session exit");
+                        break;
+                    }
+                    Err(error) => {
+                        log::error!(
+                            "hKask MCP runtime cleanup is incomplete; quit remains pending retry: {error}"
+                        );
+                        handle.block_on(tokio::time::sleep(std::time::Duration::from_secs(1)));
+                    }
                 }
             }
         }
@@ -4071,6 +4087,7 @@ fn sync_kask_mcp_runtime_servers(
             &'static str,
             &'static kask_bridge::BuiltinMcpServer,
             hkask_types::ServerEnv,
+            hkask_types::ServerEnv,
         )> = Vec::new();
         // zed-kask: hang-audit Pr3 — one sweep per restart pass, so a
         // credential shared across servers costs one keychain read here;
@@ -4087,7 +4104,7 @@ fn sync_kask_mcp_runtime_servers(
                 .unwrap_or_else(|e| e.into_inner())
                 .get(server_id)
                 .cloned();
-            match previous {
+            match previous.clone() {
                 Some(previous) => {
                     if !loaded {
                         // Unload: the server was launched (baseline exists) and
@@ -4123,7 +4140,7 @@ fn sync_kask_mcp_runtime_servers(
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .insert(server_id.to_string(), env.clone());
-                        to_restart.push((server_id, server, env));
+                        to_restart.push((server_id, server, previous, env));
                     }
                 }
                 None => {
@@ -4221,10 +4238,26 @@ fn sync_kask_mcp_runtime_servers(
                     }
                 }
             }
-            for (server_id, server, env) in to_restart {
-                if let Err(error) = runtime.stop_server(server_id).await {
+            for (server_id, server, previous, env) in to_restart {
+                if let Err(error) = runtime.stop_server_detailed(server_id).await {
+                    if error.entry_removed {
+                        // Confirmed removal: the next pass starts fresh, and
+                        // start_server rejects any still-pending old owner.
+                        last_env
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(server_id);
+                    } else {
+                        // Pre-removal failure: restore the old baseline so the
+                        // next pass retries the stop instead of accepting the
+                        // old live configuration as the new one.
+                        last_env
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(server_id.to_string(), previous);
+                    }
                     log::warn!(
-                        "Kask MCP server '{server_id}' was not restarted because process cleanup failed: {error}"
+                        "Kask MCP server '{server_id}' was not restarted because process cleanup failed: {error}; the next settings pass will retry"
                     );
                     continue;
                 }

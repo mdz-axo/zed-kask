@@ -1789,11 +1789,11 @@ EOF
     mkdir -p "$ARDIA_DATA_DIR/ProgramsV3/cli/current/bin"
     cp "$HOME/.local/bin/ardia" "$ARDIA_DATA_DIR/ProgramsV3/cli/current/bin/ardia"
     if ! verify_external_mcp_servers "fixture" >"$fixture/precedence.log" 2>&1; then
-        fail "B26: explicit embedded client was rejected beside a legacy CLI"
+        fail "B26: legacy client was rejected beside an explicit data dir"
         exit 1
     fi
-    if ! grep -Fq "client: $ARDIA_DATA_DIR/ProgramsV3/cli/current/bin/ardia" "$fixture/precedence.log"; then
-        fail "B26: legacy CLI incorrectly shadowed the explicit embedded client"
+    if ! grep -Fq "client: $XDG_DATA_HOME/ardia/cli/current/bin/ardia" "$fixture/precedence.log"; then
+        fail "B26: explicit data dir incorrectly shadowed the legacy CLI"
         exit 1
     fi
 
@@ -1820,14 +1820,14 @@ EOF
     fi
 
     unset ARDIA_CLI_HOME ARDIA_DATA_DIR HKASK_ARDIA_DATA_DIR
-    mkdir -p "$XDG_DATA_HOME/zed-kask/ardia-browser/ProgramsV3/cli/current/bin"
-    cp "$HOME/.local/bin/ardia" "$XDG_DATA_HOME/zed-kask/ardia-browser/ProgramsV3/cli/current/bin/ardia"
+    mkdir -p "$XDG_DATA_HOME/ardia-gpui/ProgramsV3/cli/current/bin"
+    cp "$HOME/.local/bin/ardia" "$XDG_DATA_HOME/ardia-gpui/ProgramsV3/cli/current/bin/ardia"
     if ! verify_external_mcp_servers "fixture" >"$fixture/zed-default.log" 2>&1; then
-        fail "B26: zed-kask embedded default client was rejected"
+        fail "B26: Ardia GPUI default client was rejected"
         exit 1
     fi
-    if ! grep -Fq "client: $XDG_DATA_HOME/zed-kask/ardia-browser/ProgramsV3/cli/current/bin/ardia" "$fixture/zed-default.log"; then
-        fail "B26: zed-kask embedded default client path was not reported"
+    if ! grep -Fq "client: $XDG_DATA_HOME/ardia-gpui/ProgramsV3/cli/current/bin/ardia" "$fixture/zed-default.log"; then
+        fail "B26: Ardia GPUI default client path was not reported"
         exit 1
     fi
 )

@@ -1020,7 +1020,8 @@ Options:
                         (also provisioned by normal installation) into HKASK_ARDIA_ENGINE_DIR or
                         ~/.cache/zed-kask/ardia-engine. No sudo.
     --ardia-cli         Download, verify, and install only Ardia's standalone Command Line
-                        client into the embedded profile (also provisioned by normal installation).
+                        client into ARDIA_CLI_HOME (default: \$XDG_DATA_HOME/ardia/cli;
+                        also provisioned by normal installation).
     --ardia-data-dir DIR Embedded Ardia profile directory (default: \$XDG_DATA_HOME/zed-kask/ardia-browser
                         or \$HOME/.local/share/zed-kask/ardia-browser)
     --install-dir DIR   Install to custom directory (default: \$HOME/.local)
@@ -1050,8 +1051,10 @@ Environment Variables:
                           the frozen rolling corpus-<id> tag)
     HKASK_CORPUS_LOCK_TIMEOUT Seconds to wait for another corpus publisher
                           (default: 3600; 0 fails immediately)
-    HKASK_ARDIA_DATA_DIR Embedded Ardia profile directory (default: the zed-kask data directory
-                          plus /ardia-browser)
+    HKASK_ARDIA_DATA_DIR Embedded Ardia browser profile directory (default: the zed-kask data
+                          directory plus /ardia-browser; not the standalone CLI home)
+    ARDIA_CLI_HOME       Standalone Command Line home (default: \$XDG_DATA_HOME/ardia/cli
+                          or \$HOME/.local/share/ardia/cli)
     HKASK_ARDIA_CLI_VERSION Command Line client version (default: 0.11.0)
     HKASK_ARDIA_CLI_URL  Command Line tarball URL (default: the pinned GitHub release;
                           file:// is supported for offline installation)
@@ -1082,7 +1085,8 @@ Examples:
     # Uninstall with config
     HKASK_REMOVE_CONFIG=true bash install.sh --uninstall
 
-    # Provision only Ardia's standalone Command Line client for the embedded browser
+    # Provision only Ardia's standalone Command Line client; browser-plugin
+    # installation remains Ardia's reviewed Settings flow
     bash kask/scripts/build/install.sh --ardia-cli
 
 EOF
@@ -1307,7 +1311,7 @@ main() {
     fi
 
     case "$action" in
-        ardia-cli | install)
+        install)
             if [ -z "${HKASK_ARDIA_DATA_DIR:-}" ]; then
                 HKASK_ARDIA_DATA_DIR=$(ardia_embedded_data_dir)
             fi
