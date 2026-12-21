@@ -198,11 +198,25 @@ fn pump_coordinator(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
 }
 
 #[cfg(target_os = "linux")]
+fn engine_quit_callback(engine: Arc<dyn BrowserEngine>) -> impl Fn() {
+    move || {
+        if let Err(problem) = engine.quit() {
+            log::warn!("the engine didn't take the quit: {problem}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[allow(clippy::arc_with_non_send_sync)]
 unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
     let table = unsafe { ArdiaEngineApi::read(api) }?;
     let startup = zed::prepare_hosted_startup()?;
-    let host = host_loop::TableLoop::from_table(&table)?;
+    let engine = Arc::new(unsafe { linux::from_api(api) }?);
+    let engine_for_quit: Arc<dyn BrowserEngine> = engine.clone();
+    let host = host_loop::TableLoop::from_table_with_request_quit(
+        &table,
+        engine_quit_callback(engine_for_quit),
+    )?;
     ardia_engine::engine_api::set_wayland_shell_resolver(|surface| {
         wayland_shell_surfaces(surface).map(|shell| ardia_engine::engine_api::WaylandShell {
             surface: shell.surface.as_ptr(),
@@ -213,10 +227,10 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
         })
     });
     let app = attached_linux_application(host.clone())?;
-    let engine = Arc::new(unsafe { linux::from_api(api) }?);
-    // Install the owner before any fallible setup after engine launch. Every
-    // later `?` drops it, so startup failures cannot leak the engine or host
-    // loop; the successful path moves it into RUNNING for ArdiaAppStop.
+    // Install the owner before engine.run_with_args and every later fallible
+    // setup step. Earlier local owners drop normally on failure; every later `?`
+    // drops this guard, so startup failures cannot leak the engine or host loop.
+    // The successful path moves it into RUNNING for ArdiaAppStop.
     let running = Running {
         engine: engine.clone(),
         host,
@@ -302,8 +316,22 @@ unsafe fn start(_api: *const ArdiaEngineApi) -> anyhow::Result<()> {
     anyhow::bail!("the zed-kask browser host is Linux-only")
 }
 
+#[cfg(target_os = "linux")]
+fn stop_coordinator(coordinator: &Arc<AppCoordinator>) {
+    catch_cleanup_step("coordinator.drain_profile_writers", || {
+        if !ardia_app::boot::drain_profile_writers(coordinator) {
+            log::warn!("the Ardia profile writers weren't drained before the engine stopped");
+        }
+    });
+    catch_cleanup_step("coordinator.detach_app_windows", || {
+        coordinator.detach_app_windows();
+    });
+    catch_cleanup_step("coordinator.begin_shutdown", || {
+        coordinator.begin_shutdown();
+    });
+}
+
 fn tear_down() {
-    stop_hosted();
     let running = RUNNING.with(|slot| match slot.try_borrow_mut() {
         Ok(mut slot) => slot.take(),
         Err(error) => {
@@ -314,5 +342,32 @@ fn tear_down() {
             None
         }
     });
+    #[cfg(target_os = "linux")]
+    if let Some(running) = running.as_ref() {
+        let coordinator = running.coordinator.borrow().clone();
+        if let Some(coordinator) = coordinator {
+            stop_coordinator(&coordinator);
+        }
+    }
+    // Release the application as one owner rather than removing windows one by
+    // one; both GPUI and zed treat last-window removal as another quit request.
+    stop_hosted();
     drop(running);
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use ardia_engine::mock::{MockBrowserEngine, MockCall};
+
+    #[test]
+    fn engine_quit_callback_requests_the_owned_engine_to_quit() {
+        let mock = Arc::new(MockBrowserEngine::started());
+        let engine: Arc<dyn BrowserEngine> = mock.clone();
+        let quit = engine_quit_callback(engine);
+
+        quit();
+
+        assert!(mock.calls().contains(&MockCall::Quit));
+    }
 }

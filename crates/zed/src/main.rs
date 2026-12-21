@@ -3965,7 +3965,8 @@ fn wire_kask_mcp_shutdown(runtime: std::sync::Arc<hkask_mcp::McpRuntime>, cx: &m
         let runtime = runtime.clone();
         let handle = handle.clone();
         async move {
-            // Quit-only: these futures use tokio locks, never GPUI re-entry.
+            // Quit-only: block until kill-and-reap completes so GPUI's observer
+            // deadline cannot cancel cleanup; these futures use tokio locks, never GPUI re-entry.
             handle.block_on(async {
                 runtime.shutdown_all().await;
             });

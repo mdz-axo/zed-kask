@@ -386,7 +386,8 @@ pub(crate) const PASSTHROUGH_ENV_VARS: &[&str] = &[
 
 /// Grace window between SIGTERM and SIGKILL on Unix process-group teardown.
 /// `stop_children` cancels all managed children concurrently before awaiting,
-/// so worst-case `on_app_quit` (D51) latency is bounded by one grace window.
+/// so their grace windows overlap. The final kill-and-reap wait is outside this
+/// grace constant and is not bounded by GPUI's SHUTDOWN_TIMEOUT.
 const DEFAULT_SHUTDOWN_KILL_GRACE: Duration = Duration::from_millis(500);
 
 /// Bounded ring buffer of redacted child stderr lines for startup diagnostics.
@@ -471,9 +472,28 @@ fn redact_secrets(text: &str) -> String {
 }
 
 #[cfg(unix)]
-fn send_signal_to_pgid(pid: i32, sig: nix::sys::signal::Signal) {
+fn send_signal_to_pgid(pid: i32, sig: nix::sys::signal::Signal) -> std::io::Result<()> {
     // Child was spawned with `process_group(0)`, so its process-group id equals its pid.
-    let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), sig);
+    match nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), sig) {
+        Ok(()) | Err(nix::errno::Errno::ESRCH) => Ok(()),
+        Err(error) => Err(std::io::Error::from_raw_os_error(error as i32)),
+    }
+}
+
+#[cfg(unix)]
+fn process_group_id(child: &tokio::process::Child) -> Option<i32> {
+    child.id().and_then(|pid| i32::try_from(pid).ok())
+}
+
+#[cfg(unix)]
+fn record_first_error(slot: &mut Option<std::io::Error>, result: std::io::Result<()>) {
+    if let Err(error) = result {
+        if slot.is_none() {
+            *slot = Some(error);
+        } else {
+            warn!(target: "hkask.mcp", %error, "additional MCP shutdown cleanup error");
+        }
+    }
 }
 
 /// Gracefully terminate a managed MCP child process (and its Unix process group).
@@ -481,6 +501,7 @@ fn send_signal_to_pgid(pid: i32, sig: nix::sys::signal::Signal) {
 async fn shutdown_child(
     child: &mut tokio::process::Child,
     kill_grace: Duration,
+    child_pgid: Option<i32>,
 ) -> std::io::Result<()> {
     #[cfg(not(unix))]
     {
@@ -490,24 +511,38 @@ async fn shutdown_child(
     {
         use nix::sys::signal::Signal;
 
-        let pgid = child.id().and_then(|pid| i32::try_from(pid).ok());
         if matches!(child.try_wait(), Ok(Some(_))) {
-            if let Some(pgid) = pgid {
-                send_signal_to_pgid(pgid, Signal::SIGKILL);
+            if let Some(pgid) = child_pgid {
+                return send_signal_to_pgid(pgid, Signal::SIGKILL);
             }
             return Ok(());
         }
-        if let Some(pgid) = pgid {
-            send_signal_to_pgid(pgid, Signal::SIGTERM);
-            if let Ok(wait_result) = tokio::time::timeout(kill_grace, child.wait()).await {
-                // Ensure no orphaned grandchildren outlive the process-group leader.
-                send_signal_to_pgid(pgid, Signal::SIGKILL);
-                return wait_result.map(|_| ());
+        let mut first_error = None;
+        if let Some(pgid) = child_pgid {
+            record_first_error(&mut first_error, send_signal_to_pgid(pgid, Signal::SIGTERM));
+            if first_error.is_none() {
+                match tokio::time::timeout(kill_grace, child.wait()).await {
+                    Ok(Ok(_)) => {
+                        // Ensure no orphaned grandchildren outlive the process-group leader.
+                        record_first_error(
+                            &mut first_error,
+                            send_signal_to_pgid(pgid, Signal::SIGKILL),
+                        );
+                        return first_error.map_or(Ok(()), Err);
+                    }
+                    Ok(Err(error)) => record_first_error(&mut first_error, Err(error)),
+                    Err(_) => {}
+                }
             }
-            send_signal_to_pgid(pgid, Signal::SIGKILL);
+            record_first_error(&mut first_error, send_signal_to_pgid(pgid, Signal::SIGKILL));
         }
-        let _ = child.start_kill();
-        child.wait().await.map(|_| ())
+        let kill_result = child.start_kill();
+        if let Err(error) = &kill_result {
+            warn!(target: "hkask.mcp", %error, "MCP direct-child kill failed after process-group SIGKILL");
+        }
+        record_first_error(&mut first_error, kill_result);
+        record_first_error(&mut first_error, child.wait().await.map(|_| ()));
+        first_error.map_or(Ok(()), Err)
     }
 }
 
@@ -1120,22 +1155,31 @@ impl McpRuntime {
                 // leader: `Child::id` may be None afterwards, and helpers
                 // spawned into the group must still be killed.
                 #[cfg(unix)]
-                let child_pgid = child.id().and_then(|pid| i32::try_from(pid).ok());
+                let child_pgid = process_group_id(&child);
                 tokio::spawn(async move {
                     let result = tokio::select! {
                         biased;
                         _ = cancel.cancelled() => {
-                            shutdown_child(&mut child, DEFAULT_SHUTDOWN_KILL_GRACE).await
+                            shutdown_child(&mut child, DEFAULT_SHUTDOWN_KILL_GRACE, child_pgid).await
                         }
                         result = child.wait() => {
                             // The leader exited, but helpers it spawned in
-                            // the same process group may survive. Reap the
+                            // the same process group may survive. Kill the
                             // group before the owner task returns.
                             #[cfg(unix)]
-                            if let Some(pgid) = child_pgid {
-                                send_signal_to_pgid(pgid, nix::sys::signal::Signal::SIGKILL);
+                            let signal_result = if let Some(pgid) = child_pgid {
+                                send_signal_to_pgid(pgid, nix::sys::signal::Signal::SIGKILL)
+                            } else {
+                                Ok(())
+                            };
+                            #[cfg(not(unix))]
+                            let signal_result: std::io::Result<()> = Ok(());
+                            if result.is_err()
+                                && let Err(error) = &signal_result
+                            {
+                                warn!(target: "hkask.mcp", %server_id, %error, "MCP process-group cleanup failed after leader wait error");
                             }
-                            result.map(|_| ())
+                            result.and(signal_result)
                         }
                     };
                     if let Err(error) = result {
@@ -3916,14 +3960,124 @@ mod stderr_and_teardown_tests {
     }
 
     #[cfg(unix)]
+    struct KillGroupOnDrop(i32);
+
+    #[cfg(unix)]
+    impl Drop for KillGroupOnDrop {
+        fn drop(&mut self) {
+            if let Err(error) = send_signal_to_pgid(self.0, nix::sys::signal::Signal::SIGKILL) {
+                warn!(target: "hkask.mcp", %error, "failed to clean up the process-group fixture");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    async fn live_group_members(pgid: i32) -> Vec<String> {
+        let listing = Command::new("ps")
+            .args(["-A", "-o", "pid=,pgid=,stat="])
+            .output()
+            .await
+            .expect("ps runs for the process-group assertion");
+        assert!(listing.status.success(), "ps failed: {listing:?}");
+        String::from_utf8_lossy(&listing.stdout)
+            .lines()
+            .filter(|row| {
+                let mut fields = row.split_whitespace();
+                let group = fields.nth(1).and_then(|value| value.parse::<i32>().ok());
+                let state = fields.next().unwrap_or_default();
+                group == Some(pgid) && !state.starts_with('Z')
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[cfg(unix)]
+    async fn wait_for_group_members(pgid: i32, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let members = live_group_members(pgid).await;
+            if members.len() == count {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "process-group membership did not reach {count}: {members:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_eventually_leaves_no_live_grandchildren() {
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg("trap '' TERM; sleep 30 & wait")
+            .process_group(0);
+        let mut child = command.spawn().expect("spawn process-group leader");
+        let pgid = process_group_id(&child).expect("process-group id");
+        let _cleanup = KillGroupOnDrop(pgid);
+        wait_for_group_members(pgid, 2).await;
+
+        let started = Instant::now();
+        shutdown_child(&mut child, Duration::from_millis(100), Some(pgid))
+            .await
+            .expect("process group is killed and the leader is reaped");
+        assert!(
+            started.elapsed() >= Duration::from_millis(100),
+            "fixture exited on SIGTERM instead of exercising SIGKILL escalation: {:?}",
+            started.elapsed()
+        );
+
+        wait_for_group_members(pgid, 0).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_uses_captured_pgid_after_leader_exit() {
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg("sleep 30 & read line; exit 0")
+            .stdin(Stdio::piped())
+            .process_group(0);
+        let mut child = command.spawn().expect("spawn process-group leader");
+        let pgid = process_group_id(&child).expect("process-group id");
+        let _cleanup = KillGroupOnDrop(pgid);
+        wait_for_group_members(pgid, 2).await;
+
+        use tokio::io::AsyncWriteExt as _;
+        child
+            .stdin
+            .take()
+            .expect("leader stdin")
+            .write_all(b"exit\n")
+            .await
+            .expect("release the group leader");
+        child.wait().await.expect("reap the group leader");
+        assert!(child.id().is_none(), "the leader ID must be released");
+        assert!(
+            !live_group_members(pgid).await.is_empty(),
+            "the grandchild did not outlive the leader"
+        );
+
+        shutdown_child(&mut child, Duration::from_millis(100), Some(pgid))
+            .await
+            .expect("the captured PGID still kills the group");
+        wait_for_group_members(pgid, 0).await;
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn shutdown_child_sends_sigterm_and_escalates_to_sigkill_on_process_group() {
         // 1. Cooperative child exits on SIGTERM well before the grace window.
         let mut cmd = Command::new("sh");
         cmd.arg("-c").arg("exec sleep 30").process_group(0);
         let mut cooperative = cmd.spawn().expect("spawn cooperative child");
+        let pgid = process_group_id(&cooperative);
         let start = std::time::Instant::now();
-        shutdown_child(&mut cooperative, Duration::from_secs(5))
+        shutdown_child(&mut cooperative, Duration::from_secs(5), pgid)
             .await
             .expect("cooperative child reaped");
         assert!(
@@ -3938,8 +4092,9 @@ mod stderr_and_teardown_tests {
             .arg("trap '' TERM; sleep 30")
             .process_group(0);
         let mut stubborn = stubborn_cmd.spawn().expect("spawn stubborn child");
+        let pgid = process_group_id(&stubborn);
         let start = std::time::Instant::now();
-        shutdown_child(&mut stubborn, Duration::from_millis(100))
+        shutdown_child(&mut stubborn, Duration::from_millis(100), pgid)
             .await
             .expect("stubborn child reaped");
         assert!(

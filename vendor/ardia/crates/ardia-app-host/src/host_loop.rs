@@ -304,12 +304,25 @@ pub struct TableLoop {
     set_display_dispatch: Option<SetDisplayDispatchFn>,
     host_call: Option<HostCallFn>,
     detach_window: Option<DetachWindowFn>,
+    request_quit: Box<dyn Fn()>,
     stopped: Cell<bool>,
     this: RefCell<Weak<TableLoop>>,
 }
 
 impl TableLoop {
+    // Standalone app-host uses this default; zed_ardia_host includes the same
+    // module but selects the explicit custom-host constructor below.
+    #[allow(dead_code)]
     pub fn from_table(table: &ArdiaEngineApi) -> anyhow::Result<Rc<Self>> {
+        Self::from_table_with_request_quit(table, ardia_app::hosted_desktop::request_quit)
+    }
+
+    // Custom hosts that do not populate hosted_desktop::HOSTED must use this
+    // constructor so quit reaches their own engine rather than the empty global.
+    pub fn from_table_with_request_quit(
+        table: &ArdiaEngineApi,
+        request_quit: impl Fn() + 'static,
+    ) -> anyhow::Result<Rc<Self>> {
         let (Some(post_task), Some(watch_fd), Some(unwatch_fd)) =
             (table.post_task, table.watch_fd, table.unwatch_fd)
         else {
@@ -327,6 +340,7 @@ impl TableLoop {
             set_display_dispatch: table.set_display_dispatch,
             host_call: table.host_call,
             detach_window: table.detach_window,
+            request_quit: Box::new(request_quit),
             stopped: Cell::new(false),
             this: RefCell::new(Weak::new()),
         });
@@ -463,7 +477,7 @@ impl HostLoop for TableLoop {
     }
 
     fn request_quit(&self) {
-        ardia_app::hosted_desktop::request_quit();
+        (self.request_quit)();
     }
 
     fn wayland_display(&self) -> Option<HostWaylandDisplay> {
@@ -579,6 +593,34 @@ impl HostLoop for TableLoop {
 mod tests {
     use super::*;
 
+    unsafe extern "C" fn post_task(
+        _delay: u64,
+        _task: ardia_engine::engine_api::EngineTaskFn,
+        _context: *mut c_void,
+    ) -> i32 {
+        ARDIA_ENGINE_OK
+    }
+
+    unsafe extern "C" fn watch_fd(
+        _fd: i32,
+        _interest: u32,
+        _ready: ardia_engine::engine_api::FdReadyFn,
+        _context: *mut c_void,
+    ) -> u64 {
+        1
+    }
+
+    unsafe extern "C" fn unwatch_fd(_watch: u64) {}
+
+    fn table() -> ArdiaEngineApi {
+        ArdiaEngineApi {
+            post_task: Some(post_task),
+            watch_fd: Some(watch_fd),
+            unwatch_fd: Some(unwatch_fd),
+            ..ArdiaEngineApi::EMPTY
+        }
+    }
+
     #[test]
     fn a_copy_on_a_shared_display_asks_the_engine_to_write_its_clipboard() {
         let args: Value =
@@ -678,5 +720,19 @@ mod tests {
                 .join()
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn request_quit_delegates_to_the_installed_callback() {
+        let calls = Rc::new(Cell::new(0));
+        let calls_for_quit = calls.clone();
+        let host = TableLoop::from_table_with_request_quit(&table(), move || {
+            calls_for_quit.set(calls_for_quit.get() + 1);
+        })
+        .unwrap();
+
+        host.request_quit();
+
+        assert_eq!(calls.get(), 1);
     }
 }
