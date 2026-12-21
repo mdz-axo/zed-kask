@@ -1220,6 +1220,12 @@ impl NativeAgent {
             cx.subscribe(&thread_handle, Self::handle_thread_token_usage_updated),
             cx.subscribe(
                 &thread_handle,
+                |this, _thread, _: &crate::thread::PrivateInferenceChanged, _cx| {
+                    this.models.notify_model_selection_changed();
+                },
+            ),
+            cx.subscribe(
+                &thread_handle,
                 |this, thread, _: &crate::thread::CancellationRequested, cx| {
                     this.cancel_session(thread.read(cx).id());
                 },
@@ -15100,6 +15106,99 @@ mod internal_tests {
                 "an unmarked thread's model list is fully selectable"
             );
         }
+    }
+
+    /// Policy B: actual privacy transitions refresh the existing model watch
+    /// only after clearing or default reconciliation; no-op and refused
+    /// transitions stay silent.
+    #[gpui::test]
+    async fn private_inference_transition_refreshes_model_watch_after_reconciliation(
+        cx: &mut TestAppContext,
+    ) {
+        let fake = init_test(cx);
+        let (connection, agent, _project, acp_thread, _fs) = setup_native_agent_session(cx).await;
+        let session_id = acp_thread.read_with(cx, |thread, _| thread.session_id().clone());
+        let thread = cx.update(|cx| native_thread_for_session(&agent, &session_id, cx));
+        let selector = NativeAgentModelSelector {
+            session_id,
+            connection: (*connection).clone(),
+        };
+        let mut rx = cx
+            .update(|cx| selector.watch(cx))
+            .expect("native model watch");
+        while rx.recv().now_or_never().is_some() {}
+
+        let model = fake.model("fake");
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_model(model.clone(), cx);
+                thread.set_summarization_model(Some(model), cx);
+                thread.set_private_inference(true, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            rx.recv().now_or_never().is_some(),
+            "marking notifies after clearing"
+        );
+        assert!(
+            thread.read_with(cx, |thread, _| {
+                thread.model().is_none() && thread.summarization_model().is_none()
+            }),
+            "the mark notification follows model clearing"
+        );
+
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| thread.set_private_inference(true, cx));
+        });
+        cx.run_until_parked();
+        assert!(
+            rx.recv().now_or_never().is_none(),
+            "a same-state mark emits no watch event"
+        );
+
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| thread.set_private_inference(false, cx));
+        });
+        cx.run_until_parked();
+        assert!(
+            rx.recv().now_or_never().is_some(),
+            "an allowed unlock notifies after default restoration"
+        );
+        assert!(
+            thread.read_with(cx, |thread, _| {
+                thread.model().is_some() && thread.summarization_model().is_some()
+            }),
+            "the unlock notification follows default reconciliation"
+        );
+
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.kask.set_private_history_seen(true);
+                thread.set_private_inference(true, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            rx.recv().now_or_never().is_some(),
+            "the second actual mark still notifies"
+        );
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| thread.set_private_inference(false, cx));
+        });
+        cx.run_until_parked();
+        assert!(
+            rx.recv().now_or_never().is_none(),
+            "a private-history-refused unlock emits no watch event"
+        );
+        assert!(
+            thread.read_with(cx, |thread, _| {
+                thread.is_private_inference()
+                    && thread.model().is_none()
+                    && thread.summarization_model().is_none()
+            }),
+            "a refused unlock leaves the mark and cleared slots unchanged"
+        );
     }
 
     /// zed-kask: D100/F1 (2026-11-08) — ollama >= 0.40 serves cloud-proxied

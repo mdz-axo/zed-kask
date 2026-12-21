@@ -760,6 +760,138 @@ mod tests {
         );
     }
 
+    /// End-to-end policy B coverage: one persistent native picker observes
+    /// marking and allowed unlock, including availability and selected label.
+    #[gpui::test]
+    async fn private_transitions_refresh_a_persistent_native_picker(cx: &mut TestAppContext) {
+        use acp_thread::AgentConnection as _;
+        use std::path::Path;
+        use util::path_list::PathList;
+
+        fn disabled_states(picker: &ModelSelector) -> Vec<bool> {
+            let models = picker
+                .delegate
+                .models
+                .as_ref()
+                .expect("the persistent picker has loaded its model list");
+            match models {
+                AgentModelList::Flat(models) => models
+                    .iter()
+                    .map(|model| model.disabled.is_some())
+                    .collect(),
+                AgentModelList::Grouped(groups) => groups
+                    .values()
+                    .flatten()
+                    .map(|model| model.disabled.is_some())
+                    .collect(),
+            }
+        }
+
+        let fake = cx.update(|cx| {
+            let settings_store = settings::SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            editor::init(cx);
+            language_model::LanguageModelRegistry::test(cx)
+        });
+        let fake_fs = fs::FakeFs::new(cx.executor());
+        fake_fs.insert_tree("/a", serde_json::json!({})).await;
+        let project = project::Project::test(fake_fs.clone(), [Path::new("/a")], cx).await;
+        let thread_store = cx.new(|cx| agent::ThreadStore::new(cx));
+        let agent = cx.update(|cx| {
+            agent::NativeAgent::new(thread_store, agent::Templates::new(), fake_fs, cx)
+        });
+        let connection = Rc::new(agent::NativeAgentConnection(
+            agent,
+            agent::ZED_AGENT_ID.clone(),
+        ));
+        let acp_thread = cx
+            .update(|cx| {
+                connection
+                    .clone()
+                    .new_session(project, PathList::new(&[Path::new("/a")]), cx)
+            })
+            .await
+            .expect("native session");
+        let session_id = acp_thread.read_with(cx, |thread, _| thread.session_id().clone());
+        let thread = cx
+            .update(|cx| connection.thread(&session_id, cx))
+            .expect("native thread");
+        let model = fake.model("fake");
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_model(model.clone(), cx);
+                thread.set_summarization_model(Some(model), cx);
+            });
+        });
+
+        let selector = connection
+            .model_selector(&session_id)
+            .expect("native model selector");
+        let window_handle = cx.add_window({
+            let selector = selector.clone();
+            move |window, cx| acp_model_selector(selector, cx.focus_handle(), window, cx)
+        });
+        cx.run_until_parked();
+        let mut cx = VisualTestContext::from_window(window_handle.into(), cx);
+
+        window_handle
+            .update(&mut cx, |picker, _, _| {
+                assert!(
+                    disabled_states(picker)
+                        .into_iter()
+                        .all(|disabled| !disabled),
+                    "the initial public picker is enabled"
+                );
+                assert_eq!(
+                    picker.delegate.active_model().map(|model| &model.id),
+                    Some(&AgentModelId::new("fake/fake"))
+                );
+            })
+            .unwrap();
+
+        window_handle
+            .update(&mut cx, |_, _, cx| {
+                thread.update(cx, |thread, cx| thread.set_private_inference(true, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window_handle
+            .update(&mut cx, |picker, _, _| {
+                assert!(
+                    disabled_states(picker).into_iter().all(|disabled| disabled),
+                    "marking refreshes the same picker to disabled entries"
+                );
+                assert!(
+                    picker.delegate.active_model().is_none(),
+                    "marking clears the public selected-model label"
+                );
+            })
+            .unwrap();
+
+        window_handle
+            .update(&mut cx, |_, _, cx| {
+                thread.update(cx, |thread, cx| thread.set_private_inference(false, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window_handle
+            .update(&mut cx, |picker, _, _| {
+                assert!(
+                    disabled_states(picker)
+                        .into_iter()
+                        .all(|disabled| !disabled),
+                    "unlock refreshes the same picker to enabled entries"
+                );
+                assert_eq!(
+                    picker.delegate.active_model().map(|model| &model.id),
+                    Some(&AgentModelId::new("fake/fake")),
+                    "unlock restores the default selected-model label"
+                );
+            })
+            .unwrap();
+    }
+
     struct TestModelSelector {
         models: Vec<AgentModelInfo>,
         selected_model: RefCell<AgentModelInfo>,

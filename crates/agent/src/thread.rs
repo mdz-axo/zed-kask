@@ -3036,19 +3036,23 @@ impl Thread {
     }
 
     /// zed-kask: D100 (Seam A) — mark or unmark this thread for private
-    /// inference routing. The PI's surface (the thread-header
-    /// toggle) calls this; no agent-callable tool does (unmarking widens
-    /// exposure, so it lives on PI-owned surfaces). Marking clears any held non-local
-    /// model and summarization model — the storage gate could not have
-    /// admitted them on a marked thread, and the request path then fails
-    /// typed (`PrivateModelUnavailableError`) until a local model is
-    /// selected: never a public fallback. Curator sessions mark and route
-    /// identically (PI ruling 2026-10-30 — the enforcement reads this flag,
-    /// never the agent identity). Pinned by
-    /// `private_thread_refuses_a_public_model_at_the_storage_gate` (the
-    /// storage leg: set-before-mark accepted, the mark-time clear, re-set
-    /// refused, unmark re-admits — the review's F3 correction: the two pin
-    /// names this comment previously cited do not exist).
+    /// inference routing. The PI's thread-header toggle is the only caller;
+    /// no agent-callable tool can widen exposure. Marking clears any held
+    /// non-local model and summarization model, and the request path fails
+    /// typed (`PrivateModelUnavailableError`) until a local model is selected:
+    /// never a public fallback. Curator sessions mark and route identically.
+    ///
+    /// Policy B: an allowed unlock preserves eligible existing choices and
+    /// reconciles missing or unresolved thread slots through `ensure_model`
+    /// (saved selection first, then the current default), filling an empty
+    /// summarization slot from the current summary default. Actual transitions
+    /// emit `PrivateInferenceChanged` after reconciliation; same-state and
+    /// private-history-refused transitions return before reconciliation or
+    /// notification.
+    ///
+    /// Pins: `private_thread_refuses_a_public_model_at_the_storage_gate`,
+    /// `private_thread_unlock_restores_default_models_after_clearing`, and
+    /// `private_inference_transition_refreshes_model_watch_after_reconciliation`.
     pub fn set_private_inference(&mut self, private: bool, cx: &mut Context<Self>) {
         if self.kask.is_private_inference() == private {
             return;
@@ -3113,6 +3117,18 @@ impl Thread {
                 })
                 .ok();
         }
+        if !private {
+            // Policy B: preserve eligible existing choices, but fill missing or
+            // unresolved slots from the current defaults after an allowed unlock.
+            let default_model = LanguageModelRegistry::read_global(cx).default_model();
+            self.ensure_model(default_model.as_ref(), cx);
+            if self.summarization_model.is_none() {
+                let summarization_model =
+                    LanguageModelRegistry::read_global(cx).thread_summary_model(cx);
+                self.set_summarization_model(summarization_model, cx);
+            }
+        }
+        cx.emit(PrivateInferenceChanged);
         cx.notify();
     }
 
@@ -9011,6 +9027,12 @@ impl EventEmitter<TitleUpdated> for Thread {}
 pub struct ModelChanged;
 
 impl EventEmitter<ModelChanged> for Thread {}
+
+/// Emitted after an actual privacy-mark transition and its model reconciliation.
+/// Same-state and private-history-refused transitions do not emit this event.
+pub struct PrivateInferenceChanged;
+
+impl EventEmitter<PrivateInferenceChanged> for Thread {}
 
 /// A channel-based wrapper that delivers tool input to a running tool.
 ///
@@ -17893,6 +17915,110 @@ mod tests {
                     thread.model().is_some(),
                     "unmarking restores free selection (the PI toggle)"
                 );
+            });
+        });
+    }
+
+    /// Policy B: an allowed unlock restores the current default thread and
+    /// summarization models after marking cleared their public predecessors.
+    #[gpui::test]
+    async fn private_thread_unlock_restores_default_models_after_clearing(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_model(model.clone(), cx);
+                thread.set_summarization_model(Some(model.clone()), cx);
+                thread.set_private_inference(true, cx);
+                assert!(thread.model().is_none());
+                assert!(thread.summarization_model().is_none());
+
+                thread.set_private_inference(false, cx);
+                assert_eq!(thread.model().map(|model| model.id()), Some(model.id()));
+                assert_eq!(
+                    thread.summarization_model().map(|model| model.id()),
+                    Some(model.id())
+                );
+            });
+        });
+    }
+
+    /// Policy B preserves an admitted local thread and summarization choice
+    /// instead of overwriting it with the public registry default.
+    #[gpui::test]
+    async fn private_thread_unlock_preserves_admitted_local_choices(cx: &mut TestAppContext) {
+        let (thread, _event_stream, public) = setup_thread_for_test(cx).await;
+        let local = crate::tests::register_local_fake_provider(cx);
+        let local_model = local.model("fake");
+        let public_model = public.model("fake");
+
+        cx.update(|cx| {
+            LanguageModelRegistry::global(cx).update(cx, |registry, cx| {
+                registry.set_default_model(Some(public_model.clone()), cx);
+                registry.set_thread_summary_model(Some(public_model), cx);
+            });
+            thread.update(cx, |thread, cx| {
+                thread.set_model(local_model.clone(), cx);
+                thread.set_summarization_model(Some(local_model.clone()), cx);
+                thread.set_private_inference(true, cx);
+                thread.set_private_inference(false, cx);
+
+                assert_eq!(
+                    thread.model().map(|model| model.id()),
+                    Some(local_model.id())
+                );
+                assert_eq!(
+                    thread.summarization_model().map(|model| model.id()),
+                    Some(local_model.id())
+                );
+            });
+        });
+    }
+
+    /// Policy B does not manufacture a model when both registry defaults are
+    /// absent after an allowed unlock.
+    #[gpui::test]
+    async fn private_thread_unlock_with_no_defaults_leaves_slots_empty(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+
+        cx.update(|cx| {
+            LanguageModelRegistry::global(cx).update(cx, |registry, cx| {
+                registry.set_default_model(None, cx);
+                registry.set_thread_summary_model(None, cx);
+            });
+            thread.update(cx, |thread, cx| {
+                thread.set_model(model.clone(), cx);
+                thread.set_summarization_model(Some(model), cx);
+                thread.set_private_inference(true, cx);
+                thread.set_private_inference(false, cx);
+
+                assert!(thread.model().is_none());
+                assert!(thread.summarization_model().is_none());
+            });
+        });
+    }
+
+    /// A private-history-refused unlock returns before policy B reconciliation.
+    #[gpui::test]
+    async fn private_thread_refused_unlock_does_not_reconcile_defaults(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_model(model.clone(), cx);
+                thread.set_summarization_model(Some(model), cx);
+                thread.set_private_inference(true, cx);
+                // Direct fixture for the provenance latch; full private-turn
+                // composition is covered by the existing perimeter tests.
+                thread.kask.set_private_history_seen(true);
+                thread.set_private_inference(false, cx);
+
+                assert!(thread.is_private_inference());
+                assert!(thread.model().is_none());
+                assert!(thread.summarization_model().is_none());
             });
         });
     }
