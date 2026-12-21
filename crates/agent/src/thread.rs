@@ -5496,6 +5496,9 @@ impl Thread {
         let tool_use_id = tool_result.tool_use_id.clone();
         let tool_name = tool_result.tool_name.clone();
         this.update(cx, |this, cx| {
+            if let Some(turn) = this.running_turn.as_ref() {
+                turn.streaming_retry_state.borrow_mut().remove(&tool_use_id);
+            }
             this.ensure_ifc_tool_mark(&tool_use_id, tool_name.as_ref(), cx);
         })?;
         log::debug!("Tool finished {:?}", tool_result);
@@ -5866,6 +5869,17 @@ impl Thread {
             }
         };
 
+        let retry_state = self.running_turn.as_ref()?.streaming_retry_state.clone();
+        if retry_state.borrow().contains_key(&tool_use.id) {
+            // Partial or final input can arrive after an early result, or be
+            // duplicated. No event for a finalized call may dispatch or check again.
+            self.running_turn
+                .as_mut()?
+                .streaming_tool_inputs
+                .remove(&tool_use.id);
+            return None;
+        }
+
         if !tool_use.is_input_complete {
             if tool.supports_input_streaming() {
                 // [DIAG-T0001] Streaming path: tool supports input streaming and
@@ -5903,6 +5917,7 @@ impl Thread {
                     cancellation_rx,
                     cx,
                     input_for_tracking,
+                    true,
                 ));
             } else {
                 // [DIAG-T0002] Non-streaming path: tool does not support input
@@ -5918,12 +5933,53 @@ impl Thread {
             }
         }
 
-        if let Some(mut sender) = self
+        let streaming_sender = self
             .running_turn
             .as_mut()?
             .streaming_tool_inputs
-            .remove(&tool_use.id)
-        {
+            .remove(&tool_use.id);
+        if let Some(mut sender) = streaming_sender {
+            let mut retry_warning = None;
+            let mut before_tool = crate::turn_hooks::ToolBeforeContext {
+                tool_use_id: tool_use.id.clone(),
+                tool_name: tool_use.name.as_ref(),
+                input: &input,
+                owning_message_ix,
+                retry_warning: &mut retry_warning,
+            };
+            let report = self
+                .kask
+                .turn_hooks()
+                .invoke_sync(crate::turn_hooks::HookCall::BeforeTool(&mut before_tool));
+            if let crate::turn_hooks::HookOutcome::ShortCircuit(result) = report.outcome {
+                if let Some(audit) = report
+                    .audits
+                    .iter()
+                    .find(|audit| audit.action == "short_circuit")
+                {
+                    log::warn!(
+                        target: "agent.hooks",
+                        "hook '{}' vetoed tool '{}' at {:?}",
+                        audit.hook,
+                        tool_use.name,
+                        audit.point
+                    );
+                }
+                // Dropping the sender closes the input channel. run_tool returns
+                // this stored refusal instead of the resulting input error and
+                // skips AfterTool, matching the complete-input short-circuit.
+                retry_state
+                    .borrow_mut()
+                    .insert(tool_use.id.clone(), StreamingToolRetry::Rejected(result));
+                return None;
+            }
+            retry_state.borrow_mut().insert(
+                tool_use.id.clone(),
+                StreamingToolRetry::Ready {
+                    input: input.clone(),
+                    warning: retry_warning,
+                },
+            );
             sender.send_full(input);
             return None;
         }
@@ -6012,6 +6068,7 @@ impl Thread {
             cancellation_rx,
             cx,
             input,
+            false,
         ))
     }
 
@@ -6111,6 +6168,7 @@ impl Thread {
         cancellation_rx: watch::Receiver<bool>,
         cx: &mut Context<Self>,
         input_for_tracking: serde_json::Value,
+        defer_before_tool: bool,
     ) -> Task<(usize, LanguageModelToolResult)> {
         // Recheck the hard ceiling even for calls cached or streamed before narrowing.
         if !self.delegation_allows(tool.as_ref()) {
@@ -6150,11 +6208,12 @@ impl Thread {
             ));
         }
 
-        // BeforeTool hooks run after the hard delegation/workspace preconditions
-        // and before the tool executes. A short-circuit (retry/repetition
-        // refusal) returns a typed result without running the tool.
+        // Complete-input calls run BeforeTool here. Streaming calls defer the
+        // sole BeforeTool hook (RetryGuardHook) until final input arrives, so
+        // the pre-execution check never uses a partial payload. A short-circuit
+        // returns a typed result without running the tool.
         let mut retry_warning = None;
-        {
+        if !defer_before_tool {
             let mut before_tool = crate::turn_hooks::ToolBeforeContext {
                 tool_use_id: tool_use_id.clone(),
                 tool_name: tool_name.as_ref(),
@@ -6365,6 +6424,10 @@ impl Thread {
             .running_turn
             .as_ref()
             .map(|turn| turn.interrupted_streaming_tool_ids.clone());
+        let streaming_retry_state = self
+            .running_turn
+            .as_ref()
+            .map(|turn| turn.streaming_retry_state.clone());
         let tool_use_id_for_abandonment = tool_use_id.clone();
         let turn_hooks = self.kask.turn_hooks().clone();
         cx.foreground_executor().spawn(async move {
@@ -6428,10 +6491,39 @@ impl Thread {
                 }
             };
 
+            let mut deferred_input = None;
+            let mut deferred_warning = None;
+            if defer_before_tool {
+                if let Some(state) = streaming_retry_state.as_ref() {
+                    let previous = {
+                        let mut state = state.borrow_mut();
+                        let previous = state.remove(&tool_use_id_for_abandonment);
+                        state.insert(
+                            tool_use_id_for_abandonment.clone(),
+                            StreamingToolRetry::Completed,
+                        );
+                        previous
+                    };
+                    match previous {
+                        Some(StreamingToolRetry::Rejected(result)) => {
+                            return (owning_message_ix, result);
+                        }
+                        Some(StreamingToolRetry::Ready { input, warning }) => {
+                            deferred_input = Some(input);
+                            deferred_warning = warning;
+                        }
+                        Some(StreamingToolRetry::Completed) | None => {}
+                    }
+                }
+            }
+
+            // Early completion keeps the existing partial-input outcome
+            // identity; Completed prevents any later final input from rechecking it.
+            let input_for_after_tool = deferred_input.as_ref().unwrap_or(&input_for_tracking);
             let mut content = output.llm_output.clone();
             let mut after_tool = crate::turn_hooks::ToolAfterContext {
                 tool_name: tool_name.as_ref(),
-                input: &input_for_tracking,
+                input: input_for_after_tool,
                 owning_message_ix,
                 is_error,
                 abandoned: was_abandoned,
@@ -6447,7 +6539,7 @@ impl Thread {
             // agent sees it in the model context, not just in the logs. The
             // warning carries the Bayesian probability of success and a
             // directive to switch tools.
-            if let Some(warning) = retry_warning {
+            if let Some(warning) = retry_warning.or(deferred_warning) {
                 content.push(LanguageModelToolResultContent::Text(Arc::from(warning)));
             }
 
@@ -6571,6 +6663,7 @@ impl Thread {
             cancellation_rx,
             cx,
             serde_json::Value::Null,
+            false,
         ))
     }
 
@@ -8700,6 +8793,16 @@ pub(crate) enum PromptTooLargeRescue {
     NotApplicable,
 }
 
+pub(crate) enum StreamingToolRetry {
+    Ready {
+        input: serde_json::Value,
+        warning: Option<String>,
+    },
+    Rejected(LanguageModelToolResult),
+    /// Blocks late final input until the result is published and the entry is removed.
+    Completed,
+}
+
 pub(crate) struct RunningTurn {
     /// Holds the task that handles agent interaction until the end of the turn.
     /// Survives across multiple requests as the model performs tool calls and
@@ -8717,6 +8820,10 @@ pub(crate) struct RunningTurn {
     /// Senders for tools that support input streaming and have already been
     /// started but are still receiving input from the LLM.
     pub(crate) streaming_tool_inputs: HashMap<LanguageModelToolUseId, ToolInputSender>,
+    /// Final-input retry state for streaming calls. Entries are removed when
+    /// the corresponding result is delivered.
+    pub(crate) streaming_retry_state:
+        std::rc::Rc<std::cell::RefCell<HashMap<LanguageModelToolUseId, StreamingToolRetry>>>,
     /// D36-1: tool calls started from partial input whose stream then ended
     /// in a truncation. Their results must not count against the retry
     /// tracker — the model never finished emitting the call.
@@ -8741,6 +8848,7 @@ impl RunningTurn {
             tools,
             cancellation_tx,
             streaming_tool_inputs: HashMap::default(),
+            streaming_retry_state: std::rc::Rc::new(std::cell::RefCell::new(HashMap::default())),
             abandoned_streaming_tool_ids: std::rc::Rc::new(std::cell::RefCell::new(
                 HashSet::default(),
             )),
@@ -16988,6 +17096,7 @@ mod tests {
                     watch::channel(false).1,
                     cx,
                     serde_json::Value::Null,
+                    false,
                 )
             })
             .await

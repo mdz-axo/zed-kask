@@ -5280,6 +5280,450 @@ async fn test_send_max_retries_exceeded(cx: &mut TestAppContext) {
     ));
 }
 
+async fn setup_streaming_tool_guard_test(
+    cx: &mut TestAppContext,
+) -> (
+    Arc<FakeLanguageModelProvider>,
+    LanguageModel,
+    Entity<Thread>,
+) {
+    let fake = init_test(cx);
+    always_allow_tools(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        path!("/test"),
+        json!({
+            "a.txt": "a",
+            "b.txt": "b",
+            "c.txt": "c",
+            "d.txt": "d"
+        }),
+    )
+    .await;
+    let project = Project::test(fs, [path!("/test").as_ref()], cx).await;
+    let project_context = cx.new(|_cx| ProjectContext::default());
+    let context_server_store = project.read_with(cx, |project, _| project.context_server_store());
+    let context_server_registry = cx.new(|cx| ContextServerRegistry::new(context_server_store, cx));
+    let model = fake.model("fake");
+    let thread = cx.new(|cx| {
+        Thread::new(
+            project.clone(),
+            project_context,
+            context_server_registry,
+            Templates::new(),
+            Some(model.clone()),
+            cx,
+        )
+    });
+    let (action_log, language_registry) = thread.read_with(cx, |thread, cx| {
+        (
+            thread.action_log().clone(),
+            thread.project.read(cx).languages().clone(),
+        )
+    });
+    thread.update(cx, |thread, cx| {
+        thread.add_tool(EditFileTool::new(
+            project.clone(),
+            cx.weak_entity(),
+            action_log.clone(),
+            language_registry.clone(),
+        ));
+        thread.add_tool(WriteFileTool::new(
+            project,
+            cx.weak_entity(),
+            action_log,
+            language_registry,
+        ));
+    });
+
+    (fake, model, thread)
+}
+
+fn tool_result_for_call(
+    cx: &mut TestAppContext,
+    thread: &Entity<Thread>,
+    tool_use_id: &language_model::LanguageModelToolUseId,
+) -> Option<(bool, String)> {
+    thread.read_with(cx, |thread, _| {
+        let message = thread.find_agent_message_with_tool_use(tool_use_id)?;
+        let result = message.tool_results.get(tool_use_id)?;
+        Some((result.is_error, result.text_contents()))
+    })
+}
+
+fn finish_tool_turn(
+    cx: &mut TestAppContext,
+    fake: &Arc<FakeLanguageModelProvider>,
+    model: &LanguageModel,
+) {
+    fake.send_last_text(model, "Done");
+    fake.end_last(model);
+    cx.run_until_parked();
+}
+
+async fn run_streaming_tool_call(
+    cx: &mut TestAppContext,
+    fake: &Arc<FakeLanguageModelProvider>,
+    model: &LanguageModel,
+    thread: &Entity<Thread>,
+    id: &str,
+    tool_name: &'static str,
+    final_input: serde_json::Value,
+) -> (bool, String) {
+    let tool_use_id: language_model::LanguageModelToolUseId = id.into();
+    let _events = thread
+        .update(cx, |thread, cx| {
+            thread.send(ClientUserMessageId::new(), ["streaming tool"], cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    let partial = LanguageModelToolUse {
+        id: tool_use_id.clone(),
+        name: tool_name.into(),
+        raw_input: "{}".into(),
+        input: language_model::LanguageModelToolUseInput::Json(json!({})),
+        is_input_complete: false,
+        thought_signature: None,
+    };
+    fake.send_last_event(model, LanguageModelCompletionEvent::ToolUse(partial));
+    cx.run_until_parked();
+
+    let full = LanguageModelToolUse {
+        id: tool_use_id.clone(),
+        name: tool_name.into(),
+        raw_input: final_input.to_string(),
+        input: language_model::LanguageModelToolUseInput::Json(final_input),
+        is_input_complete: true,
+        thought_signature: None,
+    };
+    fake.send_last_event(model, LanguageModelCompletionEvent::ToolUse(full));
+    fake.end_last(model);
+    cx.run_until_parked();
+
+    let result = tool_result_for_call(cx, thread, &tool_use_id)
+        .expect("the streaming tool should have a tool result after its full input");
+    finish_tool_turn(cx, fake, model);
+    result
+}
+
+async fn run_nonstreaming_edit_call(
+    cx: &mut TestAppContext,
+    fake: &Arc<FakeLanguageModelProvider>,
+    model: &LanguageModel,
+    thread: &Entity<Thread>,
+    id: &str,
+    final_input: serde_json::Value,
+) -> (bool, String) {
+    let tool_use_id: language_model::LanguageModelToolUseId = id.into();
+    let _events = thread
+        .update(cx, |thread, cx| {
+            thread.send(ClientUserMessageId::new(), ["complete edit"], cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    let full = LanguageModelToolUse {
+        id: tool_use_id.clone(),
+        name: EditFileTool::NAME.into(),
+        raw_input: final_input.to_string(),
+        input: language_model::LanguageModelToolUseInput::Json(final_input),
+        is_input_complete: true,
+        thought_signature: None,
+    };
+    fake.send_last_event(model, LanguageModelCompletionEvent::ToolUse(full));
+    fake.end_last(model);
+    cx.run_until_parked();
+
+    let result = tool_result_for_call(cx, thread, &tool_use_id)
+        .expect("the complete edit should have a tool result");
+    finish_tool_turn(cx, fake, model);
+    result
+}
+
+#[gpui::test]
+async fn nonstreaming_edit_distinct_final_inputs_do_not_trigger_repetition_guard(
+    cx: &mut TestAppContext,
+) {
+    let (fake, model, thread) = setup_streaming_tool_guard_test(cx).await;
+    let cases = [
+        ("complete_1", "test/a.txt", "a", "A"),
+        ("complete_2", "test/b.txt", "b", "B"),
+        ("complete_3", "test/c.txt", "c", "C"),
+        ("complete_4", "test/d.txt", "d", "D"),
+    ];
+
+    for (id, path, old_text, new_text) in cases {
+        let input = json!({
+            "path": path,
+            "edits": [{"old_text": old_text, "new_text": new_text}]
+        });
+        let (is_error, result) =
+            run_nonstreaming_edit_call(cx, &fake, &model, &thread, id, input).await;
+        assert!(
+            !is_error,
+            "{id} should succeed with a distinct complete input, got: {result}"
+        );
+        assert!(
+            !result.contains("exact same input") && !result.contains("REFUSED"),
+            "{id} has a distinct complete path and payload, so the repetition guard must not fire: {result}"
+        );
+    }
+}
+
+#[gpui::test]
+async fn streaming_edit_distinct_final_inputs_do_not_trigger_repetition_guard(
+    cx: &mut TestAppContext,
+) {
+    let (fake, model, thread) = setup_streaming_tool_guard_test(cx).await;
+    let cases = [
+        ("call_1", "test/a.txt", "a", "A"),
+        ("call_2", "test/b.txt", "b", "B"),
+        ("call_3", "test/c.txt", "c", "C"),
+        ("call_4", "test/d.txt", "d", "D"),
+    ];
+
+    for (id, path, old_text, new_text) in cases {
+        let input = json!({
+            "path": path,
+            "edits": [{"old_text": old_text, "new_text": new_text}]
+        });
+        let (is_error, result) =
+            run_streaming_tool_call(cx, &fake, &model, &thread, id, EditFileTool::NAME, input)
+                .await;
+        assert!(
+            !is_error,
+            "{id} should succeed with a distinct final input, got: {result}"
+        );
+        assert!(
+            !result.contains("exact same input") && !result.contains("REFUSED"),
+            "{id} has a distinct final path and payload, so the repetition guard must not fire: {result}"
+        );
+    }
+}
+
+#[gpui::test]
+async fn streaming_write_distinct_final_inputs_do_not_trigger_repetition_guard(
+    cx: &mut TestAppContext,
+) {
+    let (fake, model, thread) = setup_streaming_tool_guard_test(cx).await;
+    let cases = [
+        ("write_1", "test/a.txt", "alpha"),
+        ("write_2", "test/b.txt", "beta"),
+        ("write_3", "test/c.txt", "gamma"),
+        ("write_4", "test/d.txt", "delta"),
+    ];
+
+    for (id, path, content) in cases {
+        let input = json!({"path": path, "content": content});
+        let (is_error, result) =
+            run_streaming_tool_call(cx, &fake, &model, &thread, id, WriteFileTool::NAME, input)
+                .await;
+        assert!(
+            !is_error,
+            "{id} should succeed with a distinct final path and content, got: {result}"
+        );
+        assert!(
+            !result.contains("exact same input") && !result.contains("REFUSED"),
+            "{id} has a distinct final path and content, so the repetition guard must not fire: {result}"
+        );
+    }
+}
+
+#[gpui::test]
+async fn streaming_edit_identical_final_inputs_keep_repetition_guard(cx: &mut TestAppContext) {
+    let (fake, model, thread) = setup_streaming_tool_guard_test(cx).await;
+    let input = json!({
+        "path": "test/a.txt",
+        "edits": [{"old_text": "a", "new_text": "a"}]
+    });
+    let mut results = Vec::new();
+    for index in 1..=6 {
+        let id = format!("identical_{index}");
+        results.push(
+            run_streaming_tool_call(
+                cx,
+                &fake,
+                &model,
+                &thread,
+                &id,
+                EditFileTool::NAME,
+                input.clone(),
+            )
+            .await,
+        );
+    }
+
+    for (index, (_, result)) in results.iter().enumerate().take(3) {
+        assert!(
+            !result.contains("exact same input"),
+            "call {} is below the warning threshold: {result}",
+            index + 1
+        );
+    }
+    assert!(
+        results[3].1.contains("exact same input 3 turns in a row"),
+        "the fourth identical call should hint at three prior successes: {}",
+        results[3].1
+    );
+    assert!(
+        results[4].1.contains("exact same input 4 turns in a row"),
+        "the fifth identical call should hint at four prior successes: {}",
+        results[4].1
+    );
+    assert!(
+        results[5].0 && results[5].1.contains("REFUSED"),
+        "the sixth identical call should be refused at five prior successes: {}",
+        results[5].1
+    );
+}
+
+fn streaming_retry_state_counts(
+    cx: &mut TestAppContext,
+    thread: &Entity<Thread>,
+) -> (usize, usize) {
+    thread.read_with(cx, |thread, _| {
+        let turn = thread
+            .running_turn
+            .as_ref()
+            .expect("the provider stream should still own an active turn");
+        let state = turn.streaming_retry_state.borrow();
+        let pending = state
+            .values()
+            .filter(|state| {
+                matches!(
+                    state,
+                    crate::thread::StreamingToolRetry::Ready { .. }
+                        | crate::thread::StreamingToolRetry::Rejected(_)
+                )
+            })
+            .count();
+        (pending, state.len())
+    })
+}
+
+#[gpui::test]
+async fn streaming_full_input_after_early_completion_leaves_no_retry_state(
+    cx: &mut TestAppContext,
+) {
+    let (fake, model, thread) = setup_streaming_tool_guard_test(cx).await;
+    thread.update(cx, |thread, cx| {
+        let profile_id = AgentSettings::get_global(cx).default_profile.clone();
+        let mut settings = AgentSettings::get_global(cx).clone();
+        let profile = settings
+            .profiles
+            .get_mut(&profile_id)
+            .expect("the active profile should exist");
+        profile.tools.insert(EarlyCompletionTool::NAME.into(), true);
+        AgentSettings::override_global(settings, cx);
+        thread.add_tool(EarlyCompletionTool);
+        thread.refresh_turn_tools(cx);
+    });
+
+    let tool_use_id: language_model::LanguageModelToolUseId = "early_stream".into();
+    let _events = thread
+        .update(cx, |thread, cx| {
+            thread.send(ClientUserMessageId::new(), ["early streaming tool"], cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    let partial = LanguageModelToolUse {
+        id: tool_use_id.clone(),
+        name: EarlyCompletionTool::NAME.into(),
+        raw_input: json!({"text": "partial"}).to_string(),
+        input: language_model::LanguageModelToolUseInput::Json(json!({"text": "partial"})),
+        is_input_complete: false,
+        thought_signature: None,
+    };
+    fake.send_last_event(&model, LanguageModelCompletionEvent::ToolUse(partial));
+    cx.run_until_parked();
+
+    // A successful early result does not stop the provider stream. Final input
+    // can therefore arrive after the tool and its AfterTool hooks have finished.
+    let full = LanguageModelToolUse {
+        id: tool_use_id.clone(),
+        name: EarlyCompletionTool::NAME.into(),
+        raw_input: json!({"text": "final"}).to_string(),
+        input: language_model::LanguageModelToolUseInput::Json(json!({"text": "final"})),
+        is_input_complete: true,
+        thought_signature: None,
+    };
+    fake.send_last_event(&model, LanguageModelCompletionEvent::ToolUse(full));
+    cx.run_until_parked();
+
+    let (pending, _) = streaming_retry_state_counts(cx, &thread);
+    assert_eq!(
+        pending, 0,
+        "late final input must not create a new pre-execution decision"
+    );
+
+    let duplicate_partial = LanguageModelToolUse {
+        id: tool_use_id.clone(),
+        name: EarlyCompletionTool::NAME.into(),
+        raw_input: json!({"text": "duplicate"}).to_string(),
+        input: language_model::LanguageModelToolUseInput::Json(json!({"text": "duplicate"})),
+        is_input_complete: false,
+        thought_signature: None,
+    };
+    fake.send_last_event(
+        &model,
+        LanguageModelCompletionEvent::ToolUse(duplicate_partial),
+    );
+    cx.run_until_parked();
+    let restarted = thread.read_with(cx, |thread, _| {
+        thread
+            .running_turn
+            .as_ref()
+            .expect("the provider stream should still own an active turn")
+            .streaming_tool_inputs
+            .contains_key(&tool_use_id)
+    });
+    assert!(
+        !restarted,
+        "a finalized call must not restart on a duplicate partial event"
+    );
+
+    fake.end_last(&model);
+    cx.run_until_parked();
+
+    let (is_error, result) = tool_result_for_call(cx, &thread, &tool_use_id)
+        .expect("the early-completion tool should finish on partial input");
+    assert!(!is_error, "{result}");
+    assert_eq!(result, "early");
+
+    let (_, retained) = streaming_retry_state_counts(cx, &thread);
+    finish_tool_turn(cx, &fake, &model);
+    assert_eq!(
+        retained, 0,
+        "result publication must clear the completed-call tombstone"
+    );
+
+    let reuse_input = json!({
+        "path": "test/a.txt",
+        "edits": [{"old_text": "a", "new_text": "A"}]
+    });
+    let (is_error, result) = run_streaming_tool_call(
+        cx,
+        &fake,
+        &model,
+        &thread,
+        "early_stream",
+        EditFileTool::NAME,
+        reuse_input,
+    )
+    .await;
+    assert!(
+        !is_error,
+        "a published tool-use ID must be reusable by a later distinct call: {result}"
+    );
+    assert!(
+        !result.contains("exact same input") && !result.contains("REFUSED"),
+        "ID reuse after publication is a distinct call, not a repeated finalized call: {result}"
+    );
+}
+
 #[gpui::test]
 async fn test_streaming_tool_completes_when_llm_stream_ends_without_final_input(
     cx: &mut TestAppContext,
