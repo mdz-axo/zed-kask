@@ -40,7 +40,7 @@ fn ardia_registration_entry_is_pinned() {
     assert_eq!(server.binary, "ardia");
     assert_eq!(server.args, &["mcp"]);
     assert!(server.credentials.is_empty());
-    assert_eq!(server.config_env, &["ARDIA_DATA_DIR", "ARDIA_CLI_HOME"]);
+    assert_eq!(server.config_env, &["ARDIA_DATA_DIR"]);
     assert!(
         builtin_mcp_server_pairs()
             .iter()
@@ -72,44 +72,6 @@ async fn ardia_env_targets_the_embedded_profile() {
     )
     .await;
     assert_eq!(env.get("ARDIA_DATA_DIR"), Some("/tmp/ardia profile"));
-}
-
-#[tokio::test]
-async fn ardia_env_forwards_custom_cli_home_only_to_ardia() {
-    let _guard = ENV_TEST_LOCK.lock().await;
-    // SAFETY: this test holds the environment lock and restores the variable
-    // before making assertions.
-    unsafe { std::env::set_var("ARDIA_CLI_HOME", "/tmp/ardia cli home") };
-    let settings = crate::KaskSettings::default();
-    let provider = FakeCredentialsProvider::default();
-    let cx = gpui::TestAppContext::single().to_async();
-    let ardia = build_mcp_server_env_with_sweep(
-        "ardia",
-        &settings,
-        &provider,
-        None,
-        None,
-        Some(std::path::Path::new("/tmp/ardia profile")),
-        &CredentialSweep::new(),
-        &cx,
-    )
-    .await;
-    let research = build_mcp_server_env_with_sweep(
-        "research",
-        &settings,
-        &provider,
-        None,
-        None,
-        None,
-        &CredentialSweep::new(),
-        &cx,
-    )
-    .await;
-    // SAFETY: see the restoration note above.
-    unsafe { std::env::remove_var("ARDIA_CLI_HOME") };
-
-    assert_eq!(ardia.get("ARDIA_CLI_HOME"), Some("/tmp/ardia cli home"));
-    assert_eq!(research.get("ARDIA_CLI_HOME"), None);
 }
 
 /// P12 attribution: every built-in MCP server except `curator` (which uses

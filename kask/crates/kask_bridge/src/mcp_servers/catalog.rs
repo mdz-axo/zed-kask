@@ -514,7 +514,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
         args: &["mcp"],
         description: "Ardia — embedded browser profiles, persistent REPL, and browse commands",
         credentials: &[],
-        config_env: &["ARDIA_DATA_DIR", "ARDIA_CLI_HOME"],
+        config_env: &["ARDIA_DATA_DIR"],
     },
 ];
 

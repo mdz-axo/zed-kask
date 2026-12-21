@@ -180,12 +180,66 @@ fn prepare_coordinator(
 }
 
 #[cfg(target_os = "linux")]
+fn install_staged_cli_plugin(
+    coordinator: &Arc<AppCoordinator>,
+    data_dir: &std::path::Path,
+) -> Result<(), String> {
+    let archive = data_dir.join(".zed-kask-cli-plugin.tar.gz");
+    match std::fs::symlink_metadata(&archive) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(format!(
+                "refusing a symlinked Command Line plugin archive: {}",
+                archive.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(format!(
+                "could not inspect the Command Line plugin archive {}: {error}",
+                archive.display()
+            ));
+        }
+    }
+
+    let manager = coordinator
+        .plugins_v3()
+        .ok_or_else(|| "the Ardia plugin manager is not initialized".to_owned())?;
+    let catalog = manager.official_catalog();
+    let receipts = ardia_app::plugins::v3::official::read_receipts(data_dir);
+    // Do not stop a healthy current copy or delete an unvalidated stage. This
+    // also prevents a prior cleanup failure from causing reinstall next start.
+    if ardia_app::plugins::v3::official::up_to_date(&catalog, &receipts, "cli")
+        && manager.is_verified_official("cli")
+    {
+        log::info!(
+            "Ardia Command Line plugin is already current; staged archive left untouched (not validated or consumed)"
+        );
+        return Ok(());
+    }
+    manager.install_official_archive("cli", &archive)?;
+    std::fs::remove_file(&archive).map_err(|error| {
+        format!(
+            "could not remove the consumed Command Line plugin archive {}: {error}",
+            archive.display()
+        )
+    })?;
+    log::info!(
+        "Ardia Command Line plugin archive consumed canonically; Settings approval and MCP handshake NOT RUN"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
 fn start_coordinator(
     cx: &mut gpui::App,
     coordinator: &Arc<AppCoordinator>,
     data_dir: std::path::PathBuf,
 ) {
-    prepare_coordinator(cx, coordinator, data_dir);
+    prepare_coordinator(cx, coordinator, data_dir.clone());
+    if let Err(problem) = install_staged_cli_plugin(coordinator, &data_dir) {
+        log::error!("could not consume the staged Ardia Command Line plugin: {problem}");
+    }
     coordinator.start();
 }
 
@@ -516,6 +570,181 @@ mod tests {
             }),
             "the bundled catalog must offer Command Line 0.11.0: {catalog:?}"
         );
+    }
+
+    fn write_staged_cli_plugin(
+        data_dir: &std::path::Path,
+        version: &str,
+        real_archive: bool,
+    ) -> ardia_app::plugins::folders::PinEntry {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::Command;
+
+        let archive = data_dir.join(".zed-kask-cli-plugin.tar.gz");
+        let sha256 = if real_archive {
+            // Optional real-artifact acceptance path; the default test remains hermetic.
+            let source = std::env::var_os("ARDIA_TEST_CLI_PLUGIN_ARCHIVE")
+                .expect("real plugin archive path");
+            std::fs::copy(&source, &archive).expect("copy real plugin archive");
+            let output = Command::new("sha256sum")
+                .arg(&archive)
+                .output()
+                .expect("hash real plugin archive");
+            assert!(output.status.success(), "real plugin archive hash failed");
+            let stdout = String::from_utf8(output.stdout).expect("UTF-8 sha256sum output");
+            stdout
+                .split_whitespace()
+                .next()
+                .expect("sha256 digest")
+                .to_owned()
+        } else {
+            let source = data_dir.join("fixture-source");
+            let plugin = source.join("cli");
+            std::fs::create_dir_all(plugin.join("bin")).expect("create plugin bin");
+            std::fs::create_dir_all(plugin.join("dist")).expect("create plugin dist");
+            std::fs::write(
+                plugin.join("plugin.json"),
+                format!(
+                    "{{\"manifest\":3,\"id\":\"cli\",\"name\":\"Command Line\",\"version\":\"{version}\",\"official\":true,\"alwaysOn\":true,\"main\":\"dist/main.js\",\"capabilities\":{{\"programs\":true}},\"contributes\":{{\"programs\":[{{\"name\":\"ardia\",\"path\":\"bin/ardia\",\"claim\":true}}]}}}}"
+                ),
+            )
+            .expect("write plugin manifest");
+            std::fs::write(
+                plugin.join("dist/main.js"),
+                "export const fixture = true;\n",
+            )
+            .expect("write plugin main");
+            let executable = plugin.join("bin/ardia");
+            std::fs::write(&executable, "#!/bin/sh\nprintf 'ardia fixture\\n'\n")
+                .expect("write plugin executable");
+            let mut permissions = std::fs::metadata(&executable)
+                .expect("read plugin executable metadata")
+                .permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&executable, permissions).expect("make plugin executable");
+
+            let status = Command::new("tar")
+                .arg("-czf")
+                .arg(&archive)
+                .arg("-C")
+                .arg(&source)
+                .arg("cli")
+                .status()
+                .expect("run tar for plugin fixture");
+            assert!(status.success(), "plugin fixture tar failed");
+            let output = Command::new("sha256sum")
+                .arg(&archive)
+                .output()
+                .expect("hash plugin fixture");
+            assert!(output.status.success(), "plugin fixture hash failed");
+            let stdout = String::from_utf8(output.stdout).expect("UTF-8 sha256sum output");
+            stdout
+                .split_whitespace()
+                .next()
+                .expect("sha256 digest")
+                .to_owned()
+        };
+
+        ardia_app::plugins::folders::PinEntry {
+            name: "cli".into(),
+            title: "Command Line".into(),
+            icon: "terminal.fill".into(),
+            version: version.into(),
+            sha256,
+            trusted: Vec::new(),
+            preselected: true,
+            blurb: "Drive Ardia from your terminal.".into(),
+            file: Some(format!("cli-plugin-{version}-linux-x64.tar.gz")),
+            url: None,
+            reserved_programs: vec!["ardia".into()],
+            example: None,
+            legacy_install: None,
+            v3: true,
+        }
+    }
+
+    #[gpui::test]
+    fn staged_cli_plugin_verifies_copy_without_running_or_linking(cx: &mut gpui::TestAppContext) {
+        let (data_dir, coordinator) = test_coordinator_with_scratch("plugin-install", true);
+        cx.update(|cx| prepare_coordinator(cx, &coordinator, data_dir.clone()));
+        let manager = coordinator
+            .plugins_v3()
+            .expect("custom-host startup must initialize the plugin manager");
+        let real_archive = std::env::var_os("ARDIA_TEST_CLI_PLUGIN_ARCHIVE").is_some();
+        let entry = write_staged_cli_plugin(&data_dir, "0.11.0", real_archive);
+        if real_archive {
+            let catalog = manager.official_catalog();
+            let pinned = catalog
+                .iter()
+                .find(|entry| entry.name == "cli")
+                .expect("the bundled catalog must pin Command Line");
+            assert_eq!(
+                pinned.sha256, entry.sha256,
+                "the real archive digest must match the bundled pin"
+            );
+            assert_eq!(pinned.version, entry.version);
+            assert!(
+                pinned.url.is_some(),
+                "real-artifact mode must retain the bundled catalog"
+            );
+        } else {
+            manager.set_official_catalog(vec![entry]);
+        }
+
+        install_staged_cli_plugin(&coordinator, &data_dir).expect("canonical plugin installation");
+
+        let verified = manager.is_verified_official("cli");
+        let running = manager.is_running("cli");
+        let linked = manager.linked_programs("cli");
+        let staged_exists = data_dir.join(".zed-kask-cli-plugin.tar.gz").exists();
+        cleanup_coordinator(data_dir, &coordinator);
+
+        assert!(verified, "the manager must verify the official plugin copy");
+        assert!(!running, "installation must not bypass Settings approval");
+        assert!(linked.is_empty(), "programs stay unlinked before approval");
+        assert!(!staged_exists, "the consumed archive must be removed");
+    }
+
+    #[gpui::test]
+    fn current_plugin_leaves_a_wrong_archive_untouched_without_reinstalling(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (data_dir, coordinator) = test_coordinator_with_scratch("plugin-current", true);
+        cx.update(|cx| prepare_coordinator(cx, &coordinator, data_dir.clone()));
+        let manager = coordinator
+            .plugins_v3()
+            .expect("custom-host startup must initialize the plugin manager");
+        let entry = write_staged_cli_plugin(&data_dir, "0.11.0", false);
+        manager.set_official_catalog(vec![entry]);
+        install_staged_cli_plugin(&coordinator, &data_dir).expect("initial canonical install");
+
+        let receipts_before = ardia_app::plugins::v3::official::read_receipts(&data_dir);
+        let installed_manifest = manager.official_root().join("cli/plugin.json");
+        let manifest_before = std::fs::read(&installed_manifest).expect("read installed manifest");
+        write_staged_cli_plugin(&data_dir, "0.0.2", false);
+        let archive = data_dir.join(".zed-kask-cli-plugin.tar.gz");
+        let wrong_bytes = std::fs::read(&archive).expect("read wrong archive");
+        install_staged_cli_plugin(&coordinator, &data_dir)
+            .expect("a current copy must not be reinstalled");
+        let remaining_bytes = std::fs::read(&archive).expect("read remaining archive");
+        let receipts_after = ardia_app::plugins::v3::official::read_receipts(&data_dir);
+        let manifest_after = std::fs::read(&installed_manifest).expect("reread installed manifest");
+        let verified_after = manager.is_verified_official("cli");
+        cleanup_coordinator(data_dir, &coordinator);
+
+        assert_eq!(
+            remaining_bytes, wrong_bytes,
+            "the unconsumed stage must remain"
+        );
+        assert_eq!(
+            receipts_after, receipts_before,
+            "the receipt must not change"
+        );
+        assert_eq!(
+            manifest_after, manifest_before,
+            "the installed copy must not change"
+        );
+        assert!(verified_after, "the current copy must remain verified");
     }
 
     fn queue_download_quit(name: &str) -> (std::path::PathBuf, Arc<AppCoordinator>) {

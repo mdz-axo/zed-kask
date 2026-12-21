@@ -144,12 +144,11 @@ pub fn config_dir() -> &'static PathBuf {
     })
 }
 
-/// Returns the path to the data directory used by Zed.
-pub fn data_dir() -> &'static PathBuf {
-    CURRENT_DATA_DIR.get_or_init(|| {
-        if let Some(custom_dir) = CUSTOM_DATA_DIR.get() {
-            custom_dir.clone()
-        } else if cfg!(any(test, feature = "test-support")) {
+/// Returns the platform default data directory, ignoring any custom override.
+pub fn default_data_dir() -> &'static PathBuf {
+    static DEFAULT_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+    DEFAULT_DATA_DIR.get_or_init(|| {
+        if cfg!(any(test, feature = "test-support")) {
             // In test builds, derive from the pinned home_dir() so tests
             // get a deterministic path. Without this, dirs::data_local_dir()
             // reads the real XDG_DATA_HOME, making test paths non-deterministic.
@@ -177,6 +176,17 @@ pub fn data_dir() -> &'static PathBuf {
                 .join(APP_NAME)
         } else {
             config_dir().clone() // Fallback
+        }
+    })
+}
+
+/// Returns the data directory, honoring a custom override when one is set.
+pub fn data_dir() -> &'static PathBuf {
+    CURRENT_DATA_DIR.get_or_init(|| {
+        if let Some(custom_dir) = CUSTOM_DATA_DIR.get() {
+            custom_dir.clone()
+        } else {
+            default_data_dir().clone()
         }
     })
 }

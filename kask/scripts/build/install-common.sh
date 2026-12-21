@@ -7,7 +7,6 @@
 #   - log/log_success/log_warning/log_error
 #   - run_cli_smoke_probe (bounded editor CLI smoke probe)
 #   - MCP_SERVERS array (loaded from mcp-servers.txt — single source of truth)
-#   - MCP_EXTERNAL_SERVERS array (external built-ins; Ardia's standalone CLI is provisioned)
 #   - publish_binaries (staged, per-file-atomic binary publication)
 #   - add_to_path (symlink-then-shell-config strategy)
 #   - print_banner
@@ -118,82 +117,8 @@ if [ "${#MCP_SERVERS[@]}" -eq 0 ]; then
     exit 1
 fi
 
-# Externally packaged built-ins share the runtime catalog but not the Cargo
-# build/publish surface. Fixture trees may omit this optional file; the
-# production drift gate requires it and reconciles it with the catalog.
-MCP_EXTERNAL_SERVERS_LIST_FILE="${MCP_EXTERNAL_SERVERS_LIST_FILE:-$_HKASK_COMMON_DIR/mcp-servers-external.txt}"
-MCP_EXTERNAL_SERVERS=()
-if [ -f "$MCP_EXTERNAL_SERVERS_LIST_FILE" ]; then
-    mapfile -t MCP_EXTERNAL_SERVERS < <(grep -vE '^\s*#|^\s*$' "$MCP_EXTERNAL_SERVERS_LIST_FILE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-fi
 
-# Resolve Ardia's standalone Command Line client using the same search order as
-# /usr/lib/ardia/ardia-launch. The launcher alone does not provide MCP.
-ardia_mcp_client_path() {
-    local data_home="${XDG_DATA_HOME:-}"
-    if [[ "$data_home" != /* ]]; then
-        data_home="${HOME:?HOME is required}/.local/share"
-    fi
-    local candidate data_dir primary
 
-    # Match ardia-launch exactly: explicit ARDIA_CLI_HOME or the legacy home
-    # is tried first, then ARDIA_DATA_DIR (default ardia-gpui) ProgramsV3.
-    if [ -n "${ARDIA_CLI_HOME:-}" ]; then
-        primary="${ARDIA_CLI_HOME%/}"
-    else
-        primary="$data_home/ardia/cli"
-    fi
-    candidate="$primary/current/bin/ardia"
-    if [ -f "$candidate" ] && [ -x "$candidate" ]; then
-        printf '%s\n' "$candidate"
-        return 0
-    fi
-    data_dir="${ARDIA_DATA_DIR:-$data_home/ardia-gpui}"
-    candidate="${data_dir%/}/ProgramsV3/cli/current/bin/ardia"
-    if [ -f "$candidate" ] && [ -x "$candidate" ]; then
-        printf '%s\n' "$candidate"
-        return 0
-    fi
-    return 1
-}
-
-# Verify external executables without running them here. Ardia provisioning
-# separately runs the pinned client's --version probe. The caller chooses the
-# evidence label because the same probe runs before installation and during
-# final verification.
-verify_external_mcp_servers() {
-    local evidence="${1:-available}"
-    local server path launcher
-    local count=0
-    for server in "${MCP_EXTERNAL_SERVERS[@]}"; do
-        case "$server" in
-            ardia)
-                if ! launcher=$(command -v "$server" 2>/dev/null) || [ ! -x "$launcher" ]; then
-                    log_error "[$evidence] Ardia launcher missing or not executable on PATH: $server"
-                    continue
-                fi
-                if ! path=$(ardia_mcp_client_path); then
-                    log_error "[$evidence] Ardia Command Line client missing for $server (launcher $launcher is insufficient; checked explicit CLI/data homes, legacy ardia/cli, and embedded ProgramsV3 defaults)"
-                    continue
-                fi
-                count=$((count + 1))
-                log "[$evidence] External MCP server: $server (client: $path; launcher: $launcher)"
-                ;;
-            *)
-                if path=$(command -v "$server" 2>/dev/null) && [ -x "$path" ]; then
-                    count=$((count + 1))
-                    log "[$evidence] External MCP server: $server ($path)"
-                else
-                    log_error "[$evidence] External MCP server missing or not executable on PATH: $server"
-                fi
-                ;;
-        esac
-    done
-    if [ "${#MCP_EXTERNAL_SERVERS[@]}" -gt 0 ]; then
-        log "[$evidence] External MCP servers: $count/${#MCP_EXTERNAL_SERVERS[@]} available"
-    fi
-    [ "$count" -eq "${#MCP_EXTERNAL_SERVERS[@]}" ]
-}
 
 # System bin path for optional symlink.
 SYSTEM_BIN="/usr/local/bin"

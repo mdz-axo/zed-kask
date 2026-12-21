@@ -48,333 +48,251 @@ publish_ardia_runtime() {
     log_success "Published Ardia engine and matching Zed host at $root/current"
 }
 
-# Ardia Command Line terminal/MCP client provisioning. Archive checks and the
-# --version probe follow Ardia's official standalone installer; browser-plugin
-# installation remains Ardia's reviewed Settings flow. Unrelated shell,
-# skill-refresh, and `ardia computer` post-install steps are deliberately not
-# invoked. Versions are retained so a running browser never loses its old CLI.
-ARDIA_CLI_VERSION="${HKASK_ARDIA_CLI_VERSION:-0.11.0}"
-ARDIA_CLI_SHA256_LINUX_X64="2b1d92816ee2f6fe50765cc98eaa9713c27f70975ca14d627efc3d62905a54bb"
+# Resolve the shared data home exactly as Ardia's official installer does:
+# relative XDG_DATA_HOME values are ignored rather than interpreted differently
+# by installation and discovery.
+ardia_data_home() {
+    local data_home="${XDG_DATA_HOME:-}"
+    if [[ "$data_home" != /* ]]; then
+        data_home="${HOME:?HOME is required}/.local/share"
+    fi
+    printf '%s\n' "$data_home"
+}
 
 ardia_embedded_data_dir() {
-    printf '%s\n' "${HKASK_ARDIA_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/zed-kask/ardia-browser}"
+    local data_home profile_override
+    data_home=$(ardia_data_home)
+    profile_override="${HKASK_ARDIA_DATA_DIR:-${ARDIA_DATA_DIR:-}}"
+    if [ -z "$profile_override" ]; then
+        printf '%s\n' "$data_home/zed-kask/ardia-browser"
+    elif [[ "$profile_override" = /* ]]; then
+        printf '%s\n' "$profile_override"
+    else
+        printf '%s\n' "$data_home/zed-kask/$profile_override"
+    fi
 }
 
-ardia_cli_home() {
-    printf '%s\n' "${ARDIA_CLI_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/ardia/cli}"
+# Stage Ardia's official Command Line **plugin** for the host's canonical
+# install_official_archive path. The manager owns manifest validation, receipts,
+# approval, leases, ProgramsV3 reconciliation, and program linking. This script
+# deliberately does not extract, execute, enable, or link the plugin itself.
+ARDIA_CLI_VERSION="0.11.0"
+ARDIA_CLI_SHA256_LINUX_X64="30690396e9e660b433b2144565a7807dfc64ecc450f86d36fd2c7927cdd13ca8"
+ARDIA_CLI_SHA256_LINUX_ARM64="eb581a862885812537a64176d19fe53faa819213fd416e301c529e337342d3df"
+
+ardia_cli_asset_platform() {
+    case $(uname -m) in
+        x86_64) printf '%s\n' linux-x64 ;;
+        aarch64|arm64) printf '%s\n' linux-arm64 ;;
+        *) return 1 ;;
+    esac
 }
 
-_ardia_cli_validate_archive() {
-    local archive=$1 version=$2 listing details metrics entry required compressed expanded allowed
-    local package_root="ardia-cli-$version"
-    if ! compressed=$(stat -c %s "$archive"); then
-        log_error "Could not size the Ardia CLI tarball: $archive"
+ardia_cli_plugin_pin() {
+    local asset_platform=$1 default_pin
+    if [ -n "${HKASK_ARDIA_CLI_VERSION:-}" ] || [ -n "${HKASK_ARDIA_CLI_SHA256:-}" ]; then
+        log_error "HKASK_ARDIA_CLI_VERSION and HKASK_ARDIA_CLI_SHA256 are not supported; the bundled Ardia catalog is authoritative"
         return 1
     fi
-    if ! grep -Eq '^[0-9]+$' <<<"$compressed" || [ "$compressed" -gt 536870912 ]; then
-        log_error "Ardia CLI tarball exceeds the 512 MiB download limit"
+    case "$asset_platform" in
+        linux-x64) default_pin="$ARDIA_CLI_SHA256_LINUX_X64" ;;
+        linux-arm64) default_pin="$ARDIA_CLI_SHA256_LINUX_ARM64" ;;
+        *) return 1 ;;
+    esac
+    printf '%s\n' "$default_pin"
+}
+
+_ardia_cli_plugin_archive_valid() {
+    local archive=$1 pinned=$2 listing actual entry required
+    if [ -L "$archive" ] || [ ! -f "$archive" ]; then
+        return 1
+    fi
+    if ! actual=$(sha256sum "$archive"); then
+        return 1
+    fi
+    actual=${actual%% *}
+    if [ "$actual" != "$pinned" ]; then
         return 1
     fi
     if ! listing=$(tar -tzf "$archive" 2>/dev/null); then
-        log_error "Could not read the Ardia CLI tarball: $archive"
         return 1
     fi
     if grep -q -e '\\' -e ' -> ' -e '[[:cntrl:]]' <<<"$listing"; then
-        log_error "Ardia CLI tarball has control characters, backslashes, or arrows in entry names"
+        return 1
+    fi
+    if grep -Eq '(^|/)\.\.(/|$)' <<<"$listing"; then
         return 1
     fi
     while IFS= read -r entry; do
         case "$entry" in
-            "$package_root"|"$package_root"/*) ;;
-            *)
-                log_error "Ardia CLI tarball has entries outside $package_root/"
-                return 1
-                ;;
+            cli|cli/*) ;;
+            *) return 1 ;;
         esac
     done <<<"$listing"
-    for required in bin/ardia bin/ardia-core bin/ardia-libc.so libexec/esbuild; do
-        if ! grep -Fqx -- "$package_root/$required" <<<"$listing"; then
-            log_error "Ardia CLI tarball is missing $package_root/$required"
+    for required in cli/plugin.json cli/dist/main.js cli/bin/ardia; do
+        if ! grep -Fqx -- "$required" <<<"$listing"; then
             return 1
         fi
     done
-    if grep -Eq '(^|/)\.\.(/|$)' <<<"$listing"; then
-        log_error "Ardia CLI tarball has parent-directory entries"
-        return 1
-    fi
-    if ! details=$(tar --numeric-owner -tvzf "$archive" 2>/dev/null); then
-        log_error "Could not inspect Ardia CLI tarball entries"
-        return 1
-    fi
-    if ! metrics=$(awk '
-        {
-            type = substr($1, 1, 1)
-            if (type != "-" && type != "d") {
-                print "special file or link"
-                exit 1
-            }
-            if ($3 !~ /^[0-9]+$/) {
-                print "invalid entry size"
-                exit 1
-            }
-            count++
-            if (count > 20000) {
-                print "too many entries"
-                exit 1
-            }
-            expanded += $3
-            name = $6
-            for (i = 7; i <= NF; i++) name = name " " $i
-            if (gsub(/\//, "/", name) > 32) {
-                print "entry depth exceeds 32"
-                exit 1
-            }
-        }
-        END { print expanded + 0 }
-    ' <<<"$details"); then
-        log_error "Ardia CLI tarball failed structure limits: $metrics"
-        return 1
-    fi
-    expanded=$metrics
-    allowed=$((compressed * 100))
-    if [ "$allowed" -lt 4194304 ]; then
-        allowed=4194304
-    fi
-    if [ "$allowed" -gt 1073741824 ]; then
-        allowed=1073741824
-    fi
-    if [ "$expanded" -gt "$allowed" ]; then
-        log_error "Ardia CLI tarball exceeds its expanded-size/ratio limit: $expanded > $allowed"
-        return 1
-    fi
 }
 
-_ardia_cli_validate_tree() {
-    local root=$1
-    if [ -n "$(find "$root" -name '*[[:cntrl:]]*' -print -quit)" ]; then
-        log_error "Extracted Ardia CLI contains control characters in names"
-        return 1
-    fi
-    if [ -n "$(find "$root" -type f -links +1 -print -quit)" ]; then
-        log_error "Extracted Ardia CLI contains hard links"
-        return 1
-    fi
-    if [ -n "$(find "$root" ! -type f ! -type d -print -quit)" ]; then
-        log_error "Extracted Ardia CLI contains a link or special file"
-        return 1
-    fi
-}
+# Externally packaged built-ins share the runtime catalog but not the Cargo
+# build/publish surface. Fixture trees may omit this optional file; the
+# production drift gate requires it and reconciles it with the catalog.
+_HKASK_ARDIA_RUNTIME_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MCP_EXTERNAL_SERVERS_LIST_FILE="${MCP_EXTERNAL_SERVERS_LIST_FILE:-$_HKASK_ARDIA_RUNTIME_DIR/mcp-servers-external.txt}"
+MCP_EXTERNAL_SERVERS=()
+if [ -f "$MCP_EXTERNAL_SERVERS_LIST_FILE" ]; then
+    mapfile -t MCP_EXTERNAL_SERVERS < <(grep -vE '^\s*#|^\s*$' "$MCP_EXTERNAL_SERVERS_LIST_FILE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+fi
 
-_ardia_cli_tree_digest() {
-    local root=$1 sums digest relative
-    if [ -L "$root" ] || [ ! -d "$root" ]; then
-        return 1
-    fi
-    for relative in bin/ardia bin/ardia-core bin/ardia-libc.so libexec/esbuild; do
-        if [ ! -f "$root/$relative" ] || [ -L "$root/$relative" ]; then
-            return 1
-        fi
+# Verify external executables and pinned staging artifacts without running them.
+# Program presence is not installed-state proof; Ardia's manager and live acceptance own that result.
+verify_external_mcp_servers() {
+    local evidence="${1:-artifact}"
+    local server path launcher
+    local count=0
+    for server in "${MCP_EXTERNAL_SERVERS[@]}"; do
+        case "$server" in
+            ardia)
+                if ! launcher=$(command -v "$server" 2>/dev/null) || [ ! -x "$launcher" ]; then
+                    log_error "[$evidence] Ardia launcher missing or not executable on PATH: $server"
+                    continue
+                fi
+                local staged asset_platform pinned
+                if ! asset_platform=$(ardia_cli_asset_platform); then
+                    log_error "[$evidence] Ardia Command Line plugin platform is unsupported: $(uname -m)"
+                    continue
+                fi
+                if ! pinned=$(ardia_cli_plugin_pin "$asset_platform"); then
+                    continue
+                fi
+                staged="$(ardia_embedded_data_dir)/.zed-kask-cli-plugin.tar.gz"
+                if _ardia_cli_plugin_archive_valid "$staged" "$pinned"; then
+                    count=$((count + 1))
+                    log "[$evidence] Ardia Command Line plugin artifact verified: $staged (consumption depends on current state; handshake NOT RUN)"
+                else
+                    log_error "[$evidence] Ardia Command Line plugin archive missing or invalid for $server; canonical installed-state proof and MCP handshake NOT RUN (launcher $launcher is insufficient)"
+                fi
+                ;;
+            *)
+                if path=$(command -v "$server" 2>/dev/null) && [ -x "$path" ]; then
+                    count=$((count + 1))
+                    log "[$evidence] External MCP server: $server ($path)"
+                else
+                    log_error "[$evidence] External MCP server missing or not executable on PATH: $server"
+                fi
+                ;;
+        esac
     done
-    if ! sums=$(cd "$root" && sha256sum bin/ardia bin/ardia-core bin/ardia-libc.so libexec/esbuild); then
-        return 1
+    if [ "${#MCP_EXTERNAL_SERVERS[@]}" -gt 0 ]; then
+        log "[$evidence] External MCP artifacts: $count/${#MCP_EXTERNAL_SERVERS[@]} present; connections NOT RUN"
     fi
-    if ! digest=$(printf '%s\n' "$sums" | sha256sum); then
-        return 1
-    fi
-    printf '%s\n' "${digest%% *}"
-}
-
-_ardia_cli_verify_client() {
-    local root=$1 version=$2 output relative expected actual
-    if [ -L "$root" ] || [ ! -d "$root" ]; then
-        log_error "Ardia CLI client is not a real directory: $root"
-        return 1
-    fi
-    for relative in bin/ardia bin/ardia-core bin/ardia-libc.so libexec/esbuild; do
-        if [ ! -f "$root/$relative" ] || [ -L "$root/$relative" ]; then
-            log_error "Ardia CLI client is missing a regular file: $root/$relative"
-            return 1
-        fi
-    done
-    if [ ! -x "$root/bin/ardia" ]; then
-        log_error "Ardia CLI executable is missing: $root/bin/ardia"
-        return 1
-    fi
-    if [ ! -f "$root/.zed-kask-tree-sha256" ] || [ -L "$root/.zed-kask-tree-sha256" ]; then
-        log_error "Ardia CLI tree-digest record is missing: $root/.zed-kask-tree-sha256"
-        return 1
-    fi
-    expected=$(cat "$root/.zed-kask-tree-sha256") || return 1
-    if ! grep -Eq '^[0-9a-f]{64}$' <<<"$expected"; then
-        log_error "Ardia CLI tree-digest record is malformed: $root/.zed-kask-tree-sha256"
-        return 1
-    fi
-    if ! actual=$(_ardia_cli_tree_digest "$root"); then
-        log_error "Could not hash the Ardia CLI client at $root"
-        return 1
-    fi
-    if [ "$actual" != "$expected" ]; then
-        log_error "Ardia CLI client content changed after installation: $root"
-        return 1
-    fi
-    if ! output=$(timeout "${CLI_SMOKE_TIMEOUT_SECONDS}s" "$root/bin/ardia" --version 2>&1); then
-        log_error "Ardia CLI --version failed or exceeded ${CLI_SMOKE_TIMEOUT_SECONDS}s for $root/bin/ardia: $output"
-        return 1
-    fi
-    case "$output" in
-        "$version"|"ardia $version"|"ardia-cli $version") ;;
-        *)
-            log_error "Ardia CLI version mismatch at $root/bin/ardia: expected $version, got: $output"
-            return 1
-            ;;
-    esac
+    [ "$count" -eq "${#MCP_EXTERNAL_SERVERS[@]}" ]
 }
 
 install_ardia_command_line() (
     set -euo pipefail
-    local cli_home version asset_platform pinned url lock_timeout
-    cli_home="${1:-$(ardia_cli_home)}"
+    local data_dir version asset_platform pinned url lock_timeout
+    local staged work archive published recorded_name extra actual
+    data_dir=$(ardia_embedded_data_dir)
     lock_timeout="${HKASK_ARDIA_CLI_LOCK_TIMEOUT:-120}"
     version="$ARDIA_CLI_VERSION"
     if ! grep -Eq '^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-[a-z]{1,16}\.[0-9]{1,4})?$' <<<"$version"; then
-        log_error "Invalid Ardia CLI version: $version"
+        log_error "Invalid Ardia CLI plugin version: $version"
         return 1
     fi
-    case $(uname -m) in
-        x86_64)
-            asset_platform=linux-x64
-            pinned="${HKASK_ARDIA_CLI_SHA256:-$ARDIA_CLI_SHA256_LINUX_X64}"
-            ;;
-        aarch64|arm64)
-            asset_platform=linux-arm64
-            pinned="${HKASK_ARDIA_CLI_SHA256:-}"
-            ;;
-        *)
-            log_error "Ardia Command Line supports x86_64 and aarch64 Linux, not $(uname -m)"
-            return 1
-            ;;
-    esac
-    if [ -z "$pinned" ]; then
-        log_error "HKASK_ARDIA_CLI_SHA256 is required for $asset_platform"
+    if ! asset_platform=$(ardia_cli_asset_platform); then
+        log_error "Ardia Command Line plugin supports x86_64 and aarch64 Linux, not $(uname -m)"
+        return 1
+    fi
+    if ! pinned=$(ardia_cli_plugin_pin "$asset_platform"); then
         return 1
     fi
     if ! grep -Eq '^[0-9a-f]{64}$' <<<"$pinned"; then
-        log_error "Invalid Ardia CLI SHA-256 pin"
+        log_error "Invalid Ardia CLI plugin SHA-256 pin"
         return 1
     fi
-    url="${HKASK_ARDIA_CLI_URL:-https://github.com/ardia-browser/plugins/releases/download/cli-v$version/ardia-cli-$version-$asset_platform.tar.gz}"
+    url="${HKASK_ARDIA_CLI_URL:-https://github.com/ardia-browser/plugins/releases/download/cli-v$version/cli-plugin-$version-$asset_platform.tar.gz}"
+    staged="$data_dir/.zed-kask-cli-plugin.tar.gz"
 
-    if [ -L "$cli_home" ]; then
-        log_error "Refusing a symlinked Ardia CLI home: $cli_home"
+    if [ -L "$data_dir" ]; then
+        log_error "Refusing a symlinked Ardia profile directory: $data_dir"
         return 1
     fi
-    if [ ! -d "$cli_home" ]; then
-        mkdir -p "$cli_home" || return 1
+    if [ ! -d "$data_dir" ]; then
+        mkdir -p "$data_dir" || return 1
     fi
-    if [ -L "$cli_home" ] || [ ! -d "$cli_home" ]; then
-        log_error "Ardia CLI home is not a real directory: $cli_home"
+    if [ -L "$data_dir" ] || [ ! -d "$data_dir" ]; then
+        log_error "Ardia profile is not a real directory: $data_dir"
         return 1
     fi
-    chmod go-w "$cli_home" || return 1
-
+    chmod go-w "$data_dir" || return 1
+    if [ -L "$staged" ]; then
+        log_error "Refusing a symlinked Ardia CLI plugin stage: $staged"
+        return 1
+    fi
     if ! command -v flock >/dev/null 2>&1; then
-        log_error "flock is required to serialize Ardia CLI installation"
+        log_error "flock is required to serialize Ardia CLI plugin installation"
         return 1
     fi
-    if ! exec 9>>"$cli_home/.lock"; then
-        log_error "Could not open the Ardia CLI install lock: $cli_home/.lock"
+    if ! exec 9>>"$data_dir/.ardia-cli-plugin.lock"; then
+        log_error "Could not open the Ardia CLI plugin install lock: $data_dir/.ardia-cli-plugin.lock"
         return 1
     fi
     if ! flock -w "$lock_timeout" 9; then
-        log_error "Another Ardia CLI installation holds $cli_home/.lock"
+        log_error "Another Ardia CLI plugin installation holds $data_dir/.ardia-cli-plugin.lock"
         return 1
-    fi
-    local work staged next dest archive published recorded_name extra actual
-    work=$(mktemp -d "${TMPDIR:-/tmp}/zed-kask-ardia-cli.XXXXXX") || return 1
-    staged="$cli_home/$version.partial"
-    next="$cli_home/.install.current.$$"
-    dest="$cli_home/$version"
-    archive="$work/ardia-cli-$version-$asset_platform.tar.gz"
-    trap 'rm -rf "$work" "$staged" "$next"' EXIT
-    assert_safe_recursive_delete "$staged" "Ardia CLI staging" || return 1
-    rm -rf "$staged" || return 1
-
-    if [ -L "$dest" ]; then
-        log_error "Refusing a symlinked Ardia CLI destination: $dest"
-        return 1
-    fi
-    if [ -e "$dest" ]; then
-        if _ardia_cli_verify_client "$dest" "$version"; then
-            if [ "$(readlink "$cli_home/current" 2>/dev/null || true)" = "$version" ]; then
-                log_success "Ardia Command Line $version is already installed at $cli_home/current"
-                return 0
-            fi
-            log "Using the existing verified Ardia CLI destination $dest"
-        else
-            log_error "Existing Ardia CLI destination failed verification; leaving current unchanged: $dest"
-            return 1
-        fi
-    fi
-    if [ ! -e "$dest" ]; then
-        log "Downloading Ardia Command Line $version ($asset_platform)..."
-        if ! curl "${CURL_BOUND_ARGS[@]}" -fLSs -o "$archive.sha256" "$url.sha256"; then
-            log_error "Could not download the Ardia CLI checksum from $url.sha256"
-            return 1
-        fi
-        if ! curl "${CURL_BOUND_ARGS[@]}" -fLSs -o "$archive" "$url"; then
-            log_error "Could not download Ardia Command Line from $url"
-            return 1
-        fi
-        published=
-        recorded_name=
-        extra=
-        if ! read -r published recorded_name extra < "$archive.sha256"; then
-            log_error "Could not read the Ardia CLI checksum record"
-            return 1
-        fi
-        if [ "$published" != "$pinned" ]; then
-            log_error "The published Ardia CLI checksum changed from the pinned one; review the pin before installing"
-            return 1
-        fi
-        if [ "$recorded_name" != "$(basename "$archive")" ] || [ -n "$extra" ] || [ "$(wc -l < "$archive.sha256")" -ne 1 ]; then
-            log_error "The Ardia CLI checksum record does not name exactly this archive"
-            return 1
-        fi
-        if ! actual=$(sha256sum "$archive"); then
-            log_error "Could not hash the downloaded Ardia CLI archive"
-            return 1
-        fi
-        actual=${actual%% *}
-        if [ "$actual" != "$pinned" ]; then
-            log_error "The Ardia CLI archive does not match its pinned checksum"
-            return 1
-        fi
-        _ardia_cli_validate_archive "$archive" "$version" || return 1
-        mkdir "$staged" || return 1
-        if ! tar -xzf "$archive" -C "$staged" --strip-components 1 --no-same-owner "ardia-cli-$version"; then
-            log_error "Could not extract Ardia Command Line $version"
-            return 1
-        fi
-        _ardia_cli_validate_tree "$staged" || return 1
-        if ! actual=$(_ardia_cli_tree_digest "$staged"); then
-            log_error "Could not hash the staged Ardia CLI client"
-            return 1
-        fi
-        if ! printf '%s\n' "$actual" > "$staged/.zed-kask-tree-sha256"; then
-            log_error "Could not record the Ardia CLI tree digest"
-            return 1
-        fi
-        _ardia_cli_verify_client "$staged" "$version" || return 1
-        if ! mv "$staged" "$dest"; then
-            log_error "Could not move Ardia Command Line into $dest"
-            return 1
-        fi
     fi
 
-    rm -f "$next" || return 1
-    if ! ln -s "$version" "$next" || ! mv -Tf "$next" "$cli_home/current"; then
-        log_error "Could not switch Ardia Command Line current to $version"
+    if [ -e "$staged" ] && _ardia_cli_plugin_archive_valid "$staged" "$pinned"; then
+        log_success "Ardia Command Line plugin $version is already staged at $staged; MCP handshake NOT RUN"
+        return 0
+    fi
+
+    work=$(mktemp -d "$data_dir/.ardia-cli-stage.XXXXXX") || return 1
+    archive="$work/cli-plugin-$version-$asset_platform.tar.gz"
+    trap 'rm -f "$archive" "$archive.sha256"; rmdir "$work" 2>/dev/null || true' EXIT
+    log "Downloading Ardia Command Line plugin $version ($asset_platform)..."
+    if ! curl "${CURL_BOUND_ARGS[@]}" -fLSs -o "$archive.sha256" "$url.sha256"; then
+        log_error "Could not download the Ardia CLI plugin checksum from $url.sha256"
         return 1
     fi
-    log_success "Installed Ardia Command Line $version at $cli_home/current"
+    if ! curl "${CURL_BOUND_ARGS[@]}" -fLSs -o "$archive" "$url"; then
+        log_error "Could not download the Ardia CLI plugin from $url"
+        return 1
+    fi
+    published=
+    recorded_name=
+    extra=
+    if ! read -r published recorded_name extra < "$archive.sha256"; then
+        log_error "Could not read the Ardia CLI plugin checksum record"
+        return 1
+    fi
+    if [ "$published" != "$pinned" ]; then
+        log_error "The published Ardia CLI plugin checksum changed from the pinned one; review the pin before installing"
+        return 1
+    fi
+    if [ "$recorded_name" != "$(basename "$archive")" ] || [ -n "$extra" ] || [ "$(wc -l < "$archive.sha256")" -ne 1 ]; then
+        log_error "The Ardia CLI plugin checksum record does not name exactly this archive"
+        return 1
+    fi
+    if ! actual=$(sha256sum "$archive"); then
+        log_error "Could not hash the downloaded Ardia CLI plugin archive"
+        return 1
+    fi
+    actual=${actual%% *}
+    if [ "$actual" != "$pinned" ]; then
+        log_error "The Ardia CLI plugin archive does not match its pinned checksum"
+        return 1
+    fi
+    if ! _ardia_cli_plugin_archive_valid "$archive" "$pinned"; then
+        log_error "The downloaded artifact is not the official cli/ Command Line plugin archive"
+        return 1
+    fi
+    if ! mv -fT "$archive" "$staged"; then
+        log_error "Could not stage the Ardia CLI plugin at $staged"
+        return 1
+    fi
+    log_success "Staged Ardia Command Line plugin $version at $staged; canonical installation and MCP handshake NOT RUN"
 )

@@ -272,6 +272,8 @@ export MCP_SERVERS_LIST_FILE="$IBP_SCRIPTS_DIR/mcp-servers.txt"
 
 # shellcheck source=install-common.sh
 source "$IBP_SCRIPTS_DIR/install-common.sh"
+# shellcheck source=ardia-runtime.sh
+source "$IBP_SCRIPTS_DIR/ardia-runtime.sh"
 
 # --- B0. CLI smoke probes are bounded and report timeout vs success --------
 printf '#!/bin/bash\nexit 0\n' > "$sandbox/cli-smoke"
@@ -1746,7 +1748,7 @@ for failure_kind in receipt commit; do
     fi
 done
 
-# --- B26. An Ardia launcher alone does not prove MCP capability -------------
+# --- B26. An Ardia launcher or standalone CLI does not prove plugin/MCP readiness -------------
 (
     set -euo pipefail
     fixture="$sandbox/ardia-mcp-capability"
@@ -1760,74 +1762,64 @@ EOF
     export HOME="$fixture/home"
     export XDG_DATA_HOME="$fixture/data"
     export PATH="$HOME/.local/bin:$PATH"
-    unset ARDIA_CLI_HOME ARDIA_DATA_DIR HKASK_ARDIA_DATA_DIR
+    unset ARDIA_CLI_HOME ARDIA_DATA_DIR HKASK_ARDIA_DATA_DIR HKASK_ARDIA_CLI_VERSION HKASK_ARDIA_CLI_SHA256
     # Dynamic scope: verify_external_mcp_servers reads this fixture array.
     # shellcheck disable=SC2034
     MCP_EXTERNAL_SERVERS=(ardia)
 
     if verify_external_mcp_servers "fixture" >"$fixture/missing.log" 2>&1; then
-        fail "B26: launcher without a Command Line client passed verification"
+        fail "B26: launcher without the Command Line plugin passed verification"
         exit 1
     fi
-    if ! grep -q 'Command Line client' "$fixture/missing.log"; then
-        fail "B26: missing-client failure did not name the capability gap"
+    if ! grep -q 'Command Line plugin' "$fixture/missing.log"; then
+        fail "B26: missing-plugin failure did not name the capability gap"
         exit 1
     fi
 
+    # A legacy standalone client cannot satisfy the canonical plugin requirement.
     mkdir -p "$XDG_DATA_HOME/ardia/cli/current/bin"
     cp "$HOME/.local/bin/ardia" "$XDG_DATA_HOME/ardia/cli/current/bin/ardia"
-    if ! verify_external_mcp_servers "fixture" >"$fixture/primary.log" 2>&1; then
-        fail "B26: primary Command Line client path was rejected"
-        exit 1
-    fi
-    if ! grep -q 'client: .*/ardia/cli/current/bin/ardia' "$fixture/primary.log"; then
-        fail "B26: primary client path was not reported"
+    if verify_external_mcp_servers "fixture" >"$fixture/standalone.log" 2>&1; then
+        fail "B26: standalone CLI satisfied canonical plugin verification"
         exit 1
     fi
 
-    export ARDIA_DATA_DIR="$fixture/embedded"
-    mkdir -p "$ARDIA_DATA_DIR/ProgramsV3/cli/current/bin"
-    cp "$HOME/.local/bin/ardia" "$ARDIA_DATA_DIR/ProgramsV3/cli/current/bin/ardia"
-    if ! verify_external_mcp_servers "fixture" >"$fixture/precedence.log" 2>&1; then
-        fail "B26: legacy client was rejected beside an explicit data dir"
-        exit 1
-    fi
-    if ! grep -Fq "client: $XDG_DATA_HOME/ardia/cli/current/bin/ardia" "$fixture/precedence.log"; then
-        fail "B26: explicit data dir incorrectly shadowed the legacy CLI"
+    # Garbage stages and manually copied programs are not canonical evidence.
+    export HKASK_ARDIA_DATA_DIR="$fixture/embedded"
+    mkdir -p "$HKASK_ARDIA_DATA_DIR"
+    printf 'fixture plugin archive\n' > "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin.tar.gz"
+    if verify_external_mcp_servers "fixture" >"$fixture/garbage.log" 2>&1; then
+        fail "B26: garbage stage satisfied canonical artifact verification"
         exit 1
     fi
 
-    rm -rf "$XDG_DATA_HOME/ardia/cli"
-    if ! verify_external_mcp_servers "fixture" >"$fixture/fallback.log" 2>&1; then
-        fail "B26: ARDIA_DATA_DIR client fallback was rejected"
-        exit 1
-    fi
-    if ! grep -q 'client: .*/ProgramsV3/cli/current/bin/ardia' "$fixture/fallback.log"; then
-        fail "B26: fallback client path was not reported"
-        exit 1
-    fi
-
-    export ARDIA_CLI_HOME="$fixture/explicit-cli"
-    mkdir -p "$ARDIA_CLI_HOME/current/bin"
-    cp "$HOME/.local/bin/ardia" "$ARDIA_CLI_HOME/current/bin/ardia"
-    if ! verify_external_mcp_servers "fixture" >"$fixture/explicit.log" 2>&1; then
-        fail "B26: explicit ARDIA_CLI_HOME client was rejected"
-        exit 1
-    fi
-    if ! grep -Fq "client: $ARDIA_CLI_HOME/current/bin/ardia" "$fixture/explicit.log"; then
-        fail "B26: explicit ARDIA_CLI_HOME did not take precedence"
+    rm -f "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin.tar.gz"
+    mkdir -p "$HKASK_ARDIA_DATA_DIR/ProgramsV3/cli/current/bin"
+    cp "$HOME/.local/bin/ardia" "$HKASK_ARDIA_DATA_DIR/ProgramsV3/cli/current/bin/ardia"
+    if verify_external_mcp_servers "fixture" >"$fixture/program.log" 2>&1; then
+        fail "B26: manually copied program satisfied canonical installed-state verification"
         exit 1
     fi
 
-    unset ARDIA_CLI_HOME ARDIA_DATA_DIR HKASK_ARDIA_DATA_DIR
-    mkdir -p "$XDG_DATA_HOME/ardia-gpui/ProgramsV3/cli/current/bin"
-    cp "$HOME/.local/bin/ardia" "$XDG_DATA_HOME/ardia-gpui/ProgramsV3/cli/current/bin/ardia"
-    if ! verify_external_mcp_servers "fixture" >"$fixture/zed-default.log" 2>&1; then
-        fail "B26: Ardia GPUI default client was rejected"
+    # A launcher plus a pinned, layout-valid stage is artifact evidence, never a live MCP result.
+    rm -rf "$HKASK_ARDIA_DATA_DIR/ProgramsV3"
+    mkdir -p "$fixture/package/cli/bin" "$fixture/package/cli/dist"
+    cat > "$fixture/package/cli/plugin.json" <<'EOF'
+{"manifest":3,"id":"cli","name":"Command Line","version":"0.0.1","official":true,"alwaysOn":true,"main":"dist/main.js","capabilities":{"programs":true},"contributes":{"programs":[{"name":"ardia","path":"bin/ardia","claim":true}]}}
+EOF
+    printf 'export const fixture = true;\n' > "$fixture/package/cli/dist/main.js"
+    printf '#!/bin/sh\nexit 0\n' > "$fixture/package/cli/bin/ardia"
+    chmod 755 "$fixture/package/cli/bin/ardia"
+    (cd "$fixture/package" && tar -czf "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin.tar.gz" cli)
+    export ARDIA_CLI_VERSION=0.0.1
+    ARDIA_CLI_SHA256_LINUX_X64=$(sha256sum "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin.tar.gz" | awk '{print $1}')
+    export ARDIA_CLI_SHA256_LINUX_X64
+    if ! verify_external_mcp_servers "fixture" >"$fixture/staged.log" 2>&1; then
+        fail "B26: pinned, layout-valid staged plugin was rejected"
         exit 1
     fi
-    if ! grep -Fq "client: $XDG_DATA_HOME/ardia-gpui/ProgramsV3/cli/current/bin/ardia" "$fixture/zed-default.log"; then
-        fail "B26: Ardia GPUI default client path was not reported"
+    if ! grep -Fq 'handshake NOT RUN' "$fixture/staged.log"; then
+        fail "B26: staged plugin was presented as a live MCP connection"
         exit 1
     fi
 )

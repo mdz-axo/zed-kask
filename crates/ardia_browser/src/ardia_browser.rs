@@ -37,9 +37,45 @@ actions!(
     ]
 );
 
+fn select_embedded_data_dir(
+    hkask_override: Option<&std::ffi::OsStr>,
+    ardia_override: Option<&std::ffi::OsStr>,
+    data_root: &std::path::Path,
+    default_root: &std::path::Path,
+) -> std::path::PathBuf {
+    let profile_override = hkask_override
+        .filter(|value| !value.is_empty())
+        .or_else(|| ardia_override.filter(|value| !value.is_empty()));
+    match profile_override {
+        Some(value) => {
+            let path = std::path::PathBuf::from(value);
+            if path.is_absolute() {
+                path
+            } else {
+                if data_root != default_root {
+                    log::warn!(
+                        "relative Ardia profile override '{}' uses default data root {}; use an absolute profile with --user-data-dir",
+                        path.display(),
+                        default_root.display()
+                    );
+                }
+                default_root.join(path)
+            }
+        }
+        None => data_root.join("ardia-browser"),
+    }
+}
+
 /// The persistent profile shared by the embedded host and its MCP client.
+/// `HKASK_ARDIA_DATA_DIR` then `ARDIA_DATA_DIR` override the default; relative
+/// overrides always resolve under the default zed-kask data root used by the installer.
 pub fn embedded_data_dir() -> std::path::PathBuf {
-    paths::data_dir().join("ardia-browser")
+    select_embedded_data_dir(
+        std::env::var_os("HKASK_ARDIA_DATA_DIR").as_deref(),
+        std::env::var_os("ARDIA_DATA_DIR").as_deref(),
+        paths::data_dir(),
+        paths::default_data_dir(),
+    )
 }
 
 /// Ardia's own control-socket name under the embedded profile directory.
@@ -554,7 +590,70 @@ mod tests {
             control_socket_path(data_dir),
             data_dir.join(ardia_app::control_protocol::SOCKET_NAME)
         );
-        assert!(embedded_data_dir().ends_with("ardia-browser"));
+        assert!(
+            select_embedded_data_dir(None, None, data_dir, data_dir).ends_with("ardia-browser")
+        );
+    }
+
+    #[test]
+    fn embedded_profile_prefers_hkask_then_ardia_overrides() {
+        let root = std::path::Path::new("/tmp/zed-kask");
+        assert_eq!(
+            select_embedded_data_dir(
+                Some(std::ffi::OsStr::new("/tmp/hkask-profile")),
+                Some(std::ffi::OsStr::new("/tmp/ardia-profile")),
+                root,
+                root,
+            ),
+            std::path::PathBuf::from("/tmp/hkask-profile")
+        );
+        assert_eq!(
+            select_embedded_data_dir(
+                None,
+                Some(std::ffi::OsStr::new("/tmp/ardia-profile")),
+                root,
+                root,
+            ),
+            std::path::PathBuf::from("/tmp/ardia-profile")
+        );
+    }
+
+    #[test]
+    fn embedded_profile_resolves_relative_overrides_under_the_default_data_root() {
+        let root = std::path::Path::new("/tmp/zed-kask");
+        assert_eq!(
+            select_embedded_data_dir(
+                None,
+                Some(std::ffi::OsStr::new("relative-profile")),
+                root,
+                root,
+            ),
+            root.join("relative-profile")
+        );
+    }
+
+    #[test]
+    fn embedded_profile_relative_override_uses_default_root_with_custom_active_root() {
+        let active_root = std::path::Path::new("/tmp/custom-root");
+        let default_root = std::path::Path::new("/tmp/default-root");
+        assert_eq!(
+            select_embedded_data_dir(
+                None,
+                Some(std::ffi::OsStr::new("relative-profile")),
+                active_root,
+                default_root,
+            ),
+            default_root.join("relative-profile")
+        );
+    }
+
+    #[test]
+    fn embedded_profile_ignores_empty_overrides() {
+        let root = std::path::Path::new("/tmp/zed-kask");
+        assert_eq!(
+            select_embedded_data_dir(Some(std::ffi::OsStr::new("")), None, root, root),
+            root.join("ardia-browser")
+        );
     }
 
     struct RecordingTransport {

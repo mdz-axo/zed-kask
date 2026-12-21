@@ -1019,11 +1019,13 @@ Options:
     --ardia-engine      Download and verify the pinned Ardia browser engine only
                         (also provisioned by normal installation) into HKASK_ARDIA_ENGINE_DIR or
                         ~/.cache/zed-kask/ardia-engine. No sudo.
-    --ardia-cli         Download, verify, and install only Ardia's standalone Command Line
-                        client into ARDIA_CLI_HOME (default: \$XDG_DATA_HOME/ardia/cli;
-                        also provisioned by normal installation).
+    --ardia-cli         Download, verify, and stage only Ardia's official Command Line
+                        plugin in the embedded profile for canonical installation at editor
+                        startup (also provisioned by normal installation). The ardia launcher
+                        must be on PATH. Settings approval and the MCP handshake remain NOT RUN.
     --ardia-data-dir DIR Embedded Ardia profile directory (default: \$XDG_DATA_HOME/zed-kask/ardia-browser
-                        or \$HOME/.local/share/zed-kask/ardia-browser)
+                        or \$HOME/.local/share/zed-kask/ardia-browser). Relative values always resolve
+                        under the default data root; with --user-data-dir, use an absolute profile here.
     --install-dir DIR   Install to custom directory (default: \$HOME/.local)
     --help              Show this help message
 
@@ -1052,14 +1054,11 @@ Environment Variables:
     HKASK_CORPUS_LOCK_TIMEOUT Seconds to wait for another corpus publisher
                           (default: 3600; 0 fails immediately)
     HKASK_ARDIA_DATA_DIR Embedded Ardia browser profile directory (default: the zed-kask data
-                          directory plus /ardia-browser; not the standalone CLI home)
-    ARDIA_CLI_HOME       Standalone Command Line home (default: \$XDG_DATA_HOME/ardia/cli
-                          or \$HOME/.local/share/ardia/cli)
-    HKASK_ARDIA_CLI_VERSION Command Line client version (default: 0.11.0)
-    HKASK_ARDIA_CLI_URL  Command Line tarball URL (default: the pinned GitHub release;
-                          file:// is supported for offline installation)
-    HKASK_ARDIA_CLI_SHA256 Required checksum override for non-x86_64 platforms or a
-                          different package; x86_64 has a pinned default
+                          directory plus /ardia-browser; shared by installer, host, and MCP;
+                          relative values always resolve under the default data root)
+    HKASK_ARDIA_CLI_URL  Offline mirror for the catalog-pinned Command Line plugin archive
+                          (default: the pinned GitHub release; file:// is supported; bytes must
+                          match the bundled catalog SHA-256; custom version/SHA overrides are refused)
     HKASK_ARDIA_CLI_LOCK_TIMEOUT Seconds to wait for another CLI installer (default: 120)
 
 Runtime tools for full media/PDF functionality (not installed automatically):
@@ -1085,8 +1084,8 @@ Examples:
     # Uninstall with config
     HKASK_REMOVE_CONFIG=true bash install.sh --uninstall
 
-    # Provision only Ardia's standalone Command Line client; browser-plugin
-    # installation remains Ardia's reviewed Settings flow
+    # Stage only Ardia's official Command Line plugin for canonical installation;
+    # Settings approval and the MCP handshake remain NOT RUN
     bash kask/scripts/build/install.sh --ardia-cli
 
 EOF
@@ -1320,7 +1319,7 @@ main() {
     esac
 
     if [ "$action" = "ardia-cli" ]; then
-        print_banner "Ardia Command Line Installer"
+        print_banner "Ardia Command Line Plugin Installer"
     elif [ "$HKASK_BINARY_MODE" = "true" ]; then
         print_banner "Binary Release Installer"
     else
