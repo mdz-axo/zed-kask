@@ -3463,30 +3463,150 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         authority: "operator ruling 2026-12-16 (listening-posts design)",
     },
 ];
+/// Strip the `derived:` namespace prefix if present, returning the local term.
+/// The prefix match is case-insensitive.
+fn strip_derived_prefix(term: &str) -> &str {
+    let trimmed = term.trim();
+    trimmed
+        .get(.."derived:".len())
+        .filter(|prefix| prefix.eq_ignore_ascii_case("derived:"))
+        .map_or(trimmed, |_| trimmed["derived:".len()..].trim_start())
+}
+
+/// Find a derived concept by its normalized form, returning the concept and
+/// whether it matched the term name or an alias.
+fn find_derived_by_normalized(
+    normalized: &str,
+) -> Option<(&'static DerivedConcept, crate::published::MatchType)> {
+    DERIVED_CONCEPTS.iter().find_map(|concept| {
+        if crate::published::normalize(concept.term) == normalized {
+            Some((concept, crate::published::MatchType::ExactName))
+        } else if concept
+            .aliases
+            .iter()
+            .any(|alias| crate::published::normalize(alias) == normalized)
+        {
+            Some((concept, crate::published::MatchType::ExactAlias))
+        } else {
+            None
+        }
+    })
+}
+
 /// Normalization matches the onto_anchor tool's: lowercase Unicode
 /// alphanumerics only, separators and case folded away. The registry's own
 /// namespace prefix is accepted, so a namespace-qualified query
 /// (`derived:net_margin`) resolves exactly like the bare term instead of
 /// falling through to the coarse core rung.
-pub fn resolve_derived(term: &str) -> Option<&'static DerivedConcept> {
-    let trimmed = term.trim();
-    let local = trimmed
-        .get(.."derived:".len())
-        .filter(|prefix| prefix.eq_ignore_ascii_case("derived:"))
-        .map_or(trimmed, |_| trimmed["derived:".len()..].trim_start());
+///
+/// Returns the concept paired with how it matched: `ExactName` when the term
+/// field matched, `ExactAlias` when an alias matched.
+pub fn resolve_derived_with_match_type(
+    term: &str,
+) -> Option<(&'static DerivedConcept, crate::published::MatchType)> {
+    let local = strip_derived_prefix(term);
     let normalized = crate::published::normalize(local);
-    DERIVED_CONCEPTS.iter().find(|concept| {
-        crate::published::normalize(concept.term) == normalized
-            || concept
-                .aliases
-                .iter()
-                .any(|alias| crate::published::normalize(alias) == normalized)
-    })
+    find_derived_by_normalized(&normalized)
+}
+
+/// Normalization matches the onto_anchor tool's: lowercase Unicode
+/// alphanumerics only, separators and case folded away. The registry's own
+/// namespace prefix is accepted, so a namespace-qualified query
+/// (`derived:net_margin`) resolves exactly like the bare term instead of
+/// falling through to the coarse core rung.
+///
+/// Backward-compatible wrapper over [`resolve_derived_with_match_type`] that
+/// discards match provenance.
+pub fn resolve_derived(term: &str) -> Option<&'static DerivedConcept> {
+    resolve_derived_with_match_type(term).map(|(concept, _)| concept)
+}
+
+/// Resolve a derived concept trying normalisation strategies in order when
+/// the baseline `normalize()` match fails. Same ladder as
+/// [`crate::published::lookup_with_ladder`]: word-order reversal only.
+/// Singularisation was rejected (see `published.rs` for rationale).
+/// Match types are remapped to `Normalized*` variants.
+///
+/// Concept-ID inputs (containing a colon that isn't the `derived:` prefix)
+/// skip the ladder.
+pub fn resolve_derived_with_ladder(
+    term: &str,
+) -> Option<(&'static DerivedConcept, crate::published::MatchType)> {
+    // Baseline: exact normalized match.
+    if let Some(found) = resolve_derived_with_match_type(term) {
+        return Some(found);
+    }
+
+    let local = strip_derived_prefix(term);
+
+    // Concept-ID inputs (containing a colon after prefix strip) skip the ladder.
+    if local.contains(':') {
+        return None;
+    }
+
+    // Strategy 2: word-order reversal.
+    if let Some(reversed) = crate::published::reverse_word_order(local) {
+        let rev_normalized = crate::published::normalize(&reversed);
+        if let Some(found) = find_derived_by_normalized(&rev_normalized) {
+            return Some((found.0, found.1.to_normalized()));
+        }
+    }
+
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// expect: resolve_derived_with_match_type distinguishes ExactName from
+    /// ExactAlias, and the backward-compatible wrapper returns the same concept.
+    #[test]
+    fn resolve_derived_with_match_type_distinguishes_name_from_alias() {
+        // Exact name match
+        let (concept, mt) =
+            resolve_derived_with_match_type("net margin").expect("net margin is defined");
+        assert_eq!(concept.term, "net_margin");
+        assert_eq!(mt, crate::published::MatchType::ExactName);
+
+        // Alias match
+        let (concept, mt) = resolve_derived_with_match_type("npm").expect("npm alias is defined");
+        assert_eq!(concept.term, "net_margin");
+        assert_eq!(mt, crate::published::MatchType::ExactAlias);
+
+        // Backward-compatible wrapper returns the same concept
+        let wrapped = resolve_derived("npm").expect("npm resolves via wrapper");
+        assert_eq!(wrapped.term, "net_margin");
+
+        // Namespace-prefixed query still works
+        let (concept, mt) =
+            resolve_derived_with_match_type("derived:net_margin").expect("prefixed resolves");
+        assert_eq!(concept.term, "net_margin");
+        assert_eq!(mt, crate::published::MatchType::ExactName);
+    }
+
+    /// expect: resolve_derived_with_ladder tries word-order reversal when
+    /// the baseline match fails, and remaps match types to Normalized*.
+    #[test]
+    fn resolve_derived_with_ladder_tries_reversal() {
+        // Baseline match: no ladder needed
+        let (concept, mt) = resolve_derived_with_ladder("net margin").expect("net margin resolves");
+        assert_eq!(concept.term, "net_margin");
+        assert_eq!(mt, crate::published::MatchType::ExactName);
+
+        // Inverted phrase: "margin, net" → "net margin"
+        let (concept, mt) =
+            resolve_derived_with_ladder("margin, net").expect("inverted phrase resolves");
+        assert_eq!(concept.term, "net_margin");
+        assert_eq!(
+            mt,
+            crate::published::MatchType::NormalizedName,
+            "reversal should produce NormalizedName: {mt:?}"
+        );
+
+        // Concept-ID input skips the ladder
+        assert!(resolve_derived_with_ladder("derived:nonexistent:thing").is_none());
+    }
 
     /// expect: [P5] The contested term of the 2026-09-10 session resolves
     /// as a derived concept with its identity and authority — never a void.

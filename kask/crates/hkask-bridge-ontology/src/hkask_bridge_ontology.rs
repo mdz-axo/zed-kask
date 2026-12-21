@@ -109,6 +109,7 @@ pub mod schema_org;
 pub mod sepio;
 pub mod sumo;
 pub mod term_resolution;
+pub mod validation;
 
 // Re-export the universal-axis type aliases at the crate root for ergonomic
 // access (`hkask_bridge_ontology::DcConcept`, `::PkoConcept`).

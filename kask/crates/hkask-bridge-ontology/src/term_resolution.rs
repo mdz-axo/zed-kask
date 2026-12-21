@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::published::MatchType;
 #[cfg(test)]
 use crate::sepio;
 #[cfg(test)]
@@ -30,6 +31,8 @@ pub struct TermSense {
     pub namespace: String,
     /// Published concept URI or derived term.
     pub concept: String,
+    /// How this sense matched the input term.
+    pub match_type: MatchType,
     /// The vocabulary's own definition, when it publishes one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<String>,
@@ -53,6 +56,8 @@ pub struct TermResolution {
     pub namespace: String,
     /// Published concept URI, derived term, or the 5W1H core anchor.
     pub concept: String,
+    /// How the primary sense matched the input term.
+    pub match_type: MatchType,
     /// Recorded identity for a derived concept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
@@ -93,6 +98,7 @@ impl TermResolution {
             term: term.to_string(),
             namespace: "core".to_string(),
             concept: "5w1h_core".to_string(),
+            match_type: MatchType::CoreFallback,
             identity: None,
             authority: None,
             constituents: None,
@@ -161,12 +167,13 @@ struct Sense {
     constituents: Option<Vec<String>>,
 }
 
-fn sense(tier: &str, namespace: &str, concept: &str) -> Sense {
+fn sense(tier: &str, namespace: &str, concept: &str, match_type: MatchType) -> Sense {
     Sense {
         sense: TermSense {
             tier: tier.to_string(),
             namespace: namespace.to_string(),
             concept: concept.to_string(),
+            match_type,
             definition: None,
             status: None,
             source: None,
@@ -180,10 +187,10 @@ fn sense(tier: &str, namespace: &str, concept: &str) -> Sense {
 use published::normalize;
 
 fn published_senses(tier: &str, namespace: &str, term: &str) -> Vec<Sense> {
-    published::lookup(namespace, term)
+    published::lookup_with_ladder(namespace, term)
         .into_iter()
-        .map(|published_term| {
-            let mut found = sense(tier, namespace, published_term.concept);
+        .map(|(published_term, match_type)| {
+            let mut found = sense(tier, namespace, published_term.concept, match_type);
             found.sense.definition = Some(published_term.definition)
                 .filter(|text| !text.is_empty())
                 .map(str::to_string);
@@ -196,10 +203,11 @@ fn published_senses(tier: &str, namespace: &str, term: &str) -> Vec<Sense> {
         .collect()
 }
 
-/// Walk the exact fallback ladder. A false specific anchor is worse than the
-/// real but coarse 5W1H ground, so matching is never fuzzy. The first sense
-/// in ladder order is the resolution; every other sense found is listed in
-/// `alternatives`.
+/// Walk the fallback ladder. A false specific anchor is worse than the
+/// real but coarse 5W1H ground, so matching is exact plus one bounded
+/// deterministic normalisation (word-order reversal) — never fuzzy or
+/// statistical. The first sense in ladder order is the resolution; every
+/// other sense found is listed in `alternatives`.
 pub fn resolve_term(term: &str) -> TermResolution {
     let trimmed = term.trim();
     let mut senses: Vec<Sense> = Vec::new();
@@ -208,8 +216,8 @@ pub fn resolve_term(term: &str) -> TermResolution {
         senses.extend(published_senses("domain_supplement", namespace, trimmed));
     }
 
-    if let Some(concept) = derived::resolve_derived(trimmed) {
-        let mut found = sense("derived", "derived", concept.term);
+    if let Some((concept, match_type)) = derived::resolve_derived_with_ladder(trimmed) {
+        let mut found = sense("derived", "derived", concept.term, match_type);
         found.sense.definition = Some(concept.definition.to_string());
         found.identity = Some(concept.identity.to_string());
         found.authority = Some(concept.authority.to_string());
@@ -245,6 +253,7 @@ pub fn resolve_term(term: &str) -> TermResolution {
         term: trimmed.to_string(),
         namespace: primary.sense.namespace,
         concept: primary.sense.concept,
+        match_type: primary.sense.match_type,
         identity: primary.identity,
         authority: primary.authority,
         constituents: primary.constituents,
@@ -906,6 +915,153 @@ mod tests {
                     resolved.concept
                 );
             }
+        }
+    }
+
+    /// expect: Every resolution carries a match_type from the closed vocabulary,
+    /// and the match_type accurately reflects how the match was found.
+    #[test]
+    fn match_type_records_how_each_sense_matched() {
+        // Exact concept ID match
+        let resolved = resolve_term("sumo:Game");
+        assert_eq!(resolved.match_type, MatchType::ExactConceptId);
+        assert_eq!(resolved.concept, "sumo:Game");
+
+        // Exact name match (normalized)
+        let resolved = resolve_term("Game");
+        assert_eq!(resolved.match_type, MatchType::ExactName);
+        assert_eq!(resolved.concept, "sumo:Game");
+
+        // Derived concept — exact name match
+        let resolved = resolve_term("net margin");
+        assert_eq!(resolved.tier, "derived");
+        assert_eq!(resolved.match_type, MatchType::ExactName);
+
+        // Derived concept — alias match
+        let resolved = resolve_term("npm");
+        assert_eq!(resolved.tier, "derived");
+        assert_eq!(resolved.match_type, MatchType::ExactAlias);
+        assert_eq!(resolved.concept, "net_margin");
+
+        // Core fallback
+        let resolved = resolve_term("zephyr coefficient");
+        assert_eq!(resolved.tier, "core");
+        assert_eq!(resolved.match_type, MatchType::CoreFallback);
+    }
+
+    /// expect: Alternatives also carry their match_type, so the caller can
+    /// judge why each alternative sense was listed.
+    #[test]
+    fn alternatives_carry_match_type() {
+        // "corporation" resolves to SUMO with schema.org as an alternative.
+        // Both should carry their match_type. Since MatchType is an enum,
+        // every alternative trivially carries a valid value — the test
+        // verifies alternatives are present and carry their concept.
+        let resolved = resolve_term("corporation");
+        assert!(!resolved.alternatives.is_empty());
+        for alt in &resolved.alternatives {
+            assert!(!alt.concept.is_empty(), "alternative has empty concept");
+        }
+    }
+
+    /// expect: The match_type vocabulary is closed — only the eight defined
+    /// values ever appear (five exact/core from Phase 1, three normalized
+    /// from Phase 2).
+    #[test]
+    fn match_type_uses_closed_vocabulary() {
+        const VALID: &[&str] = &[
+            "exact_concept_id",
+            "exact_name",
+            "exact_label",
+            "exact_alias",
+            "normalized_name",
+            "normalized_label",
+            "normalized_alias",
+            "core_fallback",
+        ];
+        for term in [
+            "sumo:Game",
+            "Game",
+            "net margin",
+            "npm",
+            "margin, net",
+            "corporation",
+            "zephyr coefficient",
+            "Provenance",
+            "hasPart",
+        ] {
+            let resolved = resolve_term(term);
+            assert!(
+                VALID.contains(&resolved.match_type.as_str()),
+                "{term}: unexpected match_type {:?}",
+                resolved.match_type
+            );
+            for alt in &resolved.alternatives {
+                assert!(
+                    VALID.contains(&alt.match_type.as_str()),
+                    "{term} alt {}: unexpected match_type {:?}",
+                    alt.concept,
+                    alt.match_type
+                );
+            }
+        }
+    }
+
+    /// expect: match_type survives JSON serialization round-trip, so the
+    /// onto_anchor tool output carries it to the caller.
+    #[test]
+    fn match_type_survives_json_round_trip() {
+        for term in ["sumo:Game", "net margin", "npm", "zephyr coefficient"] {
+            let resolved = resolve_term(term);
+            let json = serde_json::to_value(&resolved).expect("serialize");
+            assert!(
+                json.get("match_type").is_some(),
+                "{term}: match_type missing from JSON output"
+            );
+            let restored: TermResolution = serde_json::from_value(json).expect("deserialize");
+            assert_eq!(restored.match_type, resolved.match_type, "{term}");
+            assert_eq!(restored.concept, resolved.concept, "{term}");
+        }
+    }
+
+    /// expect: The word-order reversal ladder resolves inverted phrases to
+    /// the same concept as the canonical form, with Normalized* match_type.
+    #[test]
+    fn word_order_reversal_resolves_inverted_phrases() {
+        // Derived concept: "margin, net" → "net margin"
+        let normal = resolve_term("net margin");
+        let inverted = resolve_term("margin, net");
+        assert_eq!(normal.concept, inverted.concept);
+        assert_eq!(normal.tier, "derived");
+        assert_eq!(inverted.tier, "derived");
+        assert_eq!(normal.match_type, MatchType::ExactName);
+        assert_eq!(
+            inverted.match_type,
+            MatchType::NormalizedName,
+            "inverted phrase should carry normalized_name match_type"
+        );
+
+        // Published concept: "argument, deductive" → "deductive argument"
+        let normal = resolve_term("deductive argument");
+        let inverted = resolve_term("argument, deductive");
+        assert_eq!(normal.concept, inverted.concept);
+        assert_eq!(
+            inverted.match_type,
+            MatchType::NormalizedName,
+            "inverted published term should carry normalized_name"
+        );
+    }
+
+    /// expect: The ladder does not singularise — deliberately coarse terms
+    /// stay coarse. "consequences" and "rules" must not resolve above core.
+    #[test]
+    fn ladder_preserves_deliberately_coarse_terms() {
+        for term in ["consequences", "rules"] {
+            let resolved = resolve_term(term);
+            assert_eq!(
+                resolved.tier, "core",
+                "{term} must stay coarse — singularisation must not fire: {resolved:?}"
+            );
         }
     }
 }
