@@ -13,8 +13,8 @@ mechanical step.
 
 ## Initial and target condition
 
-- **Initial condition:** the term as it will appear in the output, and whether the claim depends on a relation to another term.
-- **Target condition (per term):** the term carries a non-core anchor (rungs 1–5) cited in the output, or its core anchor plus a filed ruling request; a relational claim cites the returned directed edge path, or states `no_supported_path` within the bound.
+- **Initial condition:** the term as it will appear in the output, whether the claim depends on a relation to another term, and any optional context terms supplied for disambiguation.
+- **Target condition (per term):** the term carries a non-core anchor (rungs 1–5) cited in the output, or its core anchor plus a filed ruling request. When context is supplied, the caller reads both the unchanged top-level exact `TermResolution` and the additional `Disambiguation` result before choosing a sense; a relational claim cites the returned directed edge path, or states `no_supported_path` within the bound.
 - **One-shot closure:** a resolution is one deterministic tool call, so there is no in-session iteration. A passing Check is the returned non-core anchor; a coarse anchor's terminal action is the filed operator-ruling request. A failed Check (`no_supported_path`, `budget_exhausted`) reports the bound and stops — never as absence. The improvement loop is the operator ruling → `derived.rs` entry → crate test → rebuild, after which the term resolves at rung 2.
 
 ## Step types (D/P labelling)
@@ -120,7 +120,18 @@ ruling (recorded in the derived registry) improves it.
 
 1. **Resolve before reasoning.** Call `onto_anchor` with the term before
    naming, categorizing, or computing with it.
-2. **Relational question** → use `relation_query` on `onto_anchor`. For
+2. **Optional context** → read both results before choosing a sense. The
+   top-level exact `TermResolution` is unchanged; context does not mutate the
+   exact index. The additional `disambiguation` result is contextual
+   selection, not a replacement for that exact resolution. `resolved` supplies
+   `selected` when the procedure chooses one sense; `ambiguous` supplies
+   candidates when it does not choose exactly one; `unresolved` means no
+   candidate sense exists. Where candidates exist, they carry scores and
+   reasons — inspect them rather than inferring a nearest hit.
+   `disambiguation.selected.concept` is distinct from the top-level exact
+   `concept`. Ambiguous or unresolved contextual selection requires operator
+   review; never fill the gap with a nearest hit.
+3. **Relational question** → use `relation_query` on `onto_anchor`. For
    example `{"term":"sustainable growth rate", "relation_query":{"to":"net margin", "max_hops":2}}` traces the recorded constituent chain through return on equity.
    `{"term":"schema:hasPart", "relation_query":{}}` lists supported outgoing
    edges. Only assert the relationship actually stated by the directed,
@@ -130,10 +141,10 @@ ruling (recorded in the derived registry) improves it.
    report it as bounded, never as absence. An inverse-property edge connects
    property *concepts*, never proves an instance has or is part of another
    instance. Do not call the graph when the task needs no relation.
-3. **Domain or derived rung** → compute from the published identity (rung 1)
+4. **Domain or derived rung** → compute from the published identity (rung 1)
    or the recorded identity (rung 2). Cite the concept in your output so
    the claim is redeemable against the published anchor.
-4. **Core rung** → the anchor is real but coarse. Surface the term with its
+5. **Core rung** → the anchor is real but coarse. Surface the term with its
    core anchor and request a ruling from the operator. The ruling closes the
    loop through a deliberate, build-gated code change: it lands as an entry
    in the derived registry (`hkask-bridge-ontology/src/derived.rs`) with its
@@ -176,6 +187,17 @@ This skill owns no registry templates — it is the process surface over the
 
 - Use only the anchors and edges `onto_anchor` returns; never invent a URI,
   an intermediate link, or a private definition.
+- Optional context never mutates the exact index or the unchanged top-level
+  exact `TermResolution`. `disambiguation.selected.concept` is not the
+  top-level exact `concept` and is not independent published authority;
+  matching remains exact, never fuzzy. Ambiguous or unresolved contextual
+  selection requires operator review and no nearest-hit filling.
+- A core result keeps the existing operator-ruling path; contextual selection
+  does not replace it.
+- Implementation evidence for the exact/context distinction:
+  `TOR:24-85` (`kask/crates/hkask-bridge-ontology/src/term_resolution.rs`),
+  `DIS:72-99,263-330` (`kask/crates/hkask-bridge-ontology/src/disambiguation.rs`),
+  and `OAT:54-69,238-263` (`crates/agent/src/tools/onto_anchor_tool.rs`).
 - Operator-ruling compositions land in the derived registry with tests;
   published-source changes require new pinned files and build verification.
   `all_terms_are_official` checks named constants in the crate's test suite,

@@ -363,6 +363,28 @@ pub(crate) fn structure_framing_document(
             "subject must be non-empty".into(),
         ));
     }
+    for (index, entry) in answers.evidence_ledger.iter().enumerate() {
+        if entry.claim.trim().is_empty() {
+            return Err(ScenarioError::InvalidInput(format!(
+                "evidence_ledger[{index}].claim must be non-empty"
+            )));
+        }
+        if entry.source_refs.is_empty()
+            || entry
+                .source_refs
+                .iter()
+                .any(|source_ref| source_ref.trim().is_empty())
+        {
+            return Err(ScenarioError::InvalidInput(format!(
+                "evidence_ledger[{index}].source_refs must contain at least one non-empty source reference"
+            )));
+        }
+        if chrono::DateTime::parse_from_rfc3339(&entry.observed_at).is_err() {
+            return Err(ScenarioError::InvalidInput(format!(
+                "evidence_ledger[{index}].observed_at must be RFC 3339"
+            )));
+        }
+    }
     // The two closed vocabularies are the ones scenario_frame's own template
     // names. An absent key takes the default; a value outside the set is
     // refused, never silently replaced by the default.
@@ -422,6 +444,7 @@ pub(crate) fn structure_framing_document(
         constraints: answers.constraints.clone(),
         surfaced_assumptions: answers.surfaced_assumptions.clone(),
         exploration_prompts: answers.exploration_prompts.clone(),
+        evidence_ledger: answers.evidence_ledger.clone(),
     })
 }
 

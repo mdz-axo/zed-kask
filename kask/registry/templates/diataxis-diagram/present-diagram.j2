@@ -1,7 +1,8 @@
 {# goal: Surface diagram markdown as a deterministic preview, naming a file path only when an actual write receipt confirms it. #}
-{# Pure Jinja2 (no inference): display the prepared Mermaid markdown. `written`
-   comes from the invoking agent's observed write receipt; rendering cannot
-   establish file existence. #}
+{# Pure Jinja2 (no inference): display the prepared Mermaid markdown, then the
+   caller-assembled review receipt when supplied. `written` comes from the
+   invoking agent's observed write receipt; rendering cannot establish file
+   existence, and review_receipt is not a write receipt. #}
 [inference]
 contract:
   input:
@@ -10,6 +11,9 @@ contract:
       non_blank: true
     file_path: string
     written: boolean
+    review_receipt:
+      type: object
+      required: false
   output:
     markdown: string
 ---
@@ -18,3 +22,12 @@ contract:
 ---
 
 {% if written %}Written file: {{ file_path }}{% else %}Preview only — no file was written.{% endif %}
+{% if review_receipt is defined and review_receipt is not none %}
+---
+
+## Review receipt
+
+```json
+{{ review_receipt | tojson(indent=2) }}
+```
+{% endif %}

@@ -9,10 +9,14 @@ contract:
     relationships: array
     extraction_notes: string
     related_docs: array
+    figure_evidence:
+      type: object
+      required: false
   output:
     scores: object
     refinement_directives: array
     evaluation_notes: string
+    review_receipt: object
 ---
 {# Diátaxis (https://diataxis.fr/quality/) distinguishes measurable functional
    quality from judged deep quality; the numeric weights below are local. #}
@@ -42,12 +46,23 @@ Related documents actually checked: {{ related_docs | tojson }}
 **Relationships:**
 {{ relationships | tojson(indent=2) }}
 
+{% if figure_evidence is defined and figure_evidence is not none %}
+## Figure Evidence
+
+{{ figure_evidence | tojson(indent=2) }}
+
+Check the evidence coverage and caveats against the diagram; field presence alone does not establish scientific validity.
+{% endif %}
+
 {% if extraction_notes %}
 **Extraction notes:** {{ extraction_notes }}
 {% endif %}
 
 ---
 
+{% if (diagram_type == "radar" or diagram_type == "treemap" or diagram_type == "sankey" or diagram_type == "pie" or diagram_type == "quadrant" or diagram_type == "xychart") and (figure_evidence is not defined or figure_evidence is none) %}
+Quantitative evaluation is blocked: missing figure_evidence. Do not emit criterion scores. Return `review_receipt` with `status: "blocked"`, `score: null`, `review_error: "missing figure_evidence"`, `termination_reason: "quantitative evidence missing"`, `checks: []`, and `figure_evidence` with `applicability: "required"`, `reason: "missing evidence"`, `facts: {}`, `unsupported_encodings: []`, and one reasoned omission for each required key: `destination`, `source_refs`, `units`, `replicate_structure`, `estimator`, `uncertainty`, `missing_data`, `transformations`, `scale_justification`, and `limitations`.
+{% else %}
 ## Evaluation Criteria
 
 Score each criterion from 0 (no identified local gap) to 1 (severe gap). Multiply by the *local* weight for prioritization. A low total is not proof of complete source coverage, Mermaid parsing or human-readable deep quality.
@@ -131,7 +146,7 @@ Weighted Total = (C1 × 0.30) + (C2 × 0.25) + (C3 × 0.15) + (C4 × 0.15) + (C5
 
 ## Refinement Directives
 
-Use the weighted total only to prioritize revisions; the invoking agent recomputes arithmetic with `lisp_eval`. It never establishes completeness, parse validity or user acceptance. Produce specific directives for actual gaps. Each directive must:
+Use the weighted total only to prioritize revisions; the invoking agent recomputes arithmetic with `lisp_eval` DD-1. It never establishes completeness, parse validity or user acceptance. Produce specific directives for actual gaps. Each directive must:
 1. Name the criterion it addresses (C1–C6)
 2. State exactly what's wrong
 3. Describe the expected fix
@@ -153,6 +168,23 @@ Return a JSON object (`weighted_total` is computed deterministically by the call
     "cross_linking": { "score": 0.00, "weight": 0.05, "evidence": "..." }
   },
   "refinement_directives": [],
-  "evaluation_notes": "One sentence summary of overall quality."
+  "evaluation_notes": "One sentence summary of overall quality.",
+  "review_receipt": {
+    "status": "checked | unverified | blocked",
+    "score": null,
+    "review_error": null,
+    "termination_reason": "why review reached this state",
+    "checks": [{"name": "required-check", "status": "checked | unverified | blocked", "evidence_ref": "source-or-review-evidence"}],
+    "figure_evidence": {
+      "applicability": "not_applicable",
+      "reason": "nonquantitative diagram",
+      "facts": {},
+      "omissions": [],
+      "unsupported_encodings": []
+    }
+  }
 }
 ```
+
+The template always emits `score: null`; the caller may replace it only with the DD-1 `weighted_total`. Echo the supplied `figure_evidence` unchanged, or record `not_applicable` with a reason for a nonquantitative diagram. A nonblank `review_error` forces `score: null` and `unverified` or `blocked`. `checked` requires nonblank `evidence_ref` for every required check; otherwise use `unverified`, or `blocked` when review could not complete. The caller finalizes this receipt after DD-1 and validates it with DD-3 before presentation.
+{% endif %}

@@ -6,10 +6,14 @@ contract:
     target: string
     source_files: array
     extracted_entities: string
+    figure_evidence:
+      type: object
+      required: false
   output:
     entities: array
     relationships: array
     extraction_notes: string
+    figure_evidence: object
 ---
 {# Design note: Like bug-hunt's probe phase, the actual file I/O is #}
 {# agent-coordinated between template calls. This template provides  #}
@@ -23,6 +27,41 @@ You are a source code extraction engine. Your job is to guide extraction of enti
 - Diagram type: **{{ diagram_type }}**
 - Target: {{ target }}
 - Source files: {{ source_files | join(', ') }}
+
+## Figure evidence
+
+{% if figure_evidence is defined and figure_evidence is not none %}
+Validate the supplied `figure_evidence`; preserve its facts, omissions and unsupported-encoding disclosures without inventing replacements:
+
+{{ figure_evidence | tojson(indent=2) }}
+{% else %}
+No `figure_evidence` was supplied. For `radar`, `treemap`, `sankey`, `pie`, `quadrant` and `xychart`, stop and request it before generation. For every other diagram type, emit a `not_applicable` object with a nonblank reason and empty `facts` and `omissions`.
+{% endif %}
+
+For those six quantitative types, emit one object with this shape:
+
+```json
+{
+  "applicability": "required",
+  "reason": "why this diagram is quantitative",
+  "facts": {
+    "destination": "intended reader or use",
+    "source_refs": ["source-file-or-dataset"],
+    "units": "measurement units",
+    "replicate_structure": "independent replicate and subsample structure",
+    "estimator": "estimator or aggregation",
+    "uncertainty": "measured uncertainty; use an omission when unknown",
+    "missing_data": "missing or excluded observations",
+    "transformations": "transformations applied",
+    "scale_justification": "why the scale is appropriate",
+    "limitations": ["limitation"]
+  },
+  "omissions": [{"key": "required-key", "reason": "why evidence is unavailable"}],
+  "unsupported_encodings": ["Mermaid encoding that cannot represent the evidence"]
+}
+```
+
+Each of `destination`, `source_refs`, `units`, `replicate_structure`, `estimator`, `uncertainty`, `missing_data`, `transformations`, `scale_justification` and `limitations` must appear exactly once either as a nonblank fact or as an omission with a nonblank reason. `source_refs` must be a nonempty array of nonblank strings when supplied. The string `unknown` in any case is not a passing fact; record it as an omission with a reason. Disclose unsupported Mermaid encodings rather than fabricating them.
 
 {% if extracted_entities %}
 ## Pre-Extracted Entities
@@ -385,6 +424,13 @@ Return a JSON object:
   "relationships": [
     { "from": "EntityA", "to": "EntityB", "type": "...", "label": "..." }
   ],
-  "extraction_notes": "One sentence: what was found, any ambiguities, what was skipped."
+  "extraction_notes": "One sentence: what was found, any ambiguities, what was skipped.",
+  "figure_evidence": {
+    "applicability": "required | not_applicable",
+    "reason": "quantitative basis or why evidence is not applicable",
+    "facts": {},
+    "omissions": [],
+    "unsupported_encodings": []
+  }
 }
 ```

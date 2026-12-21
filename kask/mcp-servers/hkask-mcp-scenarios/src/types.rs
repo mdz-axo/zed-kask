@@ -59,6 +59,40 @@ pub(crate) enum ScenarioError {
 
 // ── Framing (Chermack Phase 1 + Schwartz Stage 1) ──────────────────────────
 
+/// How a framing or trigger evidence entry was produced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceBasis {
+    Observed,
+    ModelDerived,
+    Assumed,
+}
+
+/// Strength of the evidence supporting a claim — never an event likelihood.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceConfidence {
+    Low,
+    Medium,
+    High,
+    /// Unverified evidence; this is not a checked or passing state.
+    Unknown,
+}
+
+/// One evidence record carried by the framing document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ScenarioEvidenceEntry {
+    pub claim: String,
+    pub source_refs: Vec<String>,
+    pub population_protocol: String,
+    pub observed_at: String,
+    pub basis: EvidenceBasis,
+    pub uncertainty: String,
+    /// Evidence strength only; scenario event probabilities live elsewhere.
+    pub confidence: EvidenceConfidence,
+    pub conflicts: Vec<String>,
+}
+
 /// The output of a scenario framing session — the essential parameters
 /// established BEFORE brainstorming begins.
 ///
@@ -106,6 +140,11 @@ pub(crate) struct FramingDocument {
     /// What specific questions should the personas explore?
     /// These guide the brainstorming protocol.
     pub exploration_prompts: Vec<String>,
+
+    /// Evidence supporting the framing claims, with strength kept separate
+    /// from every scenario event's probability.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_ledger: Vec<ScenarioEvidenceEntry>,
 }
 
 /// A stakeholder whose perspective should be represented in the scenario process.
@@ -664,6 +703,28 @@ fn default_indicator_status() -> IndicatorStatus {
     IndicatorStatus::Watching
 }
 
+/// An owner-complete review trigger for an early-warning indicator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DecisionTrigger {
+    pub measure: String,
+    pub threshold: String,
+    /// RFC 3339 timestamp validated by `scenario_project_update`.
+    pub review_at: String,
+    pub owner: String,
+    pub action: String,
+}
+
+/// Evidence supporting an indicator's trigger, independent of event likelihood.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TriggerEvidence {
+    /// Evidence strength; `Unknown` remains unverified rather than checked.
+    pub confidence: EvidenceConfidence,
+    pub basis: EvidenceBasis,
+    pub source_refs: Vec<String>,
+    pub discriminating_observation: String,
+    pub residual_risk: String,
+}
+
 /// A lightweight early-warning signpost persisted on a scenario project so
 /// the Timeline view can surface real-world clues alongside the events they
 /// foreshadow.
@@ -677,6 +738,10 @@ pub struct EarlyWarningIndicator {
     pub status: IndicatorStatus,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<DecisionTrigger>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<TriggerEvidence>,
 }
 
 /// A timestamped belief-update record appended when a scenario event's

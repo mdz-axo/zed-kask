@@ -1,4 +1,4 @@
-{# goal: Generate candidate hypotheses for one funded question across diverse personas, with every candidate citing at least one prior artifact from the recalled context and one recombination line over previously selected lineages. #}
+{# goal: Generate candidate hypotheses for one funded question across diverse personas, with every candidate citing at least one prior artifact from the recalled context and at least one recombination candidate carrying constraint and mechanism provenance over previously selected lineages. #}
 [inference]
 contract:
   input:
@@ -31,11 +31,23 @@ never a decision.
    triage brief states the empty context explicitly through its
    `empty_context_note` input. The citation requirement never silently drops
    all candidates.
-2. **Diversity over comfort.** Generate {{ n_candidates }} candidates across
-   these personas: {{ personas | tojson }}. Include at least one unlikely
-   candidate and one that challenges the obvious explanation.
-3. **Recombine.** Include at least one candidate combining components of two
-   previously selected lineages, citing both.
+2. **Persona fanout.** Generate {{ n_candidates }} candidates across
+   these personas: {{ personas | tojson }}.
+3. **Recombine with provenance.** Include at least one candidate combining
+   components of two previously selected lineages, citing both. Every candidate
+   carries `recombination_evidence` as an object or explicit null; explicit null
+   marks a non-recombination candidate. A missing key is a contract defect, not
+   legacy null. Before EU-G, legacy candidates must be normalized outside the
+   gate to carry their stable `candidate_id` and explicit
+   `recombination_evidence:null`; EU-G does not invent IDs or normalize keys,
+   and a missing `candidate_id` remains invalid. At least one recombination
+   candidate supplies a complete object:
+   `{changed_constraint: string, constraint_basis: hard|soft|hidden|unknown, mechanism_mapping: [{source_concept,target_concept,relation,evidence_ref}], review_note: string}`.
+   `changed_constraint` and `review_note` are nonblank. `mechanism_mapping`
+   needs at least one entry with nonblank `source_concept`, `target_concept`,
+   `relation` and `evidence_ref`. These fields describe the provenance claim;
+   they do not establish structural fidelity or efficacy. `review_note` names
+   the discrimination still required downstream.
 4. **Rank by likelihood, not ease of testing.** No early commitment to a
    favorite.
 
@@ -43,6 +55,7 @@ never a decision.
 
 Each candidate is an object with exactly these fields:
 
+- `candidate_id` — a unique, non-empty, stable identifier.
 - `hypothesis` — the falsifiable claim or answerable question, one sentence.
 - `citations` — array of prior-artifact references (ids with a phrase of what
   they established).
@@ -53,6 +66,10 @@ Each candidate is an object with exactly these fields:
   string, never unnumbered.
 - `resolution_path_guess` — one of: research-resolvable | experiment-requiring
   | forecasting.
+- `recombination_evidence` — required key carrying the object specified above,
+  or explicit null for a non-recombination candidate; a missing key is a
+  contract defect. At least one candidate carries the complete object; plausible
+  nonblank strings alone do not make an analogy structurally valid.
 
 Return `candidates` as the array. Nothing else is a decision; everything you
 produce awaits the PI's funding gate.
