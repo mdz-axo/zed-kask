@@ -442,7 +442,9 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
     });
     if !hosted {
         if !zed::stop_hosted() {
-            log::error!("the embedded GPUI application was borrowed during startup cleanup");
+            log::error!(
+                "the embedded GPUI application had not completed shutdown during startup cleanup"
+            );
         }
         anyhow::bail!("the embedded GPUI application stopped before its browser pump was wired");
     }
@@ -489,11 +491,12 @@ fn tear_down() {
         }
     };
     // External stop shares the native quit observer path before any Ardia
-    // coordinator or engine teardown. A borrowed app stays owned so a later
-    // stop can retry without partially tearing down the coordinator first.
+    // coordinator or engine teardown. Borrowed or pending shutdown stays
+    // owned so a later stop can retry without partially tearing down the
+    // coordinator first or blocking the external run loop.
     if !stop_hosted() {
         log::error!(
-            "the Ardia application was borrowed during teardown; shutdown was deferred and ArdiaAppStop must be called again"
+            "the Ardia application shutdown is still pending; ArdiaAppStop must be called again after the event loop resumes"
         );
         return;
     }

@@ -156,28 +156,23 @@ pub fn run_hosted(application: Application, browser: ArdiaBrowserHost, startup: 
     run(true);
 }
 
-/// Shuts down and drops the engine-hosted application handle.
-///
-/// Pending quit observers are polled until they finish. Returns `false` only
-/// when a borrow prevents shutdown, retaining all hosted state for a later retry.
+/// Polls shutdown once and drops the engine-hosted application handle only
+/// after every quit observer completes. Returns `false` while the app is
+/// borrowed or observers are pending, retaining all hosted state so the
+/// external run loop can resume and call again.
 pub fn stop_hosted() -> bool {
-    loop {
-        let status = HOSTED_APPLICATION_HANDLE.with(|slot| {
-            slot.borrow()
-                .as_ref()
-                .map_or(ShutdownStatus::Complete, |handle| handle.shutdown_status())
-        });
-        match status {
-            ShutdownStatus::Complete => {
-                HOSTED_APPLICATION_HANDLE.with(|slot| slot.borrow_mut().take());
-                HOSTED_APPLICATION.with(|slot| slot.borrow_mut().take());
-                return true;
-            }
-            ShutdownStatus::Borrowed => return false,
-            ShutdownStatus::ObserversPending => {
-                std::thread::sleep(std::time::Duration::from_millis(16));
-            }
+    let status = HOSTED_APPLICATION_HANDLE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map_or(ShutdownStatus::Complete, |handle| handle.shutdown_status())
+    });
+    match status {
+        ShutdownStatus::Complete => {
+            HOSTED_APPLICATION_HANDLE.with(|slot| slot.borrow_mut().take());
+            HOSTED_APPLICATION.with(|slot| slot.borrow_mut().take());
+            true
         }
+        ShutdownStatus::Borrowed | ShutdownStatus::ObserversPending => false,
     }
 }
 
@@ -3983,21 +3978,32 @@ fn wire_kask_mcp_shutdown(runtime: std::sync::Arc<hkask_mcp::McpRuntime>, cx: &m
             // GPUI quit cannot be cancelled from this observer. Do not turn
             // incomplete cleanup into successful observer completion: retry
             // until the registered owners finish so embedded teardown cannot
-            // overtake them. Persistent failure stays visible and requires
+            // overtake them. Await each attempt and the backoff so pending
+            // quit yields to the foreground instead of starving other
+            // observers. Persistent failure stays visible and requires
             // operator intervention rather than a silent process leak.
             loop {
-                match handle.block_on(runtime.shutdown_all()) {
-                    Ok(()) => {
+                let shutdown = {
+                    let runtime = runtime.clone();
+                    handle.spawn(async move { runtime.shutdown_all().await })
+                };
+                match shutdown.await {
+                    Ok(Ok(())) => {
                         log::info!("hKask MCP runtime shut down for session exit");
                         break;
                     }
-                    Err(error) => {
+                    Ok(Err(error)) => {
                         log::error!(
                             "hKask MCP runtime cleanup is incomplete; quit remains pending retry: {error}"
                         );
-                        handle.block_on(tokio::time::sleep(std::time::Duration::from_secs(1)));
+                    }
+                    Err(error) => {
+                        log::error!(
+                            "hKask MCP runtime shutdown task failed; quit remains pending retry: {error}"
+                        );
                     }
                 }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
         }
     })
@@ -6556,6 +6562,56 @@ mod tests {
         assert!(
             source.contains(needle),
             "main.rs must call wire_kask_mcp_shutdown(mcp_runtime.clone(), cx); (D51)"
+        );
+    }
+
+    // The hosted globals have no external harness. GPUI's
+    // `embedded_handle_shutdown_preserves_pending_observers` pins the external
+    // polling contract; these composition-root pins keep a blocking loop from
+    // defeating it. Needles are split so this test cannot satisfy itself.
+    #[test]
+    fn hosted_shutdown_returns_control_when_observers_are_pending() {
+        let source = include_str!("main.rs");
+        let (_, tail) = source
+            .split_once(concat!("pub fn stop_", "hosted() -> bool {"))
+            .expect("hosted shutdown function");
+        let (body, _) = tail
+            .split_once("\n}\n\n/// Runs `f`")
+            .expect("end of hosted shutdown function");
+        assert!(
+            !body.contains(concat!("loop ", "{")),
+            "pending observers must return control to the external run loop"
+        );
+        assert!(
+            !body.contains(concat!("std::thread::", "sleep")),
+            "hosted shutdown must not sleep on the calling/UI thread"
+        );
+        assert!(
+            body.contains("ObserversPending") && body.contains("false"),
+            "pending observers must retain hosted state and report incomplete shutdown"
+        );
+    }
+
+    #[test]
+    fn mcp_quit_retry_yields_to_the_foreground_executor() {
+        let source = include_str!("main.rs");
+        let (_, tail) = source
+            .split_once(concat!("fn wire_kask_mcp_", "shutdown"))
+            .expect("MCP quit observer wiring");
+        let (body, _) = tail
+            .split_once("\n}\n\n// zed-kask: D3/D8")
+            .expect("end of MCP quit observer wiring");
+        assert!(
+            !body.contains(concat!("handle.", "block_on")),
+            "MCP cleanup retry must not block the foreground executor"
+        );
+        assert!(
+            body.contains(concat!("handle.", "spawn(")),
+            "each MCP cleanup attempt must run as an awaited Tokio task"
+        );
+        assert!(
+            body.contains(concat!("tokio::time::sleep(", "")) && body.contains(").await"),
+            "retry backoff must yield rather than block the foreground executor"
         );
     }
 

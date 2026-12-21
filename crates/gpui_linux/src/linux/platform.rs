@@ -326,6 +326,7 @@ struct AttachedLoop {
     launched: Cell<bool>,
     suspended: Cell<bool>,
     quit: Cell<AttachedQuit>,
+    quit_deadline: Cell<Option<std::time::Instant>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,6 +338,8 @@ enum AttachedQuit {
 }
 
 const ATTACHED_QUIT_RETRY: std::time::Duration = std::time::Duration::from_millis(16);
+// Expiry stops automatic polling without cancelling observers or starting engine teardown.
+const ATTACHED_QUIT_RETRY_BUDGET: std::time::Duration = std::time::Duration::from_secs(6);
 const HOST_WATCH_RETRY: std::time::Duration = std::time::Duration::from_millis(16);
 
 /// What a Wayland connection made at startup may use from this process's environment.
@@ -450,6 +453,7 @@ impl LinuxPlatform {
                 launched: Cell::new(false),
                 suspended: Cell::new(false),
                 quit: Cell::new(AttachedQuit::Idle),
+                quit_deadline: Cell::new(None),
             });
             platform
         })
@@ -567,6 +571,11 @@ impl LinuxPlatform {
         ) {
             return;
         }
+        if attached.quit_deadline.get().is_none() {
+            attached
+                .quit_deadline
+                .set(Some(std::time::Instant::now() + ATTACHED_QUIT_RETRY_BUDGET));
+        }
         attached.quit.set(AttachedQuit::ShuttingDown);
         let quit = self.common.borrow_mut().callbacks.quit.take();
         let mut shutdown_completed = true;
@@ -576,7 +585,19 @@ impl LinuxPlatform {
         }
         if shutdown_completed {
             attached.quit.set(AttachedQuit::Done);
+            attached.quit_deadline.set(None);
             attached.host.request_quit();
+        } else if attached
+            .quit_deadline
+            .get()
+            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        {
+            attached.quit.set(AttachedQuit::Idle);
+            attached.quit_deadline.set(None);
+            log::error!(
+                "attached shutdown is still pending after the automatic retry budget; \
+                 engine teardown has not started. Close the window again to retry or keep the session running"
+            );
         } else {
             attached.quit.set(AttachedQuit::Pending);
             self.schedule_attached_quit(ATTACHED_QUIT_RETRY);
@@ -590,6 +611,9 @@ impl LinuxPlatform {
         if attached.quit.get() != AttachedQuit::Idle {
             return;
         }
+        attached
+            .quit_deadline
+            .set(Some(std::time::Instant::now() + ATTACHED_QUIT_RETRY_BUDGET));
         attached.quit.set(AttachedQuit::Pending);
         self.schedule_attached_quit(std::time::Duration::ZERO);
     }
@@ -2142,6 +2166,56 @@ mod tests {
 
         release_tx.send(()).expect("release the quit observer");
         platform.try_quit_attached();
+        assert_eq!(
+            &*events.borrow(),
+            &["observers started", "observers finished", "engine"]
+        );
+    }
+
+    #[test]
+    fn attached_quit_budget_returns_to_manual_retry_without_engine_teardown() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let host = Rc::new(RecordingHostLoop {
+            events: events.clone(),
+        });
+        let platform = LinuxPlatform::attached_shell(host, WindowingModes::HEADLESS);
+        let application = gpui::Application::with_platform(platform.clone());
+        let (release_tx, release_rx) = futures::channel::oneshot::channel();
+        let release_rx = Rc::new(RefCell::new(Some(release_rx)));
+        let handle = application.run_embedded({
+            let events = events.clone();
+            move |cx| {
+                cx.on_app_quit(move |_| {
+                    let events = events.clone();
+                    let release_rx = release_rx.clone();
+                    async move {
+                        events.borrow_mut().push("observers started");
+                        let release = release_rx.borrow_mut().take();
+                        if let Some(release) = release {
+                            let _ = release.await;
+                        }
+                        events.borrow_mut().push("observers finished");
+                    }
+                })
+                .detach();
+            }
+        });
+
+        handle.update(|cx| cx.quit());
+        let attached = platform.attached.as_ref().expect("attached platform");
+        attached
+            .quit_deadline
+            .set(Some(std::time::Instant::now() - Duration::from_secs(1)));
+        platform.try_quit_attached();
+
+        assert_eq!(attached.quit.get(), AttachedQuit::Idle);
+        assert_eq!(&*events.borrow(), &["observers started"]);
+
+        release_tx.send(()).expect("release the quit observer");
+        handle.update(|cx| cx.quit());
+        platform.try_quit_attached();
+
+        assert_eq!(attached.quit.get(), AttachedQuit::Done);
         assert_eq!(
             &*events.borrow(),
             &["observers started", "observers finished", "engine"]
