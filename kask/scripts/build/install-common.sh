@@ -7,7 +7,7 @@
 #   - log/log_success/log_warning/log_error
 #   - run_cli_smoke_probe (bounded editor CLI smoke probe)
 #   - MCP_SERVERS array (loaded from mcp-servers.txt — single source of truth)
-#   - MCP_EXTERNAL_SERVERS array (externally packaged built-ins, verified on PATH)
+#   - MCP_EXTERNAL_SERVERS array (external built-ins; Ardia's plugin is provisioned)
 #   - publish_binaries (staged, per-file-atomic binary publication)
 #   - add_to_path (symlink-then-shell-config strategy)
 #   - print_banner
@@ -127,20 +127,82 @@ if [ -f "$MCP_EXTERNAL_SERVERS_LIST_FILE" ]; then
     mapfile -t MCP_EXTERNAL_SERVERS < <(grep -vE '^\s*#|^\s*$' "$MCP_EXTERNAL_SERVERS_LIST_FILE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 fi
 
-# Verify external executables without running them. The caller chooses the
+# Resolve Ardia's standalone Command Line client using the same search order as
+# /usr/lib/ardia/ardia-launch. The launcher alone does not provide MCP.
+ardia_mcp_client_path() {
+    local data_home="${XDG_DATA_HOME:-}"
+    if [[ "$data_home" != /* ]]; then
+        data_home="${HOME:?HOME is required}/.local/share"
+    fi
+    local candidate data_dir
+
+    # Match ardia-launch: explicit overrides win before legacy and defaults.
+    if [ -n "${ARDIA_CLI_HOME:-}" ]; then
+        candidate="${ARDIA_CLI_HOME%/}/current/bin/ardia"
+        if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    fi
+    if [ -n "${ARDIA_DATA_DIR:-${HKASK_ARDIA_DATA_DIR:-}}" ]; then
+        data_dir="${ARDIA_DATA_DIR:-$HKASK_ARDIA_DATA_DIR}"
+        candidate="${data_dir%/}/ProgramsV3/cli/current/bin/ardia"
+        if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    fi
+    if [ -z "${ARDIA_CLI_HOME:-}" ]; then
+        candidate="$data_home/ardia/cli/current/bin/ardia"
+        if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    fi
+    candidate="$data_home/zed-kask/ardia-browser/ProgramsV3/cli/current/bin/ardia"
+    if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+        printf '%s\n' "$candidate"
+        return 0
+    fi
+    candidate="$data_home/ardia-gpui/ProgramsV3/cli/current/bin/ardia"
+    if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+        printf '%s\n' "$candidate"
+        return 0
+    fi
+    return 1
+}
+
+# Verify external executables without running them here. Ardia provisioning
+# separately runs the pinned plugin's --version probe. The caller chooses the
 # evidence label because the same probe runs before installation and during
 # final verification.
 verify_external_mcp_servers() {
     local evidence="${1:-available}"
-    local server path
+    local server path launcher
     local count=0
     for server in "${MCP_EXTERNAL_SERVERS[@]}"; do
-        if path=$(command -v "$server" 2>/dev/null) && [ -x "$path" ]; then
-            count=$((count + 1))
-            log "[$evidence] External MCP server: $server ($path)"
-        else
-            log_error "[$evidence] External MCP server missing or not executable on PATH: $server"
-        fi
+        case "$server" in
+            ardia)
+                if ! launcher=$(command -v "$server" 2>/dev/null) || [ ! -x "$launcher" ]; then
+                    log_error "[$evidence] Ardia launcher missing or not executable on PATH: $server"
+                    continue
+                fi
+                if ! path=$(ardia_mcp_client_path); then
+                    log_error "[$evidence] Ardia Command Line client missing for $server (launcher $launcher is insufficient; checked explicit CLI/data homes, legacy ardia/cli, and embedded ProgramsV3 defaults)"
+                    continue
+                fi
+                count=$((count + 1))
+                log "[$evidence] External MCP server: $server (client: $path; launcher: $launcher)"
+                ;;
+            *)
+                if path=$(command -v "$server" 2>/dev/null) && [ -x "$path" ]; then
+                    count=$((count + 1))
+                    log "[$evidence] External MCP server: $server ($path)"
+                else
+                    log_error "[$evidence] External MCP server missing or not executable on PATH: $server"
+                fi
+                ;;
+        esac
     done
     if [ "${#MCP_EXTERNAL_SERVERS[@]}" -gt 0 ]; then
         log "[$evidence] External MCP servers: $count/${#MCP_EXTERNAL_SERVERS[@]} available"

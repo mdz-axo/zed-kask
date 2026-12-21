@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ardia_app::coordinator::{AppCoordinator, CoordinatorConfig};
+use ardia_app::shell::DownloadsQuestion;
 use ardia_engine::engine_api::{
     ARDIA_APP_ABI_VERSION, ARDIA_APP_START_OK, ArdiaAppStartFailureTextFn, ArdiaAppStartFn,
     ArdiaAppStopFn, ArdiaEngineApi,
@@ -161,39 +162,80 @@ pub unsafe extern "C" fn ArdiaAppStartFailureText() -> *const c_char {
 }
 
 #[cfg(target_os = "linux")]
-fn start_coordinator(
+fn prepare_coordinator(
     cx: &mut gpui::App,
     coordinator: &Arc<AppCoordinator>,
     data_dir: std::path::PathBuf,
 ) {
     let executor = cx.foreground_executor().clone();
     coordinator.attach_spawner(move |task| executor.spawn(task).detach());
+    // This custom boot path bypasses hosted_coordinator, which otherwise
+    // initializes the plugin manager before the coordinator serves UI requests.
+    coordinator.start_plugins(&data_dir, coordinator.config().scratch);
     coordinator.configure_control_socket(
         data_dir.clone(),
         Some(ardia_browser::control_socket_path(&data_dir)),
     );
     coordinator.show_windows_before_tabs();
+}
+
+#[cfg(target_os = "linux")]
+fn start_coordinator(
+    cx: &mut gpui::App,
+    coordinator: &Arc<AppCoordinator>,
+    data_dir: std::path::PathBuf,
+) {
+    prepare_coordinator(cx, coordinator, data_dir);
     coordinator.start();
 }
 
 #[cfg(target_os = "linux")]
-fn route_quit_effect(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) -> bool {
+fn answer_quit_downloads(coordinator: &AppCoordinator, attempt: u64, choice: Option<usize>) {
+    if choice == Some(0) {
+        coordinator.quit_with_downloads_confirmed(attempt);
+    } else {
+        coordinator.quit_with_downloads_declined(attempt);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn route_quit_downloads_effect(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
+    let Some((count, attempt)) = coordinator.take_quit_downloads_effect() else {
+        return;
+    };
+    let question = DownloadsQuestion::new(count, true);
+    let prompt = cx.active_window().and_then(|handle| {
+        handle
+            .update(cx, |_, window, cx| question.show(window, cx))
+            .ok()
+    });
+    let Some(prompt) = prompt else {
+        log::warn!("no window could show the download-quit confirmation; declining quit");
+        answer_quit_downloads(coordinator, attempt, None);
+        return;
+    };
+    let coordinator = coordinator.clone();
+    cx.spawn(async move |_| {
+        let choice = prompt.await.ok();
+        answer_quit_downloads(&coordinator, attempt, choice);
+    })
+    .detach();
+}
+
+#[cfg(target_os = "linux")]
+fn route_quit_effect(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
     if coordinator.take_quit_effect() {
         // External quit shares the window-close path so core and MCP observers
         // run before the owned engine is asked to stop.
         cx.quit();
-        true
-    } else {
-        false
     }
 }
 
 #[cfg(target_os = "linux")]
 fn pump_coordinator(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
     let report = coordinator.pump();
-    if route_quit_effect(cx, coordinator) {
-        return;
-    }
+    route_quit_effect(cx, coordinator);
+    route_quit_downloads_effect(cx, coordinator);
     let mut settings_popup = SETTINGS_POPUP.with(|popup| std::mem::take(&mut *popup.borrow_mut()));
     ardia_browser::pump_settings_open_effects(cx, coordinator, &mut settings_popup);
     SETTINGS_POPUP.with(|popup| *popup.borrow_mut() = settings_popup);
@@ -219,6 +261,33 @@ fn engine_quit_callback(engine: Arc<dyn BrowserEngine>) -> impl Fn() {
             log::warn!("the engine didn't take the quit: {problem}");
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn remove_group_other_write(data_dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let metadata = std::fs::symlink_metadata(data_dir)?;
+    if !metadata.file_type().is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "Ardia control-socket path is not a real directory: {}",
+                data_dir.display()
+            ),
+        ));
+    }
+    let mut permissions = metadata.permissions();
+    let mode = permissions.mode();
+    if mode & 0o022 != 0 {
+        permissions.set_mode(mode & !0o022);
+        std::fs::set_permissions(data_dir, permissions)?;
+        log::info!(
+            "removed group/other write bits from Ardia control-socket directory {}",
+            data_dir.display()
+        );
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -254,6 +323,7 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
 
     let data_dir = ardia_browser::embedded_data_dir();
     std::fs::create_dir_all(&data_dir)?;
+    remove_group_other_write(&data_dir)?;
     if !engine.is_started() {
         engine.run_with_args(&LaunchOptions::new(&data_dir).to_args())?;
     }
@@ -317,7 +387,9 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
         .detach();
     });
     if !hosted {
-        zed::stop_hosted();
+        if !zed::stop_hosted() {
+            log::error!("the embedded GPUI application was borrowed during startup cleanup");
+        }
         anyhow::bail!("the embedded GPUI application stopped before its browser pump was wired");
     }
     RUNNING.with_borrow_mut(|slot| {
@@ -347,6 +419,31 @@ fn stop_coordinator(coordinator: &Arc<AppCoordinator>) {
 }
 
 fn tear_down() {
+    #[cfg(target_os = "linux")]
+    let coordinator = RUNNING.with(|slot| {
+        slot.try_borrow().map(|slot| {
+            slot.as_ref()
+                .and_then(|running| running.coordinator.borrow().clone())
+        })
+    });
+    #[cfg(target_os = "linux")]
+    let coordinator = match coordinator {
+        Ok(coordinator) => coordinator,
+        Err(error) => {
+            log::error!("the Ardia host state was borrowed during teardown: {error}");
+            return;
+        }
+    };
+    #[cfg(target_os = "linux")]
+    if let Some(coordinator) = coordinator {
+        stop_coordinator(&coordinator);
+    }
+    // External stop shares the native quit observer path before the engine/host
+    // owner is released. A borrowed app stays owned so a later stop can retry.
+    if !stop_hosted() {
+        log::error!("the Ardia application was borrowed during teardown; shutdown will be retried");
+        return;
+    }
     let running = RUNNING.with(|slot| match slot.try_borrow_mut() {
         Ok(mut slot) => slot.take(),
         Err(error) => {
@@ -357,16 +454,6 @@ fn tear_down() {
             None
         }
     });
-    #[cfg(target_os = "linux")]
-    if let Some(running) = running.as_ref() {
-        let coordinator = running.coordinator.borrow().clone();
-        if let Some(coordinator) = coordinator {
-            stop_coordinator(&coordinator);
-        }
-    }
-    // Release the application as one owner rather than removing windows one by
-    // one; both GPUI and zed treat last-window removal as another quit request.
-    stop_hosted();
     drop(running);
 }
 
@@ -376,6 +463,13 @@ mod tests {
     use ardia_engine::mock::{MockBrowserEngine, MockCall};
 
     fn test_coordinator(name: &str) -> (std::path::PathBuf, Arc<AppCoordinator>) {
+        test_coordinator_with_scratch(name, false)
+    }
+
+    fn test_coordinator_with_scratch(
+        name: &str,
+        scratch: bool,
+    ) -> (std::path::PathBuf, Arc<AppCoordinator>) {
         let data_dir =
             std::env::temp_dir().join(format!("zed-ardia-host-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data_dir);
@@ -388,14 +482,193 @@ mod tests {
             engine,
             CoordinatorConfig {
                 data_dir: Some(data_dir.clone()),
+                scratch,
                 ..CoordinatorConfig::default()
             },
         );
         (data_dir, coordinator)
     }
 
+    fn cleanup_coordinator(data_dir: std::path::PathBuf, coordinator: &Arc<AppCoordinator>) {
+        stop_coordinator(coordinator);
+        std::fs::remove_dir_all(data_dir).expect("remove coordinator test profile");
+    }
+
     #[gpui::test]
-    fn quit_effect_is_taken_without_draining_other_effects(cx: &mut gpui::TestAppContext) {
+    fn coordinator_preparation_initializes_the_official_command_line_catalog(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (data_dir, coordinator) = test_coordinator_with_scratch("plugin-start", true);
+        cx.update(|cx| prepare_coordinator(cx, &coordinator, data_dir.clone()));
+
+        let catalog = coordinator
+            .plugins_v3()
+            .map(|manager| manager.official_plugins());
+        cleanup_coordinator(data_dir, &coordinator);
+
+        let catalog = catalog.expect("custom-host startup must initialize the plugin manager");
+        assert!(
+            catalog.iter().any(|plugin| {
+                plugin.name == "cli" && plugin.version.as_deref() == Some("0.11.0")
+            }),
+            "the bundled catalog must offer Command Line 0.11.0: {catalog:?}"
+        );
+    }
+
+    fn queue_download_quit(name: &str) -> (std::path::PathBuf, Arc<AppCoordinator>) {
+        let (data_dir, coordinator) = test_coordinator(name);
+        coordinator.start();
+        coordinator.pump();
+        drop(coordinator.take_effects());
+        let download: ardia_state::downloads::Download =
+            serde_json::from_value(serde_json::json!({
+                "id": format!("{}1", ardia_app::webkit::downloads::ID_PREFIX),
+                "url": "https://files.test/big.zip",
+                "filename": "big.zip",
+                "state": "downloading",
+            }))
+            .expect("download fixture");
+        coordinator
+            .store()
+            .dispatch(Action::UpsertDownload {
+                download: Box::new(download),
+            })
+            .expect("record active download");
+        coordinator.request_quit();
+        (data_dir, coordinator)
+    }
+
+    fn take_download_quit(coordinator: &AppCoordinator) -> (u32, u64) {
+        coordinator
+            .take_quit_downloads_effect()
+            .expect("active downloads require a quit confirmation")
+    }
+
+    #[test]
+    fn download_quit_accepts_the_canonical_confirm_choice() {
+        let (data_dir, coordinator) = queue_download_quit("download-accept");
+        let (count, attempt) = take_download_quit(&coordinator);
+        assert_eq!(count, 1);
+
+        answer_quit_downloads(&coordinator, attempt, Some(0));
+
+        assert!(coordinator.is_shutting_down());
+        assert!(
+            coordinator
+                .take_effects()
+                .contains(&ardia_app::coordinator::ShellEffect::Quit)
+        );
+        cleanup_coordinator(data_dir, &coordinator);
+    }
+
+    #[test]
+    fn download_quit_declines_cancellation_and_prompt_failure() {
+        for (name, choice) in [("download-cancel", Some(1)), ("download-error", None)] {
+            let (data_dir, coordinator) = queue_download_quit(name);
+            let (count, attempt) = take_download_quit(&coordinator);
+            assert_eq!(count, 1);
+
+            answer_quit_downloads(&coordinator, attempt, choice);
+
+            assert!(!coordinator.is_shutting_down());
+            assert!(
+                !coordinator
+                    .take_effects()
+                    .contains(&ardia_app::coordinator::ShellEffect::Quit)
+            );
+            coordinator.request_quit();
+            let (count, next_attempt) = take_download_quit(&coordinator);
+            assert_eq!(count, 1);
+            assert_ne!(next_attempt, attempt, "a declined attempt must end");
+            cleanup_coordinator(data_dir, &coordinator);
+        }
+    }
+
+    fn open_coordinator_window(coordinator: &AppCoordinator, url: &str) -> ardia_state::WindowId {
+        coordinator
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: Some(url.into()),
+                frame: None,
+            })
+            .expect("open unrelated browser effect")
+            .window
+            .expect("opened window id")
+    }
+
+    #[gpui::test]
+    fn download_quit_prompt_routes_choices_without_draining_other_effects(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let window = cx.add_window(|_, _| gpui::Empty);
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .expect("activate test window");
+        cx.run_until_parked();
+        for (name, button, expected_shutdown) in [
+            ("download-prompt-accept", "Quit", true),
+            ("download-prompt-cancel", "Cancel", false),
+        ] {
+            let (data_dir, coordinator) = queue_download_quit(name);
+            let first = open_coordinator_window(&coordinator, "https://first.test");
+            let second = open_coordinator_window(&coordinator, "https://second.test");
+
+            cx.update(|cx| route_quit_downloads_effect(cx, &coordinator));
+
+            assert!(cx.has_pending_prompt());
+            let remaining = coordinator.take_effects();
+            let opened: Vec<_> = remaining
+                .iter()
+                .filter_map(|effect| match effect {
+                    ardia_app::coordinator::ShellEffect::OpenBrowserWindow { window, .. } => {
+                        Some(window.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(opened, [first, second]);
+            assert!(!remaining.iter().any(|effect| matches!(
+                effect,
+                ardia_app::coordinator::ShellEffect::ConfirmQuitWithDownloads { .. }
+            )));
+
+            cx.simulate_prompt_answer(button);
+            cx.run_until_parked();
+
+            assert_eq!(coordinator.is_shutting_down(), expected_shutdown);
+            assert_eq!(
+                coordinator
+                    .take_effects()
+                    .contains(&ardia_app::coordinator::ShellEffect::Quit),
+                expected_shutdown
+            );
+            cleanup_coordinator(data_dir, &coordinator);
+        }
+    }
+
+    #[gpui::test]
+    fn download_quit_without_a_window_declines_instead_of_bypassing_confirmation(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (data_dir, coordinator) = queue_download_quit("download-no-window");
+
+        cx.update(|cx| route_quit_downloads_effect(cx, &coordinator));
+
+        assert!(!cx.has_pending_prompt());
+        assert!(!coordinator.is_shutting_down());
+        assert!(
+            !coordinator
+                .take_effects()
+                .contains(&ardia_app::coordinator::ShellEffect::Quit)
+        );
+        cleanup_coordinator(data_dir, &coordinator);
+    }
+
+    #[gpui::test]
+    fn quit_effect_requests_gpui_quit_without_draining_other_effects(
+        cx: &mut gpui::TestAppContext,
+    ) {
         let (data_dir, coordinator) = test_coordinator("quit-route");
         coordinator.start();
         coordinator.pump();
@@ -410,14 +683,16 @@ mod tests {
             .expect("open unrelated browser effect");
         coordinator.quit_now();
 
+        let initial_quit_requests = cx.quit_request_count();
         cx.update(|cx| {
-            assert!(route_quit_effect(cx, &coordinator));
-            assert!(!route_quit_effect(cx, &coordinator));
+            route_quit_effect(cx, &coordinator);
+            route_quit_effect(cx, &coordinator);
         });
+        assert_eq!(cx.quit_request_count(), initial_quit_requests + 1);
         let remaining = coordinator.take_effects();
         assert!(!remaining.contains(&ardia_app::coordinator::ShellEffect::Quit));
         assert!(!remaining.is_empty(), "unrelated effects were drained");
-        std::fs::remove_dir_all(data_dir).expect("remove coordinator test profile");
+        cleanup_coordinator(data_dir, &coordinator);
     }
 
     #[test]
@@ -429,5 +704,47 @@ mod tests {
         quit();
 
         assert!(mock.calls().contains(&MockCall::Quit));
+    }
+
+    struct RemoveTestDir(std::path::PathBuf);
+
+    impl Drop for RemoveTestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn control_socket_directory_hardening_preserves_non_write_bits() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let data_dir =
+            std::env::temp_dir().join(format!("zed-ardia-host-permissions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).expect("create permission test profile");
+        let _cleanup = RemoveTestDir(data_dir.clone());
+
+        for (before, expected) in [(0o775, 0o755), (0o777, 0o755), (0o700, 0o700)] {
+            std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(before))
+                .expect("set initial permission bits");
+            remove_group_other_write(&data_dir).expect("harden permission bits");
+            assert_eq!(
+                std::fs::metadata(&data_dir)
+                    .expect("read hardened metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                expected
+            );
+        }
+
+        let link = data_dir.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&data_dir, &link).expect("create profile symlink");
+        assert!(
+            remove_group_other_write(&link).is_err(),
+            "a symlinked profile must not be chmodded through"
+        );
+        std::fs::remove_file(link).expect("remove profile symlink");
     }
 }

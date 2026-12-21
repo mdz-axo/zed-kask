@@ -156,14 +156,24 @@ pub fn run_hosted(application: Application, browser: ArdiaBrowserHost, startup: 
     run(true);
 }
 
-/// Drops the engine-hosted application handle.
-pub fn stop_hosted() {
+/// Shuts down and drops the engine-hosted application handle.
+///
+/// Returns `false` and retains the handle when a borrow prevents shutdown so
+/// the embedder can retry instead of skipping quit observers.
+pub fn stop_hosted() -> bool {
     HOSTED_APPLICATION.with(|slot| {
         slot.borrow_mut().take();
     });
-    HOSTED_APPLICATION_HANDLE.with(|slot| {
-        slot.borrow_mut().take();
-    });
+    let handle = HOSTED_APPLICATION_HANDLE.with(|slot| slot.borrow_mut().take());
+    let Some(handle) = handle else {
+        return true;
+    };
+    if handle.shutdown() {
+        true
+    } else {
+        HOSTED_APPLICATION_HANDLE.with(|slot| *slot.borrow_mut() = Some(handle));
+        false
+    }
 }
 
 /// Runs `f` against the engine-hosted application, if one is active.
@@ -3965,12 +3975,14 @@ fn wire_kask_mcp_shutdown(runtime: std::sync::Arc<hkask_mcp::McpRuntime>, cx: &m
         let runtime = runtime.clone();
         let handle = handle.clone();
         async move {
-            // Quit-only: block until kill-and-reap completes so GPUI's observer
-            // deadline cannot cancel cleanup; these futures use tokio locks, never GPUI re-entry.
-            handle.block_on(async {
-                runtime.shutdown_all().await;
-            });
-            log::info!("hKask MCP runtime shut down for session exit");
+            // Quit-only: block until bounded kill-and-reap finishes; these
+            // futures use tokio locks, never GPUI re-entry.
+            match handle.block_on(runtime.shutdown_all()) {
+                Ok(()) => log::info!("hKask MCP runtime shut down for session exit"),
+                Err(error) => {
+                    log::error!("hKask MCP runtime shutdown failed for session exit: {error}")
+                }
+            }
         }
     })
     .detach();
@@ -4150,14 +4162,19 @@ fn sync_kask_mcp_runtime_servers(
         gpui_tokio::Tokio::spawn(cx, async move {
             for server_id in to_stop {
                 kask_bridge::revoke_delegation_grant(server_id);
-                runtime.stop_server(server_id).await;
+                let cleanup_result = runtime.stop_server(server_id).await;
                 last_env
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(server_id);
-                log::info!(
-                    "Kask MCP server '{server_id}' unloaded by settings — stopped (McpRuntime)"
-                );
+                match cleanup_result {
+                    Ok(()) => log::info!(
+                        "Kask MCP server '{server_id}' unloaded by settings — stopped (McpRuntime)"
+                    ),
+                    Err(error) => log::warn!(
+                        "Kask MCP server '{server_id}' unloaded by settings, but process cleanup failed: {error}"
+                    ),
+                }
             }
             for (server_id, server, env) in to_start {
                 // Discovery publishes metadata. Starting an already-live server
@@ -4205,7 +4222,12 @@ fn sync_kask_mcp_runtime_servers(
                 }
             }
             for (server_id, server, env) in to_restart {
-                runtime.stop_server(server_id).await;
+                if let Err(error) = runtime.stop_server(server_id).await {
+                    log::warn!(
+                        "Kask MCP server '{server_id}' was not restarted because process cleanup failed: {error}"
+                    );
+                    continue;
+                }
                 match runtime
                     .start_server_with_env_and_args(
                         server_id,

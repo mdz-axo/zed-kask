@@ -2,7 +2,9 @@
 #
 # These built-ins are launched by the same governed McpRuntime as the
 # workspace servers, but their executables are packaged outside this Cargo
-# workspace. The installer verifies them with command -v; it never builds,
-# copies, or strips them. Runtime arguments and the config allowlist remain
-# canonical in kask/crates/kask_bridge/src/mcp_servers/catalog.rs.
+# workspace. Ardia's standalone Command Line client is provisioned from its
+# pinned official tarball into the embedded profile with checksum, archive, and
+# --version checks;
+# other external executables are verified on PATH. Runtime arguments and the
+# config allowlist remain canonical in kask/crates/kask_bridge/src/mcp_servers/catalog.rs.
 ardia

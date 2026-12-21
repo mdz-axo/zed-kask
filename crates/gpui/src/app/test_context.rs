@@ -142,6 +142,11 @@ impl TestAppContext {
         self.test_platform.platform_info.set(platform_info);
     }
 
+    /// Returns how many times the application requested platform quit.
+    pub fn quit_request_count(&self) -> usize {
+        self.test_platform.quit_requests.get()
+    }
+
     /// Creates a new `TestAppContext`. Usually you can rely on `#[gpui::test]` to do this for you.
     pub fn build(dispatcher: TestDispatcher, fn_name: Option<&'static str>) -> Self {
         let arc_dispatcher = Arc::new(dispatcher.clone());

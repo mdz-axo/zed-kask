@@ -1746,6 +1746,92 @@ for failure_kind in receipt commit; do
     fi
 done
 
+# --- B26. An Ardia launcher alone does not prove MCP capability -------------
+(
+    set -euo pipefail
+    fixture="$sandbox/ardia-mcp-capability"
+    rm -rf "$fixture"
+    mkdir -p "$fixture/home/.local/bin" "$fixture/data"
+    cat > "$fixture/home/.local/bin/ardia" <<'EOF'
+#!/bin/sh
+exit 97
+EOF
+    chmod +x "$fixture/home/.local/bin/ardia"
+    export HOME="$fixture/home"
+    export XDG_DATA_HOME="$fixture/data"
+    export PATH="$HOME/.local/bin:$PATH"
+    unset ARDIA_CLI_HOME ARDIA_DATA_DIR HKASK_ARDIA_DATA_DIR
+    # Dynamic scope: verify_external_mcp_servers reads this fixture array.
+    # shellcheck disable=SC2034
+    MCP_EXTERNAL_SERVERS=(ardia)
+
+    if verify_external_mcp_servers "fixture" >"$fixture/missing.log" 2>&1; then
+        fail "B26: launcher without a Command Line client passed verification"
+        exit 1
+    fi
+    if ! grep -q 'Command Line client' "$fixture/missing.log"; then
+        fail "B26: missing-client failure did not name the capability gap"
+        exit 1
+    fi
+
+    mkdir -p "$XDG_DATA_HOME/ardia/cli/current/bin"
+    cp "$HOME/.local/bin/ardia" "$XDG_DATA_HOME/ardia/cli/current/bin/ardia"
+    if ! verify_external_mcp_servers "fixture" >"$fixture/primary.log" 2>&1; then
+        fail "B26: primary Command Line client path was rejected"
+        exit 1
+    fi
+    if ! grep -q 'client: .*/ardia/cli/current/bin/ardia' "$fixture/primary.log"; then
+        fail "B26: primary client path was not reported"
+        exit 1
+    fi
+
+    export ARDIA_DATA_DIR="$fixture/embedded"
+    mkdir -p "$ARDIA_DATA_DIR/ProgramsV3/cli/current/bin"
+    cp "$HOME/.local/bin/ardia" "$ARDIA_DATA_DIR/ProgramsV3/cli/current/bin/ardia"
+    if ! verify_external_mcp_servers "fixture" >"$fixture/precedence.log" 2>&1; then
+        fail "B26: explicit embedded client was rejected beside a legacy CLI"
+        exit 1
+    fi
+    if ! grep -Fq "client: $ARDIA_DATA_DIR/ProgramsV3/cli/current/bin/ardia" "$fixture/precedence.log"; then
+        fail "B26: legacy CLI incorrectly shadowed the explicit embedded client"
+        exit 1
+    fi
+
+    rm -rf "$XDG_DATA_HOME/ardia/cli"
+    if ! verify_external_mcp_servers "fixture" >"$fixture/fallback.log" 2>&1; then
+        fail "B26: ARDIA_DATA_DIR client fallback was rejected"
+        exit 1
+    fi
+    if ! grep -q 'client: .*/ProgramsV3/cli/current/bin/ardia' "$fixture/fallback.log"; then
+        fail "B26: fallback client path was not reported"
+        exit 1
+    fi
+
+    export ARDIA_CLI_HOME="$fixture/explicit-cli"
+    mkdir -p "$ARDIA_CLI_HOME/current/bin"
+    cp "$HOME/.local/bin/ardia" "$ARDIA_CLI_HOME/current/bin/ardia"
+    if ! verify_external_mcp_servers "fixture" >"$fixture/explicit.log" 2>&1; then
+        fail "B26: explicit ARDIA_CLI_HOME client was rejected"
+        exit 1
+    fi
+    if ! grep -Fq "client: $ARDIA_CLI_HOME/current/bin/ardia" "$fixture/explicit.log"; then
+        fail "B26: explicit ARDIA_CLI_HOME did not take precedence"
+        exit 1
+    fi
+
+    unset ARDIA_CLI_HOME ARDIA_DATA_DIR HKASK_ARDIA_DATA_DIR
+    mkdir -p "$XDG_DATA_HOME/zed-kask/ardia-browser/ProgramsV3/cli/current/bin"
+    cp "$HOME/.local/bin/ardia" "$XDG_DATA_HOME/zed-kask/ardia-browser/ProgramsV3/cli/current/bin/ardia"
+    if ! verify_external_mcp_servers "fixture" >"$fixture/zed-default.log" 2>&1; then
+        fail "B26: zed-kask embedded default client was rejected"
+        exit 1
+    fi
+    if ! grep -Fq "client: $XDG_DATA_HOME/zed-kask/ardia-browser/ProgramsV3/cli/current/bin/ardia" "$fixture/zed-default.log"; then
+        fail "B26: zed-kask embedded default client path was not reported"
+        exit 1
+    fi
+)
+
 if [ "$errors" -gt 0 ]; then
     echo "REGRESSION: $errors install-best-practice violation(s) detected." >&2
     exit 1

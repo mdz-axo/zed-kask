@@ -1019,6 +1019,10 @@ Options:
     --ardia-engine      Download and verify the pinned Ardia browser engine only
                         (also provisioned by normal installation) into HKASK_ARDIA_ENGINE_DIR or
                         ~/.cache/zed-kask/ardia-engine. No sudo.
+    --ardia-cli         Download, verify, and install only Ardia's standalone Command Line
+                        client into the embedded profile (also provisioned by normal installation).
+    --ardia-data-dir DIR Embedded Ardia profile directory (default: \$XDG_DATA_HOME/zed-kask/ardia-browser
+                        or \$HOME/.local/share/zed-kask/ardia-browser)
     --install-dir DIR   Install to custom directory (default: \$HOME/.local)
     --help              Show this help message
 
@@ -1046,6 +1050,14 @@ Environment Variables:
                           the frozen rolling corpus-<id> tag)
     HKASK_CORPUS_LOCK_TIMEOUT Seconds to wait for another corpus publisher
                           (default: 3600; 0 fails immediately)
+    HKASK_ARDIA_DATA_DIR Embedded Ardia profile directory (default: the zed-kask data directory
+                          plus /ardia-browser)
+    HKASK_ARDIA_CLI_VERSION Command Line client version (default: 0.11.0)
+    HKASK_ARDIA_CLI_URL  Command Line tarball URL (default: the pinned GitHub release;
+                          file:// is supported for offline installation)
+    HKASK_ARDIA_CLI_SHA256 Required checksum override for non-x86_64 platforms or a
+                          different package; x86_64 has a pinned default
+    HKASK_ARDIA_CLI_LOCK_TIMEOUT Seconds to wait for another CLI installer (default: 120)
 
 Runtime tools for full media/PDF functionality (not installed automatically):
     ffmpeg ffprobe pdftotext pdftoppm pdfimages
@@ -1069,6 +1081,9 @@ Examples:
 
     # Uninstall with config
     HKASK_REMOVE_CONFIG=true bash install.sh --uninstall
+
+    # Provision only Ardia's standalone Command Line client for the embedded browser
+    bash kask/scripts/build/install.sh --ardia-cli
 
 EOF
 }
@@ -1181,6 +1196,18 @@ main() {
                 action="ardia-engine"
                 shift
                 ;;
+            --ardia-cli)
+                action="ardia-cli"
+                shift
+                ;;
+            --ardia-data-dir)
+                if [ $# -lt 2 ]; then
+                    log_error "--ardia-data-dir requires a directory argument"
+                    exit 1
+                fi
+                export HKASK_ARDIA_DATA_DIR="$2"
+                shift 2
+                ;;
             --ardia-engine-dir)
                 if [ $# -lt 2 ]; then
                     log_error "--ardia-engine-dir requires a directory argument"
@@ -1279,7 +1306,18 @@ main() {
         BIN_DIR="${INSTALL_DIR}/bin"
     fi
 
-    if [ "$HKASK_BINARY_MODE" = "true" ]; then
+    case "$action" in
+        ardia-cli | install)
+            if [ -z "${HKASK_ARDIA_DATA_DIR:-}" ]; then
+                HKASK_ARDIA_DATA_DIR=$(ardia_embedded_data_dir)
+            fi
+            export HKASK_ARDIA_DATA_DIR
+            ;;
+    esac
+
+    if [ "$action" = "ardia-cli" ]; then
+        print_banner "Ardia Command Line Installer"
+    elif [ "$HKASK_BINARY_MODE" = "true" ]; then
         print_banner "Binary Release Installer"
     else
         print_banner "Source Build Installer"
@@ -1289,9 +1327,11 @@ main() {
         ardia-engine)
             install_ardia_engine "$ardia_engine_dir"
             ;;
+        ardia-cli)
+            install_ardia_command_line && verify_external_mcp_servers "installed"
+            ;;
         install)
             log "Starting hKask installation..."
-            verify_external_mcp_servers "required" || exit 1
 
             if [ "$HKASK_BINARY_MODE" = "true" ]; then
                 # Binary installs do not compile or link, so the upstream-Zed
@@ -1326,6 +1366,8 @@ main() {
 
             install_lean_toolchain
             install_binaries
+            install_ardia_command_line || exit 1
+            verify_external_mcp_servers "required" || exit 1
             install_icon
             install_desktop_entry
             setup_environment

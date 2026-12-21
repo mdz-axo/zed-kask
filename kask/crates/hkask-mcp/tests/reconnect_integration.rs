@@ -111,7 +111,9 @@ fn off_runtime_deadline_and_drop_do_not_replay_effects() {
         second["calls"], 2,
         "only an explicit second request may execute"
     );
-    owner.block_on(runtime.shutdown_all());
+    owner
+        .block_on(runtime.shutdown_all())
+        .expect("MCP shutdown cleanup");
 
     // New peer: drop an in-flight caller after the server records its effect.
     let runtime = McpRuntime::new();
@@ -146,7 +148,9 @@ fn off_runtime_deadline_and_drop_do_not_replay_effects() {
     ))
     .expect("peer still usable");
     assert_eq!(second["calls"], 2);
-    owner.block_on(runtime.shutdown_all());
+    owner
+        .block_on(runtime.shutdown_all())
+        .expect("MCP shutdown cleanup");
 }
 
 /// expect: "If a tool changes my data but loses its reply, report uncertainty without repeating the change." [P1]
@@ -184,7 +188,8 @@ async fn lost_reply_does_not_replay_effect_across_restart() {
     // discard queued work and hide a replay-on-reconnect regression.
     tokio::time::timeout(Duration::from_secs(5), runtime.shutdown_all())
         .await
-        .expect("child teardown must complete");
+        .expect("child teardown must complete")
+        .expect("child teardown must succeed");
     for result in results {
         assert!(
             matches!(result, Ok(Err(ToolPortError::Interrupted(_)))),
@@ -314,13 +319,16 @@ async fn unload_during_discovery_stays_unloaded() {
             "discovery entry",
         )
         .await;
-        runtime.stop_server("fixture").await;
+        runtime
+            .stop_server("fixture")
+            .await
+            .expect("MCP stop cleanup");
         std::fs::write(&release, b"release").expect("release discovery");
     };
     let (result, ()) = futures::join!(start, stop);
     let connected = runtime.is_connected("fixture").await;
     let tools = runtime.registered_servers().await;
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
     assert!(result.is_err(), "stopped startup must fail, got {result:?}");
     assert!(!connected, "late startup resurrected connection");
     assert!(tools.is_empty(), "late startup published tools");
@@ -368,11 +376,11 @@ async fn shutdown_all_kills_live_and_pending_children() {
         )
         .await;
         let pending_pid = pending.wait_for_pid().await;
-        runtime.shutdown_all().await;
+        runtime.shutdown_all().await.expect("MCP shutdown cleanup");
         pending_pid
     };
     let (result, pending_pid) = futures::join!(start, stop);
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
     let mut leaked = Vec::new();
     for pid in [live_pid, pending_pid] {
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -398,7 +406,7 @@ async fn shutdown_all_kills_live_and_pending_children() {
             hkask_types::ServerEnv::from_canonical(live.env.clone()),
         )
         .await;
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
     assert!(
         matches!(
             queued_start,
@@ -425,7 +433,10 @@ async fn discovery_failure_reaps_child() {
             )
             .await;
         let pid = fixture.wait_for_pid().await;
-        runtime.stop_server("fixture").await;
+        runtime
+            .stop_server("fixture")
+            .await
+            .expect("MCP stop cleanup");
         // Only inspect/kill the PID written by this test's own child.
         let leaked = wait_for_exit_and_reap(pid, Duration::from_secs(2)).await;
         assert!(result.is_err());
@@ -467,7 +478,10 @@ async fn replacement_during_discovery_keeps_new_configuration() {
             "old discovery",
         )
         .await;
-        runtime.stop_server("fixture").await;
+        runtime
+            .stop_server("fixture")
+            .await
+            .expect("MCP stop cleanup");
         runtime
             .start_server_with_env(
                 "fixture",
@@ -479,7 +493,7 @@ async fn replacement_during_discovery_keeps_new_configuration() {
     };
     let (old_result, ()) = futures::join!(old_start, replace);
     let response = ping(&runtime, "fixture").await;
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
     assert!(old_result.is_err());
     assert_eq!(
         response["marker"].as_str(),
@@ -544,7 +558,7 @@ async fn foreground_progresses_during_reconnect() {
     std::fs::write(&release, b"resume").expect("resume restart");
     let result = result_receiver.await.expect("tool result");
     worker.join().expect("foreground worker");
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
     assert!(
         elapsed < Duration::from_millis(500),
         "foreground poll blocked for {elapsed:?}"
@@ -595,7 +609,10 @@ async fn stalled_discovery_has_a_phase_deadline() {
         )
         .await;
     let pid = fixture.wait_for_pid().await;
-    runtime.stop_server("fixture").await;
+    runtime
+        .stop_server("fixture")
+        .await
+        .expect("MCP stop cleanup");
     // rmcp allows three seconds for graceful shutdown before force-killing.
     // The fixture waits thirty seconds, so its own timeout cannot satisfy this.
     let leaked = wait_for_exit_and_reap(pid, Duration::from_secs(5)).await;
@@ -751,7 +768,7 @@ async fn killed_server_is_reconnected_on_the_next_call() {
         "the reconnected call must be served by a new pid, not the killed one"
     );
 
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
 }
 
 /// expect: "A killed server with retained tool metadata is not reported as callable."
@@ -810,7 +827,7 @@ async fn discovered_tools_outlive_a_killed_connection_without_claiming_liveness(
         matches!(result, Err(ToolPortError::Unavailable(_))),
         "{result:?}"
     );
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
 }
 
 // ── Mechanism (1): keeper task reaps its own connection ─────────────────────
@@ -858,7 +875,7 @@ async fn dead_connection_is_reaped_from_the_runtime() {
         "a reaped connection must not report live"
     );
 
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
 }
 
 // ── Deliberate-stop clearing ────────────────────────────────────────────────
@@ -881,7 +898,10 @@ async fn stop_server_then_call_returns_unavailable() {
     // Sanity: the fixture answers before the stop.
     let _ = ping(&runtime, "fixture").await;
 
-    runtime.stop_server("fixture").await;
+    runtime
+        .stop_server("fixture")
+        .await
+        .expect("MCP stop cleanup");
 
     let agent = WebID::for_agent_name("reconnect-integration-test");
     let result = runtime
@@ -914,7 +934,7 @@ async fn stop_server_then_call_returns_unavailable() {
         ),
     }
 
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
 }
 
 // ── Startup retry with backoff ─────────────────────────────────────────────
@@ -978,7 +998,7 @@ async fn startup_retry_with_backoff() {
         std::env::remove_var("HKASK_MCP_STARTUP_INITIAL_BACKOFF_MS");
         std::env::remove_var("HKASK_MCP_STARTUP_MAX_BACKOFF_SECS");
     }
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
 }
 
 // ── Mechanism (4): health supervisor removes dead connection without a call ─
@@ -1045,7 +1065,7 @@ async fn health_supervisor_removes_dead_connection_without_tool_call() {
     unsafe {
         std::env::remove_var("HKASK_MCP_HEALTH_CHECK_INTERVAL_SECS");
     }
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
 }
 
 /// The supervisor's `TransportClosed` removal branch (runtime.rs:1249) is only
@@ -1111,7 +1131,7 @@ async fn health_supervisor_removes_transport_closed_connection_without_keeper() 
         std::env::remove_var("HKASK_MCP_HEALTH_CHECK_INTERVAL_SECS");
         std::env::remove_var("HKASK_MCP_TEST_SUPPRESS_KEEPER_REAP");
     }
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
 }
 
 // ── Reconciler convergence pins (lifecycle review, 2026-08-29) ──────────────
@@ -1219,7 +1239,7 @@ async fn second_start_with_same_env_is_a_noop() {
         !changes.has_changed().expect("surface channel"),
         "a repeated start must not churn the tool surface"
     );
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
 }
 
 /// Invariant I5: the health supervisor's circuit breaker. A server whose
@@ -1290,7 +1310,7 @@ async fn health_breaker_trips_after_consecutive_restart_failures() {
         std::env::remove_var("HKASK_MCP_MAX_HEALTH_FAILURES");
         std::env::remove_var("HKASK_MCP_FIXTURE_BIN");
     }
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
 }
 
 // ── Off-runtime reconnect (the 2026-08-31 thread 'main' crash) ───────────────
@@ -1399,7 +1419,7 @@ async fn reconnect_from_a_non_tokio_executor_does_not_panic() {
     // The reconnect's keeper/supervisor tasks live on the hop runtime; shut
     // the governed runtime down first (cancels keepers, kills children), then
     // drop the hop runtime so the test leaves no stray tasks.
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
     hop_runtime.shutdown_background();
 }
 
@@ -1449,5 +1469,5 @@ async fn connect_failure_surfaces_redacted_stderr_tail() {
         other => panic!("expected ConnectFailed with redacted stderr tail, got: {other:?}"),
     }
 
-    runtime.shutdown_all().await;
+    runtime.shutdown_all().await.expect("MCP shutdown cleanup");
 }

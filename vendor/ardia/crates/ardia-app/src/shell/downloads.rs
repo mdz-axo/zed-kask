@@ -47,7 +47,8 @@ impl DownloadsQuestion {
         }
     }
 
-    pub(super) fn show(
+    /// Shows this question and returns the selected button index.
+    pub fn show(
         &self,
         window: &mut gpui::Window,
         cx: &mut gpui::App,

@@ -417,7 +417,25 @@ pub struct ApplicationHandle {
     app: Rc<AppCell>,
 }
 
+fn shutdown_app(app: &Rc<AppCell>) -> bool {
+    match app.try_borrow_mut() {
+        Ok(mut cx) => {
+            cx.shutdown();
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 impl ApplicationHandle {
+    /// Shuts down the application unless its context is currently borrowed.
+    ///
+    /// Returns `false` when a borrow prevents shutdown. Repeated calls are
+    /// harmless because shutdown drains the registered quit observers.
+    pub fn shutdown(&self) -> bool {
+        shutdown_app(&self.app)
+    }
+
     /// Invoke `f` with the app context. Must not be called re-entrantly from code that
     /// is already inside an update; the app state is a `RefCell` and will panic on a
     /// double borrow.
@@ -1544,17 +1562,9 @@ impl App {
                 let Some(cx) = cx.upgrade() else {
                     return true;
                 };
-                match cx.try_borrow_mut() {
-                    Ok(mut cx) => {
-                        cx.shutdown();
-                        true
-                    }
-                    Err(_) => {
-                        // Quit was requested while the AppCell was borrowed, so we can't shut down synchronously.
-                        // The platform decides how to proceed.
-                        false
-                    }
-                }
+                // A borrowed AppCell cannot shut down synchronously; the
+                // platform decides whether to retry.
+                shutdown_app(&cx)
             }
         }));
 
@@ -4585,6 +4595,36 @@ mod test {
         AppContext, Context, Empty, FallbackFontClass, IntoElement, MissingGlyph, Render,
         TestAppContext, Window,
     };
+
+    use super::ApplicationHandle;
+
+    #[gpui::test]
+    fn embedded_handle_shutdown_is_observer_driven_idempotent_and_borrow_safe(
+        cx: &mut TestAppContext,
+    ) {
+        let handle = ApplicationHandle {
+            app: cx.app.clone(),
+        };
+        let observer_calls = Rc::new(Cell::new(0));
+        let observer_calls_for_quit = observer_calls.clone();
+        cx.update(|cx| {
+            cx.on_app_quit(move |_| {
+                let observer_calls = observer_calls_for_quit.clone();
+                async move {
+                    observer_calls.set(observer_calls.get() + 1);
+                }
+            })
+            .detach();
+        });
+
+        {
+            let _app_borrow = cx.app.borrow();
+            assert!(!handle.shutdown());
+        }
+        assert!(handle.shutdown());
+        assert!(handle.shutdown());
+        assert_eq!(observer_calls.get(), 1);
+    }
 
     #[gpui::test]
     fn the_window_icon_reaches_open_windows_and_every_window_opened_after(cx: &mut TestAppContext) {

@@ -2,7 +2,7 @@
 title: "MCP Server Registry — Reference"
 audience: [developers, architects, agents]
 last_updated: 2026-12-21
-version: "0.49.0"
+version: "0.50.0"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -11,7 +11,7 @@ mds_categories: [composition, domain]
 # MCP Server Registry
 
 **Diataxis type:** Reference
-**Status:** Active (document revision v0.49.0; product release 0.42.3)
+**Status:** Active (document revision v0.50.0; product release 0.42.3)
 
 > Built-in MCP servers shipped with hKask and launched by the in-process governed
 > `McpRuntime` as child processes over stdio (D3 — single spawn authority since 2026-08-29; kask
@@ -51,7 +51,7 @@ mds_categories: [composition, domain]
 |--------|----------------------|---------|-----------------------|
 | Ardia | `ardia` on `PATH`, launched as `ardia mcp`; `ARDIA_DATA_DIR` targets the shared embedded profile | Browser profiles, persistent JavaScript REPL, and structured browse commands through Ardia's own browse daemon | The pinned upstream [`tools.ts`](https://github.com/ardia-browser/plugins/blob/207ff94264c81a9145e9fd9db26fc831aca06d38/plugins/cli/ts/src/mcp/tools.ts) defines `browser_profiles`, `browser_repl`, and `browser_act`; its separate `--read-only` variant substitutes `browser_read`. Installed-version parity, live discovery, and every recipe are **NOT RUN** in this change |
 
-The installer verifies external executables with `command -v`; it does not build, copy, strip, or execute them. `kask/scripts/build/mcp-servers-external.txt` reconciles this inventory with the canonical catalog, while the workspace tool-count arithmetic below remains limited to the 12 Rust workspace servers.
+The installer provisions Ardia's standalone Command Line client from a pinned official tarball into the embedded profile, using checksum and archive validation, a `bin/ardia --version` probe, and atomic `current` swaps. Existing versions are retained, and shell-profile edits, skill refreshes, and `ardia computer refresh` are not invoked. This client provisioning is distinct from Ardia's reviewed browser-plugin installation in Settings. Other external executables are verified on `PATH`. `kask/scripts/build/mcp-servers-external.txt` reconciles this inventory with the canonical catalog, while the workspace tool-count arithmetic below remains limited to the 12 Rust workspace servers.
 
 ### Count verification (unified 2026-10-05; re-verified 2026-12-18)
 

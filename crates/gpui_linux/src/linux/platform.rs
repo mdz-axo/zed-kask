@@ -2055,6 +2055,58 @@ mod tests {
     use super::*;
     use gpui::{Point, px};
 
+    struct RecordingHostLoop {
+        events: Rc<RefCell<Vec<&'static str>>>,
+    }
+
+    impl HostLoop for RecordingHostLoop {
+        fn watch_fd(
+            &self,
+            _fd: std::os::fd::RawFd,
+            _interest: FdInterest,
+            _callback: Box<dyn FnMut()>,
+        ) -> anyhow::Result<HostWatch> {
+            Ok(HostWatch(1))
+        }
+
+        fn unwatch(&self, _watch: HostWatch) {}
+
+        fn post_task(&self, _delay: std::time::Duration, task: Box<dyn FnOnce()>) {
+            task();
+        }
+
+        fn request_quit(&self) {
+            self.events.borrow_mut().push("engine");
+        }
+    }
+
+    #[test]
+    fn attached_quit_runs_app_observers_before_requesting_engine_quit() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let host = Rc::new(RecordingHostLoop {
+            events: events.clone(),
+        });
+        let platform = LinuxPlatform::attached_shell(host, WindowingModes::HEADLESS);
+        let application = gpui::Application::with_platform(platform.clone());
+        let handle = application.run_embedded({
+            let events = events.clone();
+            move |cx| {
+                cx.on_app_quit(move |_| {
+                    let events = events.clone();
+                    async move {
+                        events.borrow_mut().push("observers");
+                    }
+                })
+                .detach();
+            }
+        });
+
+        handle.update(|cx| cx.quit());
+        platform.try_quit_attached();
+
+        assert_eq!(&*events.borrow(), &["observers", "engine"]);
+    }
+
     #[test]
     fn power_mode_callbacks_can_reenter_and_replace_themselves() -> anyhow::Result<()> {
         let event_loop = EventLoop::<()>::try_new()?;

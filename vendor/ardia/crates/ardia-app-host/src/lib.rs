@@ -246,7 +246,19 @@ mod tests {
 
     use ardia_app::cli::{CliOutcome, parse};
 
-    use super::{check_profile_folder, launch_args};
+    use super::{ArdiaAppStartFailureText, START_AGAIN, check_profile_folder, launch_args, refuse};
+
+    #[test]
+    fn repeated_start_again_failure_reuses_the_same_c_string() {
+        const TEXT: &str = "the app was already started in this process";
+
+        assert_eq!(refuse(START_AGAIN, TEXT), START_AGAIN);
+        let first = unsafe { ArdiaAppStartFailureText() };
+        assert_eq!(refuse(START_AGAIN, TEXT), START_AGAIN);
+        let second = unsafe { ArdiaAppStartFailureText() };
+
+        assert_eq!(first, second);
+    }
 
     #[cfg(target_os = "linux")]
     fn retitled_by_chromium(typed: &[String]) -> Vec<OsString> {
