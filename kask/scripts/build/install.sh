@@ -1309,14 +1309,12 @@ main() {
         BIN_DIR="${INSTALL_DIR}/bin"
     fi
 
-    case "$action" in
-        install)
-            if [ -z "${HKASK_ARDIA_DATA_DIR:-}" ]; then
-                HKASK_ARDIA_DATA_DIR=$(ardia_embedded_data_dir)
-            fi
-            export HKASK_ARDIA_DATA_DIR
-            ;;
-    esac
+    if [ "$action" = "install" ]; then
+        if [ -z "${HKASK_ARDIA_DATA_DIR:-}" ]; then
+            HKASK_ARDIA_DATA_DIR=$(ardia_embedded_data_dir)
+        fi
+        export HKASK_ARDIA_DATA_DIR
+    fi
 
     if [ "$action" = "ardia-cli" ]; then
         print_banner "Ardia Command Line Plugin Installer"

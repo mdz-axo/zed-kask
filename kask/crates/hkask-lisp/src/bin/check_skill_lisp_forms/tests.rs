@@ -516,6 +516,26 @@ fn temp_env(name: &str, content: &str) -> PathBuf {
     path
 }
 
+const BUDGET_FIXTURE_PREFIX: &str = r#"(begin
+  (define dbl (lambda (xs) (append xs xs)))
+  (define x1 (dbl (quote (1))))
+  (define x2 (dbl x1))
+  (define x3 (dbl x2))
+  (define x4 (dbl x3))
+  (define x5 (dbl x4))
+  (define x6 (dbl x5))
+  (define x7 (dbl x6))
+  (define x8 (dbl x7))
+  (define x9 (dbl x8))
+  (define x10 (dbl x9))
+  (define x11 (dbl x10))
+  (define x12 (dbl x11))
+  (define x13 (dbl x12))
+  (define x14 (dbl x13))
+  (define x15 (dbl x14))
+  (define x16 (dbl x15))
+"#;
+
 #[test]
 fn eval_form_file_prints_the_env_bound_result() {
     let form = temp_form("ok", "(+ a 2)");
@@ -560,28 +580,7 @@ fn eval_form_file_carries_engine_errors_for_parse_and_runtime_failures() {
 
 #[test]
 fn eval_form_file_with_budget_applies_the_requested_step_ceiling() {
-    let form = temp_form(
-        "budget",
-        r#"(begin
-  (define dbl (lambda (xs) (append xs xs)))
-  (define x1 (dbl (quote (1))))
-  (define x2 (dbl x1))
-  (define x3 (dbl x2))
-  (define x4 (dbl x3))
-  (define x5 (dbl x4))
-  (define x6 (dbl x5))
-  (define x7 (dbl x6))
-  (define x8 (dbl x7))
-  (define x9 (dbl x8))
-  (define x10 (dbl x9))
-  (define x11 (dbl x10))
-  (define x12 (dbl x11))
-  (define x13 (dbl x12))
-  (define x14 (dbl x13))
-  (define x15 (dbl x14))
-  (define x16 (dbl x15))
-  (length x16))"#,
-    );
+    let form = temp_form("budget", &format!("{BUDGET_FIXTURE_PREFIX}  (length x16))"));
     assert!(
         matches!(
             eval_form_file(&form, OsStr::new("{}")),
@@ -626,27 +625,7 @@ fn eval_budget_args_reject_zero_and_values_above_the_gate_ceiling() {
 
 #[test]
 fn gate_budget_admits_work_above_the_public_ceiling() {
-    let mut source = String::from(
-        r#"(begin
-  (define dbl (lambda (xs) (append xs xs)))
-  (define x1 (dbl (quote (1))))
-  (define x2 (dbl x1))
-  (define x3 (dbl x2))
-  (define x4 (dbl x3))
-  (define x5 (dbl x4))
-  (define x6 (dbl x5))
-  (define x7 (dbl x6))
-  (define x8 (dbl x7))
-  (define x9 (dbl x8))
-  (define x10 (dbl x9))
-  (define x11 (dbl x10))
-  (define x12 (dbl x11))
-  (define x13 (dbl x12))
-  (define x14 (dbl x13))
-  (define x15 (dbl x14))
-  (define x16 (dbl x15))
-"#,
-    );
+    let mut source = String::from(BUDGET_FIXTURE_PREFIX);
     for _ in 0..40 {
         source.push_str("(length x16)\n");
     }

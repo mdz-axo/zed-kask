@@ -189,7 +189,7 @@ The media server's live router is pinned at 81 tools
 shared credential sweep, an optional inference socket, and an optional timeout
 (`kask/crates/kask_bridge/src/mcp_servers/env.rs:93-101@build_mcp_server_env_with_sweep`, full fn to `:276`);
 `build_mcp_server_env` is the fresh-sweep form for tests and single-call
-callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:314@build_mcp_server_env`). It then:
+callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:315@build_mcp_server_env`). It then:
 
 1. filters non-secret configuration and adds the database catalog and delegated
    tool grant (`kask/crates/kask_bridge/src/mcp_servers/env.rs:102-134@build_mcp_server_env_with_sweep`);
@@ -200,7 +200,7 @@ callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:314@build_mcp_server_en
    (`kask/crates/kask_bridge/src/mcp_servers/env.rs:252-273@build_mcp_server_env_with_sweep`).
 
 Unknown IDs receive neither credentials nor configuration
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server,705@filter_config_env_for_server`).
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server,706@filter_config_env_for_server`).
 
 ## Nonblocking composition
 
@@ -265,7 +265,7 @@ Add an allowlist-alignment test beside the existing per-server tests, such as
 Set `config_env` to `&[]` or an exact list of non-secret variables emitted
 by `KaskSettings::mcp_env` (`kask/crates/kask_bridge/src/settings.rs:1147@KaskSettings::mcp_env`). The
 config filter also fails closed for unknown IDs
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:705@filter_config_env_for_server`). Do not place database
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:706@filter_config_env_for_server`). Do not place database
 passphrases or API keys in this list.
 
 The current `media` descriptor is the worked example: four credentials

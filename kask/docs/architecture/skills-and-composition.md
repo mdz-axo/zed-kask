@@ -699,7 +699,7 @@ When a skill is invoked in-process:
 2. **Body resolution** — The injected resolver obtains the body; production tool and slash activation share `skill_body_resolver_for_project`, so project-local unsaved/remote content is authoritative (`crates/agent/src/agent.rs:5887-5953@skill_body_resolver_for_project`).
 3. **Envelope rendering** — `render_skill_envelope(&skill, &body)` (`crates/agent/src/tools/skill_tool.rs:48-74`) wraps the body in a structured envelope and returns `SkillToolOutput::Found { rendered }` (`crates/agent/src/tools/skill_tool.rs:235`).
 4. **Agent follows instructions** — The agent reads the envelope content and calls `lisp_eval`, `render_template`, and MCP tools as the skill directs.
-5. **Regulation feedback** — activation success or resolver/dependency failure is persisted as `reg.skill.<skill-id>.outcome`; direct ratings persist `reg.skill.<skill-id>.operator_feedback` (`kask/crates/hkask-regulation/src/runtime.rs:45-93`; wiring at `crates/zed/src/main.rs:978-1015@run`, `crates/zed/src/main.rs:3406-3424@upgrade_regulation_archive`).
+5. **Regulation feedback** — activation success or resolver/dependency failure is persisted as `reg.skill.<skill-id>.outcome`; direct ratings persist `reg.skill.<skill-id>.operator_feedback` (`kask/crates/hkask-regulation/src/runtime.rs:45-93`; wiring at `crates/zed/src/main.rs:978-1015@run`, `crates/zed/src/main.rs:3421-3439@upgrade_regulation_archive`).
 
 ### Convergence (Model-Coordinated)
 
@@ -1082,7 +1082,7 @@ builds and copies the child binary.
 > - `lisp_eval` — sandboxed Lisp for skill-directed deterministic checks; no I/O/`eval`/network.
 >   Native background decode/evaluation uses `eval_sandboxed_with_cancellation`, one monotonic
 >   flag, mandatory teardown, cleanup join and publication/weak pending-owner guards; raw/pure
->   APIs are unchanged (`kask/crates/hkask-lisp/src/hkask_lisp.rs:2634@eval_sandboxed_with_cancellation`;
+>   APIs are unchanged (`kask/crates/hkask-lisp/src/hkask_lisp.rs:2666@eval_sandboxed_with_cancellation`;
 >   `crates/agent/src/tools/lisp_eval_tool.rs:483@LispEvalTool::run`). Defaults remain 100000 steps /
 >   depth 1024 (`crates/agent/src/tools/lisp_eval_tool.rs:326@default_max_steps`, `crates/agent/src/tools/lisp_eval_tool.rs:330@default_max_depth`). Titles read
 >   form only; copying/display stay foreground. [Bounds and nonpreemptible phases](../reference/lisp-eval-dialect.md#numeric-admission-and-limits)
