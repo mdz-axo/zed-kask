@@ -43,8 +43,12 @@ Never state OUGHT as IS.
   `final_evaluation_record` (disjoint held-out runs) → `selection_record`
   (after human review). Apply the compatible registry and pre-seal rubric
   checks before writes. Baseline-only pre-seal fitness is required headroom
-  evidence, not challenger/confirmatory peeking; do not redesign after baseline
-  inspection. No hand-rolled harnesses; the MCP is the system of record,
+  evidence, not challenger/confirmatory peeking; do not redesign the same
+  experiment after baseline inspection. A saturated baseline is rejected for no
+  headroom; any harder eval set or changed contract must be declared as a new
+  experiment linked through `continues_experiment_id`, with independent frozen
+  state and budget—never by mutating the parent experiment or weakening
+  evaluators. No hand-rolled harnesses; the MCP is the system of record,
   execution stays in Zed's thread/Curator/Regulation seams with a bound
   executor. Unit tests, regression fixtures, and smoke checks are not
   experiments: label them as such and never use them for efficacy claims.
