@@ -1,4 +1,4 @@
-4240
+4452
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -176,3 +176,13 @@
 # roots excluded. 334f854c8d then moves 4239 -> 4240 for the
 # whole-publication warm-index admission path (+2 in index.rs in the
 # per-file scan).
+#
+# 2026-12-21: 4240 -> 4452 after operator-approved inherited-debt review.
+# The pre-fix 4453-cluster attribution artifact classified 11 pairs touching
+# files changed by origin/main..HEAD: one added-line clone (ec113e5b09,
+# removed by b5e55aaf7d) and ten in unchanged regions; the other 4442 touched
+# no changed file. The baseline was last refreshed 109 commits before
+# origin/main. Exact origin/main count and removed-cluster delta remain
+# unverified under the one-working-tree rule; this records the reviewed
+# current tree, not a base-revision scan. The 4452 reading reproduced on the
+# ratchet's re-scan and in an independent jscpd 5.4.0 --absolute run.
