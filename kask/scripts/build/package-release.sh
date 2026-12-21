@@ -127,6 +127,12 @@ if [[ "${#mcp_servers[@]}" -eq 0 ]]; then
     log_error "MCP server list is empty: $mcp_list_file"
     exit 1
 fi
+external_list_file="$repo_root/kask/scripts/build/mcp-servers-external.txt"
+if [[ ! -f "$external_list_file" ]]; then
+    log_error "External MCP server list is missing: $external_list_file"
+    exit 1
+fi
+mapfile -t mcp_external_servers < <(grep -vE '^\s*#|^\s*$' "$external_list_file" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 
 if [[ "$skip_build" = false ]]; then
     jobs="${HKASK_BUILD_JOBS:-}"
@@ -190,6 +196,7 @@ cp "$repo_root/kask/scripts/build/install.sh" \
    "$repo_root/kask/scripts/build/install-common.sh" \
    "$repo_root/kask/scripts/build/ardia-runtime.sh" \
    "$repo_root/kask/scripts/build/mcp-servers.txt" \
+   "$repo_root/kask/scripts/build/mcp-servers-external.txt" \
    "$repo_root/kask/scripts/build/build-monitor.sh" \
    "$root/kask/scripts/build/"
 
@@ -216,7 +223,8 @@ cat > "$root/README.release.md" <<EOF
 Contents:
 - bin/zed-kask — the editor launcher (CLI-only modes run without the browser)
 - bin/libzed_ardia_host.so — matching Ardia-hosted editor; installation provisions the pinned engine
-- bin/hkask-mcp-* — the ${#mcp_servers[@]} built-in MCP servers
+- bin/hkask-mcp-* — the ${#mcp_servers[@]} workspace-built MCP servers
+- external MCP executables — ${#mcp_external_servers[@]} required on PATH (ardia); not bundled or executed by packaging
 - THIRD-PARTY-LICENSES.md — generated dependency license attribution
 - kask/assets/icons — application icons
 - install.sh and kask/scripts/build/install.sh — install this extracted archive

@@ -97,11 +97,19 @@ jobs:
             echo "release roster must name 12 MCP servers, found ${#expected_servers[@]}" >&2
             exit 1
           fi
+          mapfile -t expected_external_servers < <(
+            sed -e 's/#.*//' -e '/^[[:space:]]*$/d' \
+              kask/scripts/build/mcp-servers-external.txt
+          )
+          if [ "${#expected_external_servers[@]}" -ne 1 ]; then
+            echo "release roster must name 1 external MCP server, found ${#expected_external_servers[@]}" >&2
+            exit 1
+          fi
           archive="dist/zed-kask-${GITHUB_REF_NAME#v}-x86_64-unknown-linux-gnu.tar.gz"
           (cd dist && sha256sum -c "$(basename "$archive").sha256")
           required_tmp="$(mktemp)"
           trap 'rm -f "$required_tmp"' EXIT
-          for required in LICENSE-APACHE LICENSE-GPL THIRD-PARTY-LICENSES.md README.md; do
+          for required in LICENSE-APACHE LICENSE-GPL THIRD-PARTY-LICENSES.md README.md kask/scripts/build/mcp-servers-external.txt; do
             if ! tar -xOf "$archive" \
               "zed-kask-${GITHUB_REF_NAME#v}-x86_64-unknown-linux-gnu/$required" \
               > "$required_tmp"; then
@@ -132,6 +140,21 @@ jobs:
           export INSTALL_DIR="$HOME/.local"
           export HKASK_VERSION="${GITHUB_REF_NAME#v}"
           export HKASK_RELEASE_URL_BASE="file://$GITHUB_WORKSPACE/dist"
+          mapfile -t expected_external_servers < <(
+            sed -e 's/#.*//' -e '/^[[:space:]]*$/d' \
+              kask/scripts/build/mcp-servers-external.txt
+          )
+          fake_bin="$home_dir/external-mcp-presence-fixtures"
+          mkdir -p "$fake_bin"
+          for server in "${expected_external_servers[@]}"; do
+            cat > "$fake_bin/$server" <<'EOF'
+#!/bin/sh
+echo "external MCP presence fixture was executed unexpectedly: $0 $*" >&2
+exit 97
+EOF
+            chmod +x "$fake_bin/$server"
+          done
+          export PATH="$fake_bin:$PATH"
           curl -fsSL "https://raw.githubusercontent.com/mdz-axo/zed-kask/${GITHUB_REF_NAME}/script/install.sh" \
             | bash -s -- --binary --skip-corpora
           "$INSTALL_DIR/bin/zed-kask" --help >/dev/null
@@ -171,7 +194,17 @@ jobs:
             echo "expected ${#expected_servers[@]} installed MCP servers, found $count" >&2
             exit 1
           fi
-          echo "Candidate install smoke passed: zed-kask + ${#expected_servers[@]} MCP servers"
+          for server in "${expected_external_servers[@]}"; do
+            external_path="$(command -v "$server")"
+            case "$external_path" in
+              "$fake_bin"/*) ;;
+              *)
+                echo "external MCP presence check did not resolve to its labeled fixture: $server ($external_path)" >&2
+                exit 1
+                ;;
+            esac
+          done
+          echo "Candidate install smoke passed: zed-kask + ${#expected_servers[@]} workspace MCP servers; ${#expected_external_servers[@]} external presence fixture(s), no external handshake"
 
   publish-release:
     needs: smoke-install

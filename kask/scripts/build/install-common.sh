@@ -7,6 +7,7 @@
 #   - log/log_success/log_warning/log_error
 #   - run_cli_smoke_probe (bounded editor CLI smoke probe)
 #   - MCP_SERVERS array (loaded from mcp-servers.txt — single source of truth)
+#   - MCP_EXTERNAL_SERVERS array (externally packaged built-ins, verified on PATH)
 #   - publish_binaries (staged, per-file-atomic binary publication)
 #   - add_to_path (symlink-then-shell-config strategy)
 #   - print_banner
@@ -116,6 +117,36 @@ if [ "${#MCP_SERVERS[@]}" -eq 0 ]; then
     log_error "MCP server list is empty: $MCP_SERVERS_LIST_FILE"
     exit 1
 fi
+
+# Externally packaged built-ins share the runtime catalog but not the Cargo
+# build/publish surface. Fixture trees may omit this optional file; the
+# production drift gate requires it and reconciles it with the catalog.
+MCP_EXTERNAL_SERVERS_LIST_FILE="${MCP_EXTERNAL_SERVERS_LIST_FILE:-$_HKASK_COMMON_DIR/mcp-servers-external.txt}"
+MCP_EXTERNAL_SERVERS=()
+if [ -f "$MCP_EXTERNAL_SERVERS_LIST_FILE" ]; then
+    mapfile -t MCP_EXTERNAL_SERVERS < <(grep -vE '^\s*#|^\s*$' "$MCP_EXTERNAL_SERVERS_LIST_FILE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+fi
+
+# Verify external executables without running them. The caller chooses the
+# evidence label because the same probe runs before installation and during
+# final verification.
+verify_external_mcp_servers() {
+    local evidence="${1:-available}"
+    local server path
+    local count=0
+    for server in "${MCP_EXTERNAL_SERVERS[@]}"; do
+        if path=$(command -v "$server" 2>/dev/null) && [ -x "$path" ]; then
+            count=$((count + 1))
+            log "[$evidence] External MCP server: $server ($path)"
+        else
+            log_error "[$evidence] External MCP server missing or not executable on PATH: $server"
+        fi
+    done
+    if [ "${#MCP_EXTERNAL_SERVERS[@]}" -gt 0 ]; then
+        log "[$evidence] External MCP servers: $count/${#MCP_EXTERNAL_SERVERS[@]} available"
+    fi
+    [ "$count" -eq "${#MCP_EXTERNAL_SERVERS[@]}" ]
+}
 
 # System bin path for optional symlink.
 SYSTEM_BIN="/usr/local/bin"

@@ -53,13 +53,12 @@ completed or stale plans are removed, with git history as the archive.
 | [`architecture/repair-program.md`](architecture/repair-program.md) | **Active, partially implemented repair program.** Current finding dispositions, open work, and completion evidence for core/MCP repair and editor responsiveness. |
 | [`plans/experimentation-mcp-capability-refactor-2026-12-09.md`](plans/experimentation-mcp-capability-refactor-2026-12-09.md) | **Proposed, blocked Slice M.** The registry recomposition is implemented; executor math parity awaits a real executor target. |
 | [`plans/nostr-kanban-phase-2-2026-12-16.md`](plans/nostr-kanban-phase-2-2026-12-16.md) | **Proposed Phase 2.** Multi-author sync, governance firewall, multiplexed watcher, and tracker cards. Phase 1 is implemented and documented in the current server references. |
-| [`plans/ardia-browser-agent-integration-2026-12-18.md`](plans/ardia-browser-agent-integration-2026-12-18.md) | **Proposed Option A, GATES open.** Native foreground browser-port findings, approved boundaries, evidence owners and corrected-plan handoff; implementation and browser capability remain unauthorized. |
 
 ## Architecture
 
 | Document | Description |
 | --- | --- |
-| [`zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) | **Canonical architecture** — composition root, current crate inventory, 12-server load set, and §15 private-inference/memory-privacy contract. |
+| [`zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) | **Canonical architecture** — composition root, current crate inventory, 13-built-in load set (12 workspace packages plus external Ardia), and §15 private-inference/memory-privacy contract. |
 | [`standardized-artifact-storage.md`](architecture/standardized-artifact-storage.md) | **D28** — canonical path layout for persistent Kask databases (`data_dir`) and visible artifacts (`artifacts_dir`). |
 | [`memory-system-specification.md`](architecture/memory-system-specification.md) | Dual-lane `curator.db` + `curator-private.db`, INT8 vector schema, ingestion, recall, consolidation, decay, hygiene, and sovereignty. |
 | [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system and skill registry** — prompt surfaces, skill anatomy and injection, composition, the 69-skill registry, 259 templates, and compact-Curator verification. |
@@ -71,7 +70,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`core/magna-carta.md`](architecture/core/magna-carta.md) | Four sovereignty principles and their `principle-constraints.yaml` enforcement ledger. |
 | [`core/magnifica-humanitas.md`](architecture/core/magnifica-humanitas.md) | Values charter grounding P1–P12 in human dignity. |
 | [`core/co-research-environment.md`](architecture/core/co-research-environment.md) | Thesis charter: identity, anatomy, lineage, and the collaboration test. |
-| [`core/MDS.md`](architecture/core/MDS.md) | Five-category taxonomy, composition crates, and the 12-server registry. |
+| [`core/MDS.md`](architecture/core/MDS.md) | Five-category taxonomy, composition crates, and the 13-built-in registry (12 workspace packages plus external Ardia). |
 | [`DOCUMENTATION_STANDARDS.md`](architecture/DOCUMENTATION_STANDARDS.md) | Metadata, lifecycle, Mermaid alignment, citation, condensation, and writing standards. |
 
 ## Reference

@@ -617,15 +617,22 @@ struct ToolGovernance {
 #[derive(Clone, Debug)]
 struct LaunchSpec {
     command: String,
+    args: Vec<String>,
     env: hkask_types::ServerEnv,
     generation: u64,
     cancel: CancellationToken,
 }
 
 impl LaunchSpec {
+    #[cfg(test)]
     fn new(command: String, env: hkask_types::ServerEnv) -> Self {
+        Self::with_args(command, &[], env)
+    }
+
+    fn with_args(command: String, args: &[&str], env: hkask_types::ServerEnv) -> Self {
         Self {
             command,
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             env,
             generation: CONNECTION_GENERATION.fetch_add(1, Ordering::Relaxed),
             cancel: CancellationToken::new(),
@@ -937,6 +944,21 @@ impl McpRuntime {
         command: &str,
         env: hkask_types::ServerEnv,
     ) -> Result<(), ServerStartError> {
+        self.start_server_with_env_and_args(server_id, command, &[], env)
+            .await
+    }
+
+    /// Start a server with an explicit argument vector. The arguments are
+    /// recorded in the same launch spec as the binary and env, so health
+    /// supervisor and on-demand reconnects preserve them.
+    #[must_use = "result must be used"]
+    pub async fn start_server_with_env_and_args(
+        &self,
+        server_id: &str,
+        command: &str,
+        args: &[&str],
+        env: hkask_types::ServerEnv,
+    ) -> Result<(), ServerStartError> {
         let spec = {
             let shutdown = self.lifecycle.lock().await;
             if *shutdown {
@@ -945,7 +967,7 @@ impl McpRuntime {
             if self.get_peer(server_id).await.is_some() {
                 return Ok(());
             }
-            let spec = LaunchSpec::new(command.to_string(), env);
+            let spec = LaunchSpec::with_args(command.to_string(), args, env);
             let mut entries = self.entries.write().await;
             let entry = entries.entry(server_id.to_string()).or_default();
             // An explicit desired-state start is operator intent — it
@@ -1019,6 +1041,7 @@ impl McpRuntime {
         let mut attempt: u32 = 0;
         let running = loop {
             let mut cmd = Command::new(&binary);
+            cmd.args(&spec.args);
             // Fallback if the runtime itself shuts down during rmcp's graceful
             // close: dropping the child must still terminate the process.
             cmd.kill_on_drop(true);

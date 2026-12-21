@@ -40,6 +40,7 @@ fn main() {
         std::process::exit(1);
     }
     let marker = std::env::var("FIXTURE_MARKER").unwrap_or_default();
+    let args: Vec<String> = std::env::args().skip(1).collect();
     let exit_after_calls: Option<u32> = std::env::var("FIXTURE_EXIT_AFTER_CALLS")
         .ok()
         .and_then(|raw| raw.parse().ok());
@@ -130,7 +131,11 @@ fn main() {
                 serde_json::json!({
                     "content": [{
                         "type": "text",
-                        "text": serde_json::json!({ "marker": marker, "calls": call_count })
+                        "text": serde_json::json!({
+                            "marker": marker,
+                            "calls": call_count,
+                            "args": args.clone(),
+                        })
                             .to_string(),
                     }],
                     "isError": false,

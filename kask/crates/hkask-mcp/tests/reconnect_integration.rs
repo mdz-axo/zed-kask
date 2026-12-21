@@ -658,9 +658,10 @@ async fn ping(runtime: &McpRuntime, server: &str) -> serde_json::Value {
 async fn launch(fixture: &Fixture) -> (McpRuntime, u32) {
     let runtime = McpRuntime::new();
     runtime
-        .start_server_with_env(
+        .start_server_with_env_and_args(
             "fixture",
             &fixture_binary().to_string_lossy(),
+            &["mcp", "--read-only"],
             hkask_types::ServerEnv::from_canonical(fixture.env.clone()),
         )
         .await
@@ -692,6 +693,7 @@ async fn killed_server_is_reconnected_on_the_next_call() {
         Some(fixture.marker.as_str()),
         "the live fixture must echo our marker before the kill"
     );
+    assert_eq!(first["args"], serde_json::json!(["mcp", "--read-only"]));
 
     // SIGKILL the exact child process. The runtime's keeper task will reap the
     // dead connection asynchronously; the next call's on-demand reconnect path
@@ -734,6 +736,11 @@ async fn killed_server_is_reconnected_on_the_next_call() {
         second.get("marker").and_then(|m| m.as_str()),
         Some(fixture.marker.as_str()),
         "the reconnected fixture must still echo our marker (same env, same marker)"
+    );
+    assert_eq!(
+        second["args"],
+        serde_json::json!(["mcp", "--read-only"]),
+        "reconnect must preserve the recorded argv, not just the binary and env"
     );
 
     // The fixture overwrites FIXTURE_PID_FILE on every launch, so the pid file

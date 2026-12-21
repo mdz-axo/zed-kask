@@ -178,7 +178,7 @@ architecture-beta
 
     service mcp_runtime(mcp)[McpRuntime]
     service call_cap(mcp)[CallCapManager]
-    service servers(mcp)[12 MCP servers]
+    service servers(mcp)[13 built-in MCP servers]
 
     service unwrap(agent)[unwrap_tool_envelope]
 
@@ -198,8 +198,8 @@ architecture-beta
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-SKILL-MCP-LISP-001
-verified_date: 2026-12-16
-verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488
+verified_date: 2026-12-21
+verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs
 status: VERIFIED
 -->
 
@@ -218,10 +218,11 @@ runaway-loop breaker); schema-invalid input is a separate
 `invalid_argument` refusal. The model decides every tool call; skills do not
 dispatch MCP tools deterministically.
 
-The 12 on-disk MCP servers are enumerated by `BUILT_IN_MCP_SERVERS` in
-`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`: `corpus`,
-`curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`,
-`nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
+The 13 built-in MCP servers are enumerated by `BUILT_IN_MCP_SERVERS` in
+`kask/crates/kask_bridge/src/mcp_servers/catalog.rs`: the 12 workspace packages
+`corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`,
+`nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`,
+plus external `ardia` (`ardia mcp`).
 
 ## Nostr and Git-Nostr Transport
 

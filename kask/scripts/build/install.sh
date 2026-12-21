@@ -893,6 +893,7 @@ verify_installation() {
     if [ "$mcp_count" -ne "${#MCP_SERVERS[@]}" ]; then
         return 1
     fi
+    verify_external_mcp_servers "installed" || return 1
 
     local elan_home="${ELAN_HOME:-$HOME/.elan}"
     if [ ! -x "$elan_home/bin/lake" ]; then
@@ -1290,6 +1291,7 @@ main() {
             ;;
         install)
             log "Starting hKask installation..."
+            verify_external_mcp_servers "required" || exit 1
 
             if [ "$HKASK_BINARY_MODE" = "true" ]; then
                 # Binary installs do not compile or link, so the upstream-Zed

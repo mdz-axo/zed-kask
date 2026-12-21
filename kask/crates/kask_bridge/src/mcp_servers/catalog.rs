@@ -9,6 +9,8 @@ pub struct BuiltinMcpServer {
     /// The binary name (without path) of the MCP server executable.
     /// Resolved via `HKASK_MCP_{ID}_BIN` env var or PATH lookup at launch time.
     pub binary: &'static str,
+    /// Arguments passed to the executable, preserved across restart and reconnect.
+    pub args: &'static [&'static str],
     /// Human-readable description shown in the settings UI and kask panel.
     pub description: &'static str,
     /// Credential env vars (secrets from the keychain) this server is allowed
@@ -27,6 +29,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "corpus",
         binary: "hkask-mcp-corpus",
+        args: &[],
         description: "Corpus — document corpus and QA generation",
         credentials: &[
             // DB encryption passphrase — resolved server-side by
@@ -82,6 +85,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "curator",
         binary: "hkask-mcp-curator",
+        args: &[],
         description: "Curator — regulation cascade and algedonic signals",
         credentials: &[
             // SQLCipher passphrase for the curator's sovereign `curator.db`.
@@ -178,6 +182,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "kata-kanban",
         binary: "hkask-mcp-kata-kanban",
+        args: &[],
         description: "Kata Kanban — improvement kata board",
         credentials: &[
             // `HKASK_DB_PASSPHRASE` is read via `ctx.credentials.get` in
@@ -200,6 +205,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "research",
         binary: "hkask-mcp-research",
+        args: &[],
         description: "Research — web research and paper search",
         credentials: &[
             "HKASK_EXA_API_KEY",
@@ -263,6 +269,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "scenarios",
         binary: "hkask-mcp-scenarios",
+        args: &[],
         description: "Scenarios — scenario planning, forecasting, EQM rationale scoring, and MCDA weighting",
         credentials: &[],
         config_env: &[
@@ -282,6 +289,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "media",
         binary: "hkask-mcp-media",
+        args: &[],
         description: "Media Curation — source-media analytics, decomposition, annotation, transcription, and curation",
         // Transcription uses the child-local MediaRouter; SerpApi supplies
         // YouTube discovery metadata. yt-dlp is download-only and needs no key.
@@ -340,6 +348,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "experimentation",
         binary: "hkask-mcp-experimentation",
+        args: &[],
         description: "Experimentation — experiment registry for the sharded experimentation program: registered experiments with pre-registered predictions, variant lineages, fitness records (caller-asserted report references), and selection fossils",
         // HKASK_DB_PASSPHRASE is the ONE SQLCipher passphrase — the experimentation
         // registry opens with it via the canonical resolve_db_passphrase
@@ -372,6 +381,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "nostr-relay",
         binary: "hkask-mcp-nostr-relay",
+        args: &[],
         description: "Nostr relay — a loopback archive of allowlisted authors' public events",
         // No credentials, by design: the relay verifies signatures and never
         // signs. It holds no Nostr key and no database passphrase (its LMDB
@@ -398,6 +408,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "nostr-client",
         binary: "hkask-mcp-nostr-client",
+        args: &[],
         description: "Nostr client — reads the configured Nostr identity and events from the local relay and the seed relays; holds no key and cannot sign",
         // No credentials, by design, and pinned by
         // `nostr_client_registration_entry_is_pinned`: this server parses
@@ -430,6 +441,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "git-nostr",
         binary: "hkask-mcp-git-nostr",
+        args: &[],
         description: "Managed Rust-native Git-on-Nostr operations — durable queued/running/succeeded/failed/cancelled/reconciling lifecycle, per-repository serialization, idempotent retry, editor-gated NIP-34 signing, panel-visible receipts, and independent object-store backup/restore. Holds no Nostr key and passes none to Git children",
         // No credentials: signing stays in the editor over the inference IPC.
         // Hosting tokens live in the user's Git credential helpers, never in
@@ -463,6 +475,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "nostr-blossom",
         binary: "hkask-mcp-nostr-blossom",
+        args: &[],
         description: "Nostr Blossom sidecar — local content-addressed media server (BUD-01/BUD-02/BUD-06) with streaming storage and reference-counted delete",
         credentials: &[],
         config_env: &[
@@ -476,6 +489,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "wallet",
         binary: "hkask-mcp-wallet",
+        args: &[],
         description: "Cashu + Lightning wallet (D110) — SQLCipher proof store, NUT-04/05/07/08/09/11/12/13/19, BOLT11 validation, and editor-gated spend approval",
         // No credentials via launch env, by design: the editor-hosted
         // wallet engine owns the SQLCipher passphrase and spend-capable seed.
@@ -493,6 +507,14 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             "HKASK_WALLET_NWC_LABEL",
             "HKASK_WALLET_MINT_TIMEOUT_SECS",
         ],
+    },
+    BuiltinMcpServer {
+        id: "ardia",
+        binary: "ardia",
+        args: &["mcp"],
+        description: "Ardia — embedded browser profiles, persistent REPL, and browse commands",
+        credentials: &[],
+        config_env: &["ARDIA_DATA_DIR"],
     },
 ];
 

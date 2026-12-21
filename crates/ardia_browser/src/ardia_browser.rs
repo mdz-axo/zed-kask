@@ -37,6 +37,16 @@ actions!(
     ]
 );
 
+/// The persistent profile shared by the embedded host and its MCP client.
+pub fn embedded_data_dir() -> std::path::PathBuf {
+    paths::data_dir().join("ardia-browser")
+}
+
+/// Ardia's own control-socket name under the embedded profile directory.
+pub fn control_socket_path(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join(ardia_app::control_protocol::SOCKET_NAME)
+}
+
 struct ArdiaBrowserRegistered;
 impl Global for ArdiaBrowserRegistered {}
 
@@ -536,6 +546,16 @@ mod tests {
     use workspace::{ItemHandle as _, MultiWorkspace};
 
     use super::*;
+
+    #[test]
+    fn embedded_control_socket_uses_the_shared_profile_and_ardia_name() {
+        let data_dir = std::path::Path::new("/tmp/zed profile");
+        assert_eq!(
+            control_socket_path(data_dir),
+            data_dir.join(ardia_app::control_protocol::SOCKET_NAME)
+        );
+        assert!(embedded_data_dir().ends_with("ardia-browser"));
+    }
 
     struct RecordingTransport {
         attached: Arc<Mutex<Vec<u64>>>,

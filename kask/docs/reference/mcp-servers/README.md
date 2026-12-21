@@ -1,8 +1,8 @@
 ---
 title: "MCP Server Registry — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-17
-version: "0.48.0"
+last_updated: 2026-12-21
+version: "0.49.0"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -11,7 +11,7 @@ mds_categories: [composition, domain]
 # MCP Server Registry
 
 **Diataxis type:** Reference
-**Status:** Active (document revision v0.47.3; product release 0.42.3)
+**Status:** Active (document revision v0.49.0; product release 0.42.3)
 
 > Built-in MCP servers shipped with hKask and launched by the in-process governed
 > `McpRuntime` as child processes over stdio (D3 — single spawn authority since 2026-08-29; kask
@@ -24,11 +24,11 @@ mds_categories: [composition, domain]
 >
 > **Hosting note (v0.32.2):** hKask runs in-process inside zed-kask. The standalone `kask mcp start
 > <id>` and `kask serve` CLI surfaces have been **deleted**. The `BUILT_IN_MCP_SERVERS` constant in
-> `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS` enumerates the 12 on-disk servers.
+> `kask/crates/kask_bridge/src/mcp_servers/catalog.rs` enumerates 13 built-ins: 12 workspace-built servers and one externally packaged executable (`ardia`).
 
 ## Server Catalog
 
-12 built-in MCP servers, **272 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all twelve auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:182-193@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`).
+12 workspace-built MCP servers carry **272 registered tools** across those servers (all rows reconciled against the live `tool_surface_pin!` tests — every workspace server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). One additional external built-in is listed below; its tool surface is discovered at runtime rather than counted in the workspace total. `KaskMcpSettings::default()` sets `load_default: true`, so all 13 built-ins auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs@BUILT_IN_MCP_SERVERS`).
 
 | Server | Crate | Purpose | Tools |
 |--------|-------|---------|------:|
@@ -45,6 +45,14 @@ mds_categories: [composition, domain]
 | [Scenarios](scenarios.md) | `kask/mcp-servers/hkask-mcp-scenarios` | Event-tree forecasting (Tetlock/Schwartz/Chermack) with prospective declaration, equity persistence, raw loss, EQM rationale scoring, and MCDA weighting | 28 |
 | [Wallet](wallet.md) | `kask/mcp-servers/hkask-mcp-wallet` | Cashu e-cash (CDK SQLCipher, NUT-04/05/07/08/09/11/12/13/19) + Lightning (editor-side NIP-47 NWC) with mandatory native GPUI spend approval, hard editor caps, and append-only audit ledger. Includes WoN settlement verification and approval. Refused on private threads | 11 |
 
+### External built-in executables
+
+| Server | Executable and launch | Purpose | Tool-surface evidence |
+|--------|----------------------|---------|-----------------------|
+| Ardia | `ardia` on `PATH`, launched as `ardia mcp`; `ARDIA_DATA_DIR` targets the shared embedded profile | Browser profiles, persistent JavaScript REPL, and structured browse commands through Ardia's own browse daemon | The pinned upstream [`tools.ts`](https://github.com/ardia-browser/plugins/blob/207ff94264c81a9145e9fd9db26fc831aca06d38/plugins/cli/ts/src/mcp/tools.ts) defines `browser_profiles`, `browser_repl`, and `browser_act`; its separate `--read-only` variant substitutes `browser_read`. Installed-version parity, live discovery, and every recipe are **NOT RUN** in this change |
+
+The installer verifies external executables with `command -v`; it does not build, copy, strip, or execute them. `kask/scripts/build/mcp-servers-external.txt` reconciles this inventory with the canonical catalog, while the workspace tool-count arithmetic below remains limited to the 12 Rust workspace servers.
+
 ### Count verification (unified 2026-10-05; re-verified 2026-12-18)
 
 Every server pins its exact tool surface with the shared `tool_surface_pin!` macro (landed `ede1ba0ca8`, 2026-10-05): one macro call pins the exact tool count and the generated `TOOL_NAMES` set against the live router, so additions, drops, and same-count renames fail CI instead of degrading to tool-not-found. `kask/scripts/check-mcp-registration.sh` gates on the pin's presence for every server in `mcp-servers.txt` (CI: `.github/workflows/kask-invariants.yml`). Live pin sites: corpus 20 (`hkask_mcp_corpus.rs` → `tool_surface_is_exactly_20_registered_tools`), curator 18 (`hkask_mcp_curator.rs` → `tool_surface_is_exactly_18_registered_tools`), experimentation 10 (`hkask_mcp_experimentation.rs` → `tool_surface_is_exactly_10_registered_tools`), git-nostr 24 (`hkask_mcp_git_nostr.rs` → `tool_surface_is_exactly_24_registered_tools`), kata-kanban 29 (`hkask_mcp_kata_kanban.rs` → `tool_surface_is_exactly_29_registered_tools`), media 81 (`tool_surface_tests.rs` → `tool_surface_is_exactly_81_registered_tools`), nostr-blossom 3 (`hkask_mcp_nostr_blossom.rs` → `tool_surface_is_exactly_3_registered_tools`), nostr-client 31 (`hkask_mcp_nostr_client.rs` → `tool_surface_is_exactly_31_registered_tools`), nostr-relay 6 (`hkask_mcp_nostr_relay.rs` → `tool_surface_is_exactly_6_registered_tools`), research 11 (`hkask_mcp_research.rs` → `tool_surface_is_exactly_11_registered_tools`), scenarios 28 (`hkask_mcp_scenarios.rs` → `tool_surface_is_exactly_28_registered_tools`), wallet 11 (`hkask_mcp_wallet.rs` → `tool_surface_is_exactly_11_registered_tools`).
@@ -55,7 +63,7 @@ Arithmetic: `20 + 18 + 10 + 24 + 29 + 81 + 3 + 31 + 6 + 11 + 28 + 11 = 272`.
 
 ## Common Patterns
 
-All servers follow these patterns:
+All workspace-built servers follow these patterns (the external Ardia executable keeps its own upstream implementation and is launched through the same governed `McpRuntime`):
 
 1. **Bootstrap:** `main.rs` calls `<crate>::run()`, which calls `hkask_mcp_server::run_server(name, version, factory, credentials)`. The `factory: FnOnce(ServerContext) -> Result<S, McpError>` closure receives a `ServerContext` (no ambient authority — all deps injected) and constructs the server struct. There is no separate `bootstrap_mcp_server` / `MCPBootstrap` step; that API was removed along with the `HKASK_MCP_HOST` / userpod identity concept.
 2. **Identity:** `ServerContext.webid: WebID` is the sole agent-identity source, resolved in transport from `HKASK_WEBID` (or an anonymous fallback). The `mcp_server!` macro generates a struct with `pub webid: WebID` plus the caller's custom domain fields — and nothing else (no `userpod`, no `daemon` field; the daemon was deleted in the 2026-07-25 cleanup and `DaemonClient` / `record_via_daemon` / `RealMemoryPort` are no longer part of the server contract).
@@ -66,7 +74,9 @@ All servers follow these patterns:
 
 ## Testing standard
 
-Every MCP server MUST include **tool-behavior contract tests** that invoke tools through their public `Parameters<T>` seam (e.g. `server.fs_read(Parameters(FsReadRequest { ... }))`), covering at minimum: the happy path, invalid input, boundary/edge cases, and error-specificity. Helper-seam-only tests (testing `sandbox_path`/services/infrastructure in isolation) are necessary but **not sufficient** — a helper-seam-only suite cannot catch tool-contract bugs (slice-index panics on bad input, canonicalize-on-non-existent, silent no-ops, error-swallowing). The kata-kanban contract test suite is the exemplar pattern.
+Every workspace-built MCP server MUST include **tool-behavior contract tests** that invoke tools through their public `Parameters<T>` seam (e.g. `server.fs_read(Parameters(FsReadRequest { ... }))`), covering at minimum: the happy path, invalid input, boundary/edge cases, and error-specificity. Helper-seam-only tests (testing `sandbox_path`/services/infrastructure in isolation) are necessary but **not sufficient** — a helper-seam-only suite cannot catch tool-contract bugs (slice-index panics on bad input, canonicalize-on-non-existent, silent no-ops, error-swallowing). The kata-kanban contract test suite is the exemplar pattern.
+
+Externally packaged executables do not have a local Rust `Parameters<T>` seam. For Ardia, zed-kask pins the catalog entry, argv/env delivery, and fake-process launch/reconnect behavior; upstream owns the browser-tool implementation. Live Ardia discovery and tool-behavior acceptance remain **NOT RUN** rather than being claimed from those static checks.
 
 **Visibility step when adding a suite.** The `mcp_server!` macro generates `pub struct Server { pub field: Type, ... }` and `pub fn new(...)`, but a server's field types are `pub(crate)` by default — they are internal state, not composition surface (cross-crate composition is via library modules and the MCP tool surface, not via constructing `Server::new` in another crate). To construct the server in an external `tests/` crate, widen the field types (and any transitively-required types) to `pub`; narrow any `pub` method that would then expose a `pub(crate)` type to `pub(crate)`. This is the per-server enablement step already done for kata-kanban, scenarios, curator, and research; apply the same when bringing a new server onto the standard (the ramp-up allowlist emptied 2026-08-26 — `check-mcp-tool-tests.sh` now fails an untested server instead of allowlisting it).
 

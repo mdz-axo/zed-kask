@@ -96,12 +96,30 @@ pub async fn build_mcp_server_env_with_sweep(
     credentials_provider: &dyn credentials_provider::CredentialsProvider,
     inference_socket: Option<&str>,
     inference_timeout_secs: Option<u64>,
+    ardia_data_dir: Option<&std::path::Path>,
     sweep: &CredentialSweep,
     cx: &gpui::AsyncApp,
 ) -> hkask_types::ServerEnv {
     // 1. Config env: build, then filter per-server. `mcp_env()` is the full
     //    unfiltered map; the allowlist is what keeps unrelated config out.
     let mut env = filter_config_env_for_server(server_id, &settings.mcp_env());
+    if find_server(server_id).is_some_and(|server| server.config_env.contains(&"ARDIA_DATA_DIR")) {
+        match ardia_data_dir
+            .and_then(|path| path.to_str())
+            .filter(|path| !path.is_empty())
+        {
+            Some(path) => {
+                env.insert("ARDIA_DATA_DIR".to_string(), path.to_string());
+            }
+            None => {
+                tracing::warn!(
+                    target: "reg.mcp",
+                    server_id = %server_id,
+                    "Ardia MCP data directory is missing or not UTF-8; the child cannot be aimed at the embedded profile"
+                );
+            }
+        }
+    }
     if !env.contains_key("HKASK_WEBID")
         && let Some(webid) = default_server_webid(server_id)
     {
@@ -307,6 +325,7 @@ pub async fn build_mcp_server_env(
         credentials_provider,
         inference_socket,
         inference_timeout_secs,
+        None,
         &CredentialSweep::new(),
         cx,
     )

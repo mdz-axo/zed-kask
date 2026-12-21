@@ -50,6 +50,7 @@ thread_local! {
 struct Running {
     engine: Arc<linux::LinuxEngine>,
     host: Rc<host_loop::TableLoop>,
+    coordinator: RefCell<Option<Arc<AppCoordinator>>>,
 }
 
 #[cfg(target_os = "linux")]
@@ -63,6 +64,12 @@ impl Drop for Running {
     fn drop(&mut self) {
         #[cfg(target_os = "linux")]
         {
+            let coordinator = self.coordinator.borrow_mut().take();
+            if let Some(coordinator) = coordinator {
+                catch_cleanup_step("coordinator.stop_control_socket", || {
+                    coordinator.stop_control_socket();
+                });
+            }
             catch_cleanup_step("engine.stop", || self.engine.stop());
             catch_cleanup_step("cancel engine replies", || {
                 let cancelled = ardia_engine::abi::cancel_host_replies()
@@ -154,9 +161,17 @@ pub unsafe extern "C" fn ArdiaAppStartFailureText() -> *const c_char {
 }
 
 #[cfg(target_os = "linux")]
-fn start_coordinator(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
+fn start_coordinator(
+    cx: &mut gpui::App,
+    coordinator: &Arc<AppCoordinator>,
+    data_dir: std::path::PathBuf,
+) {
     let executor = cx.foreground_executor().clone();
     coordinator.attach_spawner(move |task| executor.spawn(task).detach());
+    coordinator.configure_control_socket(
+        data_dir.clone(),
+        Some(ardia_browser::control_socket_path(&data_dir)),
+    );
     coordinator.show_windows_before_tabs();
     coordinator.start();
 }
@@ -205,9 +220,10 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
     let running = Running {
         engine: engine.clone(),
         host,
+        coordinator: RefCell::new(None),
     };
 
-    let data_dir = paths::data_dir().join("ardia-browser");
+    let data_dir = ardia_browser::embedded_data_dir();
     std::fs::create_dir_all(&data_dir)?;
     if !engine.is_started() {
         engine.run_with_args(&LaunchOptions::new(&data_dir).to_args())?;
@@ -228,10 +244,11 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
         store,
         engine_for_ui.clone(),
         CoordinatorConfig {
-            data_dir: Some(data_dir),
+            data_dir: Some(data_dir.clone()),
             ..CoordinatorConfig::default()
         },
     );
+    *running.coordinator.borrow_mut() = Some(coordinator.clone());
     let (wakes_tx, wakes_rx) = futures::channel::mpsc::unbounded();
     // Coalesce wake storms: one pending token is enough to make the pump
     // observe all work the coordinator has queued. The flag is cleared before
@@ -257,7 +274,7 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
     zed::run_hosted(app, browser, startup);
     let mut wakes_rx = wakes_rx;
     let hosted = zed::with_hosted_app(move |cx| {
-        start_coordinator(cx, &coordinator_for_start);
+        start_coordinator(cx, &coordinator_for_start, data_dir);
         cx.spawn(async move |cx| {
             use futures::StreamExt as _;
             while wakes_rx.next().await.is_some() {

@@ -2669,7 +2669,10 @@ pub fn run(hosted: bool) {
                     // `HKASK_DB_PASSPHRASE` alone was read once per server).
                     let credential_sweep = kask_bridge::CredentialSweep::new();
                     for server_id in &servers_to_start_clone {
-                        let binary = format!("hkask-mcp-{server_id}");
+                        let server = kask_bridge::BUILT_IN_MCP_SERVERS
+                            .iter()
+                            .find(|server| server.id == server_id.as_str())
+                            .expect("startup server IDs come from the canonical catalog");
                         let mcp_env = kask_server_env(server_id, &credential_sweep, cx).await;
                         // Record the env baseline BEFORE starting so the
                         // settings-change restart observer can diff against it
@@ -2686,7 +2689,12 @@ pub fn run(hosted: bool) {
                         gpui_tokio::Tokio::spawn(cx, async move {
 
                             match runtime
-                                .start_server_with_env(&server_id_owned, &binary, mcp_env)
+                                .start_server_with_env_and_args(
+                                    &server_id_owned,
+                                    server.binary,
+                                    server.args,
+                                    mcp_env,
+                                )
                                 .await
                             {
                                 Ok(()) => log::info!(
@@ -3912,12 +3920,14 @@ async fn kask_server_env(
 ) -> hkask_types::ServerEnv {
     let settings = cx.update(|cx| kask_bridge::KaskSettings::get_global(cx).clone());
     let credentials_provider = cx.update(|cx| zed_credentials_provider::global(cx));
+    let ardia_data_dir = (server_id == "ardia").then(ardia_browser::embedded_data_dir);
     kask_bridge::build_mcp_server_env_with_sweep(
         server_id,
         &settings,
         credentials_provider.as_ref(),
         kask_bridge::get_inference_socket_path().as_deref(),
         kask_bridge::get_inference_timeout_secs(),
+        ardia_data_dir.as_deref(),
         sweep,
         cx,
     )
@@ -4039,13 +4049,25 @@ fn sync_kask_mcp_runtime_servers(
         // — no foreground guard held across awaits (the `.rules` "background_
         // spawn of tokio-dependent futures" pattern).
         let mut to_stop: Vec<&'static str> = Vec::new();
-        let mut to_start: Vec<(&'static str, String, hkask_types::ServerEnv)> = Vec::new();
-        let mut to_restart: Vec<(&'static str, String, hkask_types::ServerEnv)> = Vec::new();
+        let mut to_start: Vec<(
+            &'static str,
+            &'static kask_bridge::BuiltinMcpServer,
+            hkask_types::ServerEnv,
+        )> = Vec::new();
+        let mut to_restart: Vec<(
+            &'static str,
+            &'static kask_bridge::BuiltinMcpServer,
+            hkask_types::ServerEnv,
+        )> = Vec::new();
         // zed-kask: hang-audit Pr3 — one sweep per restart pass, so a
         // credential shared across servers costs one keychain read here;
         // the NEXT observer pass re-reads fresh (the nudge contract).
         let credential_sweep = kask_bridge::CredentialSweep::new();
         for (server_id, loaded) in load_states {
+            let server = kask_bridge::BUILT_IN_MCP_SERVERS
+                .iter()
+                .find(|server| server.id == server_id)
+                .expect("load states come from the canonical catalog");
             let env = kask_server_env(server_id, &credential_sweep, cx).await;
             let previous = last_env
                 .lock()
@@ -4088,7 +4110,7 @@ fn sync_kask_mcp_runtime_servers(
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .insert(server_id.to_string(), env.clone());
-                        to_restart.push((server_id, format!("hkask-mcp-{server_id}"), env));
+                        to_restart.push((server_id, server, env));
                     }
                 }
                 None => {
@@ -4110,7 +4132,7 @@ fn sync_kask_mcp_runtime_servers(
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .insert(server_id.to_string(), env.clone());
-                        to_start.push((server_id, format!("hkask-mcp-{server_id}"), env));
+                        to_start.push((server_id, server, env));
                     }
                 }
             }
@@ -4136,12 +4158,17 @@ fn sync_kask_mcp_runtime_servers(
                     "Kask MCP server '{server_id}' unloaded by settings — stopped (McpRuntime)"
                 );
             }
-            for (server_id, binary, env) in to_start {
+            for (server_id, server, env) in to_start {
                 // Discovery publishes metadata. Starting an already-live server
                 // is a no-op; concurrent starts converge on one connection.
 
                 match runtime
-                    .start_server_with_env(server_id, &binary, env.clone())
+                    .start_server_with_env_and_args(
+                        server_id,
+                        server.binary,
+                        server.args,
+                        env.clone(),
+                    )
                     .await
                 {
                     Ok(()) => {
@@ -4176,10 +4203,15 @@ fn sync_kask_mcp_runtime_servers(
                     }
                 }
             }
-            for (server_id, binary, env) in to_restart {
+            for (server_id, server, env) in to_restart {
                 runtime.stop_server(server_id).await;
                 match runtime
-                    .start_server_with_env(server_id, &binary, env.clone())
+                    .start_server_with_env_and_args(
+                        server_id,
+                        server.binary,
+                        server.args,
+                        env.clone(),
+                    )
                     .await
                 {
                     Ok(()) => {
@@ -6216,10 +6248,7 @@ mod tests {
         let source = include_str!("main.rs");
         let branch_needle = concat!("} else if previous != e", "nv {");
         let insert_needle = concat!(".insert(server_id.to_string(), env", ".clone())");
-        let push_needle = concat!(
-            "to_restart.push((server_id, format!(\"hkask-mcp-{server",
-            "_id}\"), env))"
-        );
+        let push_needle = concat!("to_restart.push((server_id, ser", "ver, env))");
         let branch = source
             .find(branch_needle)
             .expect("env-changed restart branch");

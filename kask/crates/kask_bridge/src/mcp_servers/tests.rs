@@ -31,6 +31,49 @@ fn experimentation_registration_entry_is_pinned() {
     assert_eq!(server.config_env, expected_config);
 }
 
+#[test]
+fn ardia_registration_entry_is_pinned() {
+    let server = BUILT_IN_MCP_SERVERS
+        .iter()
+        .find(|server| server.id == "ardia")
+        .expect("ardia server registered");
+    assert_eq!(server.binary, "ardia");
+    assert_eq!(server.args, &["mcp"]);
+    assert!(server.credentials.is_empty());
+    assert_eq!(server.config_env, &["ARDIA_DATA_DIR"]);
+    assert!(
+        builtin_mcp_server_pairs()
+            .iter()
+            .any(|(id, description)| *id == "ardia" && *description == server.description),
+        "Settings → Kask → MCP Servers derives its rows from this catalog"
+    );
+    let settings = crate::KaskSettings::default();
+    assert!(
+        settings.mcp.load_default && *settings.mcp.overrides.get("ardia").unwrap_or(&true),
+        "ardia follows the default-on built-in policy"
+    );
+}
+
+#[tokio::test]
+async fn ardia_env_targets_the_embedded_profile() {
+    let _guard = ENV_TEST_LOCK.lock().await;
+    let settings = crate::KaskSettings::default();
+    let provider = FakeCredentialsProvider::default();
+    let cx = gpui::TestAppContext::single().to_async();
+    let env = build_mcp_server_env_with_sweep(
+        "ardia",
+        &settings,
+        &provider,
+        None,
+        None,
+        Some(std::path::Path::new("/tmp/ardia profile")),
+        &CredentialSweep::new(),
+        &cx,
+    )
+    .await;
+    assert_eq!(env.get("ARDIA_DATA_DIR"), Some("/tmp/ardia profile"));
+}
+
 /// P12 attribution: every built-in MCP server except `curator` (which uses
 /// `HKASK_CURATOR_WEBID` via `mcp_env()`) and `kata-kanban` (which shares
 /// `WebID::anonymous()` with `GoalHost`, pinned by D58) gets a distinct,
@@ -1799,9 +1842,10 @@ async fn credential_sweep_reads_each_url_once_per_sweep() {
         .install();
     let cx = gpui::TestAppContext::single().to_async();
     let sweep = CredentialSweep::new();
-    let curator =
-        build_mcp_server_env_with_sweep("curator", &settings, &provider, None, None, &sweep, &cx)
-            .await;
+    let curator = build_mcp_server_env_with_sweep(
+        "curator", &settings, &provider, None, None, None, &sweep, &cx,
+    )
+    .await;
     assert_eq!(
         curator.get("HKASK_DB_PASSPHRASE"),
         Some("keychain-secret-passphrase")
@@ -1817,6 +1861,7 @@ async fn credential_sweep_reads_each_url_once_per_sweep() {
         "kata-kanban",
         &settings,
         &provider,
+        None,
         None,
         None,
         &sweep,
@@ -1835,9 +1880,10 @@ async fn credential_sweep_reads_each_url_once_per_sweep() {
         .with_secret(&passphrase_url, b"rotated-secret-passphrase")
         .install();
     let fresh = CredentialSweep::new();
-    let curator_rotated =
-        build_mcp_server_env_with_sweep("curator", &settings, &provider, None, None, &fresh, &cx)
-            .await;
+    let curator_rotated = build_mcp_server_env_with_sweep(
+        "curator", &settings, &provider, None, None, None, &fresh, &cx,
+    )
+    .await;
     assert_eq!(
         curator_rotated.get("HKASK_DB_PASSPHRASE"),
         Some("rotated-secret-passphrase"),
