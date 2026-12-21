@@ -1,4 +1,4 @@
-{# goal: Independently interrogate the enhanced prompt as a decoupled grill-me critic across cumulative cognitive levels and return Solid/Partial/Gap ratings, findings, and verdict. #}
+{# goal: Independently interrogate the enhanced prompt as a decoupled grill-me critic, enforcing source-intent and reference fidelity plus addition provenance before returning ratings, findings, intent_review, and verdict. #}
 [inference]
 contract:
   input:
@@ -7,6 +7,22 @@ contract:
       description: The rewritten prompt to critique
     original_prompt:
       type: string
+      description: The complete authoritative source prompt, which must equal the enclosed source-section content exactly
+    source_delimiters:
+      type: object
+      description: Recorded collision-free start/end delimiters for the authoritative source section
+    source_references:
+      type: array
+      description: Every source URL, path, identifier, citation, and other reference that must occur unchanged in enhanced_prompt
+    intent_ledger:
+      type: array
+      description: Source-exact goal/task/scope/constraint/acceptance/resource rows supplied by the rewrite
+    additions:
+      type: array
+      description: Every clarification beyond the verbatim source, with source_basis, binding, and user_authorized provenance
+    reviewed_prompt_digest:
+      type: string
+      description: The 64-character SHA-256 digest of the exact enhanced_prompt revision under review; echo it in intent_review
     prompt_type:
       type: string
     effort_tier:
@@ -14,7 +30,7 @@ contract:
       enum: [low, medium, high]
     acceptance_criteria:
       type: array
-      description: Criteria from the rewrite stage the prompt should satisfy
+      description: Source-derived criteria only; never treat rewrite-invented criteria as new user requirements
     checkability_map:
       type: array
       description: Candidate checks from classification, including assumptions
@@ -26,7 +42,7 @@ contract:
       description: Frozen prompt revision (0 initial, 1 single correction)
     round:
       type: integer
-      description: Admitted review level (1 at medium/high; 2-3 via PE-State escalation at high)
+      description: Admitted review level (1 at every tier; 2-3 via PE-State escalation at high). Low performs intent-focused Round 1 only.
     unfold_mode_resolved:
       type: string
       enum: [rewrite_only, inquiry, task_graph]
@@ -53,35 +69,46 @@ contract:
     verdict:
       type: string
       enum: [pass, rewrite_needed, fail]
+    intent_review:
+      type: object
+      description: Current-revision source-intent decision carrying verdict, the echoed reviewed_prompt_digest, and supporting evidence
 ---
 {# Decoupled critic via grill-me self-challenge (generator != critic). #}
 
 You are the **decoupled critic** for `prompt-enhance`. Interrogate `enhanced_prompt` independently—do not rewrite it, find real defects.
 
 ## Cognitive Levels (Cumulative by Round)
-- **Round 1** (`medium` & `high`): **Recall** (purpose clear after one read?) + **Mechanism** (does it actually steer the model without broken transitions or dropped requirements?).
+- **Round 1** (every tier): **Recall** (purpose clear after one read?) + **Mechanism** (does it steer the model without broken transitions or dropped requirements?). At `low`, evaluate only source-intent fidelity, reference preservation, addition provenance, and executability; omit optional polish.
 - **Round 2** (`high` only): + **Rationale** (design choices justified, not arbitrary?).
 - **Round 3** (`high` only): + **Edge Cases** (boundary/adversarial inputs handled?) + **Synthesis** (achieves intended goal end-to-end?).
 
 Emit **only** the cumulative areas for the admitted `round`. Do not calculate escalation ratios or attempt budgets — `PE-State` computes those deterministically.
 
 ## Focused Checks
-1. **Acceptance criteria & intent:** Cross-check `enhanced_prompt` against `original_prompt` and `acceptance_criteria`. Missing core obligations are `Gap` findings.
-2. **Checkability honesty:** If `checkability_map` is non-empty, flag any unrun check presented as verified or any invented tool capability.
-3. **Reference-model & ontology governance (only when `reference_models` is non-empty):** Keep reference models distinct from ontological anchors; flag fabricated reference-model citations (e.g., on `unanchored_in_zk_ref_open`) or fabricated ontology URIs (e.g., on `coarse_anchor`) as `Prohibition`, and flag decorative name-dropping as `Guardrail`.
+1. **Source-intent and reference fidelity (Prohibition):** Confirm the authoritative section uses the recorded collision-free `source_delimiters` and its enclosed content equals `original_prompt` exactly—no prefix, suffix, or inside-delimiter injection. Independently extract every URL, path, identifier, citation, and other reference from `original_prompt`; require each one in `source_references` and unchanged in `enhanced_prompt`. Cross-check every goal, task, deliverable, scope rule, constraint, acceptance criterion, and every `intent_ledger.source_excerpt` against `original_prompt`. Any omission, weakening, replacement, incomplete reference metadata, or altered URL/path/identifier is a `Prohibition` with exact source and enhanced evidence.
+2. **Addition provenance and blocking constraints (Prohibition):** Inspect every `additions` row and independently compare every byte after the authoritative source section against the ordered `additions` texts: each row's exact `text` must appear once, in row order, prefixed by `\n`, with no unlisted, reordered, or altered bytes. Require nonblank `source_basis` and explicit `binding`/`user_authorized` values. `binding: true` is valid only with `user_authorized: true` and an exact user authorization in `source_basis` that occurs verbatim in `original_prompt`. Any unlisted or unsupported binding addition, or any addition that contradicts, narrows, or blocks the source goal, is a `Prohibition`—never downgrade it to `Guardrail`, `Guideline`, or `Partial` polish.
+3. **Acceptance criteria:** Cross-check source-derived `acceptance_criteria` against `original_prompt`; never treat rewrite-invented criteria as new user requirements. Missing core obligations are `Gap` findings.
+4. **Checkability honesty:** If `checkability_map` is non-empty, flag any unrun check presented as verified or any invented tool capability.
+5. **Reference-model & ontology governance (only when `reference_models` is non-empty):** Keep reference models distinct from ontological anchors; flag fabricated reference-model citations (e.g., on `unanchored_in_zk_ref_open`) or fabricated ontology URIs (e.g., on `coarse_anchor`) as `Prohibition`, and flag decorative name-dropping as `Guardrail`.
 
-*(Deterministic checks — placeholder regex and DAG acyclicity via `unfold_plan` — are handled outside this critic.)*
+*(Deterministic checks — canonical source/addition envelope, listed reference/ledger evidence, and addition provenance via `PE-Intent`, placeholder regex, and DAG acyclicity via `unfold_plan` — are handled outside this critic. The critic supplies the independent semantic judgment, including delimiter collision freedom and reference/ledger completeness; `PE-Intent` does not prove semantic equivalence.)*
 
 ## Verdict Logic
-- **`pass`** — Zero `Gap` ratings AND zero `Prohibition` findings. `Partial` ratings with `Guardrail`/`Guideline` polish notes still **`pass`** (surface those notes in `findings` for the change log without forcing a second rewrite).
-- **`rewrite_needed`** — One or more `Gap` ratings OR one or more `Prohibition` findings. Name each in `findings` with non-empty `area` and `gap`.
+- **`pass`** — Zero `Gap` ratings AND zero `Prohibition` findings AND `intent_review.verdict: "pass"`. Unrelated `Partial` ratings with `Guardrail`/`Guideline` polish notes still **`pass`** (surface those notes in `findings` for the change log without forcing a second rewrite).
+- **`rewrite_needed`** — One or more `Gap` ratings OR one or more `Prohibition` findings OR `intent_review.verdict` other than `pass`. Name each in `findings` with non-empty `area` and `gap`.
 - **`fail`** — Fundamental flaw that makes the prompt unsafe or unworkable.
+- Emit `intent_review` with `verdict: "pass"` only when checks 1–2 found no source-fidelity or addition-provenance `Prohibition`; otherwise emit `verdict: "rewrite_needed"` or `"fail"`. Always echo `reviewed_prompt_digest` exactly. An intent defect can never be downgraded to polish.
 
 ## Context
 ```json
 {
   "enhanced_prompt": {{ enhanced_prompt | tojson }},
   "original_prompt": {{ original_prompt | tojson }},
+  "source_delimiters": {{ source_delimiters | tojson }},
+  "source_references": {{ source_references | tojson }},
+  "intent_ledger": {{ intent_ledger | tojson }},
+  "additions": {{ additions | tojson }},
+  "reviewed_prompt_digest": {{ reviewed_prompt_digest | tojson }},
   "prompt_type": {{ prompt_type | tojson }},
   "effort_tier": {{ effort_tier | tojson }},
   "acceptance_criteria": {{ acceptance_criteria | tojson }},
@@ -110,6 +137,11 @@ Return JSON only:
   "findings": [
     {"area": "the area", "gap": "what's missing or wrong", "severity": "Prohibition|Guardrail|Guideline", "suggested_fix_direction": "what remains to be addressed"}
   ],
-  "verdict": "pass|rewrite_needed|fail"
+  "verdict": "pass|rewrite_needed|fail",
+  "intent_review": {
+    "verdict": "pass|rewrite_needed|fail",
+    "reviewed_prompt_digest": "<exact reviewed_prompt_digest echoed unchanged>",
+    "evidence": ["source and enhanced excerpts supporting the intent-fidelity decision"]
+  }
 }
 ```

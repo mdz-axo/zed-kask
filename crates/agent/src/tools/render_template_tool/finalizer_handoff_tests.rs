@@ -53,13 +53,19 @@ fn prompt_enhance_stage_outputs_all_have_a_reader() {
         "prompt-enhance/enhance-verify",
         json!({
             "enhanced_prompt": "e", "original_prompt": "p", "prompt_type": "coding",
+            "source_delimiters": {"start": "SOURCE REQUEST — AUTHORITATIVE", "end": "END SOURCE REQUEST"},
+            "source_references": [], "intent_ledger": [], "additions": [],
+            "reviewed_prompt_digest": "1111111111111111111111111111111111111111111111111111111111111111",
             "effort_tier": "high", "acceptance_criteria": [],
             "checkability_map": [], "attempt_id": 1, "reviewed_revision": 0, "round": 3
         }),
     )
     .expect("verify renders");
-    // The three keys PE-State reads from a completed attempt's outcome.
-    assert_eq!(output_keys(&verify), ["ratings", "findings", "verdict"]);
+    // PE-State reads the first three keys; PE-Intent reads intent_review.
+    assert_eq!(
+        output_keys(&verify),
+        ["ratings", "findings", "verdict", "intent_review"]
+    );
     for area in [
         "Recall",
         "Mechanism",
