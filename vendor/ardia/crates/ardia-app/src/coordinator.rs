@@ -1475,6 +1475,19 @@ impl AppCoordinator {
         std::mem::take(&mut *self.effects.lock())
     }
 
+    /// Takes a pending quit request while leaving unrelated effects queued in order.
+    pub fn take_quit_effect(&self) -> bool {
+        let mut effects = self.effects.lock();
+        let Some(index) = effects
+            .iter()
+            .position(|effect| *effect == ShellEffect::Quit)
+        else {
+            return false;
+        };
+        effects.remove(index);
+        true
+    }
+
     /// Takes only requests that open or focus the native settings window.
     ///
     /// Unrelated effects remain queued in their original order.

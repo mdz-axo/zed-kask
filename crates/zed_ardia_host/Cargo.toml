@@ -27,3 +27,6 @@ futures.workspace = true
 log.workspace = true
 serde_json.workspace = true
 zed.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

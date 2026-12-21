@@ -177,8 +177,23 @@ fn start_coordinator(
 }
 
 #[cfg(target_os = "linux")]
+fn route_quit_effect(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) -> bool {
+    if coordinator.take_quit_effect() {
+        // External quit shares the window-close path so core and MCP observers
+        // run before the owned engine is asked to stop.
+        cx.quit();
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn pump_coordinator(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
     let report = coordinator.pump();
+    if route_quit_effect(cx, coordinator) {
+        return;
+    }
     let mut settings_popup = SETTINGS_POPUP.with(|popup| std::mem::take(&mut *popup.borrow_mut()));
     ardia_browser::pump_settings_open_effects(cx, coordinator, &mut settings_popup);
     SETTINGS_POPUP.with(|popup| *popup.borrow_mut() = settings_popup);
@@ -359,6 +374,51 @@ fn tear_down() {
 mod tests {
     use super::*;
     use ardia_engine::mock::{MockBrowserEngine, MockCall};
+
+    fn test_coordinator(name: &str) -> (std::path::PathBuf, Arc<AppCoordinator>) {
+        let data_dir =
+            std::env::temp_dir().join(format!("zed-ardia-host-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).expect("create coordinator test profile");
+        let (store, _) = BrowserStore::open(DataDir::new(&data_dir), LoadOptions::default())
+            .expect("open coordinator test store");
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let coordinator = AppCoordinator::new(
+            Arc::new(store),
+            engine,
+            CoordinatorConfig {
+                data_dir: Some(data_dir.clone()),
+                ..CoordinatorConfig::default()
+            },
+        );
+        (data_dir, coordinator)
+    }
+
+    #[gpui::test]
+    fn quit_effect_is_taken_without_draining_other_effects(cx: &mut gpui::TestAppContext) {
+        let (data_dir, coordinator) = test_coordinator("quit-route");
+        coordinator.start();
+        coordinator.pump();
+        drop(coordinator.take_effects());
+        coordinator
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: Some("https://example.com".into()),
+                frame: None,
+            })
+            .expect("open unrelated browser effect");
+        coordinator.quit_now();
+
+        cx.update(|cx| {
+            assert!(route_quit_effect(cx, &coordinator));
+            assert!(!route_quit_effect(cx, &coordinator));
+        });
+        let remaining = coordinator.take_effects();
+        assert!(!remaining.contains(&ardia_app::coordinator::ShellEffect::Quit));
+        assert!(!remaining.is_empty(), "unrelated effects were drained");
+        std::fs::remove_dir_all(data_dir).expect("remove coordinator test profile");
+    }
 
     #[test]
     fn engine_quit_callback_requests_the_owned_engine_to_quit() {
