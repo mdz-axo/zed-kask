@@ -1919,7 +1919,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "test_double",
         aliases: &["test doubles", "boundary fake", "mock object"],
         identity: "a stand-in object (dummy, stub, spy, mock, or fake) substituted only at external system boundaries via trait injection while keeping internal collaborators real",
-        definition: "Gerard Meszaros, xUnit Test Patterns: Refactoring Test Code (Addison-Wesley, 2007): classifies stand-in objects used in automated tests (Dummy, Stub, Spy, Mock, Fake). In zed-kask, test doubles are restricted to external system boundaries (HTTP providers, clock, randomness) injected via ports (InferencePort, ToolPort), never internal domain modules or capability-stripped server constructors. In zed-kask it grounds tdd's Mocking rules.",
+        definition: "Gerard Meszaros, xUnit Test Patterns: Refactoring Test Code (Addison-Wesley, 2007): classifies stand-in objects used in automated tests (Dummy, Stub, Spy, Mock, Fake). In zed-kask, test doubles are restricted to external system boundaries (HTTP providers, clock, randomness) injected via ports (InferencePort, MemoryPort), never internal domain modules or capability-stripped server constructors. In zed-kask it grounds tdd's Mocking rules.",
         constituents: &["test_harness", "test_driven_development", "system boundary"],
         authority: "operator ruling 2026-10-14 (Cohort 9 skill-corpus audit); Meszaros, xUnit Test Patterns (2007)",
     },
