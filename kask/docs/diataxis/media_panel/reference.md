@@ -378,7 +378,7 @@ screen share on open; the header toggle restores it in one click (:2488).
   `crates/media_panel/src/media_viewer/wire.rs:1542`), speaker
   labels, highlight overlays, and cut line-through marks. The sub-surface's
   media body is the RECORDING's (`workspace_media_body`,
-  `crates/media_panel/src/media_viewer/transcript.rs:2880`):
+  `crates/media_panel/src/media_viewer/transcript.rs:2795`:
   a transcript linked to a live gallery recording renders the recording's
   asset body — a video-keyed transcript plays the video; an unlinked
   transcript falls to its stored media path, keeping the transcript and
