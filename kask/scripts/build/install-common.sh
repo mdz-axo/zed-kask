@@ -841,6 +841,100 @@ remove_mcp_server_settings() {
     fi
 }
 
+# Accept only a direct, already-canonical parent. Symlinked and .. parents
+# fail closed for this legacy cleanup rather than being treated as aliases.
+kask_legacy_direct_parent() {
+    local root="${1%/}" path="$2" parent canonical_root canonical_parent
+    [ -n "$root" ] || root='/'
+    parent=$(dirname -- "$path") || return 1
+    [ "$parent" = "$root" ] || return 1
+    canonical_root=$(readlink -m -- "$root") || return 1
+    canonical_parent=$(readlink -m -- "$parent") || return 1
+    [ "$canonical_root" = "$root" ] && [ "$canonical_parent" = "$parent" ]
+}
+
+# Legacy ownership uses a local-installer trust boundary, not cryptographic
+# attestation: a regular non-symlink manifest in canonical BIN_DIR, owned by
+# the current UID and not group/other-writable, with exact canonical-path and
+# SHA-256 membership. Same-UID forgery remains possible. Go metadata is only
+# supplementary. Current install.sh emits no legacy entries, so those
+# installations fail closed and retain stale helpers with a warning.
+kask_legacy_go_helper_owned() {
+    local file="$1" tool="$2" root="$3"
+    local bin_root manifest manifest_canonical canonical_path
+    local key_prefix manifest_hash actual_hash build_info
+    local stat_line manifest_uid manifest_mode current_uid
+    [ -n "$root" ] || return 1
+    [ -f "$file" ] && [ ! -L "$file" ] || return 1
+    kask_legacy_direct_parent "$root" "$file" || return 1
+    canonical_path=$(readlink -m -- "$file") || return 1
+    [ "$canonical_path" = "$file" ] || return 1
+
+    kask_legacy_direct_parent "$BIN_DIR" "$BIN_DIR/.zed-kask-build-info" || return 1
+    bin_root=$(readlink -m -- "$BIN_DIR") || return 1
+    manifest="$bin_root/.zed-kask-build-info"
+    kask_legacy_direct_parent "$bin_root" "$manifest" || return 1
+    [ -f "$manifest" ] && [ ! -L "$manifest" ] || return 1
+    manifest_canonical=$(readlink -m -- "$manifest") || return 1
+    [ "$manifest_canonical" = "$manifest" ] || return 1
+
+    if ! stat_line=$(stat -c '%u %f' -- "$manifest" 2>/dev/null); then
+        return 1
+    fi
+    manifest_uid=${stat_line%% *}
+    manifest_mode=${stat_line##* }
+    current_uid=$(id -u) || return 1
+    case "$manifest_uid" in ''|*[!0-9]*) return 1 ;; esac
+    case "$manifest_mode" in ''|*[!0-9A-Fa-f]*) return 1 ;; esac
+    case "$current_uid" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$manifest_uid" = "$current_uid" ] || return 1
+    if (( (16#$manifest_mode & 8#22) != 0 )); then
+        return 1
+    fi
+
+    case "$tool" in
+        git-nostr) key_prefix='legacy_go_git_nostr' ;;
+        git-remote-nostr) key_prefix='legacy_go_git_remote_nostr' ;;
+        *) return 1 ;;
+    esac
+    if ! manifest_hash=$(awk -F= \
+        -v path_key="${key_prefix}_path" \
+        -v hash_key="${key_prefix}_sha256" \
+        -v expected_path="$canonical_path" '
+        BEGIN { path_match = 1; hash_valid = 1 }
+        $1 == path_key {
+            path_count++
+            if (substr($0, index($0, "=") + 1) != expected_path) path_match = 0
+        }
+        $1 == hash_key {
+            hash_count++
+            hash = substr($0, index($0, "=") + 1)
+            if (length(hash) != 64 || hash !~ /^[0-9A-Fa-f]+$/) hash_valid = 0
+        }
+        END {
+            if (path_count != 1 || hash_count != 1 || !path_match || !hash_valid) exit 1
+            print tolower(hash)
+        }
+    ' "$manifest"); then
+        return 1
+    fi
+    if ! actual_hash=$(sha256sum "$file"); then
+        return 1
+    fi
+    actual_hash=${actual_hash%% *}
+    [ "$manifest_hash" = "$actual_hash" ] || return 1
+
+    if ! build_info=$(go version -m "$file" 2>/dev/null); then
+        return 1
+    fi
+    awk -v expected_path="git-nostr.dev/cmd/$tool" \
+        -v expected_revision='v0.0.0-20261210143758-30c761c46e60' '
+        $1 == "path" && $2 == expected_path { path_ok = 1 }
+        $1 == "mod" && $2 == "git-nostr.dev" && $3 == expected_revision { mod_ok = 1 }
+        END { exit !(path_ok && mod_ok) }
+    ' <<<"$build_info"
+}
+
 # uninstall_hkask — remove everything install.sh deploys.
 #
 # Lives in the shared helpers file (not install.sh) so it is in scope when
@@ -904,38 +998,154 @@ uninstall_hkask() {
             rm -f "$BIN_DIR/$server"
         fi
     done
-    # Legacy Go Git-Nostr helpers (pre-Rust-native installs). The rejected
-    # Go toolchain installed `git-nostr`/`git-remote-nostr` into the Go bin
-    # dir and symlinked them into $BIN_DIR; the Rust-native implementation
-    # replaced them, so uninstall must clear both or the old binaries stay
-    # on PATH. Only these two names are touched — other Go tools in the
-    # same directory (goimports, gopls, ...) are the user's.
+    # Legacy Go Git-Nostr helpers (pre-Rust-native installs). Every manifest,
+    # candidate, and proof target must have a direct canonical parent. Regular
+    # targets are removed through that validated canonical proof_path. BIN_DIR
+    # links and GOBIN targets are validated as a pair; dangling, invalid, or
+    # aliased links are preserved with warnings, while direct-file pairs unlink
+    # the link first so cleanup cannot create a dangling link. Validation and rm are separate
+    # operations: same-UID rename/symlink races and manifest forgery remain
+    # residual local-installer risks, not cryptographic guarantees. Current
+    # install.sh writes no legacy entries, so existing installations fail closed.
     local go_bin="${GOBIN:-${GOPATH:-$HOME/go}/bin}"
     go_bin="${go_bin%%:*}"
-    local legacy
+    local bin_root go_root manifest roots_ok legacy_preserved
+    local legacy bin_candidate go_candidate proof_path target
+    roots_ok=true
+    if ! bin_root=$(readlink -m -- "$BIN_DIR"); then roots_ok=false; fi
+    if ! go_root=$(readlink -m -- "$go_bin"); then roots_ok=false; fi
+    manifest="$BIN_DIR/.zed-kask-build-info"
+    if [ "$roots_ok" = true ]; then manifest="$bin_root/.zed-kask-build-info"; fi
+    legacy_preserved=false
+    if [ "$roots_ok" != true ]; then legacy_preserved=true; fi
+
     for legacy in git-nostr git-remote-nostr; do
-        if [ -L "$BIN_DIR/$legacy" ] || [ -f "$BIN_DIR/$legacy" ]; then
-            if rm -f "$BIN_DIR/$legacy" 2>/dev/null; then
-                log "Removed legacy Go helper: $BIN_DIR/$legacy"
-            else
-                log_warning "Could not remove $BIN_DIR/$legacy (continuing)"
+        bin_candidate="$BIN_DIR/$legacy"
+        go_candidate="$go_bin/$legacy"
+        if [ "$roots_ok" != true ]; then
+            if [ -e "$bin_candidate" ] || [ -L "$bin_candidate" ]; then
+                log_warning "Keeping unverified legacy Go helper: $bin_candidate"
             fi
+            if [ -e "$go_candidate" ] || [ -L "$go_candidate" ]; then
+                log_warning "Keeping unverified legacy Go helper: $go_candidate"
+            fi
+            continue
         fi
-        if [ -f "$go_bin/$legacy" ]; then
-            if rm -f "$go_bin/$legacy" 2>/dev/null; then
-                log "Removed legacy Go helper: $go_bin/$legacy"
-            else
-                log_warning "Could not remove $go_bin/$legacy (continuing)"
+
+        if [ -L "$bin_candidate" ]; then
+            # Validate the link and its target before removing either one.
+            if ! kask_legacy_direct_parent "$BIN_DIR" "$bin_candidate"; then
+                legacy_preserved=true
+                log_warning "Keeping unverified legacy Go helper: $bin_candidate"
+                if [ -e "$go_candidate" ] || [ -L "$go_candidate" ]; then
+                    log_warning "Keeping unverified legacy Go helper: $go_candidate"
+                fi
+                continue
             fi
+            if ! proof_path=$(readlink -m -- "$bin_candidate") \
+                || ! target=$(readlink -m -- "$go_candidate"); then
+                legacy_preserved=true
+                log_warning "Keeping unverified legacy Go helper: $bin_candidate"
+                log_warning "Keeping unverified legacy Go helper: $go_candidate"
+                continue
+            fi
+            if [ "$proof_path" != "$target" ] \
+                || ! kask_legacy_direct_parent "$go_bin" "$proof_path" \
+                || [ ! -f "$go_candidate" ] || [ -L "$go_candidate" ] \
+                || [ ! -f "$proof_path" ] || [ -L "$proof_path" ]; then
+                legacy_preserved=true
+                log_warning "Keeping unverified legacy Go helper: $bin_candidate"
+                log_warning "Keeping unverified legacy Go helper: $go_candidate"
+                continue
+            fi
+            if ! kask_legacy_go_helper_owned "$proof_path" "$legacy" "$go_root"; then
+                legacy_preserved=true
+                log_warning "Keeping unverified legacy Go helper: $bin_candidate"
+                log_warning "Keeping unverified legacy Go helper: $go_candidate"
+                continue
+            fi
+            if ! rm -f -- "$bin_candidate" 2>/dev/null; then
+                legacy_preserved=true
+                log_warning "Could not remove $bin_candidate (continuing)"
+                log_warning "Keeping unverified legacy Go helper: $go_candidate"
+                continue
+            fi
+            if rm -f -- "$proof_path" 2>/dev/null; then
+                log "Removed legacy Go helper: $bin_candidate"
+                log "Removed legacy Go helper: $proof_path"
+            else
+                legacy_preserved=true
+                log_warning "Could not remove $proof_path (continuing)"
+            fi
+            continue
+        fi
+
+        if [ -f "$bin_candidate" ]; then
+            if ! kask_legacy_direct_parent "$BIN_DIR" "$bin_candidate"; then
+                legacy_preserved=true
+                log_warning "Keeping unverified legacy Go helper: $bin_candidate"
+            else
+                proof_path=$(readlink -m -- "$bin_candidate") || proof_path=''
+                if [ -z "$proof_path" ] || [ "$proof_path" != "$bin_candidate" ]; then
+                    legacy_preserved=true
+                    log_warning "Keeping unverified legacy Go helper: $bin_candidate"
+                elif ! kask_legacy_go_helper_owned "$proof_path" "$legacy" "$bin_root"; then
+                    legacy_preserved=true
+                    log_warning "Keeping unverified legacy Go helper: $bin_candidate"
+                elif rm -f -- "$proof_path" 2>/dev/null; then
+                    log "Removed legacy Go helper: $proof_path"
+                else
+                    legacy_preserved=true
+                    log_warning "Could not remove $proof_path (continuing)"
+                fi
+            fi
+        elif [ -e "$bin_candidate" ]; then
+            legacy_preserved=true
+            log_warning "Keeping unverified legacy Go helper: $bin_candidate"
+        fi
+
+        if [ -L "$go_candidate" ]; then
+            legacy_preserved=true
+            log_warning "Keeping unverified legacy Go helper: $go_candidate"
+        elif [ -f "$go_candidate" ]; then
+            if ! kask_legacy_direct_parent "$go_bin" "$go_candidate"; then
+                legacy_preserved=true
+                log_warning "Keeping unverified legacy Go helper: $go_candidate"
+            else
+                proof_path=$(readlink -m -- "$go_candidate") || proof_path=''
+                if [ -z "$proof_path" ] || [ "$proof_path" != "$go_candidate" ]; then
+                    legacy_preserved=true
+                    log_warning "Keeping unverified legacy Go helper: $go_candidate"
+                elif ! kask_legacy_go_helper_owned "$proof_path" "$legacy" "$go_root"; then
+                    legacy_preserved=true
+                    log_warning "Keeping unverified legacy Go helper: $go_candidate"
+                elif rm -f -- "$proof_path" 2>/dev/null; then
+                    log "Removed legacy Go helper: $proof_path"
+                else
+                    legacy_preserved=true
+                    log_warning "Could not remove $proof_path (continuing)"
+                fi
+            fi
+        elif [ -e "$go_candidate" ]; then
+            legacy_preserved=true
+            log_warning "Keeping unverified legacy Go helper: $go_candidate"
         fi
     done
-    # D46-2: the build-info stamp is installed alongside the binaries; it
-    # must not survive uninstall.
-    if [ -f "$BIN_DIR/.zed-kask-build-info" ]; then
-        if rm -f "$BIN_DIR/.zed-kask-build-info" 2>/dev/null; then
-            log "Removed $BIN_DIR/.zed-kask-build-info"
+
+    # D46-2 precedence: preservation wins. Remove the build-info manifest only
+    # when no legacy helper was preserved; otherwise retain the evidence with a
+    # warning so invalid ownership proof is not destroyed.
+    if [ -e "$manifest" ] || [ -L "$manifest" ]; then
+        if [ "$legacy_preserved" = true ]; then
+            log_warning "Keeping manifest because legacy helpers were preserved as unverified: $manifest"
+        elif [ -f "$manifest" ] && [ ! -L "$manifest" ]; then
+            if rm -f -- "$manifest" 2>/dev/null; then
+                log "Removed $manifest"
+            else
+                log_warning "Could not remove $manifest (continuing)"
+            fi
         else
-            log_warning "Could not remove $BIN_DIR/.zed-kask-build-info (continuing)"
+            log_warning "Keeping unverified manifest: $manifest"
         fi
     fi
     log "Removed MCP server binaries"

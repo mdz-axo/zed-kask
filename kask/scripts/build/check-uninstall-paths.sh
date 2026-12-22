@@ -75,6 +75,50 @@ INSTALL_DIR="$install_prefix"
 # plain `rm -f` on the writable sandbox SYSTEM_BIN.
 sudo() { return 1; }
 
+# Supply the legacy installer's recorded Go build identity only for seeded
+# kask-owned fixtures. R-07 marks an independent file as unverified; all
+# filesystem operations still use the real temporary sandbox.
+go() {
+    if [ "${1:-}" = "version" ] && [ "${2:-}" = "-m" ]; then
+        local file="${3:-}" tool
+        [ "$file" != "${UNVERIFIED_GO_HELPER:-}" ] || return 1
+        tool="${file##*/}"
+        case "$tool" in
+            git-nostr|git-remote-nostr)
+                printf '%s\n' "$file: go1.27.4" \
+                    $'\tpath\tgit-nostr.dev/cmd/'"$tool" \
+                    $'\tmod\tgit-nostr.dev\tv0.0.0-20261210143758-30c761c46e60'
+                return 0
+                ;;
+        esac
+        return 1
+    fi
+    command go "$@"
+}
+
+# Write installer-shaped ownership entries for targets under the supplied root.
+# The production reader must independently validate canonical path and hash.
+write_legacy_manifest() {
+    local root="$1"
+    shift
+    local tool key canonical hash
+    rm -f "$BIN_DIR/.zed-kask-build-info"
+    printf 'commit=fixture\n' > "$BIN_DIR/.zed-kask-build-info"
+    for tool in "$@"; do
+        case "$tool" in
+            git-nostr) key='legacy_go_git_nostr' ;;
+            git-remote-nostr) key='legacy_go_git_remote_nostr' ;;
+            *) return 1 ;;
+        esac
+        canonical=$(readlink -m -- "$root/$tool")
+        hash=$(sha256sum "$root/$tool")
+        hash=${hash%% *}
+        printf '%s_path=%s\n%s_sha256=%s\n' \
+            "$key" "$canonical" "$key" "$hash" >> "$BIN_DIR/.zed-kask-build-info"
+    done
+    chmod 600 "$BIN_DIR/.zed-kask-build-info"
+}
+
 # --- (re)build the installed state ---------------------------------------
 seed_installed_state() {
     mkdir -p \
@@ -107,12 +151,15 @@ seed_installed_state() {
     # installer: binaries in the Go bin dir, symlinked into BIN_DIR.
     # `goimports` stands in for the user's unrelated Go tools, which
     # uninstall must never touch.
+    rm -rf "$fake_home/go/real"
     mkdir -p "$fake_home/go/bin"
+    rm -f "$fake_home/go/bin/git-nostr" "$fake_home/go/bin/git-remote-nostr"
     printf 'go helper\n' > "$fake_home/go/bin/git-nostr"
     printf 'go helper\n' > "$fake_home/go/bin/git-remote-nostr"
     printf 'unrelated go tool\n' > "$fake_home/go/bin/goimports"
     ln -sf "$fake_home/go/bin/git-nostr" "$BIN_DIR/git-nostr"
     ln -sf "$fake_home/go/bin/git-remote-nostr" "$BIN_DIR/git-remote-nostr"
+    write_legacy_manifest "$fake_home/go/bin" git-nostr git-remote-nostr
 }
 
 assert_legacy_go_helpers_removed() {
@@ -238,13 +285,15 @@ fi
 grep -q "cannot clean kask MCP entries" "$sandbox/remove.log" \
     || fail "the jq skip was not surfaced loudly"
 
-# --- Test 5: D46-2 build-info stamp is removed ---------------------------
+# --- Test 5: D46-2 stamp removal with no preserved legacy helpers --------
 seed_installed_state
+rm -f "$BIN_DIR/git-nostr" "$BIN_DIR/git-remote-nostr" \
+    "$fake_home/go/bin/git-nostr" "$fake_home/go/bin/git-remote-nostr"
 printf 'build\n' > "$BIN_DIR/.zed-kask-build-info"
 uninstall_hkask >"$sandbox/uninstall-buildinfo.log" 2>&1 \
     || { cat "$sandbox/uninstall-buildinfo.log"; fail "uninstall_hkask failed with a build-info stamp present"; }
 [ ! -e "$BIN_DIR/.zed-kask-build-info" ] \
-    || fail ".zed-kask-build-info survived uninstall (D46-2)"
+    || fail ".zed-kask-build-info survived uninstall with no preserved helpers (D46-2)"
 
 # --- Test 6: D7-3 symlinked settings.json is preserved -------------------
 seed_installed_state
@@ -535,6 +584,194 @@ user_kept=$(jq -r '.context_servers | has("user-custom")' \
     "$XDG_CONFIG_HOME/zed-kask/settings.json")
 [ "$user_kept" = "true" ] \
     || fail "user entry changed after enumeration failed"
+
+assert_r07_preserved() {
+    local context="$1" log="$2" disposition="$3" go_root="${4:-$fake_home/go/bin}"
+    local tool
+    for tool in git-nostr git-remote-nostr; do
+        [ -e "$BIN_DIR/$tool" ] || [ -L "$BIN_DIR/$tool" ] \
+            || fail "$context: BIN_DIR $tool was removed"
+        [ -e "$go_root/$tool" ] || [ -L "$go_root/$tool" ] \
+            || fail "$context: GOBIN $tool was removed"
+        grep -qF "Keeping unverified legacy Go helper: $BIN_DIR/$tool" "$log" \
+            || fail "$context: BIN_DIR $tool warning missing"
+        grep -qF "Keeping unverified legacy Go helper: $go_root/$tool" "$log" \
+            || fail "$context: GOBIN $tool warning missing"
+    done
+    case "$disposition" in
+        missing)
+            [ ! -e "$BIN_DIR/.zed-kask-build-info" ] && [ ! -L "$BIN_DIR/.zed-kask-build-info" ] \
+                || fail "$context: missing manifest did not stay absent"
+            ;;
+        preserved)
+            [ -f "$BIN_DIR/.zed-kask-build-info" ] && [ ! -L "$BIN_DIR/.zed-kask-build-info" ] \
+                || fail "$context: manifest was not preserved as a regular file"
+            grep -qF "Keeping manifest because legacy helpers were preserved as unverified: $BIN_DIR/.zed-kask-build-info" "$log" \
+                || fail "$context: manifest preservation warning missing"
+            ;;
+        symlink)
+            [ -L "$BIN_DIR/.zed-kask-build-info" ] \
+                || fail "$context: unverified manifest symlink was not preserved"
+            grep -qF "Keeping manifest because legacy helpers were preserved as unverified: $BIN_DIR/.zed-kask-build-info" "$log" \
+                || fail "$context: manifest preservation warning missing"
+            ;;
+        *)
+            fail "$context: unknown manifest disposition $disposition"
+            ;;
+    esac
+}
+
+# --- Test 15: R-07 symlink containment preserves both helpers -------------
+seed_installed_state
+mkdir -p "$sandbox/independent"
+for tool in git-nostr git-remote-nostr; do
+    printf 'independent %s\n' "$tool" > "$sandbox/independent/$tool"
+    printf 'independent Go bin %s\n' "$tool" > "$fake_home/go/bin/$tool"
+    ln -sf "$sandbox/independent/$tool" "$BIN_DIR/$tool"
+done
+log15="$sandbox/uninstall-r07.log"
+uninstall_hkask >"$log15" 2>&1 \
+    || { cat "$log15"; fail "uninstall_hkask failed in the R-07 containment fixture"; }
+assert_r07_preserved "R-07 symlink containment" "$log15" preserved
+
+# --- Test 16: identical Go metadata without manifest membership -----------
+seed_installed_state
+write_legacy_manifest "$fake_home/go/bin"
+for tool in git-nostr git-remote-nostr; do
+    printf 'independent identical metadata %s\n' "$tool" > "$fake_home/go/bin/$tool"
+done
+log16="$sandbox/uninstall-r07-identical.log"
+uninstall_hkask >"$log16" 2>&1 \
+    || { cat "$log16"; fail "uninstall_hkask failed in the identical-metadata fixture"; }
+assert_r07_preserved "R-07 identical metadata/no manifest" "$log16" preserved
+
+# --- Test 17: invalid manifest evidence always fails closed ----------------
+for evidence in missing malformed pathmismatch hashmismatch unverified parentescape groupwritable otherwritable; do
+    seed_installed_state
+    evidence_go_root="$fake_home/go/bin"
+    disposition=preserved
+    case "$evidence" in
+        missing)
+            rm -f "$BIN_DIR/.zed-kask-build-info"
+            disposition=missing
+            ;;
+        malformed)
+            sed -i -e 's/^legacy_go_git_nostr_sha256=.*/legacy_go_git_nostr_sha256=not-a-hash/' \
+                -e 's/^legacy_go_git_remote_nostr_sha256=.*/legacy_go_git_remote_nostr_sha256=not-a-hash/' \
+                "$BIN_DIR/.zed-kask-build-info"
+            ;;
+        pathmismatch)
+            sed -i -e "s|^legacy_go_git_nostr_path=.*|legacy_go_git_nostr_path=$sandbox/wrong-git-nostr|" \
+                -e "s|^legacy_go_git_remote_nostr_path=.*|legacy_go_git_remote_nostr_path=$sandbox/wrong-git-remote-nostr|" \
+                "$BIN_DIR/.zed-kask-build-info"
+            ;;
+        hashmismatch)
+            for tool in git-nostr git-remote-nostr; do
+                printf 'independent hash mismatch %s\n' "$tool" >> "$fake_home/go/bin/$tool"
+            done
+            ;;
+        unverified)
+            mv "$BIN_DIR/.zed-kask-build-info" "$sandbox/manifest-$evidence"
+            ln -s "$sandbox/manifest-$evidence" "$BIN_DIR/.zed-kask-build-info"
+            disposition=symlink
+            ;;
+        parentescape)
+            escape_root="$sandbox/parent-escape"
+            escape_gobin="$sandbox/parent-escape-gobin"
+            mkdir -p "$escape_root/go"
+            for tool in git-nostr git-remote-nostr; do
+                printf 'escaped %s\n' "$tool" > "$escape_root/go/$tool"
+                ln -sf "$escape_root/go/$tool" "$BIN_DIR/$tool"
+            done
+            ln -s "$escape_root/go" "$escape_gobin"
+            write_legacy_manifest "$escape_root/go" git-nostr git-remote-nostr
+            evidence_go_root="$escape_gobin"
+            ;;
+        groupwritable|otherwritable)
+            if ! stat -c '%u %f' -- "$BIN_DIR/.zed-kask-build-info" >/dev/null 2>&1 \
+                || ! id -u >/dev/null 2>&1; then
+                printf 'SKIP: %s manifest mode validation unsupported\n' "$evidence" >&2
+                continue
+            fi
+            if [ "$evidence" = groupwritable ]; then
+                chmod 664 "$BIN_DIR/.zed-kask-build-info"
+            else
+                chmod 646 "$BIN_DIR/.zed-kask-build-info"
+            fi
+            ;;
+    esac
+    log17="$sandbox/uninstall-r07-$evidence.log"
+    if [ "$evidence" = parentescape ]; then
+        GOBIN="$evidence_go_root" uninstall_hkask >"$log17" 2>&1 \
+            || { cat "$log17"; fail "uninstall_hkask failed for $evidence manifest evidence"; }
+    else
+        uninstall_hkask >"$log17" 2>&1 \
+            || { cat "$log17"; fail "uninstall_hkask failed for $evidence manifest evidence"; }
+    fi
+    assert_r07_preserved "R-07 $evidence manifest" "$log17" "$disposition" "$evidence_go_root"
+done
+
+# --- Test 18: aliased GOBIN links fail closed without dangling targets ------
+for tool in git-nostr git-remote-nostr; do
+    seed_installed_state
+    mkdir -p "$fake_home/go/real"
+    mv "$fake_home/go/bin/$tool" "$fake_home/go/real/$tool"
+    ln -s "$fake_home/go/real/$tool" "$fake_home/go/bin/$tool"
+    write_legacy_manifest "$fake_home/go/real" "$tool"
+    log18="$sandbox/uninstall-r07-alias-$tool.log"
+    uninstall_hkask >"$log18" 2>&1 \
+        || { cat "$log18"; fail "uninstall_hkask failed in the $tool alias fixture"; }
+    [ -L "$BIN_DIR/$tool" ] \
+        || fail "R-07 alias: BIN_DIR $tool link was removed"
+    [ -L "$fake_home/go/bin/$tool" ] \
+        || fail "R-07 alias: GOBIN $tool alias was removed"
+    [ -f "$fake_home/go/real/$tool" ] \
+        || fail "R-07 alias: target $tool was removed and left a dangling link"
+    [ -f "$BIN_DIR/.zed-kask-build-info" ] \
+        || fail "R-07 alias: manifest was not preserved"
+    grep -qF "Keeping unverified legacy Go helper: $BIN_DIR/$tool" "$log18" \
+        || fail "R-07 alias: BIN_DIR $tool warning missing"
+    grep -qF "Keeping unverified legacy Go helper: $fake_home/go/bin/$tool" "$log18" \
+        || fail "R-07 alias: GOBIN $tool warning missing"
+done
+
+# --- Test 19: valid manifest-backed removal control ------------------------
+seed_installed_state
+log18="$sandbox/uninstall-r07-valid.log"
+uninstall_hkask >"$log18" 2>&1 \
+    || { cat "$log18"; fail "uninstall_hkask failed in the valid manifest control"; }
+assert_legacy_go_helpers_removed "R-07 valid manifest control"
+[ ! -e "$BIN_DIR/.zed-kask-build-info" ] && [ ! -L "$BIN_DIR/.zed-kask-build-info" ] \
+    || fail "R-07: manifest survived although no helper was preserved"
+
+# --- Test 20: direct GOBIN regular-file removal control ---------------------
+seed_installed_state
+rm -f "$BIN_DIR/git-nostr" "$BIN_DIR/git-remote-nostr"
+log20="$sandbox/uninstall-r07-direct-gobin.log"
+uninstall_hkask >"$log20" 2>&1 \
+    || { cat "$log20"; fail "uninstall_hkask failed in the direct GOBIN control"; }
+[ ! -e "$fake_home/go/bin/git-nostr" ] \
+    || fail "R-07 direct GOBIN: git-nostr survived"
+[ ! -e "$fake_home/go/bin/git-remote-nostr" ] \
+    || fail "R-07 direct GOBIN: git-remote-nostr survived"
+[ ! -e "$BIN_DIR/.zed-kask-build-info" ] && [ ! -L "$BIN_DIR/.zed-kask-build-info" ] \
+    || fail "R-07 direct GOBIN: manifest survived"
+
+# --- Test 21: direct BIN_DIR regular-file removal control -------------------
+seed_installed_state
+for tool in git-nostr git-remote-nostr; do
+    mv "$fake_home/go/bin/$tool" "$BIN_DIR/$tool"
+done
+write_legacy_manifest "$BIN_DIR" git-nostr git-remote-nostr
+log21="$sandbox/uninstall-r07-direct-bindir.log"
+uninstall_hkask >"$log21" 2>&1 \
+    || { cat "$log21"; fail "uninstall_hkask failed in the direct BIN_DIR control"; }
+[ ! -e "$BIN_DIR/git-nostr" ] && [ ! -L "$BIN_DIR/git-nostr" ] \
+    || fail "R-07 direct BIN_DIR: git-nostr survived"
+[ ! -e "$BIN_DIR/git-remote-nostr" ] && [ ! -L "$BIN_DIR/git-remote-nostr" ] \
+    || fail "R-07 direct BIN_DIR: git-remote-nostr survived"
+[ ! -e "$BIN_DIR/.zed-kask-build-info" ] && [ ! -L "$BIN_DIR/.zed-kask-build-info" ] \
+    || fail "R-07 direct BIN_DIR: manifest survived"
 
 if [ "$errors" -gt 0 ]; then
     echo "REGRESSION: $errors uninstall path failure(s) detected." >&2
