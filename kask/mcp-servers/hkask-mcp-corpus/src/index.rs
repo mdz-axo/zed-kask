@@ -237,21 +237,12 @@ impl Drop for Publication {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum WarmMode {
-    /// Legacy direct callers/tests: warming is not budget-gated.
-    #[allow(dead_code)] // constructed only by the test-only `begin_durable`
-    Unbounded,
-    /// Durable operation: the whole publication was reserved, or none of it
-    /// warms.
-    Budgeted { requested: bool, reserved: bool },
-}
-
 pub(crate) struct DurableWrite {
     store: MemoryStore,
     writer: hkask_types::WebID,
     publication: Arc<Publication>,
-    warm_mode: WarmMode,
+    warm_requested: bool,
+    warm_reserved: bool,
 }
 
 impl DurableWrite {
@@ -260,27 +251,12 @@ impl DurableWrite {
     }
 
     pub fn warm_status(&self) -> &'static str {
-        match self.warm_mode {
-            WarmMode::Unbounded => "warmed",
-            WarmMode::Budgeted {
-                requested,
-                reserved,
-            } => {
-                if !requested {
-                    "not_warmed"
-                } else if reserved {
-                    "warmed"
-                } else {
-                    "not_warmed_budget"
-                }
-            }
-        }
-    }
-
-    fn should_warm(&self) -> bool {
-        match self.warm_mode {
-            WarmMode::Unbounded => true,
-            WarmMode::Budgeted { reserved, .. } => reserved,
+        if !self.warm_requested {
+            "not_warmed"
+        } else if self.warm_reserved {
+            "warmed"
+        } else {
+            "not_warmed_budget"
         }
     }
 }
@@ -366,29 +342,6 @@ impl PassageIndex {
         publication
     }
 
-    /// Legacy/direct path: no budget gate. Production `corpus_embed` uses
-    /// [`Self::begin_durable_with_warm`] so a whole publication is admitted
-    /// atomically.
-    #[cfg(test)]
-    pub fn begin_durable(
-        &self,
-        registry: &DatabaseRegistry,
-        path: &str,
-        passphrase: &str,
-        scope: PublicationScope,
-        writer: hkask_types::WebID,
-    ) -> Result<DurableWrite, McpToolError> {
-        let mut state = self.lock()?;
-        let store = open_memory_store(registry, path, passphrase)?;
-        let publication = Self::begin(&mut state, &self.ledger, database_origin(path)?, scope);
-        Ok(DurableWrite {
-            store,
-            writer,
-            publication,
-            warm_mode: WarmMode::Unbounded,
-        })
-    }
-
     /// Reserve the whole publication before the first durable write. A
     /// non-fitting reservation does not fail the durable write: the write
     /// proceeds and leaves the existing warm index untouched.
@@ -416,10 +369,8 @@ impl PassageIndex {
             store,
             writer,
             publication,
-            warm_mode: WarmMode::Budgeted {
-                requested,
-                reserved,
-            },
+            warm_requested: requested,
+            warm_reserved: reserved,
         })
     }
 
@@ -467,9 +418,7 @@ impl PassageIndex {
                     "Corpus passage text must be nonempty so its precomputed vector matches the canonical passage",
                 ));
             }
-            if matches!(write.warm_mode, WarmMode::Budgeted { .. })
-                && item.model.len() > MAX_WARM_MODEL_BYTES
-            {
+            if item.model.len() > MAX_WARM_MODEL_BYTES {
                 return Err(McpToolError::invalid_argument(format!(
                     "embedding model id is {} bytes; the warm-index accounting limit is {MAX_WARM_MODEL_BYTES}",
                     item.model.len()
@@ -581,7 +530,7 @@ impl PassageIndex {
         // publication: a budgeted publication warms only when its whole
         // reservation was admitted; otherwise the previous warm index is
         // left exactly as it was.
-        if write.should_warm() {
+        if write.warm_reserved {
             let origin = write.publication.origin.clone();
             for item in items {
                 let key = (origin.clone(), item.entity_ref.to_string());
@@ -1037,15 +986,16 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("corpus.db");
         let path = path.to_str().expect("UTF-8 fixture path");
-        let index = PassageIndex::default();
+        let index = PassageIndex::with_budget(1_000_000);
         let registry = hkask_storage::DatabaseRegistry::new();
         let entity = "corpus:test:passage";
-        let write = index.begin_durable(
+        let write = index.begin_durable_with_warm(
             &registry,
             path,
             "semantic-fixture-key",
             PublicationScope::Entities(vec![entity.into()]),
             hkask_types::WebID::new(),
+            1_000_000,
         )?;
         let vector = vec![1.0; hkask_storage::embedding_dim()];
         let publish_one = |text: &str, emb: &[f32]| {
@@ -1387,15 +1337,16 @@ mod tests {
         drop(write);
         assert_eq!(index.ledger.lock().reserved, 0);
 
-        let unbounded = index.begin_durable(
+        let write = index.begin_durable_with_warm(
             &registry,
             path,
             "test-passphrase",
             PublicationScope::Entities(vec!["a".into()]),
             hkask_types::WebID::new(),
+            5_000,
         )?;
         let vector = vec![1.0; hkask_storage::embedding_dim()];
-        index.publish_durable_batch(&unbounded, &[durable_item("a", "A", &vector)], false)?;
+        index.publish_durable_batch(&write, &[durable_item("a", "A", &vector)], false)?;
         assert!(index.ledger.lock().bytes_used > 0);
         index.clear()?;
         assert_eq!(index.ledger.lock().bytes_used, 0);

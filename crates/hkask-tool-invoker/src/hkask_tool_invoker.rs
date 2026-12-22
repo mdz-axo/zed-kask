@@ -159,6 +159,7 @@ pub fn shared_tool_invoker() -> Option<Arc<dyn ToolInvoker>> {
     TOOL_INVOKER.lock().expect("TOOL_INVOKER poisoned").clone()
 }
 
+#[cfg(any(test, feature = "test-support"))]
 static SCOPED_INVOKER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
@@ -176,12 +177,14 @@ fn serial_invoker_test() -> std::sync::MutexGuard<'static, ()> {
 
 /// RAII guard that serializes process-global [`ToolInvoker`] overrides and
 /// restores the previous invoker on drop (including panic unwind).
+#[cfg(any(test, feature = "test-support"))]
 #[must_use = "dropping the guard immediately restores the previous tool invoker"]
 pub struct ScopedToolInvoker {
     previous: Option<Arc<dyn ToolInvoker>>,
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl ScopedToolInvoker {
     /// Acquire the global override lock, install `invoker` (or `None`), and
     /// restore the prior invoker when dropped.
@@ -198,6 +201,7 @@ impl ScopedToolInvoker {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for ScopedToolInvoker {
     fn drop(&mut self) {
         set_tool_invoker(self.previous.take());
