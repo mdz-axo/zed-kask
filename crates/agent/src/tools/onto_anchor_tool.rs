@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::{AgentTool, ToolCallEventStream, ToolInput};
 use agent_client_protocol::v2::schema as acp;
 use anyhow::Result;
-use gpui::{App, Task};
+use gpui::{App, AppContext as _, Task};
 use hkask_bridge_ontology::{
     disambiguation::Disambiguation,
     ontology_graph::{TraversalResult, graph},
@@ -219,7 +219,7 @@ impl AgentTool for OntoAnchorTool {
         _event_stream: ToolCallEventStream,
         cx: &mut App,
     ) -> Task<Result<Self::Output, Self::Output>> {
-        cx.spawn(async move |_cx| {
+        cx.background_spawn(async move {
             let input = input.recv().await.map_err(|e| {
                 OntoAnchorToolOutput::from(TermResolution::core(
                     "",
