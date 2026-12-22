@@ -30,6 +30,7 @@ zed.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
+rustix.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

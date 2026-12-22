@@ -24514,6 +24514,7 @@ dependencies = [
  "gpui_platform",
  "libc",
  "log",
+ "rustix",
  "serde_json",
  "smol",
  "zed",

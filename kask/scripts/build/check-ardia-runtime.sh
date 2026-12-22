@@ -108,7 +108,7 @@ export ARDIA_CLI_VERSION=0.0.1
 export HKASK_ARDIA_CLI_URL="file://$root/cli-plugin-0.0.1-linux-x64.tar.gz"
 ARDIA_CLI_SHA256_LINUX_X64=$(make_cli_fixture 0.0.1 plugin)
 export ARDIA_CLI_SHA256_LINUX_X64
-# Reproduce the live failure: existing app-owned paths are group/other writable.
+# Staging must not mutate existing permissions; the host owns hardening at startup.
 mkdir -p "$cli_profile/ProgramsV3/cli" "$HOME/.local/bin"
 chmod 0775 "$root" "$cli_profile" "$cli_profile/ProgramsV3" \
     "$cli_profile/ProgramsV3/cli" "$HOME/.local/bin"
@@ -125,15 +125,15 @@ enable_request="$cli_profile/.zed-kask-cli-plugin-enable"
 [[ $(cat "$enable_request") == "0.0.1" ]]
 [[ -d $cli_profile/ProgramsV3/cli ]]
 [[ ! -e $cli_profile/ProgramsV3/cli/current ]]
-[[ $(stat -c %a "$root") == 755 ]]
-[[ $(stat -c %a "$cli_profile") == 755 ]]
-[[ $(stat -c %a "$cli_profile/ProgramsV3") == 755 ]]
-[[ $(stat -c %a "$cli_profile/ProgramsV3/cli") == 755 ]]
+[[ $(stat -c %a "$root") == 775 ]]
+[[ $(stat -c %a "$cli_profile") == 775 ]]
+[[ $(stat -c %a "$cli_profile/ProgramsV3") == 775 ]]
+[[ $(stat -c %a "$cli_profile/ProgramsV3/cli") == 775 ]]
 for lock in "$cli_profile/.ardia-cli-plugin.lock" \
     "$cli_profile/ProgramsV3/.cli.lock" "$cli_profile/ProgramsV3/cli/.lock"; do
-    [[ $(stat -c %a "$lock") == 600 ]]
+    [[ $(stat -c %a "$lock") == 664 ]]
 done
-[[ $(stat -c %a "$HOME/.local/bin") == 755 ]]
+[[ $(stat -c %a "$HOME/.local/bin") == 775 ]]
 [[ ! -e $cli_profile/PluginsV3/grants.json ]]
 [[ ! -e $cli_profile/ardia ]]
 [[ ! -s $FAKE_CLI_CALL_LOG ]]

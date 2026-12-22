@@ -24,6 +24,8 @@ use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserStore, DataDir};
 use ardia_ui::UiHost;
 use gpui_platform::{attached_linux_application, wayland_shell_surfaces};
+#[cfg(target_os = "linux")]
+use rustix::fs::OFlags;
 use zed::stop_hosted;
 
 #[cfg(target_os = "linux")]
@@ -222,24 +224,42 @@ fn cli_plugin_enable_requested(
 }
 
 #[cfg(target_os = "linux")]
+fn open_no_follow(
+    path: &std::path::Path,
+    flags: OFlags,
+    mode: u32,
+) -> std::io::Result<std::fs::File> {
+    let fd = rustix::fs::openat2(
+        rustix::fs::CWD,
+        path,
+        flags | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        rustix::fs::Mode::from_bits_retain(mode),
+        rustix::fs::ResolveFlags::NO_SYMLINKS,
+    )
+    .map_err(|error| {
+        let error = std::io::Error::from(error);
+        std::io::Error::new(
+            error.kind(),
+            format!(
+                "could not open {} without following symlinks: {error}",
+                path.display()
+            ),
+        )
+    })?;
+    Ok(std::fs::File::from(fd))
+}
+
+#[cfg(target_os = "linux")]
 fn try_lock_cli_plugin(data_dir: &std::path::Path) -> Result<Option<std::fs::File>, String> {
-    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
     let path = data_dir.join(".ardia-cli-plugin.lock");
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(&path)
-        .map_err(|error| {
-            format!(
-                "could not open the Command Line plugin install lock {}: {error}",
-                path.display()
-            )
-        })?;
+    let file = open_no_follow(&path, OFlags::RDWR | OFlags::CREATE, 0o600).map_err(|error| {
+        format!(
+            "could not open the Command Line plugin install lock {}: {error}",
+            path.display()
+        )
+    })?;
     let metadata = file.metadata().map_err(|error| {
         format!(
             "could not inspect the Command Line plugin install lock {}: {error}",
@@ -467,7 +487,8 @@ fn reconcile_cli_plugin_locked(
                 .to_owned(),
         );
     }
-    harden_cli_program_paths(data_dir, manager.programs().places().ok().as_ref());
+    harden_cli_program_paths(data_dir, manager.programs().places().ok().as_ref())
+        .map_err(|error| format!("could not harden Ardia Command Line program paths: {error}"))?;
     let detail_enabled = manager
         .official_detail("cli")
         .is_some_and(|detail| detail.enabled);
@@ -679,6 +700,48 @@ impl CliPluginPumpState {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+enum PumpWait {
+    Wake,
+    Retry,
+    Closed,
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_for_pump<S, F, T>(
+    wakes: &mut S,
+    retry_after: Option<std::time::Duration>,
+    timer: F,
+) -> PumpWait
+where
+    S: futures::Stream<Item = ()> + futures::stream::FusedStream + Unpin,
+    F: FnOnce(std::time::Duration) -> T,
+    T: std::future::Future<Output = ()>,
+{
+    use futures::{FutureExt as _, StreamExt as _};
+
+    if retry_after.is_some_and(|delay| delay.is_zero()) {
+        return PumpWait::Retry;
+    }
+
+    let retry = async move {
+        if let Some(delay) = retry_after {
+            timer(delay).await;
+        } else {
+            futures::future::pending::<()>().await;
+        }
+    }
+    .fuse();
+    futures::pin_mut!(retry);
+    futures::select_biased! {
+        wake = wakes.next() => {
+            if wake.is_some() { PumpWait::Wake } else { PumpWait::Closed }
+        }
+        _ = retry => PumpWait::Retry,
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn reconcile_cli_plugin_into_state(
     coordinator: &Arc<AppCoordinator>,
     data_dir: &std::path::Path,
@@ -873,8 +936,9 @@ fn current_uid() -> u32 {
 fn remove_group_other_write(data_dir: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
-    let metadata = std::fs::symlink_metadata(data_dir)?;
-    if !metadata.file_type().is_dir() {
+    let file = open_no_follow(data_dir, OFlags::RDONLY | OFlags::DIRECTORY, 0)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_dir() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!(
@@ -890,7 +954,7 @@ fn remove_group_other_write(data_dir: &std::path::Path) -> std::io::Result<()> {
     let mode = permissions.mode();
     if mode & 0o022 != 0 {
         permissions.set_mode(mode & !0o022);
-        std::fs::set_permissions(data_dir, permissions)?;
+        file.set_permissions(permissions)?;
         log::info!(
             "removed group/other write bits from Ardia directory {}",
             data_dir.display()
@@ -914,8 +978,9 @@ fn harden_directory_chain(
         {
             break;
         }
-        let metadata = std::fs::symlink_metadata(ancestor)?;
-        if !metadata.file_type().is_dir() {
+        let file = open_no_follow(ancestor, OFlags::RDONLY | OFlags::DIRECTORY, 0)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_dir() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 format!(
@@ -934,7 +999,7 @@ fn harden_directory_chain(
         if mode & 0o022 != 0 {
             let mut permissions = metadata.permissions();
             permissions.set_mode(mode & !0o022);
-            std::fs::set_permissions(ancestor, permissions)?;
+            file.set_permissions(permissions)?;
             log::info!(
                 "removed group/other write bits from Ardia ancestor directory {}",
                 ancestor.display()
@@ -948,12 +1013,13 @@ fn harden_directory_chain(
 fn harden_private_file_if_present(path: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
-    let metadata = match std::fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
+    let file = match open_no_follow(path, OFlags::RDONLY, 0) {
+        Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
-    if !metadata.file_type().is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!(
@@ -969,7 +1035,7 @@ fn harden_private_file_if_present(path: &std::path::Path) -> std::io::Result<()>
     let mode = permissions.mode();
     if mode & 0o077 != 0 {
         permissions.set_mode(mode & !0o077);
-        std::fs::set_permissions(path, permissions)?;
+        file.set_permissions(permissions)?;
         log::info!(
             "removed group/other permission bits from Ardia private file {}",
             path.display()
@@ -1005,49 +1071,32 @@ fn harden_existing_or_ancestor_dir_chain(
 fn harden_cli_program_paths(
     data_dir: &std::path::Path,
     places: Option<&ardia_app::plugins::programs::Places>,
-) {
+) -> std::io::Result<()> {
     let confined = places.and_then(|places| places.confined.as_deref());
-    if let Err(error) = harden_directory_chain(data_dir, confined) {
-        log::warn!(
-            "could not harden Ardia data directory {}: {error}",
-            data_dir.display()
-        );
-    }
+    harden_directory_chain(data_dir, confined)?;
     let store = places.map_or_else(
         || data_dir.join(ardia_app::plugins::v3::programs::STORE),
         |places| places.store.clone(),
     );
     for dir in [store.clone(), store.join("cli")] {
-        if std::fs::symlink_metadata(&dir).is_ok()
-            && let Err(error) = harden_directory_chain(&dir, confined)
-        {
-            log::warn!(
-                "could not harden Ardia program store {}: {error}",
-                dir.display()
-            );
+        match std::fs::symlink_metadata(&dir) {
+            Ok(_) => harden_directory_chain(&dir, confined)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
     }
     for lock in [store.join(".cli.lock"), store.join("cli/.lock")] {
-        if let Err(error) = harden_private_file_if_present(&lock) {
-            log::warn!(
-                "could not harden Ardia program lock {}: {error}",
-                lock.display()
-            );
-        }
+        harden_private_file_if_present(&lock)?;
     }
     let bin_dir = places.map(|places| places.bin_dir.clone()).or_else(|| {
         std::env::var_os("HOME")
             .filter(|home| !home.is_empty())
             .map(|home| std::path::PathBuf::from(home).join(".local/bin"))
     });
-    if let Some(bin_dir) = bin_dir
-        && let Err(error) = harden_existing_or_ancestor_dir_chain(&bin_dir, confined)
-    {
-        log::warn!(
-            "could not harden Ardia program bin directory {}: {error}",
-            bin_dir.display()
-        );
+    if let Some(bin_dir) = bin_dir {
+        harden_existing_or_ancestor_dir_chain(&bin_dir, confined)?;
     }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -1083,8 +1132,7 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
 
     let data_dir = ardia_browser::embedded_data_dir();
     std::fs::create_dir_all(&data_dir)?;
-    harden_directory_chain(&data_dir, None)?;
-    harden_cli_program_paths(&data_dir, None);
+    harden_cli_program_paths(&data_dir, None)?;
     if !engine.is_started() {
         engine.run_with_args(&LaunchOptions::new(&data_dir).to_args())?;
     }
@@ -1137,31 +1185,15 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
         let mut cli_state = start_coordinator(cx, &coordinator_for_start, data_dir);
         let executor = cx.background_executor().clone();
         cx.spawn(async move |cx| {
-            use futures::{FutureExt as _, StreamExt as _};
-
             // The CLI state owns pending retries and error backoff. Wakes always
             // pump the coordinator, but cannot reset that schedule.
             'pump: loop {
                 wake_pending.store(false, Ordering::Release);
+                let retry_after = cli_state.retry_after(std::time::Instant::now());
+                match wait_for_pump(&mut wakes_rx, retry_after, |delay| executor.timer(delay)).await
                 {
-                    let retry_after = cli_state.retry_after(std::time::Instant::now());
-                    let retry = async {
-                        if let Some(delay) = retry_after {
-                            executor.timer(delay).await;
-                        } else {
-                            futures::future::pending::<()>().await;
-                        }
-                    }
-                    .fuse();
-                    futures::pin_mut!(retry);
-                    futures::select_biased! {
-                        wake = wakes_rx.next() => {
-                            if wake.is_none() {
-                                break 'pump;
-                            }
-                        }
-                        _ = retry => {}
-                    }
+                    PumpWait::Closed => break 'pump,
+                    PumpWait::Wake | PumpWait::Retry => {}
                 }
                 let Some(coordinator) = coordinator_for_pump.upgrade() else {
                     break;
@@ -2206,6 +2238,56 @@ mod tests {
     }
 
     #[test]
+    fn open_no_follow_descriptor_is_not_redirected_by_path_replacement() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = std::env::temp_dir().join(format!(
+            "zed-ardia-host-descriptor-replacement-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let original = root.join("original");
+        let target = root.join("target");
+        std::fs::create_dir_all(&original).expect("create original directory");
+        std::fs::create_dir_all(&target).expect("create replacement target");
+        let _cleanup = RemoveTestDir(root.clone());
+        for dir in [&original, &target] {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o775))
+                .expect("set initial directory mode");
+        }
+        let file = open_no_follow(&original, OFlags::RDONLY | OFlags::DIRECTORY, 0)
+            .expect("open original directory");
+        let moved = root.join("moved");
+        std::fs::rename(&original, &moved).expect("move original directory");
+        std::os::unix::fs::symlink(&target, &original).expect("replace path with symlink");
+
+        let mut permissions = file.metadata().expect("stat open directory").permissions();
+        permissions.set_mode(0o755);
+        file.set_permissions(permissions)
+            .expect("chmod open directory");
+        let opened_mode = file
+            .metadata()
+            .expect("restat open directory")
+            .permissions()
+            .mode()
+            & 0o777;
+        let moved_mode = std::fs::metadata(&moved)
+            .expect("stat moved directory")
+            .permissions()
+            .mode()
+            & 0o777;
+        let target_mode = std::fs::metadata(&target)
+            .expect("stat replacement target")
+            .permissions()
+            .mode()
+            & 0o777;
+
+        assert_eq!(opened_mode, 0o755);
+        assert_eq!(moved_mode, 0o755, "the opened object must be hardened");
+        assert_eq!(target_mode, 0o775, "the replacement target must not change");
+    }
+
+    #[test]
     fn cli_plugin_path_presence_preserves_metadata_errors() {
         let data_dir =
             std::env::temp_dir().join(format!("zed-ardia-host-path-error-{}", std::process::id()));
@@ -2304,6 +2386,97 @@ mod tests {
             harden_private_file_if_present(&symlink_lock).is_err(),
             "a symlinked private file must not be chmodded through"
         );
+    }
+
+    #[test]
+    fn permission_hardening_refuses_symlinked_ancestors() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = std::env::temp_dir().join(format!(
+            "zed-ardia-host-symlinked-ancestor-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let actual = root.join("actual");
+        let child = actual.join("child");
+        std::fs::create_dir_all(&child).expect("create target directories");
+        let _cleanup = RemoveTestDir(root.clone());
+        for dir in [&root, &actual, &child] {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o775))
+                .expect("set target directory mode");
+        }
+        let lock = child.join(".lock");
+        std::fs::write(&lock, b"keep").expect("create target lock");
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o664))
+            .expect("set target lock mode");
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&actual, &link).expect("create ancestor symlink");
+
+        let linked_child = link.join("child");
+        let dir_result = remove_group_other_write(&linked_child);
+        let file_result = harden_private_file_if_present(&linked_child.join(".lock"));
+        let dir_mode = std::fs::metadata(&child)
+            .expect("stat target directory")
+            .permissions()
+            .mode()
+            & 0o777;
+        let file_mode = std::fs::metadata(&lock)
+            .expect("stat target lock")
+            .permissions()
+            .mode()
+            & 0o777;
+
+        assert!(dir_result.is_err(), "a symlinked ancestor must be refused");
+        assert!(file_result.is_err(), "a symlinked ancestor must be refused");
+        assert_eq!(dir_mode, 0o775, "the target directory mode must not change");
+        assert_eq!(file_mode, 0o664, "the target lock mode must not change");
+    }
+
+    #[gpui::test]
+    fn default_enable_request_retains_request_when_hardening_fails(cx: &mut gpui::TestAppContext) {
+        let (data_dir, coordinator) =
+            test_coordinator_with_scratch("plugin-enable-hardening-failure", true);
+        cx.update(|cx| prepare_coordinator(cx, &coordinator, data_dir.clone()));
+        let manager = coordinator
+            .plugins_v3()
+            .expect("custom-host startup must initialize the plugin manager");
+        let entry = write_staged_cli_plugin(&data_dir, "0.11.0", false);
+        manager.set_official_catalog(vec![entry.clone()]);
+        let bin_dir = data_dir.join("bin");
+        let store_cli = data_dir.join("ProgramsV3/cli");
+        std::fs::create_dir_all(&bin_dir).expect("create bin directory");
+        std::fs::create_dir_all(&store_cli).expect("create program store");
+        let target = data_dir.join("lock-target");
+        std::fs::write(&target, b"keep").expect("create lock target");
+        std::os::unix::fs::symlink(&target, store_cli.join(".lock"))
+            .expect("create symlinked program lock");
+        let mut places =
+            ardia_app::plugins::programs::Places::new(data_dir.join("Programs"), bin_dir);
+        places.confined = Some(data_dir.clone());
+        places.shadowable = Vec::new();
+        manager.set_program_places(Ok(ardia_app::plugins::v3::programs::v3_places(places)));
+        let request = data_dir.join(".zed-kask-cli-plugin-enable");
+        std::fs::write(&request, format!("{}\n", entry.version))
+            .expect("write default-enable request");
+
+        let outcome = reconcile_cli_plugin(&coordinator, &data_dir);
+        if outcome.is_ok() {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while request.exists() && std::time::Instant::now() < deadline {
+                cx.run_until_parked();
+                cx.update(|cx| {
+                    pump_coordinator(cx, &coordinator);
+                });
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+        let request_exists = request.exists();
+        let target_bytes = std::fs::read(&target).expect("read lock target");
+        cleanup_coordinator(data_dir, &coordinator);
+
+        assert!(outcome.is_err(), "hardening failure must reach the caller");
+        assert!(request_exists, "hardening failure must retain the request");
+        assert_eq!(target_bytes, b"keep", "the symlink target must not change");
     }
 
     #[gpui::test]
@@ -2627,6 +2800,31 @@ mod tests {
         );
 
         cleanup_coordinator(data_dir, &coordinator);
+    }
+
+    #[gpui::test]
+    async fn pump_wait_retry_progresses_with_continuously_ready_wakes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let executor = cx.background_executor.clone();
+        let mut wakes = futures::stream::repeat(());
+        let started = std::time::Instant::now();
+        let delay = std::time::Duration::from_millis(10);
+        let mut wake_count = 0;
+        let outcome = loop {
+            let remaining = delay.saturating_sub(started.elapsed());
+            match wait_for_pump(&mut wakes, Some(remaining), |delay| executor.timer(delay)).await {
+                PumpWait::Wake => {
+                    wake_count += 1;
+                    assert!(wake_count < 100_000, "retry timer was starved by wakes");
+                }
+                PumpWait::Retry => break PumpWait::Retry,
+                PumpWait::Closed => panic!("infinite wake stream closed"),
+            }
+        };
+        assert_eq!(outcome, PumpWait::Retry);
+        assert!(wake_count > 0, "fixture must exercise ready wakes");
+        assert!(started.elapsed() >= delay);
     }
 
     #[test]
