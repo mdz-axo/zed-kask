@@ -1805,6 +1805,15 @@ fn quit(_: &Quit, cx: &mut App) {
     .detach_and_log_err(cx);
 }
 
+struct OpenLogViewError;
+
+fn notify_on_none<T>(result: Option<T>, notify: impl FnOnce()) -> Option<T> {
+    if result.is_none() {
+        notify();
+    }
+    result
+}
+
 fn open_log_file(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
     const MAX_LINES: usize = 1000;
     let app_state = workspace.app_state();
@@ -1870,7 +1879,8 @@ fn open_log_file(workspace: &mut Workspace, window: &mut Window, cx: &mut Contex
                 return;
             }
         };
-        maybe!(async move {
+        let error_cx = cx.clone();
+        let result = maybe!(async move {
             let project = workspace
                 .read_with(cx, |workspace, _| workspace.project().clone())
                 .ok()?;
@@ -1911,6 +1921,13 @@ fn open_log_file(workspace: &mut Workspace, window: &mut Window, cx: &mut Contex
                 .ok()
         })
         .await;
+        let _ = notify_on_none(result, || {
+            gpui::AsyncApp::update(&error_cx, |cx| {
+                show_app_notification(NotificationId::unique::<OpenLogViewError>(), cx, |cx| {
+                    cx.new(|cx| MessageNotification::new("Unable to open log view", cx))
+                });
+            });
+        });
     })
     .detach();
 }
@@ -2987,6 +3004,18 @@ mod tests {
             .unwrap();
 
         futures::future::join_all(all_tasks).await;
+    }
+
+    #[test]
+    fn log_view_none_notifies_and_some_does_not() {
+        let mut notifications = 0;
+        let none: Option<()> = notify_on_none(None, || notifications += 1);
+        assert!(none.is_none());
+        assert_eq!(notifications, 1);
+
+        let some = notify_on_none(Some(7), || notifications += 1);
+        assert_eq!(some, Some(7));
+        assert_eq!(notifications, 1);
     }
 
     #[gpui::test]
