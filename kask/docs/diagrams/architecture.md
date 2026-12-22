@@ -396,7 +396,7 @@ classDiagram
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-001
 verified_date: 2026-12-21
-verified_against: kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-mcp/src/runtime.rs:322 (McpTool),1088 (with_governance),1182 (registered_servers),1218 (tool_surface_changes),1293 (start_server_with_env),2406 (stop_server),2540 (invoke),2583 (invoke_governed); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),212 (CallCapManager)
+verified_against: kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-mcp/src/runtime.rs:322 (McpTool),1017 (with_governance),1111 (registered_servers),1147 (tool_surface_changes),1208 (start_server_with_env),2291 (stop_server),2425 (invoke),2468 (invoke_governed); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),212 (CallCapManager)
 status: VERIFIED
 -->
 
@@ -621,7 +621,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-002
 verified_date: 2026-12-21
-verified_against: kask/crates/hkask-mcp/src/runtime.rs:2540 (invoke),2583 (invoke_governed),2635 (charge_call_metered),2749 (call_tool_inner); kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),275-287 (charge_metered auto-registration)
+verified_against: kask/crates/hkask-mcp/src/runtime.rs:2425 (invoke),2468 (invoke_governed),2520 (charge_call_metered),2634 (call_tool_inner); kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),275-287 (charge_metered auto-registration)
 status: VERIFIED
 -->
 
@@ -702,7 +702,7 @@ sequenceDiagram
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SEQ-MCP-TOOL-CALL-001
 verified_date: 2026-12-21
-verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/runtime.rs:2540 (invoke),2583 (invoke_governed),2749 (call_tool_inner); kask/crates/hkask-regulation/src/energy.rs:36,40,275-287; kask/crates/hkask-types/src/tool_response.rs:61 (unwrap_tool_envelope); kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488
+verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/runtime.rs:2425 (invoke),2468 (invoke_governed),2634 (call_tool_inner); kask/crates/hkask-regulation/src/energy.rs:36,40,275-287; kask/crates/hkask-types/src/tool_response.rs:61 (unwrap_tool_envelope); kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488
 status: VERIFIED
 -->
 

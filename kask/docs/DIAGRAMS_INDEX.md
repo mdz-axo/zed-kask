@@ -185,7 +185,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-BRIDGE-007 | shared store/hook installation | `crates/zed/src/main.rs:1684-1800` | SQLCIPHER, DATA_SYSTEMS | constrained-by |
 | DIAG-BRIDGE-008 | NIP-34 signing/relay metadata ↔ Git object transport | `crates/util/src/command.rs`; `crates/git/src/repository.rs`; `kask/crates/kask_bridge/src/nostr_signing.rs`; `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs` | code-only — no published reference model cited | — |
 | DIAG-CAP-001 | tool-port types and runaway cap | `kask/crates/hkask-mcp/src/tool_port.rs:26-65` | GOOD_REG | constrained-by |
-| DIAG-CAP-002 | metering/dispatch flow | `kask/crates/hkask-mcp/src/runtime.rs:2540,2583,2635,2749` | GOOD_REG, MCP_SPEC | constrained-by |
+| DIAG-CAP-002 | metering/dispatch flow | `kask/crates/hkask-mcp/src/runtime.rs:2425,2468,2520,2634` | GOOD_REG, MCP_SPEC | constrained-by |
 | DIAG-COND-002 | condenser types/profile routing | `kask/crates/hkask-condenser/src/types.rs:27-82` | DEEP_MODULES | constrained-by |
 | DIAG-COND-003 | engine/algorithm trait and vault | `kask/crates/hkask-condenser/src/engine.rs:22` | DEEP_MODULES | constrained-by |
 | DIAG-COND-004 | compression + spillover bridge | `kask/crates/kask_bridge/src/condenser_bridge.rs:42-125` | code-only — no published reference model cited | — |
