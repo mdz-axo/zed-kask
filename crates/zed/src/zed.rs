@@ -2936,7 +2936,7 @@ mod tests {
         TestAppContext, UpdateGlobal, VisualTestContext, WindowHandle, actions, point, px,
     };
     use http_client::BlockedHttpClient;
-    use language::LanguageRegistry;
+    use language::{FakeLspAdapter, LanguageRegistry};
     use languages::{markdown_lang, rust_lang};
     use pretty_assertions::{assert_eq, assert_ne};
     use project::{Project, ProjectPath};
@@ -2987,6 +2987,69 @@ mod tests {
             .unwrap();
 
         futures::future::join_all(all_tasks).await;
+    }
+
+    #[gpui::test]
+    async fn test_activity_indicator_notifies_when_language_server_is_removed(
+        cx: &mut TestAppContext,
+    ) {
+        let app_state = init_test(cx);
+        let fs = app_state.fs.as_fake();
+        fs.insert_tree(path!("/root"), json!({ "a.rs": "" })).await;
+        let project = Project::test(app_state.fs.clone(), [path!("/root").as_ref()], cx).await;
+        let language_registry = project.read_with(cx, |project, _| project.languages().clone());
+        language_registry.add(rust_lang());
+        let mut fake_servers =
+            language_registry.register_fake_lsp("Rust", FakeLspAdapter::default());
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace =
+            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        let indicator = workspace.update_in(cx, |workspace, window, cx| {
+            activity_indicator::ActivityIndicator::new(workspace, window, cx)
+        });
+        let (_buffer, _handle) = project
+            .update(cx, |project, cx| {
+                project.open_local_buffer_with_lsp(path!("/root/a.rs"), cx)
+            })
+            .await
+            .unwrap();
+        let fake_server = fake_servers.next().await.unwrap();
+        cx.run_until_parked();
+        fake_server.start_progress("progress").await;
+        cx.run_until_parked();
+
+        let worktree_id = project.read_with(cx, |project, cx| {
+            project.worktrees(cx).next().unwrap().read(cx).id()
+        });
+        assert!(project.read_with(cx, |project, cx| {
+            project
+                .lsp_store()
+                .read(cx)
+                .language_server_statuses()
+                .any(|(_, status)| !status.pending_work.is_empty())
+        }));
+        let mut notifications = cx.notifications(&indicator);
+
+        project.update(cx, |project, cx| {
+            project.remove_worktree(worktree_id, cx);
+        });
+        cx.run_until_parked();
+
+        assert!(project.read_with(cx, |project, cx| {
+            project
+                .lsp_store()
+                .read(cx)
+                .language_server_statuses()
+                .all(|(_, status)| status.pending_work.is_empty())
+        }));
+        assert!(
+            matches!(
+                futures::poll!(notifications.next()),
+                std::task::Poll::Ready(Some(()))
+            ),
+            "removing a server with pending work must invalidate the activity indicator"
+        );
     }
 
     #[gpui::test]

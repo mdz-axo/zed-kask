@@ -126,6 +126,10 @@ impl ActivityIndicator {
             cx.subscribe(
                 &project.read(cx).lsp_store(),
                 |activity_indicator, _, event, cx| {
+                    if let LspStoreEvent::LanguageServerRemoved(_) = event {
+                        cx.notify();
+                        return;
+                    }
                     if let LspStoreEvent::LanguageServerUpdate { name, message, .. } = event {
                         if let proto::update_language_server::Variant::StatusUpdate(status_update) =
                             message
