@@ -409,6 +409,27 @@ pub struct MemoryInsertRequest {
     /// Optional descriptive candidate terms (maximum 5, 80 characters
     /// each). Canonicalization is local; the caller never supplies
     /// namespaces or URIs.
+    ///
+    /// Capability tags: a term of the form "capability:{name}" marks a
+    /// memory capability this h_mem serves, using the PrisMem taxonomy
+    /// (Chen et al., "Capability-Driven Self-Evolution of Agent Memory",
+    /// arXiv:2610.06361, Table 1). Recognized names:
+    /// - factual_retrieval: preserve and retrieve explicit facts, values,
+    ///   and localized details.
+    /// - temporal_tracking: order events, determine recency, track states
+    ///   and knowledge updates.
+    /// - preference_extraction: recover and apply user preferences,
+    ///   instructions, and constraints.
+    /// - multi_session_synthesis: aggregate and synthesize evidence across
+    ///   multiple sessions or events.
+    /// - adversarial: abstain when evidence is lacking, or identify and
+    ///   resolve contradictory evidence.
+    ///
+    /// Capability tags are ordinary candidate terms: they carry no special
+    /// validation and are preserved even when the ontology resolver finds
+    /// no match. Recall them through the existing dc_subject axis, e.g.
+    /// curator_memory_recall with ontology_axis "dc_subject" and
+    /// ontology_value "capability:temporal_tracking".
     #[serde(default)]
     pub candidate_terms: Vec<String>,
     /// Optional expertise level for the candidate terms:
