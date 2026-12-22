@@ -51,6 +51,16 @@ fn select_embedded_data_dir(
             let path = std::path::PathBuf::from(value);
             if path.is_absolute() {
                 path
+            } else if path
+                .components()
+                .any(|component| component == std::path::Component::ParentDir)
+            {
+                log::warn!(
+                    "ignoring relative Ardia profile override '{}' with parent components; using default profile under {}",
+                    path.display(),
+                    data_root.display()
+                );
+                data_root.join("ardia-browser")
             } else {
                 if data_root != default_root {
                     log::warn!(
@@ -67,8 +77,9 @@ fn select_embedded_data_dir(
 }
 
 /// The persistent profile shared by the embedded host and its MCP client.
-/// `HKASK_ARDIA_DATA_DIR` then `ARDIA_DATA_DIR` override the default; relative
-/// overrides always resolve under the default zed-kask data root used by the installer.
+/// `HKASK_ARDIA_DATA_DIR` then `ARDIA_DATA_DIR` override the default; accepted relative
+/// overrides resolve under the default zed-kask data root used by the installer. Relative
+/// overrides containing parent components are ignored in favor of the default profile.
 pub fn embedded_data_dir() -> std::path::PathBuf {
     select_embedded_data_dir(
         std::env::var_os("HKASK_ARDIA_DATA_DIR").as_deref(),
@@ -629,6 +640,15 @@ mod tests {
                 root,
             ),
             root.join("relative-profile")
+        );
+    }
+
+    #[test]
+    fn embedded_profile_rejects_parent_components_in_relative_overrides() {
+        let root = std::path::Path::new("/tmp/zed-kask");
+        assert_eq!(
+            select_embedded_data_dir(None, Some(std::ffi::OsStr::new("../escape")), root, root,),
+            root.join("ardia-browser")
         );
     }
 
