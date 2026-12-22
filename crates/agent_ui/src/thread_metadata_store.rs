@@ -147,7 +147,9 @@ fn migrate_thread_metadata(cx: &mut App) -> Task<anyhow::Result<()>> {
                 .as_ref()
                 .is_some_and(|id| deleted_session_ids.contains(id));
             if deleted {
-                if metadata.agent_id.as_ref() == ZED_AGENT_ID.as_ref() {
+                if crate::Agent::from_id(metadata.agent_id.clone())
+                    .is_some_and(|agent| agent.is_native())
+                {
                     let thread_id = metadata.thread_id;
                     db.delete(thread_id).await?;
                     cx.update(|cx| {
@@ -2892,6 +2894,78 @@ mod tests {
         assert_eq!(
             metadata_count, 0,
             "startup must reconcile metadata left by the native-first crash window"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_startup_reconciles_curator_delete_with_completed_migrations(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+        let session_id = acp::SessionId::new("curator-crash-window-session");
+        let project_paths = PathList::new(&[Path::new("/project-a")]);
+        let now = Utc::now();
+
+        let save_task = cx.update(|cx| {
+            ThreadStore::global(cx).update(cx, |store, cx| {
+                store.save_thread(
+                    session_id.clone(),
+                    DbThread {
+                        agent_id: agent::CURATOR_AGENT_ID.clone(),
+                        ..make_db_thread("Curator crash window", now)
+                    },
+                    project_paths.clone(),
+                    cx,
+                )
+            })
+        });
+        save_task.await.unwrap();
+        cx.run_until_parked();
+
+        let metadata = ThreadMetadata {
+            agent_id: agent::CURATOR_AGENT_ID.clone(),
+            archived: true,
+            ..make_metadata(
+                "curator-crash-window-session",
+                "Curator crash window",
+                now,
+                project_paths,
+            )
+        };
+        save_metadata(cx, metadata);
+        delete_native_thread(cx, &session_id).await;
+
+        let kvp = cx.update(|cx| KeyValueStore::global(cx));
+        gpui::block_on(kvp.write_kvp(
+            THREAD_REMOTE_CONNECTION_MIGRATION_KEY.to_string(),
+            "1".to_string(),
+        ))
+        .unwrap();
+        gpui::block_on(kvp.write_kvp(THREAD_ID_MIGRATION_KEY.to_string(), "1".to_string()))
+            .unwrap();
+
+        cx.update(|cx| {
+            ThreadStore::init_global(cx);
+            ThreadMetadataStore::init_global(cx);
+            let migration_task = migrate_thread_metadata(cx);
+            complete_thread_metadata_migrations(cx, migration_task);
+        });
+        cx.run_until_parked();
+
+        let db = cx.update(|cx| ThreadMetadataStore::global(cx).read(cx).db.clone());
+        assert!(
+            db.list().unwrap().is_empty(),
+            "startup left durable Curator metadata after the native-first crash window"
+        );
+        let visible = cx.update(|cx| {
+            ThreadMetadataStore::global(cx)
+                .read(cx)
+                .entry_by_session(&session_id)
+                .is_some()
+        });
+        assert!(
+            !visible,
+            "startup exposed deleted Curator metadata in the sidebar cache"
         );
     }
 
