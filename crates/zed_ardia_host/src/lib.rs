@@ -269,7 +269,57 @@ fn try_lock_cli_plugin(data_dir: &std::path::Path) -> Result<Option<std::fs::Fil
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    static CLI_CURRENT_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileFingerprint {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+#[cfg(target_os = "linux")]
+impl FileFingerprint {
+    fn from_metadata(metadata: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt as _;
+
+        Self {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            len: metadata.len(),
+            mtime: metadata.mtime(),
+            mtime_nsec: metadata.mtime_nsec(),
+            ctime: metadata.ctime(),
+            ctime_nsec: metadata.ctime_nsec(),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct IgnoredArchiveKey {
+    archive: FileFingerprint,
+    receipts: FileFingerprint,
+    plugin_dir: FileFingerprint,
+    catalog_sha256: String,
+}
+
+#[cfg(target_os = "linux")]
+enum CliReconcileOutcome {
+    Done,
+    Pending,
+    UntouchedCurrentArchive(IgnoredArchiveKey),
+}
+
+#[cfg(all(test, target_os = "linux"))]
 fn reconcile_cli_plugin(
     coordinator: &Arc<AppCoordinator>,
     data_dir: &std::path::Path,
@@ -278,13 +328,14 @@ fn reconcile_cli_plugin(
         return Ok(true);
     };
     reconcile_cli_plugin_locked(coordinator, data_dir)
+        .map(|outcome| matches!(outcome, CliReconcileOutcome::Pending))
 }
 
 #[cfg(target_os = "linux")]
-fn cli_plugin_path_present(path: &std::path::Path) -> Result<bool, String> {
+fn cli_plugin_path_fingerprint(path: &std::path::Path) -> Result<Option<FileFingerprint>, String> {
     match std::fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(metadata) => Ok(Some(FileFingerprint::from_metadata(&metadata))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!(
             "could not inspect Command Line plugin path {}: {error}",
             path.display()
@@ -293,10 +344,37 @@ fn cli_plugin_path_present(path: &std::path::Path) -> Result<bool, String> {
 }
 
 #[cfg(target_os = "linux")]
+fn cli_plugin_path_present(path: &std::path::Path) -> Result<bool, String> {
+    cli_plugin_path_fingerprint(path).map(|fingerprint| fingerprint.is_some())
+}
+
+#[cfg(target_os = "linux")]
+fn ignored_archive_key(
+    manager: &ardia_app::plugins::v3::Manager,
+    data_dir: &std::path::Path,
+    archive: FileFingerprint,
+    catalog_sha256: &str,
+) -> Option<IgnoredArchiveKey> {
+    let receipts =
+        cli_plugin_path_fingerprint(&ardia_app::plugins::v3::official::receipts_path(data_dir))
+            .ok()??;
+    let plugin_dir = cli_plugin_path_fingerprint(&manager.official_root().join("cli")).ok()??;
+    Some(IgnoredArchiveKey {
+        archive,
+        receipts,
+        plugin_dir,
+        catalog_sha256: catalog_sha256.to_owned(),
+    })
+}
+
+#[cfg(target_os = "linux")]
 fn cli_plugin_current(
     manager: &ardia_app::plugins::v3::Manager,
     data_dir: &std::path::Path,
 ) -> bool {
+    #[cfg(test)]
+    CLI_CURRENT_CHECKS.with(|checks| checks.set(checks.get() + 1));
+
     let catalog = manager.official_catalog();
     let receipts = ardia_app::plugins::v3::official::read_receipts(data_dir);
     ardia_app::plugins::v3::official::up_to_date(&catalog, &receipts, "cli")
@@ -307,9 +385,9 @@ fn cli_plugin_current(
 fn reconcile_cli_plugin_locked(
     coordinator: &Arc<AppCoordinator>,
     data_dir: &std::path::Path,
-) -> Result<bool, String> {
+) -> Result<CliReconcileOutcome, String> {
     let archive = data_dir.join(".zed-kask-cli-plugin.tar.gz");
-    let archive_present = match std::fs::symlink_metadata(&archive) {
+    let archive_fingerprint = match std::fs::symlink_metadata(&archive) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err(format!(
                 "refusing a symlinked Command Line plugin archive: {}",
@@ -322,8 +400,8 @@ fn reconcile_cli_plugin_locked(
                 archive.display()
             ));
         }
-        Ok(_) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Ok(metadata) => Some(FileFingerprint::from_metadata(&metadata)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
             return Err(format!(
                 "could not inspect the Command Line plugin archive {}: {error}",
@@ -331,19 +409,21 @@ fn reconcile_cli_plugin_locked(
             ));
         }
     };
+    let archive_present = archive_fingerprint.is_some();
 
     let manager = coordinator
         .plugins_v3()
         .ok_or_else(|| "the Ardia plugin manager is not initialized".to_owned())?;
     let catalog = manager.official_catalog();
-    let expected_version = catalog
+    let cli_entry = catalog
         .iter()
         .find(|entry| entry.name == "cli")
-        .map(|entry| entry.version.as_str())
         .ok_or_else(|| "the Ardia catalog does not offer Command Line".to_owned())?;
+    let expected_version = cli_entry.version.as_str();
+    let catalog_sha256 = cli_entry.sha256.as_str();
     let enable_requested = cli_plugin_enable_requested(data_dir, expected_version)?;
     if !archive_present && !enable_requested {
-        return Ok(false);
+        return Ok(CliReconcileOutcome::Done);
     }
 
     let current = cli_plugin_current(manager.as_ref(), data_dir);
@@ -357,6 +437,16 @@ fn reconcile_cli_plugin_locked(
         })?;
     }
 
+    let untouched_outcome = |archive_fingerprint: Option<FileFingerprint>| {
+        archive_fingerprint
+            .filter(|_| current)
+            .and_then(|fp| ignored_archive_key(manager.as_ref(), data_dir, fp, catalog_sha256))
+            .map_or(
+                CliReconcileOutcome::Done,
+                CliReconcileOutcome::UntouchedCurrentArchive,
+            )
+    };
+
     if !enable_requested {
         if archive_present && current {
             log::info!(
@@ -367,7 +457,7 @@ fn reconcile_cli_plugin_locked(
                 "Ardia Command Line plugin archive consumed canonically; activation left unchanged and MCP handshake NOT RUN"
             );
         }
-        return Ok(false);
+        return Ok(untouched_outcome(archive_fingerprint));
     }
 
     let ready = current || (archive_present && manager.is_verified_official("cli"));
@@ -457,7 +547,7 @@ fn reconcile_cli_plugin_locked(
         );
     }
     if !grant_enabled || !detail_enabled || !running || !manager_linked || !program_linked {
-        return Ok(true);
+        return Ok(CliReconcileOutcome::Pending);
     }
 
     let request = data_dir.join(".zed-kask-cli-plugin-enable");
@@ -470,7 +560,7 @@ fn reconcile_cli_plugin_locked(
     log::info!(
         "Ardia Command Line default enablement linked through the canonical manager; MCP handshake NOT RUN"
     );
-    Ok(false)
+    Ok(untouched_outcome(archive_fingerprint))
 }
 
 #[cfg(target_os = "linux")]
@@ -484,6 +574,7 @@ struct CliPluginPumpState {
     last_error: Option<String>,
     next_retry_at: Option<std::time::Instant>,
     retry_delay: std::time::Duration,
+    ignored_archive: Option<IgnoredArchiveKey>,
 }
 
 #[cfg(target_os = "linux")]
@@ -497,16 +588,76 @@ impl CliPluginPumpState {
             .map(|next| next.saturating_duration_since(now))
     }
 
+    fn clear_ignored_archive(&mut self) {
+        self.ignored_archive = None;
+    }
+
+    fn clear_retry(&mut self) {
+        self.last_error = None;
+        self.next_retry_at = None;
+        self.retry_delay = std::time::Duration::ZERO;
+    }
+
     fn record_pending(&mut self, now: std::time::Instant) {
         self.last_error = None;
         self.next_retry_at = Some(now + std::time::Duration::from_secs(1));
         self.retry_delay = std::time::Duration::ZERO;
+        self.ignored_archive = None;
     }
 
     fn record_success(&mut self) {
-        self.last_error = None;
-        self.next_retry_at = None;
-        self.retry_delay = std::time::Duration::ZERO;
+        self.clear_retry();
+        self.ignored_archive = None;
+    }
+
+    fn record_ignored_archive(&mut self, key: IgnoredArchiveKey) {
+        self.clear_retry();
+        self.ignored_archive = Some(key);
+    }
+
+    /// Returns `true` when this exact staged archive was already observed while
+    /// the installed CLI plugin was verified current, avoiding repeated
+    /// foreground directory hashing (`official::tree_pinned`) on every wake.
+    fn is_ignored_archive(
+        &self,
+        coordinator: &Arc<AppCoordinator>,
+        data_dir: &std::path::Path,
+        archive: FileFingerprint,
+    ) -> bool {
+        let Some(ignored) = &self.ignored_archive else {
+            return false;
+        };
+        if ignored.archive != archive {
+            return false;
+        }
+        let Some(manager) = coordinator.plugins_v3() else {
+            return false;
+        };
+        let catalog = manager.official_catalog();
+        let Some(catalog_sha256) = catalog
+            .iter()
+            .find(|entry| entry.name == "cli")
+            .map(|entry| entry.sha256.as_str())
+        else {
+            return false;
+        };
+        if ignored.catalog_sha256 != catalog_sha256 {
+            return false;
+        }
+        let Ok(Some(receipts)) =
+            cli_plugin_path_fingerprint(&ardia_app::plugins::v3::official::receipts_path(data_dir))
+        else {
+            return false;
+        };
+        if ignored.receipts != receipts {
+            return false;
+        }
+        let Ok(Some(plugin_dir)) =
+            cli_plugin_path_fingerprint(&manager.official_root().join("cli"))
+        else {
+            return false;
+        };
+        ignored.plugin_dir == plugin_dir
     }
 
     /// Records a reconciliation error and advances exponential backoff.
@@ -522,7 +673,53 @@ impl CliPluginPumpState {
         self.retry_delay = next_delay;
         self.next_retry_at = Some(now + next_delay);
         self.last_error = Some(problem);
+        self.ignored_archive = None;
         should_log
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reconcile_cli_plugin_into_state(
+    coordinator: &Arc<AppCoordinator>,
+    data_dir: &std::path::Path,
+    cli_state: &mut CliPluginPumpState,
+    now: std::time::Instant,
+) -> bool {
+    let lock = match try_lock_cli_plugin(data_dir) {
+        Ok(lock) => lock,
+        Err(problem) => {
+            if cli_state.record_error(
+                format!("could not lock Command Line plugin work: {problem}"),
+                now,
+            ) {
+                log::error!("could not lock Command Line plugin work: {problem}");
+            }
+            return false;
+        }
+    };
+    let Some(_lock) = lock else {
+        cli_state.record_pending(now);
+        return true;
+    };
+    match reconcile_cli_plugin_locked(coordinator, data_dir) {
+        Ok(CliReconcileOutcome::Pending) => {
+            cli_state.record_pending(now);
+            true
+        }
+        Ok(CliReconcileOutcome::Done) => {
+            cli_state.record_success();
+            false
+        }
+        Ok(CliReconcileOutcome::UntouchedCurrentArchive(key)) => {
+            cli_state.record_ignored_archive(key);
+            false
+        }
+        Err(problem) => {
+            if cli_state.record_error(problem.clone(), now) {
+                log::error!("could not reconcile the staged Ardia Command Line plugin: {problem}");
+            }
+            false
+        }
     }
 }
 
@@ -534,16 +731,12 @@ fn start_coordinator(
 ) -> CliPluginPumpState {
     prepare_coordinator(cx, coordinator, data_dir.clone());
     let mut cli_state = CliPluginPumpState::default();
-    let now = std::time::Instant::now();
-    match reconcile_cli_plugin(coordinator, &data_dir) {
-        Ok(true) => cli_state.record_pending(now),
-        Ok(false) => cli_state.record_success(),
-        Err(problem) => {
-            if cli_state.record_error(problem.clone(), now) {
-                log::error!("could not reconcile the staged Ardia Command Line plugin: {problem}");
-            }
-        }
-    }
+    reconcile_cli_plugin_into_state(
+        coordinator,
+        &data_dir,
+        &mut cli_state,
+        std::time::Instant::now(),
+    );
     coordinator.start();
     cli_state
 }
@@ -626,9 +819,9 @@ fn pump_coordinator_with_state(
         cli_state.record_success();
         return false;
     };
-    let archive_present =
-        match cli_plugin_path_present(&data_dir.join(".zed-kask-cli-plugin.tar.gz")) {
-            Ok(present) => present,
+    let archive_fingerprint =
+        match cli_plugin_path_fingerprint(&data_dir.join(".zed-kask-cli-plugin.tar.gz")) {
+            Ok(fingerprint) => fingerprint,
             Err(problem) => {
                 if cli_state.record_error(problem.clone(), now) {
                     log::error!("{problem}");
@@ -636,6 +829,9 @@ fn pump_coordinator_with_state(
                 return false;
             }
         };
+    if archive_fingerprint.is_none() {
+        cli_state.clear_ignored_archive();
+    }
     let enable_present =
         match cli_plugin_path_present(&data_dir.join(".zed-kask-cli-plugin-enable")) {
             Ok(present) => present,
@@ -646,50 +842,17 @@ fn pump_coordinator_with_state(
                 return false;
             }
         };
-    let archive_needs_work = archive_present
-        && coordinator.plugins_v3().map_or(true, |manager| {
-            !cli_plugin_current(manager.as_ref(), &data_dir)
-        });
+    let archive_needs_work = archive_fingerprint
+        .is_some_and(|fp| !cli_state.is_ignored_archive(coordinator, &data_dir, fp));
     let work_present = enable_present || archive_needs_work;
     if !work_present {
-        cli_state.record_success();
+        cli_state.clear_retry();
         return false;
     }
     if !cli_state.should_attempt(now) {
         return false;
     }
-    let lock = match try_lock_cli_plugin(&data_dir) {
-        Ok(lock) => lock,
-        Err(problem) => {
-            if cli_state.record_error(
-                format!("could not lock Command Line plugin work: {problem}"),
-                now,
-            ) {
-                log::error!("could not lock Command Line plugin work: {problem}");
-            }
-            return false;
-        }
-    };
-    let Some(_lock) = lock else {
-        cli_state.record_pending(now);
-        return true;
-    };
-    match reconcile_cli_plugin_locked(coordinator, &data_dir) {
-        Ok(pending) => {
-            if pending {
-                cli_state.record_pending(now);
-            } else {
-                cli_state.record_success();
-            }
-            pending
-        }
-        Err(problem) => {
-            if cli_state.record_error(problem.clone(), now) {
-                log::error!("could not reconcile the staged Ardia Command Line plugin: {problem}");
-            }
-            false
-        }
-    }
+    reconcile_cli_plugin_into_state(coordinator, &data_dir, cli_state, now)
 }
 
 #[cfg(target_os = "linux")]
@@ -2338,6 +2501,132 @@ mod tests {
         );
         assert!(!linked.is_empty(), "recovery must link the ardia program");
         assert!(!request_exists, "recovery must consume the enable request");
+    }
+
+    #[gpui::test]
+    fn pump_coordinator_does_not_reverify_an_untouched_current_archive_on_repeated_wakes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (data_dir, coordinator) = test_coordinator_with_scratch("plugin-untouched-cache", true);
+        cx.update(|cx| prepare_coordinator(cx, &coordinator, data_dir.clone()));
+        let manager = coordinator
+            .plugins_v3()
+            .expect("custom-host startup must initialize the plugin manager");
+        let entry = write_staged_cli_plugin(&data_dir, "0.11.0", false);
+        manager.set_official_catalog(vec![entry]);
+        reconcile_cli_plugin(&coordinator, &data_dir).expect("initial canonical install");
+
+        // Stage a different archive while the installed plugin is already current.
+        write_staged_cli_plugin(&data_dir, "0.0.2", false);
+        let archive = data_dir.join(".zed-kask-cli-plugin.tar.gz");
+        let t0 = std::time::Instant::now();
+        let mut state = CliPluginPumpState::default();
+
+        CLI_CURRENT_CHECKS.with(|checks| checks.set(0));
+        let pending = cx.update(|cx| pump_coordinator_with_state(cx, &coordinator, &mut state, t0));
+        assert!(!pending);
+        assert_eq!(
+            CLI_CURRENT_CHECKS.with(|checks| checks.get()),
+            1,
+            "the first observation of a staged archive must verify currentness once"
+        );
+        assert!(
+            state.ignored_archive.is_some(),
+            "the untouched archive must be cached in pump state"
+        );
+        assert_eq!(state.retry_after(t0), None);
+
+        // Repeated wakes must not re-run cli_plugin_current / tree_pinned.
+        CLI_CURRENT_CHECKS.with(|checks| checks.set(0));
+        for ms in [50, 250, 500, 1000, 5000] {
+            let pending = cx.update(|cx| {
+                pump_coordinator_with_state(
+                    cx,
+                    &coordinator,
+                    &mut state,
+                    t0 + std::time::Duration::from_millis(ms),
+                )
+            });
+            assert!(!pending);
+        }
+        assert_eq!(
+            CLI_CURRENT_CHECKS.with(|checks| checks.get()),
+            0,
+            "repeated wakes with an unchanged untouched archive must not re-hash the plugin tree"
+        );
+        assert!(
+            archive.exists(),
+            "the untouched archive must remain on disk"
+        );
+
+        // Replacing the staged archive invalidates the cache and triggers one re-check.
+        std::fs::remove_file(&archive).expect("remove first untouched archive");
+        write_staged_cli_plugin(&data_dir, "0.0.3", false);
+        let t1 = t0 + std::time::Duration::from_secs(6);
+        let pending = cx.update(|cx| pump_coordinator_with_state(cx, &coordinator, &mut state, t1));
+        assert!(!pending);
+        assert_eq!(
+            CLI_CURRENT_CHECKS.with(|checks| checks.get()),
+            1,
+            "replacing the staged archive must re-verify once"
+        );
+        let pending = cx.update(|cx| {
+            pump_coordinator_with_state(
+                cx,
+                &coordinator,
+                &mut state,
+                t1 + std::time::Duration::from_millis(250),
+            )
+        });
+        assert!(!pending);
+        assert_eq!(
+            CLI_CURRENT_CHECKS.with(|checks| checks.get()),
+            1,
+            "subsequent wakes for the replacement archive must stay cached"
+        );
+
+        // A catalog update invalidates the cache so the new matching archive is installed.
+        let newer = write_staged_cli_plugin(&data_dir, "0.12.0", false);
+        manager.set_official_catalog(vec![newer]);
+        let t2 = t1 + std::time::Duration::from_secs(1);
+        let pending = cx.update(|cx| pump_coordinator_with_state(cx, &coordinator, &mut state, t2));
+        assert!(!pending);
+        assert!(
+            !archive.exists(),
+            "a catalog upgrade must invalidate the ignored-archive cache and consume the archive"
+        );
+        assert!(
+            state.ignored_archive.is_none(),
+            "consuming the archive must clear ignored_archive"
+        );
+
+        // Error backoff must also skip cli_plugin_current during cooldown wakes.
+        let target = data_dir.join("symlink-target");
+        std::fs::write(&target, b"not-an-archive").expect("write symlink target");
+        std::os::unix::fs::symlink(&target, &archive).expect("stage symlinked archive");
+        CLI_CURRENT_CHECKS.with(|checks| checks.set(0));
+        let t3 = t2 + std::time::Duration::from_secs(1);
+        let pending = cx.update(|cx| pump_coordinator_with_state(cx, &coordinator, &mut state, t3));
+        assert!(!pending);
+        assert!(state.last_error.is_some());
+        for ms in [50, 250, 500, 1000] {
+            let pending = cx.update(|cx| {
+                pump_coordinator_with_state(
+                    cx,
+                    &coordinator,
+                    &mut state,
+                    t3 + std::time::Duration::from_millis(ms),
+                )
+            });
+            assert!(!pending);
+        }
+        assert_eq!(
+            CLI_CURRENT_CHECKS.with(|checks| checks.get()),
+            0,
+            "backoff wakes for a refused archive must not hash the plugin tree"
+        );
+
+        cleanup_coordinator(data_dir, &coordinator);
     }
 
     #[test]
