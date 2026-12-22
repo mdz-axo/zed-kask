@@ -28,9 +28,7 @@ use hkask_inference::passage_tagging::{
 use hkask_memory::MemoryConsolidator;
 use hkask_storage::HMem;
 use hkask_types::template::LLMParameters;
-use hkask_types::{
-    Confidence, Dimension, HMemOntology, MemoryError, TurnRecord, Visibility, WebID,
-};
+use hkask_types::{Confidence, HMemOntology, MemoryError, TurnRecord, Visibility, WebID};
 
 use crate::inference_embedding::LanguageModelEmbeddingPort;
 
@@ -200,11 +198,10 @@ async fn embed_chunk_batch(
 /// 1. Curator-store self-heal re-open + consolidation rebuild (if healed).
 /// 2. Clean the turn text (role prefixes, base64-noise stripping) and chunk it
 ///    into word-bounded passages.
-/// 3. Tag: structural dimensions (who/when/where/how — derivable from the
-///    record without an LLM) always; content dimensions (what/why, subjects,
-///    domain concepts, expertise) via one batched classifier-model call when
-///    the inference port is wired and the model configured. Tagging failure
-///    degrades to structural-only with a warn — never blocks the write.
+/// 3. Tag: structural DC/PKO provenance always; descriptive candidate terms,
+///    published domain concepts, and expertise via one batched classifier-model
+///    call when the inference port is wired and the model configured. Tagging
+///    failure degrades to structural-only with a warn — never blocks the write.
 /// 4. Embed every chunk in one batched call; each vector is stored under the
 ///    thread entity with its `passage_text` so KNN pinpoints the matched chunk.
 /// 5. Write one h_mem per chunk at the 0.5 confidence floor.
@@ -337,10 +334,10 @@ pub(crate) async fn write_turn(
     }
 
     // ── 3. Content tags — one batched classifier-model call per turn ──
-    // Structural dimensions (who/when/where/how) are deterministic and always
-    // applied below; this pass adds the content-derived dimensions (what/why),
-    // subjects, domain concepts, and expertise level. Any failure degrades to
-    // structural-only — surfaced, never silent, never blocking the write.
+    // Structural DC/PKO provenance is deterministic and always applied below;
+    // this pass adds descriptive candidate terms, published domain concepts,
+    // and expertise level. Any failure degrades to structural-only — surfaced,
+    // never silent, never blocking the write.
     //
     // zed-kask: D100 (operator ruling 2026-11-05): a PRIVATE turn never
     // reaches the configured classifier — it is a cloud model, and private
@@ -464,7 +461,7 @@ pub(crate) async fn write_turn(
         let author = record.agent_id.as_deref().map(str::to_lowercase);
         let mut ontology = structural_ontology(&thread_id, turn_ms, index, author.as_deref());
         if let Some(tags) = content_tags.as_ref().and_then(|tags| tags.get(index)) {
-            ontology.merge_tag_judgments(&tags.dimensions, &tags.candidate_terms, tags.expertise);
+            ontology.merge_tag_judgments(&tags.candidate_terms, tags.expertise);
         }
 
         let chunk_h_mem = HMem::new(
@@ -636,11 +633,10 @@ fn looks_like_base64(line: &str) -> bool {
     base64_chars * 100 >= char_count * 95
 }
 
-/// The deterministic half of the ontology: dimensions derivable from the
-/// record itself (who produced it, when, in which thread, as part of what
-/// process) plus the PKO process anchor and per-turn provenance. The
-/// content-derived half (what/why, subjects, domain concepts, expertise)
-/// comes from the classifier-model pass and merges on top.
+/// The deterministic half of the ontology: the PKO process anchor and
+/// per-turn DC provenance derived from the record itself. Descriptive candidate
+/// terms, published domain concepts, and expertise come from the
+/// classifier-model pass and merge on top.
 fn structural_ontology(
     thread_id: &str,
     turn_ms: u128,
@@ -648,12 +644,6 @@ fn structural_ontology(
     author: Option<&str>,
 ) -> HMemOntology {
     HMemOntology {
-        dimensions: vec![
-            Dimension::How.as_str().to_string(),
-            Dimension::When.as_str().to_string(),
-            Dimension::Who.as_str().to_string(),
-            Dimension::Where.as_str().to_string(),
-        ],
         dc_type: hkask_bridge_ontology::pko::STEP_EXECUTION.to_string(),
         dc_subject: Vec::new(),
         dc_source: format!("chat:{thread_id}:turn:{turn_ms}"),
@@ -698,12 +688,7 @@ async fn tag_chunks_with_model(
         .enumerate()
         .map(|(index, text)| Passage::new(format!("item-{index}"), text.clone()))
         .collect();
-    let request = match PassageTaggingRequest::new(
-        passages,
-        vec!["what", "why"],
-        vec!["who", "when", "where", "how"],
-        ExpertiseMode::ModelAssigned,
-    ) {
+    let request = match PassageTaggingRequest::new(passages, ExpertiseMode::ModelAssigned) {
         Ok(request) => request,
         Err(error) => {
             tracing::warn!(target: "reg.memory", error = %error, "Invalid chunk tagging request — structural tags only");
@@ -815,14 +800,10 @@ mod tests {
     }
 
     #[test]
-    fn structural_ontology_carries_structural_dimensions_and_provenance() {
+    fn structural_ontology_carries_process_anchor_and_provenance() {
         let ontology = structural_ontology("t1", 123, 2, Some("Curator"));
         assert_eq!(ontology.author.as_deref(), Some("curator"));
-        assert_eq!(
-            ontology.dimensions,
-            vec!["how", "when", "who", "where"],
-            "the four deterministic dimensions, no content pair"
-        );
+        assert!(ontology.is_tagged());
         assert_eq!(ontology.pko_step.as_deref(), Some("chunk:2"));
         assert_eq!(ontology.dc_source, "chat:t1:turn:123");
         assert!(ontology.dc_subject.is_empty());

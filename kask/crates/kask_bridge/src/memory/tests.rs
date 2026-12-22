@@ -698,21 +698,16 @@ async fn ingest_turn_writes_single_copy_chunk_h_mems() {
     assert!(text.contains("user: What is Rust?"));
     assert!(text.contains("assistant: Rust is a systems programming language."));
 
-    // Structural ontology: process-anchored, deterministic dimensions —
-    // no classifier model is configured in the test port, so the content
-    // pair (what/why) is absent and the structural four are the signal.
+    // Structural ontology: process-anchored DC/PKO provenance. No classifier
+    // model is configured in the test port, so no content terms are present.
     let ontology = chunks[0]
         .ontology
         .as_ref()
         .expect("chunk carries an ontology blob");
     assert_eq!(ontology.pko_procedure.as_deref(), Some("chat"));
     assert_eq!(ontology.pko_step.as_deref(), Some("chunk:0"));
-    for dimension in ["how", "when", "who", "where"] {
-        assert!(
-            ontology.dimensions.contains(&dimension.to_string()),
-            "structural dimension {dimension} must be present without an LLM"
-        );
-    }
+    assert!(ontology.is_tagged());
+    assert!(ontology.candidate_terms.is_empty());
 }
 
 /// FR-4 (D-2), the ingest seam: a turn from a privacy-marked thread

@@ -124,10 +124,11 @@ skill's artifacts.
 | **Domain-specific** | Any | The research phase finds ontologies specific to the skill's domain |
 
 Resolve each selected ontology with `onto_anchor` at use time; retain the
-returned rung, source, definition when supplied, and alternative senses.
-A published anchor needs no pending-ruling finding. If a term genuinely
-resolves coarsely, record that limitation in Phase 4 `research_findings`
-and follow the ruling path; never invent a missing definition.
+nested resolution's rung, source, definition when supplied, and alternative
+senses. An actual published or derived anchor needs no pending-review finding.
+If `resolution` is null, record that limitation alongside the Phase 4 `CS-3`
+counts and proceed without an ontology tag; no ruling is required. Never invent
+a missing definition or substitute category.
 
 ### How ontological anchoring shapes the skill
 
@@ -224,9 +225,16 @@ Run once, before any research or writing. A new skill that duplicates or belongs
      or domain-specific ontology that formalizes this domain?
 2. Record the ontological anchors: for each anchor, cite the source
    (author, year, paper/standard) and describe how it shapes the skill.
-3. Call `onto_anchor` for each domain term the skill will name, classify or compute (its process, entity types and quality criteria). Record each resolved anchor and its rung; a coarse (core-rung) anchor carries its ruling path, never a private definition. Compute the core-rung count deterministically via `lisp_eval` gate **`CS-3`** over the recorded anchor list — never by hand:
-   - form: `(begin (define count-core (lambda (as) (if (is_null as) 0 (+ (if (string= "core" (assoc "rung" (car as))) 1 0) (count-core (cdr as)))))) (define count-unruled-core (lambda (as) (if (is_null as) 0 (+ (if (and (string= "core" (assoc "rung" (car as))) (or (is_null (assoc "ruling" (car as))) (string= "" (assoc "ruling" (car as))))) 1 0) (count-unruled-core (cdr as)))))) (define count-no-anchor (lambda (ps) (if (is_null ps) 0 (+ (if (or (is_null (assoc "cited_anchor" (car ps))) (string= "" (assoc "cited_anchor" (car ps)))) 1 0) (count-no-anchor (cdr ps)))))) (list (count-core anchors) (count-unruled-core anchors) (count-no-anchor spec_rows) (+ (count-no-anchor spec_rows) (count-unruled-core anchors))))`
-   - env: `{ "anchors": [ {"term": "...", "rung": "core|derived|upper|domain_supplement", "ruling": "..."|null} ], "spec_rows": [ {"phase": "P|D|C|A", "cited_anchor": "..."|null} ] }` — `anchors` is the recorded `onto_anchor` result list (a `ruling` is present only when the operator has ruled the coarse term); `spec_rows` is the Phase-2 spec table's PDCA rows. Returns `[core_rung_count, unruled_core_count, phases_without_anchor, research_findings]`.
+3. Call `onto_anchor` for each domain term the skill will name, classify or compute (its process, entity types and quality criteria), using `published-term-resolution-v4`. Record each result's `term` and nullable nested `resolution`; for a non-null resolution, record the nested anchor, rung, and `match_type`. For `resolution: null`, record a limitation and no anchor or `match_type`; work proceeds without an ontology tag and no ruling request. An `error` is an input failure, not a no-match result. Compute the null-resolution, input-error, and missing-phase-anchor counts deterministically via `lisp_eval` gate **`CS-3`** over the recorded result list — never by hand:
+   - form: `(begin (define count-null-resolutions (lambda (as) (if (is_null as) 0 (+ (if (is_null (assoc "resolution" (car as))) 1 0) (count-null-resolutions (cdr as)))))) (define count-input-errors (lambda (as) (if (is_null as) 0 (+ (if (is_null (assoc "error" (car as))) 0 1) (count-input-errors (cdr as)))))) (define count-phases-without-cited-anchor (lambda (ps) (if (is_null ps) 0 (+ (if (or (is_null (assoc "cited_anchor" (car ps))) (string= "" (assoc "cited_anchor" (car ps)))) 1 0) (count-phases-without-cited-anchor (cdr ps)))))) (list (count-null-resolutions anchors) (count-input-errors anchors) (count-phases-without-cited-anchor spec_rows) (+ (count-phases-without-cited-anchor spec_rows) (count-input-errors anchors))))`
+   - env: `{ "anchors": [ {"term": "...", "resolution": {...actual TermResolution...}|null, "error": "..."|null} ], "spec_rows": [ {"phase": "P|D|C|A", "cited_anchor": "..."|null} ] }` — `anchors` is the recorded native `onto_anchor` result list; `spec_rows` is the Phase-2 spec table's PDCA rows. Returns `[null_resolution_count, input_error_count, phases_without_cited_anchor, research_findings]`, where `research_findings` is input errors plus phases without a cited anchor; null-only limitations do not block convergence.
+   - receipts:
+     ```lisp-receipts
+     {"gate":"CS-3","case":"clean","env":{"anchors":[{"term":"net margin","resolution":{"tier":"derived","concept":"net_margin","match_type":"exact_name"}}],"spec_rows":[{"phase":"P","cited_anchor":"derived:net_margin"}]},"expected":[0,0,0,0]}
+     {"gate":"CS-3","case":"null-resolution-limitation","env":{"anchors":[{"term":"zephyr coefficient","resolution":null}],"spec_rows":[]},"expected":[1,0,0,0]}
+     {"gate":"CS-3","case":"input-error","env":{"anchors":[{"term":"","resolution":null,"error":"blank term"}],"spec_rows":[]},"expected":[1,1,0,1]}
+     {"gate":"CS-3","case":"missing-phase-anchor","env":{"anchors":[],"spec_rows":[{"phase":"P","cited_anchor":null}]},"expected":[0,0,1,1]}
+     ```
 4. Select the ontology reference set.
 5. Derive the PDCA shape from the anchors.
 6. Write the functional trial now, before any scaffolding: one representative task for the new skill and its expected result, stated so a tool, test or the operator can check it (e.g. a deterministic contains/regex evaluator, an expected output field, or a named operator judgment). The trial is fixed before the artifact exists so the artifact cannot be fitted to it.
@@ -545,7 +553,7 @@ is checkably wrong.
    `functional` to 1 if it met the expectation, else 0. If the trial cannot
    run (a required tool, key or spend is unavailable), set `functional` to 0
    and record the blocker; the skill is not done.
-4. Set `research_findings` to the `CS-3` gate's fourth output — the number of Phase 5-relevant research gaps: PDCA phases with no cited anchor, plus required domain terms that `onto_anchor` could not resolve beyond the core rung without a ruling. Never sum these by hand; the Phase 5 gate's `research` input is `CS-3`'s output, so a model-asserted scalar never branches the loop.
+4. Set `research_findings` to the `CS-3` gate's fourth output — the number of Phase 5-relevant research gaps: PDCA phases with no cited anchor, plus input failures. Report null-only resolutions as limitations alongside these counts; they do not block convergence or require rulings, and work proceeds without an ontology tag. Never sum these by hand; the Phase 5 gate's `research` input is `CS-3`'s output, so a model-asserted scalar never branches the loop.
 
 ### Phase 5 — Converge
 
@@ -566,8 +574,9 @@ Call `lisp_eval` with the Phase 4 counts and the number of re-entries so far:
 - `reenter-phase-3`: fix the artifacts against the listed findings or the
   trial failure, then rerun Phase 4. Do not redo research for an artifact
   defect.
-- `reenter-phase-1`: research the missing anchors, then continue through
-  Phases 2–4.
+- `reenter-phase-1`: research the missing anchors or input failures, then
+  continue through Phases 2–4. Null-only limitations remain reported and do
+  not cause this re-entry.
 - `stop-and-report`: deliver what exists with every open finding and the
   trial result listed; the operator decides.
 

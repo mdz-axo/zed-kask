@@ -15,12 +15,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ui::SharedString;
 
-/// Anchor a domain term on a published ontology concept by walking the
-/// fallback ladder (P8.3, `hkask-bridge-ontology` root docs) in
-/// term-resolution form — the same ladder corpus chunk tagging and hMem
-/// content tagging walk per term (a metric with a real published term resolves
-/// at rung 1; a term no domain source publishes resolves at the SUMO
-/// rung):
+/// Resolve a domain term against the published and derived registries in
+/// stable ladder order:
 ///
 /// 1. **Domain supplement** — pinned published sources (the RDF vocabularies,
 ///    W3C RDF Data Cube, OMC, PKO/P-Plan/PROV, SEPIO,
@@ -39,22 +35,21 @@ use ui::SharedString;
 ///    formal category is preferred.
 /// 5. **State-axis senses** — published Dublin Core/BIBO/CiTO terms after
 ///    schema.org, so artifact typing does not outrank formal categories.
-/// Unmatched terms use SUMO's published Entity as the coarse upper fallback.
 ///
 /// A published resolution carries the ontology's own `definition` when
 /// supplied and its `source` file. Every other sense found on any rung is listed in
 /// `alternatives` — the same word often names different concepts in
 /// different vocabularies, and the choice stays visible.
 ///
-/// The invariant (`axis.rs` P8.3): **nothing is ever untagged.** The walk
-/// always terminates on a real published anchor. A term that reaches the
-/// coarse `upper_fallback` carries the ruling path — the anchor is real but
-/// coarse, and an operator ruling (recorded in the derived registry) improves it.
+/// Blank and unmatched terms return `status: unmatched`, `resolution: null`,
+/// and no anchor. Never invent a private definition; request an operator ruling
+/// when a load-bearing term is unmatched. Tool-input failures return
+/// `status: error` and a note rather than a fabricated ontology concept.
 ///
 /// Matching is exact on the full prefixed URI, then case/separator-
 /// insensitive on the term name, plus one bounded deterministic
 /// normalisation (word-order reversal) — never fuzzy or statistical.
-/// A false anchor is worse than a coarse one.
+/// An invented anchor is worse than an honest unmatched result.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct OntoAnchorToolInput {
     /// The domain term to anchor (e.g. "net margin", "corporation",
@@ -146,11 +141,33 @@ where
     )
 }
 
-/// Existing resolution JSON stays unchanged unless a relation query is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OntoAnchorStatus {
+    Resolved,
+    Unmatched,
+    Error,
+}
+
+const UNMATCHED_NOTE: &str = concat!(
+    "No published or derived concept matched; no anchor was assigned. ",
+    "If this term is load-bearing, request an operator ruling and record it in the ",
+    "derived registry (hkask-bridge-ontology/src/derived.rs) with its identity and ",
+    "authority; never assign a private definition in the meantime."
+);
+
+/// The v4 wire contract keeps the input term and outcome status at the top
+/// level. Only a real published or derived match appears under `resolution`;
+/// no match is null.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OntoAnchorToolOutput {
-    #[serde(flatten)]
-    resolution: TermResolution,
+    term: String,
+    status: OntoAnchorStatus,
+    #[serde(default)]
+    resolution: Option<TermResolution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     traversal: Option<TraversalResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,18 +176,13 @@ pub struct OntoAnchorToolOutput {
     validation: Option<ValidationResult>,
 }
 
-impl std::ops::Deref for OntoAnchorToolOutput {
-    type Target = TermResolution;
-
-    fn deref(&self) -> &Self::Target {
-        &self.resolution
-    }
-}
-
-impl From<TermResolution> for OntoAnchorToolOutput {
-    fn from(value: TermResolution) -> Self {
+impl OntoAnchorToolOutput {
+    fn input_error(note: String) -> Self {
         Self {
-            resolution: value,
+            term: String::new(),
+            status: OntoAnchorStatus::Error,
+            resolution: None,
+            note: Some(note),
             traversal: None,
             disambiguation: None,
             validation: None,
@@ -220,9 +232,7 @@ impl AgentTool for OntoAnchorTool {
     ) -> Task<Result<Self::Output, Self::Output>> {
         cx.background_spawn(async move {
             let input = input.recv().await.map_err(|e| {
-                OntoAnchorToolOutput::from(TermResolution::error(format!(
-                    "failed to receive input: {e}"
-                )))
+                OntoAnchorToolOutput::input_error(format!("failed to receive input: {e}"))
             })?;
             Ok(resolve_onto_anchor(&input))
         })
@@ -232,6 +242,15 @@ impl AgentTool for OntoAnchorTool {
 /// The tool's resolution and optional graph traversal, shared with delegated
 /// `host/onto_anchor` dispatch.
 pub fn resolve_onto_anchor(input: &OntoAnchorToolInput) -> OntoAnchorToolOutput {
+    let resolution = resolve_term(&input.term);
+    let (status, note) = if resolution.is_some() {
+        (OntoAnchorStatus::Resolved, None)
+    } else {
+        (
+            OntoAnchorStatus::Unmatched,
+            Some(UNMATCHED_NOTE.to_string()),
+        )
+    };
     let traversal = input.relation_query.as_ref().map(|query| {
         let max_hops = query
             .max_hops
@@ -255,7 +274,10 @@ pub fn resolve_onto_anchor(input: &OntoAnchorToolInput) -> OntoAnchorToolOutput 
         })
     });
     OntoAnchorToolOutput {
-        resolution: resolve_term(&input.term),
+        term: input.term.clone(),
+        status,
+        resolution,
+        note,
         traversal,
         disambiguation,
         validation,
@@ -267,6 +289,20 @@ mod tests {
     use super::*;
     use hkask_bridge_ontology::sepio;
 
+    fn resolution_input(term: &str) -> OntoAnchorToolInput {
+        OntoAnchorToolInput {
+            term: term.to_string(),
+            relation_query: None,
+            context: Vec::new(),
+            validate: None,
+        }
+    }
+
+    fn expect_resolution(term: &str) -> TermResolution {
+        resolve_term(term)
+            .unwrap_or_else(|| panic!("expected a published or derived match for {term:?}"))
+    }
+
     #[test]
     fn output_round_trips_through_owned_json() -> Result<()> {
         for term in [
@@ -275,7 +311,8 @@ mod tests {
             "quantity",
             "zephyr coefficient",
         ] {
-            let expected = serde_json::to_value(resolve_term(term))?;
+            let output = resolve_onto_anchor(&resolution_input(term));
+            let expected = serde_json::to_value(&output)?;
             let restored: OntoAnchorToolOutput = serde_json::from_value(expected.clone())?;
             assert_eq!(serde_json::to_value(restored)?, expected, "{term}");
         }
@@ -301,7 +338,8 @@ mod tests {
             .await
             .expect("valid context query");
         let json = serde_json::to_value(output).expect("serialize disambiguation");
-        assert_eq!(json["concept"], "sumo:Rust", "{json}");
+        assert_eq!(json["status"], "resolved", "{json}");
+        assert_eq!(json["resolution"]["concept"], "sumo:Rust", "{json}");
         assert_eq!(json["disambiguation"]["status"], "resolved", "{json}");
         assert_eq!(
             json["disambiguation"]["selected"]["concept"], "rust_programming_language",
@@ -328,7 +366,8 @@ mod tests {
             .await
             .expect("valid relation query");
         let json = serde_json::to_value(found).expect("serialize path");
-        assert_eq!(json["concept"], "sustainable_growth_rate");
+        assert_eq!(json["status"], "resolved");
+        assert_eq!(json["resolution"]["concept"], "sustainable_growth_rate");
         assert_eq!(json["traversal"]["status"], "path_found");
         assert_eq!(json["traversal"]["edges"][0]["to"], "return_on_equity");
         assert_eq!(json["traversal"]["edges"][1]["to"], "net_margin");
@@ -358,7 +397,9 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn published_relation_and_coarse_anchor_are_not_conflated(cx: &mut gpui::TestAppContext) {
+    async fn published_relation_and_unmatched_source_are_distinguished(
+        cx: &mut gpui::TestAppContext,
+    ) {
         let (event_stream, _event_rx) = ToolCallEventStream::test();
         let found = cx
             .update(|cx| {
@@ -374,6 +415,7 @@ mod tests {
             .await
             .expect("valid published query");
         let json = serde_json::to_value(found).expect("serialize published path");
+        assert_eq!(json["status"], "resolved");
         assert_eq!(json["traversal"]["status"], "path_found");
         assert_eq!(json["traversal"]["edges"][0]["relation"], "inverse_of");
         // The authority is the pinned source file that states the relation.
@@ -385,7 +427,7 @@ mod tests {
         );
 
         let (event_stream, _event_rx) = ToolCallEventStream::test();
-        let coarse = cx
+        let unmatched = cx
             .update(|cx| {
                 Arc::new(OntoAnchorTool).run(
                     ToolInput::ready(serde_json::json!({
@@ -397,10 +439,19 @@ mod tests {
                 )
             })
             .await
-            .expect("coarse query has a surfaced result");
-        let json = serde_json::to_value(coarse).expect("serialize coarse result");
-        assert_eq!(json["traversal"]["status"], "coarse_anchor");
+            .expect("unmatched query returns an honest result");
+        let json = serde_json::to_value(unmatched).expect("serialize unmatched result");
+        assert_eq!(json["status"], "unmatched");
+        assert!(json["resolution"].is_null());
+        assert_eq!(json["traversal"]["status"], "no_supported_path");
+        assert!(json["traversal"]["from"].is_null());
         assert_eq!(json["traversal"]["edges"], serde_json::json!([]));
+        assert!(
+            json["traversal"]["note"]
+                .as_str()
+                .is_some_and(|note| note.contains("source term did not resolve")),
+            "{json}"
+        );
     }
 
     #[gpui::test]
@@ -416,14 +467,20 @@ mod tests {
             })
             .await;
         let error = result.expect_err("invalid JSON must be an error");
-        let json = serde_json::to_value(error).expect("serialize error");
+        let json = serde_json::to_value(&error).expect("serialize error");
+        assert_eq!(json["term"], "");
+        assert_eq!(json["status"], "error");
+        assert_eq!(json["note"], "failed to receive input: invalid tool JSON");
+        assert!(json["resolution"].is_null());
+        assert!(json.get("concept").is_none());
         let restored: OntoAnchorToolOutput =
             serde_json::from_value(json).expect("deserialize owned error");
-        let note = restored
-            .note
-            .as_deref()
-            .expect("input failure must be surfaced");
-        assert_eq!(note, "failed to receive input: invalid tool JSON");
+        assert_eq!(restored.status, OntoAnchorStatus::Error);
+        assert!(restored.resolution.is_none());
+        assert_eq!(
+            restored.note.as_deref(),
+            Some("failed to receive input: invalid tool JSON")
+        );
     }
 
     /// expect: [P5] Rung 1 — a published domain term resolves to its
@@ -441,23 +498,22 @@ mod tests {
             ("Provenance", "omc:Provenance"),
             ("omc:Provenance", "omc:Provenance"),
         ] {
-            let resolved = resolve_term(term);
+            let resolved = expect_resolution(term);
             assert_eq!(resolved.tier, "domain_supplement", "{term}: {resolved:?}");
             assert_eq!(resolved.concept, expected_uri, "{term}: {resolved:?}");
         }
-        assert_eq!(resolve_term("assertion").namespace, "SEPIO");
-        assert_eq!(resolve_term("Provenance").namespace, "OMC");
+        assert_eq!(expect_resolution("assertion").namespace, "SEPIO");
+        assert_eq!(expect_resolution("Provenance").namespace, "OMC");
     }
 
     /// expect: [P1] Rung 2 — the contested term of the 2026-09-10 session
     /// resolves as a derived concept carrying its recorded identity and
     /// authority. No published vocabulary carries ratio terms (verified
     /// 2026-08-29), so the derived registry — where the operator ruling is
-    /// recorded — is the term's home. Never a void, never a private
-    /// definition.
+    /// recorded — is the term's home.
     #[test]
     fn net_margin_resolves_on_the_derived_rung() {
-        let resolved = resolve_term("net margin");
+        let resolved = expect_resolution("net margin");
         assert_eq!(resolved.tier, "derived", "{resolved:?}");
         assert_eq!(resolved.concept, "net_margin");
         assert_eq!(resolved.identity.as_deref(), Some("net income / revenue"));
@@ -469,54 +525,42 @@ mod tests {
     }
 
     /// expect: [P5] Rung 3 — a term the upper ontology publishes resolves
-    /// on SUMO, exactly as the widget anchors unanchored metrics on
-    /// `sumo:Quantity`.
+    /// on SUMO as `sumo:Quantity`.
     #[test]
     fn upper_ontology_terms_resolve_on_rung_three() {
-        let resolved = resolve_term("quantity");
+        let resolved = expect_resolution("quantity");
         assert_eq!(resolved.tier, "upper", "{resolved:?}");
         assert_eq!(resolved.namespace, "SUMO");
         assert_eq!(resolved.concept, "sumo:Quantity");
     }
 
-    /// expect: [P1] A term no vocabulary publishes terminates on SUMO's
-    /// real but coarse upper fallback with the ruling path. The P8.3
-    /// invariant: nothing is ever untagged.
     #[test]
-    fn unmatched_terms_use_the_upper_fallback() {
-        let resolved = resolve_term("zephyr coefficient");
-        assert_eq!(resolved.tier, "upper", "{resolved:?}");
-        assert_eq!(resolved.concept, hkask_bridge_ontology::sumo::ENTITY);
-        assert_eq!(
-            resolved.match_type,
-            hkask_bridge_ontology::published::MatchType::UpperFallback
-        );
-        let note = resolved.note.expect("ruling path on the upper fallback");
+    fn unmatched_terms_return_none_without_a_substitute_anchor() {
+        assert!(resolve_term("zephyr coefficient").is_none());
+        let output = resolve_onto_anchor(&resolution_input("zephyr coefficient"));
+        assert_eq!(output.status, OntoAnchorStatus::Unmatched);
+        assert!(output.resolution.is_none());
+        let note = output.note.as_deref().expect("unmatched note present");
         assert!(
-            note.contains("Request a ruling"),
-            "the coarse anchor routes to the operator: {note}"
+            note.contains("No published or derived concept matched; no anchor was assigned."),
+            "{note}"
         );
         assert!(
-            note.contains("Never assign"),
-            "the upper fallback names the fabrication boundary: {note}"
+            note.contains("hkask-bridge-ontology/src/derived.rs"),
+            "{note}"
         );
+        let json = serde_json::to_value(output).expect("serialize unmatched output");
+        assert_eq!(json["term"], "zephyr coefficient");
+        assert_eq!(json["status"], "unmatched");
+        assert!(json["resolution"].is_null());
+        assert!(json["note"].is_string());
+        assert!(json.get("concept").is_none());
     }
 
-    /// expect: [P1] The ladder invariant, walked exhaustively: every
-    /// resolution terminates on a real anchor — tier is one of the published
-    /// rungs and the concept is never empty. Nothing is ever untagged.
     #[test]
-    fn the_ladder_always_terminates_on_a_real_anchor() {
-        for term in [
-            "corporation",
-            "net margin",
-            "quantity",
-            "academic article",
-            "zephyr coefficient",
-            "",
-            "  ",
-        ] {
-            let resolved = resolve_term(term);
+    fn published_rungs_are_real_and_unmatched_terms_return_none() {
+        for term in ["corporation", "net margin", "quantity", "academic article"] {
+            let resolved = expect_resolution(term);
             assert!(
                 matches!(
                     resolved.tier.as_str(),
@@ -524,10 +568,10 @@ mod tests {
                 ),
                 "{term}: unrecognized tier {resolved:?}"
             );
-            assert!(
-                !resolved.concept.is_empty(),
-                "{term}: the walk must terminate on a real anchor"
-            );
+            assert!(!resolved.concept.is_empty(), "{term}: {resolved:?}");
+        }
+        for term in ["zephyr coefficient", "", "  "] {
+            assert!(resolve_term(term).is_none(), "{term:?} must not resolve");
         }
     }
 

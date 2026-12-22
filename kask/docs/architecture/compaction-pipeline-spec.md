@@ -542,9 +542,9 @@ compressor — a separate consumer with its own protected-tools policy,
   natural boundaries for compressing exploration history. This note adapts the
   idea to the D8 compaction pipeline; it does not adopt the paper's
   model-initiated compression. "Verification point" is the paper's descriptive
-  term; `onto_anchor("verification point")` resolves only to the coarse
-  `core:5w1h_core` rung, so the operational definition below is a
-  harness-specific policy over tool names, not a claimed ontology.
+  term; it is unmatched under the current resolver, so the operational
+  definition below is a harness-specific policy over tool names, not a claimed
+  ontology or a privately assigned no-match concept.
 
   **Problem.** D8 compaction segments an over-budget history at structural safe
   cuts and balances bytes. It has no notion of where a claim was checked, so a

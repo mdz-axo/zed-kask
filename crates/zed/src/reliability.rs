@@ -17,6 +17,7 @@ use sysinfo::{MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshK
 use util::ResultExt;
 use workspace::WorkspaceStore;
 
+pub(crate) mod crash_evidence;
 mod hang_detection;
 
 type ProjectRegistry = Rc<RefCell<Vec<WeakEntity<Project>>>>;
@@ -26,8 +27,12 @@ pub fn init(
     workspace_store: Entity<WorkspaceStore>,
     context_server_health_source: Arc<kask_bridge::BridgeContextServerHealthSource>,
     mcp_runtime: Arc<hkask_mcp::McpRuntime>,
+    session_id: &str,
     cx: &mut App,
 ) {
+    if let Err(error) = crash_evidence::record_startup(session_id) {
+        log::warn!("failed to record crash-evidence inventory: {error}");
+    }
     hang_detection::start(client.clone(), cx);
     let projects = ProjectRegistry::default();
     start_memory_usage_logging(workspace_store.clone(), projects.clone(), cx);

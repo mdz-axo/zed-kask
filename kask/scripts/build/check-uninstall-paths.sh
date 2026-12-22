@@ -861,6 +861,207 @@ fi
     || fail "ownership recorder published a manifest for a newline path"
 BIN_DIR="$install_prefix/bin"
 
+# --- Test 26: the same BIN_DIR alias round-trips through record and removal --
+seed_installed_state
+alias_bin="$sandbox/current-install-alias"
+ln -s "$install_prefix/bin" "$alias_bin"
+BIN_DIR="$alias_bin"
+record_installed_binaries >"$sandbox/record-alias.log" 2>&1 \
+    || { cat "$sandbox/record-alias.log"; fail "ownership recording failed through a BIN_DIR alias"; }
+set +e
+uninstall_hkask >"$sandbox/uninstall-alias-current.log" 2>&1
+rc26=$?
+set -e
+[ "$rc26" -eq 0 ] \
+    || fail "valid ownership records did not uninstall through the same BIN_DIR alias"
+[ ! -e "$install_prefix/bin/zed-kask" ] \
+    || fail "aliased uninstall preserved the validly recorded zed-kask binary"
+BIN_DIR="$install_prefix/bin"
+
+# --- Test 27: backslash paths have valid fingerprints and uninstall cleanly --
+seed_installed_state
+backslash_bin="$sandbox/back\slash"
+mkdir -p "$backslash_bin"
+for name in zed-kask "${MCP_SERVERS[@]}"; do
+    cp "$BIN_DIR/$name" "$backslash_bin/$name"
+done
+BIN_DIR="$backslash_bin"
+record_installed_binaries >"$sandbox/record-backslash.log" 2>&1 \
+    || { cat "$sandbox/record-backslash.log"; fail "ownership recording failed for a backslash path"; }
+set +e
+uninstall_hkask >"$sandbox/uninstall-backslash.log" 2>&1
+rc27=$?
+set -e
+[ "$rc27" -eq 0 ] \
+    || fail "valid backslash-path ownership records did not uninstall cleanly"
+[ ! -e "$backslash_bin/zed-kask" ] \
+    || fail "backslash-path zed-kask binary survived valid uninstall"
+BIN_DIR="$install_prefix/bin"
+
+# --- Test 28: replacement after the first proof is not deleted ---------------
+seed_installed_state
+original_owned_definition=$(declare -f kask_installed_binary_owned)
+eval "${original_owned_definition/kask_installed_binary_owned/original_installed_binary_owned}"
+kask_installed_binary_owned() {
+    original_installed_binary_owned "$@"
+    local rc=$?
+    if [ "$rc" -eq 0 ] && [ "${2:-}" = "zed-kask" ]; then
+        printf 'post-proof replacement\n' > "$BIN_DIR/zed-kask"
+    fi
+    return "$rc"
+}
+set +e
+uninstall_hkask >"$sandbox/uninstall-post-proof-replacement.log" 2>&1
+rc28=$?
+set -e
+[ "$rc28" -ne 0 ] \
+    || fail "uninstall reported success after a post-proof replacement"
+[ -f "$BIN_DIR/zed-kask" ] \
+    || fail "uninstall deleted a post-proof replacement"
+grep -qF 'post-proof replacement' "$BIN_DIR/zed-kask" \
+    || fail "post-proof replacement content was not preserved"
+grep -qF "manual cleanup required" "$sandbox/uninstall-post-proof-replacement.log" \
+    || fail "post-proof replacement did not produce a manual-cleanup warning"
+eval "$original_owned_definition"
+
+# --- Test 29: malformed schema and publication failure preserve evidence -----
+seed_installed_state
+sed -i 's/^owned_schema=1$/owned_schema=2/' "$BIN_DIR/.zed-kask-owned-binaries"
+set +e
+uninstall_hkask >"$sandbox/uninstall-bad-current-schema.log" 2>&1
+rc29=$?
+set -e
+[ "$rc29" -ne 0 ] \
+    || fail "uninstall accepted an unknown current-manifest schema"
+[ -f "$BIN_DIR/zed-kask" ] \
+    || fail "unknown-schema uninstall removed the zed-kask binary"
+
+seed_installed_state
+cp "$BIN_DIR/.zed-kask-owned-binaries" "$sandbox/owned-manifest.before"
+mv() {
+    local last
+    for last in "$@"; do :; done
+    if [ "$last" = "$BIN_DIR/.zed-kask-owned-binaries" ]; then
+        return 1
+    fi
+    command mv "$@"
+}
+if record_installed_binaries >"$sandbox/record-publication-failure.log" 2>&1; then
+    fail "ownership recorder ignored an injected publication failure"
+fi
+unset -f mv
+cmp -s "$sandbox/owned-manifest.before" "$BIN_DIR/.zed-kask-owned-binaries" \
+    || fail "publication failure replaced the previous ownership manifest"
+if compgen -G "$BIN_DIR/.zed-kask-owned-binaries.new.*" >/dev/null; then
+    fail "publication failure left a temporary ownership manifest behind"
+fi
+
+# --- Test 30: the manifest worklist includes retired servers -----------------
+seed_installed_state
+retired_server="${MCP_SERVERS[0]}"
+MCP_SERVERS=("${MCP_SERVERS[@]:1}")
+set +e
+uninstall_hkask >"$sandbox/uninstall-retired-server.log" 2>&1
+rc30=$?
+set -e
+[ "$rc30" -eq 0 ] \
+    || fail "valid manifest worklist did not uninstall with a retired server"
+[ ! -e "$BIN_DIR/$retired_server" ] \
+    || fail "retired server survived manifest-driven uninstall: $retired_server"
+
+# --- Test 31A: replacement after the second proof is preserved ---------------
+seed_installed_state
+original_owned_definition=$(declare -f kask_installed_binary_owned)
+eval "${original_owned_definition/kask_installed_binary_owned/original_installed_binary_owned}"
+proof_count=0
+kask_installed_binary_owned() {
+    original_installed_binary_owned "$@"
+    local rc=$?
+    if [ "$rc" -eq 0 ] && [ "${2:-}" = "zed-kask" ]; then
+        proof_count=$((proof_count + 1))
+        if [ "$proof_count" -eq 2 ]; then
+            printf 'second-proof replacement\n' > "$sandbox/second-proof-replacement"
+            mv -f "$sandbox/second-proof-replacement" "$BIN_DIR/zed-kask"
+        fi
+    fi
+    return "$rc"
+}
+set +e
+uninstall_hkask >"$sandbox/uninstall-second-proof-replacement.log" 2>&1
+rc31a=$?
+set -e
+[ "$rc31a" -ne 0 ] \
+    || fail "uninstall reported success after a second-proof directory replacement"
+[ -f "$BIN_DIR/zed-kask" ] \
+    || fail "uninstall deleted a second-proof directory replacement"
+grep -qF 'second-proof replacement' "$BIN_DIR/zed-kask" \
+    || fail "second-proof replacement content was not preserved"
+eval "$original_owned_definition"
+
+# --- Test 31B: the complete worklist must pass the destination membrane ------
+seed_installed_state
+printf 'unrelated binary\n' > "$BIN_DIR/zed"
+unrelated_hash=$(sha256sum < "$BIN_DIR/zed")
+unrelated_hash=${unrelated_hash%% *}
+printf 'owned_zed_path=%s\nowned_zed_sha256=%s\n' \
+    "$BIN_DIR/zed" "$unrelated_hash" >> "$BIN_DIR/.zed-kask-owned-binaries"
+set +e
+uninstall_hkask >"$sandbox/uninstall-invalid-worklist-name.log" 2>&1
+rc31b=$?
+set -e
+[ "$rc31b" -ne 0 ] \
+    || fail "uninstall accepted a worklist name outside the destination membrane"
+[ -f "$BIN_DIR/zed" ] \
+    || fail "uninstall removed an unrelated worklist binary"
+[ -f "$BIN_DIR/zed-kask" ] \
+    || fail "worklist validation did not finish before the first removal"
+grep -qF "manual cleanup required" "$sandbox/uninstall-invalid-worklist-name.log" \
+    || fail "invalid worklist did not produce a manual-cleanup warning"
+
+# --- Test 31: install modes record after publication and propagate failure ---
+install_definition=$(awk '/^install_binaries\(\)/{f=1} f{print} f&&/^}/{exit}' "$install_sh")
+eval "$install_definition"
+workspace="$sandbox/install-mode-workspace"
+mkdir -p "$workspace" "$BIN_DIR"
+printf 'version = "0.42.3"\n' > "$workspace/Cargo.toml"
+printf 'commit=fixture\n' > "$workspace/.zed-kask-build-info"
+install_ardia_engine() { :; }
+publish_ardia_runtime() { :; }
+publish_binaries() {
+    printf 'publish-%s\n' "$HKASK_BINARY_MODE" >> "$call_log"
+}
+record_installed_binaries() {
+    printf 'record-%s\n' "$HKASK_BINARY_MODE" >> "$call_log"
+    return "${RECORDER_RC:-0}"
+}
+for mode in true false; do
+    export HKASK_BINARY_MODE="$mode"
+    export HKASK_BINARY_DIR="$workspace"
+    export HKASK_BUILD_TYPE=release
+    export HKASK_SOURCE_DIR="$workspace"
+    export HKASK_ARDIA_ENGINE_DIR="$sandbox/ardia-engine"
+    call_log="$sandbox/install-mode-$mode.calls"
+    : > "$call_log"
+    RECORDER_RC=0
+    set +e
+    install_binaries >"$sandbox/install-mode-$mode.log" 2>&1
+    rc31=$?
+    set -e
+    [ "$rc31" -eq 0 ] \
+        || { cat "$sandbox/install-mode-$mode.log"; fail "install_binaries failed in mode $mode"; }
+    actual=$(cat "$call_log")
+    expected=$(printf 'publish-%s\nrecord-%s' "$mode" "$mode")
+    [ "$actual" = "$expected" ] \
+        || fail "wrong recording order in mode $mode: $actual"
+    RECORDER_RC=42
+    set +e
+    install_binaries >"$sandbox/install-mode-$mode-failure.log" 2>&1
+    rc31=$?
+    set -e
+    [ "$rc31" -eq 42 ] \
+        || fail "recorder failure did not propagate in mode $mode (rc=$rc31)"
+done
+
 if [ "$errors" -gt 0 ]; then
     echo "REGRESSION: $errors uninstall path failure(s) detected." >&2
     exit 1

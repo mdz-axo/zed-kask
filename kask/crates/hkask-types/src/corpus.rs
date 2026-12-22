@@ -122,8 +122,6 @@ impl std::str::FromStr for ExpertiseLevel {
 /// Cheaply-computed stylometric signals for a passage.
 ///
 /// All fields are derived from simple text analysis — no model inference.
-/// These constitute the "how" (methods/techniques) dimension of the 5W1H
-/// metadata layer.
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct MethodSignals {
@@ -195,7 +193,7 @@ pub struct ChunkOntology {
     pub dc_source: String,
     /// PKO provenance — wasExtractedFrom the original chunk refs.
     pub pko_extracted_from: Vec<String>,
-    /// Deterministic 5W1H "how" metrics; absent on legacy, untagged records.
+    /// Deterministic method metrics; absent on legacy, untagged records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method_signals: Option<MethodSignals>,
 }
@@ -218,13 +216,13 @@ pub enum ClassificationOutcome {
     Unverified,
 }
 
-/// A chunk annotated with multi-dimensional ontology tags.
+/// A chunk annotated with published ontology tags and preserved candidate terms.
 ///
 /// This is the canonical type that flows through the entire corpus pipeline.
 /// The MCP server (hkask-mcp-corpus) uses this struct — no local duplicates.
 ///
 /// Design: model-extracted semantics with deterministic ontology authority.
-/// - 5W1H dimensions and Dublin Core are structural.
+/// - Dublin Core is structural.
 /// - The model supplies raw `candidate_terms`, never namespaces or URIs.
 /// - The shared bridge resolver derives `ontology_tags` and `concepts`.
 /// - Classified records carry the current protocol stamp and reconcile before
@@ -263,11 +261,6 @@ pub struct TaggedChunk {
     pub origin_provider: Option<String>,
 
     // ── Structural tags (always present) ─────────────────────────────────
-    /// 5W1H interrogatory dimensions (Who/What/When/Where/Why/How). Multiple allowed.
-    /// Universal ground — every chunk answers at least one interrogatory.
-    #[serde(default)]
-    pub dimensions: Vec<String>,
-
     /// Dublin Core BIBO type (e.g., "bibo:Book", "bibo:Article").
     #[serde(default)]
     pub dc_type: String,
@@ -285,7 +278,7 @@ pub struct TaggedChunk {
 
     // ── Canonical ontology terms ─────────────────────────────────────────
     /// Raw descriptive terms extracted by the classifier. This required field
-    /// preserves meaning when exact resolution reaches the coarse 5W1H core.
+    /// preserves terms when no published or derived resolution exists.
     /// The model never assigns these terms to namespaces.
     pub candidate_terms: Vec<String>,
 

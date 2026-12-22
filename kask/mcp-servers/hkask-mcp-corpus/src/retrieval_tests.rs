@@ -599,7 +599,7 @@ async fn tagging_persists_method_signals_without_trusting_the_model() {
         return;
     }
     for response in [
-        json!([["item-0", [], ["quantity", "process", "assertion"], null]]).to_string(),
+        json!([["item-0", ["quantity", "process", "assertion"], null]]).to_string(),
         "not JSON".to_string(),
     ] {
         let directory = fixture();
@@ -644,12 +644,6 @@ async fn tagging_persists_method_signals_without_trusting_the_model() {
             serde_json::to_value(expected).expect("signals")
         );
         assert_eq!(row["text"], text);
-        assert!(
-            row["dimensions"]
-                .as_array()
-                .expect("dimensions")
-                .contains(&json!("how"))
-        );
         assert_eq!(
             port.prompts.lock().expect("prompts").len(),
             1,
@@ -1700,7 +1694,6 @@ async fn corpus_embed_source_provenance_feeds_context_prompts() -> anyhow::Resul
             "classification": {"status": "classified", "ontology_protocol": hkask_bridge_ontology::term_resolution::TERM_RESOLUTION_PROTOCOL},
             "source": "doc.txt",
             "text": text,
-            "dimensions": ["what"],
             "candidate_terms": ["corporation"],
             "ontology_tags": {"sumo": [hkask_bridge_ontology::sumo::CORPORATION]},
             "concepts": [hkask_bridge_ontology::sumo::CORPORATION],

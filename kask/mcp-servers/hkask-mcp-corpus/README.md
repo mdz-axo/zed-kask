@@ -171,7 +171,7 @@ checked against the retained view, not the pre-filter bytes.
 Every on-disk `TaggedChunk` requires a `classification: ClassificationOutcome`:
 
 ```json
-{"classification":{"status":"classified","ontology_protocol":"published-term-resolution-v2"}}
+{"classification":{"status":"classified","ontology_protocol":"published-term-resolution-v4"}}
 ```
 
 The other outcomes are `{"status":"failed","reason":"actual failure"}` and
@@ -183,8 +183,8 @@ unverified until classified itself (`hkask-types/src/corpus.rs`).
 `entity_ref` values remain server-owned and are not sent to the model. Each
 returned entry must carry its exact short batch-local `correlation_id` (`item-N`);
 after whole-batch validation the server restores the original canonical identity.
-Array order is irrelevant. A singleton object is accepted only for one input.
-Unknown, duplicate, omitted or malformed correlation entries reject the entire
+Array order is irrelevant. The outer array and three-field tuple are mandatory;
+a singleton object is not accepted. Unknown, duplicate, omitted or malformed correlation entries reject the entire
 affected batch before any tags are accepted; no position-based association or
 string-only fallback exists (`src/tools/tagging.rs`).
 
@@ -197,17 +197,19 @@ input identities classified, irrespective of the shared 10% degraded threshold.
 The summary reports planned batches, provider responses, and successful-response
 token usage.
 
-The classifier returns a compact tuple containing its short correlation ID,
-exceptional `who/when/where/why` dimensions, and 3–5 raw `candidate_terms`. The
-server adds universal `what/how`, grounded `bibo:Document`, default `Analyst`,
-and Dublin Core subjects. The model never chooses an ontology namespace, prefix,
-URI or fallback tier. The shared `hkask-bridge-ontology` resolver preserves
-candidates and deterministically derives `ontology_tags` and `concepts`. Downstream embedding, assertion and QA
-readers reject mismatched derived fields or the wrong protocol. Graph salience
-and QA concept context use preserved descriptive candidates, because exact
-published resolution may honestly collapse many terms to the common core; they
-do not treat candidates as namespace/URI authority. Tagging includes `how`
-and stores measured signals in `ontology.method_signals`.
+The classifier returns a compact three-field tuple containing its short
+`correlation_id`, 3–5 raw `candidate_terms`, and `expertise` (a value in
+model-assigned mode, otherwise null). The server supplies `dc_type`,
+`dc_source`, grounded `bibo:Document`, default `Analyst` expertise in
+server-derived mode, and Dublin Core subjects. The model never chooses an
+ontology namespace, prefix, URI or no-match concept. The shared
+`hkask-bridge-ontology` resolver preserves all candidates and deterministically
+derives `ontology_tags` and `concepts` only for actual matches. Downstream
+embedding, assertion and QA readers reject mismatched derived fields or the
+wrong protocol. Graph salience and QA concept context use preserved descriptive
+candidates, including unmatched terms, which receive no ontology tag or
+concept; they do not treat candidates as namespace/URI authority. Tagging stores measured
+signals in `ontology.method_signals`.
 
 ## Complete-source prompt context
 
@@ -310,7 +312,8 @@ output to verified. Acceptance happens only at ingestion, behind the re-executed
 hash-bound bundle (`manifest.json` + `grounding-rows.jsonl`) — deterministic,
 zero-inference — whose rows carry `row_key` (prompt_id + qa_type + physical
 line), the candidate's raw-line SHA-256, source identity, preserved candidate
-terms, **server-recomputed** `TermResolution`s through the published ladder, and
+terms, **server-recomputed** `Option<TermResolution>` slots through the
+published ladder (one per candidate; `None` for an unmatched term), and
 per-claim records: every evidence quote checked byte-exactly against its
 uniquely identified canonical chunk (provenance `tool_verified`, strength 2,
 byte span), the answer checked byte-exact inside the row's own source-grounded
@@ -322,8 +325,8 @@ authorizes nothing.
 
 `corpus_ingest_qa` then re-executes everything before dedup, output, or DB
 access: it re-hashes the bundle, checks row bijection against the candidate
-file, requires sources classified under `published-term-resolution-v2` with
-reconciling terms, recomputes the ontology resolutions, re-derives every claim,
+file, requires sources classified under `published-term-resolution-v4` with
+reconciling terms, recomputes the optional ontology resolution slots, re-derives every claim,
 and requires each artifact row to equal its re-execution — self-reported
 strengths, spans, or resolutions cannot open the gate. Admission requires
 **every citation claim at strength 2** (`tool_verified`/`platform_derived`) and
@@ -383,9 +386,10 @@ re-executed mechanical gate — not to a second model:
   model-mediated judgments are observations, never authority, so citations —
   never the answer — carry admission, all at strength 2 by re-execution with
   no compensatory score.
-- Coarse `5w1h_core` resolutions are honest anchors from the published
-  fallback ladder (`hkask-bridge-ontology/src/term_resolution.rs`), never
-  failures, and never model-supplied namespaces or URIs.
+- Unmatched candidate terms remain raw with no `TermResolution`, ontology tag,
+  or concept (`hkask-bridge-ontology/src/term_resolution.rs`). Load-bearing uses
+  carry an operator-ruling path; unmatched terms are not failures and never
+  receive model-supplied namespaces, concepts, or URIs.
 
 The adaptation here is: generator writes candidate → external grounding
 manifest cites canonical source bytes and binds to the candidate's SHA-256 →

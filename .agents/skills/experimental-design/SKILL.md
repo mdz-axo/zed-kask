@@ -36,7 +36,7 @@ Experimental design is the deep module between `falsifiability` and measurement.
 | Lakatos, *The Methodology of Scientific Research Programmes* (1978) | The auxiliary-assumption ledger records progressive versus ad-hoc revisions as lineage context. It never protects a focal claim automatically. |
 | Capabilities researcher corpus (`corpus:researcher:`) | Retrieve cross-domain reminders with source provenance: Henrich on transport to real life, Lidwell on artificial context and expectation effects, Miller & Page on alternative hypotheses, confounds and reproducibility. These inform design questions, not machine admission. Its same-named former skill is retired; query the corpus rather than activating it. |
 
-Ontology anchors: derived-registry rulings are required for `experimental design`, `hypothesis testing`, `measurement uncertainty`, `randomized experiment`, `equivalence testing`, and `preregistration`. Until the runtime carrying those rulings is rebuilt, treat a coarse `5w1h_core` result as a routing state, never a private definition.
+Ontology anchors: resolve `experimental design`, `hypothesis testing`, `measurement uncertainty`, `randomized experiment`, `equivalence testing`, and `preregistration` through `onto_anchor` and cite only actual derived or published matches. `resolution: null` is a coverage limitation: proceed without an ontology tag and never invent a private definition or substitute category.
 
 ## When to Use
 

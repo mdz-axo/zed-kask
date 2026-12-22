@@ -97,8 +97,11 @@ convergence criteria using bounded host instruments:
   under [`kask/registry/templates/`](./kask/registry/templates/), including
   `context_path` for large payloads.
 - `onto_anchor` — resolves domain terms and optional directed relation paths
-  against published ontology sources, derived concepts, SUMO, schema.org,
-  Dublin Core/BIBO/CiTO, and the 5W1H core.
+  against published ontology sources, derived concepts, SUMO, schema.org, and
+  Dublin Core/BIBO/CiTO. Blank and unmatched terms return `resolution: null`;
+  this is a coverage limitation, so the agent proceeds without an ontology tag
+  and never invents a private definition or substitute category. Legitimate
+  exact SUMO matches remain valid.
 - `unfold_plan` and `lean_check` — deterministic DAG fan-out/reconsolidation
   and approval-gated local Lean/Lake proof checking.
 

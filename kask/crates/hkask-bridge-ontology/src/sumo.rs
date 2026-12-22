@@ -1,18 +1,13 @@
 //! SUMO (Suggested Upper Merged Ontology) vocabulary bridge.
 //!
-//! SUMO is the upper ontology — the general-purpose fallback for domains
-//! that don't map to a specific supplement (SEPIO, GOLEM, ML-Schema).
-//! It provides the foundational categories (Entity, Process, Object, Agent,
-//! Relation) that all domain supplements ultimately specialize. Where Dublin
-//! Core is the universal state axis and PKO is the universal process axis,
-//! SUMO is the universal *upper* ontology that gives those axes a formal
-//! grounding when no domain supplement applies.
+//! SUMO is the published upper ontology. It provides the foundational
+//! categories (Entity, Process, Object, Agent, Relation) that domain
+//! supplements ultimately specialize. Where Dublin Core is the universal state
+//! axis and PKO is the universal process axis, SUMO gives those axes a formal
+//! grounding when its own published concepts are an explicit match.
 //!
-//! SUMO is the universal fallback for `select_ontology_anchor` and for term
-//! resolution when no published or derived sense matches. Unknown and empty
-//! domain hints route to SUMO for formal categorization; the no-match result is
-//! explicitly marked `upper_fallback` so callers can distinguish it from an
-//! exact SUMO resolution.
+//! Actual SUMO terms resolve through `published` like any other real match;
+//! unmatched terms and domain hints do not receive a SUMO concept.
 //!
 //! Reference: <https://github.com/ontologyportal/sumo>
 //! Pease, A. (2010). Ontology: A Practical Guide. Articulate Software Press.

@@ -2,17 +2,17 @@
 //! published or derived rung.
 //!
 //! The registry's `constituents` field mixes two different things: terms
-//! that must resolve through the ladder, and intentionally descriptive
-//! prose that explains a concept without being an ontology term. This
-//! module is the explicit boundary between them. Every coarse constituent
-//! must appear here as `Descriptive`; a phrase that later gains a published
-//! or derived anchor must be removed from the descriptive set rather than
-//! silently remaining exempt.
+//! that resolve through the ladder, and intentionally descriptive prose that
+//! explains a concept without being an ontology term. This module is the
+//! explicit boundary between them. Every unresolved constituent must appear
+//! here as `Descriptive`; a phrase that later gains a published or derived
+//! anchor must be removed from the descriptive set rather than silently
+//! remaining exempt.
 //!
 //! The non-descriptive entries are an audit trail for the 2026-12-04
 //! constituent-integrity triage: published synonyms, derived aliases, and
-//! newly added derived concepts. The gate in `derived.rs` verifies that
-//! their targets resolve above the coarse upper fallback.
+//! newly added derived concepts. The gate in `derived.rs` verifies that their
+//! targets resolve to actual published or derived concepts.
 
 /// The disposition of one constituent phrase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +34,7 @@ pub struct TriageEntry {
     pub triage: Triage,
 }
 
-/// The complete 2026-12-04 triage of the 309 unique coarse constituents,
+/// The complete 2026-12-04 triage of the 309 unique unresolved constituents,
 /// plus post-triage additions.
 pub const CONSTITUENT_TRIAGE: &[TriageEntry] = &[
     TriageEntry {
@@ -1550,7 +1550,7 @@ pub const CONSTITUENT_TRIAGE: &[TriageEntry] = &[
     TriageEntry {
         phrase: "theme",
         triage: Triage::Descriptive(
-            "A phase constituent of thematic_analysis; the common word stays coarse deliberately — the method and its phase vocabulary are carried by the derived entry, not by the bare word.",
+            "A phase constituent of thematic_analysis; the common word stays descriptive deliberately — the method and its phase vocabulary are carried by the derived entry, not by the bare word.",
         ),
     },
     TriageEntry {
@@ -1759,16 +1759,14 @@ mod tests {
     use crate::published;
     use crate::term_resolution::resolve_term;
 
-    /// The global constituent-integrity gate: a constituent may be coarse
-    /// only when it is explicitly classified as descriptive prose. A phrase
-    /// classified as a synonym, alias, or new derived concept must actually
-    /// resolve above the upper fallback; an unclassified coarse constituent fails.
+    /// The global constituent-integrity gate: an unresolved constituent is
+    /// allowed only when it is explicitly classified as descriptive prose.
     #[test]
-    fn every_coarse_constituent_is_explicitly_descriptive() {
+    fn every_unresolved_constituent_is_explicitly_descriptive() {
         let mut failures = Vec::new();
         for concept in DERIVED_CONCEPTS {
             for constituent in concept.constituents {
-                if resolve_term(constituent).match_type != crate::published::MatchType::UpperFallback {
+                if resolve_term(constituent).is_some() {
                     continue;
                 }
                 match lookup(constituent) {
@@ -1777,11 +1775,11 @@ mod tests {
                         ..
                     }) => {}
                     Some(entry) => failures.push(format!(
-                        "{} constituent {constituent:?} is triaged as {:?} but still resolves to core",
+                        "{} constituent {constituent:?} is triaged as {:?} but does not resolve",
                         concept.term, entry.triage
                     )),
                     None => failures.push(format!(
-                        "{} constituent {constituent:?} is coarse and has no triage entry",
+                        "{} constituent {constituent:?} is unresolved and has no triage entry",
                         concept.term
                     )),
                 }
@@ -1795,10 +1793,10 @@ mod tests {
     }
 
     /// The descriptive allowlist is not a dumping ground: every entry must
-    /// still be used by a derived concept and must still be coarse. A phrase
+    /// still be used by a derived concept and must still be unmatched. A phrase
     /// that gains an anchor must be removed from the descriptive set.
     #[test]
-    fn descriptive_entries_are_used_and_still_coarse() {
+    fn descriptive_entries_are_used_and_still_unresolved() {
         let mut failures = Vec::new();
         for entry in CONSTITUENT_TRIAGE {
             let Triage::Descriptive(rationale) = entry.triage else {
@@ -1814,9 +1812,9 @@ mod tests {
                     entry.phrase
                 ));
             }
-            if resolve_term(entry.phrase).match_type != crate::published::MatchType::UpperFallback {
+            if resolve_term(entry.phrase).is_some() {
                 failures.push(format!(
-                    "{} is descriptive but now resolves above the upper fallback; remove its triage entry",
+                    "{} is descriptive but now resolves to a published or derived concept; remove its triage entry",
                     entry.phrase
                 ));
             }
@@ -1828,8 +1826,8 @@ mod tests {
         );
     }
 
-    /// Every non-descriptive triage target must resolve above the upper fallback, and the
-    /// triage table must not contain duplicate phrases.
+    /// Every non-descriptive triage target must resolve to an actual concept,
+    /// and the triage table must not contain duplicate phrases.
     #[test]
     fn triage_targets_resolve_and_phrases_are_unique() {
         let mut seen = std::collections::BTreeSet::new();

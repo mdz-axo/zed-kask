@@ -2031,7 +2031,6 @@ async fn memory_citation_round_trip_from_tool_surface() {
             value: serde_json::json!("pinned").into(),
             evidence_h_mem_id: recalled_id,
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }
@@ -2064,7 +2063,6 @@ async fn memory_insert_content_tags_are_optional_validated_and_canonicalized() {
             "attribute": "sector",
             "value": "\"software\"",
             "evidence_h_mem_id": seed_id.clone(),
-            "dimensions": ["who", "where"],
             "candidate_terms": ["Weather", "climate"],
             "expertise": "analyst"
         }))
@@ -2079,31 +2077,13 @@ async fn memory_insert_content_tags_are_optional_validated_and_canonicalized() {
         .expect("read inserted h_mem")
         .expect("inserted h_mem exists");
     let ontology = stored.ontology.expect("tagged ontology");
-    assert!(ontology.dimensions.contains(&"who".to_string()));
-    assert!(ontology.dimensions.contains(&"where".to_string()));
-    assert!(ontology.dimensions.contains(&"what".to_string()));
     assert_eq!(ontology.candidate_terms, ["Weather", "climate"]);
+    assert_eq!(ontology.dc_subject, ["Weather", "climate"]);
     assert_eq!(
         ontology.expertise_level,
         Some(hkask_types::corpus::ExpertiseLevel::Analyst)
     );
     assert_eq!(stored.confidence, hkask_types::Confidence::neutral());
-
-    // Unknown dimensions are refused rather than silently stored.
-    let bad_dimension = server
-        .memory_insert(Parameters(wire(serde_json::json!({
-            "entity": "company:acme",
-            "attribute": "sector",
-            "value": "\"software\"",
-            "evidence_h_mem_id": seed_id,
-            "dimensions": ["bogus"]
-        }))))
-        .await
-        .expect_err("unknown dimension must be refused");
-    assert_eq!(
-        bad_dimension.kind,
-        hkask_types::McpErrorKind::InvalidArgument
-    );
 
     // Expertise without terms, and oversized term lists, are refused.
     let expertise_without_terms = server
@@ -2147,7 +2127,6 @@ async fn memory_insert_rejects_blank_entity_before_evidence_lookup() {
             value: serde_json::json!("value").into(),
             evidence_h_mem_id: "00000000-0000-0000-0000-000000000000".to_string(),
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }))
@@ -2171,7 +2150,6 @@ async fn memory_insert_rejects_missing_or_malformed_evidence() {
             value: serde_json::json!("qwen3").into(),
             evidence_h_mem_id: "00000000-0000-0000-0000-000000000000".to_string(),
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }))
@@ -2193,7 +2171,6 @@ async fn memory_insert_rejects_missing_or_malformed_evidence() {
             value: serde_json::json!("qwen3").into(),
             evidence_h_mem_id: "not-a-uuid".to_string(),
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }))
@@ -2268,7 +2245,6 @@ async fn memory_insert_collision_surfaces_the_contradiction_and_routes_to_resolu
             value: serde_json::json!("growing").into(),
             evidence_h_mem_id: seed_id.clone(),
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }))
@@ -2312,7 +2288,6 @@ async fn memory_insert_temporal_succession_succeeds_and_overlap_refuses() {
             .into(),
             evidence_h_mem_id: evidence_id.clone(),
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }))
@@ -2337,7 +2312,6 @@ async fn memory_insert_temporal_succession_succeeds_and_overlap_refuses() {
             .into(),
             evidence_h_mem_id: evidence_id.clone(),
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }))
@@ -2362,7 +2336,6 @@ async fn memory_insert_temporal_succession_succeeds_and_overlap_refuses() {
             .into(),
             evidence_h_mem_id: evidence_id.clone(),
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }))
@@ -2388,7 +2361,6 @@ async fn memory_insert_temporal_succession_succeeds_and_overlap_refuses() {
             .into(),
             evidence_h_mem_id: evidence_id,
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }))
@@ -2454,7 +2426,6 @@ async fn memory_insert_temporal_bounds_survive_file_reopen_and_enforce_overlap_r
                 .into(),
                 evidence_h_mem_id: evidence_id.clone(),
                 note: None,
-                dimensions: vec![],
                 candidate_terms: vec![],
                 expertise: None,
             }
@@ -2474,7 +2445,6 @@ async fn memory_insert_temporal_bounds_survive_file_reopen_and_enforce_overlap_r
                 .into(),
                 evidence_h_mem_id: evidence_id.clone(),
                 note: None,
-                dimensions: vec![],
                 candidate_terms: vec![],
                 expertise: None,
             }
@@ -2499,7 +2469,6 @@ async fn memory_insert_temporal_bounds_survive_file_reopen_and_enforce_overlap_r
             .into(),
             evidence_h_mem_id: evidence_id.clone(),
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }))
@@ -2527,7 +2496,6 @@ async fn memory_insert_temporal_bounds_survive_file_reopen_and_enforce_overlap_r
             .into(),
             evidence_h_mem_id: evidence_id,
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }
@@ -2550,7 +2518,6 @@ async fn memory_insert_same_value_reassertion_is_not_a_contradiction() {
             value: serde_json::json!("software").into(),
             evidence_h_mem_id: seed_id,
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }))
@@ -2716,7 +2683,6 @@ async fn insert_path_embedding_failure_fails_the_insert_and_lands_nothing() {
             value: serde_json::json!("full surface, no router").into(),
             evidence_h_mem_id: seed_id,
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }))
@@ -3549,7 +3515,6 @@ async fn memory_update_preserves_tool_observed_value() {
             value: serde_json::json!("Check instrument calibration").into(),
             evidence_h_mem_id: id.to_string(),
             note: None,
-            dimensions: vec![],
             candidate_terms: vec![],
             expertise: None,
         }

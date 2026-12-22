@@ -1,8 +1,7 @@
-//! Ontology tagging tools — multi-dimensional chunk annotation.
+//! Ontology tagging tools — descriptive chunk annotation.
 //!
-//! `corpus_tag_chunks`: extracts exceptional 5W1H dimensions and descriptive
-//! candidate terms. The server supplies universal dimensions, document type,
-//! default expertise and published ontology anchors.
+//! `corpus_tag_chunks`: extracts descriptive candidate terms. The server
+//! supplies document type, default expertise and published ontology anchors.
 
 use crate::batch::{AdaptiveLimiter, BatchOutcome, MAX_RETRIES, retry_with_backoff};
 use crate::{
@@ -52,7 +51,6 @@ struct InputChunk {
 /// Validated structural judgments plus server-resolved ontology terms.
 #[derive(Debug, Clone)]
 struct ValidatedTags {
-    dimensions: Vec<String>,
     dc_type: String,
     dc_subject: Vec<String>,
     canonical_terms: CanonicalTerms,
@@ -87,13 +85,7 @@ fn tagging_request(chunks: &[InputChunk]) -> Result<PassageTaggingRequest, Taggi
         .enumerate()
         .map(|(index, chunk)| Passage::new(correlation_id(index), chunk.text.clone()))
         .collect();
-    PassageTaggingRequest::new(
-        passages,
-        vec!["who", "when", "where", "why"],
-        vec!["what", "how"],
-        ExpertiseMode::ServerDerived,
-    )
-    .map_err(TaggingError::from)
+    PassageTaggingRequest::new(passages, ExpertiseMode::ServerDerived).map_err(TaggingError::from)
 }
 
 /// Accept a response only when it covers exactly this batch's correlation set.
@@ -134,7 +126,6 @@ fn repair_missing_outer_array(text: &str) -> (String, bool) {
 
 fn fallback_tags() -> ValidatedTags {
     ValidatedTags {
-        dimensions: vec!["what".into()],
         dc_type: hkask_bridge_ontology::dc_bibo::DOCUMENT.into(),
         dc_subject: Vec::new(),
         canonical_terms: CanonicalTerms::default(),
@@ -187,11 +178,9 @@ fn read_input_chunks(path: &str) -> Result<Vec<InputChunk>, McpToolError> {
 //
 // Delegates to hkask_memory::salience::compute_salience_batch — Freeman
 // degree centrality over the candidate-term graph. Descriptive candidate
-// terms feed the graph; canonical ontology anchors are too coarse for this
-// purpose when exact resolution correctly reaches the shared 5W1H core. Near-
-// duplicate cliques are condensed in the retrieval view, not zeroed here.
-// Candidates remain semantic metadata, never namespace or URI authority. 5W1H
-// dimensions are excluded because their six-value clique drowns useful signal.
+// terms feed the graph directly, including terms with no published resolution.
+// Near-duplicate cliques are condensed in the retrieval view, not zeroed here.
+// Candidates remain semantic metadata, never namespace or URI authority.
 //
 // Method signals are stored separately as numeric ontology metadata, not
 // mixed into this concept graph as if measurements were shared concepts.
@@ -218,7 +207,6 @@ fn validate_candidate_tags(tags: PassageTag) -> Result<ValidatedTags, TaggingErr
     let dc_subject = normalize_and_cap_concept_list(&canonical_terms.candidate_terms);
 
     Ok(ValidatedTags {
-        dimensions: tags.dimensions,
         dc_type: hkask_bridge_ontology::dc_bibo::DOCUMENT.to_string(),
         dc_subject,
         canonical_terms,
@@ -266,7 +254,7 @@ fn normalize_and_cap_concept_list(raw: &[String]) -> Vec<String> {
 #[tool_router(router = tagging_router, vis = "pub")]
 impl CorpusServer {
     #[tool(
-        description = "Classify chunks with model-extracted exceptional 5W1H dimensions and descriptive candidate terms. The server supplies universal dimensions, document type and default expertise, resolves published ontology anchors, and computes candidate-term graph salience."
+        description = "Classify chunks with model-extracted descriptive candidate terms. The server supplies document type and default expertise, resolves published ontology anchors, and computes candidate-term graph salience."
     )]
     pub async fn corpus_tag_chunks(
         &self,
@@ -276,13 +264,13 @@ impl CorpusServer {
             crate::helpers::check_output(&req.output)?;
             let chunks = read_input_chunks(&req.chunks_jsonl)?;
             let total = chunks.len();
-            tracing::info!("  Tagging {} chunks with ontology dimensions...", total);
+            tracing::info!("  Tagging {} chunks with descriptive candidate terms...", total);
 
             if req.dry_run {
                 return Ok(json!({
                     "total_chunks": total,
                     "dry_run": true,
-                    "note": "Would extract exceptional 5W1H dimensions + descriptive candidate terms, then derive document metadata and published ontology anchors server-side"
+                    "note": "Would extract descriptive candidate terms, then derive document metadata and published ontology anchors server-side"
                 }));
             }
 
@@ -467,12 +455,6 @@ impl CorpusServer {
                             &chunk.text,
                         )),
                     };
-                    let mut dimensions = vec!["what".to_string(), "how".to_string()];
-                    for dimension in tags.dimensions {
-                        if !dimensions.contains(&dimension) {
-                            dimensions.push(dimension);
-                        }
-                    }
                     TaggedChunk {
                         entity_ref: chunk.entity_ref.clone(),
                         classification,
@@ -480,7 +462,6 @@ impl CorpusServer {
                         text: chunk.text.clone(),
                         word_count: chunk.word_count,
                         origin_provider: chunk.origin_provider.clone(),
-                        dimensions,
                         dc_type: tags.dc_type,
                         dc_subject: tags.dc_subject,
                         candidate_terms: tags.canonical_terms.candidate_terms,
@@ -512,15 +493,6 @@ impl CorpusServer {
             crate::helpers::write_contained(&req.output, &out)?;
 
             // Stats
-            let dim_counts: std::collections::HashMap<&str, usize> = {
-                let mut m = std::collections::HashMap::new();
-                for chunk in &tagged {
-                    for dim in &chunk.dimensions {
-                        *m.entry(dim.as_str()).or_default() += 1;
-                    }
-                }
-                m
-            };
             let exp_counts: std::collections::HashMap<&str, usize> = {
                 let mut m = std::collections::HashMap::new();
                 for chunk in &tagged {
@@ -533,7 +505,6 @@ impl CorpusServer {
                 "total_chunks": total,
                 "tagged": c,
                 "failed": f,
-                "dimensions": dim_counts,
                 "expertise_levels": exp_counts,
                 "time_seconds": elapsed,
                 "planned_batches": num_batches,

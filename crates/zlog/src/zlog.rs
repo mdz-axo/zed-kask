@@ -1,10 +1,13 @@
 //! # logger
 pub use log as log_impl;
 
+pub mod crash_evidence;
 mod env_config;
 pub mod filter;
+mod jsonl;
 pub mod sink;
 
+pub use jsonl::JsonlAppender;
 pub use sink::{flush, init_output_file, init_output_stderr, init_output_stdout};
 
 pub const SCOPE_DEPTH_MAX: usize = 4;

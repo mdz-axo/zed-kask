@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Ontology Anchoring (P5.2 / P5.4 / P8.1)
+// Ontology Anchoring (P5.4 / P8.1 / P8.3)
 //
 // The ontology types (`OntologyAnchor`, `OntologyAxis`, `OntologyNamespace`)
 // and the domain-selection logic live in the shared `hkask-bridge-ontology`
@@ -299,7 +299,7 @@ mod tests {
         }
     }
 
-    // ── Ontology Anchor Tests (P5.2/P5.4/P8.1) ───────────────────────────
+    // ── Ontology Anchor Tests (P5.4/P8.1/P8.3) ───────────────────────────
 
     #[test]
     fn ontology_anchor_density_factors() {
@@ -338,14 +338,10 @@ mod tests {
                 .abs()
                 < 0.001
         );
-
-        // Core: standard (1.0x)
-        assert!((OntologyAnchor::Core.density_factor() - 1.0).abs() < 0.001);
     }
 
     #[test]
     fn ontology_anchor_tier_labels() {
-        assert_eq!(OntologyAnchor::Core.tier_label(), "5w1h_core");
         assert_eq!(
             OntologyAnchor::DualAxis {
                 axis: OntologyAxis::Pko,
@@ -366,7 +362,14 @@ mod tests {
 
     #[test]
     fn ontology_anchor_axis_detection() {
-        assert_eq!(OntologyAnchor::Core.axis(), None);
+        assert_eq!(
+            OntologyAnchor::DomainSupplement {
+                namespace: OntologyNamespace::Sepio,
+                concept: hkask_bridge_ontology::sepio::ASSERTION.into(),
+            }
+            .axis(),
+            None
+        );
         assert_eq!(
             OntologyAnchor::DualAxis {
                 axis: OntologyAxis::Pko,
@@ -383,6 +386,11 @@ mod tests {
             .axis(),
             Some(OntologyAxis::DcBibo)
         );
+    }
+
+    #[test]
+    fn unknown_domain_has_no_anchor() {
+        assert_eq!(select_ontology_anchor("unknown"), None);
     }
 
     #[test]

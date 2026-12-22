@@ -399,14 +399,16 @@ enough context before acting" — resolve domain terms with the
 pinned `hkask-bridge-ontology` sources (including W3C RDF Data Cube;
 local SDMX aliases and unlicensed DLP constants are removed) — domain
 supplements → derived concepts → full SUMO
-upper → full schema.org → published Dublin Core/BIBO/CiTO state-axis senses
-→ 5W1H core — and always terminates on a real anchor: nothing is ever
-untagged; published definitions are returned when supplied, and a coarse core-rung anchor carries the
-ruling path), and the identity clause in the opening ("no
-professional works in a private language"). Pinned by the rewritten
-`test_system_prompt_contains_ontology_anchored_reasoning`, which asserts
-the new locations, the ladder invariant phrase, AND the ABSENCE of the
-standalone section header.
+upper → full schema.org → published Dublin Core/BIBO/CiTO state-axis senses.
+`resolve_term(term) -> Option<TermResolution>` returns `None` for blank and
+unmatched terms; the agent reports `status: "unmatched"` with an
+operator-ruling path and no invented concept. Raw unmatched candidates remain
+without ontology tags; published definitions are returned when supplied.
+Legitimate SUMO concepts remain valid and traversable), and the identity clause
+in the opening ("no professional works in a private language"). Pinned by the
+rewritten `test_system_prompt_contains_ontology_anchored_reasoning`, which
+asserts the new locations, the explicit no-match contract, AND the ABSENCE of
+the standalone section header.
 
 ### 5.9 `## Communication` redeemable-claims bullet — new (2026-09-10)
 

@@ -51,9 +51,9 @@ impl CondenserEngine {
             let cat = ContextCategory::StructuredData;
             let algorithm_name = "structured_json_array".to_string();
             let ontology_anchor = select_ontology_anchor(tool_name);
-            let tier_label = ontology_anchor.tier_label();
+            let tier_label = ontology_anchor.as_ref().map(|anchor| anchor.tier_label());
 
-            tracing::debug!(target: "hkask.condenser", operation = "compress", algorithm = %algorithm_name, category = %cat.label(), tool_name = %tool_name, ontology_tier = %tier_label, "REG");
+            tracing::debug!(target: "hkask.condenser", operation = "compress", algorithm = %algorithm_name, category = %cat.label(), tool_name = %tool_name, ontology_tier = ?tier_label, "REG");
 
             let original_lines = output.lines().count();
             let compressed_lines = compressed_content.lines().count();
@@ -96,15 +96,15 @@ impl CondenserEngine {
         // Derive ontology anchor from tool name — every MCP server links
         // against the same bridge crates; no wire-protocol fields needed.
         let ontology_anchor = select_ontology_anchor(tool_name);
-        let tier_label = ontology_anchor.tier_label();
+        let tier_label = ontology_anchor.as_ref().map(|anchor| anchor.tier_label());
 
         // Diagnostic telemetry — see module docs: these are diagnostic-only,
         // not cybernetic feedback signals. Emitted at `debug` to avoid log spam
         // (one pair of spans per tool-result compression).
-        tracing::debug!(target: "hkask.condenser", operation = "compress", algorithm = %algorithm_name, category = %cat.label(), tool_name = %tool_name, ontology_tier = %tier_label, "REG");
+        tracing::debug!(target: "hkask.condenser", operation = "compress", algorithm = %algorithm_name, category = %cat.label(), tool_name = %tool_name, ontology_tier = ?tier_label, "REG");
 
         let (compressed_content, health_signals) =
-            algo.compress(output, self.profile, cat, Some(&ontology_anchor));
+            algo.compress(output, self.profile, cat, ontology_anchor.as_ref());
 
         let original_lines = output.lines().count();
         let compressed_lines = compressed_content.lines().count();
@@ -242,7 +242,7 @@ mod tests {
                         low_signal.as_str(),
                     ] {
                         let (content, health) =
-                            algorithm.compress(input, profile, category, Some(&anchor));
+                            algorithm.compress(input, profile, category, anchor.as_ref());
                         let result = engine.compress(tool, input, override_category);
                         let case = format!(
                             "{category:?}/{profile}/{tool}/{} lines",

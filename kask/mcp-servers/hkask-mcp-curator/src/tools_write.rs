@@ -1159,10 +1159,9 @@ pub(crate) const MAX_CONTENT_TAG_TERMS: usize = 5;
 pub(crate) const MAX_CONTENT_TAG_TERM_CHARS: usize = 80;
 
 /// Build the structural ontology for an evidence-cited `memory_insert`
-/// assertion, then apply the caller's optional content tags. Dimensions are
-/// validated against the closed 5W1H set; candidate terms are trimmed,
-/// bounded, and canonicalized locally. The model supplies raw terms only —
-/// never namespaces or URIs. No inference call is made here.
+/// assertion, then apply the caller's optional content tags. Candidate terms
+/// are trimmed, bounded, and canonicalized locally. The model supplies raw
+/// terms only — never namespaces or URIs. No inference call is made here.
 fn memory_insert_ontology(
     request: &MemoryInsertRequest,
 ) -> Result<hkask_types::HMemOntology, McpToolError> {
@@ -1174,22 +1173,6 @@ fn memory_insert_ontology(
             request.evidence_h_mem_id
         ),
     );
-    if request.dimensions.len() > 6 {
-        return Err(McpToolError::invalid_argument(
-            "dimensions has at most 6 entries (who, what, when, where, why, how)",
-        ));
-    }
-    for raw in &request.dimensions {
-        let dimension = raw.parse::<hkask_types::Dimension>().map_err(|_| {
-            McpToolError::invalid_argument(format!(
-                "unknown dimension '{raw}' — expected who, what, when, where, why, or how"
-            ))
-        })?;
-        let dimension = dimension.as_str().to_string();
-        if !ontology.dimensions.contains(&dimension) {
-            ontology.dimensions.push(dimension);
-        }
-    }
 
     if request.candidate_terms.len() > MAX_CONTENT_TAG_TERMS {
         return Err(McpToolError::invalid_argument(format!(
@@ -1221,7 +1204,7 @@ fn memory_insert_ontology(
         ));
     }
     if !terms.is_empty() {
-        ontology.merge_tag_judgments(&[], &terms, expertise);
+        ontology.merge_tag_judgments(&terms, expertise);
     }
     Ok(ontology)
 }

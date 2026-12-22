@@ -24248,6 +24248,7 @@ dependencies = [
  "debugger_ui",
  "dev_container",
  "diagnostics",
+ "dirs",
  "edit_prediction",
  "edit_prediction_ui",
  "editor",
@@ -24811,6 +24812,7 @@ dependencies = [
  "chrono",
  "collections",
  "log",
+ "serde_json",
  "tempfile",
 ]
 

@@ -50,7 +50,15 @@ listed in `alternatives` — never dropped.
 | `upper` | The full SUMO distribution (65 pinned files) | Fall back on a formal upper-ontology category with SUMO's own documentation text |
 | `general_vocabulary` | The full schema.org 30.1 release | Fall back on the general web vocabulary with its definitions |
 | `state_axis` | Dublin Core, BIBO, CiTO | Artifact-typing senses stay visible as alternatives but never outrank a formal category |
-| `core` | `5w1h_core`, the interrogative ground | A guaranteed real but coarse anchor carrying a ruling-request note — never a private definition |
+
+
+When no rung matches, `resolve_term(term) -> Option<TermResolution>` returns
+`None`; blank terms do the same. Only actual published or derived matches
+receive a `TermResolution`, and unmatched candidate terms remain raw without
+an ontology tag or concept. The agent returns `resolution: null` for these
+terms; that is a coverage limitation, so work proceeds without an ontology tag
+and without an invented definition or substitute category. Legitimate SUMO
+concept resolutions remain valid and traversable.
 
 Domain order within `domain_supplement` is fixed (DPV and CSO
 last so no earlier resolution shifts); DPV and CSO claim only terms no
@@ -85,7 +93,7 @@ Namespace IRIs and directory bindings are declared in
 
 ### What each resolves, with live-probed examples
 
-- **SUMO** — the universal formal fallback. `evidence` resolves
+- **SUMO** — the full formal upper rung. `evidence` resolves
   `sumo:evidence` (Law.kif); `Game` resolves `sumo:Game` (test-pinned);
   `corporation` resolves `sumo:Corporation` ("An Organization that has a
   special legal status..."), the anchor for corporation terms since the FIBO
@@ -140,7 +148,7 @@ Namespace IRIs and directory bindings are declared in
 - **DPV** — data privacy. `storage duration` resolves
   `dpv:StorageDuration`; `audit` resolves `dpv:Audit`; `service level
   agreement` resolves `dpv:ServiceLevelAgreement` — the rung-1 pin that
-  resolved three of the five coarse-anchor rulings.
+  resolved three of the five previously unmatched rulings.
 - **CSO** — computer-science research topics. `inference` resolves
   `cso:inference`; `machine learning` resolves `cso:machine_learning`;
   `fine-tuning learning` resolves `cso:fine-tuning_learning` (CSO 3.5).
@@ -195,11 +203,12 @@ alongside their published vocabularies).
 - **Exact match only.** A term resolves only when it equals a concept ID,
   local name, or published label under normalization. Bare phrases that
   look like they should resolve but do not — `personal knowledge`,
-  `knowledge asset` — stay on the coarse core with a ruling-request note,
-  never a private definition. (`narrative` and `training` left this list
-  2026-10-13 via derived rulings — GOLEM and ISO/IEC 22989:2022
-  respectively.) That is the design: a false specific anchor is worse than
-  the real but coarse ground.
+  `knowledge asset` — return `resolution: null` and receive no ontology tag or
+  concept; this limitation does not block work, and no private definition or
+  substitute category may be invented. (`narrative` and `training` left this
+  list 2026-10-13 via derived rulings — GOLEM and ISO/IEC 22989:2022
+  respectively.) A false specific anchor is worse than an explicit
+  `resolution: null` result.
 - **Every sense is listed.** One word, several published senses: the
   ladder picks the primary by rung order and lists the rest in
   `alternatives` with source and definition — `agent` returns PROV

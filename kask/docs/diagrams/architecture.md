@@ -93,21 +93,16 @@ status: VERIFIED
 
 `select_ontology_anchor` matches the domain hint by keyword token (exact,
 prefix, or `_`/space-delimited token — no substring false positives) and
-returns a `DualAxis` anchor (DC+BIBO or PKO), a `DomainSupplement` anchor
-(DataCube, SEPIO, GOLEM, ML-Schema, OMC), the `Core` interrogative
-ground for an empty hint, or SUMO for unknown domains.
+returns `Some` with a `DualAxis` anchor (DC+BIBO or PKO) or a
+`DomainSupplement` anchor (DataCube, SEPIO, GOLEM, ML-Schema, OMC, or an
+explicit SUMO mapping). Unknown and empty hints return `None`.
 
-**Regenerated (2026-10-18):** the FIBO branch is gone with the FIBO rung
-(operator ruling — the platform is a general co-researcher); financial
-domain hints now fall through to the generalist rungs like any other
-unknown domain. Earlier: the SDMX anchor is gone — only explicitly
-cube-shaped output (`data_cube` / `data-cube` / `statistical_cube`) takes
-the RDF Data Cube anchor, and other statistics fall through to SUMO; an OMC
-branch (media tool-name tokens) was added; prediction markets route to
-DC+BIBO (a market is a general entity, not a financial instrument);
-`wallet` was dropped from the
-file/web/registry arm (operator decision 2026-08-29, pinned in `axis.rs`
-tests).
+**Current v4 dispatch:** financial and other unmapped hints return `None`.
+Only explicitly cube-shaped output (`data_cube` / `data-cube` /
+`statistical_cube`) takes the RDF Data Cube anchor; other statistical hints
+return `None`. Media tool-name tokens select OMC, scenario and forecast hints
+select PKO, and `wallet` has no explicit mapping and returns `None`. An
+explicit `sumo` hint alone selects the legitimate `sumo:Entity` mapping.
 
 ```mermaid
 flowchart TD
@@ -120,14 +115,14 @@ flowchart TD
     select -->|"kanban / skill / curator / kata"| pko_anchor["PKO dual-axis procedure"]
 
     select -->|"file / web / registry"| dc_anchor["DC+BIBO dual-axis text"]
-    select -->|"empty hint"| core["Core 5W1H interrogative ground"]
-    select -->|"unknown"| sumo_anchor["SUMO sumo::ENTITY fallback"]
+    select -->|"explicit sumo hint"| sumo_anchor["SUMO sumo::ENTITY - explicit mapping"]
+    select -->|"empty or unknown hint"| no_anchor["None - no anchor invented"]
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ONT-002
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-bridge-ontology/src/axis.rs:203-381
+verified_date: 2026-12-21
+verified_against: kask/crates/hkask-bridge-ontology/src/axis.rs:150-293
 status: VERIFIED
 -->
 

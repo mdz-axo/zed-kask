@@ -94,7 +94,7 @@ The current catalog is `.agents/skills/` (project) and the effective
 | Any variant or efficacy comparison | `experimental-design` → `hypothesis-testing` → experimentation MCP |
 | Skill routing / capability gap | `skill-discovery`; decompose first with `task-breakdown` when useful |
 | Multi-agent coaching / boards | `kata-improvement`, `improv`, `kanban-task-management` |
-| Domain terms and relations | `onto_anchor`; request a ruling for a coarse anchor rather than inventing a definition |
+| Domain terms and relations | `onto_anchor`; blank/unmatched terms return `resolution: null` — state the limitation, proceed without an ontology tag, and never invent a definition or substitute category; legitimate exact SUMO matches remain traversable |
 | Deterministic computation / proof / scaffolding | `lisp_eval`, `lean_check`, `render_template`, `unfold_plan` |
 
 Curator/regulation: `pragmatic-cybernetics`, `pragmatic-semantics`, `metacognition`, `superforecasting`.

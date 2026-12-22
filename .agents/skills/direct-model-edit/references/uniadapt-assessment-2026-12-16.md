@@ -91,9 +91,9 @@ experiment; it is not evidence supplied by this paper.
 `direct model editing` is anchored to derived `llm_editing`; `low-rank
 adaptation` to `cso:low-rank_adaptation`; `retrieval-augmented generation` to
 the derived retrieval-augmented generation concept. `mixture of experts` and
-`lifelong model editing` resolve only to coarse 5W1H anchors here; they are not
-load-bearing for the verdict and remain pending operator rulings before use as
-load-bearing design terms.
+`lifelong model editing` return `resolution: null`; they are not load-bearing
+for the verdict and remain coverage limitations. Proceed without ontology tags
+for them and do not invent private definitions or substitute categories.
 
 ## Reference
 

@@ -211,7 +211,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-MEM-WHO | public/private memory access boundaries | `kask/crates/kask_bridge/src/memory/ingest.rs:211-555` | SQLCIPHER | constrained-by |
 | DIAG-NOSTR-GIT-001 | Rust-native nostr:// resolution → verified clone URLs → Git object store | `kask/crates/hkask-git-nostr/src/hkask_git_nostr.rs`; `kask/mcp-servers/hkask-mcp-nostr-client/src/server/repository.rs`; `crates/util/src/command.rs` | code-only — no published reference model cited | — |
 | DIAG-ONT-001 | bridge crate and dependent set | `kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` | DATACUBE, PKO | constrained-by |
-| DIAG-ONT-002 | dual-axis/domain-supplement dispatch | `kask/crates/hkask-bridge-ontology/src/axis.rs:203-381` | DATACUBE, PKO | constrained-by |
+| DIAG-ONT-002 | dual-axis/domain-supplement dispatch | `kask/crates/hkask-bridge-ontology/src/axis.rs:150-293` | DATACUBE, PKO | constrained-by |
 | DIAG-PLAN-EXPERIMENTATION-READMODEL-001 | store/read model/review and selection invariants | `kask/crates/hkask-experimentation/src/read_model.rs:79` | DEEP_MODULES, DATA_SYSTEMS | constrained-by |
 | DIAG-PLAN-NIP100-001 | NIP-100 export/publish topology (implemented) and Proposed Phase 2 boundary | `kask/crates/hkask-kanban-nostr/Cargo.toml:1-40` | NIP100, KANBAN_GUIDE | constrained-by |
 

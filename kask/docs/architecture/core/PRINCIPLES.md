@@ -53,9 +53,7 @@ Remove before adding. Every module must earn existence by reducing total system 
 
 **P5.1 — Single Source of Truth for Skills:** Every skill has exactly one canonical process source: its `SKILL.md`. Companion `.j2` files are resources retrieved through `render_template`, not parallel skill specifications. Skills and templates are evolving drafts with no release state (operator ruling 2026-09-26). The resolver and operating contract live in [`skills-and-composition.md`](../skills-and-composition.md); the availability and no-release ruling lives in [`skills-and-composition.md`](../skills-and-composition.md) Part III.
 
-**P5.2 — 5W1H Ontological Core:** Every artifact, module, representation, and claim must answer at least one of **Who, What, When, Where, Why, How**. An artifact answering none is ontological noise. The compact requirement-driven pattern follows Ontology Design Pattern methodology.[^norouzi-odp]
-
-**P5.3 — Minimalist Test:** Before adding a module, type, or abstraction, name the 5W1H question it answers. If it answers none, the addition is a P5 violation. A bridge to a domain ontology must justify itself by the same test.
+**P5.3 — Minimalist Test:** Before adding a module, type, or abstraction, name the user-visible capability it provides and the total system action it removes or reduces. If it does neither, the addition is a P5 violation. A bridge to a domain ontology must resolve terms from published sources and justify every derived concept by its recorded identity and authority.
 
 **P5.4 — Dual-Axis Ontological Framework:** Artifacts carry a process identity through PKO and a state identity through Dublin Core + BIBO.[^pko][^dublin-core][^bibo] **Every MCP server uses both axes.** Domain vocabularies supplement these axes rather than replacing them. The canonical vocabulary and dispatch contract live in [`ontology-bridge.md`](../../reference/ontology-bridge.md) and [`native-ontologies.md`](../../reference/native-ontologies.md).
 
@@ -74,11 +72,11 @@ Types and seams should emerge from real usage, not speculative abstraction. Pref
 #### P8 — Semantic Grounding
 System claims must be grounded in traceable, provenance-aware representations.
 
-**P8.1 — Ontological Bridging:** The 5W1H core is the guaranteed coarse ground; PKO and DC+BIBO provide the process and state axes. Published vocabularies resolve from pinned sources through the shared bridge crate, with supplied definitions preserved and missing definitions never fabricated. Bridges are vocabulary layers, not ontology reasoners or graph databases. See [`ontology-bridge.md`](../../reference/ontology-bridge.md).
+**P8.1 — Ontological Bridging:** PKO and DC+BIBO provide the process and state axes. Published vocabularies resolve from pinned sources through the shared bridge crate, with supplied definitions preserved and missing definitions never fabricated. Blank and unmatched terms return no resolution; unmatched load-bearing terms are surfaced as unmatched with an operator-ruling path, never a private definition or no-match concept. Bridges are vocabulary layers, not ontology reasoners or graph databases. See [`ontology-bridge.md`](../../reference/ontology-bridge.md).
 
 **P8.2 — Agent Output Grounding:** Each invocation's field → tool contract declares which output fields must come from successful tool calls and which may be inferred. The intended enforcement nulls unsourced fields before persistence and scans narrative for leaked removed values. The provenance vocabulary distinguishes Sourced, Inferred, Derived, UncommissionedInference, Narrative, and Unsourced. **Status: OUGHT as the named per-invocation runtime contract** — a repository-wide Rust search on 2026-12-13 found no `UncommissionedInference` implementation. The review-time narrative-leak procedure lives in [`grounding-verify`](../../../../.agents/skills/grounding-verify/SKILL.md).
 
-**P8.3 — The Fallback Ladder:** Resolution walks from pinned domain supplements → derived concepts → full SUMO → schema.org → published DC/BIBO/CiTO senses → the 5W1H core. The first fit is primary and other senses remain visible. **Nothing is ever untagged.** The authoritative ladder and its limits live in [`ontology-bridge.md`](../../reference/ontology-bridge.md#the-fallback-ladder-p83).
+**P8.3 — The Fallback Ladder:** Resolution walks from pinned domain supplements → derived concepts → full SUMO → schema.org → published DC/BIBO/CiTO senses. The first actual fit is primary and other senses remain visible. `resolve_term(term) -> Option<TermResolution>` returns `None` for blank and unmatched terms; `canonicalize_terms` preserves raw unmatched candidates but emits no ontology tag or concept for them. Unmatched load-bearing terms carry an explicit operator-ruling path. Legitimate SUMO concepts remain valid and traversable; unresolved endpoints have no graph identity. The authoritative ladder and its limits live in [`ontology-bridge.md`](../../reference/ontology-bridge.md#the-fallback-ladder-p83).
 
 **P8.4 — Entropy-Matched Computation (D/P Routing) (operator-ratified 2026-09-27):** Route a pinned, cheaply verifiable answer to a deterministic oracle; route knowledge exhibited only in data to a learned model with an explicit collapse path — propose-verify, probabilistic compute, or calibrated forecast. The verification-cost frontier moves, and each step's regime is part of its provenance. Operational labelling and audit floors live in [`skills-and-composition.md`](../skills-and-composition.md) and [`verification-ladder.md`](../../reference/verification-ladder.md).
 
@@ -135,7 +133,7 @@ The principles are tracked as primitives with explicit status — `runtime_enfor
 The Magna Carta's [IS vs OUGHT Status](magna-carta.md#is-vs-ought-status) distinguishes live enforcement from intended design. Current crate, server, tool, and skill inventories belong to [`MDS.md`](MDS.md), [`reference/mcp-servers/README.md`](../../reference/mcp-servers/README.md), and [`skills-and-composition.md`](../skills-and-composition.md), not this charter.
 
 [^miller-ocap]: Miller, M. S. (2006). *Robust Composition: Towards a Unified Approach to Access Control and Concurrency Control*. Johns Hopkins University.
-[^norouzi-odp]: Norouzi, M. et al. (2025). "STAR: Seed Terms And Relationships — Ontology Design Pattern Extraction." arXiv:2509.23776.
+
 [^dublin-core]: Dublin Core Metadata Initiative. *DCMI Metadata Terms*. ISO 15836. <https://www.dublincore.org/specifications/dublin-core/dcmi-terms/>.
 [^bibo]: D'Arcus, B. & Giasson, F. *Bibliographic Ontology (BIBO)*. <https://bibliontology.com/>.
 [^pko]: Carriero, V. A. et al. (2024). "The Procedural Knowledge Ontology (PKO)." ISWC 2024 / PERKS Project. <https://w3id.org/pko>.

@@ -1,6 +1,6 @@
 ---
 name: onto-anchor
-description: Anchor domain terms via the onto_anchor tool and the P8.3 ladder — pinned domain sources (including RDF Data Cube `qb:`), derived, full SUMO, full schema.org, published DC/BIBO/CiTO state-axis senses, 5W1H core. Returns source definitions, match-type provenance, and alternative senses; validates existing concept claims; nothing is ever untagged.
+description: Anchor domain terms via the onto_anchor tool and the P8.3 ladder — pinned domain sources (including RDF Data Cube `qb:`), derived, full SUMO, full schema.org, and published DC/BIBO/CiTO state-axis senses. Blank and unmatched terms return a null resolution and are reported as limitations without an ontology tag. Returns source definitions, match-type provenance, and alternative senses, and validates existing concept claims.
 audience: user
 ---
 
@@ -14,16 +14,16 @@ mechanical step.
 ## Initial and target condition
 
 - **Initial condition:** the term as it will appear in the output, whether the claim depends on a relation to another term, and any optional context terms supplied for disambiguation.
-- **Target condition (per term):** the term carries a non-core anchor (rungs 1–5) cited in the output, or its core anchor plus a filed ruling request. When context is supplied, the caller reads both the unchanged top-level exact `TermResolution` and the additional `Disambiguation` result before choosing a sense; a relational claim cites the returned directed edge path, or states `no_supported_path` within the bound.
-- **One-shot closure:** a resolution is one deterministic tool call, so there is no in-session iteration. A passing Check is the returned non-core anchor; a coarse anchor's terminal action is the filed operator-ruling request. A failed Check (`no_supported_path`, `budget_exhausted`) reports the bound and stops — never as absence. The improvement loop is the operator ruling → `derived.rs` entry → crate test → rebuild, after which the term resolves at rung 2.
+- **Target condition (per term):** the term carries an actual published or derived anchor cited in the output, or a null `resolution` is reported as a limitation and work proceeds without an ontology tag. When context is supplied, the caller reads the nested `resolution` and additional `disambiguation` result before choosing a sense; a relational claim cites the returned directed edge path, or states `no_supported_path` within the bound, including when an endpoint is unresolved.
+- **One-shot closure:** a resolution is one deterministic tool call, so there is no in-session iteration. A passing Check is a non-null published or derived `resolution`; a null resolution's terminal action is to report the limitation and continue without a tag, while `error` reports input failure. A failed relational Check (`no_supported_path`, `budget_exhausted`) reports the bound and stops — never as absence. Any later vocabulary addition is optional build-gated work (`derived.rs` entry → crate test → rebuild), not a prerequisite for the current task.
 
 ## Step types (D/P labelling)
 
 | Step | Type | Oracle / critique |
 |------|------|-------------------|
 | Resolve a term; traverse a relation | D | `onto_anchor` tool output |
-| Decide which words are domain terms worth anchoring | P | operator, via the ruling request and review of the output |
-| Record a ruling | D | `cargo test -p hkask-bridge-ontology` (the ruling's guards: `every_entry_cites_authority` plus the per-term tests; `all_terms_are_official` guards the published-source constants) |
+| Decide which words are domain terms worth anchoring | P | operator review of the output |
+| Record an optional derived-vocabulary addition | D | `cargo test -p hkask-bridge-ontology` (the registry guards: `every_entry_cites_authority` plus the per-term tests; `all_terms_are_official` guards the published-source constants) |
 
 ## When to Use
 
@@ -31,8 +31,8 @@ mechanical step.
   a process, an entity type, a risk) in an answer, a report, or code.
 - When a claim depends on a relation between two concepts ("is ROE a
   constituent of the sustainable growth rate?") — use `relation_query`.
-- When a term lands on the core rung and needs an operator ruling recorded in
-  the derived registry.
+- When a term returns a null resolution, to report the limitation and
+  continue without inventing an ontology tag or substitute category.
 - **To check match provenance** — every resolution carries a `match_type`
   field indicating how the match was found (exact concept ID, exact name,
   exact label, exact alias, or normalized via word-order reversal). Read it
@@ -65,7 +65,7 @@ publisher definition where the source supplies none. No
 ontology vocabulary lives inside an MCP server.
 
 Anchoring is a **scope-broadening walk, never a single pick** — the fallback
-ladder (P8.3, `axis.rs` and the bridge root docs):
+ladder (P8.3, `term_resolution.rs` and the bridge root docs):
 
 1. **Domain supplement** — exact terms in pinned sources (RDF Data Cube,
    OMC, PKO/P-Plan/PROV, SEPIO, GOLEM/CIDOC-CRM/LRMoo,
@@ -77,21 +77,32 @@ ladder (P8.3, `axis.rs` and the bridge root docs):
    (`derived::DERIVED_CONCEPTS`). This is where operator rulings become
    durable anchors.
 3. **Upper ontology** — the full SUMO distribution: formal categorization
-   when no domain or derived concept fits. A metric with no published
-   term is a `sumo:Quantity`.
+   when no domain or derived concept fits. Legitimate SUMO matches remain
+   traversable.
 4. **General vocabulary** — the full schema.org release, after SUMO so a
    formal category is preferred.
 5. **State-axis senses** — published Dublin Core, BIBO and CiTO after
    schema.org; artifact-axis selection is separate from this term walk.
-6. **Interrogative ground** — the 5W1H core: the guaranteed final rung.
 
-`published-term-resolution-v2` marks the current canonicalization; older
-records require re-tagging. A published resolution carries the source file
+`resolve_term(term) -> Option<TermResolution>` returns `None` for blank and
+unmatched terms. Separately, `select_ontology_anchor(domain) ->
+Option<OntologyAnchor>` returns `None` for unknown or empty domain hints; domain
+selection is not term resolution. Only an actual published or derived match
+receives a `TermResolution`; `MatchType` contains real match kinds only.
+Legitimate exact SUMO matches remain valid and traversable.
+`canonicalize_terms` preserves raw unmatched candidate terms but emits no
+ontology tag or concept for them. A null resolution is surfaced as a limitation
+and work proceeds without an ontology tag; never invent a private definition,
+substitute category, or no-match concept.
+
+`published-term-resolution-v4` marks the current canonicalization; stale or
+mismatched records require re-tagging, not a compatibility upgrade. A published resolution carries the source file
 and its own `definition` **if supplied** (an absent definition is omitted,
 not emitted as `null` or inferred). Publisher deprecation/supersession is
-reported in a separate `status` field — the values are `"deprecated"`
-and `"superseded_by:<concept>"`, and neither is ever to be treated
-as a definition. Read `status` before relying on a published sense. When
+reported in the nested resolution's own `status` field — the values are
+`"deprecated"` and `"superseded_by:<concept>"`, and neither is ever to be
+treated as a definition. Read `resolution.status` before relying on a
+published sense. When
 several vocabularies publish the same word, every other sense
 is listed in `alternatives` (schema.org's `Game` is a creative work; SUMO's
 is a contest) — read them before relying on the chosen sense.
@@ -108,7 +119,6 @@ alternative — carries a `match_type` from a closed vocabulary:
 | `normalized_name` | Matched name only after word-order reversal |
 | `normalized_label` | Matched label only after word-order reversal |
 | `normalized_alias` | Matched alias only after word-order reversal |
-| `core_fallback` | No match; terminated on 5W1H core |
 
 A `normalized_*` match type means the input required transformation (word-order
 reversal: `"margin, net"` → `"net margin"`) to match. Read `match_type`
@@ -124,7 +134,7 @@ statistical matching.
 
 **Validation mode.** Pass `validate: {concept, expect_namespace?, expect_label?}`
 to check an existing concept claim. Returns a `validation` object with a
-`status` from a closed vocabulary:
+nested `status` from a closed vocabulary:
 
 | Status | Meaning | Severity |
 |---|---|---|
@@ -143,10 +153,15 @@ nonexistence. Warnings (`matched_synonym`, `not_a_class`,
 `obsolete_label_prefix`) indicate the concept exists but something is off;
 failures indicate the claim should not be trusted.
 
-**The invariant: nothing is ever untagged.** The walk always terminates on a
-real anchor. There is no "unanchored" verdict — a term that lands on the core
-rung carries the ruling path: the anchor is real but coarse, and an operator
-ruling (recorded in the derived registry) improves it.
+**The native output contract is explicit.** A match returns
+`{"term":"...","resolution":{...actual TermResolution...}}`. No match returns
+`{"term":"...","resolution":null}`; input failure returns
+`{"term":"","resolution":null,"error":"..."}`. Callers read `resolution`
+directly and distinguish input failure by `error`; there is no top-level status
+or outcome enum. A null resolution carries no concept or `match_type`: report
+it as a limitation and proceed without an ontology tag. Never invent a
+definition or substitute category; existing derived and published matches
+remain valid.
 
 ## Where the pattern is implemented
 
@@ -158,10 +173,23 @@ ruling (recorded in the derived registry) improves it.
   anchor — resolve its terms with `onto_anchor`.
 - **Per-term anchors**: corpus chunk tagging and hMem content tagging are
   the reference implementations — a term with a real published concept anchors
-  at rung 1; a term no domain source publishes anchors on `sumo:Quantity`
-  (rung 3).
+  at its matching rung; an unmatched candidate remains in `candidate_terms`
+  with no corresponding entry in `ontology_tags` or `concepts`.
+- **Agent output shape**: `onto_anchor` returns top-level `term` and nullable
+  `resolution`. A match nests the actual `TermResolution` under `resolution`;
+  no match and input failure use the exact shapes above. Existing optional
+  `traversal` (the relation-query result), `disambiguation`, and `validation`
+  results remain alongside those fields, and `error` appears on input failure.
+  No-match example:
+  ```json
+  {"term":"zephyr coefficient","resolution":null}
+  ```
+  Input-failure example:
+  ```json
+  {"term":"","resolution":null,"error":"blank term"}
+  ```
 - **Term resolution and relation traversal for the agent**: `onto_anchor`
-  resolves any term as before. An optional `relation_query` asks for outgoing
+  accepts an optional `relation_query` asking for outgoing
   neighbors (no `to`; `max_hops` must be 1, its default) or a bounded directed
   path (`to` term; `max_hops` 1–4, default 2). Each edge states its relation and authority. The graph
   includes resolved derived-concept constituents and, from every pinned
@@ -169,45 +197,50 @@ ruling (recorded in the derived registry) improves it.
   parent (`has_parent`) and inverse property (`inverse_of`). It adds no
   inferred or transitive edges and contains no facts about particular
   instances.
-- **Match provenance**: every resolution carries a `match_type` field
+- **Match provenance**: every actual resolution carries a `match_type` field
   (`exact_concept_id`, `exact_name`, `exact_label`, `exact_alias`,
-  `normalized_name`, `normalized_label`, `normalized_alias`, `core_fallback`)
-  so the caller can judge how the match was found.
+  `normalized_name`, `normalized_label`, or `normalized_alias`) so the caller
+  can judge how the match was found. Unmatched terms have no `match_type`.
 - **Validation mode**: an optional `validate` parameter checks an existing
   concept claim against the pinned registries — existence, publisher status,
-  namespace, label consistency, and kind. Returns a status from a closed
-  vocabulary of 9 values (5 failures, 3 warnings, 1 pass).
+  namespace, label consistency, and kind. Returns nested `validation.status`
+  from a closed vocabulary of 9 values (5 failures, 3 warnings, 1 pass).
 
 ## Instructions
 
 1. **Resolve before reasoning.** Call `onto_anchor` with the term before
-   naming, categorizing, or computing with it. Read the returned
-   `match_type` — an `exact_*` match is stronger evidence than a
-   `normalized_*` match.
+   naming, categorizing, or computing with it. Read nested `resolution`
+   directly. For a non-null resolution, read `resolution.match_type` — an
+   `exact_*` match is stronger evidence than a `normalized_*` match. For
+   `resolution: null`, surface the term as a limitation and do not assign it a
+   concept, private definition, or substitute category; proceed without an
+   ontology tag. An `error` reports input failure rather than a no-match verdict.
 2. **Optional context** → read both results before choosing a sense. The
-   top-level exact `TermResolution` is unchanged; context does not mutate the
-   exact index. The additional `disambiguation` result is contextual
-   selection, not a replacement for that exact resolution. `resolved` supplies
+   nested exact `resolution` is unchanged; context does not mutate the exact
+   index. The additional `disambiguation` result is contextual selection, not
+   a replacement for that exact resolution. Its nested `resolved` value supplies
    `selected` when the procedure chooses one sense; `ambiguous` supplies
    candidates when it does not choose exactly one; `unresolved` means no
-   candidate sense exists. Where candidates exist, they carry scores and
-   reasons — inspect them rather than inferring a nearest hit.
-   `disambiguation.selected.concept` is distinct from the top-level exact
-   `concept`. Ambiguous or unresolved contextual selection requires operator
-   review; never fill the gap with a nearest hit.
+   candidate sense exists. These are contextual-selection values, not top-level
+   output statuses. Where candidates exist, they carry scores and reasons —
+   inspect them rather than inferring a nearest hit.
+   `disambiguation.selected.concept` is distinct from `resolution.concept`.
+   Ambiguous or unresolved contextual selection requires operator review;
+   never fill the gap with a nearest hit.
 3. **Relational question** → use `relation_query` on `onto_anchor`. For
    example `{"term":"sustainable growth rate", "relation_query":{"to":"net margin", "max_hops":2}}` traces the recorded constituent chain through return on equity.
    `{"term":"schema:hasPart", "relation_query":{}}` lists supported outgoing
    edges. Only assert the relationship actually stated by the directed,
    provenance-carrying path. `no_supported_path` means this bounded, partial
-   graph lacks a path, not that the relation is false; `coarse_anchor` forbids
-   traversal; `budget_exhausted` means the hop bound cut the walk short —
-   report it as bounded, never as absence. An inverse-property edge connects
+   graph lacks a path, not that the relation is false; an unresolved graph
+   endpoint also produces `no_supported_path` because it has no graph identity;
+   `budget_exhausted` means the hop bound cut the walk short — report it as
+   bounded, never as absence. An inverse-property edge connects
    property *concepts*, never proves an instance has or is part of another
    instance. Do not call the graph when the task needs no relation.
 4. **Validate an existing claim** → pass `validate: {concept, expect_namespace?, expect_label?}`
    to check that a concept URI exists, is current, is in the expected
-   namespace, and has a consistent label. Read the returned `status` —
+   namespace, and has a consistent label. Read nested `validation.status` —
    warnings (`matched_synonym`, `not_a_class`, `obsolete_label_prefix`)
    mean the concept exists but something is off; failures (`not_found`,
    `deprecated`, `superseded`, `label_mismatch`, `wrong_namespace`) mean
@@ -215,20 +248,12 @@ ruling (recorded in the derived registry) improves it.
 5. **Domain or derived rung** → compute from the published identity (rung 1)
    or the recorded identity (rung 2). Cite the concept in your output so
    the claim is redeemable against the published anchor.
-6. **Core rung** → the anchor is real but coarse. Surface the term with its
-   core anchor and request a ruling from the operator. The ruling closes the
-   loop through a deliberate, build-gated code change: it lands as an entry
-   in the derived registry (`hkask-bridge-ontology/src/derived.rs`) with its
-   identity and authority, tested with the crate's suite — vocabulary
-   changes are exactly the kind that should be build-gated, not
-   runtime-mutable. The term resolves there ever after. Never assign a
-   private definition in the meantime — fabricated ontology terms are a
-   documented failure mode (63 of 70 financial URIs were invented before the
-   2026-08-29 purge), and semantic mislabeling passes every structural check
-   (observed 2026-09-10: a "net margin" that was a pre-interest operating
-   formula survived two operator corrections and a 112-green test suite —
-   the ruling that fixed it is the derived registry's first authority
-   citation).
+6. **Null resolution** → surface the original `term` and `resolution: null` as
+   a limitation; emit no concept, `match_type`, or ontology tag, and proceed
+   with the work. Never assign a private definition or substitute category.
+   An optional later vocabulary addition lands through a deliberate, build-gated
+   change to `hkask-bridge-ontology/src/derived.rs` with its identity, authority,
+   and crate tests, but it is not required to close the current task.
 
 ## Regression case
 
@@ -251,13 +276,17 @@ All receipts executed live through `onto_anchor` (2026-10-01, batch-13 audit;
   relationship actually stated by the directed path is asserted.
 - Match provenance (2026-12-20): `"sumo:Game"` → `match_type: "exact_concept_id"`;
   `"Game"` → `match_type: "exact_name"`; `"npm"` → `match_type: "exact_alias"`;
-  `"margin, net"` → `match_type: "normalized_name"` (word-order reversal fired);
-  `"zephyr coefficient"` → `match_type: "core_fallback"`.
+  `"margin, net"` → `match_type: "normalized_name"` (word-order reversal fired).
+- No-match source pins (source inspection, not a live-server receipt):
+  `term_resolution::tests::blank_and_unmatched_terms_return_none` covers blank
+  and unmatched inputs, and
+  `canonicalization_preserves_raw_terms_but_never_model_namespaces` pins raw
+  unmatched candidates with no corresponding ontology tags or concepts.
 - Validation mode (2026-12-20): `validate: {concept: "sumo:Game", expect_namespace: "SUMO", expect_label: "Game"}`
-  → `status: "ok"`; `expect_label: "Contest"` → `status: "label_mismatch"`;
-  `expect_namespace: "schema.org"` → `status: "wrong_namespace"`;
-  `concept: "sumo:ProbabilityFn"` → `status: "not_a_class"` (warning);
-  `concept: "sumo:Nonexistent"` → `status: "not_found"`.
+  → `validation.status: "ok"`; `expect_label: "Contest"` → `validation.status: "label_mismatch"`;
+  `expect_namespace: "schema.org"` → `validation.status: "wrong_namespace"`;
+  `concept: "sumo:ProbabilityFn"` → `validation.status: "not_a_class"` (warning);
+  `concept: "sumo:Nonexistent"` → `validation.status: "not_found"`.
 
 ## Registry Templates
 
@@ -270,46 +299,55 @@ This skill owns no registry templates — it is the process surface over the
   an intermediate link, or a private definition.
 - Read `match_type` before trusting a resolution. A `normalized_*` match
   required word-order reversal and is weaker evidence than an `exact_*` match.
-- Optional context never mutates the exact index or the unchanged top-level
-  exact `TermResolution`. `disambiguation.selected.concept` is not the
-  top-level exact `concept` and is not independent published authority.
-  Ambiguous or unresolved contextual selection requires operator review and
-  no nearest-hit filling.
-- A core result keeps the existing operator-ruling path; contextual selection
-  does not replace it.
+- Optional context never mutates the exact index or the unchanged nested
+  `resolution`. `disambiguation.selected.concept` is not `resolution.concept`
+  and is not independent published authority. Ambiguous or unresolved
+  contextual selection requires operator review and no nearest-hit filling.
+- A null resolution is reported as a limitation and work proceeds without an
+  ontology tag; if the term is load-bearing, request an operator ruling rather
+  than inventing a definition. Contextual selection does not supply a concept.
 - Validation `not_found` means absent from our pinned sources, not proof of
   global nonexistence. Validation warnings are advisories, not blocks.
 - Implementation evidence for the exact/context distinction:
-  `TOR:24-85` (`kask/crates/hkask-bridge-ontology/src/term_resolution.rs`),
+  `TOR:44-86,180-280` (`kask/crates/hkask-bridge-ontology/src/term_resolution.rs`),
   `DIS:72-99,263-330` (`kask/crates/hkask-bridge-ontology/src/disambiguation.rs`),
-  and `OAT:54-69,238-263` (`crates/agent/src/tools/onto_anchor_tool.rs`).
-- Operator-ruling compositions land in the derived registry with tests;
-  published-source changes require new pinned files and build verification.
+  and `OAT:59-78,234-263` (`crates/agent/src/tools/onto_anchor_tool.rs`).
+- Optional derived-vocabulary compositions land in the derived registry with
+  tests; published-source changes require new pinned files and build verification.
   `all_terms_are_official` checks named constants in the crate's test suite,
   without a local SDMX fixture or DLP exception.
 
 ## Verification
 
-Before calling `relation_query`, verify hop bounds and non-coarse source status in `lisp_eval` (`OA-1`):
-- form: `(and (eq is_coarse_source false) (numberp max_hops) (eq (- max_hops max_hops) 0) (if (eq has_to_term true) (and (>= max_hops 1) (<= max_hops 4)) (and (eq has_to_term false) (= max_hops 1))))`
-- env: `{"is_coarse_source": <true|false>, "has_to_term": <true|false>, "max_hops": <int>}`
+Before calling `relation_query`, verify hop bounds and that the source term resolved in `lisp_eval` (`OA-1`):
+- form: `(and (eq source_resolved true) (numberp max_hops) (eq (- max_hops max_hops) 0) (if (eq has_to_term true) (and (>= max_hops 1) (<= max_hops 4)) (and (eq has_to_term false) (= max_hops 1))))`
+- env: `{"source_resolved": <true|false>, "has_to_term": <true|false>, "max_hops": <int>}`
 - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
   ```lisp-receipts
-  {"gate":"OA-1","case":"path-2-hops","env":{"is_coarse_source":false,"has_to_term":true,"max_hops":2},"expected":true}
-  {"gate":"OA-1","case":"neighbors-1-hop","env":{"is_coarse_source":false,"has_to_term":false,"max_hops":1},"expected":true}
-  {"gate":"OA-1","case":"coarse-null-fails-closed","env":{"is_coarse_source":null,"has_to_term":true,"max_hops":2},"expected":false}
-  {"gate":"OA-1","case":"float-hops-fails","env":{"is_coarse_source":false,"has_to_term":true,"max_hops":2.0},"expected":false}
-  {"gate":"OA-1","case":"string-has-to-term","env":{"is_coarse_source":false,"has_to_term":"false","max_hops":2},"expected":false}
+  {"gate":"OA-1","case":"path-2-hops","env":{"source_resolved":true,"has_to_term":true,"max_hops":2},"expected":true}
+  {"gate":"OA-1","case":"neighbors-1-hop","env":{"source_resolved":true,"has_to_term":false,"max_hops":1},"expected":true}
+  {"gate":"OA-1","case":"unresolved-source-fails-closed","env":{"source_resolved":false,"has_to_term":true,"max_hops":2},"expected":false}
+  {"gate":"OA-1","case":"null-source-fails-closed","env":{"source_resolved":null,"has_to_term":true,"max_hops":2},"expected":false}
+  {"gate":"OA-1","case":"float-hops-fails","env":{"source_resolved":true,"has_to_term":true,"max_hops":2.0},"expected":false}
+  {"gate":"OA-1","case":"string-has-to-term","env":{"source_resolved":true,"has_to_term":"false","max_hops":2},"expected":false}
   ```
 
-Before sending work that names domain terms, verify that every term is anchored (or carries its core anchor with a ruling request) and no deprecated term is used without replacement via `lisp_eval` (`OA-2`):
-- form: `(and (numberp unanchored_terms) (numberp deprecated_used_without_replacement) (numberp core_terms_without_ruling_request) (= unanchored_terms 0) (= deprecated_used_without_replacement 0) (= core_terms_without_ruling_request 0))`
-- env: `{"unanchored_terms": <int>, "deprecated_used_without_replacement": <int>, "core_terms_without_ruling_request": <int>}`
+Before sending work that names domain terms, verify that null resolutions carry
+no concept, input failures are not treated as no-match results, and no deprecated
+term is used without replacement via `lisp_eval` (`OA-2`). A null resolution for a
+non-load-bearing term may remain a reported limitation; a load-bearing unmatched
+term follows the operator-ruling path:
+- form: `(begin (define count-null-concept-violations (lambda (rs) (if (is_null rs) 0 (+ (if (and (is_null (assoc "resolution" (car rs))) (not (is_null (assoc "concept" (car rs))))) 1 0) (count-null-concept-violations (cdr rs)))))) (define count-input-errors (lambda (rs) (if (is_null rs) 0 (+ (if (is_null (assoc "error" (car rs))) 0 1) (count-input-errors (cdr rs)))))) (and (listp results) (numberp deprecated_used_without_replacement) (>= deprecated_used_without_replacement 0) (= (count-null-concept-violations results) 0) (= (count-input-errors results) 0) (= deprecated_used_without_replacement 0)))`
+- env: `{"results": [{"term": "...", "resolution": {...}|null, "error": "..."|null}], "deprecated_used_without_replacement": <int>}` — each row is the native result; the gate also rejects a legacy top-level `concept` beside a null `resolution`.
 - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
   ```lisp-receipts
-  {"gate":"OA-2","case":"clean","env":{"unanchored_terms":0,"deprecated_used_without_replacement":0,"core_terms_without_ruling_request":0},"expected":true}
-  {"gate":"OA-2","case":"unanchored-nonzero","env":{"unanchored_terms":1,"deprecated_used_without_replacement":0,"core_terms_without_ruling_request":0},"expected":false}
-  {"gate":"OA-2","case":"non-numeric","env":{"unanchored_terms":"0","deprecated_used_without_replacement":0,"core_terms_without_ruling_request":0},"expected":false}
+  {"gate":"OA-2","case":"clean-derived","env":{"results":[{"term":"net margin","resolution":{"concept":"net_margin","match_type":"exact_name"}}],"deprecated_used_without_replacement":0},"expected":true}
+  {"gate":"OA-2","case":"null-resolution-limitation","env":{"results":[{"term":"zephyr coefficient","resolution":null}],"deprecated_used_without_replacement":0},"expected":true}
+  {"gate":"OA-2","case":"null-concept-is-no-concept","env":{"results":[{"term":"zephyr coefficient","resolution":null,"concept":null}],"deprecated_used_without_replacement":0},"expected":true}
+  {"gate":"OA-2","case":"null-resolution-with-legacy-concept-fails","env":{"results":[{"term":"zephyr coefficient","resolution":null,"concept":"legacy:concept"}],"deprecated_used_without_replacement":0},"expected":false}
+  {"gate":"OA-2","case":"input-error-is-not-no-match","env":{"results":[{"term":"","resolution":null,"error":"blank term"}],"deprecated_used_without_replacement":0},"expected":false}
+  {"gate":"OA-2","case":"deprecated-without-replacement-fails","env":{"results":[],"deprecated_used_without_replacement":1},"expected":false}
+  {"gate":"OA-2","case":"non-list-results-fail","env":{"results":"oops","deprecated_used_without_replacement":0},"expected":false}
   ```
 
 For relational claims, cite the returned directed edge path and

@@ -50,7 +50,6 @@ fn server(port: Arc<MockPort>) -> CorpusServer {
 fn tags(correlation_id: &str) -> Value {
     json!([
         correlation_id,
-        ["who", "why"],
         ["procedure", "assertion", "zephyr coefficient"],
         null
     ])
@@ -154,14 +153,19 @@ async fn run(
                 "{row}"
             );
             assert_eq!(
-                row["ontology_tags"]["pko"],
-                json!([hkask_bridge_ontology::pko::PROCEDURE])
+                row["ontology_tags"],
+                json!({
+                    "pko": [hkask_bridge_ontology::pko::PROCEDURE],
+                    "sepio": [hkask_bridge_ontology::sepio::ASSERTION]
+                })
             );
             assert_eq!(
-                row["ontology_tags"]["sepio"],
-                json!([hkask_bridge_ontology::sepio::ASSERTION])
+                row["concepts"],
+                json!([
+                    hkask_bridge_ontology::pko::PROCEDURE,
+                    hkask_bridge_ontology::sepio::ASSERTION
+                ])
             );
-            assert_eq!(row["ontology_tags"]["core"], json!(["5w1h_core"]));
         }
     }
     (summary, rows, port)
@@ -234,12 +238,12 @@ async fn public_tagging_identity_contract() {
     );
 
     for response in [
-        json!({"dimensions":["what"]}),
-        json!([{"dimensions":["what"]}]),
+        json!({"candidate_terms":["what"]}),
+        json!([{"candidate_terms":["what"]}]),
         json!({"correlation_id":"item-0"}),
         json!({
             "correlation_id":"item-0",
-            "dimensions":["what"],
+            "candidate_terms":["procedure", "assertion", "zephyr coefficient"],
             "dc_type":hkask_bridge_ontology::dc_bibo::DOCUMENT,
             "dc_subject":[],
             "ontology_tags":{"sumo":["Corporation"]},
@@ -264,10 +268,10 @@ async fn public_tagging_identity_contract() {
         (json!([tags("item-0"), tags("item-unknown")]), "unknown"),
         (json!([tags("item-0"), tags("item-0")]), "duplicate"),
         (
-            json!([{"dimensions":["what"]}, tags("item-1")]),
-            "four-field tuples",
+            json!([{"candidate_terms":["what"]}, tags("item-1")]),
+            "three-field tuples",
         ),
-        (tags("item-0"), "four-field tuples"),
+        (tags("item-0"), "three-field tuples"),
     ] {
         let (summary, rows, _) = run(&["a", "b"], response.to_string(), 2, false).await;
         assert_eq!(summary["failed"], 2, "{response}");
@@ -311,7 +315,7 @@ async fn public_tagging_identity_contract() {
             .contains("passage-tagging response")
     );
     let mut unicode = tags("item-0");
-    unicode[2] = json!([
+    unicode[1] = json!([
         "procedure",
         "assertion",
         "zephyr coefficient",
@@ -324,7 +328,13 @@ async fn public_tagging_identity_contract() {
         assert!(!term.is_empty() && term.len() <= 80);
         assert_eq!(term, "界".repeat(26));
     }
-    assert_eq!(rows[0]["ontology_tags"]["core"], json!(["5w1h_core"]));
+    assert_eq!(
+        rows[0]["ontology_tags"],
+        json!({
+            "pko": [hkask_bridge_ontology::pko::PROCEDURE],
+            "sepio": [hkask_bridge_ontology::sepio::ASSERTION]
+        })
+    );
 }
 
 #[test]
@@ -348,8 +358,8 @@ fn missing_outer_array_bracket_is_repaired_but_partial_semantics_are_rejected() 
         consolidated_from: Vec::new(),
     }];
     for partial in [
-        r#"[["item-0",[],["unfinished"#,
-        r#"[["item-0",[],["one","two","three"],null"#,
+        r#"[["item-0",["unfinished"#,
+        r#"[["item-0",["one","two","three"],null"#,
     ] {
         assert!(
             correlate_tags(partial, &chunks).is_err(),
@@ -359,7 +369,7 @@ fn missing_outer_array_bracket_is_repaired_but_partial_semantics_are_rejected() 
 }
 
 #[test]
-fn salience_uses_descriptive_candidates_when_anchors_are_coarse() {
+fn salience_uses_descriptive_candidates_without_canonical_anchors() {
     let tagged = [
         vec!["alpha", "bridge"],
         vec!["bridge", "gamma"],
@@ -368,7 +378,7 @@ fn salience_uses_descriptive_candidates_when_anchors_are_coarse() {
     ]
     .map(|candidate_terms| TaggedChunk {
         candidate_terms: candidate_terms.into_iter().map(String::from).collect(),
-        concepts: vec!["5w1h_core".to_string()],
+        concepts: Vec::new(),
         ..Default::default()
     });
 

@@ -20,7 +20,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 | Surface | Current inventory | Authority |
 | --- | ---: | --- |
-| Documentation corpus | **72 files: 71 Markdown + 1 YAML** | `find kask/docs -type f` |
+| Documentation corpus | **73 files: 72 Markdown + 1 YAML** | `find kask/docs -type f` |
 | MCP fleet | **12 servers / 272 tools** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `tool_surface_pin!` |
 | Skills | **69 skills / 10 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
 | Prompt templates | **259 `.j2` / 63 namespaces** | `kask/registry/templates/` |
@@ -30,7 +30,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Derived ontology registry | **333 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (333 top-level entries; the `v0.42.3` tag has 326, so the corpus must be re-synced before re-cutting the release) |
 | D-seam register | **D1–D144: 96 active + 14 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md) |
 
-**Corpus size (measured 2026-12-21):** 72 files total under `find kask/docs -type f | wc -l` — 71 Markdown documents plus the live `principle-constraints.yaml` inventory, two above the 70-file working target and under the fewer-than-80 cap.
+**Corpus size (measured 2026-12-21):** 73 files total under `find kask/docs -type f | wc -l` — 72 Markdown documents plus the live `principle-constraints.yaml` inventory, three above the 70-file working target and under the fewer-than-80 cap.
 `principle-constraints.yaml` is a live governance inventory consumed by
 `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 Counts are current-state claims: re-run the named source or gate before
@@ -119,6 +119,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`research/d-seam-audit.md`](research/d-seam-audit.md) | Resumable per-seam worklist over the live `DIVERGENCE.md` surface; coverage checked by `kask/scripts/check-d-seam-audit-ledger.sh`. |
 | [`research/experimentation-reference-model.md`](research/experimentation-reference-model.md) | Vary-locally/select-centrally/retain-durably pattern, locked decisions, CNS map, and P8 execution records. |
 | [`research/goal-reference-models.md`](research/goal-reference-models.md) | Goal-system anchor models, schema-evolution contract, and boundary pins. |
+| [`research/logging-reference-models.md`](research/logging-reference-models.md) | Published logging/crash-evidence anchors, measured dump evidence, and the proposed targeted recomposition. |
 | [`research/kanban-board-reference-models.md`](research/kanban-board-reference-models.md) | Wekan, Planka, Kan, and Kanboard reference models; R1–R8 invariants and gaps. |
 | [`research/dunning-kruger-lens.md`](research/dunning-kruger-lens.md) | LOG-1-labeled abductive synthesis of metacognitive expertise asymmetry; hypothesis lens, not settled fact. |
 | [`research/sakanacode-loop-composition-reference-model.md`](research/sakanacode-loop-composition-reference-model.md) | Operator-elevated design authority for the agent-to-model loop recomposition. |
@@ -166,8 +167,8 @@ seam register.
 
 **Current pass:** docs gates re-run on the 2026-12-21 tree; peer remediation is validated and the count gate passes. Remaining warnings and citation drift are listed below. Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 72 (71 Markdown + 1 live `principle-constraints.yaml`), two above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-21 with the Option A Ardia plan and both Rattle research reports present
-- [x] frontmatter (71 files), citation sweep (1719 resolved, 0 rotted; 1 line-drift and 35 ambiguous-name warnings elsewhere), citation anchors (128 annotated matched; 219 unannotated grandfathered)
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 73 (72 Markdown + 1 live `principle-constraints.yaml`), three above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-21 with the Option A Ardia plan, both Rattle research reports, and the logging reference model present
+- [x] frontmatter (72 files), citation sweep (1721 resolved, 0 rotted; 2 line-drift and 35 ambiguous-name warnings elsewhere), citation anchors (128 annotated matched; 219 unannotated grandfathered)
 - [x] citation drift — 0 @sym mismatches; 259 shifted-region and 36 ambiguous-name warnings remain (measured 2026-12-21)
 - [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 80 implementation fences = 80 records = 80 index rows
 - [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 servers, 0 failed

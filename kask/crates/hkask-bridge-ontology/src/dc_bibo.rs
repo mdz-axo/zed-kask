@@ -7,12 +7,11 @@
 //!
 //! Scope note (operator ruling 2026-09-10): this module is canonical for
 //! ARTIFACT STATE TYPING — what a tool output or stored artifact IS
-//! (`dcmitype:Dataset`, `dcmitype:Text`, `bibo:Report`, ...), the state-axis
-//! fallbacks in `axis.rs`, and the per-tool anchors of the MCP tagging
-//! pattern. It is deliberately ABSENT from TERM RESOLUTION (the
-//! `onto_anchor` walk): BIBO was tried and deprecated as a
-//! term-categorization layer in favor of SUMO. Grow this module for
-//! artifact typing; never add it to the term-resolution ladder.
+//! (`dcmitype:Dataset`, `dcmitype:Text`, `bibo:Report`, ...), the explicit
+//! artifact-axis mappings in `axis.rs`, and the per-tool anchors of the MCP
+//! tagging pattern. Term resolution is separate: published DC/BIBO/CiTO senses
+//! are available on the `state_axis` rung when no higher-priority sense matches.
+//! Artifact selection never fabricates a term resolution.
 //!
 //! Reference: <https://www.dublincore.org/specifications/dublin-core/dcmi-terms/>
 //! DCMI Type Vocabulary: <https://www.dublincore.org/specifications/dublin-core/dcmi-terms/#section-7>
@@ -74,6 +73,7 @@ pub const BOOK_SECTION: DcConcept = "bibo:BookSection";
 pub const THESIS: DcConcept = "bibo:Thesis";
 pub const WEBPAGE: DcConcept = "bibo:Webpage";
 pub const DOCUMENT: DcConcept = "bibo:Document";
+pub const NOTE: DcConcept = "bibo:Note";
 pub const PROCEEDINGS: DcConcept = "bibo:Proceedings";
 pub const REPORT: DcConcept = "bibo:Report";
 pub const MANUSCRIPT: DcConcept = "bibo:Manuscript";
@@ -163,6 +163,7 @@ mod tests {
         THESIS,
         WEBPAGE,
         DOCUMENT,
+        NOTE,
         PROCEEDINGS,
         REPORT,
         MANUSCRIPT,

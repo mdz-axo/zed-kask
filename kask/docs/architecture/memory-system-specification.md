@@ -78,9 +78,10 @@ narrative generation loop.
    - Chunk: word-bounded passages (30–400 words) via
      `hkask_memory::chunk_text` — one h_mem per chunk under
      `curator:thread:{thread_id}`, attribute `chunk:{turn_ms}:{index}` (turn-scoped)
-   - Tag: structural 5W1H dimensions (who/when/where/how) deterministically;
-     content dimensions (what/why), subjects, domain concepts, and
-     expertise via one batched classifier-model call per turn. Since
+   - Tag: `dc_type`, `dc_source`, subjects, published candidate-term
+     resolution, and expertise via one batched classifier-model call per turn.
+     The classifier returns correlation ID, candidate terms, and expertise;
+     the server derives canonical ontology tags. Since
      2026-11-30 the ontology also carries `author` (the producing agent's
      lowercased id, e.g. `curator` for the Curator, `zed agent` for the
      stock agent) for the recall-exclusion pilot below
@@ -247,7 +248,7 @@ passes `--drop-memory-links`, which removes the retired table.
 | `perspective` | TEXT    | The WebID of the agent who wrote this          |
 | `visibility`  | TEXT    | `private` / `shared` / `public` (default `private`) |
 | `owner_webid` | TEXT    | The owning WebID                               |
-| `ontology`    | TEXT    | JSON blob: dual-axis anchoring (PKO process + DC state). `NOT NULL` with a CHECK mirroring `HMemOntology::is_tagged`: at least one 5W1H dimension, a `dc_type`, and a `dc_source`; `HMemStore` refuses untagged writes |
+| `ontology`    | TEXT    | JSON blob: dual-axis anchoring (PKO process + DC state). `NOT NULL` with a CHECK mirroring `HMemOntology::is_tagged`: a nonempty `dc_type` and `dc_source`; `HMemStore` refuses untagged writes |
 | `provenance`  | TEXT    | How the value was obtained (`NOT NULL DEFAULT 'model_inference'`): `tool_observed` or `model_inference`. Surfaced in `curator_memory_recall` / `curator_semantic_search` output. |
 | `inference_provenance` | TEXT | Privacy routing mark (`NOT NULL DEFAULT 'public_provider'`): `public_provider` or `private_inference` (D100 / FR-4). |
 
@@ -609,16 +610,17 @@ status: VERIFIED
    by being repeated. Confidence is an injector threshold and a
    consolidation gate, never a ranking term (§5). The schema default is
    0.5 as well (`HMem::new`, `Confidence::neutral`, `schema.sql`).
-7. **Every persisted h_mem is tagged at the write boundary.** The floor is
-   structural: at least one 5W1H dimension, a `dc_type`, and a `dc_source`
-   (`HMemOntology::is_tagged`). Three layers hold it: production writers
-   attach the ontology; `HMemStore::insert` / `insert_on` refuse untagged
-   rows (`HMemError::Untagged`, `tagged_ontology(h_mem)?`); and the
-   `hmems.ontology` `NOT NULL` CHECK mirrors the predicate. The MCP boundary
-   maps `Untagged` to an internal error. Curator-written knowledge
-   (`memory_insert`, distilled lessons, private notes) carries structural
-   tags only — content-level model tagging at write time is a cost decision,
-   not an enforced behavior.
+7. **Every persisted h_mem is tagged at the write boundary.** The floor is a
+   nonempty `dc_type` and `dc_source` (`HMemOntology::is_tagged`). Three layers
+   hold it: production writers attach the ontology; `HMemStore::insert` /
+   `insert_on` refuse untagged rows (`HMemError::Untagged`,
+   `tagged_ontology(h_mem)?`); and the `hmems.ontology` `NOT NULL` CHECK
+   mirrors the predicate. The MCP boundary maps `Untagged` to an internal
+   error. Curator-written knowledge (`memory_insert`, distilled lessons,
+   private notes) carries the required type/source metadata; content-level
+   candidate-term tagging at write time is a cost decision, not an enforced
+   behavior. Candidate terms resolve through the shared published-ontology
+   resolver.
 
 ## 5. Recall
 

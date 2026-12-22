@@ -15,8 +15,7 @@ use serde_json::json;
 use crate::batch::{AdaptiveLimiter, MAX_RETRIES, retry_with_backoff};
 use crate::helpers::read_jsonl;
 use crate::tools::semantic::{
-    abstract_namespace_tag_key, assertion_confidence, predicate_to_dimension,
-    read_ontology_namespaces, read_ontology_tags,
+    abstract_namespace_tag_key, assertion_confidence, read_ontology_namespaces, read_ontology_tags,
 };
 use crate::{extract_json_from_response, owner_webid, render_docproc_template};
 
@@ -265,7 +264,6 @@ impl AssertionsService {
                             .get("confidence")
                             .and_then(|v| v.as_f64())
                             .unwrap_or(0.8);
-                        let dimension = predicate_to_dimension(predicate);
                         let pred_ns = predicate.split(':').next().unwrap_or("").to_lowercase();
 
                         let confidence = assertion_confidence(
@@ -318,7 +316,6 @@ impl AssertionsService {
                             vec![subject.to_string()],
                             entity_ref.clone(),
                         )
-                        .with_dimension(dimension)
                         .with_candidate_term(predicate);
 
                         let h_mem = hkask_storage::HMem::new(&entity_ref, predicate, value, webid)

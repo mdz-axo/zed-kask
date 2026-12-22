@@ -20,8 +20,8 @@ that does tagging depends on this crate.
   Only explicitly cube-shaped output selects the `data_cube` artifact anchor;
   a statistical provider hint alone does not establish an RDF cube.
 
-The invariant: one axis is always Dublin Core or PKO, so every artifact has a
-common mapping in process or state space regardless of domain.
+Explicit artifact mappings use Dublin Core, PKO, or a named domain supplement.
+Unknown and empty hints return `None` rather than inventing an anchor.
 
 ## Modules
 
@@ -38,7 +38,7 @@ common mapping in process or state space regardless of domain.
 | `sumo` | Named SUMO concepts emitted by hKask code | Upper ontology |
 | `schema_org` | Curated schema.org predicate menu for assertion extraction | General vocabulary |
 | `published` | Pinned published-source index (see coverage and exceptions below) | `terms`, `get`, `lookup`, `contains` |
-| `term_resolution` | Exact fallback-ladder resolution | `resolve_term`, `canonicalize_terms`, `TERM_RESOLUTION_PROTOCOL` |
+| `term_resolution` | Published/derived Option resolution | `resolve_term`, `canonicalize_terms`, `TERM_RESOLUTION_PROTOCOL` |
 | `ontology_graph` | Bounded, source-backed concept relations | `graph().traverse(from, to, max_hops)` |
 
 ## Usage
@@ -61,8 +61,11 @@ let anchor = axis::select_ontology_anchor("research");
 let terms = hkask_bridge_ontology::term_resolution::canonicalize_terms([
     "corporation",
     "quantity",
+    "zephyr coefficient",
 ]);
 assert_eq!(terms.ontology_tags["sumo"], [sumo::CORPORATION, sumo::QUANTITY]);
+assert_eq!(terms.concepts, [sumo::CORPORATION, sumo::QUANTITY]);
+assert!(terms.candidate_terms.iter().any(|term| term == "zephyr coefficient"));
 ```
 
 ## Full published vocabularies (`sources/`)
@@ -92,16 +95,24 @@ DOLCE-Lite-Plus is not pinned or indexed: the five unlicensed `dlp:` constants
 were removed from `golem`, and the corpus rejects retired `dlp:` predicates.
 A pinned source may omit a definition; do not supply one on its behalf.
 
-`resolve_term` walks: pinned domain sources (RDF
-Data Cube and the other domain vocabularies) → derived concepts → full SUMO (`upper`) → full
-schema.org (`general_vocabulary`) → published Dublin Core/BIBO/CiTO
-(`state_axis`) → 5W1H core. The first sense is the resolution; other found
-senses appear in `alternatives`, with each published sense's source and its
-definition when present. Artifact-axis selection via `axis` is separate.
-`TERM_RESOLUTION_PROTOCOL` is `published-term-resolution-v2`; older tagged
-records require re-tagging, not an implicit upgrade. To update a vocabulary,
-re-vendor from the new pinned version and update the lock, never hand-edit a
-source.
+`resolve_term(term) -> Option<TermResolution>` walks: pinned domain sources
+(RDF Data Cube and the other domain vocabularies) → derived concepts → full
+SUMO (`upper`) → full schema.org (`general_vocabulary`) → published Dublin
+Core/BIBO/CiTO (`state_axis`). The first actual sense is the resolution; other
+found senses appear in `alternatives`, with each published sense's source and
+its definition when present. Blank and unmatched terms return `None`; only
+actual published/derived matches receive a `TermResolution`, and `MatchType`
+contains real match kinds only. Canonicalization preserves trimmed raw
+unmatched candidate terms without adding ontology tags or concepts. For an
+unmatched term the agent returns `resolution: null`; this is a coverage
+limitation, so work proceeds without an ontology tag and without a private
+definition or substitute category. Artifact-axis selection via
+`axis` is separate: unknown and empty hints return `None`, while an explicit
+domain mapping selects its published artifact anchor; an explicit `sumo` hint
+selects `sumo:Entity` legitimately. `TERM_RESOLUTION_PROTOCOL` is
+`published-term-resolution-v4`; stale or mismatched tagged records require
+re-tagging, not an implicit upgrade. To update a vocabulary, re-vendor from
+the new pinned version and update the lock, never hand-edit a source.
 
 ## Thin dependency surface
 
@@ -112,7 +123,11 @@ sourced edges: derived-concept constituents that resolve to distinct
 published/derived identities, and the parents and inverse properties each
 published source row states directly. No inferred or transitive edge is added.
 A path connects concepts, not instances; an absent path is not a negative fact.
-Directed BFS discovers at most 256 nodes and 4 hops; neighbor queries return
-at most 256 outgoing edges. Both return an explicit budget status instead of
-silently reporting an incomplete result as absence. Agent calls without
-`relation_query` retain the original `onto_anchor` JSON shape.
+Unresolved endpoints have no graph identity and yield `no_supported_path` with
+no edges; legitimate published SUMO concept resolutions remain traversable.
+Directed BFS discovers at most 256 nodes and 4 hops; neighbor queries return at
+most 256 outgoing edges. Both return an explicit budget status instead of
+silently reporting an incomplete result as absence. The agent tool returns
+top-level `term` and nested `resolution` (`null` for no match), an optional
+`error` string for input failures, and existing optional `traversal` (the
+relation-query result), `disambiguation`, and `validation` fields.

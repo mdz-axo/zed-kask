@@ -79,7 +79,7 @@ design decisions are recorded as choices (D-seams in [`DIVERGENCE.md`](../../../
 
 **Grounds:** The Least Action design heuristic in [`PRINCIPLES.md`](PRINCIPLES.md) §2 and P5 (Essentialism: remove before adding). In this physical register, the value favors stationary-action paths and deliberate limits over maximal effort; the heuristic informs P5 and P7, not the normative ground of P1–P12.
 
-**Live expression:** The minimalist test (P5.3): an addition that answers none of the 5W1H is ontological noise and fails. Not everything should be maximized — by design.
+**Live expression:** The minimalist test (P5.3): an addition that neither provides a user-visible capability nor reduces total system action fails. Not everything should be maximized — by design.
 
 ### V8 — Universal Destination of Goods & Solidarity
 

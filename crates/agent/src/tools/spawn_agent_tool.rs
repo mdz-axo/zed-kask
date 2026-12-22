@@ -83,9 +83,10 @@ pub struct SpawnAgentToolInput {
     /// (`full` (default), `without_onto_anchor`, `selective_onto_anchor`).
     /// `without_onto_anchor` removes the `onto_anchor` mandate from the system
     /// prompt and hides the tool from the subagent; `selective_onto_anchor`
-    /// swaps in the selective (load-bearing terms only, `upper_fallback` →
-    /// coarse-anchor no-stall) mandate and keeps the tool. Fixed for the
-    /// lifetime of the subagent; cannot be changed on resume.
+    /// swaps in the selective (load-bearing terms only; `unmatched` means no
+    /// anchor was assigned and an operator ruling is requested before relying
+    /// on the term) mandate and keeps the tool. Fixed for the lifetime of the
+    /// subagent; cannot be changed on resume.
     #[serde(
         default,
         skip_serializing_if = "crate::harness_profile::PromptVariant::is_default"

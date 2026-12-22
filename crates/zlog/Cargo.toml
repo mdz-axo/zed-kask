@@ -19,6 +19,7 @@ default = []
 collections.workspace = true
 chrono = { workspace = true, default-features = true }
 log = { workspace = true, features = ["kv_unstable_std"] }
+serde_json.workspace = true
 anyhow.workspace = true
 
 [dev-dependencies]

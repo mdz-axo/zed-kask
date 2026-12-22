@@ -266,9 +266,9 @@ The **concept model and server implementation already satisfy** R1 (partially
 - The board h_mem is ontology-anchored as the PKO procedure root
   (`service_impl/service.rs:373-388@board_h_mem`), with tasks carrying step identifiers —
   the in-tree vocabulary for R5. (Note: `onto_anchor("kanban board")` itself
-  currently lands on the coarse 5W1H core rung; this document deliberately
-  assigns no private definition — the PKO mapping above is the in-tree
-  anchor.)
+  is unmatched under the current resolver; this document deliberately assigns
+  no private definition or no-match concept — the PKO mapping above is the
+  in-tree anchor.)
 - Live evidence (2026-09-18): `kanban_board_list` returned four named boards,
   so the model layer functions end to end. The mismatch the operator
   reported lives in the **panel presentation layer**, not the model.

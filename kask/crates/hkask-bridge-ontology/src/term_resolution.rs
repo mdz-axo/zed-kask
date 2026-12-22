@@ -11,14 +11,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::published::MatchType;
+use crate::{derived, published};
 #[cfg(test)]
-use crate::sepio;
-use crate::{derived, published, sumo};
+use crate::{sepio, sumo};
 
 /// Protocol stamped on records classified through the published term resolver.
-/// v3 (2026-12-21): unmatched terms use SUMO's published upper fallback, so v2
-/// records no longer reconcile and are re-tagged.
-pub const TERM_RESOLUTION_PROTOCOL: &str = "published-term-resolution-v3";
+/// Records from older protocols are stale and must be re-resolved.
+pub const TERM_RESOLUTION_PROTOCOL: &str = "published-term-resolution-v4";
 
 /// One published or recorded sense of a term.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -42,11 +41,11 @@ pub struct TermSense {
     pub source: Option<String>,
 }
 
-/// The result of walking the published-ontology fallback ladder for one term.
+/// One actual published or derived match for a term.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct TermResolution {
     /// Ladder rung: domain_supplement, derived, upper, general_vocabulary,
-    /// or state_axis. Tool-level failures use `error`.
+    /// or state_axis.
     pub tier: String,
     /// Candidate term supplied by the caller, trimmed but otherwise preserved.
     pub term: String,
@@ -67,9 +66,7 @@ pub struct TermResolution {
     /// for derived rung resolutions; published senses leave this absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub constituents: Option<Vec<String>>,
-    /// Ruling path when resolution reaches the coarse upper fallback.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+
     /// The chosen vocabulary's own definition of the concept (for a derived
     /// concept, the recorded ruling's definition).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,50 +85,10 @@ pub struct TermResolution {
     pub alternatives: Vec<TermSense>,
 }
 
-impl TermResolution {
-    /// The coarse published upper fallback, with the ruling path.
-    pub fn upper_fallback(term: &str, note: String) -> Self {
-        Self {
-            tier: "upper".to_string(),
-            term: term.to_string(),
-            namespace: "SUMO".to_string(),
-            concept: sumo::ENTITY.to_string(),
-            match_type: MatchType::UpperFallback,
-            identity: None,
-            authority: None,
-            constituents: None,
-            note: Some(note),
-            definition: None,
-            status: None,
-            source: None,
-            alternatives: Vec::new(),
-        }
-    }
-
-    /// A tool-level failure, explicitly outside term resolution.
-    pub fn error(note: String) -> Self {
-        Self {
-            tier: "error".to_string(),
-            term: String::new(),
-            namespace: "error".to_string(),
-            concept: "error".to_string(),
-            match_type: MatchType::NotApplicable,
-            identity: None,
-            authority: None,
-            constituents: None,
-            note: Some(note),
-            definition: None,
-            status: None,
-            source: None,
-            alternatives: Vec::new(),
-        }
-    }
-}
-
 /// Canonical annotation derived from raw candidate terms.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CanonicalTerms {
-    /// Trimmed, deduplicated descriptive terms. Coarse resolution never erases them.
+    /// Trimmed, deduplicated descriptive terms, including unmatched terms.
     pub candidate_terms: Vec<String>,
     /// Canonical concepts grouped only under resolver-selected namespaces.
     pub ontology_tags: HashMap<String, Vec<String>>,
@@ -220,13 +177,16 @@ fn published_senses(tier: &str, namespace: &str, term: &str) -> Vec<Sense> {
         .collect()
 }
 
-/// Walk the fallback ladder. A false specific anchor is worse than the
-/// real but coarse SUMO upper fallback, so matching is exact plus one bounded
-/// deterministic normalisation (word-order reversal) — never fuzzy or
-/// statistical. The first sense in ladder order is the resolution; every
-/// other sense found is listed in `alternatives`.
-pub fn resolve_term(term: &str) -> TermResolution {
+/// Walk the published and derived registries in stable ladder order. Matching
+/// is exact plus one bounded deterministic normalisation (word-order reversal)
+/// — never fuzzy or statistical. The first sense in ladder order is the
+/// resolution; every other sense found is listed in `alternatives`. Blank and
+/// unmatched terms return `None`.
+pub fn resolve_term(term: &str) -> Option<TermResolution> {
     let trimmed = term.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
     let mut senses: Vec<Sense> = Vec::new();
 
     for namespace in PUBLISHED_DOMAIN {
@@ -253,19 +213,8 @@ pub fn resolve_term(term: &str) -> TermResolution {
     let mut seen = HashSet::new();
     senses.retain(|found| seen.insert(found.sense.concept.clone()));
     let mut senses = senses.into_iter();
-    let Some(primary) = senses.next() else {
-        return TermResolution::upper_fallback(
-            trimmed,
-            "No published or derived concept matched. Anchored on SUMO Entity as a \
-             coarse upper-ontology fallback. Request a ruling from the operator to \
-             improve it: the ruling is recorded in the derived registry \
-             (hkask-bridge-ontology/src/derived.rs) with its identity and authority, \
-             and the term resolves there ever after. Never assign the term a private \
-             definition in the meantime."
-                .to_string(),
-        );
-    };
-    TermResolution {
+    let primary = senses.next()?;
+    Some(TermResolution {
         tier: primary.sense.tier,
         term: trimmed.to_string(),
         namespace: primary.sense.namespace,
@@ -274,12 +223,18 @@ pub fn resolve_term(term: &str) -> TermResolution {
         identity: primary.identity,
         authority: primary.authority,
         constituents: primary.constituents,
-        note: None,
         definition: primary.sense.definition,
         status: primary.sense.status,
         source: primary.sense.source,
         alternatives: senses.map(|found| found.sense).collect(),
-    }
+    })
+}
+
+/// Return a known match for same-crate tests, with the term named on failure.
+#[cfg(test)]
+pub fn expect_resolution(term: &str) -> TermResolution {
+    resolve_term(term)
+        .unwrap_or_else(|| panic!("expected a published or derived match for {term:?}"))
 }
 
 /// Preserve raw terms and derive every canonical annotation through the same
@@ -309,14 +264,15 @@ where
         }
 
         canonical.candidate_terms.push(trimmed.to_string());
-        let resolved = resolve_term(trimmed);
-        let namespace = resolved.namespace.to_ascii_lowercase();
-        let concepts = canonical.ontology_tags.entry(namespace).or_default();
-        if !concepts.contains(&resolved.concept) {
-            concepts.push(resolved.concept.clone());
-        }
-        if seen_concepts.insert(resolved.concept.clone()) {
-            canonical.concepts.push(resolved.concept);
+        if let Some(resolved) = resolve_term(trimmed) {
+            let namespace = resolved.namespace.to_ascii_lowercase();
+            let concepts = canonical.ontology_tags.entry(namespace).or_default();
+            if !concepts.contains(&resolved.concept) {
+                concepts.push(resolved.concept.clone());
+            }
+            if seen_concepts.insert(resolved.concept.clone()) {
+                canonical.concepts.push(resolved.concept);
+            }
         }
     }
 
@@ -328,15 +284,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolves_each_ladder_rung_and_uses_the_upper_fallback() {
+    fn resolves_each_ladder_rung() {
         for (term, tier, namespace, concept) in [
             ("corporation", "upper", "SUMO", sumo::CORPORATION),
             ("assertion", "domain_supplement", "SEPIO", sepio::ASSERTION),
             ("Provenance", "domain_supplement", "OMC", "omc:Provenance"),
             ("State", "domain_supplement", "OMC", "omc:State"),
             ("net margin", "derived", "derived", "net_margin"),
-            // The derived rung accepts its own namespace-qualified form;
-            // the prefix must not fall through to the coarse upper fallback.
+            // The derived rung accepts its own namespace-qualified form.
             ("derived:net_margin", "derived", "derived", "net_margin"),
             (
                 "derived:cybernetic_feedback_loop",
@@ -357,21 +312,30 @@ mod tests {
                 "software_modularity",
             ),
             ("quantity", "upper", "SUMO", "sumo:Quantity"),
-            ("zephyr coefficient", "upper", "SUMO", sumo::ENTITY),
             (
                 "instruction-tuned embedding",
                 "derived",
                 "derived",
                 "instruction_tuned_embedding",
             ),
-            // Accepted alias loss (stopgap retired 2026-09-20): the derived
-            // aliases died with the entry; upper fallback, never a false pin.
-            ("cmp term structure", "upper", "SUMO", sumo::ENTITY),
         ] {
-            let resolved = resolve_term(term);
+            let resolved = expect_resolution(term);
             assert_eq!(resolved.tier, tier, "{term}: {resolved:?}");
             assert_eq!(resolved.namespace, namespace, "{term}: {resolved:?}");
             assert_eq!(resolved.concept, concept, "{term}: {resolved:?}");
+        }
+    }
+
+    #[test]
+    fn blank_and_unmatched_terms_return_none() {
+        for term in [
+            "",
+            "   ",
+            "zephyr coefficient",
+            "another unknown term",
+            "cmp term structure",
+        ] {
+            assert_eq!(resolve_term(term), None, "{term:?} must not resolve");
         }
     }
 
@@ -380,7 +344,7 @@ mod tests {
     /// source identity — here SUMO's FinancialOntology extension.
     #[test]
     fn published_upper_resolves_beyond_named_constants() {
-        let result = resolve_term("sumo:ConsumerPriceIndex");
+        let result = expect_resolution("sumo:ConsumerPriceIndex");
         assert_eq!(result.tier, "upper");
         assert_eq!(result.namespace, "SUMO");
         assert_eq!(result.concept, "sumo:ConsumerPriceIndex");
@@ -402,7 +366,7 @@ mod tests {
     /// definition, even when the publisher supplies no definition text.
     #[test]
     fn publisher_status_does_not_masquerade_as_definition() {
-        let superseded = resolve_term("schema:Code");
+        let superseded = expect_resolution("schema:Code");
         assert_eq!(
             superseded.status.as_deref(),
             Some("superseded_by:schema:SoftwareSourceCode")
@@ -424,7 +388,7 @@ mod tests {
             ("カレンダー", "sumo:CalendaringProgram"),
             ("公", "sumo:MaleConnector"),
         ] {
-            let resolved = resolve_term(label);
+            let resolved = expect_resolution(label);
             assert_eq!(resolved.tier, "upper", "{label}: {resolved:?}");
             assert_eq!(resolved.concept, concept, "{label}: {resolved:?}");
         }
@@ -440,7 +404,7 @@ mod tests {
             ("regulatory process", "upper", "sumo:RegulatoryProcess"),
             ("Recipe", "general_vocabulary", "schema:Recipe"),
         ] {
-            let resolved = resolve_term(term);
+            let resolved = expect_resolution(term);
             assert_eq!(
                 (resolved.tier.as_str(), resolved.concept.as_str()),
                 (tier, concept),
@@ -465,7 +429,7 @@ mod tests {
     /// learning topic and the derived ruling resolves the bare term.
     #[test]
     fn rung1_pins_resolve_dpv_and_cso_rulings() {
-        let duration = resolve_term("dpv:StorageDuration");
+        let duration = expect_resolution("dpv:StorageDuration");
         assert_eq!(
             (
                 duration.tier.as_str(),
@@ -482,10 +446,10 @@ mod tests {
                 .is_some_and(|text| text.contains("storage")),
             "{duration:?}"
         );
-        let by_label = resolve_term("storage duration");
+        let by_label = expect_resolution("storage duration");
         assert_eq!(by_label.concept, "dpv:StorageDuration", "{by_label:?}");
 
-        let inference = resolve_term("inference");
+        let inference = expect_resolution("inference");
         assert_eq!(
             (
                 inference.tier.as_str(),
@@ -496,21 +460,21 @@ mod tests {
             "{inference:?}"
         );
 
-        let retention = resolve_term("retention");
+        let retention = expect_resolution("retention");
         assert_eq!(
             (retention.tier.as_str(), retention.concept.as_str()),
             ("derived", "retention"),
             "{retention:?}"
         );
 
-        let fine_tuning = resolve_term("fine-tuning");
+        let fine_tuning = expect_resolution("fine-tuning");
         assert_eq!(
             (fine_tuning.tier.as_str(), fine_tuning.concept.as_str()),
             ("derived", "fine_tuning"),
             "{fine_tuning:?}"
         );
 
-        let topic = resolve_term("fine-tuning learning");
+        let topic = expect_resolution("fine-tuning learning");
         assert_eq!(
             (
                 topic.tier.as_str(),
@@ -537,7 +501,7 @@ mod tests {
     /// ISO bytes are copyrighted and never vendored.
     #[test]
     fn rung2_audit_and_sla_rulings_resolve_published() {
-        let audit = resolve_term("audit");
+        let audit = expect_resolution("audit");
         assert_eq!(
             (audit.tier.as_str(), audit.concept.as_str()),
             ("domain_supplement", "dpv:Audit"),
@@ -551,7 +515,7 @@ mod tests {
             "{audit:?}"
         );
 
-        let sla = resolve_term("service level agreement");
+        let sla = expect_resolution("service level agreement");
         assert_eq!(
             (
                 sla.tier.as_str(),
@@ -572,8 +536,7 @@ mod tests {
     /// expect: the 2026-10-13 open-loops rulings resolve derived — skill
     /// (the vendored Skillware paper), training (ISO/IEC 22989:2022 3.3.15,
     /// cite-only), narrative (the vendored GOLEM v1.1) — each citing its
-    /// authority, with every constituent resolving above the coarse core
-    /// (a derived entry never fabricates a constituent anchor).
+    /// authority, with every constituent resolving to an actual concept.
     #[test]
     fn open_loop_rulings_resolve_derived_with_resolved_constituents() {
         for (term, marker) in [
@@ -581,7 +544,7 @@ mod tests {
             ("training", "ISO/IEC 22989:2022"),
             ("narrative", "GOLEM"),
         ] {
-            let resolved = resolve_term(term);
+            let resolved = expect_resolution(term);
             assert_eq!(
                 (resolved.tier.as_str(), resolved.namespace.as_str()),
                 ("derived", "derived"),
@@ -603,11 +566,9 @@ mod tests {
             "character",
             "work",
         ] {
-            let resolved = resolve_term(constituent);
-            assert_ne!(
-                resolved.match_type,
-                MatchType::UpperFallback,
-                "{constituent} (constituent of a 2026-10-13 ruling): {resolved:?}"
+            assert!(
+                resolve_term(constituent).is_some(),
+                "{constituent} (constituent of a 2026-10-13 ruling) must resolve"
             );
         }
     }
@@ -618,7 +579,7 @@ mod tests {
     #[test]
     fn memory_consolidation_rulings_resolve_derived() {
         for term in ["forgetting curve", "memory consolidation"] {
-            let resolved = resolve_term(term);
+            let resolved = expect_resolution(term);
             assert_eq!(
                 (resolved.tier.as_str(), resolved.namespace.as_str()),
                 ("derived", "derived"),
@@ -631,7 +592,7 @@ mod tests {
     /// is chosen and the web-vocabulary sense is listed, never dropped.
     #[test]
     fn every_sense_of_an_ambiguous_word_is_listed() {
-        let game = resolve_term("Game");
+        let game = expect_resolution("Game");
         assert_eq!(game.concept, "sumo:Game", "{game:?}");
         assert!(
             game.definition
@@ -660,7 +621,7 @@ mod tests {
     fn full_axis_vocabularies_resolve_on_their_rungs() {
         // The PROV source publishes no definition text for wasGeneratedBy
         // (its meaning is in the PROV-DM prose): none is invented.
-        let generated = resolve_term("wasGeneratedBy");
+        let generated = expect_resolution("wasGeneratedBy");
         assert_eq!(
             (generated.tier.as_str(), generated.concept.as_str()),
             ("domain_supplement", "prov:wasGeneratedBy")
@@ -677,7 +638,7 @@ mod tests {
             ("academic article", "state_axis", "bibo:AcademicArticle"),
             ("cites as evidence", "state_axis", "cito:citesAsEvidence"),
         ] {
-            let resolved = resolve_term(term);
+            let resolved = expect_resolution(term);
             assert_eq!(
                 (resolved.tier.as_str(), resolved.concept.as_str()),
                 (tier, concept),
@@ -685,7 +646,7 @@ mod tests {
             );
             assert!(resolved.definition.is_some(), "{resolved:?}");
         }
-        let title = resolve_term("title");
+        let title = expect_resolution("title");
         assert_ne!(
             title.tier, "state_axis",
             "a formal sense outranks DC: {title:?}"
@@ -703,7 +664,7 @@ mod tests {
     /// its identity and authority.
     #[test]
     fn derived_resolution_carries_its_recorded_definition() {
-        let resolved = resolve_term("net margin");
+        let resolved = expect_resolution("net margin");
         assert_eq!(resolved.tier, "derived");
         assert!(
             resolved
@@ -745,17 +706,14 @@ mod tests {
         );
         assert_eq!(
             canonical.ontology_tags["sumo"],
-            ["sumo:Corporation", "sumo:Quantity", sumo::ENTITY]
+            ["sumo:Corporation", "sumo:Quantity"]
         );
-        assert_eq!(
-            canonical.concepts,
-            ["sumo:Corporation", "sumo:Quantity", sumo::ENTITY]
-        );
+        assert_eq!(canonical.concepts, ["sumo:Corporation", "sumo:Quantity"]);
     }
 
     #[test]
     fn derived_resolution_carries_constituents_verbatim() {
-        let resolved = resolve_term("superforecasting");
+        let resolved = expect_resolution("superforecasting");
         assert_eq!(
             resolved.constituents,
             Some(vec![
@@ -765,13 +723,12 @@ mod tests {
                 "brier score".to_string(),
             ])
         );
-        let coarse = resolve_term("zephyr coefficient");
-        assert_eq!(coarse.constituents, None);
+        assert_eq!(resolve_term("zephyr coefficient"), None);
     }
 
     #[test]
     fn derived_resolution_carries_identity_and_authority() {
-        let resolved = resolve_term("net margin");
+        let resolved = expect_resolution("net margin");
         assert_eq!(resolved.identity.as_deref(), Some("net income / revenue"));
         assert!(
             resolved
@@ -782,7 +739,7 @@ mod tests {
 
     /// P8.4 (entropy-matched computation): the five routing rulings resolve
     /// on the derived rung through the full ladder — the path onto_anchor
-    /// walks — never falling through to the coarse core ground.
+    /// walks.
     #[test]
     fn p84_routing_terms_resolve_on_the_derived_rung() {
         for term in [
@@ -792,7 +749,7 @@ mod tests {
             "verification oracle",
             "calibrated forecast",
         ] {
-            let resolved = resolve_term(term);
+            let resolved = expect_resolution(term);
             assert_eq!(resolved.tier, "derived", "{term}: {resolved:?}");
             assert_eq!(resolved.namespace, "derived", "{term}: {resolved:?}");
             assert!(
@@ -800,7 +757,7 @@ mod tests {
                 "{term}: derived rung carries identity and authority"
             );
         }
-        let entropy = resolve_term("entropy");
+        let entropy = expect_resolution("entropy");
         assert!(
             entropy
                 .authority
@@ -811,7 +768,7 @@ mod tests {
 
     #[test]
     fn model_training_alias_remains_research_only_after_capability_removal() {
-        let resolved = resolve_term("model training");
+        let resolved = expect_resolution("model training");
         assert_eq!(
             (resolved.tier.as_str(), resolved.namespace.as_str()),
             ("derived", "derived"),
@@ -834,7 +791,7 @@ mod tests {
     #[test]
     fn relay_resolves_to_the_software_sense_not_the_switch() {
         for term in ["relay", "relays", "relay server", "nostr relay"] {
-            let resolved = resolve_term(term);
+            let resolved = expect_resolution(term);
             assert_eq!(
                 (
                     resolved.tier.as_str(),
@@ -852,7 +809,7 @@ mod tests {
                 "{term} cites the 2026-11-16 ruling: {resolved:?}"
             );
         }
-        let bare = resolve_term("relay");
+        let bare = expect_resolution("relay");
         assert!(
             bare.definition
                 .as_deref()
@@ -880,7 +837,7 @@ mod tests {
             ("tdd", "test_driven_development", "cso:tdd"),
             ("ann", "approximate_nearest_neighbor_search", "cso:ann"),
         ] {
-            let resolved = resolve_term(term);
+            let resolved = expect_resolution(term);
             assert_eq!(
                 (
                     resolved.tier.as_str(),
@@ -900,7 +857,7 @@ mod tests {
             );
         }
 
-        let explicit_dpv = resolve_term("dpv:Seal");
+        let explicit_dpv = expect_resolution("dpv:Seal");
         assert_eq!(
             (
                 explicit_dpv.tier.as_str(),
@@ -911,7 +868,7 @@ mod tests {
             "explicit prefixed dpv:Seal must still resolve directly: {explicit_dpv:?}"
         );
 
-        let explicit_cso = resolve_term("cso:vsm");
+        let explicit_cso = expect_resolution("cso:vsm");
         assert_eq!(
             (
                 explicit_cso.tier.as_str(),
@@ -924,7 +881,7 @@ mod tests {
 
         for concept in derived::DERIVED_CONCEPTS {
             for candidate in std::iter::once(&concept.term).chain(concept.aliases.iter()) {
-                let resolved = resolve_term(candidate);
+                let resolved = expect_resolution(candidate);
                 assert!(
                     resolved.namespace != "DPV" && resolved.namespace != "CSO",
                     "derived term/alias {candidate:?} ({}) shadowed by {}: {resolved:?}",
@@ -940,30 +897,25 @@ mod tests {
     #[test]
     fn match_type_records_how_each_sense_matched() {
         // Exact concept ID match
-        let resolved = resolve_term("sumo:Game");
+        let resolved = expect_resolution("sumo:Game");
         assert_eq!(resolved.match_type, MatchType::ExactConceptId);
         assert_eq!(resolved.concept, "sumo:Game");
 
         // Exact name match (normalized)
-        let resolved = resolve_term("Game");
+        let resolved = expect_resolution("Game");
         assert_eq!(resolved.match_type, MatchType::ExactName);
         assert_eq!(resolved.concept, "sumo:Game");
 
         // Derived concept — exact name match
-        let resolved = resolve_term("net margin");
+        let resolved = expect_resolution("net margin");
         assert_eq!(resolved.tier, "derived");
         assert_eq!(resolved.match_type, MatchType::ExactName);
 
         // Derived concept — alias match
-        let resolved = resolve_term("npm");
+        let resolved = expect_resolution("npm");
         assert_eq!(resolved.tier, "derived");
         assert_eq!(resolved.match_type, MatchType::ExactAlias);
         assert_eq!(resolved.concept, "net_margin");
-
-        // Coarse upper fallback
-        let resolved = resolve_term("zephyr coefficient");
-        assert_eq!(resolved.tier, "upper");
-        assert_eq!(resolved.match_type, MatchType::UpperFallback);
     }
 
     /// expect: Alternatives also carry their match_type, so the caller can
@@ -974,7 +926,7 @@ mod tests {
         // Both should carry their match_type. Since MatchType is an enum,
         // every alternative trivially carries a valid value — the test
         // verifies alternatives are present and carry their concept.
-        let resolved = resolve_term("corporation");
+        let resolved = expect_resolution("corporation");
         assert!(!resolved.alternatives.is_empty());
         for alt in &resolved.alternatives {
             assert!(!alt.concept.is_empty(), "alternative has empty concept");
@@ -993,8 +945,6 @@ mod tests {
             "normalized_name",
             "normalized_label",
             "normalized_alias",
-            "upper_fallback",
-            "not_applicable",
         ];
         for term in [
             "sumo:Game",
@@ -1003,11 +953,10 @@ mod tests {
             "npm",
             "margin, net",
             "corporation",
-            "zephyr coefficient",
             "Provenance",
             "hasPart",
         ] {
-            let resolved = resolve_term(term);
+            let resolved = expect_resolution(term);
             assert!(
                 VALID.contains(&resolved.match_type.as_str()),
                 "{term}: unexpected match_type {:?}",
@@ -1028,8 +977,8 @@ mod tests {
     /// onto_anchor tool output carries it to the caller.
     #[test]
     fn match_type_survives_json_round_trip() {
-        for term in ["sumo:Game", "net margin", "npm", "zephyr coefficient"] {
-            let resolved = resolve_term(term);
+        for term in ["sumo:Game", "net margin", "npm"] {
+            let resolved = expect_resolution(term);
             let json = serde_json::to_value(&resolved).expect("serialize");
             assert!(
                 json.get("match_type").is_some(),
@@ -1046,8 +995,8 @@ mod tests {
     #[test]
     fn word_order_reversal_resolves_inverted_phrases() {
         // Derived concept: "margin, net" → "net margin"
-        let normal = resolve_term("net margin");
-        let inverted = resolve_term("margin, net");
+        let normal = expect_resolution("net margin");
+        let inverted = expect_resolution("margin, net");
         assert_eq!(normal.concept, inverted.concept);
         assert_eq!(normal.tier, "derived");
         assert_eq!(inverted.tier, "derived");
@@ -1059,8 +1008,8 @@ mod tests {
         );
 
         // Published concept: "argument, deductive" → "deductive argument"
-        let normal = resolve_term("deductive argument");
-        let inverted = resolve_term("argument, deductive");
+        let normal = expect_resolution("deductive argument");
+        let inverted = expect_resolution("argument, deductive");
         assert_eq!(normal.concept, inverted.concept);
         assert_eq!(
             inverted.match_type,
@@ -1069,17 +1018,15 @@ mod tests {
         );
     }
 
-    /// expect: The ladder does not singularise — deliberately coarse terms
-    /// stay on the upper fallback. "consequences" and "rules" must not gain
-    /// a more specific anchor.
+    /// expect: The ladder does not singularise unmatched terms into invented
+    /// published matches.
     #[test]
-    fn ladder_preserves_deliberately_coarse_terms() {
+    fn ladder_does_not_singularise_unmatched_terms() {
         for term in ["consequences", "rules"] {
-            let resolved = resolve_term(term);
             assert_eq!(
-                resolved.match_type,
-                MatchType::UpperFallback,
-                "{term} must stay coarse — singularisation must not fire: {resolved:?}"
+                resolve_term(term),
+                None,
+                "{term} must not gain a match through singularisation"
             );
         }
     }

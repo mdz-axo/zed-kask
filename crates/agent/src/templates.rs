@@ -95,8 +95,8 @@ pub struct SystemPromptTemplate<'a> {
     /// `spawn_agent` `prompt_variant`). Mutually exclusive with
     /// `selective_onto_anchor`.
     pub anchor_full: bool,
-    /// Render the selective (load-bearing terms only, coarse-anchor no-stall)
-    /// `onto_anchor` mandate instead of the stock one.
+    /// Render the selective (load-bearing terms only, unmatched results named
+    /// for operator ruling) `onto_anchor` mandate instead of the stock one.
     pub selective_onto_anchor: bool,
 }
 
@@ -255,10 +255,11 @@ mod tests {
         assert!(!without_spawn.contains("## Multi-agent delegation"));
     }
 
-    /// S3 byte-identity pin: the native Z-K full prompt must be exactly the
-    /// bytes it was before the agent-aware opening was introduced.
+    /// Byte pin for the native Z-K full prompt. The published-rung migration
+    /// intentionally changes the render; these values are measured from the
+    /// current template.
     #[test]
-    fn test_native_system_prompt_is_byte_identical_to_pre_s3() {
+    fn test_native_system_prompt_byte_pin() {
         use sha2::{Digest as _, Sha256};
 
         let project = prompt_store::ProjectContext::default();
@@ -281,10 +282,10 @@ mod tests {
             shell: "bash".to_string(),
         };
         let rendered = template.render(&Templates::new()).unwrap();
-        assert_eq!(rendered.len(), 15_702);
+        assert_eq!(rendered.len(), 15_717);
         assert_eq!(
             format!("{:x}", Sha256::digest(rendered.as_bytes())),
-            "cd46f4a7762bb02c40a1ca7cf45eefa7504bf41e0ff71e7d303fc72950c86a5f"
+            "3961b7cbc9cde7bd8b1168bfa22148fde8606cba9e409ad0333ea3dd86f6bf63"
         );
     }
 
@@ -741,13 +742,17 @@ mod tests {
             "the opening carries the professional-identity framing"
         );
         // The required-tool-of-analysis bullet in Tool Use, now naming the
-        // native onto_anchor tool and the canonical ladder invariant.
+        // native onto_anchor tool and the published-rung/unmatched contract.
         for phrase in [
             "Anchor all reasoning and category analysis",
             "resolve it with the `onto_anchor` tool",
             "hkask-bridge-ontology",
+            "pinned domain sources including W3C RDF Data Cube → derived concepts → full SUMO upper → full schema.org → published Dublin Core/BIBO/CiTO state-axis senses",
+            "status: unmatched",
+            "no resolution and no anchor",
+            "never invent a private definition",
+            "request an operator ruling",
             "required tool of analysis",
-            "nothing is ever untagged",
             "ask `onto_anchor` for `relation_query`",
             "Use only the returned typed, sourced edges",
             "no_supported_path` is not proof",
@@ -1758,7 +1763,9 @@ mod tests {
         assert!(!selective.contains("resolve it with the `onto_anchor` tool"));
         assert!(!selective.contains("relation_query"));
         assert!(selective.contains("load-bearing domain terms only"));
-        assert!(selective.contains("coarse_anchor"));
+        assert!(selective.contains("status: unmatched"));
+        assert!(selective.contains("no anchor was assigned"));
+        assert!(selective.contains("request an operator ruling"));
     }
 
     #[test]

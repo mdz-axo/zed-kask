@@ -68,10 +68,6 @@ pub enum MatchType {
     /// Input matched a derived-concept alias only after an additional
     /// normalisation strategy was applied.
     NormalizedAlias,
-    /// No published sense matched; terminated on SUMO's coarse upper fallback.
-    UpperFallback,
-    /// Not a term match; used for tool-level error outputs.
-    NotApplicable,
 }
 
 impl MatchType {
@@ -84,13 +80,11 @@ impl MatchType {
             MatchType::NormalizedName => "normalized_name",
             MatchType::NormalizedLabel => "normalized_label",
             MatchType::NormalizedAlias => "normalized_alias",
-            MatchType::UpperFallback => "upper_fallback",
-            MatchType::NotApplicable => "not_applicable",
         }
     }
 
     /// Map an exact match type to its normalized-ladder equivalent.
-    /// Concept-ID and upper-fallback matches pass through unchanged.
+    /// Concept-ID matches pass through unchanged.
     pub(crate) fn to_normalized(&self) -> MatchType {
         match self {
             MatchType::ExactName => MatchType::NormalizedName,
@@ -266,12 +260,9 @@ pub(crate) fn reverse_word_order(term: &str) -> Option<String> {
 /// transformation. Concept-ID inputs (containing a colon) skip the ladder —
 /// transforming a URI would be meaningless.
 ///
-/// Singularisation was considered and rejected: stripping trailing "s" from
-/// words like "consequences" or "rules" overrides deliberate curation
-/// decisions that keep those terms coarse (observed 2026-12-20: both resolved
-/// above the upper fallback via singularisation, breaking the constituent
-/// triage contract). A false specific anchor is worse than the real but coarse
-/// SUMO upper fallback.
+/// Singularisation was considered and rejected: stripping trailing "s" can
+/// invent a published match for a term that has none. A false specific anchor
+/// is worse than no resolution.
 ///
 /// The ladder never applies fuzzy or statistical matching.
 pub fn lookup_with_ladder(namespace: &str, term: &str) -> Vec<(&'static PublishedTerm, MatchType)> {
@@ -508,15 +499,13 @@ mod tests {
         );
     }
 
-    /// expect: The ladder does not apply singularisation — terms like
-    /// "consequences" and "rules" that are deliberately coarse must not
-    /// resolve above core via trailing-s stripping.
+    /// expect: The ladder does not apply singularisation — terms without an
+    /// exact published sense must not gain one via trailing-s stripping.
     #[test]
     fn ladder_does_not_singularise() {
-        // These terms are deliberately coarse (constituent triage). If
-        // singularisation were active, "consequences" → "consequence" and
-        // "rules" → "rule" would match published terms and resolve above core.
-        // The ladder must NOT do this.
+        // If singularisation were active, "consequences" → "consequence" and
+        // "rules" → "rule" could invent published matches. The ladder must not
+        // do this.
         let results = lookup_with_ladder("SUMO", "consequences");
         // Either no match, or if there is a match it must be an exact match
         // (not a normalized one from singularisation).

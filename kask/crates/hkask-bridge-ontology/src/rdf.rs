@@ -48,7 +48,7 @@ mod tests {
             rdf_count > ALL_TERMS.len(),
             "complete RDF source, not fragment: {rdf_count}"
         );
-        let kind = crate::term_resolution::resolve_term(TYPE);
+        let kind = crate::term_resolution::expect_resolution(TYPE);
         assert_eq!(kind.concept, TYPE);
         assert_eq!(kind.namespace, "RDF");
         assert_eq!(
@@ -67,9 +67,6 @@ mod tests {
     #[test]
     fn fabricated_creator_stays_absent() {
         assert!(!crate::published::contains("rdf:creator"));
-        assert_ne!(
-            crate::term_resolution::resolve_term("rdf:creator").concept,
-            "rdf:creator"
-        );
+        assert_eq!(crate::term_resolution::resolve_term("rdf:creator"), None);
     }
 }

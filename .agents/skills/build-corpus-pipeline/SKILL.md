@@ -461,21 +461,23 @@ credential-safe synchronous transport.
 Each output `TaggedChunk` requires `classification`:
 
 ```json
-{"status":"classified","ontology_protocol":"published-term-resolution-v2"}
+{"status":"classified","ontology_protocol":"published-term-resolution-v4"}
 ```
 
 or `{"status":"failed","reason":"the actual failure"}` or
 `{"status":"unverified"}`. Missing status/protocol is invalid, not implicit
 success; pre-current-protocol classifier data is stale and receives no
-compatibility upgrade. A classifier response is an outer array of compact tuples:
-`["item-N", ["who", "why"], ["term one", "term two", "term three"]]`.
-Canonical `entity_ref` values remain server-owned and are restored only after
-whole-batch short-ID correlation succeeds. The model returns only exceptional
-`who/when/where/why` dimensions and 3–5 raw candidate terms; the server supplies
-`what/how`, document type, default expertise and Dublin Core subjects. The model
-never assigns ontology namespaces, prefixes, URIs or fallback tiers. The shared
-bridge resolver preserves candidates and derives canonical
-`ontology_tags`/`concepts`. Missing, duplicate, unknown or malformed tuples reject
+compatibility upgrade. A classifier response is an outer array of compact
+three-field tuples: `["item-N", ["term one", "term two", "term three"], null]`
+(the last field is an expertise value in model-assigned mode). Canonical
+`entity_ref` values remain server-owned and are restored only after whole-batch
+short-ID correlation succeeds. The model returns only 3–5 raw candidate terms
+and, when requested, expertise; the server supplies `dc_type`, `dc_source`,
+document type, default expertise in server-derived mode, and Dublin Core
+subjects. The model never assigns ontology namespaces, prefixes, URIs or
+no-match concepts. The shared bridge resolver preserves all candidates,
+including unmatched terms, and derives canonical `ontology_tags`/`concepts`
+only for actual matches; unmatched candidates receive no ontology tag or concept. Missing, duplicate, unknown or malformed tuples reject
 the entire affected batch. There is no singleton, positional or string fallback. Failure annotations and deterministic method signals do not make a row
 classified. Synthesized consolidation text is `unverified` and must itself be
 classified.
@@ -728,9 +730,9 @@ evidence and correction findings, not duplicate corpus versions.
    the projected file with `corpus_ground_generated_qa(generated_jsonl,
    source_chunks_jsonl, output_dir)`. Deterministic and zero-inference: it
    verifies every evidence quote byte-exactly against the canonical tagged
-   chunks (which must be classified under `published-term-resolution-v2` with
-   reconciling candidate terms), records byte spans, and recomputes ontology
-   resolutions for the preserved candidate terms. The bundle records
+   chunks (which must be classified under `published-term-resolution-v4` with
+   reconciling candidate terms), records byte spans, and recomputes one
+   `Option<TermResolution>` slot per preserved candidate (`None` when unmatched). The bundle records
    mechanical facts only — no verified/authorized/confidence fields exist in
    it, and rows whose answers are not byte-exact inside their own evidence are
    recorded honestly as `model_inference`. It authorizes nothing.
@@ -738,7 +740,7 @@ evidence and correction findings, not duplicate corpus versions.
    source_chunks_jsonl, output, db_path, dataset, owner,
    dry_run=true)`. The gate runs before dedup, output, and DB access: it
    re-hashes the bundle, checks row bijection against the candidate file,
-   recomputes the ontology resolutions, re-derives every claim, requires each
+   recomputes the optional ontology resolution slots, re-derives every claim, requires each
    artifact row to equal its re-execution, and admits a row when every citation
    claim is strength 2 and at least one exists. A synthesized answer that is not
    byte-exact in its own evidence is admitted as `model_inference` and persisted

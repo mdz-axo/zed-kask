@@ -8,9 +8,7 @@ use hkask_types::HMemOntology;
 use hkask_types::id::{HMemId, WebID};
 use hkask_types::time::now_rfc3339;
 use hkask_types::visibility::AccessControl;
-use hkask_types::{
-    Confidence, Dimension, InferenceProvenance, InfrastructureError, NotFound, Visibility,
-};
+use hkask_types::{Confidence, InferenceProvenance, InfrastructureError, NotFound, Visibility};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,7 +22,7 @@ pub enum HMemError {
     /// The write-side tagging floor refused the row: every persisted h_mem
     /// carries ontology tags (memory-system specification, write invariant 7).
     #[error(
-        "untagged h_mem {entity}:{attribute} refused — a write needs at least one 5W1H dimension, a dc_type and a dc_source"
+        "untagged h_mem {entity}:{attribute} refused — a write needs a dc_type and a dc_source"
     )]
     Untagged { entity: String, attribute: String },
     /// The write-side charset floor refused the row: every h_mem entity key
@@ -242,8 +240,8 @@ pub struct HMem {
     /// Updated on each recall — resets the decay clock.
     pub recalled_at: DateTime<Utc>,
     /// Dual-axis ontological anchoring (P5.4): DC+BIBO state axis + PKO process
-    /// axis + 5W1H universal ground + open-world domain tags. `None` =
-    /// unclassified (the pre-ontology default; legacy h_mems carry no
+    /// axis + published domain tags. `None` = unclassified (the pre-ontology
+    /// default; legacy h_mems carry no
     /// ontology). Queryable via `json_extract(ontology, ...)` so h_mems and
     /// corpus `TaggedChunk`s share a common substrate for graph reasoning.
     pub ontology: Option<HMemOntology>,
@@ -271,8 +269,8 @@ impl HMem {
     ///        NO ontology. Confidence starts at the neutral 0.5 (one
     ///        observation, no corroboration); a writer that has stronger
     ///        evidence sets it explicitly. That h_mem is untagged:
-    ///        `HMemStore` refuses to persist it until tags are set
-    ///        (`with_ontology`, `with_dimension`).
+    ///        `HMemStore` refuses to persist it until tags are set through
+    ///        `with_ontology`.
     pub fn new(
         entity: impl Into<EntityRef>,
         attribute: &str,
@@ -348,19 +346,6 @@ impl HMem {
     /// post: returns Self with ontology set (builder pattern)
     pub fn with_ontology(mut self, ontology: HMemOntology) -> Self {
         self.ontology = Some(ontology);
-        self
-    }
-
-    /// Set 5W1H dimension on a HMem. Convenience builder that initializes
-    /// the ontology blob if absent and adds the dimension to it.
-    ///
-    /// expect: "The system provides durable storage for h_mem data"
-    /// \[P3\] Motivating: Generative Space — builder: set dimension
-    /// \[P8\] Constraining: Semantic Grounding — anchors to 5W1H ontology tier
-    /// post: returns Self with the dimension added to the ontology blob
-    pub fn with_dimension(mut self, d: Dimension) -> Self {
-        let ont = self.ontology.take().unwrap_or_default();
-        self.ontology = Some(ont.with_dimension(d));
         self
     }
 
@@ -2157,7 +2142,7 @@ mod tests {
                 })],
             )
         };
-        let tagged = r#"{"dimensions":["what"],"dc_type":"bibo:Note","dc_source":"test"}"#;
+        let tagged = r#"{"dc_type":"bibo:Note","dc_source":"test"}"#;
         assert!(insert(0, Some(tagged)).is_ok(), "a tagged row is admitted");
 
         for (id, ontology) in [
@@ -2165,15 +2150,8 @@ mod tests {
             (2, Some("null")),
             (3, Some("not json")),
             (4, Some("{}")),
-            (
-                5,
-                Some(r#"{"dimensions":[],"dc_type":"bibo:Note","dc_source":"test"}"#),
-            ),
-            (
-                6,
-                Some(r#"{"dimensions":["what"],"dc_type":"","dc_source":"test"}"#),
-            ),
-            (7, Some(r#"{"dimensions":["what"],"dc_type":"bibo:Note"}"#)),
+            (6, Some(r#"{"dc_type":"","dc_source":"test"}"#)),
+            (7, Some(r#"{"dc_type":"bibo:Note"}"#)),
         ] {
             assert!(
                 insert(id, ontology).is_err(),
@@ -2770,7 +2748,7 @@ mod tests {
             .with_perspective(WebID::new())
             .with_visibility(Visibility::Shared)
             .with_ontology(HMemOntology::from_json_str(
-                r#"{"dimensions":["what"],"dc_type":"bibo:Note","dc_source":"test"}"#,
+                r#"{"dc_type":"bibo:Note","dc_source":"test"}"#,
             )?);
         store.insert(&original)?;
         store.update(&original.id, serde_json::json!("replacement"), 0.7)?;

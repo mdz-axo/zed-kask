@@ -159,11 +159,11 @@ load-bearing anchors resolved through `onto_anchor` are:
 | unit test | `derived:unit_testing` | resolved |
 | falsifiability | `derived:falsifiability` | resolved |
 | improvement kata | `derived:improvement_kata` | resolved |
-| contract test | `core:5w1h_core` | coarse — operator ruling requested |
-| integration test | `core:5w1h_core` | coarse — operator ruling requested |
-| test fixture | `core:5w1h_core` | coarse — operator ruling requested |
+| contract test | unmatched; no ontology concept | operator ruling requested |
+| integration test | unmatched; no ontology concept | operator ruling requested |
+| test fixture | unmatched; no ontology concept | operator ruling requested |
 
-No private definition is assigned to the three coarse terms. This document
+No private definition or no-match concept is assigned to the three unmatched terms. This document
 uses their published senses (Vocke's contract-test guidance; the Rust book's
 integration-test organization; a fixture as test setup/state) only as
 citations, not as a replacement ontology.
@@ -493,7 +493,7 @@ LLM-test-generation survey, SWE-Bench Pro, and the OpenAI contamination
 analysis. These are research evidence only; the GPUI pattern is local
 design inference anchored in the fork's own source, not in the corpus. The
 Rust book anchor is recorded above. The operator ruling requested for the
-three coarse ontology terms is separate from these corpus gaps.
+three unmatched ontology terms is separate from these corpus gaps.
 
 ### 3.3 Sourced facts, inferences, and recommendations
 
@@ -1036,8 +1036,8 @@ claimed from this thread's subset.
   concurrent changes settle.
 - **Docs and reference gaps.** Full documentation gates remain affected by
   concurrent new documents and the kask-bridge rename. `contract test`,
-  `integration test`, and `test fixture` still resolve only to
-  `core:5w1h_core` and require operator rulings. GPUI test-macro and
+  `integration test`, and `test fixture` remain unmatched with no ontology
+  concept and require operator rulings. GPUI test-macro and
   LLM-evaluation corpus gaps remain explicit; no private source was
   substituted.
 
@@ -1339,11 +1339,11 @@ base `7abc5cfe5b`; the scan set and baseline are unchanged.
 ### 8.1 Reference-model and ontology rulings requested
 
 1. `onto_anchor("contract test")`, `onto_anchor("integration test")`, and
-   `onto_anchor("test fixture")` resolve only to coarse
-   `core:5w1h_core`. Request derived-registry rulings with the published
-   identities/authorities (Vocke for contract-test guidance; Rust book for
-   integration test; xUnit test-fixture terminology for fixture). No
-   private definition is used in the meantime.
+   `onto_anchor("test fixture")` are unmatched under the current resolver.
+   Request derived-registry rulings with the published identities/authorities
+   (Vocke for contract-test guidance; Rust book for integration test; xUnit
+   test-fixture terminology for fixture). No private definition or no-match
+   concept is used in the meantime.
 2. `zk-ref-open` did not yield direct models for the GPUI test macro, the
    LLM test-generation survey, SWE-Bench Pro, or the OpenAI contamination
    analysis. These are marked `unanchored_in_zk_ref_open` and are research

@@ -118,7 +118,8 @@ mod tests {
 
     #[test]
     fn extracts_object_from_reasoning_preamble() {
-        let input = "Here are the tags:\n\n{\"dimensions\": [\"what\"], \"ontology_tags\": {}}";
+        let input =
+            "Here are the tags:\n\n{\"candidate_terms\": [\"example\"], \"ontology_tags\": {}}";
         let result = extract_json_from_response(input);
         assert!(result.starts_with('{'));
         assert!(result.ends_with('}'));

@@ -22,10 +22,11 @@ inventing a replacement command or flag.
 Ontology anchors: `pko:Procedure` (PKO 2.0.0, domain supplement) shapes the
 bounded procedure; `SEPIO:0000001` and `SEPIO:0000002` (SEPIO 2023-06-13,
 domain supplement) separate assertions from evidence lines. `MCP server`,
-`Model Context Protocol`, and `untrusted content` resolved only to
-`core:5w1h_core`; an operator ruling is requested for those terms, and no private
-definition is assigned here. Their technical meaning below comes from the pinned
-Ardia source, not from the coarse anchor.
+`Model Context Protocol`, and `untrusted content` return `resolution: null`.
+That is a coverage limitation: proceed without ontology tags for those terms
+and do not invent private definitions or substitute categories. Their
+technical meaning below comes from the pinned Ardia source, not from an
+ontology anchor.
 
 **Initial condition:** the operator requests Ardia work and the canonical
 built-in catalog contains `ardia`. The current tool surface is unknown until

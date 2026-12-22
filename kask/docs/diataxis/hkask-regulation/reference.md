@@ -205,8 +205,8 @@ check does not establish.
 The test paths above are relative to `kask/crates/hkask-regulation/src/`
 unless they name another crate. Ontology anchors are resolved terms, not
 implementation evidence. `feedback polarity`, `memory consolidation`, and
-the agent-turn loop remain coarse or unanchored and are not claimed as
-published-model conformance.
+the agent-turn loop are used only at their actual resolved or unmatched status
+and are not claimed as published-model conformance.
 
 ## Call-cap contract
 

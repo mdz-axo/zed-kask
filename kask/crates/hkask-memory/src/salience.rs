@@ -2,8 +2,7 @@
 //!
 //! Provides three metadata and retrieval operations (zero LLM cost):
 //! 1. **Method signals** — cheap stylometric metrics (parataxis ratio,
-//!    adjective density, dialogue ratio, etc.) that constitute the "how"
-//!    dimension of the 5W1H framework.
+//!    adjective density, dialogue ratio, etc.).
 //! 2. **Salience score** — degree centrality over shared concept/entity tags.
 //! 3. **Keyword overlap score** — lightweight keyword-matching scorer for
 //!    ranking chat episodes by relevance to a query.

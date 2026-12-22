@@ -20,7 +20,10 @@ pub const OBSERVATION: DataCubeConcept = "qb:Observation";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{published, term_resolution::resolve_term};
+    use crate::{
+        published,
+        term_resolution::{expect_resolution, resolve_term},
+    };
 
     /// expect: The statistical bridge uses the complete published vocabulary,
     /// not aliases transcribed from a different Information Model.
@@ -41,7 +44,7 @@ mod tests {
                 !source.definition.is_empty(),
                 "{concept}: source definition"
             );
-            let resolved = resolve_term(concept);
+            let resolved = expect_resolution(concept);
             assert_eq!(resolved.concept, concept);
             assert_eq!(resolved.source.as_deref(), Some(source.source));
         }
@@ -58,7 +61,7 @@ mod tests {
                 !published::contains(local),
                 "no fictitious publisher identity: {local}"
             );
-            assert_ne!(resolve_term(local).concept, local, "{local}");
+            assert_eq!(resolve_term(local), None, "{local}");
         }
     }
 }

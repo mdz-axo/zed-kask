@@ -5,16 +5,10 @@
 //! Data Cube, OMC — the `OntologyNamespace` variants) layer on top where the
 //! universal axes aren't specific enough for a domain.
 //!
-//! The invariant (user directive 2026-08-05): one axis is always Dublin Core
-//! or PKO, so every artifact has a common mapping in process or state space
-//! regardless of domain. The domain ontology replaces the *process* axis
-//! when the domain has a richer process vocabulary; the state axis stays
-//! Dublin Core so the artifact remains identifiable and retrievable.
-//!
-//! Fallback discipline: if a domain mapping fails or the domain ontology
-//! can't place the concept, fall back to the generalists (DC + PKO). Never
-//! force a domain ontology where it doesn't fit — the generalists are always
-//! valid.
+//! The domain ontology replaces the *process* axis when the domain has a
+//! richer process vocabulary; the state axis stays Dublin Core so the artifact
+//! remains identifiable and retrievable. Domain selection is explicit: an
+//! unknown or empty hint returns `None` rather than inventing an anchor.
 
 use crate::data_cube;
 use crate::dc_bibo;
@@ -60,8 +54,7 @@ pub enum OntologyNamespace {
     /// MovieLabs OMC (Ontology for Media Creation) — media production
     /// workflows: creative works, scenes, shots, assets, captures.
     Omc,
-    /// SUMO (Suggested Upper Merged Ontology) — the universal upper ontology
-    /// and fallback for domains that don't map to a specific supplement.
+    /// SUMO (Suggested Upper Merged Ontology) — the published upper ontology.
     /// Provides foundational categories (Entity, Process, Object, Agent).
     Sumo,
 }
@@ -105,22 +98,12 @@ pub enum OntologyAnchor {
     /// Process axis (PKO) or state axis (DC+BIBO) — dual-axis framework (P5.4).
     /// `concept` is the canonical concept URI, e.g. "pko:StepExecution" or "bibo:Article".
     DualAxis { axis: OntologyAxis, concept: String },
-    /// Domain supplement — SEPIO, GOLEM, ML-Schema, or SUMO (P8.1).
-    /// Layered on top of the dual-axis core for domain-specific precision.
-    /// SUMO is the universal fallback for domains without a specific supplement.
+    /// Domain supplement — SEPIO, GOLEM, ML-Schema, RDF Data Cube, OMC, or
+    /// SUMO (P8.1), layered on top of the dual-axis core for domain precision.
     DomainSupplement {
         namespace: OntologyNamespace,
         concept: String,
     },
-}
-
-impl Default for OntologyAnchor {
-    fn default() -> Self {
-        Self::DomainSupplement {
-            namespace: OntologyNamespace::Sumo,
-            concept: sumo::ENTITY.to_string(),
-        }
-    }
 }
 
 impl OntologyAnchor {
@@ -164,44 +147,14 @@ impl OntologyAnchor {
     }
 }
 
-/// Select the ontology anchoring for a domain — the fallback ladder (P8.3)
-/// in dispatch form.
+/// Select an ontology anchor only for an explicit domain mapping.
 ///
-/// The ladder is a scope-broadening walk, never a single pick. When a
-/// concept has no fit in the narrowest applicable ontology, the anchor
-/// falls to progressively broader scopes until one fits:
-///
-/// 1. **Domain supplement** — RDF Data Cube, SEPIO, GOLEM, ML-Schema, OMC: the
-///    domain's specific ontology, when the concept exists in its
-///    published vocabulary. Never force a concept into an ontology that
-///    has no place for it in its graph.
-/// 2. **Universal axes** — DC+BIBO (state: what the artifact is) and PKO
-///    (process: how it came to be). Always applicable to artifacts and
-///    processes.
-/// 3. **Upper ontology** — SUMO: formal categorization (Entity, Process,
-///    Quantity, Proposition) when no domain or axis concept fits. Its published
-///    Entity concept is the coarse final fallback for term resolution.
-///
-/// The invariant: **nothing is ever untagged.** SUMO exists precisely so the
-/// ladder always terminates on a real published anchor.
-/// Skipping rungs to force a fit, or stopping above a rung that fits
-/// (emitting no tag), both violate the ladder.
-///
-/// State axis is always Dublin Core. Process axis is the domain ontology when
-/// one applies, PKO otherwise. The invariant: one axis is always DC or PKO.
-///
-/// `domain` is a lowercase domain hint supplied by the calling server (the
-/// server knows its functional area) or overridden per-request. The hint may
-/// be a bare domain ("finance", "media") or a tool-style name
-/// matches and token prefixes so tool names resolve to their server's
-/// domain. Unknown domains fall back to the generalists (DC + PKO) — never
-/// force a domain ontology where it doesn't fit.
-///
-/// Term resolution (the `onto_anchor` tool) walks the same ladder with a
-/// derived-concepts rung between the domain supplements and the upper
-/// ontology (see `derived.rs`); artifact anchoring — this function — has
-/// no derived rung.
-pub fn select_ontology_anchor(domain: &str) -> OntologyAnchor {
+/// `domain` is a domain hint supplied by the calling server or overridden per
+/// request. Bare domains and tool-style names use the same token matching.
+/// Unknown and empty hints return `None`. A statistical source name alone does
+/// not establish an RDF Data Cube mapping; only the explicit cube hints do.
+/// Term resolution is separate and has its own derived-concept registry.
+pub fn select_ontology_anchor(domain: &str) -> Option<OntologyAnchor> {
     let lower = domain.trim().to_lowercase();
     // Helper: does the hint start with the keyword, or contain it as a
     // token (preceded by `_` or space)? This matches both "finance" (exact)
@@ -213,17 +166,23 @@ pub fn select_ontology_anchor(domain: &str) -> OntologyAnchor {
             || lower.contains(&format!("_{kw}"))
             || lower.contains(&format!(" {kw}"))
     };
+    if matches_kw("sumo") {
+        return Some(OntologyAnchor::DomainSupplement {
+            namespace: OntologyNamespace::Sumo,
+            concept: sumo::ENTITY.to_string(),
+        });
+    }
     // A domain hint does not prove that a FRED series or World Bank
     // indicator is an RDF cube. Only explicitly cube-shaped output takes
-    // this specialized anchor; other statistics fall through to SUMO.
+    // this specialized anchor; other statistical hints return `None`.
     if ["data_cube", "data-cube", "statistical_cube"]
         .iter()
         .any(|kw| matches_kw(kw))
     {
-        return OntologyAnchor::DomainSupplement {
+        return Some(OntologyAnchor::DomainSupplement {
             namespace: OntologyNamespace::DataCube,
             concept: data_cube::DATA_SET.to_string(),
-        };
+        });
     }
     // Scientific reasoning → SEPIO.
     if [
@@ -236,10 +195,10 @@ pub fn select_ontology_anchor(domain: &str) -> OntologyAnchor {
     .iter()
     .any(|kw| matches_kw(kw))
     {
-        return OntologyAnchor::DomainSupplement {
+        return Some(OntologyAnchor::DomainSupplement {
             namespace: OntologyNamespace::Sepio,
             concept: dc_bibo::TEXT.to_string(),
-        };
+        });
     }
     // Narrative / literature → GOLEM.
     if [
@@ -253,26 +212,24 @@ pub fn select_ontology_anchor(domain: &str) -> OntologyAnchor {
     .iter()
     .any(|kw| matches_kw(kw))
     {
-        return OntologyAnchor::DomainSupplement {
+        return Some(OntologyAnchor::DomainSupplement {
             namespace: OntologyNamespace::Golem,
             concept: golem::WORK.to_string(),
-        };
+        });
     }
     // ML training → ML-Schema.
     if ["training", "ml", "adapter", "sweep", "lora"]
         .iter()
         .any(|kw| matches_kw(kw))
     {
-        return OntologyAnchor::DomainSupplement {
+        return Some(OntologyAnchor::DomainSupplement {
             namespace: OntologyNamespace::MlSchema,
             concept: dc_bibo::DATASET.to_string(),
-        };
+        });
     }
     // Media creation → OMC. The media server anchors its own artifacts via
     // `omc::tool_to_omc` directly, but the condenser derives anchors from
-    // tool names for EVERY tool result — without this arm, media tools
-    // (generate_image, gallery_search, video_clip, ...) fell to SUMO
-    // instead of their domain ontology. Keywords are the media-server
+    // tool names for EVERY tool result. Keywords are the media-server
     // tool-name tokens; deliberately generic tokens ("model", "job",
     // "workflow", "prompt") are excluded — they are not media-specific
     // and would misroute other domains' tools.
@@ -295,10 +252,10 @@ pub fn select_ontology_anchor(domain: &str) -> OntologyAnchor {
     .iter()
     .any(|kw| matches_kw(kw))
     {
-        return OntologyAnchor::DomainSupplement {
+        return Some(OntologyAnchor::DomainSupplement {
             namespace: OntologyNamespace::Omc,
             concept: omc::CREATIVE_WORK.to_string(),
-        };
+        });
     }
     // Process workflows → PKO dual-axis. Forecasting and scenario-building
     // are processes (operator decision 2026-08-29) — a forecast is a
@@ -319,69 +276,55 @@ pub fn select_ontology_anchor(domain: &str) -> OntologyAnchor {
     .iter()
     .any(|kw| matches_kw(kw))
     {
-        return OntologyAnchor::DualAxis {
+        return Some(OntologyAnchor::DualAxis {
             axis: OntologyAxis::Pko,
             concept: pko::PROCEDURE.to_string(),
-        };
+        });
     }
 
     // Entity metadata → DC+BIBO dual-axis.
     if ["file", "web", "registry"].iter().any(|kw| matches_kw(kw)) {
-        return OntologyAnchor::DualAxis {
+        return Some(OntologyAnchor::DualAxis {
             axis: OntologyAxis::DcBibo,
             concept: dc_bibo::TEXT.to_string(),
-        };
+        });
     }
-    // Unknown or empty domain hint → SUMO upper ontology (the universal
-    // fallback), providing formal categorization rather than a no-op.
-    OntologyAnchor::DomainSupplement {
-        namespace: OntologyNamespace::Sumo,
-        concept: sumo::ENTITY.to_string(),
-    }
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Pin the operator decision (2026-08-29): never force a concept into an
-    /// ontology that has no place for it in its graph. Forecasting and
+    /// Pin the operator decision (2026-08-29): forecasting and
     /// scenario-building are processes → PKO.
     #[test]
     fn dispatch_routes_concepts_to_ontologies_that_have_them() {
-        // Forecasting / scenarios are processes → PKO dual-axis.
         for domain in ["forecast", "scenario", "scenario_build"] {
-            let anchor = select_ontology_anchor(domain);
             assert_eq!(
-                anchor,
-                OntologyAnchor::DualAxis {
+                select_ontology_anchor(domain),
+                Some(OntologyAnchor::DualAxis {
                     axis: OntologyAxis::Pko,
                     concept: pko::PROCEDURE.to_string(),
-                },
+                }),
                 "domain '{domain}' must anchor on the PKO process axis"
             );
         }
 
         assert_eq!(
             select_ontology_anchor("data_cube"),
-            OntologyAnchor::DomainSupplement {
+            Some(OntologyAnchor::DomainSupplement {
                 namespace: OntologyNamespace::DataCube,
                 concept: data_cube::DATA_SET.to_string(),
-            }
+            })
         );
         for domain in ["fred", "dbnomics", "worldbank", "sdmx:SeriesKey"] {
             assert_eq!(
                 select_ontology_anchor(domain),
-                OntologyAnchor::DomainSupplement {
-                    namespace: OntologyNamespace::Sumo,
-                    concept: sumo::ENTITY.to_string(),
-                },
+                None,
                 "a statistical hint alone does not establish a cube: {domain}"
             );
         }
-        // Media tools route to OMC — the condenser derives anchors from
-        // tool names for every tool result, so media tool names must land
-        // on their domain ontology, not the SUMO fallback.
         for domain in [
             "generate_image",
             "gallery_search",
@@ -392,42 +335,36 @@ mod tests {
             "image_create_collage",
             "video_to_gif",
         ] {
-            let anchor = select_ontology_anchor(domain);
             assert_eq!(
-                anchor,
-                OntologyAnchor::DomainSupplement {
+                select_ontology_anchor(domain),
+                Some(OntologyAnchor::DomainSupplement {
                     namespace: OntologyNamespace::Omc,
                     concept: omc::CREATIVE_WORK.to_string(),
-                },
-                "media tool '{domain}' must anchor on the OMC supplement, not SUMO"
+                }),
+                "media tool '{domain}' must anchor on the OMC supplement"
             );
         }
     }
 
-    /// Pin the fallback ladder (P8.3): anchoring is a scope-broadening walk
-    /// that always terminates on a real published anchor — nothing is untagged.
-    /// SUMO catches unknown and empty domain hints.
     #[test]
-    fn fallback_ladder_terminates_on_a_real_anchor() {
-        // Rung 3 — unknown domain → SUMO upper ontology, not nothing.
-        for domain in ["quantum", "logistics", "somewhere_new"] {
-            let anchor = select_ontology_anchor(domain);
-            assert_eq!(
-                anchor,
-                OntologyAnchor::DomainSupplement {
-                    namespace: OntologyNamespace::Sumo,
-                    concept: sumo::ENTITY.to_string(),
-                },
-                "unknown domain '{domain}' must fall to SUMO (rung 3), never untagged"
-            );
-        }
-        // No domain hint uses the same published upper fallback.
+    fn explicit_sumo_domain_uses_the_published_namespace() {
         assert_eq!(
-            select_ontology_anchor(""),
-            OntologyAnchor::DomainSupplement {
+            select_ontology_anchor("sumo"),
+            Some(OntologyAnchor::DomainSupplement {
                 namespace: OntologyNamespace::Sumo,
                 concept: sumo::ENTITY.to_string(),
-            }
+            })
         );
+    }
+
+    #[test]
+    fn unknown_and_empty_domains_return_none() {
+        for domain in ["quantum", "logistics", "somewhere_new", "", "   "] {
+            assert_eq!(
+                select_ontology_anchor(domain),
+                None,
+                "domain {domain:?} has no explicit mapping"
+            );
+        }
     }
 }

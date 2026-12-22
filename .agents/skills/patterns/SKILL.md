@@ -73,11 +73,11 @@ and never upgrades analogy into proof.
 - `pragmatic-semantics` — required before a diagnosis is used to justify action on people.
 - `pragmatic-cybernetics` — control-loop structure (polarity, delay, gain, closure, fidelity) is diagnosed there; this skill refuses control-loop claims, and `pragmatic-cybernetics` refuses regime classification.
 - `onto-anchor` — every load-bearing term is promoted to the derived rung **in
-  source** as of the operator ruling 2026-12-01 (`hkask-bridge-ontology`, receipt test
-  `patterns_ruling_2026_12_01_resolves_above_core_with_authority`). The running MCP
-  server serves a compiled registry; until it is rebuilt and restarted against the
-  2026-12-01 source, `onto_anchor` will report these terms as `5w1h_core`. Trust the
-  source receipt, not the stale server, and flag the mismatch when it appears.
+  source** as of the operator ruling 2026-12-01 (`hkask-bridge-ontology`,
+  derived-registry receipt tests). A running server that returns
+  `resolution: null` for these promoted terms is stale relative to the source
+  registry. Trust the source receipt, not the stale server, and flag the
+  mismatch when it appears.
 - `lean-prover` — never.
 - `region-routing` — whole-task routing only.
 
@@ -96,9 +96,10 @@ Act:   Converge   → fix the envelope that failed, or escalate/refuse; ≤3 gat
 
 Call `onto_anchor` for every load-bearing domain term. The twelve pattern vocabulary
 terms are promoted to the derived rung in source (ruling 2026-12-01); if the running
-server still answers `5w1h_core` for them, that is the stale-registry condition described
-under Composition — report it, don't re-anchor privately. If a term outside that set lands
-on `5w1h_core`, say so — do not invent a private definition.
+server returns `resolution: null` for them, that is the stale-registry condition
+described under Composition — report it, don't re-anchor privately. For any other
+term with `resolution: null`, state the limitation and proceed without an ontology
+tag — do not invent a private definition or substitute category.
 
 ### Step 1 — Route (P, checked by PD-4 and the PD-1 pattern set)
 

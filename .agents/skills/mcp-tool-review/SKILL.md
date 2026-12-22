@@ -20,11 +20,11 @@ The review's own methodology models, each with its fidelity label:
 | Ashby requisite variety (VSM) | functional | review variety must cover the known failure-mode distribution — the project `.rules` traps are the prior |
 | Criterion benchmark discipline | functional | efficiency numbers only from measured runs with the harness named |
 
-Per-tool anchors live in the **anchor registry** — every tool's anchor is a published reference model or a platform-convention class, never a private definition. A labeled-but-unfollowed model is a false provenance claim: never claim fidelity the process does not exercise.
+Per-tool ontology anchors live in the **anchor registry** — every asserted anchor is an actual non-null published or derived `resolution`; a null resolution is recorded as a limitation with no ontology tag. A platform convention may guide the review as process metadata, never as a substitute ontology anchor or private definition. A labeled-but-unfollowed model is a false provenance claim: never claim fidelity the process does not exercise.
 
 ### Anchor registry (state as of 2026-10-14 — re-verify at run start)
 
-Ruled (verify with `onto_anchor` → tier `derived`, or a `domain_supplement` primary with the derived entry in `alternatives` — see step 3):
+Resolved entries (verify with `onto_anchor`: a non-null `resolution` at tier `derived`, or a `domain_supplement` primary with the derived entry in `alternatives` — see step 3):
 
 - `scenario planning` — Schwartz, The Art of the Long View (1991) + Chermack (2011); ruling 2026-09-25
 - `superforecasting` — Tetlock & Gardner (2015); ruling 2026-09-25
@@ -33,13 +33,13 @@ Ruled (verify with `onto_anchor` → tier `derived`, or a `domain_supplement` pr
 - `discounted cash flow` — Damodaran, Investment Valuation (2012); origin Williams (1938); ruling 2026-10-02
 - `arbitrage` — Hull, Options, Futures and Other Derivatives; law of one price / no-arbitrage; ruling 2026-10-02
 
-Unruled anchors discovered during a server sweep must be surfaced in a batched ask (NEVER assign a private definition while pending — gate the checks that rely on them and mark them `pending-rulings` in the artifact).
+A null resolution is recorded as a limitation with no ontology tag; work that does not depend on that anchor proceeds, and no ruling is required merely because the term is unmatched. Never assign a private definition or substitute category. Independent review questions still use the batched ask and may retain `pending-rulings` as process metadata.
 
-Core-rung decision rule (the anchor axis; the scenarios run's Axis B): for a string left on the core rung, ask whether the authority that would define it is held in the corpus. Held in full text → propose a derived entry or alias in the source's words; not held → leave it core and record the ruling path; author names are the authority field of ruled entries, never concepts (the scenarios close cycle settled six pending strings in one cycle with this rule and unblocked four reference-string defects — SC-21).
+Null-resolution rule (the anchor axis; the scenarios run's Axis B): for `resolution: null`, record the limitation and emit no concept, `match_type`, or ontology tag; do not require a ruling or invent a definition or substitute category. Existing non-null derived and published resolutions remain valid. If the review independently needs a reference-model decision, corpus evidence may support a proposal through the normal batched ask; that pending-review marker is process metadata, not an ontology output category. Author names are authority metadata for existing derived entries, never concepts (SC-21 remains historical review evidence).
 
 Fidelity labels: **functional** = check WHAT the model evaluates (purpose, outcomes); **technical** = check HOW the model works (mechanism ported faithfully); **both** = both check families. Labels are operator decisions (ask-first, batched). Recommended starting labels: `both` for the scenario-planning, superforecasting, and Brier groups; `technical` for the Bayesian-network composition group; `functional` for `scenario_assess`. When the operator is unavailable, proceed on the stated recommendation and flag every default — never decide silently, and never run checks written for a recommendation the operator has flipped.
 
-Utility tools (`scenario_status` and the `*_status` / `ping` family) have no published reference model; proposed anchor class = platform observability convention (the review checks cross-server consistency, not fidelity to a published model) — operator decision point.
+Utility tools (`scenario_status` and the `*_status` / `ping` family) may return `resolution: null` when no published reference model exists; record the limitation and review cross-server consistency without assigning an ontology tag. Any platform observability convention is review metadata, not an ontology category; independent operator decision points remain subject to batched ask-first.
 
 ## Initial and target condition
 
@@ -62,7 +62,7 @@ Utility tools (`scenario_status` and the `*_status` / `ping` family) have no pub
 
 1. Load the operator rulings in force: sweep order, ask-first, divergence goal, key priority (anchor tools to reference models; audit and improve functionality and quality).
 2. Batch EVERY unclear anchor, fidelity label, utility class, divergence scope, and mapping question into ONE decision request, presented before the checks that rely on them run. A2 means shown: the ask is in a message to the operator before any check that relies on it — a file is a record of the ask, not the ask (the experimentation run wrote the batched ask to a file and continued on its defaults; the operator saw it two hours later). When the operator is unavailable: proceed on the stated recommendation and flag every default in the artifact. Checks depending on already-ruled anchors run first; gated work is marked `pending-rulings` — the run never deadlocks on pending rulings.
-3. Verify registry state: `onto_anchor` each ruled term and each pending term. Three outcomes: tier `derived` — the ruling is confirmed; a coarse (core-rung) tier — the term is pending; a `domain_supplement` primary with the derived entry in `alternatives` — ruled-confirmed, not pending (the `Bayesian network` row is the current instance). State as of 2026-11-01.
+3. Verify registry state under `published-term-resolution-v4`: `onto_anchor` each registry term and each independently pending review term. A non-null `resolution` at tier `derived` confirms an existing derived entry; a `domain_supplement` primary with the derived entry in `alternatives` also confirms an existing entry (the `Bayesian network` row is the current instance). A legitimate upper-tier SUMO or other published match is valid, not pending. `resolution: null` records a limitation with no ontology tag and does not by itself make the term pending or require a ruling; `error` reports input failure. Read nested `resolution.tier` and `resolution.match_type`, not tier alone.
 
 ### Phase B — Inventory [D; oracle: grep walk + `list_mcp_tools` + `lisp_eval`]
 
@@ -250,7 +250,7 @@ One pass per tool per cycle. For each tool:
 |---|---|---|
 | A1 Load rulings | D | the recorded rulings and operator grant text |
 | A2 Batched ask | P | the operator (asked, never assumed); flagged defaults recorded in the artifact |
-| A3 Registry verify | D | `onto_anchor` tier check (`derived` for ruled, coarse confirms pending) |
+| A3 Registry verify | D | `onto_anchor` nested `resolution` check (non-null derived/published matches valid; null means no ontology tag, not an automatic pending ruling) |
 | B4–B5 Inventory walk + live cross-check | D | grep receipts + `list_mcp_tools` |
 | B6 Reconciliation | D | `lisp_eval` count + name-set form |
 | C7 Metric-space declaration | D | declared-before-measuring; blocked axes recorded as findings |
@@ -296,7 +296,7 @@ Render `mcp-tool-review/findings-artifact` for the JSON shape. Load-bearing fiel
 6. Pass structure, budget, and termination criteria stated; the run completes within them.
 7. The run produces the server's findings artifact.
 8. Mapping ambiguities resolved with the operator or explicitly defaulted and flagged.
-9. Zero silently-decided anchors; once confirmed, rulings are recorded in the derived registry (verify: `onto_anchor` returns the derived tier for each ruled term).
+9. Zero silently-decided anchors; once confirmed, rulings are recorded in the derived registry (verify: `onto_anchor` returns a non-null `resolution` with the derived tier for each ruled term). Null resolutions remain limitations with no ontology tag and do not themselves require rulings.
 10. Findings name their seam; proposals remove or minimize divergence and create none; any zed-side edit carries its D-seam entry + test in the same change.
 
 ## Calibration
@@ -308,7 +308,7 @@ Render `mcp-tool-review/findings-artifact` for the JSON shape. Load-bearing fiel
 ## Constraints
 
 - Ask-first is batched: ONE decision request per run, never one interruption per tool.
-- Never assign a private definition to a pending anchor; never claim fidelity the process does not exercise.
+- Never assign a private definition or substitute category to a pending anchor or null resolution; never claim fidelity the process does not exercise. A null resolution is reported as a limitation and supplies no ontology tag; independent pending-review markers remain process metadata.
 - Never probe a durable-mutation tool against the operator's running server or data — in an isolated temp directory every tool is probed, writes included; never leave a probe's ephemeral state undisclosed.
 - Bash-only syntax (`<(`, `<<<`, `$'`, `PIPESTATUS`) is never typed into the /bin/sh terminal: the command is written to a script file in the run directory and run with `bash` (stating the rule has not prevented the error — five runs hit it: four skill-use reports and one artifact note).
 - Findings are fixed in-tree with pinning tests in the same pass; functional-contract changes and platform redesigns go to the operator / kanban, never implemented unilaterally. Never commit unless the operator explicitly asks; when the ask delegates commits (a batch that names them), commit verified work with a pathspec.

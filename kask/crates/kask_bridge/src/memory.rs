@@ -62,8 +62,8 @@ pub(crate) const TURN_ENTITY_PREFIX: &str = "curator:thread:";
 /// `curator.db` — one shared copy per turn (the former curator-perspective
 /// duplicate was removed by the operator's 2026-09-04 single-copy ruling),
 /// each chunk embedded (with its `passage_text`) and ontologically tagged
-/// (structural dimensions deterministically, content dimensions via the
-/// classifier model). The curator's `curator_memory_recall` /
+/// (structural DC/PKO provenance deterministically, content candidate terms via
+/// the classifier model). The curator's `curator_memory_recall` /
 /// `curator_semantic_search` see every turn the agent observed.
 ///
 /// Construction requires a SQLCipher database path and passphrase. When these
@@ -588,15 +588,12 @@ impl MemoryPort for RealMemoryPort {
                 self.curator_webid,
             )
             // Write invariant 7: the note is tagged as it is written. It is
-            // the user's own standing assertion (state axis, 5W1H who/what).
-            .with_ontology(
-                hkask_types::HMemOntology::state(
-                    hkask_bridge_ontology::sepio::ASSERTION,
-                    Vec::new(),
-                    format!("chat:{thread_id}:private-note"),
-                )
-                .with_dimension(hkask_types::Dimension::Who),
-            )
+            // the user's own standing assertion on the state axis.
+            .with_ontology(hkask_types::HMemOntology::state(
+                hkask_bridge_ontology::sepio::ASSERTION,
+                Vec::new(),
+                format!("chat:{thread_id}:private-note"),
+            ))
             .with_visibility(hkask_types::Visibility::Shared)
             .with_inference_provenance(hkask_types::InferenceProvenance::PrivateInference)
             // One user-authored observation, not corroborated evidence:

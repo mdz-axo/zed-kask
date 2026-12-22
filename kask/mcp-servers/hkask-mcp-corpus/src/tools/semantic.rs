@@ -3,7 +3,7 @@
 //! This module is the router host for the `semantic_router` tool group.
 //! Helpers live in submodules:
 //! - `qa` — QA response parsing and model resolution
-//! - `assertions` — RDF predicate → 5W1H dimension mapping
+//! - `assertions` — ontology namespace and confidence guards
 //! - `ontology_io` — tagged-chunks JSONL readers
 //!
 //! The `#[tool_router]` macro requires all `#[tool]` methods to be on a single
@@ -27,9 +27,7 @@ use serde::Deserialize;
 
 // Re-export helpers used by other tool modules (corpus.rs imports these) and
 // make them available within this module via the module path.
-pub(crate) use assertions::{
-    abstract_namespace_tag_key, assertion_confidence, predicate_to_dimension,
-};
+pub(crate) use assertions::{abstract_namespace_tag_key, assertion_confidence};
 pub(crate) use ontology_io::read_ontology_namespaces;
 pub(crate) use ontology_io::read_ontology_tags;
 

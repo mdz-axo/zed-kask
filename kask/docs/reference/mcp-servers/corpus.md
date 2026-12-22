@@ -44,7 +44,7 @@ operator data has been rebuilt, ingested or used for training.
 | | `corpus_extract_assertions` | Extract assertions from chunk text; optional tags guide predicates; rows with an empty `entity_ref` or `text` are skipped and counted in `skipped_invalid_rows` |
 | QA output (4) | `corpus_build_prompts` | Classified primary rows plus complete-source DB context → prepared QA records |
 | | `corpus_generate_qa_batch` | Execute prepared messages unchanged with owned output and reconciled outcomes |
-| | `corpus_ground_generated_qa` | Deterministic zero-inference `corpus-qa-grounding-v1` bundle: byte-span claim records over canonical chunks plus server-recomputed ontology resolutions; records facts only, authorizes nothing |
+| | `corpus_ground_generated_qa` | Deterministic zero-inference `corpus-qa-grounding-v1` bundle: byte-span claim records over canonical chunks plus one server-recomputed `Option<TermResolution>` slot per candidate (`None` when unmatched); records facts only, authorizes nothing |
 | | `corpus_ingest_qa` | Re-executed grounding-gated admission: `corpus-qa-grounding-v1` manifest plus canonical source chunks, every citation claim strength-2 with at least one present required while a synthesized answer is admitted as model-mediated, then exact dedup with evidence retention and explicit storage status |
 | Compose (3) | `corpus_compose` | Retrieve exemplars, generate prose, optionally measure centroid distance |
 | | `corpus_rewrite` | Rewrite using a quality dimension and that dimension's centroid |
@@ -117,7 +117,7 @@ Schema sources: `kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs:1034-11
 | `corpus_build_prompts` | `tagged_jsonl`, `output`; `prefix` defaults `corpus:researcher:`, `context_k=0`, `qa_pairs_per_chunk=2`, `type_distribution="1,1,1,1,1"` (exactly 5 comma-separated nonnegative weights — factual, conceptual, analyze, evaluate, create — with at least one nonzero; anything else is rejected, never partially parsed), `max_pairs=0`; optional `db_path`/`passphrase` are required only for positive context_k. Brave-derived chunks (stamped `origin_provider: "brave"`) are excluded from QA generation with the exclusion surfaced; an all-Brave corpus fails closed naming Brave API ToS clause xiii (training AI models on Search Results); malformed tagged lines are dropped and counted in `dropped_malformed_rows` |
 
 | `corpus_generate_qa_batch` | `prompts_jsonl`, `quality_adjudications_jsonl`, `output`, `concurrency`, optional QA `model` |
-| `corpus_ground_generated_qa` | `generated_jsonl`, `source_chunks_jsonl` (tagged chunks classified under `published-term-resolution-v2`), `output_dir` — must not already exist |
+| `corpus_ground_generated_qa` | `generated_jsonl`, `source_chunks_jsonl` (tagged chunks classified under `published-term-resolution-v4`), `output_dir` — must not already exist |
 | `corpus_ingest_qa` | `generated_jsonl`, `grounding_manifest` (path to the bundle's `manifest.json`), `source_chunks_jsonl`, `output`, `db_path`, `dataset`, `owner`, `dry_run=false`; pass dataset/owner explicitly. The DB passphrase resolves server-side. Brave-derived candidates are dropped after the structural filter (surfaced as `brave_excluded`, never silent); retained rows and stored research-QA h_mems carry their chunk's `origin_provider` when recorded |
 | `corpus_centroid` | `author`, `db_path`; optional contained `refs_file`, quality `dimension` |
 | `corpus_compose` | `prompt`, `author`, `db_path`, optional `config_path`, `no_validate=false` |
@@ -445,18 +445,20 @@ same engine (`kask/mcp-servers/hkask-mcp-corpus/src/services/convert.rs:929–11
 ### Classification and prompt context
 
 `TaggedChunk.classification` is required. Classified JSON carries the clean-break
-protocol stamp: `{"status":"classified","ontology_protocol":"published-term-resolution-v2"}`.
+protocol stamp: `{"status":"classified","ontology_protocol":"published-term-resolution-v4"}`.
 Other outcomes are `{"status":"failed","reason":"..."}` and
 `{"status":"unverified"}`. Missing status/protocol and pre-canonical records cannot
 be promoted. Tag responses correlate short batch-local `correlation_id` values;
 canonical entity refs never enter model authority. The classifier emits compact
-tuples of short ID, exceptional `who/when/where/why` dimensions, and 3–5 raw
-`candidate_terms`. The server adds `what/how`, document type, Analyst expertise
-and Dublin Core subjects; `hkask-bridge-ontology` derives `ontology_tags` and
-`concepts`. Downstream readers reject wrong protocols or any
-candidate/anchor mismatch. Count actual classified rows and reconcile
-`tagged + failed = total_chunks`; fallback annotations and numeric method signals
-do not qualify.
+three-field tuples of short ID, 3–5 raw `candidate_terms`, and `expertise` (a
+value in model-assigned mode, otherwise null); the outer array and tuple shape
+are mandatory. The server adds `dc_type`, `dc_source`, document type, default
+Analyst expertise in server-derived mode, and Dublin Core subjects;
+`hkask-bridge-ontology` derives `ontology_tags` and `concepts` only for actual
+matches; unmatched candidates remain raw with no ontology tag or concept.
+Downstream readers reject wrong protocols or any candidate/anchor mismatch. Count actual
+classified rows and reconcile `tagged + failed = total_chunks`; fallback
+annotations and numeric method signals do not qualify.
 
 The prompt builder rejects nonclassified, stale, noncanonical or duplicate refs
 and invalid metadata. Default `context_k=0` is primary-only and performs no DB or
@@ -635,16 +637,17 @@ then runs the re-executed `corpus-qa-grounding-v1` gate before dedup, output, an
 DB access. `corpus_ground_generated_qa` produces the required hash-bound bundle
 (`manifest.json` + `grounding-rows.jsonl`) deterministically with zero inference:
 each row carries `row_key` (prompt_id + qa_type + physical line), the candidate
-raw-line SHA-256, source identity, preserved candidate terms, server-recomputed
-`TermResolution`s through the published ladder, and per-claim records — every
+raw-line SHA-256, source identity, preserved candidate terms, and one
+server-recomputed `Option<TermResolution>` slot per candidate through the
+published ladder (`None` for an unmatched term), with per-claim records — every
 evidence quote checked byte-exactly against its uniquely identified canonical
 chunk, the answer checked byte-exact inside the row's own source-grounded
 evidence or recorded honestly as `model_inference`, and the instruction premise
 recorded `not_applicable` with its unperformed check. No verified/authorized/
 confidence fields exist in the bundle. The gate re-hashes the bundle, checks row
 bijection, requires `source_chunks_jsonl` chunks classified under
-`published-term-resolution-v2` with reconciling terms, recomputes the ontology
-resolutions, re-derives every claim, requires each artifact row to equal its
+`published-term-resolution-v4` with reconciling terms, recomputes the optional
+ontology resolution slots, re-derives every claim, requires each artifact row to equal its
 re-execution, and admits a row when every citation claim is strength 2 and at
 least one exists. A synthesized answer that is not byte-exact is admitted as
 `model_inference` and persisted as model-mediated — never relabelled verified.

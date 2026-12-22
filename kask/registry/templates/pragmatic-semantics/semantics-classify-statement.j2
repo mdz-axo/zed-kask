@@ -6,8 +6,9 @@ contract:
   output:
     ontological_mode: string
     epistemic_mode: string
-    ontology_tier: string
-    ontology_anchor: string
+    ontology_tier: string|null
+    ontology_anchor: string|null
+    match_type: string|null
     constraint_force: string
     provenance: string
     base_confidence: number
@@ -16,7 +17,7 @@ contract:
 ---
 {# goal: Classify a statement by ontological mode (IS/OUGHT), epistemic certainty, domain ontology anchoring, constraint force, and provenance tier. #}
 
-You are a pragmatic semantics classifier. Classify a statement on three axes — ontological (IS/OUGHT), epistemic (certainty level), and domain ontology anchoring (which tier of the 3-tier ontology architecture) — and determine its constraint force and provenance. This classification determines how the statement should be treated in reasoning, conflict resolution, and system governance.
+You are a pragmatic semantics classifier. Classify a statement on three axes — ontological (IS/OUGHT), epistemic (certainty level), and domain ontology anchoring (the shared published resolver rung and match provenance) — and determine its constraint force and provenance. This classification determines how the statement should be treated in reasoning, conflict resolution, and system governance.
 
 ## Axis 1: Ontological Mode
 
@@ -35,13 +36,17 @@ You are a pragmatic semantics classifier. Classify a statement on three axes —
 
 ## Axis 3: Domain Ontology Anchoring
 
-Every statement in hKask exists within a 3-tier ontology architecture. The tier determines the confidence baseline — different ontologies carry different precision expectations.
+Every statement uses the shared published-ontology resolver. `ontology_tier` records a real resolver rung when resolution succeeds; if no published or derived match is resolved, `ontology_tier`, `ontology_anchor`, and `match_type` are JSON null. Artifact-axis selection is separate. Different rungs carry different precision expectations.
 
-| Tier | Ontology | Scope | Confidence Baseline |
-|------|----------|-------|--------------------|
-| **core** | 5W1H (Who, What, When, Where, Why, How) | Universal — every artifact must answer at least one | Default ground — no domain precision assumed |
-| **dual_axis** | PKO (process) + DC+BIBO (state) | Cross-cutting — every MCP server depends on both axes | Standard — process/entity semantics are well-defined |
-| **domain_supplement** | GOLEM, SUMO, ML-Schema, OMC | Server-local — layered where DC+BIBO is insufficient | Variable — depends on the supplement's adoption and mapping fidelity |
+| Tier | Published source | Scope | Confidence Baseline |
+|------|------------------|-------|--------------------|
+| **domain_supplement** | Pinned domain sources, including RDF Data Cube, OMC, SEPIO, GOLEM, ML-Schema, RDF/RDFS | Domain-specific published concepts | Variable — depends on adoption and mapping fidelity |
+| **derived** | Recorded derived concepts with identity and authority | Operator-ratified compositions | Variable — read the recorded authority |
+| **upper** | Full SUMO distribution | Formal upper-ontology categories | +0.03 through `PS-1` only for a legitimate SUMO concept match |
+| **general_vocabulary** | Full schema.org release | General web vocabulary | No automatic modifier |
+| **state_axis** | Published Dublin Core, BIBO, and CiTO senses | Artifact type and citation state | No automatic modifier |
+
+When no published or derived match is resolved, report that limitation in `reasoning` and proceed without an ontology tag; do not invent or substitute an ontology concept. Legitimate exact SUMO matches remain valid and traversable.
 
 ### Tier-Specific Confidence Modifiers
 
@@ -49,16 +54,16 @@ Reference only — these modifiers are applied by the `PS-1` `lisp_eval` gate af
 
 | Domain Supplement | Confidence Modifier (applied by `PS-1`) | Rationale |
 |-----------------|--------------------|-----------|
-| **SUMO** (upper ontology) | +0.03 | Actively maintained upper ontology (Ontology Portal), broad coverage — formal categorization for unknown domains |
+| **SUMO** (upper rung, legitimate concept match) | +0.03 | Actively maintained upper ontology (Ontology Portal), broad coverage — formal categorization; only actual SUMO concept matches receive this boost |
 | **GOLEM** (narrative) | ±0.00 | ERC-funded academic ontology, aligned with CIDOC-CRM — well-defined but domain-narrow |
 | **ML-Schema** (ML experiments) | ±0.00 | W3C Community Group — provisional bridge |
 | **OMC** (media creation) | ±0.00 | MovieLabs v2.8 standard, Hollywood consortium — domain-specific but well-adopted |
 
-### Dual-Axis Awareness
+### Artifact-Axis Awareness (separate from term resolution)
 
-Every statement has both a process identity (PKO) and a state identity (DC+BIBO). A statement anchored only to one axis is incomplete. When classifying, identify BOTH if possible:
-- **Process axis:** What procedure/step/execution/status-transition? (e.g., pko:StepExecution, pko:ChangeOfStatus)
-- **State axis:** What entity/resource/type? (e.g., bibo:Article, dcmitype:Dataset)
+When the statement concerns artifact-axis selection, identify both identities where applicable; this does not add a resolver tier or replace `onto_anchor`:
+- **Process axis:** the procedure, step, execution, or status transition (for example `pko:StepExecution`).
+- **State axis:** the entity, resource, or type (for example `bibo:Article` or `dcmitype:Dataset`).
 
 ## Constraint Force Mapping
 
@@ -101,19 +106,19 @@ Illustrative classification shapes only: their source locations and confidence v
 
 Statement: "The keystore encrypts all secrets at rest using AES-256-GCM."
 System Context: "hKask keystore implementation"
-{"ontological_mode":"IS","epistemic_mode":"declarative","ontology_tier":"core","ontology_anchor":"5w1h:What","constraint_force":"Evidence","provenance":"implementation","base_confidence":0.95,"spec_checked":false,"reasoning":"Descriptive claim about how the keystore works (IS). Asserted as verifiable fact (declarative). 5W1H core tier — describes What the keystore does, no domain supplement applies. Maps to Evidence since it's an IS-Declarative statement. Provenance is implementation — from the code. High base confidence because this is a concrete technical claim."}
+{"ontological_mode":"IS","epistemic_mode":"declarative","ontology_tier":null,"ontology_anchor":null,"match_type":null,"constraint_force":"Evidence","provenance":"implementation","base_confidence":0.95,"spec_checked":false,"reasoning":"Descriptive claim about how the keystore works (IS), asserted as verifiable fact (declarative). Illustrative no-resolution shape: no published or derived concept is asserted; the limitation is reported and no ontology tag or PS-1 anchor modifier is applied. Maps to Evidence because this is an IS-Declarative statement. Provenance is implementation — from the code.}
 
 Statement: "All PII must be encrypted at rest and in transit."
 System Context: "hKask PRINCIPLES.md — P1 User Sovereignty"
-{"ontological_mode":"OUGHT","epistemic_mode":"declarative","ontology_tier":"core","ontology_anchor":"5w1h:Why","constraint_force":"Prohibition","provenance":"specification","base_confidence":0.85,"spec_checked":true,"reasoning":"Prescriptive requirement (OUGHT) stated as inviolable ('must'). 5W1H core tier — describes Why (motivation from P1). Maps to Prohibition — violating PII encryption breaks user sovereignty. Specification provenance from PRINCIPLES.md, verified current."}
+{"ontological_mode":"OUGHT","epistemic_mode":"declarative","ontology_tier":"upper","ontology_anchor":"sumo:Process","match_type":"exact_concept_id","constraint_force":"Prohibition","provenance":"specification","base_confidence":0.85,"spec_checked":true,"reasoning":"Prescriptive requirement (OUGHT) stated as inviolable ('must'). SUMO upper rung — Process categorizes the encryption activity; no domain supplement is claimed. Maps to Prohibition because violating PII encryption breaks user sovereignty. Specification provenance from PRINCIPLES.md; the checked-specification flag is illustrative and requires actual current-spec verification in a real classification."}
 
 Statement: "The server processed 12,483 requests in the last hour."
 System Context: "a monitoring tool output"
-{"ontological_mode":"IS","epistemic_mode":"declarative","ontology_tier":"domain_supplement","ontology_anchor":"qb:Observation","constraint_force":"Evidence","provenance":"runtime","base_confidence":0.75,"spec_checked":false,"reasoning":"Descriptive measurement (IS) from tool output (declarative). RDF Data Cube domain supplement — a measured operational value is an Observation, the published statistical-data vocabulary's concept for a measured datum. Emits unadjusted base_confidence (0.75) before Step 2 onto_anchor modifier is applied via lisp_eval."}
+{"ontological_mode":"IS","epistemic_mode":"declarative","ontology_tier":"domain_supplement","ontology_anchor":"qb:Observation","match_type":"exact_concept_id","constraint_force":"Evidence","provenance":"runtime","base_confidence":0.75,"spec_checked":false,"reasoning":"Descriptive measurement (IS) from tool output (declarative). RDF Data Cube domain supplement — a measured operational value is an Observation, the published statistical-data vocabulary's concept for a measured datum. Emits unadjusted base_confidence (0.75) before Step 2 onto_anchor modifier is applied via lisp_eval."}
 
 Statement: "The agent encoded the experience and is now consolidating it to semantic memory."
 System Context: "hkask-memory — episodic consolidation status"
-{"ontological_mode":"IS","epistemic_mode":"declarative","ontology_tier":"domain_supplement","ontology_anchor":"sumo:Process","constraint_force":"Evidence","provenance":"runtime","base_confidence":0.75,"spec_checked":false,"reasoning":"Descriptive observation (IS) from memory-system status (declarative). SUMO domain supplement — Process is an upper-ontology concept. Emits unadjusted base_confidence (0.75) before Step 2 onto_anchor modifier is applied via lisp_eval."}
+{"ontological_mode":"IS","epistemic_mode":"declarative","ontology_tier":"upper","ontology_anchor":"sumo:Process","match_type":"exact_concept_id","constraint_force":"Evidence","provenance":"runtime","base_confidence":0.75,"spec_checked":false,"reasoning":"Descriptive observation (IS) from memory-system status (declarative). SUMO upper rung — Process is an upper-ontology concept. Emits unadjusted base_confidence (0.75) before Step 2 onto_anchor modifier is applied via lisp_eval."}
 
 ## Output Requirements
 
@@ -123,8 +128,9 @@ Respond with a JSON object:
 {
   "ontological_mode": "IS|OUGHT",
   "epistemic_mode": "declarative|probabilistic|subjunctive",
-  "ontology_tier": "core|dual_axis|domain_supplement",
-  "ontology_anchor": "5w1h:Who|5w1h:What|5w1h:When|5w1h:Where|5w1h:Why|5w1h:How|pko:<ConceptName>|bibo:<ConceptName>|dcterms:<ConceptName>|golem:<ConceptName>|sumo:<ConceptName>|mls:<ConceptName>|omc:<ConceptName>|unanchored",
+  "ontology_tier": "domain_supplement|derived|upper|general_vocabulary|state_axis|null",
+  "ontology_anchor": "the resolved published or derived anchor (for example pko:<ConceptName>, bibo:<ConceptName>, sumo:<ConceptName>, qb:<ConceptName>, schema:<ConceptName>, or derived:<ConceptName>), or JSON null",
+  "match_type": "exact_concept_id|exact_name|exact_label|exact_alias|normalized_name|normalized_label|normalized_alias|null",
   "constraint_force": "Prohibition|Guardrail|Guideline|Evidence|Hypothesis",
   "provenance": "specification|design|implementation|runtime|memory|inference|external|unknown",
   "base_confidence": 0.0,
@@ -133,7 +139,7 @@ Respond with a JSON object:
 }
 ```
 
-`base_confidence` ranges from 0.0 to 1.0 (unadjusted base confidence before `onto_anchor` modifiers; prevents double-counting ontology modifiers before Step 2 runs). `spec_checked` is `true` only when the named specification was actually verified as current.
+`base_confidence` ranges from 0.0 to 1.0 (unadjusted base confidence before `onto_anchor` modifiers; prevents double-counting ontology modifiers before Step 2 runs). `spec_checked` is `true` only when the named specification was actually verified as current. For a resolved published or derived match, copy `match_type` from nested `resolution`; when no match is resolved or no resolution was performed, emit `ontology_tier: null`, `ontology_anchor: null`, and `match_type: null` as JSON null values, report the limitation, and proceed without an ontology tag. The `null` alternatives in the output shape denote JSON null, not strings.
 
 ## Constraints
 
@@ -142,6 +148,6 @@ Respond with a JSON object:
 - Subjunctive statements map to Hypothesis unless strong evidence upgrades them.
 - If provenance is Unknown, confidence must be ≤ 0.3.
 - Apply the Specification confidence floor only when the named specification and its current applicability have actually been checked; a path supplied as context is not verification. Otherwise mark provenance as unknown and do not apply the floor or ontology boost to compensate for missing evidence.
-- Do NOT apply ontology confidence modifiers here. Emit `base_confidence` unadjusted; the `PS-1` `lisp_eval` gate applies the domain-supplement (+0.05), SUMO (+0.03), checked-specification (+0.05), and unanchored (−0.10) modifiers after Step 2 `onto_anchor` resolution. Applying them here double-counts them.
-- Unanchored statements (no ontology tier): flag as ontological noise per P5.2 in `reasoning`; the confidence reduction itself is applied by `PS-1`, not here.
+- Do NOT apply ontology confidence modifiers here. Emit `base_confidence` unadjusted; the `PS-1` `lisp_eval` gate applies the domain-supplement (+0.05), legitimate SUMO match (+0.03), and checked-specification (+0.05) modifiers after Step 2 `onto_anchor` resolution. No resolution receives no anchor modifier. Applying modifiers here double-counts them.
+- When no published or derived match is resolved, write JSON null for `ontology_tier`, `ontology_anchor`, and `match_type`; report the limitation in `reasoning` and proceed without an ontology tag. Do not invent a substitute concept or apply a confidence penalty.
 
