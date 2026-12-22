@@ -10099,9 +10099,20 @@ mod internal_tests {
 
         // Reproduce the orphaned state from the bug: the sidebar metadata and
         // serialized panel still reference the session, but the per-session
-        // async content save never landed, so the content row is absent.
+        // async content save never landed. Remove the row without recording a
+        // user deletion; the quit flush must be allowed to repair this state.
         let database = cx.update(|cx| ThreadsDatabase::connect(cx)).await.unwrap();
-        database.delete_thread(session_id.clone()).await.unwrap();
+        {
+            let connection = database.connection().lock();
+            let mut delete = connection
+                .exec_bound::<Arc<str>>("DELETE FROM threads WHERE id = ?")
+                .unwrap();
+            delete(session_id.0.clone()).unwrap();
+            let mut delete_messages = connection
+                .exec_bound::<Arc<str>>("DELETE FROM thread_messages WHERE thread_id = ?")
+                .unwrap();
+            delete_messages(session_id.0.clone()).unwrap();
+        }
         assert!(
             database
                 .load_thread(session_id.clone())
@@ -10110,6 +10121,7 @@ mod internal_tests {
                 .is_none(),
             "precondition: content row should be missing before the quit flush"
         );
+        assert!(database.deleted_thread_ids().await.unwrap().is_empty());
 
         // Quit through the real shutdown path so the `on_app_quit`
         // registration is exercised, not just the flush itself.

@@ -4,7 +4,7 @@ use agent_client_protocol::v2::schema as acp_v2;
 use agent_settings::AgentProfileId;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use collections::{HashMap, IndexMap};
+use collections::{HashMap, HashSet, IndexMap};
 use futures::{FutureExt, future::Shared};
 use gpui::{BackgroundExecutor, Global, Task};
 use indoc::indoc;
@@ -550,7 +550,9 @@ pub(crate) struct ThreadsDatabase {
     save_count: std::sync::atomic::AtomicUsize,
 }
 
-const LIST_THREADS_QUERY: &str = "SELECT id, parent_id, folder_paths, folder_paths_order, summary, updated_at, created_at FROM threads ORDER BY updated_at DESC, created_at DESC";
+const LIST_THREADS_QUERY: &str = "SELECT id, parent_id, folder_paths, folder_paths_order, summary, updated_at, created_at FROM threads WHERE id NOT IN (SELECT id FROM deleted_threads) ORDER BY updated_at DESC, created_at DESC";
+const RECORD_DELETION_QUERY: &str =
+    "INSERT INTO deleted_threads (id, deleted_at) VALUES (?1, ?2) ON CONFLICT(id) DO NOTHING";
 
 struct GlobalThreadsDatabase(Shared<Task<Result<Arc<ThreadsDatabase>, Arc<anyhow::Error>>>>);
 
@@ -682,6 +684,7 @@ impl ThreadsDatabase {
             )
         "})?()
         .map_err(|e| e.context("Failed to create thread_spawn_edges table"))?;
+        Self::ensure_deleted_threads_table(&connection)?;
 
         // zed-kask: D135 Phase 2B — durable delegation executions, a
         // sequence-chained approval/lifecycle ledger, and per-action
@@ -863,6 +866,32 @@ impl ThreadsDatabase {
         Ok(())
     }
 
+    /// Durable deletion identities are never cleared: session ids are UUIDs and
+    /// are not reused, so retaining the fence is what prevents late resurrection.
+    fn ensure_deleted_threads_table(connection: &Connection) -> Result<()> {
+        connection.exec(indoc! {"
+            CREATE TABLE IF NOT EXISTS deleted_threads (
+                id TEXT PRIMARY KEY,
+                deleted_at TEXT NOT NULL
+            )
+        "})?()
+        .map_err(|e| e.context("Failed to create deleted_threads table"))?;
+        Ok(())
+    }
+
+    fn thread_is_deleted(connection: &Connection, id: &acp_v2::SessionId) -> Result<bool> {
+        let mut select = connection
+            .select_bound::<Arc<str>, i64>("SELECT 1 FROM deleted_threads WHERE id = ?")?;
+        Ok(select(id.0.clone())?.into_iter().next().is_some())
+    }
+
+    fn ensure_thread_not_deleted(connection: &Connection, id: &acp_v2::SessionId) -> Result<()> {
+        if Self::thread_is_deleted(connection, id)? {
+            anyhow::bail!("thread {id:?} is deleted");
+        }
+        Ok(())
+    }
+
     /// zed-kask: D28 — open the file-backed threads database connection
     /// with WAL journal mode. In legacy rollback-journal mode, COMMIT must
     /// upgrade to an EXCLUSIVE file lock; when another process holds a
@@ -924,10 +953,10 @@ impl ThreadsDatabase {
                 )
             };
         // zed-kask: D28 — per-message storage: the metadata blob plus one
-        // row per message (upserted on every save — messages mutate in
-        // place after being saved, so append-only writes would leave stale
-        // rows; the dominant legacy save cost — zstd-compressing the whole
-        // thread on every save — is gone).
+        // row per message. Format-2 saves compare existing JSON before writing
+        // so identical rows are not recompressed or rewritten; format-0/1 saves
+        // always rewrite to preserve representation migration. In-place edits
+        // still upsert and shrinking saves still trim.
         let subagent_edge_meta = thread.subagent_context.as_ref().map(|ctx| {
             (
                 ctx.parent_thread_id.0.clone(),
@@ -947,6 +976,12 @@ impl ThreadsDatabase {
 
         let connection = connection.lock();
         Self::in_transaction(&connection, "thread save", || {
+            Self::ensure_thread_not_deleted(&connection, &id)?;
+            let skip_unchanged = {
+                let mut select = connection
+                    .select_bound::<Arc<str>, i64>("SELECT format FROM threads WHERE id = ?")?;
+                select(id.0.clone())?.first().copied().unwrap_or(2) == 2
+            };
             Self::save_thread_in_transaction(
                 &connection,
                 &id,
@@ -959,6 +994,7 @@ impl ThreadsDatabase {
                 data,
                 &created_at,
                 &messages,
+                skip_unchanged,
             )?;
             if let Some((parent_thread_id, depth, delegation_digest)) = subagent_edge_meta {
                 Self::upsert_spawn_edge_on_connection(
@@ -1039,6 +1075,7 @@ impl ThreadsDatabase {
         data: Vec<u8>,
         created_at: &str,
         messages: &[Arc<DbMessage>],
+        skip_unchanged: bool,
     ) -> Result<()> {
         let mut insert = connection.exec_bound::<(Arc<str>, Option<Arc<str>>, Option<String>, Option<String>, String, String, DataType, Vec<u8>, String, i64)>(indoc! {"
             INSERT INTO threads (id, parent_id, folder_paths, folder_paths_order, summary, updated_at, data_type, data, created_at, format)
@@ -1067,24 +1104,31 @@ impl ThreadsDatabase {
             2,
         ))?;
 
-        Self::write_message_rows(connection, id, messages)
+        Self::write_message_rows(connection, id, messages, skip_unchanged)
     }
 
-    /// zed-kask: D28 — write one row per message (upsert all: messages
-    /// mutate in place after being saved, so append-only writes would
-    /// leave stale rows) and trim any rows at or beyond the new length.
-    /// Message payloads are zstd-compressed when that is smaller than the
-    /// JSON; format 2 permits a mix of compressed and plain rows.
+    /// zed-kask: D28 — write changed message rows and trim rows at or beyond
+    /// the new length. When `skip_unchanged` is true, existing JSON is compared
+    /// before compression so an identical format-2 save leaves plain and
+    /// compressed rows untouched. Format-0/1 migration passes false and always
+    /// rewrites. In-place edits still upsert; new and changed payloads are
+    /// zstd-compressed when smaller than the JSON, and format 2 permits mixes.
     fn write_message_rows(
         connection: &Connection,
         id: &acp_v2::SessionId,
         messages: &[Arc<DbMessage>],
+        skip_unchanged: bool,
     ) -> Result<()> {
         let mut trim = connection.exec_bound::<(Arc<str>, i64)>(indoc! {"
             DELETE FROM thread_messages WHERE thread_id = ? AND ix >= ?
         "})?;
         trim((id.0.clone(), messages.len() as i64))?;
 
+        let mut select_existing = connection
+            .select_bound::<(Arc<str>, i64), (String, Option<Vec<u8>>)>(indoc! {"
+                SELECT data, data_zstd FROM thread_messages
+                WHERE thread_id = ?1 AND ix = ?2
+            "})?;
         let mut upsert_message = connection
             .exec_bound::<(Arc<str>, i64, String, Option<Vec<u8>>)>(indoc! {"
                 INSERT INTO thread_messages (thread_id, ix, data, data_zstd)
@@ -1096,6 +1140,22 @@ impl ThreadsDatabase {
         for (ix, message) in messages.iter().enumerate() {
             let json = serde_json::to_vec(message)
                 .with_context(|| format!("failed to serialize message {ix} of thread {id:?}"))?;
+            if skip_unchanged {
+                if let Some((data, compressed)) = select_existing((id.0.clone(), ix as i64))?
+                    .into_iter()
+                    .next()
+                {
+                    let existing_json = match compressed {
+                        Some(bytes) => zstd::decode_all(bytes.as_slice()).with_context(|| {
+                            format!("failed to decompress existing message {ix} of thread {id:?}")
+                        })?,
+                        None => data.into_bytes(),
+                    };
+                    if existing_json == json {
+                        continue;
+                    }
+                }
+            }
             let compressed = zstd::encode_all(json.as_slice(), 3)
                 .with_context(|| format!("failed to compress message {ix} of thread {id:?}"))?;
             if compressed.len() < json.len() {
@@ -1105,6 +1165,19 @@ impl ThreadsDatabase {
             }
         }
         Ok(())
+    }
+
+    pub fn deleted_thread_ids(&self) -> Task<Result<HashSet<acp_v2::SessionId>>> {
+        let connection = self.connection.clone();
+        self.executor.spawn(async move {
+            let connection = connection.lock();
+            let mut select =
+                connection.select_bound::<(), Arc<str>>("SELECT id FROM deleted_threads")?;
+            Ok(select(())?
+                .into_iter()
+                .map(acp_v2::SessionId::new)
+                .collect())
+        })
     }
 
     pub fn list_threads(&self) -> Task<Result<Vec<DbThreadMetadata>>> {
@@ -1171,7 +1244,8 @@ impl ThreadsDatabase {
             let connection = connection.lock();
             let mut select =
                 connection.select_bound::<Arc<str>, (DataType, Vec<u8>, i64)>(indoc! {"
-                SELECT data_type, data, format FROM threads WHERE id = ? LIMIT 1
+                SELECT data_type, data, format FROM threads
+                WHERE id = ? AND id NOT IN (SELECT id FROM deleted_threads) LIMIT 1
             "})?;
 
             let rows = select(id.0.clone())?;
@@ -1280,7 +1354,10 @@ impl ThreadsDatabase {
         let (messages, data_type, data) = Self::serialize_metadata(thread)?;
 
         Self::in_transaction(connection, "thread backfill", || {
-            Self::write_message_rows(connection, id, &messages)?;
+            if Self::thread_is_deleted(connection, id)? {
+                return Ok(());
+            }
+            Self::write_message_rows(connection, id, &messages, false)?;
             let mut update = connection.exec_bound::<(DataType, Vec<u8>, Arc<str>)>(indoc! {"
                     UPDATE threads SET data_type = ?1, data = ?2, format = 2 WHERE id = ?3
                 "})?;
@@ -1306,7 +1383,8 @@ impl ThreadsDatabase {
             let ids = {
                 let connection = connection.lock();
                 let mut select = connection.select_bound::<(), Arc<str>>(indoc! {"
-                        SELECT id FROM threads WHERE format = 0
+                        SELECT id FROM threads
+                        WHERE format = 0 AND id NOT IN (SELECT id FROM deleted_threads)
                     "})?;
                 select(())?
             };
@@ -1393,7 +1471,8 @@ impl ThreadsDatabase {
         // format-2 rows through the production row writer.
         let legacy_ids = {
             let mut select = connection.select_bound::<(), (Arc<str>, String)>(
-                "SELECT id, updated_at FROM threads WHERE format = 0",
+                "SELECT id, updated_at FROM threads
+                 WHERE format = 0 AND id NOT IN (SELECT id FROM deleted_threads)",
             )?;
             select(())?
         };
@@ -1415,7 +1494,8 @@ impl ThreadsDatabase {
 
         let ids = {
             let mut select = connection.select_bound::<(), (Arc<str>, String)>(
-                "SELECT id, updated_at FROM threads WHERE format = 1",
+                "SELECT id, updated_at FROM threads
+                 WHERE format = 1 AND id NOT IN (SELECT id FROM deleted_threads)",
             )?;
             select(())?
         };
@@ -1451,6 +1531,7 @@ impl ThreadsDatabase {
     ) -> Result<MessageCompactionStats> {
         let connection = Connection::open_file(&path.to_string_lossy());
         Self::ensure_message_compression_column(&connection)?;
+        Self::ensure_deleted_threads_table(&connection)?;
         let stats = Self::compact_message_storage_sync(&connection, exclusions)?;
         if vacuum {
             connection.exec("VACUUM")?()?;
@@ -1464,6 +1545,14 @@ impl ThreadsDatabase {
     pub(crate) fn verify_path(path: &std::path::Path) -> Result<usize> {
         let connection = Connection::open_file(&path.to_string_lossy());
         Self::ensure_message_compression_column(&connection)?;
+        Self::ensure_deleted_threads_table(&connection)?;
+        let mut coexisting = connection.select_bound::<(), Arc<str>>(
+            "SELECT id FROM deleted_threads WHERE id IN (SELECT id FROM threads)",
+        )?;
+        let coexisting = coexisting(())?;
+        if !coexisting.is_empty() {
+            anyhow::bail!("deleted threads still have native rows: {coexisting:?}");
+        }
         let mut select = connection.select_bound::<(), (Arc<str>, DataType, Vec<u8>, i64)>(
             "SELECT id, data_type, data, format FROM threads",
         )?;
@@ -1557,17 +1646,6 @@ impl ThreadsDatabase {
                     SELECT id FROM threads WHERE parent_id = ?
                 "})?;
 
-                // Collect target thread together with all of its transitive
-                // subagent threads
-                let mut ids_to_delete = vec![id.0.clone()];
-                let mut frontier = vec![id.0.clone()];
-                while let Some(parent) = frontier.pop() {
-                    for child in select_children(parent)? {
-                        ids_to_delete.push(child.clone());
-                        frontier.push(child);
-                    }
-                }
-
                 let mut select =
                     connection.select_bound::<Arc<str>, (DataType, Vec<u8>)>(indoc! {"
                     SELECT data_type, data FROM threads WHERE id = ? LIMIT 1
@@ -1576,6 +1654,8 @@ impl ThreadsDatabase {
                 let mut delete = connection.exec_bound::<Arc<str>>(indoc! {"
                     DELETE FROM threads WHERE id = ?
                 "})?;
+                let mut record_deletion =
+                    connection.exec_bound::<(Arc<str>, String)>(RECORD_DELETION_QUERY)?;
 
                 // zed-kask: D28 — per-message rows go with their thread.
                 let mut delete_messages = connection.exec_bound::<Arc<str>>(indoc! {"
@@ -1590,16 +1670,37 @@ impl ThreadsDatabase {
                 "})?;
 
                 let mut sandboxed_terminal_temp_dirs = Vec::new();
-                for thread_id in ids_to_delete {
-                    if let Some(temp_dir) = select(thread_id.clone())?.into_iter().next().and_then(
-                        |(data_type, data)| Self::sandboxed_terminal_temp_dir(data_type, data),
-                    ) {
-                        sandboxed_terminal_temp_dirs.push(temp_dir);
+                // zed-kask: D28/D146 — membership discovery and the complete
+                // transitive cascade are one transaction; filesystem cleanup
+                // happens only after commit.
+                Self::in_transaction(&connection, "thread delete", || {
+                    let mut ids_to_delete = vec![id.0.clone()];
+                    let mut frontier = vec![id.0.clone()];
+                    while let Some(parent) = frontier.pop() {
+                        for child in select_children(parent)? {
+                            ids_to_delete.push(child.clone());
+                            frontier.push(child);
+                        }
                     }
-                    delete_spawn_edges((thread_id.clone(), thread_id.clone()))?;
-                    delete_messages(thread_id.clone())?;
-                    delete(thread_id)?;
-                }
+
+                    let deleted_at = Utc::now().to_rfc3339();
+                    for thread_id in ids_to_delete {
+                        record_deletion((thread_id.clone(), deleted_at.clone()))?;
+                        if let Some(temp_dir) = select(thread_id.clone())?
+                            .into_iter()
+                            .next()
+                            .and_then(|(data_type, data)| {
+                                Self::sandboxed_terminal_temp_dir(data_type, data)
+                            })
+                        {
+                            sandboxed_terminal_temp_dirs.push(temp_dir);
+                        }
+                        delete_spawn_edges((thread_id.clone(), thread_id.clone()))?;
+                        delete_messages(thread_id.clone())?;
+                        delete(thread_id)?;
+                    }
+                    Ok(())
+                })?;
 
                 sandboxed_terminal_temp_dirs
             };
@@ -1619,17 +1720,12 @@ impl ThreadsDatabase {
             let sandboxed_terminal_temp_dirs = {
                 let connection = connection.lock();
 
-                let mut select = connection.select_bound::<(), (DataType, Vec<u8>)>(indoc! {"
-                    SELECT data_type, data FROM threads
+                let mut select =
+                    connection.select_bound::<(), (Arc<str>, DataType, Vec<u8>)>(indoc! {"
+                    SELECT id, data_type, data FROM threads
                 "})?;
-
-                let sandboxed_terminal_temp_dirs = select(())?
-                    .into_iter()
-                    .filter_map(|(data_type, data)| {
-                        Self::sandboxed_terminal_temp_dir(data_type, data)
-                    })
-                    .collect::<Vec<_>>();
-
+                let mut record_deletion =
+                    connection.exec_bound::<(Arc<str>, String)>(RECORD_DELETION_QUERY)?;
                 let mut delete = connection.exec_bound::<()>(indoc! {"
                     DELETE FROM threads
                 "})?;
@@ -1643,9 +1739,20 @@ impl ThreadsDatabase {
                     DELETE FROM thread_spawn_edges
                 "})?;
 
-                delete_spawn_edges(())?;
-                delete_messages(())?;
-                delete(())?;
+                let mut sandboxed_terminal_temp_dirs = Vec::new();
+                Self::in_transaction(&connection, "threads delete", || {
+                    let deleted_at = Utc::now().to_rfc3339();
+                    for (thread_id, data_type, data) in select(())? {
+                        record_deletion((thread_id, deleted_at.clone()))?;
+                        if let Some(temp_dir) = Self::sandboxed_terminal_temp_dir(data_type, data) {
+                            sandboxed_terminal_temp_dirs.push(temp_dir);
+                        }
+                    }
+                    delete_spawn_edges(())?;
+                    delete_messages(())?;
+                    delete(())?;
+                    Ok(())
+                })?;
 
                 sandboxed_terminal_temp_dirs
             };
@@ -2129,7 +2236,10 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             details,
-            ["SCAN threads USING COVERING INDEX threads_list_metadata"]
+            [
+                "SCAN threads USING COVERING INDEX threads_list_metadata",
+                "USING INDEX sqlite_autoindex_deleted_threads_1 FOR IN-OPERATOR",
+            ]
         );
     }
 
@@ -2174,6 +2284,13 @@ mod tests {
 
     fn resume_messages(count: usize) -> Vec<Arc<DbMessage>> {
         (0..count).map(|_| Arc::new(DbMessage::Resume)).collect()
+    }
+
+    fn text_user_message(id: ClientUserMessageId, text: &str) -> Arc<DbMessage> {
+        Arc::new(DbMessage::User(UserMessage {
+            id,
+            content: Arc::from(vec![UserMessageContent::Text(text.into())]),
+        }))
     }
 
     /// Insert a raw legacy-format row (format 0) by hand — the pre-D28
@@ -2268,6 +2385,14 @@ mod tests {
         select(id.0.clone()).unwrap().first().copied().unwrap_or(-1)
     }
 
+    fn total_changes(database: &ThreadsDatabase) -> i64 {
+        let connection = database.connection.lock();
+        let mut select = connection
+            .select_row::<i64>("SELECT total_changes()")
+            .unwrap();
+        select().unwrap().unwrap()
+    }
+
     #[gpui::test]
     async fn test_per_message_round_trip(cx: &mut TestAppContext) {
         let database = ThreadsDatabase::new(cx.executor()).unwrap();
@@ -2302,6 +2427,164 @@ mod tests {
             message_row_count(&database, &thread_id),
             3,
             "one row per message"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_unchanged_messages_are_not_rewritten(cx: &mut TestAppContext) {
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let thread_id = session_id("unchanged-messages");
+        let original_text = "lorem ipsum dolor sit amet ".repeat(20_000);
+        let changed_text = format!("{original_text} changed");
+        let message_id = ClientUserMessageId::new();
+        let thread_with = |updated_at, text: &str| {
+            let mut thread = make_thread("Unchanged", updated_at);
+            thread.messages = vec![
+                text_user_message(message_id.clone(), text),
+                Arc::new(DbMessage::Resume),
+            ];
+            thread
+        };
+
+        database
+            .save_thread(
+                thread_id.clone(),
+                thread_with(
+                    Utc.with_ymd_and_hms(2024, 2, 1, 0, 0, 0).unwrap(),
+                    &original_text,
+                ),
+                PathList::default(),
+            )
+            .await
+            .unwrap();
+
+        for (day, text, expected_writes) in [
+            (2, original_text.as_str(), 1),
+            (3, changed_text.as_str(), 2),
+        ] {
+            let before = total_changes(&database);
+            database
+                .save_thread(
+                    thread_id.clone(),
+                    thread_with(Utc.with_ymd_and_hms(2024, 2, day, 0, 0, 0).unwrap(), text),
+                    PathList::default(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                total_changes(&database) - before,
+                expected_writes,
+                "save {day}: identical rows are skipped and in-place edits are preserved"
+            );
+        }
+
+        let loaded = database
+            .load_thread(thread_id)
+            .await
+            .unwrap()
+            .expect("thread should load");
+        let crate::Message::User(message) = loaded.messages[0].as_ref() else {
+            panic!("expected user message");
+        };
+        let UserMessageContent::Text(text) = &message.content[0] else {
+            panic!("expected text");
+        };
+        assert_eq!(text, &changed_text);
+        assert!(matches!(
+            loaded.messages[1].as_ref(),
+            crate::Message::Resume
+        ));
+    }
+
+    #[gpui::test]
+    async fn test_format_one_identical_save_still_compresses(cx: &mut TestAppContext) {
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let thread_id = session_id("format-one-identical-save");
+        let large_text = "lorem ipsum dolor sit amet ".repeat(20_000);
+        let message_id = ClientUserMessageId::new();
+        let thread_with = |updated_at| {
+            let mut thread = make_thread("Format one", updated_at);
+            thread.messages = vec![text_user_message(message_id.clone(), &large_text)];
+            thread
+        };
+
+        let first = thread_with(Utc.with_ymd_and_hms(2024, 2, 1, 0, 0, 0).unwrap());
+        let json = serde_json::to_string(&first.messages[0]).unwrap();
+        database
+            .save_thread(thread_id.clone(), first, PathList::default())
+            .await
+            .unwrap();
+        {
+            let connection = database.connection.lock();
+            let mut plain = connection
+                .exec_bound::<(String, Arc<str>)>(
+                    "UPDATE thread_messages SET data = ?1, data_zstd = NULL \
+                     WHERE thread_id = ?2",
+                )
+                .unwrap();
+            plain((json, thread_id.0.clone())).unwrap();
+            let mut mark = connection
+                .exec_bound::<Arc<str>>("UPDATE threads SET format = 1 WHERE id = ?")
+                .unwrap();
+            mark(thread_id.0.clone()).unwrap();
+        }
+
+        database
+            .save_thread(
+                thread_id.clone(),
+                thread_with(Utc.with_ymd_and_hms(2024, 2, 2, 0, 0, 0).unwrap()),
+                PathList::default(),
+            )
+            .await
+            .unwrap();
+
+        let (plain_bytes, compressed_bytes) = {
+            let connection = database.connection.lock();
+            let mut select = connection
+                .select_bound::<Arc<str>, (i64, i64)>(
+                    "SELECT length(data), length(data_zstd) FROM thread_messages \
+                     WHERE thread_id = ?",
+                )
+                .unwrap();
+            let rows = select(thread_id.0.clone()).unwrap();
+            (rows[0].0, rows[0].1)
+        };
+        assert_eq!(plain_bytes, 0, "format-1 promotion compresses the row");
+        assert!(compressed_bytes > 0, "compressed payload is present");
+        assert_eq!(thread_format(&database, &thread_id), 2);
+
+        {
+            let connection = database.connection.lock();
+            let mut corrupt = connection
+                .exec_bound::<(Vec<u8>, Arc<str>)>(
+                    "UPDATE thread_messages SET data = '', data_zstd = ?1 \
+                     WHERE thread_id = ?2",
+                )
+                .unwrap();
+            corrupt((vec![0, 1, 2, 3], thread_id.0.clone())).unwrap();
+            let mut mark = connection
+                .exec_bound::<Arc<str>>("UPDATE threads SET format = 1 WHERE id = ?")
+                .unwrap();
+            mark(thread_id.0.clone()).unwrap();
+        }
+        database
+            .save_thread(
+                thread_id.clone(),
+                thread_with(Utc.with_ymd_and_hms(2024, 2, 3, 0, 0, 0).unwrap()),
+                PathList::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            database
+                .load_thread(thread_id)
+                .await
+                .unwrap()
+                .expect("rewritten thread should load")
+                .messages
+                .len(),
+            1,
+            "format-1 saves replace the old payload without decoding it"
         );
     }
 
@@ -2738,6 +3021,79 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    async fn test_deleted_thread_rejects_late_save(cx: &mut TestAppContext) {
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let thread_id = session_id("deleted-late-save");
+        let thread = make_thread(
+            "Deleted",
+            Utc.with_ymd_and_hms(2024, 2, 1, 0, 0, 0).unwrap(),
+        );
+        database
+            .save_thread(thread_id.clone(), thread, PathList::default())
+            .await
+            .unwrap();
+        database.delete_thread(thread_id.clone()).await.unwrap();
+
+        let error = database
+            .save_thread(
+                thread_id.clone(),
+                make_thread(
+                    "Late save",
+                    Utc.with_ymd_and_hms(2024, 2, 2, 0, 0, 0).unwrap(),
+                ),
+                PathList::default(),
+            )
+            .await
+            .unwrap_err();
+
+        assert!(
+            error.to_string().contains("deleted"),
+            "a late save must name the deletion fence, got: {error}"
+        );
+        assert_eq!(thread_format(&database, &thread_id), -1);
+        assert!(database.load_thread(thread_id).await.unwrap().is_none());
+    }
+
+    #[gpui::test]
+    async fn test_delete_threads_fences_every_session(cx: &mut TestAppContext) {
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let first = session_id("bulk-delete-first");
+        let second = session_id("bulk-delete-second");
+        for id in [&first, &second] {
+            database
+                .save_thread(
+                    id.clone(),
+                    make_thread(
+                        "Bulk delete",
+                        Utc.with_ymd_and_hms(2024, 2, 1, 0, 0, 0).unwrap(),
+                    ),
+                    PathList::default(),
+                )
+                .await
+                .unwrap();
+        }
+
+        database.delete_threads().await.unwrap();
+
+        let deleted = database.deleted_thread_ids().await.unwrap();
+        assert!(deleted.contains(&first), "first deletion was not fenced");
+        assert!(deleted.contains(&second), "second deletion was not fenced");
+        for id in [first, second] {
+            let result = database
+                .save_thread(
+                    id.clone(),
+                    make_thread(
+                        "Late bulk save",
+                        Utc.with_ymd_and_hms(2024, 2, 2, 0, 0, 0).unwrap(),
+                    ),
+                    PathList::default(),
+                )
+                .await;
+            assert!(result.is_err(), "late save recreated {id:?}");
+        }
+    }
+
     #[test]
     fn test_subagent_context_defaults_to_none() {
         let json = r#"{
@@ -3032,6 +3388,106 @@ mod tests {
         let remaining = database.list_threads().await.unwrap();
         let remaining_ids: Vec<_> = remaining.iter().map(|thread| thread.id.clone()).collect();
         assert_eq!(remaining_ids, vec![unrelated_id]);
+    }
+
+    #[gpui::test]
+    async fn test_delete_thread_cascade_rolls_back_on_failure(cx: &mut TestAppContext) {
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let parent_id = session_id("parent-thread");
+        let child_id = session_id("child-thread");
+        let grandchild_id = session_id("grandchild-thread");
+
+        let parent = make_thread("Parent", Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap());
+        let mut child = make_thread("Child", Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap());
+        child.subagent_context = Some(crate::SubagentContext {
+            parent_thread_id: parent_id.clone(),
+            depth: 1,
+            outcomes: Vec::new(),
+            approved_delegation: None,
+        });
+        let mut grandchild = make_thread(
+            "Grandchild",
+            Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap(),
+        );
+        grandchild.subagent_context = Some(crate::SubagentContext {
+            parent_thread_id: child_id.clone(),
+            depth: 2,
+            outcomes: Vec::new(),
+            approved_delegation: None,
+        });
+
+        for (id, mut thread) in [
+            (parent_id.clone(), parent),
+            (child_id.clone(), child),
+            (grandchild_id.clone(), grandchild),
+        ] {
+            thread.messages = resume_messages(1);
+            database
+                .save_thread(id, thread, PathList::default())
+                .await
+                .unwrap();
+        }
+        {
+            let connection = database.connection.lock();
+            connection
+                .exec(
+                    "CREATE TRIGGER fail_child_delete BEFORE DELETE ON threads \
+                     WHEN OLD.id = 'child-thread' BEGIN \
+                     SELECT RAISE(ABORT, 'forced child delete failure'); END",
+                )
+                .unwrap()()
+            .unwrap();
+        }
+
+        let error = database.delete_thread(parent_id.clone()).await.unwrap_err();
+        assert!(error.to_string().contains("forced child delete failure"));
+        assert!(
+            database
+                .load_thread(parent_id.clone())
+                .await
+                .unwrap()
+                .is_some(),
+            "the parent delete must roll back"
+        );
+        assert_eq!(message_row_count(&database, &parent_id), 1);
+        assert!(
+            database
+                .load_thread(child_id.clone())
+                .await
+                .unwrap()
+                .is_some(),
+            "the child must remain after the forced failure"
+        );
+        assert!(
+            database
+                .load_thread(grandchild_id.clone())
+                .await
+                .unwrap()
+                .is_some(),
+            "the grandchild must remain after the forced failure"
+        );
+        assert_eq!(message_row_count(&database, &child_id), 1);
+        assert_eq!(message_row_count(&database, &grandchild_id), 1);
+        assert_eq!(
+            database
+                .list_spawn_edges_for_parent(parent_id)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            database
+                .list_spawn_edges_for_parent(child_id)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            database.deleted_thread_ids().await.unwrap().is_empty(),
+            "rolled-back deletions must not leave fences"
+        );
     }
 
     #[gpui::test]
