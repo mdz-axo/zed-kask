@@ -2808,15 +2808,17 @@ mod tests {
     ) {
         let executor = cx.background_executor.clone();
         let mut wakes = futures::stream::repeat(());
-        let started = std::time::Instant::now();
+        let started = executor.now();
         let delay = std::time::Duration::from_millis(10);
         let mut wake_count = 0;
         let outcome = loop {
-            let remaining = delay.saturating_sub(started.elapsed());
+            let remaining = delay.saturating_sub(executor.now().duration_since(started));
             match wait_for_pump(&mut wakes, Some(remaining), |delay| executor.timer(delay)).await {
                 PumpWait::Wake => {
                     wake_count += 1;
-                    assert!(wake_count < 100_000, "retry timer was starved by wakes");
+                    cx.executor()
+                        .advance_clock(std::time::Duration::from_millis(1));
+                    assert!(wake_count < 1_000, "retry timer was starved by wakes");
                 }
                 PumpWait::Retry => break PumpWait::Retry,
                 PumpWait::Closed => panic!("infinite wake stream closed"),
@@ -2824,7 +2826,7 @@ mod tests {
         };
         assert_eq!(outcome, PumpWait::Retry);
         assert!(wake_count > 0, "fixture must exercise ready wakes");
-        assert!(started.elapsed() >= delay);
+        assert!(executor.now().duration_since(started) >= delay);
     }
 
     #[test]
