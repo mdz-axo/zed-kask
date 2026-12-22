@@ -11,7 +11,7 @@
 //! outside the tensor data regions. BF16/F16/F32 sources round-trip
 //! exactly; a quantized source must be dequantized explicitly first.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -316,15 +316,6 @@ pub fn write_decoded_gguf(source: &Path, output: &Path, decoded: &[HfTensor]) ->
         return Err(error);
     }
     Ok(gguf_writer::sha256_file(output)?)
-}
-
-/// The GGUF tensor names a state dict must cover, for a caller that
-/// wants to check coverage before a round trip.
-pub fn gguf_tensor_names(meta: &GgufMeta) -> BTreeSet<String> {
-    meta.tensors
-        .iter()
-        .map(|tensor| tensor.name.clone())
-        .collect()
 }
 
 #[cfg(test)]

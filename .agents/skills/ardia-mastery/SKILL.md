@@ -213,7 +213,9 @@ its own evidence h_mem and operator review.
 
 Every recipe below is **NOT RUN**. Preconditions are part of the recipe, not
 optional commentary. Expected evidence is a falsifier, not a claim about an
-unobserved result.
+unobserved result. An approval for one transport does not authorize the other;
+each executed transport requires an `operations` entry naming that transport
+and its exact command or tool.
 
 ### 1. One-shot public title read — NOT RUN
 
@@ -230,7 +232,8 @@ URL/title return, the call budget, and owned-tab cleanup. No personal session.
 }
 ```
 
-**CLI alternative — NOT RUN:** with the same approval and effective
+**CLI alternative — NOT RUN:** with an approval whose `operations` explicitly
+names the CLI transport and this exact command, and with effective
 `ARDIA_DATA_DIR`, use the canonical binary or verified PATH launcher:
 
 ```sh
@@ -266,7 +269,8 @@ budget, and cleanup of all session-opened tabs.
 }
 ```
 
-**CLI alternative — NOT RUN:** with the same approval and effective
+**CLI alternative — NOT RUN:** with an approval whose `operations` explicitly
+names the CLI transport and this exact command, and with effective
 `ARDIA_DATA_DIR`, use the installed reference composition:
 
 ```sh
