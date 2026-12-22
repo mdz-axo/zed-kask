@@ -18,6 +18,7 @@ members = [
     "crates/ardia-ui",
     "crates/ardia-sync-protocol",
     "crates/ardia-app",
+    "crates/ardia-app-host",
     "crates/ardia-platform",
     "crates/ardia-fs",
     "crates/ardia-sync",
@@ -126,7 +127,22 @@ empty_enum_variants_with_brackets = "deny"
 match_wildcard_for_single_variants = "deny"
 
 [patch."https://github.com/longbridge/gpui-fast"]
+bench_metrics = { path = "../../crates/bench_metrics" }
+collections = { path = "../../crates/collections" }
+derive_refineable = { path = "../../crates/refineable/derive_refineable" }
 gpui = { path = "../../crates/gpui" }
+gpui_macros = { path = "../../crates/gpui_macros" }
 gpui_platform = { path = "../../crates/gpui_platform" }
+gpui_shared_string = { path = "../../crates/gpui_shared_string" }
+gpui_util = { path = "../../crates/gpui_util" }
+gpui_wgpu = { path = "../../crates/gpui_wgpu" }
 http_client = { path = "../../crates/http_client" }
+http_client_tls = { path = "../../crates/http_client_tls" }
+perf = { path = "../../tooling/perf" }
+refineable = { path = "../../crates/refineable" }
 reqwest_client = { path = "../../crates/reqwest_client" }
+scheduler = { path = "../../crates/scheduler" }
+sum_tree = { path = "../../crates/sum_tree" }
+util_macros = { path = "../../crates/util_macros" }
+ztracing = { path = "../../crates/ztracing" }
+ztracing_macro = { path = "../../crates/ztracing_macro" }

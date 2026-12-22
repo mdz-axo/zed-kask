@@ -1,8 +1,8 @@
 ---
 title: "Rattle lessons for agreed outcomes: ACN/WoN and bounded technical evidence"
 audience: [architects, developers, agents, researchers]
-last_updated: 2026-12-19
-version: "1.0.0"
+last_updated: 2026-12-21
+version: "1.0.1"
 status: "Active"
 domain: "Verification / research"
 mds_categories: [domain, trust, lifecycle]
@@ -57,7 +57,7 @@ These are this resumed session's `onto_anchor` returns. They constrain terminolo
 ```mermaid
 flowchart TD
   subgraph D[Documented procedure and trust limits]
-    Author[Author reviews contracts and assumptions]
+    Author[Author reviews contracts]
     Whole[Whole-program verdict]
     Recheck[AnTT and optional dual-kernel recheck]
     Author -->|E1 reviews| Contract[Contracts and specifications]
@@ -67,15 +67,22 @@ flowchart TD
     Code[Source body and ensures clause]
     Spec[AnTT larger definition]
     Needs[Generated needs record interface]
-    Proof[Handwritten proof value]
+    Proof[Tactic-assisted proof value]
     Build[Bazel crate rule]
     Artifact[Checked artifact and dependency metadata]
     Code -->|E2 names| Spec
     Proof -->|E3 inhabits| Needs
     Build -->|E4 collects| Proof
-    Artifact -->|E5 carries| Dependencies[Source hash imports reads axioms]
+    Artifact -->|E5 carries| Dependencies[Whole-artifact metadata]
   end
 ```
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-RATTLE-WON-LEAN-001
+verified_date: 2026-12-21
+verified_against: https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#L3-L5; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#L86-L106; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#L145-L163; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/proving/prover/src/lib.rt#L4-L54; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bootstrap/recheck/README.md#L3-L15; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/docs/core-checker.md#L3-L7; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/docs/core-checker.md#L50-L65; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/separate/a/src/lib.rt#L23-L29; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/separate/a/specs/Lib.antt#L4-L9; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/separate/a/proofs/Lib.antt#L21-L22; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/separate/a/BUILD.bazel#L4-L8; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bazel/rules.bzl#L383-L405; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L18-L52; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L144-L183; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L7046-L7062; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/carried.rs#L4-L36; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/carried.rs#L60-L69; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/carried.rs#L157-L176; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L26-L32; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/carried.rs#L13-L16; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/BY_HAND.md#L1-L3
+status: VERIFIED
+-->
+*Alignment scope: revised static diagram only. Parsing/rendering is **parse unverified** because `mmdc` is unavailable; execution and the whole report are not covered.*
 
 | Edge / code-graph entry | Typed observation and exact source | Limit |
 |---|---|---|
@@ -83,7 +90,7 @@ flowchart TD
 | E2 source → specification | `names` **I**, [`a/src/lib.rt:23–29`][example-code] uses `specs.larger`; [`specs/Lib.antt:4–9`][example-spec] defines it | Actual fixture, not an executed proof. |
 | E3 proof → needs | `inhabits` **I**, [`proofs/Lib.antt:21–22`][example-proof]; compiler-generated record explanation **D**, [GUIDE:145–163][goals] | The generating implementation was not exhaustively traced here. |
 | E4 build → proof files | `collects` **I**, [rules.bzl:383–405][rules-collect]; fixture declares crate `a`, [BUILD:4–8][example-build] | Rules refuse non-AnTT material in proof/lemma folders; not a build result. |
-| E5 checked artifact → dependency metadata | `serializes/describes` **D/I**, [artifact identity and dependency metadata][artifact-head], [144–183][artifact-reads]; mutation-test source [7046–7062][artifact-test] | Test is present, not run; hash consistency is not source meaning or producer authenticity. |
+| E5 whole checked artifact → whole-artifact metadata | `serializes/describes` **D/I**, [artifact identity and dependency metadata][artifact-head], [144–183][artifact-reads]; mutation-test source [7046–7062][artifact-test] | Whole checked artifacts carry source hash/import/read/axiom metadata; carried parts have no source hash and no reads ([carried-part:13–16][carried-part]). Test is present, not run; hash consistency is not source meaning or producer authenticity. |
 | E6 verdict → recheck | `rechecks/assembles` **D**, [recheck README:3–15][recheck] | Conditional, with shared trusted dependencies; not executed. |
 | Prover module boundary | `declares/reexports` **I**, [prover/lib.rt:21–54][prover-modules]; phase contract **D**, [4–15][prover-phases]: contracts → theorem → typing → whole verdict | Phase comments are not execution evidence. |
 | Incremental dependency structure | `hashes visible dependencies` **I**, [carried digest construction][carried-code]; intended selective carrying **D**, [4–36][carried-design] | Its own trust discussion distinguishes consistent items from one current source snapshot, [60–69][carried-limit]. |
@@ -199,6 +206,7 @@ All results below were observed in this resumed session against the baseline plu
 [prover-phases]: https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/proving/prover/src/lib.rt#L4-L15
 [carried-code]: https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/carried.rs#L157-L176
 [carried-design]: https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/carried.rs#L4-L36
+[carried-part]: https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/carried.rs#L13-L16
 [carried-limit]: https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/carried.rs#L60-L69
 [contracts]: https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#L86-L106
 [guarantees]: https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#L9-L17

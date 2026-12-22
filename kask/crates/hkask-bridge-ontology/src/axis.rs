@@ -99,14 +99,9 @@ impl std::fmt::Display for OntologyNamespace {
 /// Every piece of content in hKask exists within the 3-tier ontology
 /// weighting — different ontologies carry different confidence baselines
 /// and information density expectations.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OntologyAnchor {
-    /// Universal 5W1H core — no domain supplement (P5.2 default ground).
-    /// Content anchored only to Who/What/When/Where/Why/How.
-    #[serde(rename = "core")]
-    #[default]
-    Core,
     /// Process axis (PKO) or state axis (DC+BIBO) — dual-axis framework (P5.4).
     /// `concept` is the canonical concept URI, e.g. "pko:StepExecution" or "bibo:Article".
     DualAxis { axis: OntologyAxis, concept: String },
@@ -119,6 +114,15 @@ pub enum OntologyAnchor {
     },
 }
 
+impl Default for OntologyAnchor {
+    fn default() -> Self {
+        Self::DomainSupplement {
+            namespace: OntologyNamespace::Sumo,
+            concept: sumo::ENTITY.to_string(),
+        }
+    }
+}
+
 impl OntologyAnchor {
     /// Return the information density expectation for this ontology tier.
     /// hKask tuning choices (not values derived from any published
@@ -128,7 +132,6 @@ impl OntologyAnchor {
     /// condenser-quality evidence.
     pub fn density_factor(&self) -> f64 {
         match self {
-            OntologyAnchor::Core => 1.0,
             OntologyAnchor::DualAxis { axis, .. } => match axis {
                 OntologyAxis::Pko => 1.0,
                 OntologyAxis::DcBibo => 1.0,
@@ -147,7 +150,6 @@ impl OntologyAnchor {
     /// Which axis of the dual-axis framework this anchor belongs to (P5.4).
     pub fn axis(&self) -> Option<OntologyAxis> {
         match self {
-            OntologyAnchor::Core => None,
             OntologyAnchor::DualAxis { axis, .. } => Some(*axis),
             OntologyAnchor::DomainSupplement { .. } => None,
         }
@@ -156,7 +158,6 @@ impl OntologyAnchor {
     /// Human-readable label for the ontology tier.
     pub fn tier_label(&self) -> &str {
         match self {
-            OntologyAnchor::Core => "5w1h_core",
             OntologyAnchor::DualAxis { .. } => "dual_axis",
             OntologyAnchor::DomainSupplement { .. } => "domain_supplement",
         }
@@ -178,11 +179,11 @@ impl OntologyAnchor {
 ///    (process: how it came to be). Always applicable to artifacts and
 ///    processes.
 /// 3. **Upper ontology** — SUMO: formal categorization (Entity, Process,
-///    Quantity, Proposition) when no domain or axis concept fits.
-/// 4. **Interrogative ground** — the 5W1H core: the guaranteed final rung.
+///    Quantity, Proposition) when no domain or axis concept fits. Its published
+///    Entity concept is the coarse final fallback for term resolution.
 ///
-/// The invariant: **nothing is ever untagged.** SUMO and the 5W1H core
-/// exist precisely so the ladder always terminates on a real anchor.
+/// The invariant: **nothing is ever untagged.** SUMO exists precisely so the
+/// ladder always terminates on a real published anchor.
 /// Skipping rungs to force a fit, or stopping above a rung that fits
 /// (emitting no tag), both violate the ladder.
 ///
@@ -331,15 +332,8 @@ pub fn select_ontology_anchor(domain: &str) -> OntologyAnchor {
             concept: dc_bibo::TEXT.to_string(),
         };
     }
-    // Unknown → SUMO upper ontology (the universal fallback). SUMO provides
-    // formal categorization (Entity, Process, Object, Agent) beyond the bare
-    // 5W1H interrogative ground, so unknown domains get a real ontology anchor
-    // rather than a no-op. The 5W1H core remains the tier for artifacts that
-    // genuinely have no domain hint (the `Core` variant is still reachable
-    // when `domain` is empty).
-    if lower.is_empty() {
-        return OntologyAnchor::Core;
-    }
+    // Unknown or empty domain hint → SUMO upper ontology (the universal
+    // fallback), providing formal categorization rather than a no-op.
     OntologyAnchor::DomainSupplement {
         namespace: OntologyNamespace::Sumo,
         concept: sumo::ENTITY.to_string(),
@@ -411,9 +405,8 @@ mod tests {
     }
 
     /// Pin the fallback ladder (P8.3): anchoring is a scope-broadening walk
-    /// that always terminates on a real anchor — nothing is ever untagged.
-    /// Rung 3 (SUMO) catches unknown non-empty domains; rung 4 (the 5W1H
-    /// core) catches the empty hint.
+    /// that always terminates on a real published anchor — nothing is untagged.
+    /// SUMO catches unknown and empty domain hints.
     #[test]
     fn fallback_ladder_terminates_on_a_real_anchor() {
         // Rung 3 — unknown domain → SUMO upper ontology, not nothing.
@@ -428,7 +421,13 @@ mod tests {
                 "unknown domain '{domain}' must fall to SUMO (rung 3), never untagged"
             );
         }
-        // Rung 4 — no domain hint at all → the 5W1H interrogative core.
-        assert_eq!(select_ontology_anchor(""), OntologyAnchor::Core);
+        // No domain hint uses the same published upper fallback.
+        assert_eq!(
+            select_ontology_anchor(""),
+            OntologyAnchor::DomainSupplement {
+                namespace: OntologyNamespace::Sumo,
+                concept: sumo::ENTITY.to_string(),
+            }
+        );
     }
 }

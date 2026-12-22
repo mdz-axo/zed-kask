@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# CI gate: assert kask/scripts/build/mcp-servers.txt matches the runtime
-# canonical registry BUILT_IN_MCP_SERVERS in
-# kask/crates/kask_bridge/src/mcp_servers.rs, and that both match the set of
-# server crates actually on disk under kask/mcp-servers/.
+# CI gate: assert kask/scripts/build/mcp-servers.txt and
+# kask/scripts/build/mcp-servers-external.txt match the runtime canonical
+# registry BUILT_IN_MCP_SERVERS in kask/crates/kask_bridge/src/mcp_servers.rs.
+# Workspace binaries must also match the server crates on disk under
+# kask/mcp-servers/; external executables are verified on PATH by the installer.
 #
 # Drift between the install/release surface and the runtime registry causes
 # partial installs (missing MCP server binaries) with no compile-time error.
@@ -12,7 +13,8 @@
 # proves those two agree with each other, but says nothing about the tree. A
 # server crate added under kask/mcp-servers/ and wired into neither — or, more
 # realistically, a server REMOVED from both while its directory is left behind
-# as residue — passed silently. Three sets must agree, not two.
+# as residue — passed silently. Workspace list, registry, and disk sets must
+# agree; the external list and registry subset must agree independently.
 #
 # Usage: cd kask && bash scripts/check-mcp-servers.sh
 # Exit codes: 0 = match, 1 = drift detected
@@ -28,6 +30,7 @@ NC='\033[0m'
 # tree; the defaults preserve the production behavior exactly.
 KASK_ROOT="${KASK_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 LIST_FILE="${LIST_FILE:-$KASK_ROOT/scripts/build/mcp-servers.txt}"
+EXTERNAL_LIST_FILE="${EXTERNAL_LIST_FILE:-$KASK_ROOT/scripts/build/mcp-servers-external.txt}"
 REGISTRY_FILE="${REGISTRY_FILE:-$KASK_ROOT/crates/kask_bridge/src/mcp_servers.rs}"
 SERVERS_DIR="${SERVERS_DIR:-$KASK_ROOT/mcp-servers}"
 AST_GREP="$KASK_ROOT/scripts/ast-grep.sh"
@@ -52,6 +55,10 @@ command -v cargo >/dev/null 2>&1 || {
 
 if [ ! -f "$LIST_FILE" ]; then
     echo -e "${RED}[ERROR]${NC} MCP server list not found: $LIST_FILE"
+    exit 1
+fi
+if [ ! -f "$EXTERNAL_LIST_FILE" ]; then
+    echo -e "${RED}[ERROR]${NC} External MCP server list not found: $EXTERNAL_LIST_FILE"
     exit 1
 fi
 if [ ! -e "$REGISTRY_FILE" ]; then
@@ -83,6 +90,9 @@ fi
 list_names=$(grep -vE '^[[:space:]]*#|^[[:space:]]*$' "$LIST_FILE" \
     | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
     | sort || true)
+external_list_names=$(grep -vE '^[[:space:]]*#|^[[:space:]]*$' "$EXTERNAL_LIST_FILE" \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+    | sort || true)
 
 # Extract binary names from concrete BuiltinMcpServer struct literals. The
 # Rust AST excludes comment/string decoys that a textual `binary:` grep reads
@@ -105,17 +115,21 @@ if ! registry_literals=$(jq -r '.metaVariables.single.BINARY.text' "$registry_js
     exit 1
 fi
 registry_names=""
+external_registry_names=""
 while IFS= read -r literal; do
     [ -n "$literal" ] || continue
     if [[ "$literal" =~ ^\"(hkask-mcp-[a-z0-9_-]+)\"$ ]]; then
         registry_names+="${BASH_REMATCH[1]}"$'\n'
+    elif [[ "$literal" =~ ^\"([a-z0-9][a-z0-9_-]*)\"$ ]]; then
+        external_registry_names+="${BASH_REMATCH[1]}"$'\n'
     else
         echo -e "${RED}[ERROR]${NC} Invalid MCP server binary in $REGISTRY_FILE: $literal"
-        echo "  Every canonical entry must use an hkask-mcp-* string literal."
+        echo "  Use an hkask-mcp-* workspace binary or a lowercase external binary literal."
         exit 1
     fi
 done <<< "$registry_literals"
 registry_names=$(printf '%s' "$registry_names" | sort)
+external_registry_names=$(printf '%s' "$external_registry_names" | sort)
 
 if [ -z "$list_names" ] || [ -z "$registry_names" ]; then
     echo -e "${RED}[ERROR]${NC} One or both lists are empty."
@@ -128,12 +142,12 @@ fi
 
 # Reject duplicate declarations before comparing the three inventories. A
 # set-only comparison cannot distinguish one registration from two.
-list_duplicates=$(printf '%s\n' "$list_names" | uniq -d)
-registry_duplicates=$(printf '%s\n' "$registry_names" | uniq -d)
+list_duplicates=$(printf '%s\n' "$list_names" "$external_list_names" | sed '/^$/d' | sort | uniq -d)
+registry_duplicates=$(printf '%s\n' "$registry_names" "$external_registry_names" | sed '/^$/d' | sort | uniq -d)
 if [ -n "$list_duplicates" ] || [ -n "$registry_duplicates" ]; then
     echo -e "${RED}[ERROR]${NC} Duplicate MCP server declarations found."
     if [ -n "$list_duplicates" ]; then
-        echo "  duplicated in $LIST_FILE:"
+        echo "  duplicated in installer lists ($LIST_FILE, $EXTERNAL_LIST_FILE):"
         sed 's/^/    /' <<< "$list_duplicates"
     fi
     if [ -n "$registry_duplicates" ]; then
@@ -153,6 +167,21 @@ else
     echo ""
     echo "Fix: edit $LIST_FILE to match BUILT_IN_MCP_SERVERS in $REGISTRY_FILE"
     exit 1
+fi
+
+# External built-ins reconcile against their own installer inventory. They are
+# deliberately excluded from the Cargo-package disk leg below.
+if [ -n "$external_list_names$external_registry_names" ]; then
+    if diff_output=$(diff <(echo "$external_list_names") <(echo "$external_registry_names")); then
+        count=$(echo "$external_list_names" | wc -l)
+        echo -e "${GREEN}[OK]${NC} $EXTERNAL_LIST_FILE matches external BUILT_IN_MCP_SERVERS entries ($count servers)"
+    else
+        echo -e "${RED}[ERROR]${NC} Drift between $EXTERNAL_LIST_FILE and external BUILT_IN_MCP_SERVERS entries:"
+        sed 's/^/    /' <<< "$diff_output"
+        echo ""
+        echo "Fix: edit $EXTERNAL_LIST_FILE to match the external entries in $REGISTRY_FILE"
+        exit 1
+    fi
 fi
 
 # Guard: BUILTIN_SERVERS must not be re-introduced in its old location.

@@ -1475,6 +1475,31 @@ impl AppCoordinator {
         std::mem::take(&mut *self.effects.lock())
     }
 
+    fn take_shell_effect(
+        &self,
+        predicate: impl FnMut(&ShellEffect) -> bool,
+    ) -> Option<ShellEffect> {
+        let mut effects = self.effects.lock();
+        let index = effects.iter().position(predicate)?;
+        Some(effects.remove(index))
+    }
+
+    /// Takes a pending quit request while leaving unrelated effects queued in order.
+    pub fn take_quit_effect(&self) -> bool {
+        self.take_shell_effect(|effect| *effect == ShellEffect::Quit)
+            .is_some()
+    }
+
+    /// Takes a download-quit confirmation while preserving all other effects.
+    pub fn take_quit_downloads_effect(&self) -> Option<(u32, u64)> {
+        match self.take_shell_effect(|effect| {
+            matches!(effect, ShellEffect::ConfirmQuitWithDownloads { .. })
+        })? {
+            ShellEffect::ConfirmQuitWithDownloads { count, attempt } => Some((count, attempt)),
+            _ => None,
+        }
+    }
+
     /// Takes only requests that open or focus the native settings window.
     ///
     /// Unrelated effects remain queued in their original order.

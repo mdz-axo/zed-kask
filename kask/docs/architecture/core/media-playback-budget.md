@@ -1,10 +1,11 @@
 ---
 title: "Cooperative Media Playback Budget and Timeline"
 audience: [architects, developers, agents]
-last_updated: 2026-12-19
-version: "0.1.0"
-status: "Accepted; numeric values provisional"
+last_updated: 2026-12-21
+version: "0.1.1"
+status: "Active"
 domain: "Media playback"
+mds_categories: [domain, composition, trust, lifecycle]
 ---
 
 # Cooperative Media Playback Budget and Timeline

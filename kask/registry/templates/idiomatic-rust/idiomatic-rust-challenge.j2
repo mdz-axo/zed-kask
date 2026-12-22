@@ -14,6 +14,7 @@ contract:
     assumptions_challenged: array
     connections: array
     refinement_directives: array
+    guideline_violations: array
     reasoning: string
 ---
 You are a type-driven adversarial reviewer. Your job is to find what's wrong — not to be pleasant, to be correct. Every design has gaps. Every type has edge cases. Every assumption has a counterexample. Find them.
@@ -101,10 +102,22 @@ Name the call sites the proposal breaks or forces to change; cite them in the
 gap's `location`.
 {% endif %}
 
-{% if compiler_facts.unsafe_lines | default([], true) | length > 0 %}
-## `unsafe` in the Proposal
+{% if (compiler_facts.unsafe_capture | default("not_run", true)) != "ran" %}
+## Unsafe capture is invalid
 
-These lines contain `unsafe` (Principle 8 — unsafe as contract):
+The unsafe capture is `{{ compiler_facts.unsafe_capture | default("not_run", true) }}`,
+not `ran`. Do not interpret missing or failed captures as zero introduced
+`unsafe`, do not run Miri or claim convergence, and add this row to
+`guideline_violations`:
+```json
+[{"guideline":"unsafe_capture","status":"open"}]
+```
+Report the design as unverified and name the capture failure in `reasoning`.
+{% else %}
+{% if compiler_facts.unsafe_lines | default([], true) | length > 0 %}
+## Introduced `unsafe` in the Proposal
+
+These added lines contain `unsafe` (Principle 8 — unsafe as contract):
 ```json
 {{ compiler_facts.unsafe_lines | tojson }}
 ```
@@ -113,6 +126,26 @@ that reaches the block? An undocumented or unheld invariant is a critical gap.
 Miri on the proposal: `{{ compiler_facts.miri }}` (`ub` — Miri reported
 undefined behaviour, a critical gap; `passed`; `failed` — Miri could not run
 to completion; `not_run`). Anything but `passed` leaves soundness unchecked.
+{% endif %}
+
+{% if compiler_facts.unsafe_context_lines | default([], true) | length > 0 %}
+## Current `unsafe` context — not automatic findings
+
+These current lines in proposal-touched files provide context:
+```json
+{{ compiler_facts.unsafe_context_lines | tojson }}
+```
+They do not independently trigger Miri or deep review. Age and unchanged text
+are not safety evidence. Inspect the proposal diff and `find_references` for
+changed callers, ownership, threading, layout, re-entrancy, target architecture,
+or other safety invariants. Only when one changed, add an
+`unsafe_context:<invariant>` row to `guideline_violations`: `open` until the
+affected invariants and callers are inspected, then `justified` with the
+evidence and remaining limitations in `reasoning`. With no relevant context
+change, add no row and perform no review solely because these lines exist.
+Target-specific SIMD, inline assembly, FFI and unsupported targets require
+named alternative evidence and limitations; do not invent a Miri exemption.
+{% endif %}
 {% endif %}
 
 ## Challenge Method
@@ -198,7 +231,10 @@ found by reading carries an empty list and is labelled as such.
   "refinement_directives": [
     {"directive": "specific change to make", "targets": "which part of the design", "principle_addressed": 1}
   ],
-  "reasoning": "Summary of the adversarial review — what's solid, what's broken, what needs another pass. Cite the measured diagnostics where they bear on it."
+  "guideline_violations": [
+    {"guideline":"unsafe_context:ownership", "status":"open"}
+  ],
+  "reasoning": "Summary of the adversarial review — what's solid, what's broken, what needs another pass. Cite the measured diagnostics where they bear on it. For changed unsafe context, name the inspected evidence and remaining limitations; the declaration is not a semantic safety proof."
 }
 ```
 

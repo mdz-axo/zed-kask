@@ -592,21 +592,22 @@ install_binaries() {
 
     # Stamp build provenance beside the installed binaries so live debugging
     # can tell which commit, upstream base, and profile produced $BIN_DIR.
-    if [ "$HKASK_BINARY_MODE" = "true" ] && [ -f "$workspace_root/.zed-kask-build-info" ]; then
-        cp "$workspace_root/.zed-kask-build-info" "$BIN_DIR/.zed-kask-build-info"
-        return 0
-    fi
     local git_sha upstream_base build_ver
-    git_sha=$(git -C "$workspace_root" rev-parse --short HEAD 2>/dev/null || echo "unknown")
-    upstream_base=$(git -C "$workspace_root" merge-base HEAD upstream/main 2>/dev/null | cut -c1-10 || echo "unknown")
-    build_ver=$(awk -F'"' '/^version *=* "/{print $2; exit}' "$workspace_root/Cargo.toml" 2>/dev/null || echo "unknown")
-    cat > "$BIN_DIR/.zed-kask-build-info" <<EOF
+    if [ "$HKASK_BINARY_MODE" = "true" ] && [ -f "$workspace_root/.zed-kask-build-info" ]; then
+        cp "$workspace_root/.zed-kask-build-info" "$BIN_DIR/.zed-kask-build-info" || return 1
+    else
+        git_sha=$(git -C "$workspace_root" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+        upstream_base=$(git -C "$workspace_root" merge-base HEAD upstream/main 2>/dev/null | cut -c1-10 || echo "unknown")
+        build_ver=$(awk -F'"' '/^version *=* "/{print $2; exit}' "$workspace_root/Cargo.toml" 2>/dev/null || echo "unknown")
+        cat > "$BIN_DIR/.zed-kask-build-info" <<EOF
 commit=$git_sha
 upstream_base=$upstream_base
 version=$build_ver
 profile=${HKASK_BUILD_TYPE:-release}
 built_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
+    fi
+    record_installed_binaries
 }
 
 # release_channel — the release channel the source tree carries
@@ -893,6 +894,7 @@ verify_installation() {
     if [ "$mcp_count" -ne "${#MCP_SERVERS[@]}" ]; then
         return 1
     fi
+    verify_external_mcp_servers "installed" || return 1
 
     local elan_home="${ELAN_HOME:-$HOME/.elan}"
     if [ ! -x "$elan_home/bin/lake" ]; then
@@ -1018,6 +1020,15 @@ Options:
     --ardia-engine      Download and verify the pinned Ardia browser engine only
                         (also provisioned by normal installation) into HKASK_ARDIA_ENGINE_DIR or
                         ~/.cache/zed-kask/ardia-engine. No sudo.
+    --ardia-cli         Download, verify, and stage only Ardia's official Command Line
+                        plugin and its default-enable request in the embedded profile for
+                        canonical activation at editor startup (also provisioned by normal
+                        installation). Restart the editor after staging. The ardia launcher
+                        must be on PATH. Canonical activation, program linking, and the MCP
+                        handshake are NOT RUN by the installer.
+    --ardia-data-dir DIR Embedded Ardia profile directory (default: \$XDG_DATA_HOME/zed-kask/ardia-browser
+                        or \$HOME/.local/share/zed-kask/ardia-browser). Relative values always resolve
+                        under the default data root; with --user-data-dir, use an absolute profile here.
     --install-dir DIR   Install to custom directory (default: \$HOME/.local)
     --help              Show this help message
 
@@ -1045,6 +1056,13 @@ Environment Variables:
                           the frozen rolling corpus-<id> tag)
     HKASK_CORPUS_LOCK_TIMEOUT Seconds to wait for another corpus publisher
                           (default: 3600; 0 fails immediately)
+    HKASK_ARDIA_DATA_DIR Embedded Ardia browser profile directory (default: the zed-kask data
+                          directory plus /ardia-browser; shared by installer, host, and MCP;
+                          relative values always resolve under the default data root)
+    HKASK_ARDIA_CLI_URL  Offline mirror for the catalog-pinned Command Line plugin archive
+                          (default: the pinned GitHub release; file:// is supported; bytes must
+                          match the bundled catalog SHA-256; custom version/SHA overrides are refused)
+    HKASK_ARDIA_CLI_LOCK_TIMEOUT Seconds to wait for another CLI installer (default: 120)
 
 Runtime tools for full media/PDF functionality (not installed automatically):
     ffmpeg ffprobe pdftotext pdftoppm pdfimages
@@ -1068,6 +1086,10 @@ Examples:
 
     # Uninstall with config
     HKASK_REMOVE_CONFIG=true bash install.sh --uninstall
+
+    # Stage only Ardia's official Command Line plugin and its default-enable request;
+    # restart the editor for canonical activation and program link; MCP handshake NOT RUN
+    bash kask/scripts/build/install.sh --ardia-cli
 
 EOF
 }
@@ -1180,6 +1202,18 @@ main() {
                 action="ardia-engine"
                 shift
                 ;;
+            --ardia-cli)
+                action="ardia-cli"
+                shift
+                ;;
+            --ardia-data-dir)
+                if [ $# -lt 2 ]; then
+                    log_error "--ardia-data-dir requires a directory argument"
+                    exit 1
+                fi
+                export HKASK_ARDIA_DATA_DIR="$2"
+                shift 2
+                ;;
             --ardia-engine-dir)
                 if [ $# -lt 2 ]; then
                     log_error "--ardia-engine-dir requires a directory argument"
@@ -1278,7 +1312,16 @@ main() {
         BIN_DIR="${INSTALL_DIR}/bin"
     fi
 
-    if [ "$HKASK_BINARY_MODE" = "true" ]; then
+    if [ "$action" = "install" ]; then
+        if [ -z "${HKASK_ARDIA_DATA_DIR:-}" ]; then
+            HKASK_ARDIA_DATA_DIR=$(ardia_embedded_data_dir)
+        fi
+        export HKASK_ARDIA_DATA_DIR
+    fi
+
+    if [ "$action" = "ardia-cli" ]; then
+        print_banner "Ardia Command Line Plugin Installer"
+    elif [ "$HKASK_BINARY_MODE" = "true" ]; then
         print_banner "Binary Release Installer"
     else
         print_banner "Source Build Installer"
@@ -1287,6 +1330,9 @@ main() {
     case "$action" in
         ardia-engine)
             install_ardia_engine "$ardia_engine_dir"
+            ;;
+        ardia-cli)
+            install_ardia_command_line && verify_external_mcp_servers "installed"
             ;;
         install)
             log "Starting hKask installation..."
@@ -1324,6 +1370,8 @@ main() {
 
             install_lean_toolchain
             install_binaries
+            install_ardia_command_line || exit 1
+            verify_external_mcp_servers "required" || exit 1
             install_icon
             install_desktop_entry
             setup_environment

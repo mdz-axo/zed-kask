@@ -1,6 +1,6 @@
 ---
 name: grill-me
-description: "Socratic interrogation skill. Tests deep understanding through escalating difficulty (Recall → Mechanism → Rationale → Edge Cases → Synthesis), of a human learner or of an AI agent's own work by a separate examiner. Probes gaps, challenges assumptions, produces gap analysis."
+description: "Socratic interrogation skill. Tests deep understanding through escalating difficulty (Recall → Mechanism → Rationale → Edge Cases → Synthesis), defaulting to an AI agent's own work examined separately, or to a human learner only when explicitly requested. Probes gaps, challenges assumptions, produces gap analysis."
 audience: user
 ---
 
@@ -10,7 +10,7 @@ audience: user
 
 Paul & Elder, *The Art of Socratic Questioning* (2006), anchors questioning (`derived:socratic_method`). The five-level ladder is a local adaptation of Bloom (1956) / Krathwohl (2002, doi:10.1207/s15430421tip4104_2), not the revised taxonomy's six categories. Vygotsky (1978) anchors adaptive scaffolding (`derived:zone_of_proximal_development`). The 80%/40% thresholds, three-failure retirement, five-batch bound, two-regrade bound and the examiner-separation rule for an AI respondent are project rules, not published-model clauses. Carrier retrieval is not proof of primary-book inclusion or complete fidelity.
 
-**Initial condition:** topic, respondent (`human` or `agent`), empty question bank and answer ledger, round/level 1, calibrate mode. **Target condition:** level-5 completion or batch 5, then an evidence-linked assessment; unanswered areas are Unassessed. On invalid data repair once and recheck, then report the gap. A repair/regrade never resets the bound.
+**Initial condition:** topic, respondent (`agent` by default, or `human` when explicitly requested), empty question bank and answer ledger, round/level 1, calibrate mode. **Target condition:** level-5 completion or batch 5, then an evidence-linked assessment; unanswered areas are Unassessed. On invalid data repair once and recheck, then report the gap. A repair/regrade never resets the bound.
 
 ## D/P labelling
 
@@ -18,19 +18,24 @@ Drafting, grading and recommendations are P, open to respondent/operator challen
 
 ## When to Use
 
-- Test a person's existing understanding, calibrate a baseline, or expose assumptions through progressively harder questions.
-- Examine an AI agent's understanding of its own plan, estimate, finding or change before it is relied on — the interactive form of the self-challenge other skills ask for.
+- Examine an AI agent's understanding of its own plan, estimate, finding or change before it is relied on — the default use, and the interactive form of the self-challenge other skills ask for.
+- Test a person's existing understanding, calibrate a baseline, or expose assumptions through progressively harder questions only when the operator explicitly requests a human-learner evaluation or a product-manager functional review.
 
 ## When NOT to Use
 
 - Teaching new material; use another method. Code review belongs to `code-review`; eliminating hypotheses by test belongs to `falsifiability`.
+- Asking the operator to choose technical seams, mechanisms, executors or validation machinery. Those are resolved by the Curator/model from code, runs and other evidence.
 
-## The respondent
+## The respondent and question routing
 
-- **`human`** — a person answers in the conversation. Wait for each batch; a skip or hint is not an answer.
+The default respondent is **`agent`**: the Curator/model work under examination, or a dialog between them — not the operator. A **`human`** respondent is used only when the operator explicitly requests evaluation of a human learner or a product-manager functional review.
+
+The operator remains product manager for functional requirements, capabilities, UX advocacy, acceptable risk, priorities and human-in-the-loop consent. Functional/capability/UX/risk questions go to the operator with a recommendation and trade-offs. The Curator/model owns technical implementation choices and resolves technical questions with evidence rather than delegating them to the operator by default. Human acceptance of the functional outcome remains separate from the examination.
+
 - **`agent`** — an AI agent answers about work it produced. Two rules apply, and the update filter enforces the second:
   1. **The examiner is not the respondent.** The session that produced the work does not draft the questions or grade the answers. Run the examiner as a separate session with `spawn_agent`, giving it this skill's name, the topic, the work under examination and the sources it rests on — not the producing session's reasoning. The producing session answers; the examiner asks, grades and assesses. Where no separate session can be spawned, one session plays both roles and the assessment must say `examiner: same_session` — a self-check, not an examination (the party being examined cannot be its own sole examiner).
   2. **Every answer cites evidence.** Each answer carries `evidence`: one or more locators the examiner can open — `path:line`, a tool result, a quoted source passage. An answer with no evidence is refused. Grade against the cited evidence, not against how fluent the answer is: an answer whose evidence does not show what it claims is a Gap, however plausible it reads.
+- **`human`** — a person answers in the conversation only for the explicit purposes above. Wait for each batch; a skip or hint is not an answer.
 
 ## Instructions
 
@@ -41,20 +46,20 @@ Drafting, grading and recommendations are P, open to respondent/operator challen
 5. Use the returned `direction`, `next_level`, `next_round` and `next_mode` before asking again; carry `regrades_used` forward. Calibration requires actual graded answers and a proposed level 1–5; it seeds the first interrogate level without an extra escalation. Preserve that initial `calibrated_level` for final comparison. `await_grades` → grade; `stop: true` → assess; otherwise ask the next batch at the returned level, round and mode — at most five batches including calibration. The two never coincide: `stop` is false while any answer in the batch is ungraded, so batch 5 is graded before it is assessed. Regrades alone neither advance the batch nor ask questions. Zero answers holds, but batch 5 still stops.
 6. Run **Assessment skeleton** on the exact bank/ledger, then render `grill-me/grill-me-assess` with its result as `areas`, the ledger and the initial calibrated level. Execute synthesis, then run **Final evidence** on its summary. This checks references/coverage, not semantic wisdom. Deliver the assessment and prioritized recommendations, with unresolved limitations visible; for an `agent` respondent state whether the examiner was a separate session.
 
-Copyable round context (JSON-encode the outer `render_template.context`; keep inner arrays structured):
+Copyable round context (JSON-encode the outer `render_template.context`; keep inner arrays structured). The default is `agent`; change it to `human` only for an explicitly requested human/functional review:
 ```json
-{"topic":"<topic>","respondent":"human","phase":"ask","mode":"calibrate","current_level":1,"round_number":1,"question_bank":[],"answer_ids":[],"feedback":{"answers":[],"direction":"hold","retired_ids":[],"stop":false}}
+{"topic":"<topic>","respondent":"agent","phase":"ask","mode":"calibrate","current_level":1,"round_number":1,"question_bank":[],"answer_ids":[],"feedback":{"answers":[],"direction":"hold","retired_ids":[],"stop":false}}
 ```
 For grade, change phase and pass the exact selected IDs with actual feedback. For subsequent ask, use that feedback and the returned level, round and mode with `answer_ids:[]`. Do not maintain a second running assessment. Final context:
 ```json
-{"topic":"<topic>","respondent":"human","areas":[],"question_bank":[],"answers":[],"calibrated_level":null}
+{"topic":"<topic>","respondent":"agent","areas":[],"question_bank":[],"answers":[],"calibrated_level":null}
 ```
 
 ### Feedback/update
 
 Input shape (substitute current records). One call does one thing: append (`new_answers` non-empty), grade (`answer_ids` and `evaluations` non-empty), or query (all three empty).
 ```json
-{"question_bank":[],"answers":[],"new_answers":[],"answer_ids":[],"evaluations":[],"level":1,"round":1,"mode":"calibrate","calibrated_level":null,"respondent":"human","regrades_used":0}
+{"question_bank":[],"answers":[],"new_answers":[],"answer_ids":[],"evaluations":[],"level":1,"round":1,"mode":"calibrate","calibrated_level":null,"respondent":"agent","regrades_used":0}
 ```
 Each `new_answers` entry is `{"question_id":<bank id>,"text":"<the answer>","evidence":["<locator>"]}`; `evidence` may be `[]` for a `human` respondent. Execute this filter with `jq -ce` on that JSON. Only its output replaces state. It rejects missing/duplicate/unknown grade identities, a second answer to one question in the same round, an `agent` answer without evidence, and a third regrade; current grades are overwritten in place while `failed` can only become true.
 ```jq
@@ -171,9 +176,12 @@ and all(.summary[]; . as $r |
 
 The native renderer tests run these exact authored jq filters, not translated formulas: `bash kask/scripts/cargo-test-nonzero.sh -p agent --lib grill_`. Cover appended answers and their assigned IDs, regrades versus distinct failures, the two-regrade bound, latest-grade changes, threshold/batch boundaries and the returned round and mode, bad/missing IDs, an `agent` answer without evidence, legal/retired retries, explanation coverage, the area skeleton and Unassessed evidence. These are computation/handoff checks, not a study of whether examination improves a learner or an agent.
 
+Role-routing regression example: for a model-toggle analysis, the agent resolves watch/refresh/state-transition mechanics itself. Only the choice between automatic default-model restoration and explicit model selection goes to the operator as a functional UX decision, with a recommendation. Render one agent-respondent technical case and one explicitly requested human product-manager functional case; any technical mechanism question directed to the operator is a falsifier.
+
 ## Constraints
 
 - A regrade never creates an answer or resets its failed flag, ID or batch count; at most two regrades per session.
 - Grade before asking again; deliver only admitted questions/explanations and evidence-linked final ratings.
 - An `agent` respondent's answer without evidence is not an answer. A same-session examination is reported as a self-check.
-- Keep human judgment over semantic grades and recommendations. Do not recreate removed event histories, shadow summaries or general-purpose validators.
+- Do not direct technical mechanism questions to the operator by default. Functional/capability/UX/risk questions include a recommendation and leave the decision with the operator.
+- Keep human acceptance of functional outcomes separate from agent examination and evidence assessment. Do not recreate removed event histories, shadow summaries or general-purpose validators.

@@ -1,8 +1,8 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-18
-version: "3.1.0"
+last_updated: 2026-12-21
+version: "3.1.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -25,12 +25,12 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Skills | **69 skills / 10 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
 | Prompt templates | **259 `.j2` / 63 namespaces** | `kask/registry/templates/` |
 | Diataxis sets | **16 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
-| Diagram records | **78 current records / 78 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
+| Diagram records | **80 current records / 80 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
 | Derived ontology registry | **333 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (333 top-level entries; the `v0.42.3` tag has 326, so the corpus must be re-synced before re-cutting the release) |
 | D-seam register | **D1–D144: 96 active + 14 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md) |
 
-**Corpus size (measured 2026-12-19):** 72 files total under `find kask/docs -type f | wc -l` — 71 Markdown documents plus the live `principle-constraints.yaml` inventory, two above the 70-file working target and under the fewer-than-80 cap.
+**Corpus size (measured 2026-12-21):** 72 files total under `find kask/docs -type f | wc -l` — 71 Markdown documents plus the live `principle-constraints.yaml` inventory, two above the 70-file working target and under the fewer-than-80 cap.
 `principle-constraints.yaml` is a live governance inventory consumed by
 `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 Counts are current-state claims: re-run the named source or gate before
@@ -53,13 +53,12 @@ completed or stale plans are removed, with git history as the archive.
 | [`architecture/repair-program.md`](architecture/repair-program.md) | **Active, partially implemented repair program.** Current finding dispositions, open work, and completion evidence for core/MCP repair and editor responsiveness. |
 | [`plans/experimentation-mcp-capability-refactor-2026-12-09.md`](plans/experimentation-mcp-capability-refactor-2026-12-09.md) | **Proposed, blocked Slice M.** The registry recomposition is implemented; executor math parity awaits a real executor target. |
 | [`plans/nostr-kanban-phase-2-2026-12-16.md`](plans/nostr-kanban-phase-2-2026-12-16.md) | **Proposed Phase 2.** Multi-author sync, governance firewall, multiplexed watcher, and tracker cards. Phase 1 is implemented and documented in the current server references. |
-| [`plans/ardia-browser-agent-integration-2026-12-18.md`](plans/ardia-browser-agent-integration-2026-12-18.md) | **Proposed Option A, GATES open.** Native foreground browser-port findings, approved boundaries, evidence owners and corrected-plan handoff; implementation and browser capability remain unauthorized. |
 
 ## Architecture
 
 | Document | Description |
 | --- | --- |
-| [`zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) | **Canonical architecture** — composition root, current crate inventory, 12-server load set, and §15 private-inference/memory-privacy contract. |
+| [`zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) | **Canonical architecture** — composition root, current crate inventory, 13-built-in load set (12 workspace packages plus external Ardia), and §15 private-inference/memory-privacy contract. |
 | [`standardized-artifact-storage.md`](architecture/standardized-artifact-storage.md) | **D28** — canonical path layout for persistent Kask databases (`data_dir`) and visible artifacts (`artifacts_dir`). |
 | [`memory-system-specification.md`](architecture/memory-system-specification.md) | Dual-lane `curator.db` + `curator-private.db`, INT8 vector schema, ingestion, recall, consolidation, decay, hygiene, and sovereignty. |
 | [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system and skill registry** — prompt surfaces, skill anatomy and injection, composition, the 69-skill registry, 259 templates, and compact-Curator verification. |
@@ -71,7 +70,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`core/magna-carta.md`](architecture/core/magna-carta.md) | Four sovereignty principles and their `principle-constraints.yaml` enforcement ledger. |
 | [`core/magnifica-humanitas.md`](architecture/core/magnifica-humanitas.md) | Values charter grounding P1–P12 in human dignity. |
 | [`core/co-research-environment.md`](architecture/core/co-research-environment.md) | Thesis charter: identity, anatomy, lineage, and the collaboration test. |
-| [`core/MDS.md`](architecture/core/MDS.md) | Five-category taxonomy, composition crates, and the 12-server registry. |
+| [`core/MDS.md`](architecture/core/MDS.md) | Five-category taxonomy, composition crates, and the 13-built-in registry (12 workspace packages plus external Ardia). |
 | [`DOCUMENTATION_STANDARDS.md`](architecture/DOCUMENTATION_STANDARDS.md) | Metadata, lifecycle, Mermaid alignment, citation, condensation, and writing standards. |
 
 ## Reference
@@ -109,7 +108,7 @@ completed or stale plans are removed, with git history as the archive.
 
 | Document | Description |
 | --- | --- |
-| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 78 records / 78 unique IDs: 16 in the two consolidated diagram files and 62 inline. |
+| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 80 records / 80 unique IDs: 16 in the two consolidated diagram files and 64 inline. |
 | [`diagrams/architecture.md`](diagrams/architecture.md) | Cross-cutting architecture, ontology, credential, skill/MCP/Lisp, learning-loop, and MCP-dispatch diagrams. |
 | [`diagrams/ui-widgets.md`](diagrams/ui-widgets.md) | Native UI-widget structures plus task, move-controller, and goal-lifecycle state diagrams. |
 
@@ -165,12 +164,12 @@ seam register.
 
 ## Verification gate
 
-**Current pass:** docs gates re-run on the 2026-12-19 tree; peer remediation is validated and the count gate passes. Remaining warnings and citation drift are listed below. Required checks:
+**Current pass:** docs gates re-run on the 2026-12-21 tree; peer remediation is validated and the count gate passes. Remaining warnings and citation drift are listed below. Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 72 (71 Markdown + 1 live `principle-constraints.yaml`), two above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-19 with the Option A Ardia plan and both untracked Rattle research reports present
-- [x] frontmatter (71 files), citation sweep (1731 resolved, 0 rotted; 2 line-drift and 35 ambiguous-name warnings elsewhere), citation anchors (research-scoped: 1 annotated matched, 11 unannotated grandfathered)
-- [ ] citation drift — 4 pre-existing `@sym` mismatches for `filter_config_env_for_server` in `kask/crates/kask_bridge/src/mcp_servers/env.rs`; re-anchor separately from this test-harness change
-- [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 78 implementation fences = 78 records = 78 index rows
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 72 (71 Markdown + 1 live `principle-constraints.yaml`), two above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-21 with the Option A Ardia plan and both Rattle research reports present
+- [x] frontmatter (71 files), citation sweep (1719 resolved, 0 rotted; 1 line-drift and 35 ambiguous-name warnings elsewhere), citation anchors (128 annotated matched; 219 unannotated grandfathered)
+- [x] citation drift — 0 @sym mismatches; 259 shifted-region and 36 ambiguous-name warnings remain (measured 2026-12-21)
+- [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 80 implementation fences = 80 records = 80 index rows
 - [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 servers, 0 failed
 - [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — 110 live seams; 96 active + 14 removal records, 34 retired
 - [ ] per-server `tool_surface_pin!` tests and the canonical validation entry points (Phase 2)

@@ -456,7 +456,7 @@ license = "Apache-2.0"
         assert!(policy.backend.generation.is_some());
         assert_eq!(policy.workspaces.len(), 4);
         assert!(policy.excluded_workspaces.is_empty());
-        assert_eq!(policy.third_party.len(), 32);
+        assert_eq!(policy.third_party.len(), 33);
     }
 
     #[test]

@@ -148,7 +148,7 @@ const DEFAULT_MAX_CONSECUTIVE_HEALTH_FAILURES: u32 = 3;
 /// callers run on the tokio runtime (the health supervisor's startup worker,
 /// the `Tokio::spawn` launch and settings-restart paths), but the on-demand
 /// reconnect (`call_tool_inner → try_reconnect`) is polled by whoever awaits
-/// `ToolPort::invoke` — and a caller on a reactor-less executor (the GPUI
+/// `McpRuntime::invoke` — and a caller on a reactor-less executor (the GPUI
 /// foreground or background thread pool) panics with "there is no reactor
 /// running", crashing the whole editor. Observed live 2026-08-31: a
 /// scenarios-server transport loss took zed-kask down on thread 'main'.
@@ -161,7 +161,7 @@ const DEFAULT_MAX_CONSECUTIVE_HEALTH_FAILURES: u32 = 3;
 static SPAWN_RUNTIME: ProcessGlobal<tokio::runtime::Handle> = ProcessGlobal::new();
 
 /// Wire the tokio runtime that off-runtime reconnects spawn onto.
-/// See [`SPAWN_RUNTIME`]. Re-settable; a second call replaces the first.
+/// See `SPAWN_RUNTIME`. Re-settable; a second call replaces the first.
 pub fn set_spawn_runtime(handle: tokio::runtime::Handle) {
     SPAWN_RUNTIME.set(Some(handle));
 }
@@ -384,10 +384,18 @@ pub(crate) const PASSTHROUGH_ENV_VARS: &[&str] = &[
     "DISPLAY",
 ];
 
-/// Grace window between SIGTERM and SIGKILL on Unix process-group teardown.
+/// Grace window between SIGTERM and SIGKILL on Unix process-group teardown,
+/// and the minimum interval between repeated group SIGKILL attempts.
 /// `stop_children` cancels all managed children concurrently before awaiting,
-/// so worst-case `on_app_quit` (D51) latency is bounded by one grace window.
+/// so their grace windows overlap.
 const DEFAULT_SHUTDOWN_KILL_GRACE: Duration = Duration::from_millis(500);
+/// Bound for each direct-child wait attempt; the owner retries without dropping the child.
+const DEFAULT_SHUTDOWN_REAP_TIMEOUT: Duration = Duration::from_secs(2);
+/// Bound for the caller's complete shutdown wait. Owner tasks keep reaping
+/// after this deadline and remain registered until they finish.
+const DEFAULT_SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(unix)]
+const PROCESS_GROUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Bounded ring buffer of redacted child stderr lines for startup diagnostics.
 #[derive(Clone, Default)]
@@ -471,44 +479,271 @@ fn redact_secrets(text: &str) -> String {
 }
 
 #[cfg(unix)]
-fn send_signal_to_pgid(pid: i32, sig: nix::sys::signal::Signal) {
+fn send_signal_to_pgid(pid: i32, sig: nix::sys::signal::Signal) -> std::io::Result<()> {
     // Child was spawned with `process_group(0)`, so its process-group id equals its pid.
-    let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), sig);
+    match nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), sig) {
+        Ok(()) | Err(nix::errno::Errno::ESRCH) => Ok(()),
+        Err(error) => Err(std::io::Error::from_raw_os_error(error as i32)),
+    }
 }
 
-/// Gracefully terminate a managed MCP child process (and its Unix process group).
-#[cfg_attr(not(unix), allow(unused_variables))]
-async fn shutdown_child(
-    child: &mut tokio::process::Child,
-    kill_grace: Duration,
-) -> std::io::Result<()> {
-    #[cfg(not(unix))]
-    {
-        child.kill().await
-    }
-    #[cfg(unix)]
-    {
-        use nix::sys::signal::Signal;
+#[cfg(unix)]
+fn process_group_id(child: &tokio::process::Child) -> Option<i32> {
+    child.id().and_then(|pid| i32::try_from(pid).ok())
+}
 
-        let pgid = child.id().and_then(|pid| i32::try_from(pid).ok());
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            if let Some(pgid) = pgid {
-                send_signal_to_pgid(pgid, Signal::SIGKILL);
+fn record_first_error(slot: &mut Option<std::io::Error>, result: std::io::Result<()>) {
+    if let Err(error) = result {
+        if slot.is_none() {
+            *slot = Some(error);
+        } else {
+            warn!(target: "hkask.mcp", %error, "additional MCP shutdown cleanup error");
+        }
+    }
+}
+
+#[cfg(unix)]
+fn process_group_exists(pgid: i32) -> std::io::Result<bool> {
+    match nix::sys::signal::killpg(
+        nix::unistd::Pid::from_raw(pgid),
+        None::<nix::sys::signal::Signal>,
+    ) {
+        Ok(()) => Ok(true),
+        Err(nix::errno::Errno::ESRCH) => Ok(false),
+        Err(error) => Err(std::io::Error::from_raw_os_error(error as i32)),
+    }
+}
+
+#[cfg(unix)]
+trait ChildProcess {
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>>;
+    async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus>;
+    fn start_kill(&mut self) -> std::io::Result<()>;
+}
+
+#[cfg(unix)]
+struct TokioChild<'a>(&'a mut tokio::process::Child);
+
+#[cfg(unix)]
+impl ChildProcess for TokioChild<'_> {
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.0.try_wait()
+    }
+
+    async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        self.0.wait().await
+    }
+
+    fn start_kill(&mut self) -> std::io::Result<()> {
+        self.0.start_kill()
+    }
+}
+
+#[cfg(unix)]
+trait ProcessGroup {
+    fn signal(&self, pgid: i32, signal: nix::sys::signal::Signal) -> std::io::Result<()>;
+    fn exists(&self, pgid: i32) -> std::io::Result<bool>;
+}
+
+#[cfg(unix)]
+struct NixProcessGroup;
+
+#[cfg(unix)]
+impl ProcessGroup for NixProcessGroup {
+    fn signal(&self, pgid: i32, signal: nix::sys::signal::Signal) -> std::io::Result<()> {
+        send_signal_to_pgid(pgid, signal)
+    }
+
+    fn exists(&self, pgid: i32) -> std::io::Result<bool> {
+        process_group_exists(pgid)
+    }
+}
+
+#[cfg(unix)]
+#[derive(Default)]
+struct CleanupProgress {
+    child_reaped: bool,
+    group_absent: bool,
+    first_error: Option<std::io::Error>,
+}
+
+#[cfg(unix)]
+impl CleanupProgress {
+    fn record(&mut self, result: std::io::Result<()>) {
+        let Err(error) = result else {
+            return;
+        };
+        if self.first_error.is_none() {
+            warn!(target: "hkask.mcp", %error, "MCP cleanup will retry after an error");
+            self.first_error = Some(error);
+        } else {
+            tracing::debug!(target: "hkask.mcp", %error, "additional MCP cleanup retry diagnostic");
+        }
+    }
+
+    fn finish(self, group_required: bool) -> std::io::Result<()> {
+        if self.child_reaped && (!group_required || self.group_absent) {
+            if let Some(error) = self.first_error {
+                warn!(target: "hkask.mcp", %error, "MCP cleanup completed after an earlier error");
             }
             return Ok(());
         }
-        if let Some(pgid) = pgid {
-            send_signal_to_pgid(pgid, Signal::SIGTERM);
-            if let Ok(wait_result) = tokio::time::timeout(kill_grace, child.wait()).await {
-                // Ensure no orphaned grandchildren outlive the process-group leader.
-                send_signal_to_pgid(pgid, Signal::SIGKILL);
-                return wait_result.map(|_| ());
-            }
-            send_signal_to_pgid(pgid, Signal::SIGKILL);
-        }
-        let _ = child.start_kill();
-        child.wait().await.map(|_| ())
+        // Defensive: current loops exit only after proof; preserve an error if
+        // a future control-flow change ever reaches this without it.
+        Err(self.first_error.unwrap_or_else(|| {
+            std::io::Error::other("MCP child cleanup finished without proof of completion")
+        }))
     }
+}
+
+#[cfg(unix)]
+async fn wait_for_process_group_exit<G: ProcessGroup + ?Sized>(
+    group: &G,
+    pgid: i32,
+    progress: &mut CleanupProgress,
+) {
+    use nix::sys::signal::Signal;
+
+    let mut last_kill = None;
+    loop {
+        if last_kill
+            .is_none_or(|last: tokio::time::Instant| last.elapsed() >= DEFAULT_SHUTDOWN_KILL_GRACE)
+        {
+            progress.record(group.signal(pgid, Signal::SIGKILL));
+            last_kill = Some(tokio::time::Instant::now());
+        }
+        match group.exists(pgid) {
+            Ok(false) => {
+                progress.group_absent = true;
+                return;
+            }
+            Ok(true) => {}
+            Err(error) => progress.record(Err(error)),
+        }
+        // Callers have their own deadline. This owner retains the group state
+        // instead of returning and dropping the only cleanup owner.
+        tokio::time::sleep(PROCESS_GROUP_POLL_INTERVAL).await;
+    }
+}
+
+#[cfg(unix)]
+async fn shutdown_child_with<C: ChildProcess, G: ProcessGroup + ?Sized>(
+    child: &mut C,
+    group: &G,
+    kill_grace: Duration,
+    reap_timeout: Duration,
+    child_pgid: Option<i32>,
+) -> std::io::Result<()> {
+    use nix::sys::signal::Signal;
+
+    let mut progress = CleanupProgress::default();
+    match child.try_wait() {
+        Ok(Some(_)) => progress.child_reaped = true,
+        Ok(None) => {}
+        Err(error) => progress.record(Err(error)),
+    }
+
+    if !progress.child_reaped
+        && let Some(pgid) = child_pgid
+    {
+        let term_result = group.signal(pgid, Signal::SIGTERM);
+        let term_sent = term_result.is_ok();
+        progress.record(term_result);
+        if term_sent {
+            match tokio::time::timeout(kill_grace, child.wait()).await {
+                Ok(Ok(_)) => progress.child_reaped = true,
+                Ok(Err(error)) => progress.record(Err(error)),
+                Err(_) => progress.record(Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "MCP child did not exit during the SIGTERM grace window",
+                ))),
+            }
+        }
+    }
+
+    let direct = async move {
+        let mut progress = progress;
+        let mut kill_needed = true;
+        while !progress.child_reaped {
+            if kill_needed {
+                let result = child.start_kill();
+                kill_needed = result.is_err();
+                progress.record(result);
+            }
+            match tokio::time::timeout(reap_timeout, child.wait()).await {
+                Ok(Ok(_)) => progress.child_reaped = true,
+                Ok(Err(error)) => {
+                    progress.record(Err(error));
+                    kill_needed = true;
+                }
+                Err(_) => progress.record(Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "MCP direct-child reap attempt exceeded its deadline",
+                ))),
+            }
+            if !progress.child_reaped {
+                tokio::time::sleep(reap_timeout.max(PROCESS_GROUP_POLL_INTERVAL)).await;
+            }
+        }
+        progress
+    };
+
+    if let Some(pgid) = child_pgid {
+        let mut group_progress = CleanupProgress::default();
+        let group_cleanup = async move {
+            // Grandchildren need supervision even if the direct leader never reaps.
+            wait_for_process_group_exit(group, pgid, &mut group_progress).await;
+            group_progress
+        };
+        let (direct_progress, group_progress) = tokio::join!(direct, group_cleanup);
+        let mut combined = direct_progress;
+        combined.group_absent = group_progress.group_absent;
+        if combined.first_error.is_none() {
+            combined.first_error = group_progress.first_error;
+        } else if let Some(error) = group_progress.first_error {
+            tracing::debug!(target: "hkask.mcp", %error, "additional process-group cleanup diagnostic");
+        }
+        combined.finish(true)
+    } else {
+        direct.await.finish(false)
+    }
+}
+
+/// Gracefully terminate a managed MCP child process (and its Unix process group).
+#[cfg(not(unix))]
+#[allow(unused_variables)]
+async fn shutdown_child(
+    child: &mut tokio::process::Child,
+    kill_grace: Duration,
+    child_pgid: Option<i32>,
+) -> std::io::Result<()> {
+    match tokio::time::timeout(DEFAULT_SHUTDOWN_REAP_TIMEOUT, child.kill()).await {
+        Ok(result) => result.map(|_| ()),
+        Err(_) => {
+            child.wait().await?;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "MCP child reap exceeded the shutdown deadline",
+            ))
+        }
+    }
+}
+
+/// Gracefully terminate a managed MCP child process (and its Unix process group).
+#[cfg(unix)]
+async fn shutdown_child(
+    child: &mut tokio::process::Child,
+    kill_grace: Duration,
+    child_pgid: Option<i32>,
+) -> std::io::Result<()> {
+    shutdown_child_with(
+        &mut TokioChild(child),
+        &NixProcessGroup,
+        kill_grace,
+        DEFAULT_SHUTDOWN_REAP_TIMEOUT,
+        child_pgid,
+    )
+    .await
 }
 
 /// Error type for MCP server startup.
@@ -578,6 +813,31 @@ mod server_start_error_tests {
     }
 }
 
+/// A stop failure carries whether entry removal was confirmed. Restart uses
+/// that bit to restore the old baseline on pre-removal errors and to clear it
+/// only after the old entry is actually gone.
+#[derive(Debug)]
+pub struct StopServerError {
+    pub entry_removed: bool,
+    pub error: std::io::Error,
+}
+
+impl std::fmt::Display for StopServerError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "MCP stop cleanup failed (entry removed: {}): {}",
+            self.entry_removed, self.error
+        )
+    }
+}
+
+impl std::error::Error for StopServerError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
 /// Resolve the binary path for an MCP server.
 ///
 /// 1. Check `HKASK_MCP_{SERVER_ID_UPPER}_BIN` environment variable.
@@ -617,15 +877,22 @@ struct ToolGovernance {
 #[derive(Clone, Debug)]
 struct LaunchSpec {
     command: String,
+    args: Vec<String>,
     env: hkask_types::ServerEnv,
     generation: u64,
     cancel: CancellationToken,
 }
 
 impl LaunchSpec {
+    #[cfg(test)]
     fn new(command: String, env: hkask_types::ServerEnv) -> Self {
+        Self::with_args(command, &[], env)
+    }
+
+    fn with_args(command: String, args: &[&str], env: hkask_types::ServerEnv) -> Self {
         Self {
             command,
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             env,
             generation: CONNECTION_GENERATION.fetch_add(1, Ordering::Relaxed),
             cancel: CancellationToken::new(),
@@ -653,7 +920,26 @@ struct Connection {
 struct ManagedChild {
     server_id: String,
     cancel: CancellationToken,
-    task: tokio::task::JoinHandle<()>,
+    task: tokio::task::JoinHandle<std::io::Result<()>>,
+}
+
+#[derive(Clone)]
+struct ChildFailure {
+    kind: std::io::ErrorKind,
+    message: String,
+}
+
+impl ChildFailure {
+    fn new(error: &std::io::Error) -> Self {
+        Self {
+            kind: error.kind(),
+            message: error.to_string(),
+        }
+    }
+
+    fn to_io(&self) -> std::io::Error {
+        std::io::Error::new(self.kind, self.message.clone())
+    }
 }
 
 /// The supervisor's view of a server's connection state.
@@ -753,6 +1039,9 @@ pub struct McpRuntime {
     /// Child processes keyed by spawn id — a restart keeps old children
     /// until reaped, so the key is the spawn, not the server.
     children: Arc<Mutex<HashMap<u64, ManagedChild>>>,
+    /// Cloneable outcomes for completed failed owners. A completed JoinHandle
+    /// cannot be polled again, so retries read these records instead.
+    child_failures: Arc<Mutex<HashMap<u64, ChildFailure>>>,
     /// Change signal for tool registration and connection liveness (server
     /// registered / connected / disconnected / stopped / shutdown-all). Consumers subscribe via
     /// [`McpRuntime::tool_surface_changes`] and refresh event-driven instead
@@ -762,6 +1051,13 @@ pub struct McpRuntime {
     /// Resolved tuning parameters (env-overridable defaults).
     config: McpRuntimeConfig,
     governance: Option<ToolGovernance>,
+}
+
+#[derive(Clone, Copy)]
+enum ChildSelection<'a> {
+    All,
+    Server(&'a str),
+    Spawn(u64),
 }
 
 impl McpRuntime {
@@ -774,6 +1070,7 @@ impl McpRuntime {
             lifecycle: Arc::new(Mutex::new(false)),
             entries: Arc::new(RwLock::new(HashMap::new())),
             children: Arc::new(Mutex::new(HashMap::new())),
+            child_failures: Arc::new(Mutex::new(HashMap::new())),
             tool_surface_tx: Arc::new(tokio::sync::watch::Sender::new(())),
             config: McpRuntimeConfig::default(),
             governance: None,
@@ -922,6 +1219,68 @@ impl McpRuntime {
         self.tool_surface_tx.subscribe()
     }
 
+    async fn collect_finished_children(&self) {
+        let mut children = self.children.lock().await;
+        let mut failures = self.child_failures.lock().await;
+        let finished: Vec<u64> = children
+            .iter()
+            .filter(|(id, child)| child.task.is_finished() && !failures.contains_key(*id))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in finished {
+            let outcome = {
+                let Some(child) = children.get_mut(&id) else {
+                    continue;
+                };
+                (&mut child.task).await
+            };
+            match outcome {
+                Ok(Ok(())) => {
+                    children.remove(&id);
+                    failures.remove(&id);
+                }
+                Ok(Err(error)) => {
+                    failures.insert(id, ChildFailure::new(&error));
+                }
+                Err(error) => {
+                    failures.insert(id, ChildFailure::new(&std::io::Error::other(error)));
+                }
+            }
+        }
+    }
+
+    async fn ensure_replaceable(&self, server_id: &str) -> Result<(), ServerStartError> {
+        self.collect_finished_children().await;
+        let children = self.children.lock().await;
+        let failures = self.child_failures.lock().await;
+        let cleanup_pending = children.iter().any(|(id, child)| {
+            child.server_id == server_id
+                && (child.cancel.is_cancelled()
+                    || child.task.is_finished()
+                    || failures.contains_key(id))
+        });
+        if cleanup_pending {
+            return Err(ServerStartError::ConnectFailed(format!(
+                "'{server_id}': previous process cleanup is still pending or failed; replacement was refused"
+            )));
+        }
+        Ok(())
+    }
+
+    // Callers hold `lifecycle` and register the spawned child before any fallible return.
+    async fn cleanup_failed_start(
+        &self,
+        server_id: &str,
+        child_id: u64,
+        error: ServerStartError,
+    ) -> ServerStartError {
+        let deadline = tokio::time::Instant::now() + DEFAULT_SHUTDOWN_WAIT_TIMEOUT;
+        if let Err(cleanup_error) = self.stop_spawned_child(child_id, deadline).await {
+            warn!(target: "hkask.mcp", %server_id, %cleanup_error, "MCP post-spawn cleanup did not complete; the owner remains registered");
+        }
+        error
+    }
+
     /// Start an MCP server process and connect via rmcp stdio transport with
     /// extra environment variables for the child process.
     ///
@@ -937,15 +1296,31 @@ impl McpRuntime {
         command: &str,
         env: hkask_types::ServerEnv,
     ) -> Result<(), ServerStartError> {
+        self.start_server_with_env_and_args(server_id, command, &[], env)
+            .await
+    }
+
+    /// Start a server with an explicit argument vector. The arguments are
+    /// recorded in the same launch spec as the binary and env, so health
+    /// supervisor and on-demand reconnects preserve them.
+    #[must_use = "result must be used"]
+    pub async fn start_server_with_env_and_args(
+        &self,
+        server_id: &str,
+        command: &str,
+        args: &[&str],
+        env: hkask_types::ServerEnv,
+    ) -> Result<(), ServerStartError> {
         let spec = {
             let shutdown = self.lifecycle.lock().await;
             if *shutdown {
                 return Err(ServerStartError::Cancelled(server_id.to_string()));
             }
+            self.ensure_replaceable(server_id).await?;
             if self.get_peer(server_id).await.is_some() {
                 return Ok(());
             }
-            let spec = LaunchSpec::new(command.to_string(), env);
+            let spec = LaunchSpec::with_args(command.to_string(), args, env);
             let mut entries = self.entries.write().await;
             let entry = entries.entry(server_id.to_string()).or_default();
             // An explicit desired-state start is operator intent — it
@@ -1019,6 +1394,7 @@ impl McpRuntime {
         let mut attempt: u32 = 0;
         let running = loop {
             let mut cmd = Command::new(&binary);
+            cmd.args(&spec.args);
             // Fallback if the runtime itself shuts down during rmcp's graceful
             // close: dropping the child must still terminate the process.
             cmd.kill_on_drop(true);
@@ -1053,6 +1429,7 @@ impl McpRuntime {
             if spec.cancel.is_cancelled() {
                 return Err(ServerStartError::Cancelled(server_id.to_string()));
             }
+            self.ensure_replaceable(server_id).await?;
             cmd.stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
@@ -1078,15 +1455,9 @@ impl McpRuntime {
                     continue;
                 }
             };
-            let stdout = child.stdout.take().ok_or_else(|| {
-                ServerStartError::SpawnFailed("child stdout was not piped".into())
-            })?;
-            let stdin = child
-                .stdin
-                .take()
-                .ok_or_else(|| ServerStartError::SpawnFailed("child stdin was not piped".into()))?;
+            let stdout = child.stdout.take();
+            let stdin = child.stdin.take();
             let stderr_handle = child.stderr.take();
-            let transport = (stdout, stdin);
             let child_cancel = CancellationToken::new();
             let child_guard = child_cancel.clone().drop_guard();
             let child_id = CONNECTION_GENERATION.fetch_add(1, Ordering::Relaxed);
@@ -1097,31 +1468,29 @@ impl McpRuntime {
                 // leader: `Child::id` may be None afterwards, and helpers
                 // spawned into the group must still be killed.
                 #[cfg(unix)]
-                let child_pgid = child.id().and_then(|pid| i32::try_from(pid).ok());
+                let child_pgid = process_group_id(&child);
                 tokio::spawn(async move {
                     let result = tokio::select! {
                         biased;
                         _ = cancel.cancelled() => {
-                            shutdown_child(&mut child, DEFAULT_SHUTDOWN_KILL_GRACE).await
+                            shutdown_child(&mut child, DEFAULT_SHUTDOWN_KILL_GRACE, child_pgid).await
                         }
                         result = child.wait() => {
-                            // The leader exited, but helpers it spawned in
-                            // the same process group may survive. Reap the
-                            // group before the owner task returns.
-                            #[cfg(unix)]
-                            if let Some(pgid) = child_pgid {
-                                send_signal_to_pgid(pgid, nix::sys::signal::Signal::SIGKILL);
+                            // Natural leader exit and cancellation share the
+                            // same proof-based group cleanup and diagnostics.
+                            if let Err(error) = result {
+                                warn!(target: "hkask.mcp", %server_id, %error, "MCP natural wait failed; verifying final cleanup state");
                             }
-                            result.map(|_| ())
+                            shutdown_child(&mut child, Duration::ZERO, child_pgid).await
                         }
                     };
-                    if let Err(error) = result {
+                    if let Err(error) = &result {
                         warn!(target: "hkask.mcp", %server_id, %error, "MCP child termination/reap failed");
                     }
+                    result
                 })
             };
             let mut children = self.children.lock().await;
-            children.retain(|_, child| !child.task.is_finished());
             children.insert(
                 child_id,
                 ManagedChild {
@@ -1131,6 +1500,26 @@ impl McpRuntime {
                 },
             );
             drop(children);
+
+            let transport = match (stdout, stdin) {
+                (Some(stdout), Some(stdin)) => (stdout, stdin),
+                _ => {
+                    return Err(self
+                        .cleanup_failed_start(
+                            server_id,
+                            child_id,
+                            ServerStartError::ConnectFailed(
+                                "child stdio was not piped after a successful spawn".into(),
+                            ),
+                        )
+                        .await);
+                }
+            };
+            // Owner state can change independently of `lifecycle`, so retain
+            // the second check, but only after the new child is registered.
+            if let Err(error) = self.ensure_replaceable(server_id).await {
+                return Err(self.cleanup_failed_start(server_id, child_id, error).await);
+            }
             drop(lifecycle);
 
             // Forward child stderr to tracing, tagged with the server_id so
@@ -1840,12 +2229,24 @@ impl McpRuntime {
             })?
     }
 
-    /// expect: "My MCP children stop with the session, including pending starts." [P1]
-    /// post: all owned children have completed kill-and-reap; reconnect state is
-    /// cleared and future starts are rejected. Repeated shutdown is harmless.
-    /// inv: process publication and shutdown share the lifecycle lock. [P4]
-    pub async fn shutdown_all(&self) {
-        let mut shutdown = self.lifecycle.lock().await;
+    /// expect: "My MCP children stop with the session, including pending starts." `P1`
+    /// post: reconnect state is cleared and future starts are rejected. The
+    /// caller waits at most DEFAULT_SHUTDOWN_WAIT_TIMEOUT; pending owners stay
+    /// registered and retry until cleanup is proven. Lock, deadline, and owner
+    /// failures are returned; earlier errors recovered by later proof are logged.
+    /// Repeated shutdown awaits those same owners rather than forgetting them.
+    /// inv: process publication and shutdown share the lifecycle lock. `P4`
+    pub async fn shutdown_all(&self) -> std::io::Result<()> {
+        let deadline = tokio::time::Instant::now() + DEFAULT_SHUTDOWN_WAIT_TIMEOUT;
+        let mut shutdown = match tokio::time::timeout_at(deadline, self.lifecycle.lock()).await {
+            Ok(shutdown) => shutdown,
+            Err(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "MCP lifecycle lock exceeded the shutdown deadline",
+                ));
+            }
+        };
         *shutdown = true;
         // Cancel desired-generation tokens first, then drop every entry —
         // connections go with the entries, before the supervisor tokens
@@ -1853,7 +2254,15 @@ impl McpRuntime {
         // reap.
         let mut supervisor_tokens = Vec::new();
         {
-            let mut entries = self.entries.write().await;
+            let mut entries = match tokio::time::timeout_at(deadline, self.entries.write()).await {
+                Ok(entries) => entries,
+                Err(_) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "MCP server registry lock exceeded the shutdown deadline",
+                    ));
+                }
+            };
             for entry in entries.values_mut() {
                 if let Some(spec) = entry.spec.take() {
                     spec.cancel.cancel();
@@ -1867,27 +2276,117 @@ impl McpRuntime {
         for token in supervisor_tokens {
             token.cancel();
         }
-        self.stop_children(None).await;
+        let result = self.stop_children(None, deadline).await;
         self.tool_surface_tx.send_replace(());
+        result
+    }
+
+    async fn stop_spawned_child(
+        &self,
+        child_id: u64,
+        deadline: tokio::time::Instant,
+    ) -> std::io::Result<()> {
+        self.stop_children_selected(ChildSelection::Spawn(child_id), deadline)
+            .await
     }
 
     // Callers hold `lifecycle`: a child cannot be published behind the drain.
-    async fn stop_children(&self, server_id: Option<&str>) {
-        let children: Vec<_> = self
-            .children
-            .lock()
-            .await
-            .extract_if(|_, child| server_id.is_none_or(|server_id| child.server_id == server_id))
-            .map(|(_, child)| child)
+    // Pending owners stay registered across both caller deadlines and future
+    // cancellation, so a timeout never becomes an untracked live child.
+    async fn stop_children(
+        &self,
+        server_id: Option<&str>,
+        deadline: tokio::time::Instant,
+    ) -> std::io::Result<()> {
+        let selection = server_id.map_or(ChildSelection::All, ChildSelection::Server);
+        self.stop_children_selected(selection, deadline).await
+    }
+
+    async fn stop_children_selected(
+        &self,
+        selection: ChildSelection<'_>,
+        deadline: tokio::time::Instant,
+    ) -> std::io::Result<()> {
+        let mut children = match tokio::time::timeout_at(deadline, self.children.lock()).await {
+            Ok(children) => children,
+            Err(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "MCP child registry lock exceeded the shutdown deadline",
+                ));
+            }
+        };
+        let ids: Vec<u64> = children
+            .iter()
+            .filter(|(id, child)| match selection {
+                ChildSelection::All => true,
+                ChildSelection::Server(server_id) => child.server_id == server_id,
+                ChildSelection::Spawn(child_id) => **id == child_id,
+            })
+            .map(|(id, _)| *id)
             .collect();
-        for child in &children {
-            child.cancel.cancel();
-        }
-        for child in children {
-            if let Err(error) = child.task.await {
-                warn!(target: "hkask.mcp", server_id = %child.server_id, %error, "MCP process owner failed during shutdown");
+        for id in &ids {
+            if let Some(child) = children.get_mut(id) {
+                child.cancel.cancel();
             }
         }
+        let mut first_error = None;
+        for id in ids {
+            let Some(server_id) = children.get(&id).map(|child| child.server_id.clone()) else {
+                continue;
+            };
+            let recorded_failure = self.child_failures.lock().await.get(&id).cloned();
+            if let Some(failure) = recorded_failure {
+                record_first_error(&mut first_error, Err(failure.to_io()));
+                continue;
+            }
+            let outcome = {
+                let Some(child) = children.get_mut(&id) else {
+                    continue;
+                };
+                tokio::time::timeout_at(deadline, &mut child.task).await
+            };
+            match outcome {
+                Ok(Ok(Ok(()))) => {
+                    children.remove(&id);
+                    self.child_failures.lock().await.remove(&id);
+                }
+                Ok(Ok(Err(error))) => {
+                    warn!(target: "hkask.mcp", %server_id, %error, "MCP child termination/reap failed");
+                    self.child_failures
+                        .lock()
+                        .await
+                        .insert(id, ChildFailure::new(&error));
+                    record_first_error(&mut first_error, Err(error));
+                    // Keep the failed owner and its cloneable outcome as a
+                    // tombstone; a completed JoinHandle is never polled again.
+                }
+                Ok(Err(error)) => {
+                    let error = std::io::Error::other(error);
+                    warn!(target: "hkask.mcp", %server_id, %error, "MCP process owner failed during shutdown");
+                    self.child_failures
+                        .lock()
+                        .await
+                        .insert(id, ChildFailure::new(&error));
+                    record_first_error(&mut first_error, Err(error));
+                    // A panicked owner is retained for the same reason: its
+                    // cleanup outcome is not proven and must stay visible.
+                }
+                Err(_) => {
+                    record_first_error(
+                        &mut first_error,
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            format!(
+                                "MCP child owner {server_id} exceeded the shutdown deadline; reap continues in the registered owner"
+                            ),
+                        )),
+                    );
+                    break;
+                }
+            }
+        }
+        first_error.map_or(Ok(()), Err)
     }
 
     /// Stop a single managed server process and drop its registration.
@@ -1899,20 +2398,59 @@ impl McpRuntime {
     /// the new env (`start_server_with_env` alone is idempotent per
     /// connection and would no-op on an already-connected server).
     ///
-    /// Idempotent: stopping an unknown or already-stopped server is a no-op.
+    /// Idempotent: an unknown entry still drains any older pending owner.
     ///
     /// Drops the server's launch spec so the reconnect path does not resurrect a
     /// server that was deliberately stopped. The restart path re-records the spec
     /// when it calls `start_server_with_env` again.
-    pub async fn stop_server(&self, server_id: &str) {
-        let _lifecycle = self.lifecycle.lock().await;
+    pub async fn stop_server(&self, server_id: &str) -> std::io::Result<()> {
+        self.stop_server_detailed(server_id)
+            .await
+            .map(|_| ())
+            .map_err(|error| error.error)
+    }
+
+    /// Stop one server and report whether its entry was actually removed.
+    /// Even an absent entry drains any older pending owner before returning.
+    pub async fn stop_server_detailed(&self, server_id: &str) -> Result<bool, StopServerError> {
+        let deadline = tokio::time::Instant::now() + DEFAULT_SHUTDOWN_WAIT_TIMEOUT;
+        let _lifecycle = match tokio::time::timeout_at(deadline, self.lifecycle.lock()).await {
+            Ok(lifecycle) => lifecycle,
+            Err(_) => {
+                return Err(StopServerError {
+                    entry_removed: false,
+                    error: std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "MCP lifecycle lock exceeded the shutdown deadline",
+                    ),
+                });
+            }
+        };
         // Remove the whole entry first — the connection goes with it, before
         // any token cancellation fires, so the keeper task's cancellation
         // arm (which does not reap) and this removal cannot race over the
         // same entry.
-        let removed = self.entries.write().await.remove(server_id);
+        let removed = match tokio::time::timeout_at(deadline, self.entries.write()).await {
+            Ok(mut entries) => entries.remove(server_id),
+            Err(_) => {
+                return Err(StopServerError {
+                    entry_removed: false,
+                    error: std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "MCP server registry lock exceeded the shutdown deadline",
+                    ),
+                });
+            }
+        };
         let Some(entry) = removed else {
-            return;
+            return self
+                .stop_children(Some(server_id), deadline)
+                .await
+                .map(|_| false)
+                .map_err(|error| StopServerError {
+                    entry_removed: false,
+                    error,
+                });
         };
         if let Some(spec) = entry.spec {
             spec.cancel.cancel();
@@ -1920,18 +2458,25 @@ impl McpRuntime {
         if let Some(cancel) = entry.supervisor_cancel {
             cancel.cancel();
         }
-        self.stop_children(Some(server_id)).await;
+        let cleanup_result = self.stop_children(Some(server_id), deadline).await;
         // Drop discovered metadata so tools stop resolving; notify only if
         // metadata had been published.
         if let Some(server) = entry.metadata {
-            info!(
-                target: "hkask.mcp",
-                server_id = %server_id,
-                tools = server.tools.len(),
-                "MCP server stopped"
-            );
+            if cleanup_result.is_ok() {
+                info!(
+                    target: "hkask.mcp",
+                    server_id = %server_id,
+                    tools = server.tools.len(),
+                    "MCP server stopped"
+                );
+            }
             self.tool_surface_tx.send_replace(());
         }
+        cleanup_result.map_err(|error| StopServerError {
+            entry_removed: true,
+            error,
+        })?;
+        Ok(true)
     }
 }
 
@@ -1941,9 +2486,9 @@ impl Default for McpRuntime {
     }
 }
 
-// ── ToolPort implementation ──────────────────────────────────────────────
+// ── McpRuntime dispatch ──────────────────────────────────────────────
 //
-// McpRuntime implements ToolPort directly. When governance is configured (via
+// `McpRuntime::invoke` is the inherent dispatch path. When governance is configured (via
 // `with_governance`), `invoke` meters the call against the agent's runaway-loop
 // ceiling, dispatches, and emits the outcome span. When governance is not
 // configured it dispatches directly. One tool, one path — no wrapper layers.
@@ -2503,14 +3048,14 @@ mod call_provenance_wire_tests {
             "public_provider"
         );
 
-        // The un-provenanced ToolPort path keeps the pre-M5 wire form: no
+        // The un-provenanced `McpRuntime::invoke` path keeps the pre-M5 wire form: no
         // `_meta` key at all (rmcp skips serializing a None meta) — the
         // child's fail-closed read treats it as public.
         let unstamped = call_tool_request_params("curator_memory_recall", arguments, None);
         let json = serde_json::to_value(&unstamped).expect("params serialize");
         assert!(
             json.get("_meta").is_none(),
-            "the plain ToolPort path stamps nothing — the child reads public"
+            "the plain `McpRuntime::invoke` path stamps nothing — the child reads public"
         );
     }
 }
@@ -2739,7 +3284,10 @@ mod reconnect_path_tests {
             },
         );
 
-        runtime.stop_server("fixture").await;
+        runtime
+            .stop_server("fixture")
+            .await
+            .expect("MCP stop cleanup");
 
         // stop_server removes the whole entry: the launch spec and the
         // cooldown stamp go with it, so the reconnect path cannot resurrect
@@ -2749,6 +3297,99 @@ mod reconnect_path_tests {
             "stop_server must remove the server's entry so the reconnect path \
              does not resurrect a deliberately-stopped server"
         );
+    }
+
+    #[tokio::test]
+    async fn stop_server_lifecycle_timeout_preserves_entry_for_retry() {
+        let runtime = McpRuntime::new();
+        runtime
+            .entries
+            .write()
+            .await
+            .insert("fixture".to_string(), ServerEntry::default());
+        let lifecycle = runtime.lifecycle.lock().await;
+
+        let error = runtime
+            .stop_server_detailed("fixture")
+            .await
+            .expect_err("the held lifecycle lock must reach the shutdown deadline");
+        assert_eq!(error.error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(!error.entry_removed);
+        assert!(
+            runtime.entries.read().await.contains_key("fixture"),
+            "a lifecycle-lock timeout happens before entry removal"
+        );
+
+        drop(lifecycle);
+        let entry_removed = runtime
+            .stop_server_detailed("fixture")
+            .await
+            .expect("releasing the lifecycle lock permits the next stop");
+        assert!(entry_removed);
+        assert!(runtime.entries.read().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_start_cleanup_drains_registered_owner_and_preserves_error() {
+        let runtime = McpRuntime::new();
+        let older_cancel = CancellationToken::new();
+        let older_task_cancel = older_cancel.clone();
+        runtime.children.lock().await.insert(
+            40,
+            ManagedChild {
+                server_id: "fixture".into(),
+                cancel: older_cancel.clone(),
+                task: tokio::spawn(async move {
+                    older_task_cancel.cancelled().await;
+                    Ok(())
+                }),
+            },
+        );
+        let cancel = CancellationToken::new();
+        let task_cancel = cancel.clone();
+        runtime.children.lock().await.insert(
+            41,
+            ManagedChild {
+                server_id: "fixture".into(),
+                cancel,
+                task: tokio::spawn(async move {
+                    task_cancel.cancelled().await;
+                    Ok(())
+                }),
+            },
+        );
+
+        let _lifecycle = runtime.lifecycle.lock().await;
+        let error = runtime
+            .cleanup_failed_start(
+                "fixture",
+                41,
+                ServerStartError::ConnectFailed("injected post-spawn failure".into()),
+            )
+            .await;
+
+        assert!(matches!(
+            error,
+            ServerStartError::ConnectFailed(message) if message == "injected post-spawn failure"
+        ));
+        let children = runtime.children.lock().await;
+        assert!(!children.contains_key(&41));
+        assert!(children.contains_key(&40));
+        assert!(
+            !older_cancel.is_cancelled(),
+            "new-child cleanup must not cancel an older same-server owner"
+        );
+        drop(children);
+
+        older_cancel.cancel();
+        runtime
+            .stop_children(
+                Some("fixture"),
+                tokio::time::Instant::now() + Duration::from_secs(1),
+            )
+            .await
+            .expect("clean up the older fixture owner");
+        assert!(runtime.children.lock().await.is_empty());
     }
 
     /// `shutdown_all` clears every launch spec and reconnect pacing, so a
@@ -2775,7 +3416,7 @@ mod reconnect_path_tests {
         }
         drop(entries);
 
-        runtime.shutdown_all().await;
+        runtime.shutdown_all().await.expect("MCP shutdown cleanup");
 
         // shutdown_all clears every entry: launch specs and cooldown stamps
         // go with them, so a deliberate full shutdown is not resurrected.
@@ -2783,6 +3424,208 @@ mod reconnect_path_tests {
             runtime.entries.read().await.is_empty(),
             "shutdown_all must clear every server entry"
         );
+    }
+
+    #[tokio::test]
+    async fn stop_children_returns_cleanup_error_after_awaiting_every_child() {
+        let runtime = McpRuntime::new();
+        let later_child_ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (first_tx, first_rx) = tokio::sync::oneshot::channel();
+        let (first_done_tx, first_done_rx) = tokio::sync::oneshot::channel();
+        let (later_tx, later_rx) = tokio::sync::oneshot::channel();
+        let mut children = runtime.children.lock().await;
+        children.insert(
+            1,
+            ManagedChild {
+                server_id: "failing".into(),
+                cancel: CancellationToken::new(),
+                task: tokio::spawn(async move {
+                    let _ = first_rx.await;
+                    first_done_tx
+                        .send(())
+                        .expect("report first child completion");
+                    Err::<(), std::io::Error>(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "injected cleanup failure",
+                    ))
+                }),
+            },
+        );
+        children.insert(
+            2,
+            ManagedChild {
+                server_id: "later".into(),
+                cancel: CancellationToken::new(),
+                task: tokio::spawn({
+                    let later_child_ran = later_child_ran.clone();
+                    async move {
+                        let _ = later_rx.await;
+                        later_child_ran.store(true, std::sync::atomic::Ordering::SeqCst);
+                        Ok::<(), std::io::Error>(())
+                    }
+                }),
+            },
+        );
+        drop(children);
+
+        let shutdown = tokio::spawn({
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .stop_children(None, tokio::time::Instant::now() + Duration::from_secs(60))
+                    .await
+            }
+        });
+        first_tx.send(()).expect("release the first child");
+        first_done_rx.await.expect("observe first child completion");
+        tokio::task::yield_now().await;
+        assert!(
+            !shutdown.is_finished(),
+            "shutdown returned before the later child was released"
+        );
+        later_tx.send(()).expect("release the later child");
+        let error = shutdown
+            .await
+            .expect("shutdown task joins")
+            .expect_err("the cleanup error must reach the caller");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(later_child_ran.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(
+            runtime.children.lock().await.len(),
+            1,
+            "the failed owner remains as a tombstone"
+        );
+        let repeated = runtime
+            .stop_children(None, tokio::time::Instant::now() + Duration::from_secs(60))
+            .await
+            .expect_err("a failed owner must not be forgotten on retry");
+        assert_eq!(repeated.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(runtime.children.lock().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn stop_children_timeout_preserves_pending_owner_for_retry() {
+        let runtime = McpRuntime::new();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        runtime.children.lock().await.insert(
+            1,
+            ManagedChild {
+                server_id: "pending".into(),
+                cancel: CancellationToken::new(),
+                task: tokio::spawn(async move {
+                    let _ = release_rx.await;
+                    Ok::<(), std::io::Error>(())
+                }),
+            },
+        );
+
+        let error = runtime
+            .stop_children(
+                None,
+                tokio::time::Instant::now() + Duration::from_millis(20),
+            )
+            .await
+            .expect_err("the caller deadline must be reported");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert_eq!(
+            runtime.children.lock().await.len(),
+            1,
+            "the pending owner must remain registered"
+        );
+
+        release_tx.send(()).expect("finish the pending owner");
+        runtime
+            .stop_children(None, tokio::time::Instant::now() + Duration::from_secs(1))
+            .await
+            .expect("the next pass awaits the same owner");
+        assert!(runtime.children.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn start_rejects_replacement_until_pending_old_owner_is_drained() {
+        let runtime = McpRuntime::new();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        runtime.children.lock().await.insert(
+            1,
+            ManagedChild {
+                server_id: "fixture".into(),
+                cancel,
+                task: tokio::spawn(async move {
+                    let _ = release_rx.await;
+                    Ok::<(), std::io::Error>(())
+                }),
+            },
+        );
+
+        let error = runtime
+            .start_server_with_env("fixture", "unused", hkask_types::ServerEnv::default())
+            .await
+            .expect_err("a pending old owner must block replacement");
+        assert!(
+            matches!(error, ServerStartError::ConnectFailed(ref message) if message.contains("cleanup is still pending")),
+            "unexpected start error: {error:?}"
+        );
+        assert_eq!(runtime.children.lock().await.len(), 1);
+
+        release_tx.send(()).expect("finish the old owner");
+        let entry_removed = runtime
+            .stop_server_detailed("fixture")
+            .await
+            .expect("an absent entry still drains its old owner");
+        assert!(!entry_removed);
+        assert!(runtime.children.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn start_preserves_finished_failed_owner_and_rejects_replacement() {
+        let mut runtime = McpRuntime::new();
+        runtime.config.startup_max_retries = 1;
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        runtime.children.lock().await.insert(
+            u64::MAX,
+            ManagedChild {
+                server_id: "fixture".into(),
+                cancel,
+                task: tokio::spawn(async {
+                    Err::<(), std::io::Error>(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "injected finished cleanup failure",
+                    ))
+                }),
+            },
+        );
+        let error = runtime
+            .stop_children(
+                Some("fixture"),
+                tokio::time::Instant::now() + Duration::from_secs(60),
+            )
+            .await
+            .expect_err("the finished owner reports its cleanup failure");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(runtime.child_failures.lock().await.contains_key(&u64::MAX));
+
+        let error = runtime
+            .start_server_with_env_and_args(
+                "fixture",
+                "/bin/sh",
+                &["-c", "exit 0"],
+                hkask_types::ServerEnv::default(),
+            )
+            .await
+            .expect_err("a finished failed owner must block replacement");
+        assert!(
+            matches!(error, ServerStartError::ConnectFailed(ref message) if message.contains("cleanup is still pending")),
+            "unexpected start error: {error:?}"
+        );
+        let children = runtime.children.lock().await;
+        assert_eq!(children.len(), 1);
+        assert!(children.contains_key(&u64::MAX));
+        drop(children);
+        assert!(runtime.child_failures.lock().await.contains_key(&u64::MAX));
     }
 
     /// D51-2: a supervisor health-failure update must not re-create an entry
@@ -2800,7 +3643,7 @@ mod reconnect_path_tests {
                 ..Default::default()
             },
         );
-        runtime.shutdown_all().await;
+        runtime.shutdown_all().await.expect("MCP shutdown cleanup");
         assert!(runtime.entries.read().await.is_empty());
 
         let result = runtime.note_supervisor_failure("fixture").await;
@@ -3073,7 +3916,10 @@ mod reconnect_path_tests {
         );
         assert_eq!(statuses.len(), 1);
 
-        runtime.stop_server("fixture").await;
+        runtime
+            .stop_server("fixture")
+            .await
+            .expect("MCP stop cleanup");
 
         let after_stop = runtime.server_health_statuses().await;
         assert!(
@@ -3212,7 +4058,10 @@ mod tool_identity_tests {
         let runtime = McpRuntime::new();
         seed_lookup_metadata(&runtime).await;
 
-        runtime.stop_server("alpha").await;
+        runtime
+            .stop_server("alpha")
+            .await
+            .expect("MCP stop cleanup");
 
         assert!(
             tool_on_server(&runtime, "alpha", "lookup").await.is_none(),
@@ -3262,10 +4111,10 @@ mod tool_identity_tests {
     }
 }
 
-// ── Metering + retry-classification tests ───────────────────────────────────
+// ── Metering + error-classification tests ───────────────────────────────────
 //
-// These pin the public `ToolPort::invoke` metering behavior and the
-// `ToolPortError` retry-classification invariants. They use a real
+// These pin the public `McpRuntime::invoke` metering behavior and the
+// `ToolPortError` classification invariants. They use a real
 // `CyberneticsLoop` with a `NoopEventSink` so the metering path is exercised
 // end-to-end (auto-register, ceiling, charged) without a DB.
 //
@@ -3653,49 +4502,6 @@ mod metering_tests {
         );
     }
 
-    /// `ToolPortError::Unavailable` is retryable: the request provably never
-    /// reached the tool, so re-issuing is safe.
-    #[test]
-    fn only_unavailable_is_retryable() {
-        let unavailable = ToolPortError::Unavailable("no live connection".to_string());
-        assert!(
-            unavailable.is_retryable(),
-            "Unavailable must be retryable — the request provably never \
-             reached the tool"
-        );
-    }
-
-    /// `ToolPortError::Interrupted` is NEVER retryable: a live peer accepted
-    /// the request and the connection then failed, so the effect may or may
-    /// not have been applied. Auto-retrying would duplicate side effects.
-    #[test]
-    fn interrupted_is_never_auto_retried() {
-        let interrupted = ToolPortError::Interrupted("connection lost mid-call".to_string());
-        assert!(
-            !interrupted.is_retryable(),
-            "Interrupted must NOT be retryable — the outcome is unknown, \
-             so a retry could apply an effect twice"
-        );
-    }
-
-    /// `Unavailable` and `Interrupted` are distinguishable: a caller can
-    /// tell "provably never delivered" from "outcome unknown" and decide
-    /// whether to retry. This pins the distinction rmcp forces
-    /// (`ServiceError::TransportClosed` covers both a failed send and a
-    /// dropped response channel, so the classification is the only signal).
-    #[test]
-    fn interrupted_and_unavailable_are_distinguishable() {
-        let unavailable = ToolPortError::Unavailable("no live peer".to_string());
-        let interrupted =
-            ToolPortError::Interrupted("peer accepted then transport closed".to_string());
-        assert_ne!(
-            unavailable.is_retryable(),
-            interrupted.is_retryable(),
-            "Unavailable (retryable) and Interrupted (not retryable) must be \
-             distinguishable via is_retryable()"
-        );
-    }
-
     /// A typed tool failure is classified from the kind dispatch already
     /// extracted, not by re-parsing the display marker. The detail can even
     /// carry a different marker — the structured kind wins.
@@ -3851,6 +4657,398 @@ mod config_tests {
 mod stderr_and_teardown_tests {
     use super::*;
 
+    #[cfg(unix)]
+    use nix::sys::signal::Signal;
+    #[cfg(unix)]
+    use std::cell::{Cell, RefCell};
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt as _;
+
+    #[cfg(unix)]
+    #[derive(Default)]
+    struct FakeChild {
+        exited: bool,
+        try_wait_error: Option<std::io::ErrorKind>,
+        wait_error: Option<std::io::ErrorKind>,
+        wait_error_count: usize,
+        pending_waits: usize,
+        kill_error: Option<std::io::ErrorKind>,
+        kill_error_count: usize,
+        waits: usize,
+        kills: usize,
+    }
+
+    #[cfg(unix)]
+    impl ChildProcess for FakeChild {
+        fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+            if let Some(kind) = self.try_wait_error {
+                return Err(kind.into());
+            }
+            Ok(self.exited.then(|| std::process::ExitStatus::from_raw(0)))
+        }
+
+        async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+            self.waits += 1;
+            if self.pending_waits > 0 {
+                self.pending_waits -= 1;
+                futures::future::pending::<()>().await;
+            }
+            if self.wait_error_count > 0 {
+                self.wait_error_count -= 1;
+                return Err(self
+                    .wait_error
+                    .expect("a counted wait error needs a kind")
+                    .into());
+            }
+            self.exited = true;
+            Ok(std::process::ExitStatus::from_raw(0))
+        }
+
+        fn start_kill(&mut self) -> std::io::Result<()> {
+            self.kills += 1;
+            if self.kill_error_count > 0 {
+                self.kill_error_count -= 1;
+                return Err(self
+                    .kill_error
+                    .expect("a counted kill error needs a kind")
+                    .into());
+            }
+            self.exited = true;
+            Ok(())
+        }
+    }
+
+    #[cfg(unix)]
+    struct FakeGroup {
+        signals: RefCell<Vec<Signal>>,
+        fail_signal: Cell<Option<Signal>>,
+        fail_next_signal: Cell<Option<Signal>>,
+        exists: Cell<bool>,
+        exit_on_kill: Cell<bool>,
+        polls_until_exit: Cell<usize>,
+        exists_error: Cell<Option<std::io::ErrorKind>>,
+    }
+
+    #[cfg(unix)]
+    impl Default for FakeGroup {
+        fn default() -> Self {
+            Self {
+                signals: RefCell::new(Vec::new()),
+                fail_signal: Cell::new(None),
+                fail_next_signal: Cell::new(None),
+                exists: Cell::new(true),
+                exit_on_kill: Cell::new(true),
+                polls_until_exit: Cell::new(0),
+                exists_error: Cell::new(None),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    impl ProcessGroup for FakeGroup {
+        fn signal(&self, _pgid: i32, signal: Signal) -> std::io::Result<()> {
+            self.signals.borrow_mut().push(signal);
+            if self.fail_next_signal.get() == Some(signal) {
+                self.fail_next_signal.set(None);
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            if self.fail_signal.get() == Some(signal) {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            if signal == Signal::SIGKILL && self.exit_on_kill.get() {
+                self.exists.set(false);
+            }
+            Ok(())
+        }
+
+        fn exists(&self, _pgid: i32) -> std::io::Result<bool> {
+            if let Some(kind) = self.exists_error.get() {
+                return Err(kind.into());
+            }
+            if self.exists.get() && self.polls_until_exit.get() > 0 {
+                let remaining = self.polls_until_exit.get() - 1;
+                self.polls_until_exit.set(remaining);
+                if remaining == 0 {
+                    self.exists.set(false);
+                }
+            }
+            Ok(self.exists.get())
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_recovers_after_try_wait_and_signal_failures() {
+        let mut child = FakeChild {
+            try_wait_error: Some(std::io::ErrorKind::Other),
+            ..FakeChild::default()
+        };
+        let group = FakeGroup::default();
+        group.fail_signal.set(Some(Signal::SIGTERM));
+
+        shutdown_child_with(
+            &mut child,
+            &group,
+            Duration::from_millis(1),
+            Duration::from_millis(10),
+            Some(42),
+        )
+        .await
+        .expect("later reap and group-absence proof completes cleanup");
+
+        assert_eq!(child.kills, 1);
+        assert_eq!(child.waits, 1);
+        assert_eq!(
+            &*group.signals.borrow(),
+            &[Signal::SIGTERM, Signal::SIGKILL]
+        );
+        assert!(!group.exists.get());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_recovers_after_wait_failure() {
+        let mut child = FakeChild {
+            wait_error: Some(std::io::ErrorKind::BrokenPipe),
+            wait_error_count: 1,
+            ..FakeChild::default()
+        };
+        let group = FakeGroup::default();
+
+        shutdown_child_with(
+            &mut child,
+            &group,
+            Duration::from_millis(1),
+            Duration::from_millis(10),
+            Some(42),
+        )
+        .await
+        .expect("a later successful wait proves the direct child was reaped");
+
+        assert_eq!(child.kills, 1);
+        assert_eq!(child.waits, 2);
+        assert_eq!(
+            &*group.signals.borrow(),
+            &[Signal::SIGTERM, Signal::SIGKILL]
+        );
+        assert!(!group.exists.get());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_retries_direct_kill_after_transient_failure() {
+        let mut child = FakeChild {
+            kill_error: Some(std::io::ErrorKind::BrokenPipe),
+            kill_error_count: 1,
+            pending_waits: 2,
+            ..FakeChild::default()
+        };
+        let group = FakeGroup::default();
+
+        shutdown_child_with(
+            &mut child,
+            &group,
+            Duration::from_millis(1),
+            Duration::from_millis(5),
+            Some(42),
+        )
+        .await
+        .expect("the second direct kill and later reap complete cleanup");
+
+        assert_eq!(child.kills, 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_retries_group_kill_after_transient_failure() {
+        let mut child = FakeChild::default();
+        let group = FakeGroup::default();
+        group.fail_next_signal.set(Some(Signal::SIGKILL));
+        let cleanup = shutdown_child_with(
+            &mut child,
+            &group,
+            Duration::from_millis(1),
+            Duration::from_millis(5),
+            Some(42),
+        );
+        tokio::pin!(cleanup);
+
+        let outcome = tokio::time::timeout(Duration::from_secs(1), &mut cleanup)
+            .await
+            .expect("the group kill retry must finish within the test bound");
+        outcome.expect("the second group kill proves the group is absent");
+        assert_eq!(
+            &*group.signals.borrow(),
+            &[Signal::SIGTERM, Signal::SIGKILL, Signal::SIGKILL]
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_escalates_group_while_direct_reap_is_pending() {
+        let mut child = FakeChild {
+            wait_error: Some(std::io::ErrorKind::BrokenPipe),
+            wait_error_count: usize::MAX,
+            ..FakeChild::default()
+        };
+        let group = FakeGroup::default();
+        group.fail_next_signal.set(Some(Signal::SIGKILL));
+        let cleanup = shutdown_child_with(
+            &mut child,
+            &group,
+            Duration::from_millis(1),
+            Duration::from_millis(5),
+            Some(42),
+        );
+        tokio::pin!(cleanup);
+
+        let outcome = tokio::time::timeout(Duration::from_secs(1), &mut cleanup).await;
+        assert!(
+            outcome.is_err(),
+            "unknown direct-child state must keep the combined owner pending"
+        );
+        assert_eq!(
+            group
+                .signals
+                .borrow()
+                .iter()
+                .filter(|signal| **signal == Signal::SIGKILL)
+                .count(),
+            2,
+            "group SIGKILL must retry even while direct reap is pending"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_keeps_owner_pending_when_reap_cannot_be_proven() {
+        let mut child = FakeChild {
+            wait_error: Some(std::io::ErrorKind::BrokenPipe),
+            wait_error_count: usize::MAX,
+            ..FakeChild::default()
+        };
+        let group = FakeGroup::default();
+        let cleanup = shutdown_child_with(
+            &mut child,
+            &group,
+            Duration::from_millis(1),
+            Duration::from_millis(5),
+            Some(42),
+        );
+        tokio::pin!(cleanup);
+
+        let outcome = tokio::time::timeout(Duration::from_millis(20), &mut cleanup).await;
+        assert!(
+            outcome.is_err(),
+            "unknown direct-child state must keep the cleanup owner pending"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_keeps_owner_pending_when_group_state_is_unknown() {
+        let mut child = FakeChild::default();
+        let group = FakeGroup::default();
+        group.exists_error.set(Some(std::io::ErrorKind::BrokenPipe));
+        let cleanup = shutdown_child_with(
+            &mut child,
+            &group,
+            Duration::from_millis(1),
+            Duration::from_millis(5),
+            Some(42),
+        );
+        tokio::pin!(cleanup);
+
+        let outcome = tokio::time::timeout(Duration::from_millis(20), &mut cleanup).await;
+        assert!(
+            outcome.is_err(),
+            "unknown process-group state must keep the cleanup owner pending"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_finishes_slow_final_reap_without_latching_deadline() {
+        let mut child = FakeChild {
+            pending_waits: 2,
+            ..FakeChild::default()
+        };
+        let group = FakeGroup::default();
+        let started = Instant::now();
+
+        shutdown_child_with(
+            &mut child,
+            &group,
+            Duration::from_millis(1),
+            Duration::from_millis(5),
+            Some(42),
+        )
+        .await
+        .expect("the owner finishes a slow but successful reap");
+
+        assert!(started.elapsed() < Duration::from_millis(100));
+        assert_eq!(child.kills, 1);
+        assert_eq!(child.waits, 3, "the owner finishes the reap");
+        assert!(child.exited);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_finishes_slow_group_exit_without_latching_deadline() {
+        let mut child = FakeChild::default();
+        let group = FakeGroup::default();
+        group.exit_on_kill.set(false);
+        group.polls_until_exit.set(2);
+
+        shutdown_child_with(
+            &mut child,
+            &group,
+            Duration::from_millis(1),
+            Duration::from_millis(5),
+            Some(42),
+        )
+        .await
+        .expect("the owner finishes a slow but successful group cleanup");
+
+        assert_eq!(child.waits, 1);
+        assert_eq!(child.kills, 0);
+        assert_eq!(
+            &*group.signals.borrow(),
+            &[Signal::SIGTERM, Signal::SIGKILL]
+        );
+        assert!(!group.exists.get(), "the group disappeared");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_reaps_surviving_group_after_leader_exit_and_repeats() {
+        let mut child = FakeChild {
+            exited: true,
+            ..FakeChild::default()
+        };
+        let group = FakeGroup::default();
+
+        for _ in 0..2 {
+            shutdown_child_with(
+                &mut child,
+                &group,
+                Duration::from_millis(1),
+                Duration::from_millis(10),
+                Some(42),
+            )
+            .await
+            .expect("an exited leader and absent group are already clean");
+        }
+
+        assert_eq!(child.waits, 0);
+        assert_eq!(child.kills, 0);
+        assert_eq!(
+            &*group.signals.borrow(),
+            &[Signal::SIGKILL, Signal::SIGKILL]
+        );
+        assert!(!group.exists.get());
+    }
+
     #[test]
     fn redact_secrets_scrubs_credentials_and_preserves_context() {
         let raw = "auth failed: Bearer secret-one Basic secret-two sk-private ghp_private xoxp-private api_key=private&code=401 nsec1secretkey café";
@@ -3893,14 +5091,138 @@ mod stderr_and_teardown_tests {
     }
 
     #[cfg(unix)]
+    struct KillGroupOnDrop(i32);
+
+    #[cfg(unix)]
+    impl Drop for KillGroupOnDrop {
+        fn drop(&mut self) {
+            if let Err(error) = send_signal_to_pgid(self.0, nix::sys::signal::Signal::SIGKILL) {
+                warn!(target: "hkask.mcp", %error, "failed to clean up the process-group fixture");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    async fn live_group_members(pgid: i32) -> Vec<String> {
+        let listing = Command::new("ps")
+            .args(["-A", "-o", "pid=,pgid=,stat="])
+            .output()
+            .await
+            .expect("ps runs for the process-group assertion");
+        assert!(listing.status.success(), "ps failed: {listing:?}");
+        String::from_utf8_lossy(&listing.stdout)
+            .lines()
+            .filter(|row| {
+                let mut fields = row.split_whitespace();
+                let group = fields.nth(1).and_then(|value| value.parse::<i32>().ok());
+                let state = fields.next().unwrap_or_default();
+                group == Some(pgid) && !state.starts_with('Z')
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[cfg(unix)]
+    async fn wait_for_group_members(pgid: i32, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let members = live_group_members(pgid).await;
+            if members.len() == count {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "process-group membership did not reach {count}: {members:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[cfg(unix)]
+    fn assert_process_group_absent(pgid: i32) {
+        let result = nix::sys::signal::killpg(
+            nix::unistd::Pid::from_raw(pgid),
+            None::<nix::sys::signal::Signal>,
+        );
+        assert!(
+            matches!(result, Err(nix::errno::Errno::ESRCH)),
+            "process group {pgid} still exists at shutdown return: {result:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_leaves_no_process_group_at_return() {
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg("trap '' TERM; sleep 30 & wait")
+            .process_group(0);
+        let mut child = command.spawn().expect("spawn process-group leader");
+        let pgid = process_group_id(&child).expect("process-group id");
+        let _cleanup = KillGroupOnDrop(pgid);
+        wait_for_group_members(pgid, 2).await;
+
+        let started = Instant::now();
+        shutdown_child(&mut child, Duration::from_millis(100), Some(pgid))
+            .await
+            .expect("process group is killed and the leader is reaped");
+        assert!(
+            started.elapsed() >= Duration::from_millis(100),
+            "fixture exited on SIGTERM instead of exercising SIGKILL escalation: {:?}",
+            started.elapsed()
+        );
+
+        assert_process_group_absent(pgid);
+        assert!(live_group_members(pgid).await.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_uses_captured_pgid_after_leader_exit() {
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg("sleep 30 & read line; exit 0")
+            .stdin(Stdio::piped())
+            .process_group(0);
+        let mut child = command.spawn().expect("spawn process-group leader");
+        let pgid = process_group_id(&child).expect("process-group id");
+        let _cleanup = KillGroupOnDrop(pgid);
+        wait_for_group_members(pgid, 2).await;
+
+        use tokio::io::AsyncWriteExt as _;
+        child
+            .stdin
+            .take()
+            .expect("leader stdin")
+            .write_all(b"exit\n")
+            .await
+            .expect("release the group leader");
+        child.wait().await.expect("reap the group leader");
+        assert!(child.id().is_none(), "the leader ID must be released");
+        assert!(
+            !live_group_members(pgid).await.is_empty(),
+            "the grandchild did not outlive the leader"
+        );
+
+        shutdown_child(&mut child, Duration::from_millis(100), Some(pgid))
+            .await
+            .expect("the captured PGID still kills the group");
+        assert_process_group_absent(pgid);
+        assert!(live_group_members(pgid).await.is_empty());
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn shutdown_child_sends_sigterm_and_escalates_to_sigkill_on_process_group() {
         // 1. Cooperative child exits on SIGTERM well before the grace window.
         let mut cmd = Command::new("sh");
         cmd.arg("-c").arg("exec sleep 30").process_group(0);
         let mut cooperative = cmd.spawn().expect("spawn cooperative child");
+        let pgid = process_group_id(&cooperative);
         let start = std::time::Instant::now();
-        shutdown_child(&mut cooperative, Duration::from_secs(5))
+        shutdown_child(&mut cooperative, Duration::from_secs(5), pgid)
             .await
             .expect("cooperative child reaped");
         assert!(
@@ -3915,8 +5237,9 @@ mod stderr_and_teardown_tests {
             .arg("trap '' TERM; sleep 30")
             .process_group(0);
         let mut stubborn = stubborn_cmd.spawn().expect("spawn stubborn child");
+        let pgid = process_group_id(&stubborn);
         let start = std::time::Instant::now();
-        shutdown_child(&mut stubborn, Duration::from_millis(100))
+        shutdown_child(&mut stubborn, Duration::from_millis(100), pgid)
             .await
             .expect("stubborn child reaped");
         assert!(

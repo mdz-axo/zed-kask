@@ -6,17 +6,17 @@
 //! 1. The [`ToolInvoker`] trait + its process-global accessor
 //!    ([`set_tool_invoker`] / [`shared_tool_invoker`]). The production impl
 //!    (`PanelToolInvoker`) lives in `crates/zed/src/main.rs` and delegates to
-//!    `McpRuntime` (which implements `ToolPort`), so every call flows through
+//!    `McpRuntime`'s governed dispatch path, so every call flows through
 //!    the same metered, call-capped path as agent-initiated tool
 //!    calls. Relocating the trait to a leaf crate lets the kask GPUI widget
 //!    crates dispatch MCP tools without depending on a heavy panel
 //!    crate (which would invert sane layering: leaf widgets → heavy panel).
 //!
-//!    The `McpRuntime`/`ToolPort` implementation machinery stays in
-//!    `crates/zed/src/main.rs` (it needs `hkask-mcp`);
-//!    only the trait + the global accessor live here.
+//!    The `PanelToolInvoker` adapter stays in `crates/zed/src/main.rs`;
+//!    `McpRuntime` itself lives in `hkask-mcp`. Only the trait and global
+//!    accessor live here.
 //!
-//! 2. [`BlockProvenance`] — the payload a rendered widget block carries so the
+//! 2. [`hkask_types::BlockProvenance`] — the payload a rendered widget block carries so the
 //!    widget can re-issue the *originating* MCP tool with modified args. Without
 //!    it, a widget can display an artifact but cannot iterate on it; the user
 //!    must re-ask the agent. Provenance is `#[serde(default)]` and additive on
@@ -125,7 +125,7 @@ impl std::fmt::Display for InvokeError {
 
 /// Invoke MCP tools directly from UI surfaces (panels, widgets), bypassing the
 /// agent conversation loop. The implementation (in `main.rs` as
-/// `PanelToolInvoker`) delegates to `McpRuntime` (which implements `ToolPort`),
+/// `PanelToolInvoker`) delegates to `McpRuntime`'s governed dispatch path,
 /// so every call flows through the same governed, gas-budgeted path as
 /// agent-initiated tool calls.
 pub trait ToolInvoker: Send + Sync {
@@ -159,6 +159,7 @@ pub fn shared_tool_invoker() -> Option<Arc<dyn ToolInvoker>> {
     TOOL_INVOKER.lock().expect("TOOL_INVOKER poisoned").clone()
 }
 
+#[cfg(any(test, feature = "test-support"))]
 static SCOPED_INVOKER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
@@ -176,12 +177,14 @@ fn serial_invoker_test() -> std::sync::MutexGuard<'static, ()> {
 
 /// RAII guard that serializes process-global [`ToolInvoker`] overrides and
 /// restores the previous invoker on drop (including panic unwind).
+#[cfg(any(test, feature = "test-support"))]
 #[must_use = "dropping the guard immediately restores the previous tool invoker"]
 pub struct ScopedToolInvoker {
     previous: Option<Arc<dyn ToolInvoker>>,
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl ScopedToolInvoker {
     /// Acquire the global override lock, install `invoker` (or `None`), and
     /// restore the prior invoker when dropped.
@@ -198,6 +201,7 @@ impl ScopedToolInvoker {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for ScopedToolInvoker {
     fn drop(&mut self) {
         set_tool_invoker(self.previous.take());

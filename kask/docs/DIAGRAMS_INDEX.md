@@ -1,8 +1,8 @@
 ---
 title: "hKask Diagram Index — Mermaid Verification Registry"
 audience: [architects, developers, agents]
-last_updated: 2026-12-18
-version: "2.19.0"
+last_updated: 2026-12-21
+version: "2.19.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [curation, composition]
@@ -10,7 +10,7 @@ mds_categories: [curation, composition]
 
 # hKask Diagram Index — Mermaid Verification Registry
 
-This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-12-18 the corpus contains **78 implementation Mermaid fences, 78 active alignment records, and 78 registry table rows** (`check-diagram-registry-parity.sh` 1:1:1 implementation parity): 16 records in the two consolidated diagram files and 62 inline records. The 2026-12-17 release-alignment pass registered `DIAG-ARCH-GPUI-ARDIA-001` for the Ardia GPUI baseline in `architecture/zed-host-architecture-plan.md` §2.4; the 2026-12-18 D144 pass extended that same record to the Ardia browser host and ABI in §2.5, removed one unregistered Mermaid fence (its owning document was deleted) and folded the two single-reference server documents into `README.md`; no registered diagram was retired. The 2026-12-09 release-prep pass re-verified the 75 pre-existing records against current structure (regulation/alert/sensor surfaces, the D129 native-only agent surface, skill/template/MCP counts, and the derived-ontology registry), and registered the experimentation read-model diagram now that its plan is implemented. The 2026-12-13 Git-Nostr pass added the relay/editor/Git transport boundary and the pinned dependency lifecycle.
+This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-12-21 the corpus contains **80 implementation Mermaid fences, 80 active alignment records, and 80 registry table rows** (`check-diagram-registry-parity.sh` 1:1:1 implementation parity): 16 records in the two consolidated diagram files and 64 inline records. The 2026-12-17 release-alignment pass registered `DIAG-ARCH-GPUI-ARDIA-001` for the Ardia GPUI baseline in `architecture/zed-host-architecture-plan.md` §2.4; the 2026-12-18 D144 pass extended that same record to the Ardia browser host and ABI in §2.5, removed one unregistered Mermaid fence (its owning document was deleted) and folded the two single-reference server documents into `README.md`; no registered diagram was retired. The 2026-12-09 release-prep pass re-verified the 75 pre-existing records against current structure (regulation/alert/sensor surfaces, the D129 native-only agent surface, skill/template/MCP counts, and the derived-ontology registry), and registered the experimentation read-model diagram now that its plan is implemented. The 2026-12-13 Git-Nostr pass added the relay/editor/Git transport boundary and the pinned dependency lifecycle. The 2026-12-21 source-alignment pass registered `DIAG-RATTLE-LOGICAL-001` and `DIAG-RATTLE-WON-LEAN-001` after correcting their source maps; no registered diagram was retired.
 
 Retired diagram records are retained in git history rather than as table rows (including `DIAG-WALLET-001` and `DIAG-WALLET-002` retired 2026-12-09 with the archived Cashu/Lightning wallet design proposal — the live wallet surface is `reference/mcp-servers/wallet.md` + D110 — `DIAG-RF-PM` and `DIAG-RF-PM-PIPELINE-001` retired with `hkask-mcp-prediction-markets` on 2026-11-28, the 8 former tombstoned IDs purged from the active table on 2026-11-18 — `DIAG-ARCH-SPEAKER-IDENT-001`, `DIAG-CAP-004` through `006`, `DIAG-RES-CHUNK-001` through `002`, and `DIAG-RES-CNS-001` through `002` — plus earlier retired diagrams removed with `hkask-event-store`, companies, portfolio, spreadsheet, and swarm surfaces). `architecture/DOCUMENTATION_STANDARDS.md` §3's own lifecycle diagram retains its record `DIAG-STD-001`.
 
@@ -40,8 +40,8 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-BRIDGE-006` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-07 | VERIFIED |
 | `DIAG-BRIDGE-007` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-07 | VERIFIED |
 | `DIAG-BRIDGE-008` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-13 | VERIFIED |
-| `DIAG-CAP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-16 | VERIFIED |
-| `DIAG-CAP-002` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-16 | VERIFIED |
+| `DIAG-CAP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-21 | VERIFIED |
+| `DIAG-CAP-002` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-21 | VERIFIED |
 | `DIAG-COND-002` | [`diataxis/hkask-condenser/reference.md`](./diataxis/hkask-condenser/reference.md) | 2026-12-01 | VERIFIED |
 | `DIAG-COND-003` | [`diataxis/hkask-condenser/reference.md`](./diataxis/hkask-condenser/reference.md) | 2026-12-01 | VERIFIED |
 | `DIAG-COND-004` | [`diataxis/hkask-condenser/explanation.md`](./diataxis/hkask-condenser/explanation.md) | 2026-12-01 | VERIFIED |
@@ -73,6 +73,8 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-PL-MEMORY-INGEST` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-07 | VERIFIED |
 | `DIAG-PL-MEMORY-RECALL` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-07 | VERIFIED |
 | `DIAG-PROMPT-001` | [`architecture/skills-and-composition.md`](./architecture/skills-and-composition.md) | 2026-12-04 | VERIFIED |
+| `DIAG-RATTLE-LOGICAL-001` | [`research/rattle-logical-patterns.md`](./research/rattle-logical-patterns.md) | 2026-12-21 | VERIFIED |
+| `DIAG-RATTLE-WON-LEAN-001` | [`research/rattle-won-lean-rust-correspondence.md`](./research/rattle-won-lean-rust-correspondence.md) | 2026-12-21 | VERIFIED |
 | `DIAG-REG-002` | [`diataxis/hkask-regulation/reference.md`](./diataxis/hkask-regulation/reference.md) | 2026-12-04 | VERIFIED |
 | `DIAG-REG-003` | [`diataxis/hkask-regulation/reference.md`](./diataxis/hkask-regulation/reference.md) | 2026-12-04 | VERIFIED |
 | `DIAG-REG-004` | [`diataxis/hkask-regulation/reference.md`](./diataxis/hkask-regulation/reference.md) | 2026-12-04 | VERIFIED |
@@ -84,7 +86,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-RF-006` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-12-04 | VERIFIED |
 | `DIAG-RF-007` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-12-04 | VERIFIED |
 | `DIAG-RF-008` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-12-04 | VERIFIED |
-| `DIAG-SEQ-MCP-TOOL-CALL-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-16 | VERIFIED |
+| `DIAG-SEQ-MCP-TOOL-CALL-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-21 | VERIFIED |
 | `DIAG-SKILL-COMPOSITION-001` | [`architecture/skills-and-composition.md`](./architecture/skills-and-composition.md) | 2026-12-04 | VERIFIED |
 | `DIAG-STATE-GOAL-LIFECYCLE` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
 | `DIAG-STATE-KANBAN-MOVE` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
@@ -109,7 +111,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-VIZ-SCENARIOS` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
 
 
-Metadata-date distribution: 77 active records, each carrying its own `verified_date`; the two Git-Nostr records (`DIAG-BRIDGE-008` and `DIAG-NOSTR-GIT-001`) are verified 2026-12-13. All 77 active records carry `status: VERIFIED`.
+Metadata-date distribution: 80 active records, each carrying its own `verified_date`; the two Git-Nostr records (`DIAG-BRIDGE-008` and `DIAG-NOSTR-GIT-001`) are verified 2026-12-13. All 80 active records carry `status: VERIFIED`.
 
 ## Preserved memory diagrams
 
@@ -184,8 +186,8 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-BRIDGE-006 | deferred composition and fallback identity | `crates/zed/src/main.rs:1436-1451` | code-only — no published reference model cited | — |
 | DIAG-BRIDGE-007 | shared store/hook installation | `crates/zed/src/main.rs:1684-1800` | SQLCIPHER, DATA_SYSTEMS | constrained-by |
 | DIAG-BRIDGE-008 | NIP-34 signing/relay metadata ↔ Git object transport | `crates/util/src/command.rs`; `crates/git/src/repository.rs`; `kask/crates/kask_bridge/src/nostr_signing.rs`; `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs` | code-only — no published reference model cited | — |
-| DIAG-CAP-001 | tool-port types and runaway cap | `kask/crates/hkask-mcp/src/tool_port.rs:26-84` | GOOD_REG | constrained-by |
-| DIAG-CAP-002 | metering/dispatch flow | `kask/crates/hkask-mcp/src/runtime.rs:1982-2102` | GOOD_REG, MCP_SPEC | constrained-by |
+| DIAG-CAP-001 | tool-port types and runaway cap | `kask/crates/hkask-mcp/src/tool_port.rs:26-65` | GOOD_REG | constrained-by |
+| DIAG-CAP-002 | metering/dispatch flow | `kask/crates/hkask-mcp/src/runtime.rs:2425,2468,2520,2634` | GOOD_REG, MCP_SPEC | constrained-by |
 | DIAG-COND-002 | condenser types/profile routing | `kask/crates/hkask-condenser/src/types.rs:27-82` | DEEP_MODULES | constrained-by |
 | DIAG-COND-003 | engine/algorithm trait and vault | `kask/crates/hkask-condenser/src/engine.rs:22` | DEEP_MODULES | constrained-by |
 | DIAG-COND-004 | compression + spillover bridge | `kask/crates/kask_bridge/src/condenser_bridge.rs:42-125` | code-only — no published reference model cited | — |
@@ -217,6 +219,8 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-PL-MEMORY-INGEST | turn ingestion phases | `kask/crates/kask_bridge/src/memory/ingest.rs:211-555` | SQLCIPHER, SQLITE_VEC | constrained-by |
 | DIAG-PL-MEMORY-RECALL | semantic + keyword recall fusion | `kask/crates/kask_bridge/src/context_injector.rs:275-560` | SQLITE_VEC | constrained-by |
 | DIAG-PROMPT-001 | base/Curator/Steer prompt surfaces | `crates/agent/src/templates.rs:42-100` | code-only — no published reference model cited | — |
+| DIAG-RATTLE-LOGICAL-001 | source-supported obligation/check/evidence map (static research trace) | `https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#L7-L10`; `https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/proving/prover/src/lib.rt#L4-L15`; `https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L342-L372`; `https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md#L3-L38` | code-only — no published reference model cited | — |
+| DIAG-RATTLE-WON-LEAN-001 | contract/proof/artifact/recheck source trace with carried-part limits | `https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#L3-L5`; `https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/separate/a/proofs/Lib.antt#L21-L22`; `https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L18-L52`; `https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/carried.rs#L13-L16` | code-only — no published reference model cited | — |
 | DIAG-REG-002 | signal declaration and sensor registration | `kask/crates/hkask-regulation/src/sensor_provider.rs:63-107` | ASHBY, GOOD_REG | constrained-by |
 | DIAG-REG-003 | cybernetics loop composition | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:737,540,596` | ASHBY, GOOD_REG | constrained-by |
 | DIAG-REG-004 | typed dispositions and escalation data | `kask/crates/hkask-regulation/src/loops/actions.rs:14-129` | VSM_REVIEW, GOOD_REG | derived-from |
@@ -228,7 +232,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-RF-006 | media server registration/dispatch | `kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:297,554,635` | SQLCIPHER | constrained-by |
 | DIAG-RF-007 | gallery scan/asset lifecycle | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180` | DATA_SYSTEMS | constrained-by |
 | DIAG-RF-008 | asset presence/analysis state machine | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:788-903` | DATA_SYSTEMS | constrained-by |
-| DIAG-SEQ-MCP-TOOL-CALL-001 | enabled tools → runtime → envelope | `crates/agent/src/thread.rs:6283@Thread::run_tool` | MCP_SPEC, GOOD_REG | constrained-by |
+| DIAG-SEQ-MCP-TOOL-CALL-001 | enabled tools → runtime → envelope | `crates/agent/src/thread.rs:6160@Thread::run_tool` | MCP_SPEC, GOOD_REG | constrained-by |
 | DIAG-SKILL-COMPOSITION-001 | skill dependency composition | `crates/agent_skills/build.rs:61-125` | PKO, DIATAXIS | derived-from |
 | DIAG-STATE-GOAL-LIFECYCLE | create → closure → assessment → recall | `kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs:26` | GOAL_MODELS | constrained-by |
 | DIAG-STATE-KANBAN-MOVE | optimistic move/controller states | `crates/hkask-kanban-widget/src/move_controller.rs:124-260` | KANBAN_GUIDE | constrained-by |

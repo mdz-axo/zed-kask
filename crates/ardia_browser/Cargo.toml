@@ -28,6 +28,7 @@ hkask_panel_ui.workspace = true
 html_to_markdown.workspace = true
 linkify.workspace = true
 log.workspace = true
+paths.workspace = true
 pulldown-cmark.workspace = true
 raw-window-handle.workspace = true
 schemars.workspace = true

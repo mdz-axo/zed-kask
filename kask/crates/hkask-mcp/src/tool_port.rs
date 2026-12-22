@@ -1,8 +1,8 @@
-//! Tool dispatch port (dual-axis review Q6: folded from the retired
+//! Tool dispatch errors (dual-axis review Q6: folded from the retired
 //! `hkask-tool-port` crate — the deletion test found the crate's
 //! dyn-compat claim unexercised by any `Arc<dyn ToolPort>` consumer and
-//! `get_tool_info` was dead trait surface; the error type lives on here, in
-//! the sole implementor).
+//! `get_tool_info` was dead trait surface; the error type remains after
+//! the single-implementor trait's removal).
 //!
 //! # No per-call capability gate
 //!
@@ -62,21 +62,6 @@ pub enum ToolPortError {
         detail: String,
         kind: Option<hkask_types::McpErrorKind>,
     },
-}
-
-impl ToolPortError {
-    /// Whether re-issuing the identical call is both plausibly useful and free
-    /// of duplicate-side-effect risk.
-    ///
-    /// True only for [`ToolPortError::Unavailable`], where the request provably
-    /// never reached the tool. [`ToolPortError::Interrupted`] is excluded on
-    /// purpose: its outcome is unknown, so a retry could apply an effect twice.
-    /// A cap breach needs a new regulation tick, and a failed or unknown tool
-    /// will fail identically.
-    #[must_use]
-    pub fn is_retryable(&self) -> bool {
-        matches!(self, ToolPortError::Unavailable(_))
-    }
 }
 
 impl From<NotFound> for ToolPortError {

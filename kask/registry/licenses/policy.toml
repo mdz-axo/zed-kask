@@ -105,6 +105,14 @@ source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.A
 license = "Apache-2.0"
 
 [[third_party]]
+path = "crates/ardia-app-host/LICENSE-APACHE"
+workspace = "vendor/ardia"
+mode = "symlink"
+blob = "1cd601d0a3affae83854be02a0afdec3b7a9ec4d"
+source = "ardia-browser/ardia@9bba5d7d248be7a3733acef21f3f3f218c64a5e5:LICENSE.Apache-2.0"
+license = "Apache-2.0"
+
+[[third_party]]
 path = "crates/ardia-browsing-core/LICENSE-APACHE"
 workspace = "vendor/ardia"
 mode = "symlink"

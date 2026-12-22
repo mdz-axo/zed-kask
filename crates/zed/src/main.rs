@@ -21,8 +21,8 @@ use futures::{
 use git::GitHostingProviderRegistry;
 use git_ui::clone::clone_and_open;
 use gpui::{
-    App, AppContext, Application, ApplicationHandle, AsyncApp, EntityId, QuitMode, Task, TaskExt,
-    UpdateGlobal as _, WindowHandle,
+    App, AppContext, Application, ApplicationHandle, AsyncApp, EntityId, QuitMode, ShutdownStatus,
+    Task, TaskExt, UpdateGlobal as _, WindowHandle,
 };
 
 use gpui_tokio::Tokio;
@@ -156,14 +156,24 @@ pub fn run_hosted(application: Application, browser: ArdiaBrowserHost, startup: 
     run(true);
 }
 
-/// Drops the engine-hosted application handle.
-pub fn stop_hosted() {
-    HOSTED_APPLICATION.with(|slot| {
-        slot.borrow_mut().take();
+/// Polls shutdown once and drops the engine-hosted application handle only
+/// after every quit observer completes. Returns `false` while the app is
+/// borrowed or observers are pending, retaining all hosted state so the
+/// external run loop can resume and call again.
+pub fn stop_hosted() -> bool {
+    let status = HOSTED_APPLICATION_HANDLE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map_or(ShutdownStatus::Complete, |handle| handle.shutdown_status())
     });
-    HOSTED_APPLICATION_HANDLE.with(|slot| {
-        slot.borrow_mut().take();
-    });
+    match status {
+        ShutdownStatus::Complete => {
+            HOSTED_APPLICATION_HANDLE.with(|slot| slot.borrow_mut().take());
+            HOSTED_APPLICATION.with(|slot| slot.borrow_mut().take());
+            true
+        }
+        ShutdownStatus::Borrowed | ShutdownStatus::ObserversPending => false,
+    }
 }
 
 /// Runs `f` against the engine-hosted application, if one is active.
@@ -709,7 +719,7 @@ pub fn run(hosted: bool) {
         // `kask_bridge::BUILT_IN_MCP_SERVERS` (single source of truth).
 
         // D3: Construct the McpRuntime (manages MCP server child processes).
-        // The McpRuntime implements ToolPort — tool dispatch with a per-agent
+        // The McpRuntime provides inherent tool dispatch with a per-agent
         // call meter (one call charged per invocation, runaway-loop breaker) and
         // reg.tool.* span emission. It does NOT authorize. MCP servers
         // are started as child processes (stdio).
@@ -1341,7 +1351,6 @@ pub fn run(hosted: bool) {
         agent::set_algedonic_log_sink(Some(algedonic_log_sink));
         log::info!("Algedonic log sink wired to CuratorClearAlgedonicLogTool");
         let mcp_runtime_for_startup = mcp_runtime.clone();
-        let tool_port = mcp_runtime;
         // No capability token is threaded through the bridge. `McpRuntime::invoke`
         // performs no per-call authorization: its former capability-match gate
         // compared a caller-supplied tool name against itself and could deny
@@ -1538,7 +1547,7 @@ pub fn run(hosted: bool) {
         // being retried).
         let kask_mcp_launch_pass_complete: std::sync::Arc<std::sync::atomic::AtomicBool> =
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let mcp_runtime_for_restart = tool_port.clone();
+        let mcp_runtime_for_restart = mcp_runtime.clone();
         let restart_env_for_observer = kask_mcp_restart_env.clone();
         let launch_pass_for_observer = kask_mcp_launch_pass_complete.clone();
         cx.observe_global::<SettingsStore>(move |cx| {
@@ -1620,7 +1629,7 @@ pub fn run(hosted: bool) {
             // "Process-global hooks set at runtime need a startup-failure
             // signal" trap in .rules — these OnceLock-based hooks must be
             // wired from the deferred task, not from startup.
-            let tool_port_for_deferred = tool_port;
+            let mcp_runtime_for_panel = mcp_runtime;
             let cybernetics_loop_for_panel_deferred = cybernetics_loop_for_panel;
             let _panel_regulation_ledger_deferred = panel_regulation_ledger;
             let app_state_for_deferred = app_state.clone();
@@ -1658,7 +1667,7 @@ pub fn run(hosted: bool) {
                 // board sink, its status reader and the panel. Only native
                 // goal decisions use the in-process canonical service below.
                 let panel_tool_invoker = std::sync::Arc::new(PanelToolInvoker {
-                    tool_port: tool_port_for_deferred.clone(),
+                    mcp_runtime: mcp_runtime_for_panel.clone(),
                     executor: cx.background_executor().clone(),
                     tokio_handle: gpui_tokio::Tokio::handle_async(&*cx),
                 });
@@ -2362,7 +2371,7 @@ pub fn run(hosted: bool) {
                     // The curator is always_on by default (KaskCuratorSettings::
                     // default().always_on == true). The panel tool invoker and
                     // regulation status don't need an inference model at all —
-                    // they only need the tool_port and the cybernetics loop /
+                    // they only need the mcp_runtime and the cybernetics loop /
                     // ledger. The curator session factory uses the same
                     // LazyInferencePort as the skill execution: when no model
                     // is resolved, curator turns return a clear error with
@@ -2669,7 +2678,10 @@ pub fn run(hosted: bool) {
                     // `HKASK_DB_PASSPHRASE` alone was read once per server).
                     let credential_sweep = kask_bridge::CredentialSweep::new();
                     for server_id in &servers_to_start_clone {
-                        let binary = format!("hkask-mcp-{server_id}");
+                        let server = kask_bridge::BUILT_IN_MCP_SERVERS
+                            .iter()
+                            .find(|server| server.id == server_id.as_str())
+                            .expect("startup server IDs come from the canonical catalog");
                         let mcp_env = kask_server_env(server_id, &credential_sweep, cx).await;
                         // Record the env baseline BEFORE starting so the
                         // settings-change restart observer can diff against it
@@ -2686,7 +2698,12 @@ pub fn run(hosted: bool) {
                         gpui_tokio::Tokio::spawn(cx, async move {
 
                             match runtime
-                                .start_server_with_env(&server_id_owned, &binary, mcp_env)
+                                .start_server_with_env_and_args(
+                                    &server_id_owned,
+                                    server.binary,
+                                    server.args,
+                                    mcp_env,
+                                )
                                 .await
                             {
                                 Ok(()) => log::info!(
@@ -3888,7 +3905,7 @@ impl agent::KaskToolSource for ZedKaskToolSource {
                 caller.unwrap_or_else(|| hkask_types::WebID::for_agent_name("zed-agent"));
             // zed-kask: D100 (M5 write side) — the calling thread's D100
             // mark rides the envelope's parent-set `_meta` to the servers'
-            // per-call read side; the plain ToolPort entry (every
+            // per-call read side; the plain `McpRuntime::invoke` entry (every
             // non-thread-routed caller) stays un-stamped.
             runtime
                 .invoke_with_call_provenance(
@@ -3912,12 +3929,14 @@ async fn kask_server_env(
 ) -> hkask_types::ServerEnv {
     let settings = cx.update(|cx| kask_bridge::KaskSettings::get_global(cx).clone());
     let credentials_provider = cx.update(|cx| zed_credentials_provider::global(cx));
+    let ardia_data_dir = (server_id == "ardia").then(ardia_browser::embedded_data_dir);
     kask_bridge::build_mcp_server_env_with_sweep(
         server_id,
         &settings,
         credentials_provider.as_ref(),
         kask_bridge::get_inference_socket_path().as_deref(),
         kask_bridge::get_inference_timeout_secs(),
+        ardia_data_dir.as_deref(),
         sweep,
         cx,
     )
@@ -3951,15 +3970,45 @@ fn changed_env_keys(
 // session's MCP runtime while the tokio reactor is still available.
 fn wire_kask_mcp_shutdown(runtime: std::sync::Arc<hkask_mcp::McpRuntime>, cx: &mut gpui::App) {
     let handle = gpui_tokio::Tokio::handle(cx);
+    let background = cx.background_executor().clone();
     cx.on_app_quit(move |_| {
         let runtime = runtime.clone();
         let handle = handle.clone();
+        let background = background.clone();
         async move {
-            // Quit-only: these futures use tokio locks, never GPUI re-entry.
-            handle.block_on(async {
-                runtime.shutdown_all().await;
-            });
-            log::info!("hKask MCP runtime shut down for session exit");
+            // GPUI quit cannot be cancelled from this observer. Do not turn
+            // incomplete cleanup into successful observer completion: retry
+            // until the registered owners finish so embedded teardown cannot
+            // overtake them. Await each attempt and the backoff so pending
+            // quit yields to the foreground instead of starving other
+            // observers. The GPUI timer also avoids constructing a Tokio timer
+            // outside runtime context on the error path. Persistent failure stays visible and requires
+            // operator intervention rather than a silent process leak.
+            loop {
+                let shutdown = {
+                    let runtime = runtime.clone();
+                    handle.spawn(async move { runtime.shutdown_all().await })
+                };
+                match shutdown.await {
+                    Ok(Ok(())) => {
+                        log::info!("hKask MCP runtime shut down for session exit");
+                        break;
+                    }
+                    Ok(Err(error)) => {
+                        log::error!(
+                            "hKask MCP runtime cleanup is incomplete; quit remains pending retry: {error}"
+                        );
+                    }
+                    Err(error) => {
+                        log::error!(
+                            "hKask MCP runtime shutdown task failed; quit remains pending retry: {error}"
+                        );
+                    }
+                }
+                background
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+            }
         }
     })
     .detach();
@@ -4039,13 +4088,26 @@ fn sync_kask_mcp_runtime_servers(
         // — no foreground guard held across awaits (the `.rules` "background_
         // spawn of tokio-dependent futures" pattern).
         let mut to_stop: Vec<&'static str> = Vec::new();
-        let mut to_start: Vec<(&'static str, String, hkask_types::ServerEnv)> = Vec::new();
-        let mut to_restart: Vec<(&'static str, String, hkask_types::ServerEnv)> = Vec::new();
+        let mut to_start: Vec<(
+            &'static str,
+            &'static kask_bridge::BuiltinMcpServer,
+            hkask_types::ServerEnv,
+        )> = Vec::new();
+        let mut to_restart: Vec<(
+            &'static str,
+            &'static kask_bridge::BuiltinMcpServer,
+            hkask_types::ServerEnv,
+            hkask_types::ServerEnv,
+        )> = Vec::new();
         // zed-kask: hang-audit Pr3 — one sweep per restart pass, so a
         // credential shared across servers costs one keychain read here;
         // the NEXT observer pass re-reads fresh (the nudge contract).
         let credential_sweep = kask_bridge::CredentialSweep::new();
         for (server_id, loaded) in load_states {
+            let server = kask_bridge::BUILT_IN_MCP_SERVERS
+                .iter()
+                .find(|server| server.id == server_id)
+                .expect("load states come from the canonical catalog");
             let env = kask_server_env(server_id, &credential_sweep, cx).await;
             let previous = last_env
                 .lock()
@@ -4056,10 +4118,11 @@ fn sync_kask_mcp_runtime_servers(
                 Some(previous) => {
                     if !loaded {
                         // Unload: the server was launched (baseline exists) and
-                        // the settings no longer load it. `stop_server` is
+                        // the settings no longer load it. The detailed stop is
                         // idempotent and drops the launch spec, so neither the
                         // health supervisor nor the on-demand reconnect
-                        // resurrects it.
+                        // resurrects it. Its result determines whether the
+                        // baseline must remain for a later settings-pass retry.
                         to_stop.push(server_id);
                     } else if previous != env {
                         // Name the keys that changed. A restart tears down live
@@ -4088,7 +4151,7 @@ fn sync_kask_mcp_runtime_servers(
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .insert(server_id.to_string(), env.clone());
-                        to_restart.push((server_id, format!("hkask-mcp-{server_id}"), env));
+                        to_restart.push((server_id, server, previous, env));
                     }
                 }
                 None => {
@@ -4110,7 +4173,7 @@ fn sync_kask_mcp_runtime_servers(
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .insert(server_id.to_string(), env.clone());
-                        to_start.push((server_id, format!("hkask-mcp-{server_id}"), env));
+                        to_start.push((server_id, server, env));
                     }
                 }
             }
@@ -4127,21 +4190,47 @@ fn sync_kask_mcp_runtime_servers(
         gpui_tokio::Tokio::spawn(cx, async move {
             for server_id in to_stop {
                 kask_bridge::revoke_delegation_grant(server_id);
-                runtime.stop_server(server_id).await;
-                last_env
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(server_id);
-                log::info!(
-                    "Kask MCP server '{server_id}' unloaded by settings — stopped (McpRuntime)"
-                );
+                match runtime.stop_server_detailed(server_id).await {
+                    Ok(_) => {
+                        last_env
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(server_id);
+                        log::info!(
+                            "Kask MCP server '{server_id}' unloaded by settings — stopped (McpRuntime)"
+                        );
+                    }
+                    Err(error) => {
+                        if error.entry_removed {
+                            last_env
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .remove(server_id);
+                            log::warn!(
+                                "Kask MCP server '{server_id}' was removed by settings, but process cleanup failed after entry removal: {error}"
+                            );
+                        } else {
+                            // Keep the unload baseline: without it, the next
+                            // disabled-server pass would see no launched server
+                            // and skip the stop instead of retrying cleanup.
+                            log::warn!(
+                                "Kask MCP server '{server_id}' unloaded by settings, but process cleanup failed before entry removal: {error}; the next settings pass will retry"
+                            );
+                        }
+                    }
+                }
             }
-            for (server_id, binary, env) in to_start {
+            for (server_id, server, env) in to_start {
                 // Discovery publishes metadata. Starting an already-live server
                 // is a no-op; concurrent starts converge on one connection.
 
                 match runtime
-                    .start_server_with_env(server_id, &binary, env.clone())
+                    .start_server_with_env_and_args(
+                        server_id,
+                        server.binary,
+                        server.args,
+                        env.clone(),
+                    )
                     .await
                 {
                     Ok(()) => {
@@ -4176,10 +4265,36 @@ fn sync_kask_mcp_runtime_servers(
                     }
                 }
             }
-            for (server_id, binary, env) in to_restart {
-                runtime.stop_server(server_id).await;
+            for (server_id, server, previous, env) in to_restart {
+                if let Err(error) = runtime.stop_server_detailed(server_id).await {
+                    if error.entry_removed {
+                        // Confirmed removal: the next pass starts fresh, and
+                        // start_server rejects any still-pending old owner.
+                        last_env
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(server_id);
+                    } else {
+                        // Pre-removal failure: restore the old baseline so the
+                        // next pass retries the stop instead of accepting the
+                        // old live configuration as the new one.
+                        last_env
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(server_id.to_string(), previous);
+                    }
+                    log::warn!(
+                        "Kask MCP server '{server_id}' was not restarted because process cleanup failed: {error}; the next settings pass will retry"
+                    );
+                    continue;
+                }
                 match runtime
-                    .start_server_with_env(server_id, &binary, env.clone())
+                    .start_server_with_env_and_args(
+                        server_id,
+                        server.binary,
+                        server.args,
+                        env.clone(),
+                    )
                     .await
                 {
                     Ok(()) => {
@@ -4223,10 +4338,9 @@ fn sync_kask_mcp_runtime_servers(
 // ── Kask panel tool-invoker adapter ───────────────────────────────────────
 //
 // This adapter implements the kask panels' `ToolInvoker` trait (from the
-// `hkask-tool-invoker` leaf crate) by delegating to
-// the McpRuntime (which implements ToolPort directly). It's defined here (in
-// the zed binary crate) because the composition root is the natural place for
-// adapter construction.
+// `hkask-tool-invoker` leaf crate) by delegating to `McpRuntime`'s governed
+// dispatch path. It is defined here, in the zed binary crate, because the
+// composition root is the natural place for adapter construction.
 
 /// Adapter implementing `hkask_tool_invoker::ToolInvoker` via the `McpRuntime`.
 ///
@@ -4239,13 +4353,12 @@ fn sync_kask_mcp_runtime_servers(
 /// running" (the `.rules` "background_spawn of tokio-dependent futures"
 /// trap). The initial server start avoids this by going through
 /// `gpui_tokio::Tokio::spawn`; this adapter must do the same for the
-/// on-demand reconnect path. The `ToolPort::invoke` future is `Send`
-/// (`ToolFuture` is `Pin<Box<dyn Future + Send>>`), so `handle.spawn` is
-/// sound. The `JoinHandle` is bridged back to a GPUI `Task` via the
-/// background executor (the same pattern `gpui_tokio::Tokio::spawn` uses
+/// on-demand reconnect path. The `McpRuntime::invoke` future is `Send`, so
+/// `handle.spawn` is sound. The `JoinHandle` is bridged back to a GPUI `Task`
+/// via the background executor (the same pattern `gpui_tokio::Tokio::spawn` uses
 /// internally).
 struct PanelToolInvoker {
-    tool_port: std::sync::Arc<hkask_mcp::McpRuntime>,
+    mcp_runtime: std::sync::Arc<hkask_mcp::McpRuntime>,
     executor: gpui::BackgroundExecutor,
     tokio_handle: tokio::runtime::Handle,
 }
@@ -4321,7 +4434,7 @@ impl hkask_tool_invoker::ToolInvoker for PanelToolInvoker {
         // Accounting identity for the call meter — not a credential.
         let webid = WebID::from_persona(hkask_types::event::KASK_PANEL_PERSONA.as_bytes());
 
-        let tool_port = self.tool_port.clone();
+        let mcp_runtime = self.mcp_runtime.clone();
         let server = server.to_string();
         let tool = tool.to_string();
         let tokio_handle = self.tokio_handle.clone();
@@ -4335,7 +4448,7 @@ impl hkask_tool_invoker::ToolInvoker for PanelToolInvoker {
             // MCP server as a permanent failure. `Interrupted` is kept separate
             // from both: its outcome is unknown, so a panel must re-read state
             // rather than retry (which could duplicate a side effect).
-            let result = tool_port
+            let result = mcp_runtime
                 .invoke(&server, &tool, args, webid)
                 .await
                 .map_err(|error| {
@@ -6157,7 +6270,7 @@ mod tests {
     // provenance`, hkask-mcp's `call_request_params_serialize_the_calling_
     // provenance_meta`); this one is pinned by source structure. If the
     // line ever drops the provenance argument or routes through the
-    // un-stamped `ToolPort::invoke`, the M5 write side silently degrades
+    // un-stamped `McpRuntime::invoke`, the M5 write side silently degrades
     // to always-public `_meta`. Needles are split via `concat!` so this
     // test's own source cannot satisfy them (the D43 source-pin pattern).
     #[test]
@@ -6179,7 +6292,7 @@ mod tests {
         assert!(
             normalized.contains(entry_needle),
             "the tool source must route its explicit provenance parameter into the \
-             provenance-stamping entry — not the un-stamped ToolPort path"
+             provenance-stamping entry — not the un-stamped McpRuntime::invoke path"
         );
     }
 
@@ -6216,10 +6329,7 @@ mod tests {
         let source = include_str!("main.rs");
         let branch_needle = concat!("} else if previous != e", "nv {");
         let insert_needle = concat!(".insert(server_id.to_string(), env", ".clone())");
-        let push_needle = concat!(
-            "to_restart.push((server_id, format!(\"hkask-mcp-{server",
-            "_id}\"), env))"
-        );
+        let push_needle = concat!("to_restart.push((server_id, ser", "ver, env))");
         let branch = source
             .find(branch_needle)
             .expect("env-changed restart branch");
@@ -6454,6 +6564,60 @@ mod tests {
         assert!(
             source.contains(needle),
             "main.rs must call wire_kask_mcp_shutdown(mcp_runtime.clone(), cx); (D51)"
+        );
+    }
+
+    // The hosted globals have no external harness. GPUI's
+    // `embedded_handle_shutdown_preserves_pending_observers` pins the external
+    // polling contract; these composition-root pins keep a blocking loop from
+    // defeating it. Needles are split so this test cannot satisfy itself.
+    #[test]
+    fn hosted_shutdown_returns_control_when_observers_are_pending() {
+        let source = include_str!("main.rs");
+        let (_, tail) = source
+            .split_once(concat!("pub fn stop_", "hosted() -> bool {"))
+            .expect("hosted shutdown function");
+        let (body, _) = tail
+            .split_once("\n}\n\n/// Runs `f`")
+            .expect("end of hosted shutdown function");
+        assert!(
+            !body.contains(concat!("loop ", "{")),
+            "pending observers must return control to the external run loop"
+        );
+        assert!(
+            !body.contains(concat!("std::thread::", "sleep")),
+            "hosted shutdown must not sleep on the calling/UI thread"
+        );
+        assert!(
+            body.contains("ObserversPending") && body.contains("false"),
+            "pending observers must retain hosted state and report incomplete shutdown"
+        );
+    }
+
+    #[test]
+    fn mcp_quit_retry_yields_to_the_foreground_executor() {
+        let source = include_str!("main.rs");
+        let (_, tail) = source
+            .split_once(concat!("fn wire_kask_mcp_", "shutdown"))
+            .expect("MCP quit observer wiring");
+        let (body, _) = tail
+            .split_once("\n}\n\n// zed-kask: D3/D8")
+            .expect("end of MCP quit observer wiring");
+        assert!(
+            !body.contains(concat!("handle.", "block_on")),
+            "MCP cleanup retry must not block the foreground executor"
+        );
+        assert!(
+            body.contains(concat!("handle.", "spawn(")),
+            "each MCP cleanup attempt must run as an awaited Tokio task"
+        );
+        assert!(
+            !body.contains(concat!("tokio::time::", "sleep(")),
+            "retry backoff must not construct a Tokio timer outside runtime context"
+        );
+        assert!(
+            body.contains("background") && body.contains(".timer(") && body.contains(").await"),
+            "retry backoff must yield on the GPUI background executor"
         );
     }
 

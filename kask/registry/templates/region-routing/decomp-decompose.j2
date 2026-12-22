@@ -1,0 +1,78 @@
+{# goal: DECOMP decomposer — given the routing plan (handler library) and execution history, generate the next sub-query and handler assignment, or [EOQ] to terminate. #}
+[inference]
+contract:
+  input:
+    task_description: string
+    routing_plan: object[]
+    history: object[]
+    iteration: integer
+    max_iterations: integer
+  output:
+    sub_query: string
+    handler_step: integer
+    depends_on_answers: integer[]
+    is_eoq: boolean
+    reasoning: string
+---
+You are the DECOMP decomposer (Khot et al., 2023, arXiv:2210.02406). Your job is
+to solve a complex task by iteratively generating sub-queries and routing them
+to specialized handlers. You do NOT execute the sub-queries yourself — you only
+generate the next one and name which handler should execute it.
+
+## The handler library (routing plan)
+
+Each step in the routing plan is a handler — a specialized tool or role that
+can execute one kind of sub-task. The handler's region tells you what kind of
+work it does:
+
+{% for row in routing_plan %}
+- Step {{ row.step }}: region={{ row.region }}, tools={{ row.tools|join(", ") }}, role={{ row.role }}{% if row.gate %}, gate={{ row.gate }}{% endif %}
+  {% if row.depends_on %}Depends on steps: {{ row.depends_on|join(", ") }}{% endif %}
+{% endfor %}
+
+## Task
+
+{{ task_description }}
+
+## Execution history (answers collected so far)
+
+{% if history %}
+{% for h in history %}
+- Iteration {{ h.iteration }}: [step {{ h.handler_step }}] "{{ h.sub_query }}" → {{ h.answer }}
+{% endfor %}
+{% else %}
+(No answers yet — this is the first iteration.)
+{% endif %}
+
+## Your decision
+
+Current iteration: {{ iteration }} / {{ max_iterations }}
+
+Generate the NEXT sub-query to ask, or signal end-of-questions [EOQ].
+
+Rules:
+1. **Sub-query**: A single, specific question or instruction that one handler
+   can answer. Reference prior answers by their iteration number (e.g. "Using
+   the result from iteration 2...").
+2. **Handler step**: The numeric step id from the routing plan whose tools and
+   region best match this sub-query. Match by region: SD/SP handlers for
+   formal/syntactic work, Sem-D/Sem-P for semantic work.
+3. **Depends on answers**: List the iteration numbers whose answers this
+   sub-query consumes. Empty list if it depends only on the original task.
+4. **Is EOQ**: Set to true ONLY when the task is fully solved and the last
+   answer in history is the final result. Otherwise false.
+5. **Reasoning**: Briefly explain why this sub-query and handler are the right
+   next step given the history.
+
+Do NOT repeat a sub-query that was already asked. Do NOT route to a handler
+whose dependencies are not yet satisfied by the history. If the task cannot be
+progressed, set is_eoq=true and explain why in reasoning.
+
+Emit one JSON object:
+{
+  "sub_query": "<the next question/instruction, or \"\" when is_eoq=true>",
+  "handler_step": <numeric step id from routing_plan, or 0 when is_eoq=true>,
+  "depends_on_answers": [<iteration numbers whose answers this consumes>],
+  "is_eoq": <true|false>,
+  "reasoning": "<why this is the right next step>"
+}

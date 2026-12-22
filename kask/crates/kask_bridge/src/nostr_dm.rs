@@ -586,7 +586,7 @@ pub const DM_INBOX_RELAYS_KIND: u16 = 10_050;
 /// Maximum recipient `kind: 10050` relays contacted per DM send (NIP-17 recommends 1–3).
 const MAX_RECIPIENT_DM_RELAYS: usize = 3;
 
-/// Extract up to [`MAX_RECIPIENT_DM_RELAYS`] SSRF-validated public `wss://`
+/// Extract up to `MAX_RECIPIENT_DM_RELAYS` SSRF-validated public `wss://`
 /// relays from the newest NIP-17 `kind: 10050` event in `events`.
 pub fn extract_dm_inbox_relays(events: &[Event]) -> Vec<String> {
     let Some(newest) = events

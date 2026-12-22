@@ -6,9 +6,9 @@
 //! and cybernetic regulation. This is the heavy runtime layer used by the
 //! REPL/API/CLI — MCP server binaries depend on hkask-mcp-server instead.
 //!
-//! `invoke` performs no per-call authorization; see
-//! `tool_port::ToolPort::invoke` for why the prior capability gate was removed. Authority lives in
-//! the inference IPC `tool_allowlist` and the per-server MCP env allowlists.
+//! `invoke` performs no per-call authorization; see the `tool_port` module
+//! rationale and [`McpRuntime::invoke`]. Authority lives in the inference IPC
+//! `tool_allowlist` and the per-server MCP env allowlists.
 
 mod binding;
 pub mod runtime;

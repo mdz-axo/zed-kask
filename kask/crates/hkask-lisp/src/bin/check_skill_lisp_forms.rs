@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use hkask_lisp::{
-    LispValue, MAX_DEPTH, MAX_STEPS, eval_sandboxed, eval_sandboxed_with_budget, parse,
+    LispValue, MAX_DEPTH, MAX_SKILL_GATE_ENV_JSON_BYTES, MAX_SKILL_GATE_STEPS, eval_sandboxed,
+    eval_skill_gate_with_budget, parse,
 };
 
 /// The agent loader refuses any SKILL.md over 100 KB: `MAX_SKILL_FILE_SIZE`
@@ -45,42 +46,34 @@ fn main() -> ExitCode {
         usage();
         return ExitCode::from(2);
     };
-    if first.as_os_str() == OsStr::new("--eval") {
+    if first.as_os_str() == OsStr::new("--eval") || first.as_os_str() == OsStr::new("--eval-files")
+    {
+        let file_backed_env = first.as_os_str() == OsStr::new("--eval-files");
         let Some(form_file) = args.next() else {
             usage();
             return ExitCode::from(2);
         };
-        let Some(env_json) = args.next() else {
+        let Some(env_input) = args.next() else {
             usage();
             return ExitCode::from(2);
         };
-        let max_steps = match args.next() {
-            Some(value) => match parse_budget_arg(value, "MAX_STEPS", MAX_STEPS) {
-                Ok(value) => value,
-                Err(message) => {
-                    eprintln!("{message}");
-                    usage();
-                    return ExitCode::from(2);
-                }
-            },
-            None => 100_000,
+        let (max_steps, max_depth) = match parse_eval_budget_args(&mut args) {
+            Ok(budgets) => budgets,
+            Err(message) => {
+                eprintln!("{message}");
+                usage();
+                return ExitCode::from(2);
+            }
         };
-        let max_depth = match args.next() {
-            Some(value) => match parse_budget_arg(value, "MAX_DEPTH", MAX_DEPTH) {
-                Ok(value) => value,
-                Err(message) => {
-                    eprintln!("{message}");
-                    usage();
-                    return ExitCode::from(2);
-                }
-            },
-            None => 1024,
-        };
-        if args.next().is_some() {
-            usage();
-            return ExitCode::from(2);
+        if file_backed_env {
+            return eval_files_main(
+                &PathBuf::from(form_file),
+                &PathBuf::from(env_input),
+                max_steps,
+                max_depth,
+            );
         }
-        return eval_main(&PathBuf::from(form_file), &env_json, max_steps, max_depth);
+        return eval_main(&PathBuf::from(form_file), &env_input, max_steps, max_depth);
     }
 
     let Some(templates_dir) = args.next() else {
@@ -130,10 +123,30 @@ fn main() -> ExitCode {
 fn usage() {
     eprintln!("usage: check-skill-lisp-forms SKILLS_DIR TEMPLATES_DIR");
     eprintln!("       check-skill-lisp-forms --eval FORM_FILE ENV_JSON [MAX_STEPS [MAX_DEPTH]]");
+    eprintln!(
+        "       check-skill-lisp-forms --eval-files FORM_FILE ENV_FILE [MAX_STEPS [MAX_DEPTH]]"
+    );
+}
+
+fn parse_eval_budget_args(
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+) -> Result<(u64, u64), String> {
+    let max_steps = match args.next() {
+        Some(value) => parse_budget_arg(value, "MAX_STEPS", MAX_SKILL_GATE_STEPS)?,
+        None => 100_000,
+    };
+    let max_depth = match args.next() {
+        Some(value) => parse_budget_arg(value, "MAX_DEPTH", MAX_DEPTH)?,
+        None => 1024,
+    };
+    if args.next().is_some() {
+        return Err("unexpected extra arguments".into());
+    }
+    Ok((max_steps, max_depth))
 }
 
 /// Parse an optional `--eval` budget argument. The defaults match
-/// `eval_sandboxed`; the ceilings match the engine's public limits.
+/// `eval_sandboxed`; the ceilings match the repository skill-gate limits.
 fn parse_budget_arg(value: std::ffi::OsString, name: &str, ceiling: u64) -> Result<u64, String> {
     let text = value
         .into_string()
@@ -159,7 +172,19 @@ enum EvalOutcome {
 }
 
 fn eval_main(form_path: &Path, env_json: &OsStr, max_steps: u64, max_depth: u64) -> ExitCode {
-    match eval_form_file_with_budget(form_path, env_json, max_steps, max_depth) {
+    print_eval_outcome(eval_form_file_with_budget(
+        form_path, env_json, max_steps, max_depth,
+    ))
+}
+
+fn eval_files_main(form_path: &Path, env_path: &Path, max_steps: u64, max_depth: u64) -> ExitCode {
+    print_eval_outcome(eval_form_and_env_files_with_budget(
+        form_path, env_path, max_steps, max_depth,
+    ))
+}
+
+fn print_eval_outcome(outcome: EvalOutcome) -> ExitCode {
+    match outcome {
         EvalOutcome::Ok(value) => {
             println!("{value}");
             ExitCode::SUCCESS
@@ -182,8 +207,18 @@ fn eval_form_file(form_path: &Path, env_json: &OsStr) -> EvalOutcome {
     eval_form_file_with_budget(form_path, env_json, 100_000, 1024)
 }
 
+fn validate_env_json_bytes(env_json: &str) -> Result<(), String> {
+    if env_json.len() > MAX_SKILL_GATE_ENV_JSON_BYTES {
+        return Err(format!(
+            "env requested {} raw JSON UTF-8 bytes; allowed {MAX_SKILL_GATE_ENV_JSON_BYTES}",
+            env_json.len()
+        ));
+    }
+    Ok(())
+}
+
 /// Read the form file, parse ENV_JSON as a JSON object and evaluate the form
-/// through `eval_sandboxed_with_budget`. A non-object env is rejected up
+/// through `eval_skill_gate_with_budget`. A non-object env is rejected up
 /// front: the engine would bind nothing and surface the gap as unbound
 /// symbols, the way the `lisp_eval` tool refuses a non-object document
 /// before evaluation.
@@ -205,6 +240,9 @@ fn eval_form_file_with_budget(
     let Some(env_json) = env_json.to_str() else {
         return EvalOutcome::EnvParse("ENV_JSON is not valid UTF-8".into());
     };
+    if let Err(message) = validate_env_json_bytes(env_json) {
+        return EvalOutcome::EnvParse(message);
+    }
     let env: serde_json::Value = match serde_json::from_str(env_json) {
         Ok(env) => env,
         Err(error) => return EvalOutcome::EnvParse(error.to_string()),
@@ -212,10 +250,28 @@ fn eval_form_file_with_budget(
     if !env.is_object() {
         return EvalOutcome::EnvParse(format!("ENV_JSON must be a JSON object, got: {env}"));
     }
-    match eval_sandboxed_with_budget(form.trim(), &env, max_steps, max_depth) {
+    match eval_skill_gate_with_budget(form.trim(), &env, max_steps, max_depth) {
         Ok(value) => EvalOutcome::Ok(value),
         Err(error) => EvalOutcome::Failed(error.to_string()),
     }
+}
+
+fn eval_form_and_env_files_with_budget(
+    form_path: &Path,
+    env_path: &Path,
+    max_steps: u64,
+    max_depth: u64,
+) -> EvalOutcome {
+    let env_json = match fs::read_to_string(env_path) {
+        Ok(env_json) => env_json,
+        Err(error) => {
+            return EvalOutcome::EnvParse(format!(
+                "cannot read env file {}: {error}",
+                display_path(env_path)
+            ));
+        }
+    };
+    eval_form_file_with_budget(form_path, OsStr::new(&env_json), max_steps, max_depth)
 }
 
 fn scan_corpus(skills_dir: &Path, templates_dir: &Path) -> Result<ScanStats, String> {

@@ -2,9 +2,9 @@
 #![warn(clippy::let_underscore_future)]
 //! kask_bridge — the sole bidirectional seam between hKask and zed-kask (D8).
 //!
-//! hKask crates define port traits in `hkask-types` (`InferencePort`,
-//! `ToolPort`, etc.). This crate implements those ports over zed-kask
-//! facilities (`LanguageModel`, the in-process tool registry).
+//! `InferencePort` lives in `hkask-types`; this crate implements it over
+//! zed-kask's `LanguageModel` boundary. The separate `ToolInvoker` UI adapter
+//! delegates to `McpRuntime` in `crates/zed/src/main.rs`.
 //!
 //! Governing invariant: hKask crates NEVER depend on zed crates; zed-kask
 //! depends on hKask. This bridge is the only crate that depends on both sides.

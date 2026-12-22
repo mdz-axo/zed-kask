@@ -37,6 +37,63 @@ actions!(
     ]
 );
 
+fn select_embedded_data_dir(
+    hkask_override: Option<&std::ffi::OsStr>,
+    ardia_override: Option<&std::ffi::OsStr>,
+    data_root: &std::path::Path,
+    default_root: &std::path::Path,
+) -> std::path::PathBuf {
+    let profile_override = hkask_override
+        .filter(|value| !value.is_empty())
+        .or_else(|| ardia_override.filter(|value| !value.is_empty()));
+    match profile_override {
+        Some(value) => {
+            let path = std::path::PathBuf::from(value);
+            if path.is_absolute() {
+                path
+            } else if path
+                .components()
+                .any(|component| component == std::path::Component::ParentDir)
+            {
+                log::warn!(
+                    "ignoring relative Ardia profile override '{}' with parent components; using default profile under {}",
+                    path.display(),
+                    data_root.display()
+                );
+                data_root.join("ardia-browser")
+            } else {
+                if data_root != default_root {
+                    log::warn!(
+                        "relative Ardia profile override '{}' uses default data root {}; use an absolute profile with --user-data-dir",
+                        path.display(),
+                        default_root.display()
+                    );
+                }
+                default_root.join(path)
+            }
+        }
+        None => data_root.join("ardia-browser"),
+    }
+}
+
+/// The persistent profile shared by the embedded host and its MCP client.
+/// `HKASK_ARDIA_DATA_DIR` then `ARDIA_DATA_DIR` override the default; accepted relative
+/// overrides resolve under the default zed-kask data root used by the installer. Relative
+/// overrides containing parent components are ignored in favor of the default profile.
+pub fn embedded_data_dir() -> std::path::PathBuf {
+    select_embedded_data_dir(
+        std::env::var_os("HKASK_ARDIA_DATA_DIR").as_deref(),
+        std::env::var_os("ARDIA_DATA_DIR").as_deref(),
+        paths::data_dir(),
+        paths::default_data_dir(),
+    )
+}
+
+/// Ardia's own control-socket name under the embedded profile directory.
+pub fn control_socket_path(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join(ardia_app::control_protocol::SOCKET_NAME)
+}
+
 struct ArdiaBrowserRegistered;
 impl Global for ArdiaBrowserRegistered {}
 
@@ -536,6 +593,88 @@ mod tests {
     use workspace::{ItemHandle as _, MultiWorkspace};
 
     use super::*;
+
+    #[test]
+    fn embedded_control_socket_uses_the_shared_profile_and_ardia_name() {
+        let data_dir = std::path::Path::new("/tmp/zed profile");
+        assert_eq!(
+            control_socket_path(data_dir),
+            data_dir.join(ardia_app::control_protocol::SOCKET_NAME)
+        );
+        assert!(
+            select_embedded_data_dir(None, None, data_dir, data_dir).ends_with("ardia-browser")
+        );
+    }
+
+    #[test]
+    fn embedded_profile_prefers_hkask_then_ardia_overrides() {
+        let root = std::path::Path::new("/tmp/zed-kask");
+        assert_eq!(
+            select_embedded_data_dir(
+                Some(std::ffi::OsStr::new("/tmp/hkask-profile")),
+                Some(std::ffi::OsStr::new("/tmp/ardia-profile")),
+                root,
+                root,
+            ),
+            std::path::PathBuf::from("/tmp/hkask-profile")
+        );
+        assert_eq!(
+            select_embedded_data_dir(
+                None,
+                Some(std::ffi::OsStr::new("/tmp/ardia-profile")),
+                root,
+                root,
+            ),
+            std::path::PathBuf::from("/tmp/ardia-profile")
+        );
+    }
+
+    #[test]
+    fn embedded_profile_resolves_relative_overrides_under_the_default_data_root() {
+        let root = std::path::Path::new("/tmp/zed-kask");
+        assert_eq!(
+            select_embedded_data_dir(
+                None,
+                Some(std::ffi::OsStr::new("relative-profile")),
+                root,
+                root,
+            ),
+            root.join("relative-profile")
+        );
+    }
+
+    #[test]
+    fn embedded_profile_rejects_parent_components_in_relative_overrides() {
+        let root = std::path::Path::new("/tmp/zed-kask");
+        assert_eq!(
+            select_embedded_data_dir(None, Some(std::ffi::OsStr::new("../escape")), root, root,),
+            root.join("ardia-browser")
+        );
+    }
+
+    #[test]
+    fn embedded_profile_relative_override_uses_default_root_with_custom_active_root() {
+        let active_root = std::path::Path::new("/tmp/custom-root");
+        let default_root = std::path::Path::new("/tmp/default-root");
+        assert_eq!(
+            select_embedded_data_dir(
+                None,
+                Some(std::ffi::OsStr::new("relative-profile")),
+                active_root,
+                default_root,
+            ),
+            default_root.join("relative-profile")
+        );
+    }
+
+    #[test]
+    fn embedded_profile_ignores_empty_overrides() {
+        let root = std::path::Path::new("/tmp/zed-kask");
+        assert_eq!(
+            select_embedded_data_dir(Some(std::ffi::OsStr::new("")), None, root, root),
+            root.join("ardia-browser")
+        );
+    }
 
     struct RecordingTransport {
         attached: Arc<Mutex<Vec<u64>>>,

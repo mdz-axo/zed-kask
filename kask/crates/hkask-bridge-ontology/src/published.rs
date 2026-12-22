@@ -68,8 +68,10 @@ pub enum MatchType {
     /// Input matched a derived-concept alias only after an additional
     /// normalisation strategy was applied.
     NormalizedAlias,
-    /// No match; terminated on the 5W1H core.
-    CoreFallback,
+    /// No published sense matched; terminated on SUMO's coarse upper fallback.
+    UpperFallback,
+    /// Not a term match; used for tool-level error outputs.
+    NotApplicable,
 }
 
 impl MatchType {
@@ -82,12 +84,13 @@ impl MatchType {
             MatchType::NormalizedName => "normalized_name",
             MatchType::NormalizedLabel => "normalized_label",
             MatchType::NormalizedAlias => "normalized_alias",
-            MatchType::CoreFallback => "core_fallback",
+            MatchType::UpperFallback => "upper_fallback",
+            MatchType::NotApplicable => "not_applicable",
         }
     }
 
     /// Map an exact match type to its normalized-ladder equivalent.
-    /// Concept-ID and core-fallback matches pass through unchanged.
+    /// Concept-ID and upper-fallback matches pass through unchanged.
     pub(crate) fn to_normalized(&self) -> MatchType {
         match self {
             MatchType::ExactName => MatchType::NormalizedName,
@@ -266,8 +269,9 @@ pub(crate) fn reverse_word_order(term: &str) -> Option<String> {
 /// Singularisation was considered and rejected: stripping trailing "s" from
 /// words like "consequences" or "rules" overrides deliberate curation
 /// decisions that keep those terms coarse (observed 2026-12-20: both resolved
-/// above core via singularisation, breaking the constituent triage contract).
-/// A false specific anchor is worse than the real but coarse 5W1H ground.
+/// above the upper fallback via singularisation, breaking the constituent
+/// triage contract). A false specific anchor is worse than the real but coarse
+/// SUMO upper fallback.
 ///
 /// The ladder never applies fuzzy or statistical matching.
 pub fn lookup_with_ladder(namespace: &str, term: &str) -> Vec<(&'static PublishedTerm, MatchType)> {

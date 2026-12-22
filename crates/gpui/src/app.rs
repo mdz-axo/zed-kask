@@ -75,8 +75,26 @@ mod test_context;
 mod visual_test_context;
 
 /// The duration for which native applications wait for futures returned from
-/// [Context::on_app_quit] before fully quitting.
+/// [Context::on_app_quit] during each shutdown attempt.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(200);
+
+/// The result of one synchronous application shutdown attempt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShutdownStatus {
+    /// All quit observers completed and the application finished shutting down.
+    Complete,
+    /// The application context was borrowed, so shutdown was not attempted.
+    Borrowed,
+    /// Quit observers are still running and retain their pending futures.
+    ObserversPending,
+}
+
+enum ShutdownState {
+    NotStarted,
+    #[cfg(not(target_family = "wasm"))]
+    ObserversPending(LocalBoxFuture<'static, ()>),
+    Complete,
+}
 
 /// Temporary(?) wrapper around [`RefCell<App>`] to help us debug any double borrows.
 /// Strongly consider removing after stabilization.
@@ -417,7 +435,33 @@ pub struct ApplicationHandle {
     app: Rc<AppCell>,
 }
 
+fn shutdown_app(app: &Rc<AppCell>) -> ShutdownStatus {
+    match app.try_borrow_mut() {
+        Ok(mut cx) => {
+            if cx.shutdown() {
+                ShutdownStatus::Complete
+            } else {
+                ShutdownStatus::ObserversPending
+            }
+        }
+        Err(_) => ShutdownStatus::Borrowed,
+    }
+}
+
 impl ApplicationHandle {
+    /// Shuts down the application unless its context is currently borrowed.
+    ///
+    /// Returns `true` only after all quit observers complete. If they time out,
+    /// repeated calls poll the same pending futures rather than draining them.
+    pub fn shutdown(&self) -> bool {
+        self.shutdown_status() == ShutdownStatus::Complete
+    }
+
+    /// Reports whether shutdown completed, was borrowed, or remains pending.
+    pub fn shutdown_status(&self) -> ShutdownStatus {
+        shutdown_app(&self.app)
+    }
+
     /// Invoke `f` with the app context. Must not be called re-entrantly from code that
     /// is already inside an update; the app state is a `RefCell` and will panic on a
     /// double borrow.
@@ -1162,6 +1206,7 @@ pub struct App {
     pub(crate) release_listeners: SubscriberSet<EntityId, ReleaseListener>,
     pub(crate) global_observers: SubscriberSet<TypeId, crate::fast::observers::Observer>,
     pub(crate) quit_observers: SingleSubscriberSet<QuitHandler>,
+    shutdown_state: ShutdownState,
     pub(crate) restart_observers: SingleSubscriberSet<Handler>,
     pub(crate) window_closed_observers: SingleSubscriberSet<WindowClosedHandler>,
 
@@ -1400,6 +1445,7 @@ impl App {
                 memory_warning_observers: SingleSubscriberSet::new(),
                 global_observers: SubscriberSet::new(),
                 quit_observers: SingleSubscriberSet::new(),
+                shutdown_state: ShutdownState::NotStarted,
                 restart_observers: SingleSubscriberSet::new(),
                 restart_path: None,
                 restart_arguments: Vec::new(),
@@ -1544,17 +1590,9 @@ impl App {
                 let Some(cx) = cx.upgrade() else {
                     return true;
                 };
-                match cx.try_borrow_mut() {
-                    Ok(mut cx) => {
-                        cx.shutdown();
-                        true
-                    }
-                    Err(_) => {
-                        // Quit was requested while the AppCell was borrowed, so we can't shut down synchronously.
-                        // The platform decides how to proceed.
-                        false
-                    }
-                }
+                // A borrowed AppCell or pending observers cannot shut down
+                // synchronously; the platform decides whether to retry.
+                shutdown_app(&cx) == ShutdownStatus::Complete
             }
         }));
 
@@ -1606,53 +1644,91 @@ impl App {
     /// Quit the application gracefully.
     ///
     /// Native applications give handlers registered with [`Context::on_app_quit`]
-    /// [`SHUTDOWN_TIMEOUT`] to complete. WebAssembly runs them asynchronously as best-effort cleanup
-    /// because its event-loop thread cannot block.
-    pub fn shutdown(&mut self) {
-        // Requested first so the final hang poll overlaps with the quit
-        // handlers. It's awaited alongside them, within `SHUTDOWN_TIMEOUT`.
-        #[cfg(all(feature = "profiler", not(target_family = "wasm")))]
-        let hang_monitor_flush = self
-            .hang_monitor
-            .as_ref()
-            .and_then(|hang_monitor| hang_monitor.request_flush());
-
-        let mut futures: Vec<LocalBoxFuture<'static, ()>> = Vec::new();
-
-        for observer in self.quit_observers.remove() {
-            futures.push(observer(self));
+    /// [`SHUTDOWN_TIMEOUT`] during each attempt. Returns `false` while their
+    /// futures remain pending; a later call polls those same futures. WebAssembly
+    /// runs them asynchronously as best-effort cleanup because its event-loop
+    /// thread cannot block.
+    pub fn shutdown(&mut self) -> bool {
+        if matches!(&self.shutdown_state, ShutdownState::Complete) {
+            return true;
         }
 
-        #[cfg(all(feature = "profiler", not(target_family = "wasm")))]
-        if let Some(flushed) = hang_monitor_flush {
-            futures.push(
-                async move {
-                    if flushed.await.is_err() {
-                        log::warn!("hang monitor exited before flushing");
+        if matches!(&self.shutdown_state, ShutdownState::NotStarted) {
+            // Requested first so the final hang poll overlaps with the quit
+            // handlers. It's awaited alongside them, within `SHUTDOWN_TIMEOUT`.
+            #[cfg(all(feature = "profiler", not(target_family = "wasm")))]
+            let hang_monitor_flush = self
+                .hang_monitor
+                .as_ref()
+                .and_then(|hang_monitor| hang_monitor.request_flush());
+
+            let mut futures: Vec<LocalBoxFuture<'static, ()>> = Vec::new();
+            for observer in self.quit_observers.remove() {
+                futures.push(observer(self));
+            }
+
+            #[cfg(all(feature = "profiler", not(target_family = "wasm")))]
+            if let Some(flushed) = hang_monitor_flush {
+                futures.push(
+                    async move {
+                        if flushed.await.is_err() {
+                            log::warn!("hang monitor exited before flushing");
+                        }
                     }
-                }
-                .boxed_local(),
-            );
+                    .boxed_local(),
+                );
+            }
+
+            let futures = futures::future::join_all(futures).map(|_| ());
+            #[cfg(not(target_family = "wasm"))]
+            {
+                self.shutdown_state = ShutdownState::ObserversPending(futures.boxed_local());
+            }
+            #[cfg(target_family = "wasm")]
+            {
+                self.foreground_executor.spawn(futures).detach();
+                self.shutdown_state = ShutdownState::Complete;
+            }
         }
 
-        self.windows.clear();
-        self.window_handles.clear();
-        self.flush_effects();
-        self.quitting = true;
-
-        let futures = futures::future::join_all(futures);
-        #[cfg(not(target_family = "wasm"))]
-        if self
-            .foreground_executor
-            .block_with_timeout(SHUTDOWN_TIMEOUT, futures)
-            .is_err()
-        {
-            log::error!("timed out waiting on app_will_quit");
-        }
         #[cfg(target_family = "wasm")]
-        self.foreground_executor.spawn(futures).detach();
+        {
+            self.windows.clear();
+            self.window_handles.clear();
+            self.flush_effects();
+            return true;
+        }
 
-        self.quitting = false;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let pending = match mem::replace(&mut self.shutdown_state, ShutdownState::NotStarted) {
+                ShutdownState::ObserversPending(pending) => pending,
+                ShutdownState::Complete => {
+                    self.shutdown_state = ShutdownState::Complete;
+                    return true;
+                }
+                ShutdownState::NotStarted => return false,
+            };
+            self.quitting = true;
+            let result = self
+                .foreground_executor
+                .block_with_timeout(SHUTDOWN_TIMEOUT, pending);
+            self.quitting = false;
+            match result {
+                Ok(()) => {}
+                Err(pending) => {
+                    self.shutdown_state = ShutdownState::ObserversPending(pending.boxed_local());
+                    log::error!("timed out waiting on app_will_quit; quit remains pending");
+                    return false;
+                }
+            }
+
+            self.windows.clear();
+            self.window_handles.clear();
+            self.flush_effects();
+            self.shutdown_state = ShutdownState::Complete;
+            true
+        }
     }
 
     /// Get the id of the current keyboard layout
@@ -4585,6 +4661,74 @@ mod test {
         AppContext, Context, Empty, FallbackFontClass, IntoElement, MissingGlyph, Render,
         TestAppContext, Window,
     };
+
+    use super::ApplicationHandle;
+
+    #[gpui::test]
+    fn embedded_handle_shutdown_is_observer_driven_idempotent_and_borrow_safe(
+        cx: &mut TestAppContext,
+    ) {
+        let handle = ApplicationHandle {
+            app: cx.app.clone(),
+        };
+        let observer_calls = Rc::new(Cell::new(0));
+        let observer_calls_for_quit = observer_calls.clone();
+        cx.update(|cx| {
+            cx.on_app_quit(move |_| {
+                let observer_calls = observer_calls_for_quit.clone();
+                async move {
+                    observer_calls.set(observer_calls.get() + 1);
+                }
+            })
+            .detach();
+        });
+
+        {
+            let _app_borrow = cx.app.borrow();
+            assert!(!handle.shutdown());
+        }
+        assert!(handle.shutdown());
+        assert!(handle.shutdown());
+        assert_eq!(observer_calls.get(), 1);
+    }
+
+    #[gpui::test]
+    fn embedded_handle_shutdown_preserves_pending_observers(cx: &mut TestAppContext) {
+        let handle = ApplicationHandle {
+            app: cx.app.clone(),
+        };
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let (release_tx, release_rx) = futures::channel::oneshot::channel();
+        let release_rx = Rc::new(RefCell::new(Some(release_rx)));
+        cx.update(|cx| {
+            let events = events.clone();
+            let release_rx = release_rx.clone();
+            cx.on_app_quit(move |_| {
+                let events = events.clone();
+                let release_rx = release_rx.clone();
+                async move {
+                    events.borrow_mut().push("observer started");
+                    let release = release_rx.borrow_mut().take();
+                    if let Some(release) = release {
+                        let _ = release.await;
+                    }
+                    events.borrow_mut().push("observer finished");
+                }
+            })
+            .detach();
+        });
+
+        assert!(!handle.shutdown(), "quit must wait for the observer");
+        assert_eq!(&*events.borrow(), &["observer started"]);
+
+        release_tx.send(()).expect("release the quit observer");
+        assert!(handle.shutdown());
+        assert!(handle.shutdown());
+        assert_eq!(
+            &*events.borrow(),
+            &["observer started", "observer finished"]
+        );
+    }
 
     #[gpui::test]
     fn the_window_icon_reaches_open_windows_and_every_window_opened_after(cx: &mut TestAppContext) {

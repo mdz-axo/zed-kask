@@ -272,6 +272,8 @@ export MCP_SERVERS_LIST_FILE="$IBP_SCRIPTS_DIR/mcp-servers.txt"
 
 # shellcheck source=install-common.sh
 source "$IBP_SCRIPTS_DIR/install-common.sh"
+# shellcheck source=ardia-runtime.sh
+source "$IBP_SCRIPTS_DIR/ardia-runtime.sh"
 
 # --- B0. CLI smoke probes are bounded and report timeout vs success --------
 printf '#!/bin/bash\nexit 0\n' > "$sandbox/cli-smoke"
@@ -1745,6 +1747,120 @@ for failure_kind in receipt commit; do
         fail "B25: retry after failed $failure_kind write left malformed JSON"
     fi
 done
+
+# --- B26. An Ardia launcher or standalone CLI does not prove plugin/MCP readiness -------------
+(
+    set -euo pipefail
+    fixture="$sandbox/ardia-mcp-capability"
+    rm -rf "$fixture"
+    mkdir -p "$fixture/home/.local/bin" "$fixture/data"
+    cat > "$fixture/home/.local/bin/ardia" <<'EOF'
+#!/bin/sh
+exit 97
+EOF
+    chmod +x "$fixture/home/.local/bin/ardia"
+    export HOME="$fixture/home"
+    export XDG_DATA_HOME="$fixture/data"
+    export PATH="$HOME/.local/bin:$PATH"
+    unset ARDIA_CLI_HOME ARDIA_DATA_DIR HKASK_ARDIA_DATA_DIR HKASK_ARDIA_CLI_VERSION HKASK_ARDIA_CLI_SHA256
+    # Dynamic scope: verify_external_mcp_servers reads this fixture array.
+    # shellcheck disable=SC2034
+    MCP_EXTERNAL_SERVERS=(ardia)
+
+    if verify_external_mcp_servers "fixture" >"$fixture/missing.log" 2>&1; then
+        fail "B26: launcher without the Command Line plugin passed verification"
+        exit 1
+    fi
+    if ! grep -q 'Command Line plugin' "$fixture/missing.log"; then
+        fail "B26: missing-plugin failure did not name the capability gap"
+        exit 1
+    fi
+
+    # A legacy standalone client cannot satisfy the canonical plugin requirement.
+    mkdir -p "$XDG_DATA_HOME/ardia/cli/current/bin"
+    cp "$HOME/.local/bin/ardia" "$XDG_DATA_HOME/ardia/cli/current/bin/ardia"
+    if verify_external_mcp_servers "fixture" >"$fixture/standalone.log" 2>&1; then
+        fail "B26: standalone CLI satisfied canonical plugin verification"
+        exit 1
+    fi
+
+    # Garbage stages and manually copied programs are not canonical evidence.
+    export HKASK_ARDIA_DATA_DIR="$fixture/embedded"
+    mkdir -p "$HKASK_ARDIA_DATA_DIR"
+    printf 'fixture plugin archive\n' > "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin.tar.gz"
+    if verify_external_mcp_servers "fixture" >"$fixture/garbage.log" 2>&1; then
+        fail "B26: garbage stage satisfied canonical artifact verification"
+        exit 1
+    fi
+
+    rm -f "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin.tar.gz"
+    mkdir -p "$HKASK_ARDIA_DATA_DIR/ProgramsV3/cli/current/bin"
+    cp "$HOME/.local/bin/ardia" "$HKASK_ARDIA_DATA_DIR/ProgramsV3/cli/current/bin/ardia"
+    if verify_external_mcp_servers "fixture" >"$fixture/program.log" 2>&1; then
+        fail "B26: manually copied program satisfied canonical installed-state verification"
+        exit 1
+    fi
+
+    # A launcher plus a pinned stage is only artifact evidence. The matching
+    # default-enable request and canonical current program are distinct states.
+    rm -rf "$HKASK_ARDIA_DATA_DIR/ProgramsV3" "$HKASK_ARDIA_DATA_DIR/PluginsV3"
+    mkdir -p "$fixture/package/cli/bin" "$fixture/package/cli/dist"
+    cat > "$fixture/package/cli/plugin.json" <<'EOF'
+{"manifest":3,"id":"cli","name":"Command Line","version":"0.0.1","official":true,"alwaysOn":true,"main":"dist/main.js","capabilities":{"programs":true},"contributes":{"programs":[{"name":"ardia","path":"bin/ardia","claim":true}]}}
+EOF
+    printf 'export const fixture = true;\n' > "$fixture/package/cli/dist/main.js"
+    printf '#!/bin/sh\nexit 0\n' > "$fixture/package/cli/bin/ardia"
+    chmod 755 "$fixture/package/cli/bin/ardia"
+    (cd "$fixture/package" && tar -czf "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin.tar.gz" cli)
+    export ARDIA_CLI_VERSION=0.0.1
+    ARDIA_CLI_SHA256_LINUX_X64=$(sha256sum "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin.tar.gz" | awk '{print $1}')
+    export ARDIA_CLI_SHA256_LINUX_X64
+    if verify_external_mcp_servers "fixture" >"$fixture/stage-only.log" 2>&1; then
+        fail "B26: a stage without its default-enable request passed verification"
+        exit 1
+    fi
+    if ! grep -Fq 'default-enable request' "$fixture/stage-only.log"; then
+        fail "B26: stage-only failure did not name the missing default-enable request"
+        exit 1
+    fi
+
+    printf '0.0.1\n' > "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin-enable"
+    if ! verify_external_mcp_servers "fixture" >"$fixture/staged.log" 2>&1; then
+        fail "B26: pinned stage plus default-enable request was rejected"
+        exit 1
+    fi
+    if ! grep -Fq 'restart the editor' "$fixture/staged.log" \
+        || ! grep -Fq 'handshake NOT RUN' "$fixture/staged.log"; then
+        fail "B26: staged request did not report restart-pending and an unrun handshake"
+        exit 1
+    fi
+
+    rm -f "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin.tar.gz" \
+        "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin-enable"
+    mkdir -p "$HKASK_ARDIA_DATA_DIR/PluginsV3" \
+        "$HKASK_ARDIA_DATA_DIR/ProgramsV3/cli/0.0.1-fixture/bin"
+    jq -n --arg version "$ARDIA_CLI_VERSION" --arg pinned "$ARDIA_CLI_SHA256_LINUX_X64" \
+        '{version:1,plugins:{cli:{version:$version,sha256:$pinned,digest:"fixture"}}}' \
+        > "$HKASK_ARDIA_DATA_DIR/PluginsV3/official.json"
+    cp "$fixture/package/cli/bin/ardia" \
+        "$HKASK_ARDIA_DATA_DIR/ProgramsV3/cli/0.0.1-fixture/bin/ardia"
+    chmod 755 "$HKASK_ARDIA_DATA_DIR/ProgramsV3/cli/0.0.1-fixture/bin/ardia"
+    ln -s "0.0.1-fixture" "$HKASK_ARDIA_DATA_DIR/ProgramsV3/cli/current"
+    if ! verify_external_mcp_servers "fixture" >"$fixture/current.log" 2>&1; then
+        fail "B26: receipt-backed current program was rejected"
+        exit 1
+    fi
+    if ! grep -Fq 'receipt-backed current program artifact present' "$fixture/current.log" \
+        || ! grep -Fq 'handshake NOT RUN' "$fixture/current.log"; then
+        fail "B26: canonical current program was presented as a live MCP connection"
+        exit 1
+    fi
+    rm -f "$HKASK_ARDIA_DATA_DIR/PluginsV3/official.json"
+    if verify_external_mcp_servers "fixture" >"$fixture/no-receipt.log" 2>&1; then
+        fail "B26: an unreceipted current link passed canonical verification"
+        exit 1
+    fi
+)
 
 if [ "$errors" -gt 0 ]; then
     echo "REGRESSION: $errors install-best-practice violation(s) detected." >&2

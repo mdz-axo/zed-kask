@@ -61,6 +61,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Synthetic registries default to workspace-only inventories. The live-default
+# case below explicitly unsets this override to exercise the real external list.
+EXTERNAL_LIST_FILE="$TMPDIR/mcp-servers-external.txt"
+export EXTERNAL_LIST_FILE
+: > "$EXTERNAL_LIST_FILE"
+
 failures=0
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -320,7 +326,7 @@ MALFORMED_REG="$TMPDIR/malformed-registry.rs"
 cat > "$MALFORMED_REG" <<'EOF'
 pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer { id: "alpha", binary: "hkask-mcp-alpha" },
-    BuiltinMcpServer { id: "malformed", binary: "custom-server" },
+    BuiltinMcpServer { id: "malformed", binary: "Not A Binary" },
 ];
 EOF
 set +e
@@ -364,7 +370,7 @@ fi
 
 # Case 14: live repository default paths reconcile cleanly.
 set +e
-CASE14_OUT=$(bash "$GATE" 2>&1)
+CASE14_OUT=$(env -u EXTERNAL_LIST_FILE bash "$GATE" 2>&1)
 CASE14_RC=$?
 set -e
 if [ "$CASE14_RC" -ne 0 ]; then
@@ -373,6 +379,47 @@ if [ "$CASE14_RC" -ne 0 ]; then
   failures=$((failures + 1))
 else
   echo "OK (case 14 — live repo defaults): live repository paths reconcile"
+fi
+
+# Case 15: external built-ins reconcile separately from Cargo packages, and
+# external-list drift fails instead of being hidden by the workspace disk leg.
+EXTERNAL_REG="$TMPDIR/external-registry.rs"
+cat > "$EXTERNAL_REG" <<'EOF'
+pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
+    BuiltinMcpServer { id: "alpha", binary: "hkask-mcp-alpha" },
+    BuiltinMcpServer { id: "ardia", binary: "ardia", args: &["mcp"] },
+];
+EOF
+printf '%s\n' "ardia" > "$TMPDIR/external-list.txt"
+set +e
+CASE15_OUT=$(LIST_FILE="$AGREED_LIST" REGISTRY_FILE="$EXTERNAL_REG" \
+  EXTERNAL_LIST_FILE="$TMPDIR/external-list.txt" \
+  OLD_REGISTRY_FILE="$TMPDIR/hkask_mcp_server.rs" \
+  SERVERS_DIR="$RESIDUE_DIR" bash "$GATE" 2>&1)
+CASE15_RC=$?
+set -e
+if [ "$CASE15_RC" -ne 0 ]; then
+  echo "FAIL (case 15 — external inventory): expected exit 0, got $CASE15_RC"
+  printf '%s\n' "$CASE15_OUT" | sed 's/^/    /'
+  failures=$((failures + 1))
+else
+  echo "OK (case 15 — external inventory): external binary reconciled without a Cargo crate"
+fi
+
+: > "$TMPDIR/external-list.txt"
+set +e
+CASE15_DRIFT_OUT=$(LIST_FILE="$AGREED_LIST" REGISTRY_FILE="$EXTERNAL_REG" \
+  EXTERNAL_LIST_FILE="$TMPDIR/external-list.txt" \
+  OLD_REGISTRY_FILE="$TMPDIR/hkask_mcp_server.rs" \
+  SERVERS_DIR="$RESIDUE_DIR" bash "$GATE" 2>&1)
+CASE15_DRIFT_RC=$?
+set -e
+if [ "$CASE15_DRIFT_RC" -ne 1 ] || ! printf '%s\n' "$CASE15_DRIFT_OUT" | grep -q "Drift between.*external"; then
+  echo "FAIL (case 15 — external drift): expected a named external-inventory drift"
+  printf '%s\n' "$CASE15_DRIFT_OUT" | sed 's/^/    /'
+  failures=$((failures + 1))
+else
+  echo "OK (case 15 — external drift): missing external declaration detected"
 fi
 
 if [ "$failures" -eq 0 ]; then

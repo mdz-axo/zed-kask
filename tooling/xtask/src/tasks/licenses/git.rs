@@ -301,10 +301,78 @@ impl RepositoryPort for GitRepository {
     }
 
     fn read_bytes(&self, path: &Path) -> Result<Option<Vec<u8>>> {
-        match fs::read(self.root.join(path)) {
+        let canonical_root = self.canonical_root()?;
+        let absolute = canonical_root.join(path);
+        let ensure_contained = |candidate: &Path| -> Result<()> {
+            if candidate.starts_with(&canonical_root) {
+                Ok(())
+            } else {
+                Err(anyhow!(
+                    "repository operation failed: attribution path {} resolves outside repository root {}",
+                    path.display(),
+                    canonical_root.display()
+                ))
+            }
+        };
+        // canonicalize/starts_with followed by fs::read is static containment,
+        // not descriptor-relative race-free opening. A concurrent parent swap
+        // after the check can still redirect the read outside the repository.
+        let canonical_path = match fs::canonicalize(&absolute) {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let nearest_existing = canonicalize_nearest_existing(&absolute)?;
+                ensure_contained(&nearest_existing)?;
+                return Ok(None);
+            }
+            Err(error) => return Err(anyhow!("repository operation failed: {error}")),
+        };
+        ensure_contained(&canonical_path)?;
+        match fs::read(&canonical_path) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(anyhow!("repository operation failed: {error}")),
+        }
+    }
+}
+
+fn canonicalize_nearest_existing(path: &Path) -> Result<PathBuf> {
+    let mut candidate = path.to_path_buf();
+    loop {
+        match fs::canonicalize(&candidate) {
+            Ok(path) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(anyhow!("repository operation failed: {error}")),
+        }
+
+        let is_symlink = match fs::symlink_metadata(&candidate) {
+            Ok(metadata) => metadata.file_type().is_symlink(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(anyhow!("repository operation failed: {error}")),
+        };
+        if is_symlink {
+            let target = fs::read_link(&candidate)
+                .map_err(|error| anyhow!("repository operation failed: {error}"))?;
+            candidate = if target.is_absolute() {
+                target
+            } else {
+                candidate
+                    .parent()
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "repository operation failed: symlink {} has no parent",
+                            candidate.display()
+                        )
+                    })?
+                    .join(target)
+            };
+            continue;
+        }
+
+        if !candidate.pop() {
+            return Err(anyhow!(
+                "repository operation failed: no existing ancestor for {}",
+                path.display()
+            ));
         }
     }
 }
@@ -428,6 +496,152 @@ mod tests {
             broken.working_blob.as_ref()
         );
         assert!(broken.canonical_path.is_none());
+    }
+
+    #[cfg(unix)]
+    fn read_bytes_symlink_fixture() -> (tempfile::TempDir, GitRepository, PathBuf) {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let root = temporary.path().join("repository");
+        let outside = temporary.path().join("outside");
+        fs::create_dir(&root).expect("create repository root");
+        fs::create_dir(&outside).expect("create outside directory");
+        (temporary, GitRepository::new(root), outside)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_bytes_rejects_final_symlink_escape() {
+        use std::os::unix::fs::symlink;
+
+        let (_temporary, repository, outside) = read_bytes_symlink_fixture();
+        let target = outside.join("LICENSE");
+        fs::write(&target, "outside\n").expect("write outside license");
+        symlink(&target, repository.root().join("LICENSE")).expect("create final symlink escape");
+
+        let result = repository.read_bytes(Path::new("LICENSE"));
+        assert!(result.is_err(), "final symlink escape returned {result:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_bytes_rejects_parent_symlink_escape() {
+        use std::os::unix::fs::symlink;
+
+        let (_temporary, repository, outside) = read_bytes_symlink_fixture();
+        fs::write(outside.join("LICENSE"), "outside\n").expect("write outside license");
+        symlink(&outside, repository.root().join("crate")).expect("create parent symlink escape");
+
+        let result = repository.read_bytes(Path::new("crate/LICENSE"));
+        assert!(result.is_err(), "parent symlink escape returned {result:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_bytes_rejects_missing_target_behind_parent_symlink_escape() {
+        use std::os::unix::fs::symlink;
+
+        let (_temporary, repository, outside) = read_bytes_symlink_fixture();
+        symlink(&outside, repository.root().join("crate")).expect("create parent symlink escape");
+
+        let result = repository.read_bytes(Path::new("crate/MISSING"));
+        assert!(
+            result.is_err(),
+            "missing target behind parent symlink escape returned {result:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_bytes_rejects_dangling_final_symlink_escape() {
+        use std::os::unix::fs::symlink;
+
+        let (_temporary, repository, outside) = read_bytes_symlink_fixture();
+        symlink(outside.join("MISSING"), repository.root().join("LICENSE"))
+            .expect("create dangling final symlink escape");
+
+        let result = repository.read_bytes(Path::new("LICENSE"));
+        assert!(
+            result.is_err(),
+            "dangling final symlink escape returned {result:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_bytes_rejects_missing_target_behind_dangling_parent_symlink_escape() {
+        use std::os::unix::fs::symlink;
+
+        let (_temporary, repository, outside) = read_bytes_symlink_fixture();
+        symlink(outside.join("missing"), repository.root().join("crate"))
+            .expect("create dangling parent symlink escape");
+
+        let result = repository.read_bytes(Path::new("crate/LICENSE"));
+        assert!(
+            result.is_err(),
+            "missing target behind dangling parent symlink escape returned {result:?}"
+        );
+    }
+
+    #[test]
+    fn read_bytes_returns_none_for_missing_in_root_parent() {
+        let temporary = tempfile::tempdir().expect("temporary repository");
+        let repository = GitRepository::new(temporary.path().to_path_buf());
+
+        assert_eq!(
+            repository
+                .read_bytes(Path::new("missing/LICENSE"))
+                .expect("missing in-root parent remains absence"),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_bytes_returns_none_for_dangling_in_root_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let (_temporary, repository, _outside) = read_bytes_symlink_fixture();
+        symlink("MISSING", repository.root().join("LICENSE"))
+            .expect("create dangling in-root symlink");
+
+        assert_eq!(
+            repository
+                .read_bytes(Path::new("LICENSE"))
+                .expect("dangling in-root symlink remains absence"),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_bytes_preserves_in_root_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let (_temporary, repository, _outside) = read_bytes_symlink_fixture();
+        fs::create_dir(repository.root().join("crate")).expect("create crate directory");
+        fs::write(repository.root().join("LICENSE"), "inside\n").expect("write in-root license");
+        symlink("../LICENSE", repository.root().join("crate/LICENSE"))
+            .expect("create in-root license symlink");
+
+        assert_eq!(
+            repository
+                .read_bytes(Path::new("crate/LICENSE"))
+                .expect("read in-root license symlink"),
+            Some(b"inside\n".to_vec())
+        );
+    }
+
+    #[test]
+    fn read_bytes_returns_none_for_missing_target() {
+        let temporary = tempfile::tempdir().expect("temporary repository");
+        let repository = GitRepository::new(temporary.path().to_path_buf());
+
+        assert_eq!(
+            repository
+                .read_bytes(Path::new("MISSING"))
+                .expect("missing target remains absence"),
+            None
+        );
     }
 
     #[cfg(unix)]

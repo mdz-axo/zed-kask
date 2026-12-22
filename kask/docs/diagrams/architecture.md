@@ -178,7 +178,7 @@ architecture-beta
 
     service mcp_runtime(mcp)[McpRuntime]
     service call_cap(mcp)[CallCapManager]
-    service servers(mcp)[12 MCP servers]
+    service servers(mcp)[13 built-in MCP servers]
 
     service unwrap(agent)[unwrap_tool_envelope]
 
@@ -198,8 +198,8 @@ architecture-beta
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-SKILL-MCP-LISP-001
-verified_date: 2026-12-16
-verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488
+verified_date: 2026-12-21
+verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs
 status: VERIFIED
 -->
 
@@ -218,10 +218,11 @@ runaway-loop breaker); schema-invalid input is a separate
 `invalid_argument` refusal. The model decides every tool call; skills do not
 dispatch MCP tools deterministically.
 
-The 12 on-disk MCP servers are enumerated by `BUILT_IN_MCP_SERVERS` in
-`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`: `corpus`,
-`curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`,
-`nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
+The 13 built-in MCP servers are enumerated by `BUILT_IN_MCP_SERVERS` in
+`kask/crates/kask_bridge/src/mcp_servers/catalog.rs`: the 12 workspace packages
+`corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`,
+`nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`,
+plus external `ardia` (`ardia mcp`).
 
 ## Nostr and Git-Nostr Transport
 
@@ -363,7 +364,6 @@ classDiagram
         +Unavailable(String)
         +Interrupted(String)
         +InvocationFailed {detail, kind}
-        +is_retryable() bool
     }
 
     class McpRuntime {
@@ -395,8 +395,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-001
-verified_date: 2026-12-16
-verified_against: kask/crates/hkask-mcp/src/tool_port.rs:26-84,77 (ToolPortError, is_retryable); kask/crates/hkask-mcp/src/runtime.rs:322-329 (McpTool),787-893 (with_governance, registered_servers, tool_surface_changes, start_server_with_env),1776 (stop_server),1982-2102 (invoke, invoke_governed); kask/crates/hkask-regulation/src/energy.rs:36-51 (DEFAULT_RUNAWAY_CALL_CEILING, CallMeterOutcome),209-293 (CallCapManager)
+verified_date: 2026-12-21
+verified_against: kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-mcp/src/runtime.rs:322 (McpTool),1017 (with_governance),1111 (registered_servers),1147 (tool_surface_changes),1208 (start_server_with_env),2291 (stop_server),2425 (invoke),2468 (invoke_governed); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),212 (CallCapManager)
 status: VERIFIED
 -->
 
@@ -620,8 +620,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-002
-verified_date: 2026-12-16
-verified_against: kask/crates/hkask-mcp/src/runtime.rs:1982-2102 (invoke, invoke_governed, charge_metered, ToolPortError); kask/crates/hkask-regulation/src/energy.rs:36-51 (DEFAULT_RUNAWAY_CALL_CEILING, CallMeterOutcome),272-284 (auto-registration)
+verified_date: 2026-12-21
+verified_against: kask/crates/hkask-mcp/src/runtime.rs:2425 (invoke),2468 (invoke_governed),2520 (charge_call_metered),2634 (call_tool_inner); kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),275-287 (charge_metered auto-registration)
 status: VERIFIED
 -->
 
@@ -643,7 +643,7 @@ Where authority is enforced instead:
   dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1431-1445`),
   fail-closed on a missing narrowing
 - the per-server MCP env/credential allowlists
-  (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488@BUILT_IN_MCP_SERVERS`)
+  (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`)
 
 ## MCP Tool Call — enabled_tools to McpRuntime::invoke to unwrap_tool_envelope
 
@@ -701,8 +701,8 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SEQ-MCP-TOOL-CALL-001
-verified_date: 2026-12-16
-verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/runtime.rs:1982-2102; kask/crates/hkask-regulation/src/energy.rs:36-51,272-284; kask/crates/hkask-types/src/tool_response.rs:61; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488
+verified_date: 2026-12-21
+verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/runtime.rs:2425 (invoke),2468 (invoke_governed),2634 (call_tool_inner); kask/crates/hkask-regulation/src/energy.rs:36,40,275-287; kask/crates/hkask-types/src/tool_response.rs:61 (unwrap_tool_envelope); kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488
 status: VERIFIED
 -->
 

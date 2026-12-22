@@ -64,7 +64,7 @@ fn validate_local_ollama_leg(
 /// leg's LOCAL embedding port.
 ///
 /// Binds to the local ollama descriptor (no credentials — see
-/// [`local_ollama_embedding_credentials`]); private chunks and private
+/// [`crate::inference_providers::local_ollama_embedding_credentials`]); private chunks and private
 /// recall queries embed through this instance ONLY, and the credentialed
 /// cloud port is never consulted for them. Returns `None` — with a warn
 /// naming the boundary and the setting — when the model is empty (the

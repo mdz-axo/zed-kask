@@ -846,6 +846,13 @@ pub async fn load_skills_from_directory(
     source: SkillSource,
 ) -> Vec<Result<Skill, SkillLoadError>> {
     if !fs.is_dir(directory).await {
+        if fs.path_exists(directory) {
+            return vec![Err(SkillLoadError {
+                path: directory.to_path_buf(),
+                message: "expected a directory, but the path exists and is not a directory"
+                    .to_string(),
+            })];
+        }
         return Vec::new();
     }
 
@@ -1039,10 +1046,11 @@ pub fn is_shipped_skill(name: &str) -> bool {
 
 /// Skills that shipped in a past payload and were later removed from the
 /// authored tree. Installed binaries seed every shipped name into the
-/// global skills directory, and the seeder visits only shipped names —
-/// without [`remove_retired_skill_copies`] a retired skill's copied
-/// directory lingers loadable forever. The retirement change that removes
-/// a skill from `.agents/skills/` appends its name here in the same
+/// global skills directory, and the seeder visits only shipped names. The
+/// current payload retains no retired content or ownership manifest, so
+/// [`preserve_retired_skill_copies`] warns and preserves existing copies for
+/// operator review instead of guessing ownership. The retirement change that
+/// removes a skill from `.agents/skills/` appends its name here in the same
 /// commit. Derived 2026-09-28 from git history: every name whose
 /// `.agents/skills/<name>/SKILL.md` was deleted, existed without
 /// `shipped: false` in at least one revision (so some payload carried it),
@@ -1211,6 +1219,11 @@ async fn load_global_skills_from_source(
             .await
             .into_iter()
             .filter(|result| {
+                if let Err(error) = result {
+                    if error.path == global_dir {
+                        return true;
+                    }
+                }
                 if source.is_none() {
                     return true;
                 }
@@ -1261,61 +1274,22 @@ pub async fn seed_shipped_skills(fs: &dyn Fs, skills_dir: &Path) {
     seed_shipped_skills_from_source(fs, skills_dir, dev_source.as_deref()).await;
 }
 
-/// Remove copied global directories for skills retired from the shipped
-/// payload (see [`RETIRED_SKILL_NAMES`]). The seeder visits only shipped
-/// names, so without this sweep a retired skill's stale copy stays
-/// loadable in an installed binary forever — stale methodology whose
-/// templates may no longer even resolve. Refuses anything the seeder did
-/// not plainly write: symlinks, directories with extra files, and
-/// non-directories are left in place with a warning, so a user-adopted
-/// directory is never destroyed.
-async fn remove_retired_skill_copies(fs: &dyn Fs, skills_dir: &Path) {
+/// Preserve copied global directories for skills retired from the shipped
+/// payload (see [`RETIRED_SKILL_NAMES`]). The current payload retains only
+/// retired names, not their content or an ownership manifest, so it cannot
+/// prove that a copy is unchanged and seeder-owned. Preserve every existing
+/// retired-name path with a warning for operator review rather than risk
+/// destroying user-adopted content. Removal requires a reliable content
+/// comparison or an explicit ownership manifest.
+async fn preserve_retired_skill_copies(fs: &dyn Fs, skills_dir: &Path) {
     for name in RETIRED_SKILL_NAMES {
         let skill_dir = skills_dir.join(name);
-        let skill_file = skill_dir.join(SKILL_FILE_NAME);
         if !fs.path_exists(&skill_dir) {
             continue;
         }
-        match fs.metadata(&skill_dir).await {
-            Ok(Some(metadata)) if metadata.is_symlink => {
-                log::warn!("Retired skill '{name}' is a symlink; refusing to remove it");
-                continue;
-            }
-            Ok(Some(metadata)) if metadata.is_dir => {}
-            Ok(_) => {
-                log::warn!(
-                    "Retired skill '{name}' has an unexpected disk entry; refusing to remove it"
-                );
-                continue;
-            }
-            Err(error) => {
-                log::warn!("Cannot inspect retired skill '{name}': {error}");
-                continue;
-            }
-        }
-        let entries = match fs.read_dir(&skill_dir).await {
-            Ok(entries) => entries.collect::<Vec<_>>().await,
-            Err(error) => {
-                log::warn!("Cannot inspect retired skill '{name}': {error}");
-                continue;
-            }
-        };
-        if entries
-            .iter()
-            .any(|entry| !matches!(entry, Ok(path) if path == &skill_file))
-        {
-            log::warn!("Retired skill '{name}' has extra files; refusing to remove the directory");
-            continue;
-        }
-        if fs.is_file(&skill_file).await {
-            if let Err(error) = fs.remove_file(&skill_file, RemoveOptions::default()).await {
-                log::warn!("Cannot remove retired skill '{name}': {error}");
-                continue;
-            }
-        }
-        if let Err(error) = fs.remove_dir(&skill_dir, RemoveOptions::default()).await {
-            log::warn!("Cannot remove retired skill directory '{name}': {error}");
-        }
+        log::warn!(
+            "Retired skill '{name}' has no verifiable seeder ownership proof; preserving it for operator review"
+        );
     }
 }
 
@@ -1324,7 +1298,7 @@ async fn seed_shipped_skills_from_source(
     skills_dir: &Path,
     dev_source: Option<&Path>,
 ) {
-    remove_retired_skill_copies(fs, skills_dir).await;
+    preserve_retired_skill_copies(fs, skills_dir).await;
     let mut names: Vec<(String, String)> = shipped_skill_seed()
         .iter()
         .map(|(name, content)| (name.to_string(), content.to_string()))
@@ -3329,6 +3303,65 @@ description: A skill with no body content
         assert!(results.is_empty());
     }
 
+    #[gpui::test]
+    async fn test_load_from_existing_non_directory(cx: &mut TestAppContext) {
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_file(Path::new("/not-a-directory"), b"file".to_vec())
+            .await;
+
+        let results = load_skills_from_directory(
+            &(fs as Arc<dyn Fs>),
+            Path::new("/not-a-directory"),
+            SkillSource::Global,
+        )
+        .await;
+
+        assert_eq!(results.len(), 1);
+        let error = results[0].as_ref().unwrap_err();
+        assert_eq!(error.path, Path::new("/not-a-directory"));
+        assert!(error.message.contains("not a directory"));
+    }
+
+    #[gpui::test]
+    async fn test_authoritative_load_preserves_non_directory_error(cx: &mut TestAppContext) {
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_file(Path::new("/not-a-directory"), b"file".to_vec())
+            .await;
+
+        let results =
+            load_authoritative_global_skills(&(fs as Arc<dyn Fs>), Path::new("/not-a-directory"))
+                .await;
+
+        assert!(results.iter().any(|result| matches!(
+            result,
+            Err(error) if error.path == Path::new("/not-a-directory")
+                && error.message.contains("not a directory")
+        )));
+    }
+
+    #[gpui::test]
+    async fn test_source_filter_preserves_global_root_error(cx: &mut TestAppContext) {
+        let fs = FakeFs::new(cx.executor());
+        fs.create_dir(Path::new("/authored")).await.unwrap();
+        fs.create_dir(Path::new("/metacognition")).await.unwrap();
+        fs.insert_file(Path::new("/metacognition/skills"), b"file".to_vec())
+            .await;
+        let global_dir = Path::new("/metacognition/skills");
+
+        let results = load_global_skills_from_source(
+            &(fs as Arc<dyn Fs>),
+            global_dir,
+            Some(Path::new("/authored")),
+        )
+        .await;
+
+        assert!(results.iter().any(|result| matches!(
+            result,
+            Err(error) if error.path == global_dir
+                && error.message.contains("not a directory")
+        )));
+    }
+
     #[test]
     fn test_skill_summary_from_skill() {
         let skill = Skill {
@@ -3944,13 +3977,36 @@ description: A skill with no body content
         );
     }
 
-    // A retired skill's copied directory must not linger in an installed
-    // binary's skills dir: the seeder visits only shipped names, so
-    // without a sweep the stale copy stays loadable forever (its templates
-    // may not even resolve any more). User skills and retired-name
-    // directories the user has adopted (extra files) are never swept.
     #[gpui::test]
-    async fn test_seed_shipped_skills_removes_retired_skill_copies(cx: &mut TestAppContext) {
+    async fn test_seed_shipped_skills_preserves_user_modified_retired_copy(
+        cx: &mut TestAppContext,
+    ) {
+        let fs = FakeFs::new(cx.executor());
+        let skill_file = Path::new("/skills/kata-coaching/SKILL.md");
+        fs.insert_tree(
+            Path::new("/skills"),
+            serde_json::json!({
+                "kata-coaching": { "SKILL.md": "user-modified retired copy" },
+            }),
+        )
+        .await;
+
+        seed_shipped_skills(fs.as_ref(), Path::new("/skills")).await;
+
+        let preserved = fs
+            .load(skill_file)
+            .await
+            .expect("user-modified retired skill copy must survive startup seeding");
+        assert_eq!(preserved, "user-modified retired copy");
+    }
+
+    // Retired-name directories are preserved unless reliable seeder ownership
+    // proof exists. The current payload has names only, so even a directory
+    // containing only SKILL.md may be user-adopted and must not be swept.
+    #[gpui::test]
+    async fn test_seed_shipped_skills_preserves_unverified_retired_skill_copies(
+        cx: &mut TestAppContext,
+    ) {
         let fs = FakeFs::new(cx.executor());
         fs.insert_tree(
             Path::new("/skills"),
@@ -3966,12 +4022,14 @@ description: A skill with no body content
         seed_shipped_skills(fs.as_ref(), Path::new("/skills")).await;
 
         assert!(
-            !fs.path_exists(Path::new("/skills/kata-coaching")),
-            "a retired skill's copied directory must be removed on re-seed"
+            fs.is_file(Path::new("/skills/kata-coaching/SKILL.md"))
+                .await,
+            "an unverified retired skill copy must be preserved on re-seed"
         );
         assert!(
-            !fs.path_exists(Path::new("/skills/lora-training")),
-            "the retired training skill must be removed from installed copies"
+            fs.is_file(Path::new("/skills/lora-training/SKILL.md"))
+                .await,
+            "the unverified retired training skill must be preserved"
         );
         assert!(
             fs.is_file(Path::new("/skills/swarm-steering/notes.txt"))
@@ -3979,7 +4037,7 @@ description: A skill with no body content
                 && fs
                     .is_file(Path::new("/skills/swarm-steering/SKILL.md"))
                     .await,
-            "a retired-name directory the user has adopted (extra files) must be refused, not swept"
+            "a retired-name directory the user has adopted (extra files) must be preserved, not swept"
         );
         assert!(
             fs.is_file(Path::new("/skills/my-user-skill/SKILL.md"))
@@ -3989,13 +4047,13 @@ description: A skill with no body content
         assert!(
             fs.is_file(Path::new("/skills/metacognition/SKILL.md"))
                 .await,
-            "shipped skills still seed alongside the retired sweep"
+            "shipped skills still seed alongside retired-copy preservation"
         );
     }
 
     // The retirement record must describe reality: every name on it is
     // gone from the authored tree and from the shipped payload — a name
-    // in both lists would make the sweep fight the seeder.
+    // in both lists would make the preservation warning fight the seeder.
     #[test]
     fn retired_skill_names_are_absent_from_the_authored_tree() {
         assert!(

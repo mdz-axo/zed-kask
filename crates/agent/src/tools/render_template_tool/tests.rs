@@ -313,6 +313,28 @@ fn superforecasting_record_and_admission_preserve_source_ownership() {
     assert!(quality.contains("\"crit\"") && !quality.contains("\"calibration_realism_score\""));
 }
 
+#[test]
+fn grill_skill_defaults_to_agent_and_routes_functional_questions() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.agents/skills/grill-me/SKILL.md");
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    let normalized = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    for required in [
+        "The default respondent is **`agent`**",
+        "Functional/capability/UX/risk questions go to the operator with a recommendation and trade-offs.",
+        "The Curator/model owns technical implementation choices",
+        "Human acceptance of the functional outcome remains separate from the examination.",
+        "\"respondent\":\"agent\",\"phase\":\"ask\"",
+        "any technical mechanism question directed to the operator is a falsifier",
+    ] {
+        assert!(
+            normalized.contains(required),
+            "missing role contract: {required}"
+        );
+    }
+}
+
 fn grill_input() -> serde_json::Value {
     serde_json::json!({
         "question_bank": [
@@ -797,10 +819,12 @@ fn cargo_capture(messages: &[String], success: bool) -> String {
     lines.join("\n") + "\n"
 }
 
-fn compiler_facts(
+fn compiler_facts_with_unsafe(
     baseline: &str,
     proposed: &str,
     unsafe_grep: &str,
+    unsafe_introduced: &str,
+    capture_status: &str,
     miri: &str,
     record: &str,
 ) -> Result<serde_json::Value, String> {
@@ -808,8 +832,27 @@ fn compiler_facts(
         "idiomatic-rust",
         "Compiler facts",
         serde_json::json!({"baseline": baseline, "proposed": proposed,
-            "unsafe_grep": unsafe_grep, "miri_stacked": miri, "miri_tree": miri,
-            "record": record}),
+            "unsafe_grep": unsafe_grep, "unsafe_introduced": unsafe_introduced,
+            "capture_status": capture_status,
+            "miri_stacked": miri, "miri_tree": miri, "record": record}),
+    )
+}
+
+fn compiler_facts(
+    baseline: &str,
+    proposed: &str,
+    unsafe_grep: &str,
+    miri: &str,
+    record: &str,
+) -> Result<serde_json::Value, String> {
+    compiler_facts_with_unsafe(
+        baseline,
+        proposed,
+        unsafe_grep,
+        unsafe_grep,
+        "status=ran\n",
+        miri,
+        record,
     )
 }
 
@@ -846,7 +889,8 @@ fn idiomatic_rust_compiler_facts_are_measured_from_the_captures() {
         cold["gate"],
         serde_json::json!({"baseline_status":"ran","proposed_status":"not_run",
             "open_codes":["clippy::ptr_arg","unused_variables"],"miri":"not_run",
-            "compile_errors":0,"new_lints":0,"unsafe_lines":0,"history":[],"iteration":1})
+            "compile_errors":0,"new_lints":0,"unsafe_capture":"ran",
+            "unsafe_lines":0,"pre_existing_unsafe_lines":0,"history":[],"iteration":1})
     );
 
     // A lint in both captures is not new, even when its line moved.
@@ -923,6 +967,44 @@ fn idiomatic_rust_compiler_facts_are_measured_from_the_captures() {
 }
 
 #[test]
+fn idiomatic_rust_unsafe_capture_separates_introduced_from_context() {
+    let clean = cargo_capture(&[], true);
+    let context = "src/a.rs:4:    // SAFETY: unsafe is fine\nsrc/a.rs:5:    unsafe { *p }\nsrc/a.rs:9:unsafe fn f() {}\n";
+    let introduced = "+unsafe { *p }\n+    // SAFETY: unsafe is fine\n";
+    let facts =
+        compiler_facts_with_unsafe(&clean, &clean, context, introduced, "status=ran\n", "", "")
+            .expect("unsafe capture");
+    assert_eq!(facts["unsafe_capture"], "ran");
+    assert_eq!(
+        facts["unsafe_lines"].as_array().expect("introduced").len(),
+        1
+    );
+    assert_eq!(
+        facts["unsafe_context_lines"]
+            .as_array()
+            .expect("context")
+            .len(),
+        2
+    );
+    assert_eq!(facts["gate"]["unsafe_lines"], 1);
+    assert_eq!(facts["gate"]["pre_existing_unsafe_lines"], 1);
+
+    for (capture, expected) in [
+        ("status=not_run\n", "not_run"),
+        ("status=failed\n", "failed"),
+        ("", "not_run"),
+    ] {
+        let facts =
+            compiler_facts_with_unsafe(&clean, &clean, context, introduced, capture, "", "")
+                .expect("capture state");
+        assert_eq!(facts["unsafe_capture"], expected, "{capture}");
+        assert_eq!(facts["gate"]["unsafe_capture"], expected, "{capture}");
+        assert_eq!(facts["gate"]["baseline_status"], "not_run", "{capture}");
+        assert_eq!(facts["gate"]["proposed_status"], "not_run", "{capture}");
+    }
+}
+
+#[test]
 fn idiomatic_rust_preflight_refuses_tool_substitution() {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.agents/skills/idiomatic-rust/SKILL.md");
@@ -934,6 +1016,34 @@ fn idiomatic_rust_preflight_refuses_tool_substitution() {
     assert!(normalized.contains("Never substitute grep"));
     assert!(normalized.contains("ZED_EVAL_ENABLE_FLAGS=lsp-tool"));
     assert!(normalized.contains("never claim `IR-2 converged`"));
+}
+
+#[test]
+fn idiomatic_rust_capture_contract_disables_transforms_and_guards_miri() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.agents/skills/idiomatic-rust/SKILL.md");
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    let normalized = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    for required in [
+        "git --no-pager diff --no-ext-diff --no-textconv HEAD",
+        "git --no-pager diff --no-index --no-ext-diff --no-textconv",
+        "git ls-files --others -- <proposal pathspec>",
+        "if ! grep -qx 'status=ran' <run_dir>/capture-status.txt || [ ! -f <run_dir>/unsafe-introduced.txt ]; then",
+        "if [ -s <run_dir>/unsafe-introduced.txt ]; then",
+        "baseline_status:(if $capture == \"ran\" then $bs else \"not_run\" end)",
+        "proposed_status:(if $capture == \"ran\" then $ps else \"not_run\" end)",
+        "\"case\":\"unsafe-capture-not-run\"",
+        "\"case\":\"unsafe-capture-failed\"",
+    ] {
+        assert!(
+            normalized.contains(required),
+            "missing capture contract: {required}"
+        );
+    }
+    assert!(
+        !normalized.contains("git ls-files --others --exclude-standard -- <proposal pathspec>")
+    );
 }
 
 #[test]
@@ -1080,6 +1190,42 @@ fn idiomatic_rust_templates_tell_not_run_from_clean_from_reported() {
     assert!(measured.contains("REFERENCE_SENTINEL") && measured.contains("UNSAFE_SENTINEL"));
     assert!(measured.contains("Miri on the proposal: `ub`"));
     assert!(!measured.contains("has not been compiled") && !measured.contains("was not run"));
+
+    let context_only = challenge(
+        compiler_facts_with_unsafe(
+            &clean,
+            &clean,
+            "src/a.rs:5:    unsafe { *p }\nsrc/a.rs:9:unsafe fn f() {}\n",
+            "",
+            "status=ran\n",
+            "",
+            "",
+        )
+        .expect("context facts"),
+        serde_json::json!(["Found 2 references to `Queue`"]),
+    );
+    assert!(context_only.contains("Current `unsafe` context"));
+    assert!(context_only.contains("do not independently trigger Miri"));
+    assert!(context_only.contains("guideline_violations"));
+    assert!(!context_only.contains("Miri on the proposal:"));
+
+    let invalid_capture = challenge(
+        compiler_facts_with_unsafe(
+            &clean,
+            &clean,
+            "src/a.rs:5:    unsafe { *p }\n",
+            "",
+            "status=failed\n",
+            "",
+            "",
+        )
+        .expect("invalid capture facts"),
+        serde_json::json!(["Found 2 references to `Queue`"]),
+    );
+    assert!(invalid_capture.contains("Unsafe capture is invalid"));
+    assert!(invalid_capture.contains("unsafe_capture"));
+    assert!(invalid_capture.contains("do not run Miri or claim convergence"));
+
     for typed in [
         "find_references_count",
         "proposed_code_compiles",

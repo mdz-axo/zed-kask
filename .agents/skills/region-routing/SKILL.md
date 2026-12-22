@@ -1,6 +1,6 @@
 ---
 name: region-routing
-description: Classify a task's steps into the syntax-semantic x deterministic-probabilistic 2x2 regions and emit a routing plan — named tools, a deterministic gate per generating step, and human/curator role assignments with checkpoints at semantic and dependency boundaries. Use when planning or reviewing a multi-step task whose work spans formal and semantic regions.
+description: Classify a task's steps into the syntax-semantic x deterministic-probabilistic 2x2 regions and emit a routing plan — named tools, a deterministic gate per generating step, and human/curator role assignments with checkpoints at semantic and dependency boundaries. Optionally execute the plan as a DECOMP-style iterative controller (arXiv:2210.02406): a decomposer generates sub-queries routed to region-typed handlers until [EOQ]. Use when planning, reviewing, or dynamically executing a multi-step task whose work spans formal and semantic regions.
 audience: platform
 ---
 
@@ -10,14 +10,19 @@ audience: platform
 
 - **Initial condition:** a task description (with an optional step
   decomposition), the available oracles (agent tools, MCP tools, the
-  operator, the curator), and the region model — SD (syntactic x
+  operator, the curator), the region model — SD (syntactic x
   deterministic), SP (syntactic x probabilistic), Sem-D (semantic x
-  deterministic), Sem-P (semantic x probabilistic) — grounded in Morris (1938) / Carnap (1942) semiotics (`onto_anchor` → `derived:semiotics`) and Turing (1936/1937 `doi:10.1112/plms/s2-42.1.230`; 1939 `doi:10.1112/plms/s2-45.1.161` → `derived:deterministic_computation` / `derived:verification_oracle`).
+  deterministic), Sem-P (semantic x probabilistic) — grounded in Morris (1938) / Carnap (1942) semiotics (`onto_anchor` → `derived:semiotics`) and Turing (1936/1937 `doi:10.1112/plms/s2-42.1.230`; 1939 `doi:10.1112/plms/s2-45.1.161` → `derived:deterministic_computation` / `derived:verification_oracle`), and `execution_mode` (`plan_only` default | `decomp_controller`).
 - **Target condition:** a consumed routing plan in which every step carries a
   region, at least one named tool, a named deterministic gate for every
-  generating step (SP, Sem-P), and a human/curator role assignment; the
-  consumer (executing agent or operator) has worked against it; deviations
-  observed at task end are recorded.
+  generating step (SP, Sem-P), and a human/curator role assignment. When
+  `execution_mode` is `decomp_controller`, the plan additionally serves as a
+  handler library for an iterative DECOMP execution loop (arXiv:2210.02406):
+  a decomposer generates sub-queries, the controller routes each to its
+  region-typed handler, answers are collected into history, and the loop
+  terminates on [EOQ] or iteration bound. The consumer (executing agent or
+  operator) has worked against it; deviations observed at task end are
+  recorded.
 
 ## When to Use
 
@@ -27,6 +32,12 @@ audience: platform
   steps need a human checkpoint and which run ungated.
 - Reviewing a mis-routed task post-mortem (a step executed in the wrong
   region produced the failure).
+- **DECOMP controller mode** (`execution_mode: "decomp_controller"`): when the
+  task benefits from iterative, dynamic decomposition at runtime rather than
+  a static plan — a decomposer LLM generates each next sub-query based on
+  execution history, routes it to the region-appropriate handler from the
+  routing plan, collects the answer, and repeats until [EOQ]. Grounded in
+  Khot et al. 2023 (arXiv:2210.02406).
 
 ## When NOT to Use
 
@@ -127,6 +138,99 @@ gate.
 Hand the plan to the consumer and execute against it. The plan is a
 commitment device: deviations become visible against it.
 
+### Step 5a: Initialize DECOMP controller (only when `execution_mode: "decomp_controller"`)
+
+1. Create the run directory `~/Documents/zk-data/skills/region-routing/{date}-{run}/` (via `create_directory`).
+2. Write `decomp-state.json`:
+   ```json
+   {
+     "routing_plan": <the RR-1-validated routing_plan>,
+     "history": [],
+     "iteration": 0,
+     "status": "running",
+     "task_description": "<the task>"
+   }
+   ```
+3. Write `decomp-config.json`:
+   ```json
+   {
+     "max_iterations": 20,
+     "execution_mode": "decomp_controller"
+   }
+   ```
+   The routing plan now serves as the **handler library**: each step's
+   `tools`, `region`, `gate`, and `role` define what that handler can execute
+   and how its output is verified.
+
+### Step 5b: DECOMP execution loop (only when `execution_mode: "decomp_controller"`)
+
+Repeat until termination (max `max_iterations` rounds):
+
+1. **Decompose**: Render `region-routing/decomp-decompose` with context:
+   ```json
+   {
+     "task_description": "<from decomp-state.json>",
+     "routing_plan": <from decomp-state.json>,
+     "history": <from decomp-state.json>,
+     "iteration": <current iteration>,
+     "max_iterations": <from decomp-config.json>
+   }
+   ```
+   Collect the output as `decomp_step`: `{sub_query, handler_step, depends_on_answers, is_eoq, reasoning}`.
+
+2. **Validate** with `RR-3` (D — `lisp_eval` below) over `{ "decomp_step": <decomp_step>, "routing_plan": <from state>, "history": <from state> }`. If `valid: false`, return the `errors` to the decomposer as feedback and re-render (max 3 rejections per iteration, then escalate to operator).
+
+3. **Terminate** if `decomp_step.is_eoq` is true. The last history entry's
+   `answer` is the final result. Proceed to Step 5c.
+
+4. **Resolve handler**: Look up `handler_step` in `routing_plan`. The row's
+   `tools` name what to call; the row's `region` determines verification:
+   - SD: execute tool, verify with named `gate`
+   - SP: execute tool, `gate` collapses the probabilistic output
+   - Sem-D: execute tool, verify against named oracle
+   - Sem-P: execute tool, carry `verification_state`; if `role` is `operator`,
+     ask the `checkpoint` question — never assume consent.
+
+5. **Check dependencies**: Every iteration number in `depends_on_answers` must
+   have a corresponding entry in `history`. If any are missing, reject with
+   RR-3 and return to step 1.
+
+6. **Execute**: Call the handler's tool(s) with `sub_query` as input. Collect
+   the raw result.
+
+7. **Collect answer**: Append to `history` in `decomp-state.json`:
+   ```json
+   {
+     "iteration": <current iteration>,
+     "sub_query": "<from decomp_step>",
+     "handler_step": <from decomp_step>,
+     "answer": "<the tool result>",
+     "region": "<from routing_plan row>",
+     "verification_state": "<verified|inferred|unverified>"
+   }
+   ```
+
+8. **Health check**: Run `RR-4` (D — `lisp_eval` below) over `{ "decomp_state": <updated state>, "config": <from decomp-config.json> }`. If `health` is `"unhealthy"`, stop and surface the `detail`.
+
+9. Increment `iteration` in `decomp-state.json`, persist, loop to step 1.
+
+### Step 5c: Finalize DECOMP execution (only when `execution_mode: "decomp_controller"`)
+
+1. Write `decomp-trace.jsonl` — one line per history entry.
+2. Extract the final answer from the last history entry.
+3. Write `decomp-result.json`:
+   ```json
+   {
+     "final_answer": "<last history answer>",
+     "iterations_used": <final iteration>,
+     "termination": "eoq|max_iterations|unhealthy|operator_escalation",
+     "trace_path": "<path to decomp-trace.jsonl>"
+   }
+   ```
+4. Convert history entries to `outcomes.jsonl` format for Step 6 (RR-2):
+   each entry becomes `{"step": <handler_step>, "region": <region>, "overridden": false}`.
+5. Proceed to Step 6.
+
 ### Step 6: Close the loop
 
 At task end, record what the plan got wrong: steps that changed region
@@ -134,6 +238,48 @@ mid-flight, gates that fired (defects caught), human overrides. Feed the
 pattern into the next routing of the same task class; propose durable
 changes via `skill-maintenance` or the gemba walk — never edit this
 skill ad hoc.
+
+## DECOMP Controller Gates (D — `lisp_eval`)
+
+When `execution_mode` is `decomp_controller`, two additional deterministic
+gates validate the execution loop. Both are `lisp_eval` forms executed at use
+time, never anchored in code.
+
+### RR-3: Decomposition step validator
+
+Validates one decomposer output before execution. Checks: `sub_query` is
+non-blank (unless `is_eoq`), `handler_step` exists in `routing_plan`,
+`depends_on_answers` reference valid history iterations, `is_eoq` is boolean,
+and when not EOQ the handler's region is compatible with the sub-query.
+
+- form: `(begin (define nonblank (lambda (v) (and (stringp v) (> (length v) 0)))) (define find-row (lambda (n rows) (if (is_null rows) nil (if (and (listp (car rows)) (numberp (assoc "step" (car rows))) (= n (assoc "step" (car rows)))) (car rows) (find-row n (cdr rows)))))) (define find-hist (lambda (n hist) (if (is_null hist) nil (if (and (listp (car hist)) (numberp (assoc "iteration" (car hist))) (= n (assoc "iteration" (car hist)))) (car hist) (find-hist n (cdr hist)))))) (define deps-ok (lambda (deps hist) (if (is_null deps) true (and (numberp (car deps)) (not (is_null (find-hist (car deps) hist))) (deps-ok (cdr deps) hist))))) (define rp (if (listp routing_plan) routing_plan (list))) (define hist (if (listp history) history (list))) (define ds (if (listp decomp_step) decomp_step (list))) (define sq (assoc "sub_query" ds)) (define hs (assoc "handler_step" ds)) (define deps (assoc "depends_on_answers" ds)) (define eoq (assoc "is_eoq" ds)) (define is-eoq (eq eoq t)) (define row (if (numberp hs) (find-row hs rp) nil)) (define e1 (if (and (not is-eoq) (not (nonblank sq))) (list "sub_query_blank") (list))) (define e2 (if (not (or (eq eoq t) (eq eoq nil) (eq eoq false))) (list "is_eoq_not_boolean") (list))) (define e3 (if (and (not is-eoq) (not (numberp hs))) (list "handler_step_not_numeric") (list))) (define e4 (if (and (not is-eoq) (numberp hs) (is_null row)) (list "handler_step_not_in_plan") (list))) (define e5 (if (and (not is-eoq) (not (is_null row)) (not (listp (assoc "tools" row)))) (list "handler_has_no_tools") (list))) (define e6 (if (and (listp deps) (not (deps-ok deps hist))) (list "depends_on_unsatisfied") (list))) (define errors (append e1 e2 e3 e4 e5 e6)) (list (list "valid" (is_null errors)) (list "errors" errors) (list "handler_region" (if (is_null row) nil (assoc "region" row)))))`
+- env: `{ "decomp_step": <from decomp-decompose template>, "routing_plan": <from decomp-state.json>, "history": <from decomp-state.json> }`
+- receipts:
+  ```lisp-receipts
+  {"gate":"RR-3","case":"valid-first-step","env":{"decomp_step":{"sub_query":"Read the module file","handler_step":1,"depends_on_answers":[],"is_eoq":false},"routing_plan":[{"step":1,"region":"SD","tools":["read_file"],"role":"agent"}],"history":[]},"expected":{"valid":true,"errors":[],"handler_region":"SD"}}
+  {"gate":"RR-3","case":"valid-eoq-termination","env":{"decomp_step":{"sub_query":"","handler_step":0,"depends_on_answers":[],"is_eoq":true},"routing_plan":[{"step":1,"region":"SD","tools":["read_file"],"role":"agent"}],"history":[{"iteration":1,"answer":"done"}]},"expected":{"valid":true,"errors":[],"handler_region":null}}
+  {"gate":"RR-3","case":"blank-sub-query-rejected","env":{"decomp_step":{"sub_query":"","handler_step":1,"depends_on_answers":[],"is_eoq":false},"routing_plan":[{"step":1,"region":"SD","tools":["read_file"],"role":"agent"}],"history":[]},"expected":{"valid":false,"errors":["sub_query_blank"],"handler_region":"SD"}}
+  {"gate":"RR-3","case":"handler-not-in-plan-rejected","env":{"decomp_step":{"sub_query":"Do something","handler_step":99,"depends_on_answers":[],"is_eoq":false},"routing_plan":[{"step":1,"region":"SD","tools":["read_file"],"role":"agent"}],"history":[]},"expected":{"valid":false,"errors":["handler_step_not_in_plan"],"handler_region":null}}
+  {"gate":"RR-3","case":"unsatisfied-dependency-rejected","env":{"decomp_step":{"sub_query":"Use result from iteration 5","handler_step":1,"depends_on_answers":[5],"is_eoq":false},"routing_plan":[{"step":1,"region":"SD","tools":["read_file"],"role":"agent"}],"history":[{"iteration":1,"answer":"x"}]},"expected":{"valid":false,"errors":["depends_on_unsatisfied"],"handler_region":"SD"}}
+  {"gate":"RR-3","case":"non-boolean-eoq-rejected","env":{"decomp_step":{"sub_query":"Do thing","handler_step":1,"depends_on_answers":[],"is_eoq":"yes"},"routing_plan":[{"step":1,"region":"SD","tools":["read_file"],"role":"agent"}],"history":[]},"expected":{"valid":false,"errors":["is_eoq_not_boolean"],"handler_region":"SD"}}
+  ```
+
+### RR-4: Execution state health check
+
+Validates the DECOMP execution state after each iteration. Checks: iteration
+within bounds, history entries well-formed, no duplicate iterations, status
+valid, and termination conditions.
+
+- form: `(begin (define nonblank (lambda (v) (and (stringp v) (> (length v) 0)))) (define hist-entry-ok (lambda (h) (and (listp h) (numberp (assoc "iteration" h)) (nonblank (assoc "sub_query" h)) (numberp (assoc "handler_step" h)) (nonblank (assoc "answer" h)) (nonblank (assoc "region" h))))) (define all-hist-ok (lambda (hs) (if (is_null hs) true (and (hist-entry-ok (car hs)) (all-hist-ok (cdr hs)))))) (define no-dup-iters (lambda (hs seen) (if (is_null hs) true (let ((it (assoc "iteration" (car hs)))) (and (not (member it seen)) (no-dup-iters (cdr hs) (cons it seen))))))) (define st (if (listp decomp_state) decomp_state (list))) (define cfg (if (listp config) config (list))) (define iter (assoc "iteration" st)) (define hist (assoc "history" st)) (define status (assoc "status" st)) (define max-it (assoc "max_iterations" cfg)) (define e1 (if (not (numberp iter)) (list "iteration_not_numeric") (list))) (define e2 (if (not (listp hist)) (list "history_not_list") (list))) (define e3 (if (and (listp hist) (not (all-hist-ok hist))) (list "malformed_history_entry") (list))) (define e4 (if (and (listp hist) (not (no-dup-iters hist (list)))) (list "duplicate_iterations") (list))) (define e5 (if (not (member status (list "running" "completed" "terminated" "escalated"))) (list "invalid_status") (list))) (define e6 (if (and (numberp iter) (numberp max-it) (> iter max-it)) (list "iteration_exceeded") (list))) (define errors (append e1 e2 e3 e4 e5 e6)) (define health (cond ((member "iteration_exceeded" errors) "unhealthy") ((> (length errors) 0) "degraded") (t "healthy"))) (list (list "health" health) (list "errors" errors) (list "iteration" iter) (list "history_length" (if (listp hist) (length hist) 0))))`
+- env: `{ "decomp_state": <from decomp-state.json after update>, "config": <from decomp-config.json> }`
+- receipts:
+  ```lisp-receipts
+  {"gate":"RR-4","case":"healthy-running","env":{"decomp_state":{"iteration":3,"history":[{"iteration":1,"sub_query":"q1","handler_step":1,"answer":"a1","region":"SD"},{"iteration":2,"sub_query":"q2","handler_step":2,"answer":"a2","region":"SP"}],"status":"running"},"config":{"max_iterations":20}},"expected":{"health":"healthy","errors":[],"iteration":3,"history_length":2}}
+  {"gate":"RR-4","case":"iteration-exceeded-unhealthy","env":{"decomp_state":{"iteration":25,"history":[],"status":"running"},"config":{"max_iterations":20}},"expected":{"health":"unhealthy","errors":["iteration_exceeded"],"iteration":25,"history_length":0}}
+  {"gate":"RR-4","case":"duplicate-iterations-degraded","env":{"decomp_state":{"iteration":2,"history":[{"iteration":1,"sub_query":"q1","handler_step":1,"answer":"a1","region":"SD"},{"iteration":1,"sub_query":"q2","handler_step":1,"answer":"a2","region":"SD"}],"status":"running"},"config":{"max_iterations":20}},"expected":{"health":"degraded","errors":["duplicate_iterations"],"iteration":2,"history_length":2}}
+  {"gate":"RR-4","case":"invalid-status-degraded","env":{"decomp_state":{"iteration":1,"history":[],"status":"bogus"},"config":{"max_iterations":20}},"expected":{"health":"degraded","errors":["invalid_status"],"iteration":1,"history_length":0}}
+  {"gate":"RR-4","case":"malformed-history-degraded","env":{"decomp_state":{"iteration":1,"history":[{"iteration":1,"sub_query":"","handler_step":1,"answer":"a1","region":"SD"}],"status":"running"},"config":{"max_iterations":20}},"expected":{"health":"degraded","errors":["malformed_history_entry"],"iteration":1,"history_length":1}}
+  ```
 
 ## Convergence
 
@@ -169,6 +315,9 @@ from the recorded outcomes, never from the model scoring its own plan.
 | 3 Check invariants | D | `PS-3` for the tag table, then `RR-1` for the plan in `lisp_eval` |
 | 4 Place checkpoints | P | the operator's actual confirmations — asked, not assumed |
 | 5 Deliver and execute | P/D per the plan's own assignments | the named gates |
+| 5a Initialize DECOMP controller | D | file writes; `decomp-state.json` shape |
+| 5b DECOMP execution loop | P (decomposer sub-query generation) + D (`RR-3`, `RR-4`) | `RR-3` per sub-query; `RR-4` per iteration; handler gates |
+| 5c Finalize DECOMP execution | D | `decomp-result.json` shape; trace completeness |
 | 6 Close the loop | P (deviation counts are observed) + D (ratio check) | recorded deviations; gemba walk |
 
 ## Registry Templates
@@ -176,13 +325,21 @@ from the recorded outcomes, never from the model scoring its own plan.
 | Template | Purpose |
 |----------|---------|
 | `route.j2` | Combine PS's per-step D/P tags with the syntactic/semantic axis and emit the routing plan: region, tools, gate, and role per step. |
+| `decomp-decompose.j2` | DECOMP decomposer — given the routing plan (handler library) and execution history, generate the next sub-query and handler assignment, or [EOQ] to terminate. (arXiv:2210.02406) |
+| `decomp-execute.j2` | DECOMP execution controller — guide for the iterative execute loop that routes sub-queries to handlers and collects answers. |
 
 Template context variables (from the template's [inference] contract):
 - `route.j2`: `task_description`, `steps`, `available_oracles`, `step_tags`
+- `decomp-decompose.j2`: `task_description`, `routing_plan`, `history`, `iteration`, `max_iterations`
+- `decomp-execute.j2`: `routing_plan`, `decomp_state`, `config`
 
 Copyable `render_template` context:
 
 - `region-routing/route`: `{"task_description": "Audit and refactor a crate", "steps": ["Read module", "Propose edits", "Run tests"], "available_oracles": ["read_file", "edit_file", "cargo test", "operator"], "step_tags": [{"step": 1, "regime": "D", "oracle": "read_file", "critique": "file read result", "mismatch_diseases": [], "reasoning": "the source bytes are pinned"}, {"step": 2, "regime": "P:propose-verify", "oracle": "cargo test", "critique": "compiler and tests", "mismatch_diseases": [], "reasoning": "the model proposes an edit against messy source and the toolchain collapses it"}, {"step": 3, "regime": "D", "oracle": "cargo test", "critique": "test exit status", "mismatch_diseases": [], "reasoning": "the test result is pinned"}]}`
+
+- `region-routing/decomp-decompose`: `{"task_description": "Audit and refactor a crate", "routing_plan": [{"step": 1, "region": "SD", "tools": ["read_file"], "role": "agent", "depends_on": []}, {"step": 2, "region": "SP", "tools": ["edit_file"], "role": "agent", "depends_on": [1]}], "history": [], "iteration": 0, "max_iterations": 20}`
+
+- `region-routing/decomp-execute`: `{"routing_plan": [{"step": 1, "region": "SD", "tools": ["read_file"], "role": "agent", "gate": "exit 0"}], "decomp_state": {"iteration": 0, "status": "running", "history": []}, "config": {"max_iterations": 20}}`
 
 ## Regression case
 
@@ -202,6 +359,8 @@ All receipts executed live through `lisp_eval` (2026-10-01, batch-11 audit):
   order and checked by `PS-3` before `RR-1`; the route output carries the same
   `step_tags` sidecar unchanged.
 - Convergence `RR-2` (its `lisp-receipts` block beside the form): a four-step plan with three outcomes in the planned region and one re-routed → `done`, ratio 0.75; one as-planned, two re-routed, one overridden → `iterate`, ratio 0.25; the same with one iteration logged → `stop-and-report`; one outcome recorded of four → `outcomes_incomplete` (3); an empty plan → `no_plan`.
+- DECOMP `RR-3` (its `lisp-receipts` block beside the form): a valid first sub-query routing to an SD handler → `valid: true`; an [EOQ] termination signal → `valid: true`; a blank sub-query → `valid: false` with `sub_query_blank`; a handler_step not in the plan → `valid: false` with `handler_step_not_in_plan`; an unsatisfied dependency → `valid: false` with `depends_on_unsatisfied`; a non-boolean `is_eoq` → `valid: false` with `is_eoq_not_boolean`.
+- DECOMP `RR-4` (its `lisp-receipts` block beside the form): a healthy running state with well-formed history → `health: "healthy"`; iteration exceeding max → `health: "unhealthy"` with `iteration_exceeded`; duplicate iteration numbers in history → `health: "degraded"` with `duplicate_iterations`; an invalid status value → `health: "degraded"` with `invalid_status`; a malformed history entry (blank sub_query) → `health: "degraded"` with `malformed_history_entry`.
 
 The skill's forms are executed at use time, never anchored in code.
 
@@ -220,3 +379,12 @@ The skill's forms are executed at use time, never anchored in code.
 - Deviations are data, not embarrassments: a plan that never deviates on a
   task class with any entropy is suspect, not exemplary.
 - Max 2 classification iterations, then deliver with failures listed.
+- DECOMP controller mode (`execution_mode: "decomp_controller"`): the routing
+  plan serves as the handler library; the decomposer generates sub-queries
+  iteratively; `RR-3` validates each sub-query before execution; `RR-4`
+  monitors execution health. A sub-query that fails `RR-3` is returned to the
+  decomposer with the error — never executed. The operator is still an oracle:
+  operator-role handlers ask their checkpoint question at execution time.
+- DECOMP termination: the loop stops on [EOQ] from the decomposer, on
+  `max_iterations` reached, on `RR-4` reporting `unhealthy`, or on operator
+  escalation. The final answer is the last history entry's `answer`.

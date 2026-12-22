@@ -119,7 +119,7 @@ fn candidate_concepts(term: &str, context: &[String]) -> Vec<String> {
     let mut concepts = Vec::new();
 
     let exact = resolve_term(term);
-    if exact.tier != "core" {
+    if exact.match_type != crate::published::MatchType::UpperFallback {
         push_concept(&mut concepts, &exact.concept);
         for alternative in &exact.alternatives {
             push_concept(&mut concepts, &alternative.concept);
@@ -137,7 +137,7 @@ fn candidate_concepts(term: &str, context: &[String]) -> Vec<String> {
             format!("{term} ({context_term})"),
         ] {
             let resolved = resolve_term(&qualified);
-            if resolved.tier != "core" {
+            if resolved.match_type != crate::published::MatchType::UpperFallback {
                 push_concept(&mut concepts, &resolved.concept);
                 for alternative in &resolved.alternatives {
                     push_concept(&mut concepts, &alternative.concept);
@@ -153,7 +153,7 @@ fn context_concepts(context: &[String]) -> Vec<String> {
     let mut concepts = Vec::new();
     for context_term in context {
         let resolved = resolve_term(context_term);
-        if resolved.tier != "core" {
+        if resolved.match_type != crate::published::MatchType::UpperFallback {
             push_concept(&mut concepts, &resolved.concept);
             for alternative in &resolved.alternatives {
                 push_concept(&mut concepts, &alternative.concept);
@@ -202,7 +202,7 @@ fn score_candidate(term: &str, context: &[String], concept: &str) -> SenseCandid
             format!("{term} ({context_term})"),
         ] {
             let resolved = resolve_term(&qualified);
-            if resolved.tier != "core" && resolved.concept == concept {
+            if resolved.match_type != crate::published::MatchType::UpperFallback && resolved.concept == concept {
                 score += 2;
                 reasons.push(format!("qualified form: {qualified}"));
             }
@@ -227,7 +227,7 @@ fn score_candidate(term: &str, context: &[String], concept: &str) -> SenseCandid
         if let Some(derived_concept) = derived::resolve_derived(concept) {
             let constituent_matches = derived_concept.constituents.iter().any(|constituent| {
                 let resolved = resolve_term(constituent);
-                resolved.tier != "core"
+                resolved.match_type != crate::published::MatchType::UpperFallback
                     && term_concepts
                         .iter()
                         .any(|candidate| candidate == &resolved.concept)

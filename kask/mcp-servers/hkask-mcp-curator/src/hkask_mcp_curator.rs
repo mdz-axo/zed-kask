@@ -2421,10 +2421,11 @@ mod tool_surface_tests {
     // are covered by the tool_behavior suite's schema pins and the
     // required-nullable.jq probe over the live listing.
 
-    /// mcp-tool-review CU-31 pin (schema half). The editor's consolidation
-    /// pass deletes every h_mem at or below `kask.memory.confidence_floor`,
-    /// so a low confidence written by either tool is a deferred delete. The
-    /// input schema is forwarded to a model whole; the parameter says so.
+    /// mcp-tool-review CU-31 pin (schema half). For auto-prunable entities
+    /// (`curator:thread:` and `skill_use_issue:`), the editor's consolidation
+    /// pass deletes h_mems at or below `kask.memory.confidence_floor`.
+    /// Knowledge-layer entities are protected from that automatic sweep, so
+    /// the input schema must name both the floor and the protection boundary.
     /// The behaviour half is
     /// `a_confidence_at_or_below_the_consolidation_floor_is_deleted_by_the_next_pass`.
     #[test]
@@ -2442,6 +2443,14 @@ mod tool_surface_tests {
             assert!(
                 text.contains("consolidation floor") && text.contains("default 0.3"),
                 "{name}: new_confidence must name the floor: {text:?}"
+            );
+            assert!(
+                text.contains("curator:thread:") && text.contains("skill_use_issue:"),
+                "{name}: new_confidence must name the auto-prunable entities: {text:?}"
+            );
+            assert!(
+                text.contains("Knowledge-layer") && text.contains("protected"),
+                "{name}: new_confidence must name knowledge-layer protection: {text:?}"
             );
         }
     }

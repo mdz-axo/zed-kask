@@ -1,8 +1,8 @@
 ---
 title: "Rattle logical patterns — verification evidence and zed-kask reinterpretation"
 audience: [architects, developers, agents, researchers]
-last_updated: 2026-12-19
-version: "1.1.0"
+last_updated: 2026-12-21
+version: "1.1.1"
 status: "Active"
 domain: "Verification / research"
 mds_categories: [domain, trust, lifecycle]
@@ -121,109 +121,79 @@ These are review judgments, not machine validation or efficacy evidence. No deto
 
 ## 3. Semantic map and code graph
 
-**Edge notation:** `D` = documented; `I` = implemented but unexecuted. `S` numbers resolve to the [Rattle citation key](#rattle-citation-key). Edge types and citations are in the table following the diagram; arrow style does not mean successful execution.
+The earlier broad map mixed documented, inferred, and unsupported relations. This revision keeps only directly supported relations from the pinned external passages; detailed claims and limitations remain in §4. Alignment covers **this diagram only**—not execution, runtime behavior, or the whole report. The unsupported author, frontend-selection, carried-check-to-stage, verdict-MIR, combined axiom/cache, and mixed-control-to-production-kernel relations are omitted rather than replaced by inference. `D` below means documented and unexecuted.
 
 ```mermaid
 flowchart TD
-    subgraph DOC[Documented claims and trusted components — not executed]
-        G[Guide and threat model]
-        F[Frontend lowering — trusted]
-        K[AnTT kernel and elaborator — trusted]
-        BKD[Backend refinement theorem]
-        R[Independent recheck path]
-    end
-    subgraph IMP[Source-inspected artifacts and rules — not executed]
-        A[Source and contracts in src]
-        S[Specs and importable lemmas]
-        P[Authored proofs and invariants]
-        D[Borrow-checker derivation]
-        O[Generated goals and needs]
-        V[Contracts to theorem to typing to verdict]
-        I[Backend executable]
-        J[x86/Linux model and runtime assumptions]
-        X[Cache artifacts]
-        Y[Rests and read records]
-        L[Mixed and forged controls]
-        N[Build driver]
-        DEP[Dependent crate]
-    end
-    M[Author]
-    H[Human reviewer]
-    M -->|E1| A
-    M -->|E2| P
-    S -->|E3| A
-    A -->|E4| F
-    F -->|E5| D
-    D -->|E6| O
-    O -->|E7| P
-    O -->|E8| K
-    P -->|E9| K
-    X -->|E10| K
-    Y -->|E11| V
-    K -->|E12| V
-    V -->|E13| DEP
-    V -->|E14| I
-    I -->|E15| BKD
-    V -->|E16| X
-    X -->|E17| R
-    BKD -->|E18| H
-    R -->|E19| H
-    G -->|E20| H
-    L -->|E21| K
-    N -->|E22| K
-    N -->|E23| I
-    J -.->|E24| I
+    SRC["Source and contracts in src"]
+    GOALS["Compiler-generated goals and needs"]
+    BORROW["Routine borrow-checker discharge"]
+    PROOFS["Authored and tactic-assisted proofs"]
+    ANTT["AnTT checking"]
+    STAGES["Contracts / theorem / typing / verdict"]
+    CACHE_CHECK["Cache-using AnTT checks"]
+    CACHE_ART["Cache artifacts"]
+    RECHECK["Recheck with AnTT and trusted base"]
+    BACKEND["Backend refinement theorem"]
+    EXEC_MIR["Executable / MIR correspondence"]
+    HUMAN["Human reviewer"]
+    SRC -->|E1 generates| GOALS
+    GOALS -->|E2 routine discharge by| BORROW
+    GOALS -->|E3 remaining answers from| PROOFS
+    BORROW -->|E4 output checked by| ANTT
+    PROOFS -->|E5 proofs checked by| ANTT
+    ANTT -->|E6 crate-by-crate stages| STAGES
+    ANTT -->|E7 cache option| CACHE_CHECK
+    CACHE_ART -->|E8 admitted on trust by| CACHE_CHECK
+    CACHE_ART -->|E9 caches supplied to| RECHECK
+    RECHECK -->|E10 exclusions for review| HUMAN
+    BACKEND -->|E11 scoped correspondence| EXEC_MIR
+    BACKEND -->|E12 limits for review| HUMAN
 ```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-RATTLE-LOGICAL-001
+verified_date: 2026-12-21
+verified_against: https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#L9-L17; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#L145-L165; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#L7-L10; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/proving/prover/src/lib.rt#L4-L15; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#L3-L29; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L342-L372; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L4900-L4923; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bootstrap/recheck/README.md#L3-L15; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bootstrap/recheck/README.md#L25; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bootstrap/recheck/README.md#L42-L56; https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md#L3-L38
+reference_sources: S3, S5, S6, S7, S11, S12, S20, S21
+status: VERIFIED
+-->
+
+**Validation scope:** source alignment is `VERIFIED` for this revised map only. DD-2 passed on the exact fenced source. `mmdc` was unavailable on 2026-12-21, so Mermaid parsing/rendering is **parse unverified**.
 
 ### Code-graph nodes
 
-| Node / artifact | Kind | Status and role | Citation |
+| ID | Node label | Kind / static role | Pinned external evidence |
 |---|---|---|---|
-| Author | Actor | **D:** writes source/contracts and proofs | [S3] |
-| Source + contracts | Module/artifact | **D/I:** code and contracts are colocated in `src/` | [S3] |
-| Specs/lemmas | Specification artifact | **D:** AnTT vocabulary used by contracts | [S4] |
-| Proofs/invariants | Proof artifact | **D:** authored answers to generated obligations | [S3, S6] |
-| Frontend/MIR | Module/trust boundary | **D:** source-to-MIR lowering is trusted | [S5, S7] |
-| Borrow derivation | Module | **D:** routine obligations are discharged; remainder goes to tactics or handwritten proofs | [S5] |
-| Generated goals/needs | Data structures | **D:** generated proof obligations constrain answers | [S3, S5, S6] |
-| AnTT | Checker actor | **D:** kernel, elaborator, and cache are trusted; implementation not independently audited here | [S7] |
-| Cache artifacts | Evidence data | **I/D:** valid artifacts are admitted on recorded verdicts; checksum is not authorship | [S11, S12] |
-| Rests/read records | Dependency data | **I/D:** recomputation and mismatch refusal are mode-specific | [S13, S14] |
-| Contracts → theorem → typing → verdict | Check/module boundary | **D/I:** stage table and final reporting inspected | [S6, S17] |
-| Dependent crate | Actor/module | **D:** only contracts pass between crate proof steps | [S6] |
-| Backend executable/model | Module/trust boundary | **D:** refinement and machine/runtime assumptions bound the claim | [S5, S7, S8] |
-| Mixed/forged controls | Negative evidence | **I:** test designs and final gates inspected, not run | [S15, S17] |
-| Recheck | Check loop | **D, unexecuted:** explicit claim exclusions remain | [S20] |
-| Human reviewer | Actor | **D:** contracts, axioms, assumptions, and exclusions still require review | [S7, S8, S20] |
+| SRC | Source and contracts in src | **D:** code and contracts are colocated in `src/`. | [GUIDE L9-L17](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#L9-L17) |
+| GOALS | Compiler-generated goals and needs | **D:** the compiler generates a `needs` record type with one field per goal. | [Rattle README L7](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#L7); [GUIDE L145-L165](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#L145-L165) |
+| BORROW | Routine borrow-checker discharge | **D:** routine obligations are discharged from the borrow checker. | [Rattle README L7](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#L7) |
+| PROOFS | Authored and tactic-assisted proofs | **D:** remaining goals go to a tactic or handwritten proof; a proof is a value of the generated needs type. | [Rattle README L7](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#L7); [GUIDE L160-L165](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#L160-L165) |
+| ANTT | AnTT checking | **D:** AnTT checks a program crate by crate; borrow-checker and proof-generator output is checked. | [prover L4-L15](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/proving/prover/src/lib.rt#L4-L15); [threat model L29](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#L29) |
+| STAGES | Contracts / theorem / typing / verdict | **D:** the prover documents Contracts → Theorem → Typing → Verdict stages. | [prover L4-L15](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/proving/prover/src/lib.rt#L4-L15) |
+| CACHE_CHECK | Cache-using AnTT checks | **D:** a check either uses the cache or does not; a cache-using check believes a valid artifact whole. | [artifact L342-L372](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L342-L372); [artifact L4900-L4905](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L4900-L4905) |
+| CACHE_ART | Cache artifacts | **D:** valid artifacts are admitted on recorded verdicts with no kernel check this run; checksum detects damage, not authorship. | [artifact L356-L372](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L356-L372); [artifact L4900-L4923](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L4900-L4923) |
+| RECHECK | Recheck with AnTT and trusted base | **D:** recheck uses only AnTT before the small backend; its declared trusted base and default kernel scope remain explicit. | [recheck L3-L15](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bootstrap/recheck/README.md#L3-L15); [recheck L42-L48](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bootstrap/recheck/README.md#L42-L48) |
+| BACKEND | Backend refinement theorem | **D:** `IsCompiledFrom` carries contracts to a process on the declared x86-64/Linux model, within stated exclusions. | [refinement L3-L9](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md#L3-L9) |
+| EXEC_MIR | Executable / MIR correspondence | **D:** every fair executable run corresponds to a fair MIR run unless killed; MIR must not fault and foreign code is excluded. | [refinement L3-L9](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md#L3-L9) |
+| HUMAN | Human reviewer | **D:** the reader reviews contracts/specifications, recheck exclusions, and theorem limits/assumptions; no human action is observed here. | [threat model L3-L17](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#L3-L17); [recheck L50-L56](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bootstrap/recheck/README.md#L50-L56); [refinement L11-L38](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md#L11-L38) |
 
 ### Typed and sourced edges
 
-| Edge | Type | Evidence and citation |
-|---|---|---|
-| E1 | author **writes_source_and_contracts** | **D** [S3] |
-| E2 | author **writes_proofs_and_invariants** | **D** [S3] |
-| E3 | specifications **define_vocabulary_for** contracts | **D** [S4] |
-| E4 | source **is_lowered_through** frontend/MIR | **D** [S5, S7] |
-| E5 | frontend/MIR **selects** borrow derivation | **D** [S5, S6] |
-| E6 | derivation **generates** goals/needs | **D** [S5] |
-| E7 | generated goals **constrain** authored proofs | **D** [S3, S6] |
-| E8 | generated inputs **are_checked_by** AnTT | **D** [S6] |
-| E9 | authored answers **are_checked_by** AnTT | **D** [S6] |
-| E10 | cache artifacts **are_admitted_on_trust_by** cache-using checks | **I/D** [S11, S12] |
-| E11 | rests/read records **bind_dependencies_for** carried checks | **I/D** [S13, S14] |
-| E12 | checking **produces** contracts → theorem → typing → verdict | **D/I** [S6, S17] |
-| E13 | contracts **flow_to** dependent crate proof steps | **D** [S6] |
-| E14 | verdict MIR **is_carried_toward** executable | **D** [S5] |
-| E15 | executable **is_related_to_MIR_by** refinement theorem | **D** [S7, S8] |
-| E16 | verdict/checking **emits_or_uses** axiom/cache evidence | **D/I** [S7, S11, S12] |
-| E17 | artifacts **are_inputs_to** recheck | **D** [S21] |
-| E18 | backend theorem **bounds_reviewable_guarantees_for** human reviewer | **D** [S7, S8] |
-| E19 | recheck **retains_limits_for** human reviewer | **D** [S20] |
-| E20 | guide/threat model **states_claims_for** human reviewer | **D** [S3, S7, S8] |
-| E21 | mixed/forged controls **challenge** checker/reporting path | **I** [S15, S17] |
-| E22 | build driver **invokes** checker | **D** [S7] |
-| E23 | build driver **writes** executable | **D** [S7] |
-| E24 | machine/runtime model **limits_guarantee_for** executable | **D** [S8, S20] |
+| Edge | Source → target | Directly supported relation | Pinned external evidence |
+|---|---|---|---|
+| E1 | SRC → GOALS | The compiler **generates proof obligations/goals** from functions and contracts. | [Rattle README L7](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#L7); [GUIDE L147-L160](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#L147-L160) |
+| E2 | GOALS → BORROW | Routine obligations **are discharged from the borrow checker**. | [Rattle README L7](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#L7) |
+| E3 | GOALS → PROOFS | Remaining goals **are answered by tactic or handwritten proofs**; a proof is a value of the needs type. | [Rattle README L7](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#L7); [GUIDE L160-L165](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#L160-L165) |
+| E4 | BORROW → ANTT | Borrow-checker and proof-generator **output is checked by AnTT**. | [threat model L29](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#L29) |
+| E5 | PROOFS → ANTT | The Theorem step **reads proofs and checks that each function meets its contract**. | [prover L4-L11](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/proving/prover/src/lib.rt#L4-L11) |
+| E6 | ANTT → STAGES | `antt check` **runs the crate-by-crate Contracts/Theorem/Typing/Verdict steps**. | [prover L4-L15](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/proving/prover/src/lib.rt#L4-L15) |
+| E7 | ANTT → CACHE_CHECK | A check **either uses the cache or does not**; cache use is an explicit option. | [artifact L342-L343](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L342-L343); [artifact L4900-L4905](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L4900-L4905) |
+| E8 | CACHE_ART → CACHE_CHECK | Valid artifact items **are admitted on the writing run's recorded verdicts, with no kernel check this run**. | [artifact L356-L357](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L356-L357); [artifact L4900-L4902](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/crates/antt-elab/src/artifact.rs#L4900-L4902) |
+| E9 | CACHE_ART → RECHECK | The documented recheck procedure **accepts compiler caches through `caches.sh`**; this is scoped to that procedure, not a universal artifact-flow or current-source claim. | [recheck L3](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bootstrap/recheck/README.md#L3); [recheck L25](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bootstrap/recheck/README.md#L25) |
+| E10 | RECHECK → HUMAN | Claim exclusions **remain explicit for the reader to check**. | [recheck L50-L56](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bootstrap/recheck/README.md#L50-L56) |
+| E11 | BACKEND → EXEC_MIR | `IsCompiledFrom` **establishes scoped fair-run executable/MIR correspondence**. | [refinement L3-L9](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md#L3-L9) |
+| E12 | BACKEND → HUMAN | Theorem **limits, assumptions, and trusted statement remain review inputs**. | [refinement L11-L38](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md#L11-L38); [threat model L3-L17](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#L3-L17) |
 
 ---
 

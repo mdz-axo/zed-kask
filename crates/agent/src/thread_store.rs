@@ -1,6 +1,7 @@
 use crate::{DbThread, DbThreadMetadata, ThreadsDatabase};
 use agent_client_protocol::v2::schema as acp_v2;
 use anyhow::{Result, anyhow};
+use collections::HashSet;
 use futures::{FutureExt, future::Shared};
 use gpui::{App, Context, Entity, Global, Task, prelude::*};
 use util::path_list::PathList;
@@ -96,6 +97,17 @@ impl ThreadStore {
             let database = database_future.await.map_err(|err| anyhow!(err))?;
             database.delete_threads().await?;
             this.update(cx, |this, cx| this.reload(cx))
+        })
+    }
+
+    pub fn deleted_thread_ids(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<HashSet<acp_v2::SessionId>>> {
+        let database_future = ThreadsDatabase::connect(cx);
+        cx.background_spawn(async move {
+            let database = database_future.await.map_err(|err| anyhow!(err))?;
+            database.deleted_thread_ids().await
         })
     }
 
