@@ -358,12 +358,12 @@ mod tests {
     }
 
     #[test]
-    fn legacy_core_anchor_is_rejected() {
-        let error = serde_json::from_value::<OntologyAnchor>(serde_json::json!("core"))
-            .expect_err("the removed core variant must not deserialize");
+    fn unknown_anchor_is_rejected() {
+        let error = serde_json::from_value::<OntologyAnchor>(serde_json::json!("not_an_anchor"))
+            .expect_err("unknown anchor variants must not deserialize");
         assert!(
             error.to_string().contains("unknown variant"),
-            "named legacy-variant rejection: {error}"
+            "named rejection: {error}"
         );
     }
 

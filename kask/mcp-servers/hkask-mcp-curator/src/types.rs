@@ -330,19 +330,19 @@ mod tests {
     }
 
     #[test]
-    fn memory_insert_rejects_legacy_dimensions() {
+    fn memory_insert_rejects_unknown_fields() {
         let request = serde_json::json!({
             "entity": "example",
             "attribute": "fact",
             "value": "null",
             "evidence_h_mem_id": "h-mem-1",
-            "dimensions": ["what"]
+            "unexpected_field": true
         });
         let error = serde_json::from_value::<MemoryInsertRequest>(request)
-            .expect_err("legacy dimensions must not be ignored");
+            .expect_err("unknown fields must not be ignored");
         assert!(
-            error.to_string().contains("dimensions"),
-            "named legacy-field rejection: {error}"
+            error.to_string().contains("unexpected_field"),
+            "named rejection: {error}"
         );
     }
 

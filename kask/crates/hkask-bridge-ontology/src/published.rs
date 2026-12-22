@@ -499,20 +499,18 @@ mod tests {
         );
     }
 
-    /// expect: The ladder does not apply singularisation — terms without an
-    /// exact published sense must not gain one via trailing-s stripping.
     #[test]
-    fn legacy_fallback_match_types_are_rejected() {
-        for legacy in ["core_fallback", "upper_fallback"] {
-            let error = serde_json::from_value::<MatchType>(serde_json::json!(legacy))
-                .expect_err("fallback match types must not deserialize");
-            assert!(
-                error.to_string().contains("unknown variant"),
-                "named legacy-match rejection for {legacy}: {error}"
-            );
-        }
+    fn unknown_match_type_is_rejected() {
+        let error = serde_json::from_value::<MatchType>(serde_json::json!("not_a_match_type"))
+            .expect_err("unknown match types must not deserialize");
+        assert!(
+            error.to_string().contains("unknown variant"),
+            "named rejection: {error}"
+        );
     }
 
+    /// expect: The ladder does not apply singularisation — terms without an
+    /// exact published sense must not gain one via trailing-s stripping.
     #[test]
     fn ladder_does_not_singularise() {
         // If singularisation were active, "consequences" → "consequence" and

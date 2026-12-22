@@ -191,16 +191,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_dimensions_are_rejected() {
-        let legacy = format!(
-            r#"{{"dc_type":"{}","dc_source":"test","dimensions":["what"]}}"#,
+    fn unknown_fields_are_rejected() {
+        let unknown = format!(
+            r#"{{"dc_type":"{}","dc_source":"test","unexpected_field":true}}"#,
             hkask_bridge_ontology::dc_bibo::NOTE
         );
-        let error = HMemOntology::from_json_str(&legacy)
-            .expect_err("legacy dimensions must not be ignored");
+        let error =
+            HMemOntology::from_json_str(&unknown).expect_err("unknown fields must not be ignored");
         assert!(
-            error.to_string().contains("dimensions"),
-            "named legacy-field rejection: {error}"
+            error.to_string().contains("unexpected_field"),
+            "named rejection: {error}"
         );
     }
 

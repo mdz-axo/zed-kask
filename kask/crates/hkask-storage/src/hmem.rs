@@ -2152,10 +2152,6 @@ mod tests {
             (4, Some("{}")),
             (6, Some(r#"{"dc_type":"","dc_source":"test"}"#)),
             (7, Some(r#"{"dc_type":"bibo:Note"}"#)),
-            (
-                8,
-                Some(r#"{"dc_type":"bibo:Note","dc_source":"test","dimensions":["what"]}"#),
-            ),
         ] {
             assert!(
                 insert(id, ontology).is_err(),
