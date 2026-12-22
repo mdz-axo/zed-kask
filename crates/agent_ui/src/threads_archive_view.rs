@@ -5,8 +5,9 @@ use std::sync::Arc;
 use crate::thread_metadata_store::{
     ThreadId, ThreadMetadata, ThreadMetadataStore, worktree_info_from_thread_paths,
 };
-use crate::{ArchiveSelectedThread, RemoveSelectedThread};
+use crate::{Agent, ArchiveSelectedThread, RemoveSelectedThread};
 
+use agent::ThreadStore;
 use agent_settings::AgentSettings;
 use chrono::{DateTime, Datelike as _, Local, NaiveDate, TimeDelta, Utc};
 use collections::HashMap;
@@ -15,8 +16,8 @@ use fs::Fs;
 use fuzzy::{StringMatch, StringMatchCandidate};
 use gpui::{
     AnyElement, App, Context, Decorations, DismissEvent, Entity, EventEmitter, FocusHandle,
-    Focusable, ListState, Render, SharedString, Subscription, Task, WeakEntity, Window, list,
-    prelude::*, px,
+    Focusable, ListState, Render, SharedString, Subscription, Task, TaskExt, WeakEntity, Window,
+    list, prelude::*, px,
 };
 use itertools::Itertools as _;
 use menu::{Confirm, SelectFirst, SelectLast, SelectNext, SelectPrevious};
@@ -776,12 +777,40 @@ impl ThreadsArchiveView {
     }
 
     fn delete_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
-        ThreadMetadataStore::global(cx).update(cx, |store, cx| store.delete(thread_id, cx));
+        let metadata_store = ThreadMetadataStore::global(cx);
+        let metadata = metadata_store.read(cx).entry(thread_id).cloned();
+        let session_id = metadata
+            .as_ref()
+            .and_then(|metadata| metadata.session_id.clone());
+        let agent_id = metadata.as_ref().map(|metadata| metadata.agent_id.clone());
 
-        cx.spawn(async move |_this, cx| {
-            crate::thread_worktree_archive::cleanup_thread_archived_worktrees(thread_id, cx).await;
-        })
-        .detach();
+        if let (Some(session_id), Some(agent_id)) = (session_id, agent_id) {
+            if !Agent::from_id(agent_id.clone()).is_some_and(|agent| agent.is_native()) {
+                log::warn!(
+                    "refusing to delete thread {thread_id:?} with unknown or non-native agent {}",
+                    agent_id.as_ref()
+                );
+                return;
+            }
+
+            let delete_native =
+                ThreadStore::global(cx).update(cx, |store, cx| store.delete_thread(session_id, cx));
+            cx.spawn(async move |_this, cx| {
+                delete_native.await?;
+                metadata_store.update(cx, |store, cx| store.delete(thread_id, cx));
+                crate::thread_worktree_archive::cleanup_thread_archived_worktrees(thread_id, cx)
+                    .await;
+                anyhow::Ok(())
+            })
+            .detach_and_log_err(cx);
+        } else {
+            metadata_store.update(cx, |store, cx| store.delete(thread_id, cx));
+            cx.spawn(async move |_this, cx| {
+                crate::thread_worktree_archive::cleanup_thread_archived_worktrees(thread_id, cx)
+                    .await;
+            })
+            .detach();
+        }
     }
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {

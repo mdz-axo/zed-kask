@@ -1,7 +1,7 @@
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use agent::{ThreadStore, ZED_AGENT_ID};
@@ -95,19 +95,32 @@ pub(crate) fn run_thread_metadata_migrations(connection: &db::sqlez::connection:
 pub fn init(cx: &mut App) {
     ThreadMetadataStore::init_global(cx);
     let migration_task = migrate_thread_metadata(cx);
-    migrate_thread_remote_connections(cx, migration_task);
-    migrate_thread_ids(cx);
+    complete_thread_metadata_migrations(cx, migration_task);
 }
 
-/// Migrate existing thread metadata from native agent thread store to the new metadata storage.
-/// We skip migrating threads that do not have a project.
+fn complete_thread_metadata_migrations(cx: &mut App, migration_task: Task<anyhow::Result<()>>) {
+    cx.spawn(async move |cx| {
+        migration_task.await?;
+        let remote_migration = cx.update(|cx| migrate_thread_remote_connections(cx));
+        remote_migration.await?;
+        let id_migration = cx.update(|cx| migrate_thread_ids(cx));
+        id_migration.await?;
+        anyhow::Ok(())
+    })
+    .detach_and_log_err(cx);
+}
+
+/// Migrate existing thread metadata from the native agent thread store.
+/// Durable deletions are reconciled first; recovered threads stay archived.
 ///
 /// TODO: Remove this after N weeks of shipping the sidebar
 fn migrate_thread_metadata(cx: &mut App) -> Task<anyhow::Result<()>> {
     let store = ThreadMetadataStore::global(cx);
     let db = store.read(cx).db.clone();
+    let deletion_fence = store.read(cx).deleted_session_ids.clone();
     let thread_store = ThreadStore::global(cx);
     let thread_store_ready = thread_store.read(cx).reload_task();
+    let metadata_ready = store.read(cx).reload_task();
 
     cx.spawn(async move |cx| {
         // Wait for `ThreadStore`'s initial reload to complete. Without this,
@@ -116,18 +129,53 @@ fn migrate_thread_metadata(cx: &mut App) -> Task<anyhow::Result<()>> {
         // migration on every launch. The regression test
         // `test_migration_awaits_thread_store_reload` pins this behavior.
         thread_store_ready.await;
+        metadata_ready.await;
 
-        let existing_list = db.list()?;
-        let existing_session_ids: HashSet<Arc<str>> = existing_list
-            .into_iter()
-            .filter_map(|m| m.session_id.map(|s| s.0))
-            .collect();
+        let deleted_session_ids = thread_store
+            .update(cx, |store, cx| store.deleted_thread_ids(cx))
+            .await?;
+        deletion_fence
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .extend(deleted_session_ids.iter().cloned());
 
-        let mut to_migrate = thread_store.read_with(cx, |store, _cx| {
+        let mut reconciled = false;
+        let mut existing_session_ids: HashSet<Arc<str>> = HashSet::default();
+        for metadata in db.list()? {
+            let deleted = metadata
+                .session_id
+                .as_ref()
+                .is_some_and(|id| deleted_session_ids.contains(id));
+            if deleted {
+                if metadata.agent_id.as_ref() == ZED_AGENT_ID.as_ref() {
+                    let thread_id = metadata.thread_id;
+                    db.delete(thread_id).await?;
+                    cx.update(|cx| {
+                        crate::draft_prompt_store::delete(thread_id, cx).detach_and_log_err(cx);
+                        store.update(cx, |store, _cx| {
+                            store.title_edits.remove(&thread_id);
+                        });
+                    });
+                    crate::thread_worktree_archive::cleanup_thread_archived_worktrees(
+                        thread_id, cx,
+                    )
+                    .await;
+                    reconciled = true;
+                }
+                continue;
+            }
+            if let Some(session_id) = metadata.session_id {
+                existing_session_ids.insert(session_id.0);
+            }
+        }
+
+        let to_migrate = thread_store.read_with(cx, |store, _cx| {
             store
                 .entries()
                 .filter_map(|entry| {
-                    if existing_session_ids.contains(&entry.id.0) {
+                    if deleted_session_ids.contains(&entry.id)
+                        || existing_session_ids.contains(&entry.id.0)
+                    {
                         return None;
                     }
 
@@ -154,44 +202,23 @@ fn migrate_thread_metadata(cx: &mut App) -> Task<anyhow::Result<()>> {
                 .collect::<Vec<_>>()
         });
 
-        if to_migrate.is_empty() {
+        if to_migrate.is_empty() && !reconciled {
             return anyhow::Ok(());
         }
 
-        // For each batch of newly-migrated threads, keep the 5 most recent
-        // per project unarchived. Previously this was gated on
-        // `is_first_migration` (an empty `sidebar_threads`), which meant any
-        // subsequent batch of newly-discovered legacy threads got migrated as
-        // fully archived. Running the rescue per-batch keeps the behavior
-        // idempotent across partial migrations and re-runs.
-        let mut per_project: HashMap<PathList, Vec<&mut ThreadMetadata>> = HashMap::default();
-        for entry in &mut to_migrate {
-            if entry.worktree_paths.is_empty() {
-                continue;
+        if !to_migrate.is_empty() {
+            log::info!("Migrating {} thread store entries", to_migrate.len());
+
+            // Manually save each entry to the database and call reload, otherwise
+            // we'll end up triggering lots of reloads after each save
+            for entry in to_migrate {
+                save_metadata_if_not_deleted(&db, &deletion_fence, entry).await?;
             }
-            per_project
-                .entry(entry.worktree_paths.folder_path_list().clone())
-                .or_default()
-                .push(entry);
-        }
-        for entries in per_project.values_mut() {
-            entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_at));
-            for entry in entries.iter_mut().take(5) {
-                entry.archived = false;
-            }
+
+            log::info!("Finished migrating thread store entries");
         }
 
-        log::info!("Migrating {} thread store entries", to_migrate.len());
-
-        // Manually save each entry to the database and call reload, otherwise
-        // we'll end up triggering lots of reloads after each save
-        for entry in to_migrate {
-            db.save(entry).await?;
-        }
-
-        log::info!("Finished migrating thread store entries");
-
-        let _ = store.update(cx, |store, cx| store.reload(cx));
+        store.update(cx, |store, cx| store.reload(cx)).await;
         anyhow::Ok(())
     })
 }
@@ -231,16 +258,15 @@ pub(crate) fn worktree_paths_from_columns(
     .with_serialized_delta_clones(delta_clones.as_deref())
 }
 
-fn migrate_thread_remote_connections(cx: &mut App, migration_task: Task<anyhow::Result<()>>) {
+fn migrate_thread_remote_connections(cx: &mut App) -> Task<anyhow::Result<()>> {
     let store = ThreadMetadataStore::global(cx);
     let db = store.read(cx).db.clone();
+    let deletion_fence = store.read(cx).deleted_session_ids.clone();
     let kvp = KeyValueStore::global(cx);
     let workspace_db = WorkspaceDb::global(cx);
     let fs = <dyn Fs>::global(cx);
 
     cx.spawn(async move |cx| -> anyhow::Result<()> {
-        migration_task.await?;
-
         if kvp
             .read_kvp(THREAD_REMOTE_CONNECTION_MIGRATION_KEY)?
             .is_some()
@@ -288,10 +314,14 @@ fn migrate_thread_remote_connections(cx: &mut App, migration_task: Task<anyhow::
                 .get(metadata.folder_paths())
                 .or_else(|| remote_path_lists.get(metadata.main_worktree_paths()))
             {
-                db.save(ThreadMetadata {
-                    remote_connection: Some(remote_connection.clone()),
-                    ..metadata
-                })
+                save_metadata_if_not_deleted(
+                    &db,
+                    &deletion_fence,
+                    ThreadMetadata {
+                        remote_connection: Some(remote_connection.clone()),
+                        ..metadata
+                    },
+                )
                 .await?;
                 reloaded = true;
             }
@@ -310,12 +340,12 @@ fn migrate_thread_remote_connections(cx: &mut App, migration_task: Task<anyhow::
 
         Ok(())
     })
-    .detach_and_log_err(cx);
 }
 
-fn migrate_thread_ids(cx: &mut App) {
+fn migrate_thread_ids(cx: &mut App) -> Task<anyhow::Result<()>> {
     let store = ThreadMetadataStore::global(cx);
     let db = store.read(cx).db.clone();
+    let deletion_fence = store.read(cx).deleted_session_ids.clone();
     let kvp = KeyValueStore::global(cx);
 
     cx.spawn(async move |cx| -> anyhow::Result<()> {
@@ -325,7 +355,7 @@ fn migrate_thread_ids(cx: &mut App) {
 
         let mut reloaded = false;
         for metadata in db.list()? {
-            db.save(metadata).await?;
+            save_metadata_if_not_deleted(&db, &deletion_fence, metadata).await?;
             reloaded = true;
         }
 
@@ -339,7 +369,6 @@ fn migrate_thread_ids(cx: &mut App) {
 
         Ok(())
     })
-    .detach_and_log_err(cx);
 }
 
 struct GlobalThreadMetadataStore(Entity<ThreadMetadataStore>);
@@ -548,6 +577,7 @@ pub struct ThreadMetadataStore {
     threads_by_paths: HashMap<PathList, HashSet<ThreadId>>,
     threads_by_main_paths: HashMap<PathList, HashSet<ThreadId>>,
     threads_by_session: HashMap<acp::SessionId, ThreadId>,
+    deleted_session_ids: DeletedSessionIds,
     reload_task: Option<Shared<Task<()>>>,
     is_loaded: bool,
     conversation_subscriptions: HashMap<gpui::EntityId, Subscription>,
@@ -577,6 +607,34 @@ impl DbOperation {
             DbOperation::Delete(thread_id) => *thread_id,
         }
     }
+}
+
+type DeletedSessionIds = Arc<Mutex<HashSet<acp::SessionId>>>;
+
+fn session_is_deleted(deleted: &DeletedSessionIds, id: &acp::SessionId) -> bool {
+    deleted
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .contains(id)
+}
+
+async fn save_metadata_if_not_deleted(
+    db: &ThreadMetadataDb,
+    deleted: &DeletedSessionIds,
+    metadata: ThreadMetadata,
+) -> anyhow::Result<()> {
+    if metadata
+        .session_id
+        .as_ref()
+        .is_some_and(|id| session_is_deleted(deleted, id))
+    {
+        log::warn!(
+            "ignoring metadata upsert for deleted session {:?}",
+            metadata.session_id
+        );
+        return Ok(());
+    }
+    db.save(metadata).await
 }
 
 /// Override for the test DB name used by `ThreadMetadataStore::init_global`.
@@ -714,6 +772,7 @@ impl ThreadMetadataStore {
 
     fn reload(&mut self, cx: &mut Context<Self>) -> Shared<Task<()>> {
         let db = self.db.clone();
+        let deleted_session_ids = self.deleted_session_ids.clone();
         self.reload_task.take();
 
         let list_task = cx
@@ -732,6 +791,13 @@ impl ThreadMetadataStore {
                     this.threads_by_session.clear();
 
                     for row in rows {
+                        if row
+                            .session_id
+                            .as_ref()
+                            .is_some_and(|id| session_is_deleted(&deleted_session_ids, id))
+                        {
+                            continue;
+                        }
                         this.cache_thread_metadata(row);
                     }
                     this.is_loaded = true;
@@ -945,6 +1011,17 @@ impl ThreadMetadataStore {
     }
 
     fn save_internal(&mut self, metadata: ThreadMetadata) {
+        if metadata
+            .session_id
+            .as_ref()
+            .is_some_and(|id| session_is_deleted(&self.deleted_session_ids, id))
+        {
+            log::warn!(
+                "ignoring metadata upsert for deleted session {:?}",
+                metadata.session_id
+            );
+            return;
+        }
         if let Some(thread) = self.threads.get(&metadata.thread_id) {
             if thread.folder_paths() != metadata.folder_paths() {
                 if let Some(thread_ids) = self.threads_by_paths.get_mut(thread.folder_paths()) {
@@ -1338,6 +1415,10 @@ impl ThreadMetadataStore {
     pub fn delete(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
         if let Some(thread) = self.threads.get(&thread_id) {
             if let Some(sid) = &thread.session_id {
+                self.deleted_session_ids
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .insert(sid.clone());
                 self.threads_by_session.remove(sid);
             }
             if let Some(thread_ids) = self.threads_by_paths.get_mut(thread.folder_paths()) {
@@ -1410,9 +1491,11 @@ impl ThreadMetadataStore {
         })
         .detach();
 
+        let deleted_session_ids = DeletedSessionIds::default();
         let (tx, rx) = async_channel::unbounded();
         let _db_operations_task = cx.background_spawn({
             let db = db.clone();
+            let deleted_session_ids = deleted_session_ids.clone();
             async move {
                 while let Ok(first_update) = rx.recv().await {
                     let mut updates = vec![first_update];
@@ -1423,7 +1506,9 @@ impl ThreadMetadataStore {
                     for operation in updates {
                         match operation {
                             DbOperation::Upsert(metadata) => {
-                                db.save(metadata).await.log_err();
+                                save_metadata_if_not_deleted(&db, &deleted_session_ids, metadata)
+                                    .await
+                                    .log_err();
                             }
                             DbOperation::Delete(thread_id) => {
                                 db.delete(thread_id).await.log_err();
@@ -1440,6 +1525,7 @@ impl ThreadMetadataStore {
             threads_by_paths: HashMap::default(),
             threads_by_main_paths: HashMap::default(),
             threads_by_session: HashMap::default(),
+            deleted_session_ids,
             reload_task: None,
             is_loaded: false,
             conversation_subscriptions: HashMap::default(),
@@ -2050,7 +2136,7 @@ mod tests {
     use action_log::ActionLog;
     use agent::DbThread;
     use agent_client_protocol::{v1::schema as acp_v1, v2::schema as acp};
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::{Focusable as _, TestAppContext, VisualTestContext};
     use project::FakeFs;
     use project::Project;
     use remote::WslConnectionOptions;
@@ -2151,6 +2237,65 @@ mod tests {
         cx.run_until_parked();
     }
 
+    async fn save_native_thread(
+        cx: &mut TestAppContext,
+        session_id: &acp::SessionId,
+        title: &str,
+        project_paths: PathList,
+        updated_at: DateTime<Utc>,
+    ) {
+        let save_task = cx.update(|cx| {
+            ThreadStore::global(cx).update(cx, |store, cx| {
+                store.save_thread(
+                    session_id.clone(),
+                    make_db_thread(title, updated_at),
+                    project_paths,
+                    cx,
+                )
+            })
+        });
+        save_task.await.unwrap();
+        cx.run_until_parked();
+    }
+
+    fn save_metadata(cx: &mut TestAppContext, metadata: ThreadMetadata) {
+        cx.update(|cx| {
+            ThreadMetadataStore::global(cx).update(cx, |store, cx| store.save(metadata, cx))
+        });
+        cx.run_until_parked();
+    }
+
+    async fn delete_native_thread(cx: &mut TestAppContext, session_id: &acp::SessionId) {
+        let delete_task = cx.update(|cx| {
+            ThreadStore::global(cx)
+                .update(cx, |store, cx| store.delete_thread(session_id.clone(), cx))
+        });
+        delete_task.await.unwrap();
+    }
+
+    fn delete_first_archived_thread(cx: &mut TestAppContext) {
+        let window = cx.add_window(|window, cx| {
+            crate::threads_archive_view::ThreadsArchiveView::new(
+                gpui::WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let focus_handle = window
+            .read_with(cx, |view, cx| view.focus_handle(cx))
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            focus_handle.dispatch_action(&menu::SelectFirst, window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            focus_handle.dispatch_action(&crate::RemoveSelectedThread, window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
     fn setup_panel_with_project(
         project: Entity<Project>,
         cx: &mut TestAppContext,
@@ -2177,7 +2322,7 @@ mod tests {
         clear_thread_metadata_remote_connection_backfill(cx);
         cx.update(|cx| {
             let migration_task = migrate_thread_metadata(cx);
-            migrate_thread_remote_connections(cx, migration_task);
+            complete_thread_metadata_migrations(cx, migration_task);
         });
         cx.run_until_parked();
     }
@@ -2645,10 +2790,8 @@ mod tests {
         assert!(migrated_session_ids.iter().any(|s| s == "b-session-0"));
         assert!(migrated_session_ids.iter().any(|s| s == "projectless"));
 
-        // The per-batch top-5 rescue applies: each migrated thread that has
-        // a project becomes the most-recent-in-its-project within this batch
-        // and is unarchived. Only the projectless thread stays archived,
-        // because the rescue only applies to threads with a folder path.
+        // Recovery is not an explicit unarchive action. Ambiguous legacy rows
+        // remain archived for review instead of becoming active sidebar ghosts.
         let migrated_by_session: HashMap<String, &ThreadMetadata> = list
             .iter()
             .filter_map(|metadata| {
@@ -2656,9 +2799,152 @@ mod tests {
                 (session_id != "a-session-0").then_some((session_id, metadata))
             })
             .collect();
-        assert!(!migrated_by_session["a-session-1"].archived);
-        assert!(!migrated_by_session["b-session-0"].archived);
-        assert!(migrated_by_session["projectless"].archived);
+        assert!(
+            migrated_by_session
+                .values()
+                .all(|metadata| metadata.archived),
+            "legacy recovery must not promote threads into the active sidebar"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_permanent_delete_is_not_resurrected_by_startup_migration(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+        let session_id = acp::SessionId::new("deleted-session");
+        let project_paths = PathList::new(&[Path::new("/project-a")]);
+        let now = Utc::now();
+
+        save_native_thread(cx, &session_id, "Deleted", project_paths.clone(), now).await;
+
+        let metadata = ThreadMetadata {
+            archived: true,
+            ..make_metadata("deleted-session", "Deleted", now, project_paths)
+        };
+        save_metadata(cx, metadata);
+        delete_first_archived_thread(cx);
+        run_store_migrations(cx);
+
+        let metadata_count =
+            cx.update(|cx| ThreadMetadataStore::global(cx).read(cx).entries().count());
+        let native_count = cx.update(|cx| ThreadStore::global(cx).read(cx).entries().count());
+        assert_eq!(metadata_count, 0, "deleted metadata was resurrected");
+        assert_eq!(native_count, 0, "native session was not deleted");
+    }
+
+    #[gpui::test]
+    async fn test_archive_delete_refuses_non_native_agent(cx: &mut TestAppContext) {
+        init_test(cx);
+        let session_id = acp::SessionId::new("stub-session");
+        let project_paths = PathList::new(&[Path::new("/project-a")]);
+        let now = Utc::now();
+        save_native_thread(cx, &session_id, "Stub", project_paths.clone(), now).await;
+        let metadata = ThreadMetadata {
+            agent_id: AgentId::new("stub"),
+            archived: true,
+            ..make_metadata("stub-session", "Stub", now, project_paths)
+        };
+        save_metadata(cx, metadata);
+        delete_first_archived_thread(cx);
+
+        let metadata_remaining = cx.update(|cx| {
+            ThreadMetadataStore::global(cx)
+                .read(cx)
+                .entry_by_session(&session_id)
+                .is_some()
+        });
+        let native_remaining = cx.update(|cx| {
+            ThreadStore::global(cx)
+                .read(cx)
+                .entries()
+                .any(|entry| entry.id == session_id)
+        });
+        assert!(metadata_remaining, "non-native metadata was deleted");
+        assert!(
+            native_remaining,
+            "non-native deletion was misrouted through the native store"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_startup_reconciles_native_delete_before_metadata_delete(cx: &mut TestAppContext) {
+        init_test(cx);
+        let session_id = acp::SessionId::new("crash-window-session");
+        let project_paths = PathList::new(&[Path::new("/project-a")]);
+        let now = Utc::now();
+        save_native_thread(cx, &session_id, "Crash window", project_paths.clone(), now).await;
+        let metadata = ThreadMetadata {
+            archived: true,
+            ..make_metadata("crash-window-session", "Crash window", now, project_paths)
+        };
+        save_metadata(cx, metadata.clone());
+        delete_native_thread(cx, &session_id).await;
+
+        cx.update(|cx| {
+            ThreadStore::init_global(cx);
+            ThreadMetadataStore::init_global(cx);
+        });
+        run_store_migrations(cx);
+
+        let metadata_count =
+            cx.update(|cx| ThreadMetadataStore::global(cx).read(cx).entries().count());
+        assert_eq!(
+            metadata_count, 0,
+            "startup must reconcile metadata left by the native-first crash window"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_deleted_session_rejects_late_metadata_upsert(cx: &mut TestAppContext) {
+        init_test(cx);
+        let session_id = acp::SessionId::new("late-metadata-session");
+        let project_paths = PathList::new(&[Path::new("/project-a")]);
+        let now = Utc::now();
+        save_native_thread(cx, &session_id, "Late metadata", project_paths.clone(), now).await;
+        let metadata = make_metadata("late-metadata-session", "Late metadata", now, project_paths);
+        save_metadata(cx, metadata.clone());
+        delete_native_thread(cx, &session_id).await;
+        cx.update(|cx| {
+            ThreadMetadataStore::global(cx)
+                .update(cx, |store, cx| store.delete(metadata.thread_id, cx))
+        });
+        cx.run_until_parked();
+
+        save_metadata(cx, metadata.clone());
+
+        let resurrected = cx.update(|cx| {
+            ThreadMetadataStore::global(cx)
+                .read(cx)
+                .entry_by_session(&session_id)
+                .cloned()
+        });
+        assert!(
+            resurrected.is_none(),
+            "a late metadata upsert resurrected the deleted session"
+        );
+
+        let db = cx.update(|cx| ThreadMetadataStore::global(cx).read(cx).db.clone());
+        db.save(metadata).await.unwrap();
+        let reload = cx
+            .update(|cx| ThreadMetadataStore::global(cx).update(cx, |store, cx| store.reload(cx)));
+        reload.await;
+        let visible_after_stale_write = cx.update(|cx| {
+            ThreadMetadataStore::global(cx)
+                .read(cx)
+                .entry_by_session(&session_id)
+                .is_some()
+        });
+        assert!(
+            !visible_after_stale_write,
+            "reload exposed a stale row written after deletion"
+        );
+
+        run_store_migrations(cx);
+        assert!(
+            db.list().unwrap().is_empty(),
+            "startup did not remove the stale durable row"
+        );
     }
 
     #[gpui::test]
@@ -2777,7 +3063,7 @@ mod tests {
 
         clear_thread_metadata_remote_connection_backfill(cx);
         cx.update(|cx| {
-            migrate_thread_remote_connections(cx, Task::ready(Ok(())));
+            complete_thread_metadata_migrations(cx, Task::ready(Ok(())));
         });
         cx.run_until_parked();
 
@@ -2800,7 +3086,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_migrate_thread_metadata_archives_beyond_five_most_recent_per_project(
+    async fn test_migrate_thread_metadata_leaves_all_recovered_threads_archived(
         cx: &mut TestAppContext,
     ) {
         init_test(cx);
@@ -2856,36 +3142,10 @@ mod tests {
 
         assert_eq!(list.len(), 10);
 
-        // Project A: 5 most recent should be unarchived, 2 oldest should be archived
-        let mut project_a_entries: Vec<_> = list
-            .iter()
-            .filter(|m| *m.folder_paths() == project_a_paths)
-            .collect();
-        assert_eq!(project_a_entries.len(), 7);
-        project_a_entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_at));
-
-        for entry in &project_a_entries[..5] {
-            assert!(
-                !entry.archived,
-                "Expected {:?} to be unarchived (top 5 most recent)",
-                entry.session_id
-            );
-        }
-        for entry in &project_a_entries[5..] {
-            assert!(
-                entry.archived,
-                "Expected {:?} to be archived (older than top 5)",
-                entry.session_id
-            );
-        }
-
-        // Project B: all 3 should be unarchived (under the limit)
-        let project_b_entries: Vec<_> = list
-            .iter()
-            .filter(|m| *m.folder_paths() == project_b_paths)
-            .collect();
-        assert_eq!(project_b_entries.len(), 3);
-        assert!(project_b_entries.iter().all(|m| !m.archived));
+        assert!(
+            list.iter().all(|entry| entry.archived),
+            "recency and project membership must not promote recovered threads"
+        );
     }
 
     // Regression test for the race between `ThreadStore::reload` and
