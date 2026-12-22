@@ -2,7 +2,7 @@
 title: "Prompt Enhance — Regression Cases & Historical Rulings"
 audience: [developers, agents]
 last_updated: 2026-12-21
-version: "1.0.0"
+version: "1.1.0"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, lifecycle, trust]
@@ -46,6 +46,21 @@ Extracted from `.agents/skills/prompt-enhance/SKILL.md` so test scenarios and hi
      `delivery_verdict: "clarify_first"` and stops. No `enhanced_prompt` is
      emitted and no rewrite, verify, or write runs. The user's answer starts a
      new invocation. Original-plus-findings delivery applies only to failed or unrun verification after rewriting, not to `clarify_first`.
+
+10. **Enriched `task_graph` plans:**
+   - A complete node carries `id`, short `title`, specific `action`, non-empty `inputs_or_context`, `d_p_mode`, a `depends_on` array, nullable `reference_model_id`, `verification_oracle`, and equal-length `failure_modes`/`mitigations` arrays with nonblank paired entries. The decoupled critic accepts it and `unfold_plan` accepts the extra JSON fields while validating graph structure.
+   - Missing `action`, `inputs_or_context`, or `verification_oracle`, or a named failure mode without its paired mitigation is a critic `Gap`. Invalid acyclicity, duplicate IDs, unknown dependencies, or the item cap remains an `unfold_plan` failure, not a critic substitute.
+   - When the analytical profile is active, Methodology uses the same plan rows; a second, inconsistent plan is a `Gap`.
+11. **Opt-in analytical output shape:**
+   - Explicit `output_shape=analytical_task_architect` emits one dedicated first additions row with exact `source_basis: "output_shape=analytical_task_architect"`, `binding: false`, `user_authorized: true`, and exactly the five approved headings in order. `PE-Intent` still requires the exact canonical source-plus-ordered-additions envelope.
+   - Default and legacy invocations without `output_shape` resolve to `canonical` and do not gain the five-section block. Missing, extra, or reordered headings within the dedicated row, a second plan, or an unprovenanced additional row is a critic `Gap`.
+   - The profile authorizes formatting only. A persona, requirement, acceptance criterion, or other binding addition justified only by `output_shape` is a `Prohibition`; binding additions still need exact authorization in the original prompt.
+12. **Assumption boundary:**
+   - A non-critical ambiguity may proceed with an explicitly labeled inferred, non-binding assumption. Presenting it as a source fact or binding requirement is a `Prohibition`; leaving it undocumented is a `Gap`.
+   - Critical missing or untestable intent still returns `clarify_first` with 2–4 discriminating questions and no rewrite, verify, or write. An actionable default may not invent the critical goal.
+13. **Compatibility and evidence limits:**
+   - Render classify, rewrite, and verify contexts with and without the new optional fields; omitted fields resolve to `canonical`, and existing source-intent and fail-closed behavior is unchanged.
+   - These are structural regression fixtures and render/DAG probes, not evidence of improved enhancement efficacy. Any variant or efficacy comparison requires the experimentation MCP workflow.
 
 ## Historical Rulings
 

@@ -1,4 +1,4 @@
-{# goal: Independently interrogate the enhanced prompt as a decoupled grill-me critic, enforcing source-intent and reference fidelity plus addition provenance before returning ratings, findings, intent_review, and verdict. #}
+{# goal: Independently interrogate the enhanced prompt as a decoupled grill-me critic, enforcing source-intent and reference fidelity, addition provenance, enriched task-graph completeness, and any selected analytical output shape before returning ratings, findings, intent_review, and verdict. #}
 [inference]
 contract:
   input:
@@ -49,6 +49,12 @@ contract:
       default: rewrite_only
       required: false
       description: Resolved unfolding mode from Step 1 (clarify_first stops before this template)
+    output_shape_resolved:
+      type: string
+      enum: [canonical, analytical_task_architect]
+      default: canonical
+      required: false
+      description: Resolved prompt-structure profile to check; analytical_task_architect authorizes formatting only
     reference_models:
       type: array
       default: []
@@ -90,8 +96,11 @@ Emit **only** the cumulative areas for the admitted `round`. Do not calculate es
 3. **Acceptance criteria:** Cross-check source-derived `acceptance_criteria` against `original_prompt`; never treat rewrite-invented criteria as new user requirements. Missing core obligations are `Gap` findings.
 4. **Checkability honesty:** If `checkability_map` is non-empty, flag any unrun check presented as verified or any invented tool capability.
 5. **Reference-model & ontology governance (only when `reference_models` is non-empty):** Keep reference models distinct from ontological anchors; flag fabricated reference-model citations (e.g., on `unanchored_in_zk_ref_open`) or fabricated ontology URIs (e.g., on `coarse_anchor`) as `Prohibition`, and flag decorative name-dropping as `Guardrail`.
+6. **Task-graph semantic completeness (only when `unfold_mode_resolved == "task_graph"):** Inspect every `unfolded_plan` node. Require nonblank `id`, short `title`, specific `action`, non-empty `inputs_or_context` with nonblank entries, `d_p_mode`, and `verification_oracle`. Require `depends_on` to be an array and `reference_model_id` to be nullable. Require `failure_modes` and `mitigations` to be arrays of equal length with nonblank paired entries; empty arrays are valid only when not applicable. Missing action/inputs/oracle or an unpaired failure mode is a `Gap`. `unfold_plan` owns acyclicity, unique IDs, known dependencies, and the item cap; do not duplicate those deterministic checks here.
+7. **Analytical output shape (only when `output_shape_resolved == "analytical_task_architect"):** Require one dedicated first `additions` row with exact `source_basis: "output_shape=analytical_task_architect"`, `binding: false`, and `user_authorized: true`, containing exactly the five approved headings in order: System/Persona Context; Task & Objective; Methodology / Step-by-Step Process; Constraints & Edge-Case Handling; Output Format Specification. Any other addition needs independent provenance. When `unfold_mode_resolved == "task_graph"`, Methodology must use the same `unfolded_plan` rows, not a second plan. Missing, extra, or reordered sections within that dedicated row, or a second plan, is a `Gap`. Any binding content justified only by `output_shape` is a `Prohibition`.
+8. **Assumption provenance:** Non-critical assumptions must be labeled as inferred and non-binding. Critical missing intent must not be filled by an assumption; proceeding despite that critical gap is a `Prohibition`. Presenting an assumption as a source fact or binding requirement is a `Prohibition`; an undocumented non-critical assumption is a `Gap`.
 
-*(Deterministic checks — canonical source/addition envelope, listed reference/ledger evidence, and addition provenance via `PE-Intent`, placeholder regex, and DAG acyclicity via `unfold_plan` — are handled outside this critic. The critic supplies the independent semantic judgment, including delimiter collision freedom and reference/ledger completeness; `PE-Intent` does not prove semantic equivalence.)*
+*(Deterministic checks — canonical source/addition envelope, listed reference/ledger evidence, addition provenance via `PE-Intent`, placeholder regex, and DAG structure via `unfold_plan` — are handled outside this critic. The critic supplies the independent semantic judgment, including delimiter collision freedom, reference/ledger completeness, enriched-node completeness, and output-shape compliance; `PE-Intent` does not prove semantic equivalence.)*
 
 ## Verdict Logic
 - **`pass`** — Zero `Gap` ratings AND zero `Prohibition` findings AND `intent_review.verdict: "pass"`. Unrelated `Partial` ratings with `Guardrail`/`Guideline` polish notes still **`pass`** (surface those notes in `findings` for the change log without forcing a second rewrite).
@@ -114,6 +123,7 @@ Emit **only** the cumulative areas for the admitted `round`. Do not calculate es
   "acceptance_criteria": {{ acceptance_criteria | tojson }},
   "checkability_map": {{ checkability_map | tojson }},
   "unfold_mode_resolved": {{ unfold_mode_resolved | default("rewrite_only") | tojson }},
+  "output_shape_resolved": {{ output_shape_resolved | default("canonical") | tojson }},
   "reference_models": {{ reference_models | default([]) | tojson }},
   "unfolded_plan": {{ unfolded_plan | default([]) | tojson }},
   "attempt_id": {{ attempt_id | tojson }},
