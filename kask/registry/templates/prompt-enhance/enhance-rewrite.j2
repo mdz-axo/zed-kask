@@ -165,9 +165,7 @@ Return JSON only:
   "additions": [
     {"text": "non-binding clarification", "source_basis": "exact source excerpt or derived_clarification", "binding": false, "user_authorized": false}
   ],
-  "unfolded_plan": [
-    {"id": "step-1", "title": "short label", "action": "specific task", "inputs_or_context": ["source prompt", "prior output"], "d_p_mode": "P", "depends_on": [], "reference_model_id": null, "verification_oracle": "named check", "failure_modes": ["possible failure"], "mitigations": ["paired mitigation"]}
-  ],
+  "unfolded_plan": [],
   "mutations_applied": [
     {"finding": "what was wrong", "mutation": "what was changed", "section": "which section"}
   ],
@@ -182,3 +180,5 @@ Return JSON only:
   ]
 }
 ```
+
+For `inquiry` or `task_graph`, replace the empty array with the rows specified in Step 1.5; `rewrite_only` keeps it empty.

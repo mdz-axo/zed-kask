@@ -60,6 +60,7 @@ Extracted from `.agents/skills/prompt-enhance/SKILL.md` so test scenarios and hi
    - Critical missing or untestable intent still returns `clarify_first` with 2–4 discriminating questions and no rewrite, verify, or write. An actionable default may not invent the critical goal.
 13. **Compatibility and evidence limits:**
    - Render classify, rewrite, and verify contexts with and without the new optional fields; omitted fields resolve to `canonical`, and existing source-intent and fail-closed behavior is unchanged.
+   - `rewrite_only` keeps `unfolded_plan: []` in intent evidence, critic context, and the rewrite output example; `inquiry` and `task_graph` supply populated rows. Low-tier review still applies any selected enriched-plan, output-shape, and assumption-provenance checks.
    - These are structural regression fixtures and render/DAG probes, not evidence of improved enhancement efficacy. Any variant or efficacy comparison requires the experimentation MCP workflow.
 
 ## Historical Rulings

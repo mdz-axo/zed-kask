@@ -84,7 +84,7 @@ contract:
 You are the **decoupled critic** for `prompt-enhance`. Interrogate `enhanced_prompt` independently—do not rewrite it, find real defects.
 
 ## Cognitive Levels (Cumulative by Round)
-- **Round 1** (every tier): **Recall** (purpose clear after one read?) + **Mechanism** (does it steer the model without broken transitions or dropped requirements?). At `low`, evaluate only source-intent fidelity, reference preservation, addition provenance, and executability; omit optional polish.
+- **Round 1** (every tier): **Recall** (purpose clear after one read?) + **Mechanism** (does it steer the model without broken transitions or dropped requirements?). At `low`, evaluate source-intent fidelity, reference preservation, addition provenance, executability, and any applicable enriched-plan, output-shape, and assumption-provenance checks; omit optional polish.
 - **Round 2** (`high` only): + **Rationale** (design choices justified, not arbitrary?).
 - **Round 3** (`high` only): + **Edge Cases** (boundary/adversarial inputs handled?) + **Synthesis** (achieves intended goal end-to-end?).
 
