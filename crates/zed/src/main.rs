@@ -719,7 +719,7 @@ pub fn run(hosted: bool) {
         // `kask_bridge::BUILT_IN_MCP_SERVERS` (single source of truth).
 
         // D3: Construct the McpRuntime (manages MCP server child processes).
-        // The McpRuntime implements ToolPort — tool dispatch with a per-agent
+        // The McpRuntime provides inherent tool dispatch with a per-agent
         // call meter (one call charged per invocation, runaway-loop breaker) and
         // reg.tool.* span emission. It does NOT authorize. MCP servers
         // are started as child processes (stdio).
@@ -1351,7 +1351,6 @@ pub fn run(hosted: bool) {
         agent::set_algedonic_log_sink(Some(algedonic_log_sink));
         log::info!("Algedonic log sink wired to CuratorClearAlgedonicLogTool");
         let mcp_runtime_for_startup = mcp_runtime.clone();
-        let tool_port = mcp_runtime;
         // No capability token is threaded through the bridge. `McpRuntime::invoke`
         // performs no per-call authorization: its former capability-match gate
         // compared a caller-supplied tool name against itself and could deny
@@ -1548,7 +1547,7 @@ pub fn run(hosted: bool) {
         // being retried).
         let kask_mcp_launch_pass_complete: std::sync::Arc<std::sync::atomic::AtomicBool> =
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let mcp_runtime_for_restart = tool_port.clone();
+        let mcp_runtime_for_restart = mcp_runtime.clone();
         let restart_env_for_observer = kask_mcp_restart_env.clone();
         let launch_pass_for_observer = kask_mcp_launch_pass_complete.clone();
         cx.observe_global::<SettingsStore>(move |cx| {
@@ -1630,7 +1629,7 @@ pub fn run(hosted: bool) {
             // "Process-global hooks set at runtime need a startup-failure
             // signal" trap in .rules — these OnceLock-based hooks must be
             // wired from the deferred task, not from startup.
-            let tool_port_for_deferred = tool_port;
+            let mcp_runtime_for_panel = mcp_runtime;
             let cybernetics_loop_for_panel_deferred = cybernetics_loop_for_panel;
             let _panel_regulation_ledger_deferred = panel_regulation_ledger;
             let app_state_for_deferred = app_state.clone();
@@ -1668,7 +1667,7 @@ pub fn run(hosted: bool) {
                 // board sink, its status reader and the panel. Only native
                 // goal decisions use the in-process canonical service below.
                 let panel_tool_invoker = std::sync::Arc::new(PanelToolInvoker {
-                    tool_port: tool_port_for_deferred.clone(),
+                    mcp_runtime: mcp_runtime_for_panel.clone(),
                     executor: cx.background_executor().clone(),
                     tokio_handle: gpui_tokio::Tokio::handle_async(&*cx),
                 });
@@ -2372,7 +2371,7 @@ pub fn run(hosted: bool) {
                     // The curator is always_on by default (KaskCuratorSettings::
                     // default().always_on == true). The panel tool invoker and
                     // regulation status don't need an inference model at all —
-                    // they only need the tool_port and the cybernetics loop /
+                    // they only need the mcp_runtime and the cybernetics loop /
                     // ledger. The curator session factory uses the same
                     // LazyInferencePort as the skill execution: when no model
                     // is resolved, curator turns return a clear error with
@@ -3906,7 +3905,7 @@ impl agent::KaskToolSource for ZedKaskToolSource {
                 caller.unwrap_or_else(|| hkask_types::WebID::for_agent_name("zed-agent"));
             // zed-kask: D100 (M5 write side) — the calling thread's D100
             // mark rides the envelope's parent-set `_meta` to the servers'
-            // per-call read side; the plain ToolPort entry (every
+            // per-call read side; the plain `McpRuntime::invoke` entry (every
             // non-thread-routed caller) stays un-stamped.
             runtime
                 .invoke_with_call_provenance(
@@ -4334,10 +4333,9 @@ fn sync_kask_mcp_runtime_servers(
 // ── Kask panel tool-invoker adapter ───────────────────────────────────────
 //
 // This adapter implements the kask panels' `ToolInvoker` trait (from the
-// `hkask-tool-invoker` leaf crate) by delegating to
-// the McpRuntime (which implements ToolPort directly). It's defined here (in
-// the zed binary crate) because the composition root is the natural place for
-// adapter construction.
+// `hkask-tool-invoker` leaf crate) by delegating to `McpRuntime`'s governed
+// dispatch path. It is defined here, in the zed binary crate, because the
+// composition root is the natural place for adapter construction.
 
 /// Adapter implementing `hkask_tool_invoker::ToolInvoker` via the `McpRuntime`.
 ///
@@ -4350,13 +4348,12 @@ fn sync_kask_mcp_runtime_servers(
 /// running" (the `.rules` "background_spawn of tokio-dependent futures"
 /// trap). The initial server start avoids this by going through
 /// `gpui_tokio::Tokio::spawn`; this adapter must do the same for the
-/// on-demand reconnect path. The `ToolPort::invoke` future is `Send`
-/// (`ToolFuture` is `Pin<Box<dyn Future + Send>>`), so `handle.spawn` is
-/// sound. The `JoinHandle` is bridged back to a GPUI `Task` via the
-/// background executor (the same pattern `gpui_tokio::Tokio::spawn` uses
+/// on-demand reconnect path. The `McpRuntime::invoke` future is `Send`, so
+/// `handle.spawn` is sound. The `JoinHandle` is bridged back to a GPUI `Task`
+/// via the background executor (the same pattern `gpui_tokio::Tokio::spawn` uses
 /// internally).
 struct PanelToolInvoker {
-    tool_port: std::sync::Arc<hkask_mcp::McpRuntime>,
+    mcp_runtime: std::sync::Arc<hkask_mcp::McpRuntime>,
     executor: gpui::BackgroundExecutor,
     tokio_handle: tokio::runtime::Handle,
 }
@@ -4432,7 +4429,7 @@ impl hkask_tool_invoker::ToolInvoker for PanelToolInvoker {
         // Accounting identity for the call meter — not a credential.
         let webid = WebID::from_persona(hkask_types::event::KASK_PANEL_PERSONA.as_bytes());
 
-        let tool_port = self.tool_port.clone();
+        let mcp_runtime = self.mcp_runtime.clone();
         let server = server.to_string();
         let tool = tool.to_string();
         let tokio_handle = self.tokio_handle.clone();
@@ -4446,7 +4443,7 @@ impl hkask_tool_invoker::ToolInvoker for PanelToolInvoker {
             // MCP server as a permanent failure. `Interrupted` is kept separate
             // from both: its outcome is unknown, so a panel must re-read state
             // rather than retry (which could duplicate a side effect).
-            let result = tool_port
+            let result = mcp_runtime
                 .invoke(&server, &tool, args, webid)
                 .await
                 .map_err(|error| {
@@ -6268,7 +6265,7 @@ mod tests {
     // provenance`, hkask-mcp's `call_request_params_serialize_the_calling_
     // provenance_meta`); this one is pinned by source structure. If the
     // line ever drops the provenance argument or routes through the
-    // un-stamped `ToolPort::invoke`, the M5 write side silently degrades
+    // un-stamped `McpRuntime::invoke`, the M5 write side silently degrades
     // to always-public `_meta`. Needles are split via `concat!` so this
     // test's own source cannot satisfy them (the D43 source-pin pattern).
     #[test]
@@ -6290,7 +6287,7 @@ mod tests {
         assert!(
             normalized.contains(entry_needle),
             "the tool source must route its explicit provenance parameter into the \
-             provenance-stamping entry — not the un-stamped ToolPort path"
+             provenance-stamping entry — not the un-stamped McpRuntime::invoke path"
         );
     }
 

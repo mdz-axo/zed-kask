@@ -40,8 +40,8 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-BRIDGE-006` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-07 | VERIFIED |
 | `DIAG-BRIDGE-007` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-07 | VERIFIED |
 | `DIAG-BRIDGE-008` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-13 | VERIFIED |
-| `DIAG-CAP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-16 | VERIFIED |
-| `DIAG-CAP-002` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-16 | VERIFIED |
+| `DIAG-CAP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-21 | VERIFIED |
+| `DIAG-CAP-002` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-21 | VERIFIED |
 | `DIAG-COND-002` | [`diataxis/hkask-condenser/reference.md`](./diataxis/hkask-condenser/reference.md) | 2026-12-01 | VERIFIED |
 | `DIAG-COND-003` | [`diataxis/hkask-condenser/reference.md`](./diataxis/hkask-condenser/reference.md) | 2026-12-01 | VERIFIED |
 | `DIAG-COND-004` | [`diataxis/hkask-condenser/explanation.md`](./diataxis/hkask-condenser/explanation.md) | 2026-12-01 | VERIFIED |
@@ -84,7 +84,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-RF-006` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-12-04 | VERIFIED |
 | `DIAG-RF-007` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-12-04 | VERIFIED |
 | `DIAG-RF-008` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-12-04 | VERIFIED |
-| `DIAG-SEQ-MCP-TOOL-CALL-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-16 | VERIFIED |
+| `DIAG-SEQ-MCP-TOOL-CALL-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-21 | VERIFIED |
 | `DIAG-SKILL-COMPOSITION-001` | [`architecture/skills-and-composition.md`](./architecture/skills-and-composition.md) | 2026-12-04 | VERIFIED |
 | `DIAG-STATE-GOAL-LIFECYCLE` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
 | `DIAG-STATE-KANBAN-MOVE` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
@@ -184,8 +184,8 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-BRIDGE-006 | deferred composition and fallback identity | `crates/zed/src/main.rs:1436-1451` | code-only — no published reference model cited | — |
 | DIAG-BRIDGE-007 | shared store/hook installation | `crates/zed/src/main.rs:1684-1800` | SQLCIPHER, DATA_SYSTEMS | constrained-by |
 | DIAG-BRIDGE-008 | NIP-34 signing/relay metadata ↔ Git object transport | `crates/util/src/command.rs`; `crates/git/src/repository.rs`; `kask/crates/kask_bridge/src/nostr_signing.rs`; `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs` | code-only — no published reference model cited | — |
-| DIAG-CAP-001 | tool-port types and runaway cap | `kask/crates/hkask-mcp/src/tool_port.rs:26-84` | GOOD_REG | constrained-by |
-| DIAG-CAP-002 | metering/dispatch flow | `kask/crates/hkask-mcp/src/runtime.rs:1982-2102` | GOOD_REG, MCP_SPEC | constrained-by |
+| DIAG-CAP-001 | tool-port types and runaway cap | `kask/crates/hkask-mcp/src/tool_port.rs:26-65` | GOOD_REG | constrained-by |
+| DIAG-CAP-002 | metering/dispatch flow | `kask/crates/hkask-mcp/src/runtime.rs:2540,2583,2635,2749` | GOOD_REG, MCP_SPEC | constrained-by |
 | DIAG-COND-002 | condenser types/profile routing | `kask/crates/hkask-condenser/src/types.rs:27-82` | DEEP_MODULES | constrained-by |
 | DIAG-COND-003 | engine/algorithm trait and vault | `kask/crates/hkask-condenser/src/engine.rs:22` | DEEP_MODULES | constrained-by |
 | DIAG-COND-004 | compression + spillover bridge | `kask/crates/kask_bridge/src/condenser_bridge.rs:42-125` | code-only — no published reference model cited | — |
@@ -228,7 +228,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-RF-006 | media server registration/dispatch | `kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:297,554,635` | SQLCIPHER | constrained-by |
 | DIAG-RF-007 | gallery scan/asset lifecycle | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180` | DATA_SYSTEMS | constrained-by |
 | DIAG-RF-008 | asset presence/analysis state machine | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:788-903` | DATA_SYSTEMS | constrained-by |
-| DIAG-SEQ-MCP-TOOL-CALL-001 | enabled tools → runtime → envelope | `crates/agent/src/thread.rs:6283@Thread::run_tool` | MCP_SPEC, GOOD_REG | constrained-by |
+| DIAG-SEQ-MCP-TOOL-CALL-001 | enabled tools → runtime → envelope | `crates/agent/src/thread.rs:6160@Thread::run_tool` | MCP_SPEC, GOOD_REG | constrained-by |
 | DIAG-SKILL-COMPOSITION-001 | skill dependency composition | `crates/agent_skills/build.rs:61-125` | PKO, DIATAXIS | derived-from |
 | DIAG-STATE-GOAL-LIFECYCLE | create → closure → assessment → recall | `kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs:26` | GOAL_MODELS | constrained-by |
 | DIAG-STATE-KANBAN-MOVE | optimistic move/controller states | `crates/hkask-kanban-widget/src/move_controller.rs:124-260` | KANBAN_GUIDE | constrained-by |

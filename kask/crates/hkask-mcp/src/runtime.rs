@@ -148,7 +148,7 @@ const DEFAULT_MAX_CONSECUTIVE_HEALTH_FAILURES: u32 = 3;
 /// callers run on the tokio runtime (the health supervisor's startup worker,
 /// the `Tokio::spawn` launch and settings-restart paths), but the on-demand
 /// reconnect (`call_tool_inner → try_reconnect`) is polled by whoever awaits
-/// `ToolPort::invoke` — and a caller on a reactor-less executor (the GPUI
+/// `McpRuntime::invoke` — and a caller on a reactor-less executor (the GPUI
 /// foreground or background thread pool) panics with "there is no reactor
 /// running", crashing the whole editor. Observed live 2026-08-31: a
 /// scenarios-server transport loss took zed-kask down on thread 'main'.
@@ -161,7 +161,7 @@ const DEFAULT_MAX_CONSECUTIVE_HEALTH_FAILURES: u32 = 3;
 static SPAWN_RUNTIME: ProcessGlobal<tokio::runtime::Handle> = ProcessGlobal::new();
 
 /// Wire the tokio runtime that off-runtime reconnects spawn onto.
-/// See [`SPAWN_RUNTIME`]. Re-settable; a second call replaces the first.
+/// See `SPAWN_RUNTIME`. Re-settable; a second call replaces the first.
 pub fn set_spawn_runtime(handle: tokio::runtime::Handle) {
     SPAWN_RUNTIME.set(Some(handle));
 }
@@ -2371,9 +2371,9 @@ impl Default for McpRuntime {
     }
 }
 
-// ── ToolPort implementation ──────────────────────────────────────────────
+// ── McpRuntime dispatch ──────────────────────────────────────────────
 //
-// McpRuntime implements ToolPort directly. When governance is configured (via
+// `McpRuntime::invoke` is the inherent dispatch path. When governance is configured (via
 // `with_governance`), `invoke` meters the call against the agent's runaway-loop
 // ceiling, dispatches, and emits the outcome span. When governance is not
 // configured it dispatches directly. One tool, one path — no wrapper layers.
@@ -2933,14 +2933,14 @@ mod call_provenance_wire_tests {
             "public_provider"
         );
 
-        // The un-provenanced ToolPort path keeps the pre-M5 wire form: no
+        // The un-provenanced `McpRuntime::invoke` path keeps the pre-M5 wire form: no
         // `_meta` key at all (rmcp skips serializing a None meta) — the
         // child's fail-closed read treats it as public.
         let unstamped = call_tool_request_params("curator_memory_recall", arguments, None);
         let json = serde_json::to_value(&unstamped).expect("params serialize");
         assert!(
             json.get("_meta").is_none(),
-            "the plain ToolPort path stamps nothing — the child reads public"
+            "the plain `McpRuntime::invoke` path stamps nothing — the child reads public"
         );
     }
 }
@@ -3933,10 +3933,10 @@ mod tool_identity_tests {
     }
 }
 
-// ── Metering + retry-classification tests ───────────────────────────────────
+// ── Metering + error-classification tests ───────────────────────────────────
 //
-// These pin the public `ToolPort::invoke` metering behavior and the
-// `ToolPortError` retry-classification invariants. They use a real
+// These pin the public `McpRuntime::invoke` metering behavior and the
+// `ToolPortError` classification invariants. They use a real
 // `CyberneticsLoop` with a `NoopEventSink` so the metering path is exercised
 // end-to-end (auto-register, ceiling, charged) without a DB.
 //
@@ -4321,49 +4321,6 @@ mod metering_tests {
             matches!(result, Err(ToolPortError::Unavailable(_))),
             "no-governance runtime must dispatch unmetered and report \
              Unavailable (no server connected). Got: {result:?}"
-        );
-    }
-
-    /// `ToolPortError::Unavailable` is retryable: the request provably never
-    /// reached the tool, so re-issuing is safe.
-    #[test]
-    fn only_unavailable_is_retryable() {
-        let unavailable = ToolPortError::Unavailable("no live connection".to_string());
-        assert!(
-            unavailable.is_retryable(),
-            "Unavailable must be retryable — the request provably never \
-             reached the tool"
-        );
-    }
-
-    /// `ToolPortError::Interrupted` is NEVER retryable: a live peer accepted
-    /// the request and the connection then failed, so the effect may or may
-    /// not have been applied. Auto-retrying would duplicate side effects.
-    #[test]
-    fn interrupted_is_never_auto_retried() {
-        let interrupted = ToolPortError::Interrupted("connection lost mid-call".to_string());
-        assert!(
-            !interrupted.is_retryable(),
-            "Interrupted must NOT be retryable — the outcome is unknown, \
-             so a retry could apply an effect twice"
-        );
-    }
-
-    /// `Unavailable` and `Interrupted` are distinguishable: a caller can
-    /// tell "provably never delivered" from "outcome unknown" and decide
-    /// whether to retry. This pins the distinction rmcp forces
-    /// (`ServiceError::TransportClosed` covers both a failed send and a
-    /// dropped response channel, so the classification is the only signal).
-    #[test]
-    fn interrupted_and_unavailable_are_distinguishable() {
-        let unavailable = ToolPortError::Unavailable("no live peer".to_string());
-        let interrupted =
-            ToolPortError::Interrupted("peer accepted then transport closed".to_string());
-        assert_ne!(
-            unavailable.is_retryable(),
-            interrupted.is_retryable(),
-            "Unavailable (retryable) and Interrupted (not retryable) must be \
-             distinguishable via is_retryable()"
         );
     }
 

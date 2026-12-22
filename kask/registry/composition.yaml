@@ -130,7 +130,7 @@ edges:
   - id: e-mcp-complete
     from: MCP child
     to: hkask-mcp (completion path)
-    via: ToolPort result (typed) + reg.mcp span
+    via: McpRuntime::invoke result (typed) + reg.mcp span
     pre: A governed call occurred
     post: Completion span recorded; interrupted ≠ truncated ≠ completed
     failure: Silent success with no span is a defect; classification is pinned by D36/D25 tests
