@@ -1042,7 +1042,15 @@ impl RealMemoryPort {
             items.sort_by_key(|a| std::cmp::Reverse(a.2));
             items.truncate(limit);
             for (_, id, _) in &items {
-                let _ = private_store.touch_recall(id);
+                if let Err(e) = private_store.touch_recall(id) {
+                    tracing::warn!(
+                        target: "reg.memory.decay",
+                        triple_id = %id.as_uuid(),
+                        error = %e,
+                        label = "recall_standing_private_memories",
+                        "Failed to touch_recall h_mem during standing private recall"
+                    );
+                }
             }
             Ok(items.into_iter().map(|(snippet, _, _)| snippet).collect())
         })
@@ -1098,8 +1106,10 @@ impl RealMemoryPort {
         &self,
         work: impl FnOnce() -> Result<T, MemoryError> + Send + 'static,
     ) -> Result<T, MemoryError> {
+        // Preserve the caller's tracing context across the blocking-thread boundary.
+        let dispatcher = tracing::dispatcher::get_default(|dispatcher| dispatcher.clone());
         self.tokio_handle
-            .spawn_blocking(work)
+            .spawn_blocking(move || tracing::dispatcher::with_default(&dispatcher, work))
             .await
             .map_err(|error| MemoryError::Recall(format!("memory store task failed: {error}")))?
     }
@@ -1758,3 +1768,153 @@ impl agent::ThreadMemoryPort for BridgeMemoryPort {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod private_recall_r10_tests {
+    use super::*;
+    use hkask_storage::database::sqlite::SqliteDriver;
+    use hkask_storage::{DatabaseDriver, HMem};
+    use std::sync::Mutex;
+
+    static DECAY_WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    struct DecayWarningCapture;
+
+    impl tracing::Subscriber for DecayWarningCapture {
+        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+        fn event(&self, event: &tracing::Event<'_>) {
+            if event.metadata().target() != "reg.memory.decay"
+                || *event.metadata().level() != tracing::Level::WARN
+            {
+                return;
+            }
+
+            struct Fields(String);
+            impl tracing::field::Visit for Fields {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    self.0.push_str(field.name());
+                    self.0.push_str(&format!("={value:?};"));
+                }
+            }
+
+            let mut fields = Fields(String::new());
+            event.record(&mut fields);
+            DECAY_WARNINGS
+                .lock()
+                .expect("decay warning capture")
+                .push(fields.0);
+        }
+
+        fn enter(&self, _span: &tracing::span::Id) {}
+        fn exit(&self, _span: &tracing::span::Id) {}
+    }
+
+    fn private_store() -> (Arc<MemoryStore>, Arc<dyn DatabaseDriver>) {
+        let driver = SqliteDriver::in_memory_driver();
+        let store = Arc::new(MemoryStore::new(
+            HMemStore::from_driver(Arc::clone(&driver)),
+            EmbeddingStore::from_driver(Arc::clone(&driver), 1024).expect("embedding store init"),
+        ));
+        (store, driver)
+    }
+
+    fn port_with_private_store(store: Arc<MemoryStore>) -> RealMemoryPort {
+        let mut port = tests::in_memory_port();
+        port.private_curator_store = Arc::new(CuratorStore::for_tests(Some(store)));
+        port
+    }
+
+    fn seed_private_memory(store: &MemoryStore) -> HMem {
+        let mut h_mem = HMem::new_fixture(
+            ingest::PRIVATE_MEMORY_ENTITY,
+            "note",
+            serde_json::Value::String("R-10 private preference".to_string()),
+            WebID::from_persona(b"curator"),
+        );
+        h_mem.recalled_at = chrono::Utc::now() - chrono::Duration::days(30);
+        store.store(h_mem.clone()).expect("seed private memory");
+        h_mem
+    }
+
+    #[tokio::test]
+    async fn private_recall_warns_with_h_mem_id_when_decay_clock_reset_fails() {
+        let _guard = tracing::subscriber::set_default(DecayWarningCapture);
+        let (store, driver) = private_store();
+        let h_mem = seed_private_memory(&store);
+        let port = port_with_private_store(Arc::clone(&store));
+        driver
+            .execute_batch(
+                "CREATE TRIGGER r10_fail_recall_touch
+                 BEFORE UPDATE OF recalled_at ON hmems
+                 BEGIN SELECT RAISE(FAIL, 'R-10 injected touch failure'); END;",
+            )
+            .expect("install touch failure");
+
+        let snippets = port
+            .recall_standing_private_memories(10)
+            .await
+            .expect("recall returns snippets with a warning");
+        assert_eq!(snippets.len(), 1);
+        assert_eq!(snippets[0].text, "R-10 private preference");
+
+        let stored = store
+            .get_by_id(&h_mem.id)
+            .expect("read back private memory")
+            .expect("stored h_mem");
+        assert_eq!(
+            stored.recalled_at.timestamp_millis(),
+            h_mem.recalled_at.timestamp_millis(),
+            "a failed touch must not reset the decay clock"
+        );
+
+        let warnings = DECAY_WARNINGS
+            .lock()
+            .expect("decay warning capture")
+            .clone();
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains(&h_mem.id.to_string())),
+            "missing decay warning for {}; captured: {warnings:?}",
+            h_mem.id
+        );
+    }
+
+    #[tokio::test]
+    async fn private_recall_returns_snippets_and_resets_decay_clock_after_successful_touch() {
+        let (store, _driver) = private_store();
+        let h_mem = seed_private_memory(&store);
+        let port = port_with_private_store(Arc::clone(&store));
+
+        let snippets = port
+            .recall_standing_private_memories(10)
+            .await
+            .expect("recall succeeds");
+        assert_eq!(snippets.len(), 1);
+        assert_eq!(snippets[0].text, "R-10 private preference");
+
+        let stored = store
+            .get_by_id(&h_mem.id)
+            .expect("read back private memory")
+            .expect("stored h_mem");
+        assert!(
+            stored.recalled_at.timestamp_millis() > h_mem.recalled_at.timestamp_millis(),
+            "a successful touch must reset the decay clock"
+        );
+    }
+}

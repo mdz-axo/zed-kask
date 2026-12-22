@@ -640,7 +640,7 @@ fn resolve_url(raw: &str, base_url: Option<&Url>) -> Option<String> {
 
 /// Sanitize a URL used by a Murmur envelope or a projected link: only
 /// http(s), no userinfo, and tracking or credential-shaped query parameters
-/// removed.
+/// removed using exact-alias, lowercase-suffix, and camel-boundary rules.
 pub fn sanitize_murmur_url(raw: &str, base_url: Option<&Url>) -> Option<String> {
     sanitize_url(raw, base_url)
 }
@@ -692,27 +692,54 @@ fn is_tracking_parameter(name: &str) -> bool {
 }
 
 fn is_sensitive_parameter(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
+    // Exact aliases use compact form. Suffixes normalize separators and word
+    // boundaries, including acronym-to-capitalized-word boundaries; compact
+    // suffixes alone are not matched, so benign lowercase names stay intact.
+    let chars: Vec<char> = name.chars().collect();
+    let mut compact = String::with_capacity(name.len());
+    let mut suffixes = String::with_capacity(name.len());
+    for (index, ch) in chars.iter().enumerate() {
+        let previous = index.checked_sub(1).and_then(|i| chars.get(i)).copied();
+        let next = chars.get(index + 1).copied();
+        if ch.is_ascii_uppercase()
+            && (previous.is_some_and(|prev| prev.is_ascii_lowercase())
+                || (previous.is_some_and(|prev| prev.is_ascii_uppercase())
+                    && next.is_some_and(|next| next.is_ascii_lowercase())))
+        {
+            suffixes.push('_');
+        }
+        let lower = ch.to_ascii_lowercase();
+        if *ch != '_' && *ch != '-' {
+            compact.push(lower);
+        }
+        if *ch == '-' {
+            suffixes.push('_');
+        } else {
+            suffixes.push(lower);
+        }
+    }
     matches!(
-        name.as_str(),
-        "access_token"
-            | "api_key"
+        compact.as_str(),
+        "accesstoken"
             | "apikey"
+            | "apisecret"
             | "auth"
+            | "authtoken"
             | "authorization"
             | "code"
-            | "id_token"
+            | "idtoken"
             | "jwt"
+            | "jwttoken"
             | "password"
-            | "refresh_token"
+            | "refreshtoken"
             | "secret"
             | "session"
             | "sessionid"
             | "sig"
             | "signature"
             | "token"
-    ) || name.ends_with("_token")
-        || name.ends_with("_secret")
+    ) || suffixes.ends_with("_token")
+        || suffixes.ends_with("_secret")
 }
 
 #[cfg(test)]
@@ -864,6 +891,20 @@ mod tests {
         );
         assert!(!projection.markdown.contains("SECRET"));
         assert!(!projection.markdown.contains("code=abc"));
+    }
+
+    #[test]
+    fn sanitize_murmur_url_redacts_mixed_case_credentials_and_preserves_benign_parameters() {
+        let sanitized = sanitize_murmur_url(
+            "https://example.example/path?accessToken=a&refreshToken=b&idToken=c&ApiKey=d&accesstoken=e&rEfReShToKeN=f&auth-token=h&client-secret=i&JWTToken=j&APISecret=k&myToken=g&mySecret=l&AUTHTOKEN=m&JWTTOKEN=n&APISECRET=o&view=full&tokenizer=keep&secretary=keep&notsecret=keep&NOTSECRET=keep",
+            None,
+        );
+        assert_eq!(
+            sanitized.as_deref(),
+            Some(
+                "https://example.example/path?view=full&tokenizer=keep&secretary=keep&notsecret=keep&NOTSECRET=keep"
+            )
+        );
     }
 
     #[test]

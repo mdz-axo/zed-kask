@@ -119,7 +119,7 @@ use rand::Rng as _;
 use serde::{Deserialize, Serialize};
 use settings::{LanguageModelSelection, Settings as _, update_settings_file};
 use std::any::Any;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -884,14 +884,16 @@ impl NativeAgent {
     /// [`SkillsState::Watching`] and starts a recursive watch;
     /// otherwise it transitions back to [`SkillsState::Idle`] so the
     /// next trigger retries (covering the case where the user creates
-    /// the directory after the first scan).
+    /// the directory after the first scan). Configured-root creation failures
+    /// are logged and recorded as skill-loading issues before returning to Idle.
     pub fn ensure_skills_scan_started(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.skills_state, SkillsState::Idle) {
             return;
         }
         self.skills_state = SkillsState::Scanning;
         let fs = self.fs.clone();
-        cx.spawn(async move |this, cx| Self::run_skills_scan(this, fs, cx).await)
+        let skills_dir = global_skills_dir();
+        cx.spawn(async move |this, cx| Self::run_skills_scan(this, fs, skills_dir, cx).await)
             .detach();
     }
 
@@ -911,12 +913,82 @@ impl NativeAgent {
         }
     }
 
-    async fn run_skills_scan(this: WeakEntity<Self>, fs: Arc<dyn Fs>, cx: &mut AsyncApp) {
-        let skills_dir = global_skills_dir();
+    fn record_skills_root_failure(
+        this: &WeakEntity<Self>,
+        cx: &mut AsyncApp,
+        skills_dir: &Path,
+        message: String,
+    ) {
+        log::error!("{message}");
+        if let Err(error) = this.update(cx, |this, cx| {
+            for (project_id, state) in &mut this.projects {
+                let issue = SkillLoadingIssue {
+                    project_id: *project_id,
+                    path: skills_dir.to_path_buf(),
+                    message: message.clone().into(),
+                    kind: SkillLoadingIssueKind::LoadFailed,
+                };
+                let mut issues = state.skill_loading_issues.clone();
+                issues.retain(|existing| existing.path != skills_dir);
+                issues.push(issue);
+                if state.skill_loading_issues != issues {
+                    state.skill_loading_issues = issues.clone();
+                    cx.emit(SkillLoadingIssuesUpdated {
+                        project_id: *project_id,
+                        issues,
+                    });
+                }
+            }
+            this.skills_state = SkillsState::Idle;
+        }) {
+            log::error!("Failed to record global skills root failure: {error}");
+        }
+    }
 
+    async fn run_skills_scan(
+        this: WeakEntity<Self>,
+        fs: Arc<dyn Fs>,
+        skills_dir: PathBuf,
+        cx: &mut AsyncApp,
+    ) {
         // zed-kask: D28 — ensure the kask data-root skills directory exists.
-        // Pre-release: no migration from legacy paths.
-        let _ = fs.create_dir(&skills_dir).await;
+        // Pre-release: no migration from legacy paths. AlreadyExists proceeds
+        // to the directory check; other failures are surfaced before retrying.
+        match fs.create_dir(&skills_dir).await {
+            Ok(()) => {}
+            Err(error)
+                if error.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists)
+                }) => {}
+            Err(error) => {
+                let message = format!(
+                    "Failed to create global skills directory {}: {error:#}",
+                    skills_dir.display()
+                );
+                Self::record_skills_root_failure(&this, cx, &skills_dir, message);
+                return;
+            }
+        }
+
+        if !fs.is_dir(&skills_dir).await {
+            if fs.path_exists(&skills_dir) {
+                let message = format!(
+                    "Global skills path {} exists but is not a directory",
+                    skills_dir.display()
+                );
+                Self::record_skills_root_failure(&this, cx, &skills_dir, message);
+            } else if let Err(error) = this.update(cx, |this, _cx| {
+                this.skills_state = SkillsState::Idle;
+            }) {
+                log::error!(
+                    "Failed to return skills scan to Idle for absent root {}: {error}",
+                    skills_dir.display()
+                );
+            }
+            return;
+        }
 
         // zed-kask: Remove copied shipped global skills in a development
         // checkout; discovery reads their authored files directly. Installed
@@ -926,19 +998,10 @@ impl NativeAgent {
             seed_shipped_skills(fs.as_ref(), &skills_dir).await;
         }
 
-        if !fs.is_dir(&skills_dir).await {
-            // Skills directory doesn't exist; revert state so the next
-            // user trigger retries.
-            let _ = this.update(cx, |this, _cx| {
-                this.skills_state = SkillsState::Idle;
-            });
-            return;
-        }
-
         // Skills directory exists. Start a watch and trigger a refresh
         // of every project's context so the freshly-discovered skills
         // get loaded.
-        let _ = this.update(cx, |this, cx| {
+        if let Err(error) = this.update(cx, |this, cx| {
             cx.spawn({
                 let fs = fs.clone();
                 let skills_dir = skills_dir.clone();
@@ -947,7 +1010,9 @@ impl NativeAgent {
             .detach();
             this.skills_state = SkillsState::Watching;
             this.refresh_projects_with_local_global_skills(cx);
-        });
+        }) {
+            log::error!("Failed to start global skills watch: {error}");
+        }
     }
 
     async fn run_skills_watch(
@@ -10962,6 +11027,109 @@ mod internal_tests {
             .await
             .unwrap();
         assert_eq!(body, "body-v2");
+    }
+
+    async fn native_agent_for_skills_scan_r09(
+        cx: &mut TestAppContext,
+    ) -> (Entity<NativeAgent>, EntityId) {
+        init_test(cx);
+        cx.executor().allow_parking();
+        let fs = FakeFs::new(cx.executor());
+        let project = Project::test(fs.clone(), [], cx).await;
+        let thread_store = cx.new(|cx| ThreadStore::new(cx));
+        let agent =
+            cx.update(|cx| NativeAgent::new(thread_store, Templates::new(), fs.clone(), cx));
+        let project_id = cx.update(|cx| {
+            agent.update(cx, |agent, cx| {
+                agent.get_or_create_project_state(&project, cx)
+            })
+        });
+        cx.run_until_parked();
+        (agent, project_id)
+    }
+
+    async fn run_skills_scan_at_r09(
+        agent: &Entity<NativeAgent>,
+        fs: Arc<dyn Fs>,
+        skills_dir: PathBuf,
+        cx: &mut TestAppContext,
+    ) {
+        let scan = cx.update(|cx| {
+            agent.update(cx, |_, cx| {
+                cx.spawn({
+                    let fs = fs.clone();
+                    async move |this, cx| {
+                        NativeAgent::run_skills_scan(this, fs, skills_dir, cx).await
+                    }
+                })
+            })
+        });
+        scan.await;
+    }
+
+    #[gpui::test]
+    async fn r09_skills_scan_preserves_create_dir_failure(cx: &mut TestAppContext) {
+        let (agent, project_id) = native_agent_for_skills_scan_r09(cx).await;
+        let temp = tempfile::tempdir().expect("create R-09 temp dir");
+        let blocker = temp.path().join("blocker");
+        std::fs::write(&blocker, b"not a directory").expect("create blocking file");
+        let skills_dir = blocker.join("skills");
+        let scan_fs = fs::RealFs::new(None, cx.executor());
+        let expected_error = scan_fs
+            .create_dir(&skills_dir)
+            .await
+            .expect_err("parent file must make create_dir fail");
+
+        run_skills_scan_at_r09(&agent, scan_fs, skills_dir.clone(), cx).await;
+
+        agent.read_with(cx, |agent, _| {
+            assert!(matches!(agent.skills_state, SkillsState::Idle));
+            let state = agent.projects.get(&project_id).expect("project state");
+            let issue = state
+                .skill_loading_issues
+                .iter()
+                .find(|issue| issue.path == skills_dir)
+                .expect("configured-root failure must be user-visible");
+            assert_eq!(issue.kind, SkillLoadingIssueKind::LoadFailed);
+            assert!(
+                issue.message.contains(&expected_error.to_string()),
+                "issue must preserve the filesystem error: {}",
+                issue.message
+            );
+        });
+    }
+
+    #[gpui::test]
+    async fn r09_skills_scan_non_directory_root_is_visible(cx: &mut TestAppContext) {
+        let (agent, project_id) = native_agent_for_skills_scan_r09(cx).await;
+        let temp = tempfile::tempdir().expect("create R-09 temp dir");
+        let skills_dir = temp.path().join("skills");
+        std::fs::write(&skills_dir, b"not a directory").expect("create root file");
+        let scan_fs = fs::RealFs::new(None, cx.executor());
+        let expected_error = scan_fs
+            .create_dir(&skills_dir)
+            .await
+            .expect_err("root file must make create_dir return AlreadyExists");
+        assert_eq!(
+            expected_error
+                .downcast_ref::<std::io::Error>()
+                .map(std::io::Error::kind),
+            Some(std::io::ErrorKind::AlreadyExists)
+        );
+
+        run_skills_scan_at_r09(&agent, scan_fs, skills_dir.clone(), cx).await;
+
+        agent.read_with(cx, |agent, _| {
+            assert!(matches!(agent.skills_state, SkillsState::Idle));
+            let state = agent.projects.get(&project_id).expect("project state");
+            let issue = state
+                .skill_loading_issues
+                .iter()
+                .find(|issue| issue.path == skills_dir)
+                .expect("an existing non-directory root must be user-visible");
+            assert_eq!(issue.kind, SkillLoadingIssueKind::LoadFailed);
+            assert!(issue.message.contains("exists but is not a directory"));
+        });
     }
 
     #[gpui::test]
