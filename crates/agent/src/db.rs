@@ -17,7 +17,11 @@ use sqlez::{
     connection::Connection,
     statement::Statement,
 };
-use std::{io::ErrorKind, path::PathBuf, sync::Arc};
+use std::{
+    io::{ErrorKind, Read},
+    path::PathBuf,
+    sync::Arc,
+};
 use ui::{App, SharedString};
 use util::{ResultExt, path_list::PathList};
 use zed_env_vars::ZED_STATELESS;
@@ -1145,13 +1149,63 @@ impl ThreadsDatabase {
                     .into_iter()
                     .next()
                 {
-                    let existing_json = match compressed {
-                        Some(bytes) => zstd::decode_all(bytes.as_slice()).with_context(|| {
-                            format!("failed to decompress existing message {ix} of thread {id:?}")
-                        })?,
-                        None => data.into_bytes(),
+                    let unchanged = match compressed {
+                        Some(bytes) => {
+                            const CHUNK_SIZE: usize = 16 * 1024;
+                            let mut decoder = zstd::stream::read::Decoder::with_buffer(
+                                bytes.as_slice(),
+                            )
+                            .with_context(|| {
+                                format!(
+                                    "failed to decompress existing message {ix} of thread {id:?}"
+                                )
+                            })?;
+                            // Bound frame window allocation by configuration (21 = 2 MiB),
+                            // preserving the pinned encoder's ordinary log-21 frames. Exact
+                            // total auxiliary bytes remain library-dependent; this is not a
+                            // hard total-memory proof.
+                            decoder.window_log_max(21).with_context(|| {
+                                format!("failed to bound zstd window for existing message {ix} of thread {id:?}")
+                            })?;
+                            let mut chunk = [0u8; CHUNK_SIZE];
+                            let cap = json.len().saturating_add(CHUNK_SIZE);
+                            let mut offset = 0usize;
+                            let mut equal = true;
+                            while offset < cap {
+                                let read_len = (cap - offset).min(CHUNK_SIZE);
+                                let read = decoder
+                                    .read(&mut chunk[..read_len])
+                                    .with_context(|| {
+                                        format!("failed to decompress existing message {ix} of thread {id:?}")
+                                    })?;
+                                if read == 0 {
+                                    break;
+                                }
+                                if equal && offset < json.len() {
+                                    let comparable = read.min(json.len() - offset);
+                                    equal =
+                                        chunk[..comparable] == json[offset..offset + comparable];
+                                }
+                                offset += read;
+                            }
+                            // Valid rows beyond this bound intentionally error instead of
+                            // taking the changed-row upsert path; EOF compares normally.
+                            let mut probe = [0u8; 1];
+                            let probe_read = decoder.read(&mut probe).with_context(|| {
+                                format!(
+                                    "failed to decompress existing message {ix} of thread {id:?}"
+                                )
+                            })?;
+                            if probe_read != 0 {
+                                anyhow::bail!(
+                                    "existing message exceeds the bounded comparison (message {ix} of thread {id:?})"
+                                );
+                            }
+                            equal && offset == json.len()
+                        }
+                        None => data.into_bytes() == json,
                     };
-                    if existing_json == json {
+                    if unchanged {
                         continue;
                     }
                 }
@@ -1912,6 +1966,17 @@ mod tests {
     use gpui::TestAppContext;
     use std::sync::Arc;
 
+    fn compressed_with_window(json: &[u8], window_log: u32) -> Vec<u8> {
+        use std::io::Write;
+
+        let mut raw = zstd::stream::raw::Encoder::new(3).unwrap();
+        raw.set_parameter(zstd::stream::raw::CParameter::WindowLog(window_log))
+            .unwrap();
+        let mut encoder = zstd::stream::write::Encoder::with_encoder(Vec::new(), raw);
+        encoder.write_all(json).unwrap();
+        encoder.finish().unwrap()
+    }
+
     #[test]
     fn test_shared_thread_roundtrip() {
         let original = SharedThread {
@@ -2494,6 +2559,196 @@ mod tests {
             loaded.messages[1].as_ref(),
             crate::Message::Resume
         ));
+    }
+
+    #[gpui::test]
+    async fn test_over_cap_compressed_row_fails_closed(cx: &mut TestAppContext) {
+        const CHUNK_SIZE: usize = 16 * 1024;
+
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let thread_id = session_id("over-cap-compressed-row");
+        let replacement = text_user_message(ClientUserMessageId::new(), "replacement");
+        let replacement_json = serde_json::to_vec(&replacement).unwrap();
+        let over_cap_len = replacement_json.len() + CHUNK_SIZE + 1;
+        let oversized_value = serde_json::Value::String("x".repeat(over_cap_len - 2));
+        let oversized_json = serde_json::to_vec(&oversized_value).unwrap();
+        assert_eq!(oversized_json.len(), over_cap_len);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&oversized_json).unwrap(),
+            oversized_value,
+            "fixture must be genuinely valid JSON"
+        );
+        let compressed = compressed_with_window(&oversized_json, 10);
+        let original_compressed = compressed.clone();
+
+        {
+            let connection = database.connection.lock();
+            let mut insert = connection
+                .exec_bound::<(Arc<str>, i64, Option<Vec<u8>>)>(
+                    "INSERT INTO thread_messages (thread_id, ix, data, data_zstd) \
+                     VALUES (?1, ?2, '', ?3)",
+                )
+                .unwrap();
+            insert((thread_id.0.clone(), 0, Some(compressed))).unwrap();
+        }
+
+        let error = {
+            let connection = database.connection.lock();
+            ThreadsDatabase::write_message_rows(&connection, &thread_id, &[replacement], true)
+                .expect_err("over-cap row must fail closed")
+        };
+        assert!(
+            error.to_string().contains("exceeds the bounded comparison"),
+            "unexpected error context: {error:#}"
+        );
+
+        let stored = {
+            let connection = database.connection.lock();
+            let mut select = connection
+                .select_bound::<(Arc<str>, i64), Option<Vec<u8>>>(
+                    "SELECT data_zstd FROM thread_messages \
+                     WHERE thread_id = ?1 AND ix = ?2",
+                )
+                .unwrap();
+            select((thread_id.0, 0))
+                .unwrap()
+                .into_iter()
+                .next()
+                .unwrap()
+        };
+        assert_eq!(
+            stored,
+            Some(original_compressed),
+            "over-cap error must not upsert the existing row"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_exact_cap_eof_compares_normally(cx: &mut TestAppContext) {
+        const CHUNK_SIZE: usize = 16 * 1024;
+
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let thread_id = session_id("exact-cap-eof");
+        let replacement = text_user_message(ClientUserMessageId::new(), "replacement");
+        let replacement_json = serde_json::to_vec(&replacement).unwrap();
+        let exact_cap_len = replacement_json.len() + CHUNK_SIZE;
+        let existing_value = serde_json::Value::String("x".repeat(exact_cap_len - 2));
+        let existing_json = serde_json::to_vec(&existing_value).unwrap();
+        assert_eq!(existing_json.len(), exact_cap_len);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&existing_json).unwrap(),
+            existing_value,
+            "fixture must be genuinely valid JSON"
+        );
+        let compressed = compressed_with_window(&existing_json, 10);
+
+        {
+            let connection = database.connection.lock();
+            let mut insert = connection
+                .exec_bound::<(Arc<str>, i64, Option<Vec<u8>>)>(
+                    "INSERT INTO thread_messages (thread_id, ix, data, data_zstd) \
+                     VALUES (?1, ?2, '', ?3)",
+                )
+                .unwrap();
+            insert((thread_id.0.clone(), 0, Some(compressed))).unwrap();
+        }
+
+        let before = total_changes(&database);
+        {
+            let connection = database.connection.lock();
+            ThreadsDatabase::write_message_rows(&connection, &thread_id, &[replacement], true)
+                .unwrap();
+        }
+        assert_eq!(
+            total_changes(&database) - before,
+            1,
+            "exact-cap EOF must compare normally and upsert the changed row"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_window_log_max_alias_rejects_log_22_frame(cx: &mut TestAppContext) {
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let thread_id = session_id("window-log-max-alias");
+        let replacement = text_user_message(ClientUserMessageId::new(), "replacement");
+        let existing_json = serde_json::to_vec(&serde_json::json!({"window": "log-22"})).unwrap();
+        let compressed = compressed_with_window(&existing_json, 22);
+        let original_compressed = compressed.clone();
+
+        {
+            let connection = database.connection.lock();
+            let mut insert = connection
+                .exec_bound::<(Arc<str>, i64, Option<Vec<u8>>)>(
+                    "INSERT INTO thread_messages (thread_id, ix, data, data_zstd) \
+                     VALUES (?1, ?2, '', ?3)",
+                )
+                .unwrap();
+            insert((thread_id.0.clone(), 0, Some(compressed))).unwrap();
+        }
+
+        let error = {
+            let connection = database.connection.lock();
+            ThreadsDatabase::write_message_rows(&connection, &thread_id, &[replacement], true)
+                .expect_err("log-22 frame must exceed the configured window ceiling")
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("failed to decompress existing message 0"),
+            "unexpected error context: {error:#}"
+        );
+
+        let stored = {
+            let connection = database.connection.lock();
+            let mut select = connection
+                .select_bound::<(Arc<str>, i64), Option<Vec<u8>>>(
+                    "SELECT data_zstd FROM thread_messages \
+                     WHERE thread_id = ?1 AND ix = ?2",
+                )
+                .unwrap();
+            select((thread_id.0, 0))
+                .unwrap()
+                .into_iter()
+                .next()
+                .unwrap()
+        };
+        assert_eq!(
+            stored,
+            Some(original_compressed),
+            "window rejection must not upsert the existing row"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_corrupt_compressed_row_surfaces_write_error(cx: &mut TestAppContext) {
+        let database = ThreadsDatabase::new(cx.executor()).unwrap();
+        let thread_id = session_id("corrupt-compressed-row");
+        let replacement = text_user_message(ClientUserMessageId::new(), "replacement");
+        let mut compressed = zstd::encode_all(vec![b'x'; 1024].as_slice(), 3).unwrap();
+        compressed.truncate(compressed.len() / 2);
+
+        {
+            let connection = database.connection.lock();
+            let mut insert = connection
+                .exec_bound::<(Arc<str>, i64, Option<Vec<u8>>)>(
+                    "INSERT INTO thread_messages (thread_id, ix, data, data_zstd) \
+                     VALUES (?1, ?2, '', ?3)",
+                )
+                .unwrap();
+            insert((thread_id.0.clone(), 0, Some(compressed))).unwrap();
+        }
+
+        let error = {
+            let connection = database.connection.lock();
+            ThreadsDatabase::write_message_rows(&connection, &thread_id, &[replacement], true)
+                .expect_err("truncated zstd must surface a decoder error")
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("failed to decompress existing message 0"),
+            "unexpected error context: {error:#}"
+        );
     }
 
     #[gpui::test]
