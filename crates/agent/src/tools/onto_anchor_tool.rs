@@ -41,10 +41,9 @@ use ui::SharedString;
 /// `alternatives` — the same word often names different concepts in
 /// different vocabularies, and the choice stays visible.
 ///
-/// Blank and unmatched terms return `status: unmatched`, `resolution: null`,
-/// and no anchor. Never invent a private definition; request an operator ruling
-/// when a load-bearing term is unmatched. Tool-input failures return
-/// `status: error` and a note rather than a fabricated ontology concept.
+/// Blank and unmatched terms return `resolution: null` and no anchor. Never
+/// invent a private definition or a substitute category. Tool-input failures
+/// return an `error` string rather than a fabricated ontology concept.
 ///
 /// Matching is exact on the full prefixed URI, then case/separator-
 /// insensitive on the term name, plus one bounded deterministic
@@ -141,33 +140,15 @@ where
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OntoAnchorStatus {
-    Resolved,
-    Unmatched,
-    Error,
-}
-
-const UNMATCHED_NOTE: &str = concat!(
-    "No published or derived concept matched; no anchor was assigned. ",
-    "If this term is load-bearing, request an operator ruling and record it in the ",
-    "derived registry (hkask-bridge-ontology/src/derived.rs) with its identity and ",
-    "authority; never assign a private definition in the meantime."
-);
-
-/// The v4 wire contract keeps the input term and outcome status at the top
-/// level. Only a real published or derived match appears under `resolution`;
-/// no match is null.
+/// The v4 wire contract keeps the input term at the top level. Only a real
+/// published or derived match appears under `resolution`; no match is null.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OntoAnchorToolOutput {
     term: String,
-    status: OntoAnchorStatus,
-    #[serde(default)]
     resolution: Option<TermResolution>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     traversal: Option<TraversalResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,12 +158,11 @@ pub struct OntoAnchorToolOutput {
 }
 
 impl OntoAnchorToolOutput {
-    fn input_error(note: String) -> Self {
+    fn input_error(error: String) -> Self {
         Self {
             term: String::new(),
-            status: OntoAnchorStatus::Error,
             resolution: None,
-            note: Some(note),
+            error: Some(error),
             traversal: None,
             disambiguation: None,
             validation: None,
@@ -243,14 +223,6 @@ impl AgentTool for OntoAnchorTool {
 /// `host/onto_anchor` dispatch.
 pub fn resolve_onto_anchor(input: &OntoAnchorToolInput) -> OntoAnchorToolOutput {
     let resolution = resolve_term(&input.term);
-    let (status, note) = if resolution.is_some() {
-        (OntoAnchorStatus::Resolved, None)
-    } else {
-        (
-            OntoAnchorStatus::Unmatched,
-            Some(UNMATCHED_NOTE.to_string()),
-        )
-    };
     let traversal = input.relation_query.as_ref().map(|query| {
         let max_hops = query
             .max_hops
@@ -275,9 +247,8 @@ pub fn resolve_onto_anchor(input: &OntoAnchorToolInput) -> OntoAnchorToolOutput 
     });
     OntoAnchorToolOutput {
         term: input.term.clone(),
-        status,
         resolution,
-        note,
+        error: None,
         traversal,
         disambiguation,
         validation,
@@ -338,7 +309,6 @@ mod tests {
             .await
             .expect("valid context query");
         let json = serde_json::to_value(output).expect("serialize disambiguation");
-        assert_eq!(json["status"], "resolved", "{json}");
         assert_eq!(json["resolution"]["concept"], "sumo:Rust", "{json}");
         assert_eq!(json["disambiguation"]["status"], "resolved", "{json}");
         assert_eq!(
@@ -366,7 +336,6 @@ mod tests {
             .await
             .expect("valid relation query");
         let json = serde_json::to_value(found).expect("serialize path");
-        assert_eq!(json["status"], "resolved");
         assert_eq!(json["resolution"]["concept"], "sustainable_growth_rate");
         assert_eq!(json["traversal"]["status"], "path_found");
         assert_eq!(json["traversal"]["edges"][0]["to"], "return_on_equity");
@@ -415,7 +384,6 @@ mod tests {
             .await
             .expect("valid published query");
         let json = serde_json::to_value(found).expect("serialize published path");
-        assert_eq!(json["status"], "resolved");
         assert_eq!(json["traversal"]["status"], "path_found");
         assert_eq!(json["traversal"]["edges"][0]["relation"], "inverse_of");
         // The authority is the pinned source file that states the relation.
@@ -441,7 +409,6 @@ mod tests {
             .await
             .expect("unmatched query returns an honest result");
         let json = serde_json::to_value(unmatched).expect("serialize unmatched result");
-        assert_eq!(json["status"], "unmatched");
         assert!(json["resolution"].is_null());
         assert_eq!(json["traversal"]["status"], "no_supported_path");
         assert!(json["traversal"]["from"].is_null());
@@ -469,16 +436,14 @@ mod tests {
         let error = result.expect_err("invalid JSON must be an error");
         let json = serde_json::to_value(&error).expect("serialize error");
         assert_eq!(json["term"], "");
-        assert_eq!(json["status"], "error");
-        assert_eq!(json["note"], "failed to receive input: invalid tool JSON");
+        assert_eq!(json["error"], "failed to receive input: invalid tool JSON");
         assert!(json["resolution"].is_null());
         assert!(json.get("concept").is_none());
         let restored: OntoAnchorToolOutput =
             serde_json::from_value(json).expect("deserialize owned error");
-        assert_eq!(restored.status, OntoAnchorStatus::Error);
         assert!(restored.resolution.is_none());
         assert_eq!(
-            restored.note.as_deref(),
+            restored.error.as_deref(),
             Some("failed to receive input: invalid tool JSON")
         );
     }
@@ -538,23 +503,30 @@ mod tests {
     fn unmatched_terms_return_none_without_a_substitute_anchor() {
         assert!(resolve_term("zephyr coefficient").is_none());
         let output = resolve_onto_anchor(&resolution_input("zephyr coefficient"));
-        assert_eq!(output.status, OntoAnchorStatus::Unmatched);
         assert!(output.resolution.is_none());
-        let note = output.note.as_deref().expect("unmatched note present");
-        assert!(
-            note.contains("No published or derived concept matched; no anchor was assigned."),
-            "{note}"
-        );
-        assert!(
-            note.contains("hkask-bridge-ontology/src/derived.rs"),
-            "{note}"
-        );
+        assert!(output.error.is_none());
         let json = serde_json::to_value(output).expect("serialize unmatched output");
         assert_eq!(json["term"], "zephyr coefficient");
-        assert_eq!(json["status"], "unmatched");
         assert!(json["resolution"].is_null());
-        assert!(json["note"].is_string());
+        assert!(json.get("status").is_none());
+        assert!(json.get("note").is_none());
         assert!(json.get("concept").is_none());
+    }
+
+    #[test]
+    fn legacy_status_envelope_is_rejected() {
+        let legacy = serde_json::json!({
+            "term": "zephyr coefficient",
+            "status": "unmatched",
+            "resolution": null,
+            "note": "legacy note"
+        });
+        let error = serde_json::from_value::<OntoAnchorToolOutput>(legacy)
+            .expect_err("legacy status fields must not be accepted");
+        assert!(
+            error.to_string().contains("unknown field"),
+            "named legacy-field rejection: {error}"
+        );
     }
 
     #[test]

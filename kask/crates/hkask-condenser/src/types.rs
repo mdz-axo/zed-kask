@@ -389,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_domain_has_no_anchor() {
+    fn unknown_domain_returns_none() {
         assert_eq!(select_ontology_anchor("unknown"), None);
     }
 

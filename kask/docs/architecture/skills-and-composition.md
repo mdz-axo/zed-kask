@@ -181,7 +181,7 @@ matrix over §5's divergences and the template's own headings; it decides nothin
 
 | Section | Line | Status vs. upstream |
 |---------|------|---------------------|
-| Expectation-led inquiry (kask) | `:3` | **New section** (D75 — one falsifiable expected observation before substantive inquiry; pinned by `test_system_prompt_establishes_expectation_before_substantive_inquiry`, `crates/agent/src/templates.rs:436@test_system_prompt_establishes_expectation_before_substantive_inquiry`) |
+| Expectation-led inquiry (kask) | `:3` | **New section** (D75 — one falsifiable expected observation before substantive inquiry; pinned by `test_system_prompt_establishes_expectation_before_substantive_inquiry`, `crates/agent/src/templates.rs:437@test_system_prompt_establishes_expectation_before_substantive_inquiry`) |
 | Communication | `:8` | Identical |
 | Formatting Responses | `:19` | **Modified** (§5.3, §5.4) |
 | Tool Use | `:41` | **Modified** (structured tool-call bullet; D44 hidden-tools marker bullet at `:66-68`) |
@@ -401,9 +401,9 @@ local SDMX aliases and unlicensed DLP constants are removed) — domain
 supplements → derived concepts → full SUMO
 upper → full schema.org → published Dublin Core/BIBO/CiTO state-axis senses.
 `resolve_term(term) -> Option<TermResolution>` returns `None` for blank and
-unmatched terms; the agent reports `status: "unmatched"` with an
-operator-ruling path and no invented concept. Raw unmatched candidates remain
-without ontology tags; published definitions are returned when supplied.
+unmatched terms; the agent returns `resolution: null` and proceeds without an
+ontology tag or substitute category. Raw unmatched candidates remain without
+ontology tags; published definitions are returned when supplied.
 Legitimate SUMO concepts remain valid and traversable), and the identity clause
 in the opening ("no professional works in a private language"). Pinned by the
 rewritten `test_system_prompt_contains_ontology_anchored_reasoning`, which
@@ -417,11 +417,10 @@ user or a reviewer can challenge, and each claim names its ground —
 functional claims answer to the user's stated requirement, technical
 claims to the tree, the run, and the commit, domain terms to their
 published ontology anchor. "A claim with no ground is not communication —
-it is noise that coordinates nothing; mark it as an inference or
-unanchored, or do not send it." This is the prompt-level expression of the
-session's core lesson: an unanchored term is an unredeemable claim — it
-can only be sustained by reassertion, and resolution then requires the
-operator's authority instead of inspectable grounds.
+it is noise that coordinates nothing; mark it as an inference or unverified,
+or do not send it." This is the prompt-level expression of the session's core
+lesson: an unsupported claim cannot be sustained by reassertion, and resolution
+requires inspectable grounds rather than the operator's authority alone.
 
 ## 6. Shared upstream structure and seam boundary
 
@@ -701,7 +700,7 @@ When a skill is invoked in-process:
 2. **Body resolution** — The injected resolver obtains the body; production tool and slash activation share `skill_body_resolver_for_project`, so project-local unsaved/remote content is authoritative (`crates/agent/src/agent.rs:5952@skill_body_resolver_for_project`).
 3. **Envelope rendering** — `render_skill_envelope(&skill, &body)` (`crates/agent/src/tools/skill_tool.rs:48-74`) wraps the body in a structured envelope and returns `SkillToolOutput::Found { rendered }` (`crates/agent/src/tools/skill_tool.rs:235`).
 4. **Agent follows instructions** — The agent reads the envelope content and calls `lisp_eval`, `render_template`, and MCP tools as the skill directs.
-5. **Regulation feedback** — activation success or resolver/dependency failure is persisted as `reg.skill.<skill-id>.outcome`; direct ratings persist `reg.skill.<skill-id>.operator_feedback` (`kask/crates/hkask-regulation/src/runtime.rs:45-93`; wiring at `crates/zed/src/main.rs:978-1015@run`, `crates/zed/src/main.rs:3421-3439@upgrade_regulation_archive`).
+5. **Regulation feedback** — activation success or resolver/dependency failure is persisted as `reg.skill.<skill-id>.outcome`; direct ratings persist `reg.skill.<skill-id>.operator_feedback` (`kask/crates/hkask-regulation/src/runtime.rs:45-93`; wiring at `crates/zed/src/main.rs:978-1015@run`, `crates/zed/src/main.rs:3465-3674@upgrade_regulation_archive`).
 
 ### Convergence (Model-Coordinated)
 

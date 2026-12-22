@@ -116,7 +116,7 @@ flowchart TD
 
     select -->|"file / web / registry"| dc_anchor["DC+BIBO dual-axis text"]
     select -->|"explicit sumo hint"| sumo_anchor["SUMO sumo::ENTITY - explicit mapping"]
-    select -->|"empty or unknown hint"| no_anchor["None - no anchor invented"]
+    select -->|"empty or unknown hint"| no_resolution["None - no ontology tag"]
 ```
 
 <!-- DIAGRAM_ALIGNMENT

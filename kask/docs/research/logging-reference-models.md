@@ -272,7 +272,7 @@ now delegates to the shared appender.
 
 **Measured acceptance evidence.**
 
-- `cargo test -p zlog`: **28 passed, 0 failed**. `cargo test -p zed reliability::`:
+- `cargo test -p zlog`: **29 passed, 0 failed**. `cargo test -p zed reliability::`:
   **22 passed, 0 failed**. `cargo test -p zed panic_record_flushes_before_chaining`:
   **1 passed, 0 failed**. `cargo check -p zed`, `./script/clippy -p zlog`,
   `./script/clippy -p zed`, and `bash kask/scripts/check-rustfmt.sh` all exited `0`.
@@ -280,16 +280,20 @@ now delegates to the shared appender.
   and recorded **14 artifacts**, including `f416ddfd-53fd-4ab3-962c-c855a8581620`,
   with `inventory_complete: true`. Recorded paths were home-redacted, for example
   `~/.config/ardia/Crash Reports/pending/…`.
-- Directory traversal stops before entry 65. A truncated snapshot has
-  `status: "truncated"`, `inventory_complete: false`, `examined_entry_count`, and
-  an `observed_artifact_count` lower bound; `total_artifact_count` and
-  `omitted_count` are null rather than fabricated exact values.
+- Directory traversal stops before entry 65. Reaching the cap without an EOF
+  probe means completion is unknown **even at exactly 64 entries**; fixtures for
+  both 64 and 65 entries pin `status: "truncated"`, `inventory_complete: false`,
+  `examined_entry_count`, and an `observed_artifact_count` lower bound.
+  `total_artifact_count` and `omitted_count` are null rather than fabricated
+  exact values.
 - `Pending`, `PathUnavailable`, and `Unsupported` are typed source states.
   Absent, empty, unsupported, truncated, and error records are distinct; a Linux
   config-directory failure is an error, not mislabeled platform non-support.
-- Absolute paths are removed from human log lines. JSONL locators use `~/…` under
-  the home directory or `<external>/<filename>` elsewhere. Executable and
-  modification-time metadata carry explicit `ok`/`unavailable` states.
+- Explicit inventory path fields are redacted to `~/…` under the home directory
+  or `<external>/<filename>` elsewhere, and inventory info logs omit those
+  fields. Relative paths and arbitrary error strings are **not** comprehensively
+  redacted; that limit is recorded below rather than claimed away. Executable
+  and modification-time metadata carry explicit `ok`/`unavailable` states.
 - Same-process appenders are serialized. A 200-record concurrent test parses
   every record; the pre-lock probe also passed, so no race is claimed to have
   been reproduced. Cross-process coordination remains outside this lock.
@@ -328,8 +332,14 @@ release profile or enabling high-volume structured fields.
   or access-control policy for the local evidence journal.
 - **Residual:** pending-root and journal symlink policy is not pinned; entry
   symlinks are skipped. Cross-process appender coordination is not provided.
+- **Residual:** relative paths and arbitrary error strings are not
+  comprehensively redacted. Metadata `unavailable` branches are implemented but
+  do not yet have fault-injection tests.
 - **Residual:** the native root cause remains unsymbolicated. Slice 1 improves
   evidence association and does not claim to fix the `HangLogging` crash.
+- **Review result:** the independent follow-up found the original traversal
+  blocker fixed and no remaining blocker. The exact-cap semantics and the
+  redaction/error-text limits above are explicit accepted residuals.
 
 ## 7. Verification oracles and falsifiers
 

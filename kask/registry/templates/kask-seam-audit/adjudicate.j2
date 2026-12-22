@@ -30,10 +30,10 @@ never a technical question.
 `statement_class` (IS vs OUGHT — a statement class, not a certainty level),
 `epistemic_mode` (declarative / probabilistic / subjunctive), `source_provenance`
 (direct_measurement / inference / assessment), and `ontology_anchor_tier`
-(domain_supplement / derived / upper / general_vocabulary / state_axis /
-unanchored — the resolver rung, not source provenance). Unmatched terms use
-`unanchored` with no ontology concept or `match_type`; PKO/DC+BIBO artifact-axis
-selection is separate. `constraint_force` uses the declared KSA labels: Prohibition,
+(domain_supplement / derived / upper / general_vocabulary / state_axis — the
+resolver rung, not source provenance). Unmatched terms use JSON null for the
+tier, ontology concept, and `match_type`; PKO/DC+BIBO artifact-axis selection is
+separate. `constraint_force` uses the declared KSA labels: Prohibition,
 Guardrail, Guideline, Evidence, Hypothesis; Evidence and Hypothesis also name
 the `violated_force` of the rule they invoke. A finding that "the code does X"
 is IS; a finding that "the code should do Y" is OUGHT — separate them.
@@ -97,7 +97,7 @@ entry yet. Re-emit the full `annotated_findings` with these corrected.
       "statement_class": "IS|OUGHT",
       "epistemic_mode": "declarative|probabilistic|subjunctive",
       "source_provenance": "direct_measurement|inference|assessment",
-      "ontology_anchor_tier": "domain_supplement|derived|upper|general_vocabulary|state_axis|unanchored",
+      "ontology_anchor_tier": "domain_supplement|derived|upper|general_vocabulary|state_axis|null",
       "constraint_force": "Prohibition|Guardrail|Guideline|Evidence|Hypothesis",
       "violated_force": "Prohibition|Guardrail|Guideline|none",
       "deletion_test": "complexity_reappears|complexity_vanishes|unclear|n/a",

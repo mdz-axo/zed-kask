@@ -24512,6 +24512,7 @@ dependencies = [
  "futures 0.3.34",
  "gpui",
  "gpui_platform",
+ "libc",
  "log",
  "serde_json",
  "smol",

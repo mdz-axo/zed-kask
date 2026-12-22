@@ -304,8 +304,8 @@ This skill owns no registry templates — it is the process surface over the
   and is not independent published authority. Ambiguous or unresolved
   contextual selection requires operator review and no nearest-hit filling.
 - A null resolution is reported as a limitation and work proceeds without an
-  ontology tag; if the term is load-bearing, request an operator ruling rather
-  than inventing a definition. Contextual selection does not supply a concept.
+  ontology tag or substitute category. Contextual selection does not supply a
+  concept.
 - Validation `not_found` means absent from our pinned sources, not proof of
   global nonexistence. Validation warnings are advisories, not blocks.
 - Implementation evidence for the exact/context distinction:
@@ -334,9 +334,8 @@ Before calling `relation_query`, verify hop bounds and that the source term reso
 
 Before sending work that names domain terms, verify that null resolutions carry
 no concept, input failures are not treated as no-match results, and no deprecated
-term is used without replacement via `lisp_eval` (`OA-2`). A null resolution for a
-non-load-bearing term may remain a reported limitation; a load-bearing unmatched
-term follows the operator-ruling path:
+term is used without replacement via `lisp_eval` (`OA-2`). A null resolution
+may remain a reported limitation and never acquires a substitute concept:
 - form: `(begin (define count-null-concept-violations (lambda (rs) (if (is_null rs) 0 (+ (if (and (is_null (assoc "resolution" (car rs))) (not (is_null (assoc "concept" (car rs))))) 1 0) (count-null-concept-violations (cdr rs)))))) (define count-input-errors (lambda (rs) (if (is_null rs) 0 (+ (if (is_null (assoc "error" (car rs))) 0 1) (count-input-errors (cdr rs)))))) (and (listp results) (numberp deprecated_used_without_replacement) (>= deprecated_used_without_replacement 0) (= (count-null-concept-violations results) 0) (= (count-input-errors results) 0) (= deprecated_used_without_replacement 0)))`
 - env: `{"results": [{"term": "...", "resolution": {...}|null, "error": "..."|null}], "deprecated_used_without_replacement": <int>}` — each row is the native result; the gate also rejects a legacy top-level `concept` beside a null `resolution`.
 - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):

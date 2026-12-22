@@ -235,6 +235,7 @@ pub enum ClassificationOutcome {
 ///   build-prompts → reads TaggedChunk, generates QA prompts
 ///   ingest-qa → reads TaggedChunk metadata for sidecar annotations
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct TaggedChunk {
     /// Unique entity reference (e.g., "corpus:researcher:Damodaran-ROIC_pdf_txt:119").
     pub entity_ref: String,

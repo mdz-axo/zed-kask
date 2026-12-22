@@ -8,6 +8,9 @@ log_error() { printf '%s\n' "$*" >&2; }
 log_success() { printf '%s\n' "$*"; }
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
+HOME="$root/home"
+mkdir -p "$HOME"
+export HOME
 
 # Verify external launchers through a fixture, never a host installation.
 fake_bin="$root/fixture-bin"
@@ -105,13 +108,33 @@ export ARDIA_CLI_VERSION=0.0.1
 export HKASK_ARDIA_CLI_URL="file://$root/cli-plugin-0.0.1-linux-x64.tar.gz"
 ARDIA_CLI_SHA256_LINUX_X64=$(make_cli_fixture 0.0.1 plugin)
 export ARDIA_CLI_SHA256_LINUX_X64
+# Reproduce the live failure: existing app-owned paths are group/other writable.
+mkdir -p "$cli_profile/ProgramsV3/cli" "$HOME/.local/bin"
+chmod 0775 "$root" "$cli_profile" "$cli_profile/ProgramsV3" \
+    "$cli_profile/ProgramsV3/cli" "$HOME/.local/bin"
+for lock in "$cli_profile/.ardia-cli-plugin.lock" \
+    "$cli_profile/ProgramsV3/.cli.lock" "$cli_profile/ProgramsV3/cli/.lock"; do
+    : > "$lock"
+    chmod 0664 "$lock"
+done
 install_ardia_command_line
 staged="$cli_profile/.zed-kask-cli-plugin.tar.gz"
 enable_request="$cli_profile/.zed-kask-cli-plugin-enable"
 [[ -f $staged ]]
 [[ -f $enable_request ]]
 [[ $(cat "$enable_request") == "0.0.1" ]]
-[[ ! -e $cli_profile/ProgramsV3 ]]
+[[ -d $cli_profile/ProgramsV3/cli ]]
+[[ ! -e $cli_profile/ProgramsV3/cli/current ]]
+[[ $(stat -c %a "$root") == 755 ]]
+[[ $(stat -c %a "$cli_profile") == 755 ]]
+[[ $(stat -c %a "$cli_profile/ProgramsV3") == 755 ]]
+[[ $(stat -c %a "$cli_profile/ProgramsV3/cli") == 755 ]]
+for lock in "$cli_profile/.ardia-cli-plugin.lock" \
+    "$cli_profile/ProgramsV3/.cli.lock" "$cli_profile/ProgramsV3/cli/.lock"; do
+    [[ $(stat -c %a "$lock") == 600 ]]
+done
+[[ $(stat -c %a "$HOME/.local/bin") == 755 ]]
+[[ ! -e $cli_profile/PluginsV3/grants.json ]]
 [[ ! -e $cli_profile/ardia ]]
 [[ ! -s $FAKE_CLI_CALL_LOG ]]
 first_digest=$(sha256sum "$staged")
@@ -204,6 +227,36 @@ fi
 grep -Fq 'bundled Ardia catalog is authoritative' "$root/custom-override.log"
 [[ ! -e $HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin.tar.gz ]]
 unset HKASK_ARDIA_CLI_VERSION HKASK_ARDIA_CLI_SHA256
+
+# A receipt-backed current plugin needs only an enable request, not another
+# archive download or a redundant staged archive.
+current_digest=$(make_cli_fixture 0.0.6 plugin)
+current_profile="$root/current profile"
+mkdir -p "$current_profile/PluginsV3" \
+    "$current_profile/ProgramsV3/cli/0.0.6-fixture/bin"
+cp "$root/package-0.0.6-plugin/cli/bin/ardia" \
+    "$current_profile/ProgramsV3/cli/0.0.6-fixture/bin/ardia"
+chmod 755 "$current_profile/ProgramsV3/cli/0.0.6-fixture/bin/ardia"
+ln -s "0.0.6-fixture" "$current_profile/ProgramsV3/cli/current"
+jq -n --arg version "0.0.6" --arg pinned "$current_digest" \
+    '{version:1,plugins:{cli:{version:$version,sha256:$pinned,digest:"fixture"}}}' \
+    > "$current_profile/PluginsV3/official.json"
+cp "$root/cli-plugin-0.0.6-linux-x64.tar.gz" \
+    "$current_profile/.zed-kask-cli-plugin.tar.gz"
+export HKASK_ARDIA_DATA_DIR="$current_profile"
+export ARDIA_CLI_VERSION=0.0.6
+export ARDIA_CLI_SHA256_LINUX_X64="$current_digest"
+export HKASK_ARDIA_CLI_URL="file://$root/does-not-exist-current.tar.gz"
+install_ardia_command_line >"$root/current-install.log" 2>&1
+grep -Fq 'already current' "$root/current-install.log"
+[[ ! -e $current_profile/.zed-kask-cli-plugin.tar.gz ]]
+[[ $(cat "$current_profile/.zed-kask-cli-plugin-enable") == "0.0.6" ]]
+rm -f "$current_profile/.zed-kask-cli-plugin-enable"
+install_ardia_command_line >"$root/current-install-second.log" 2>&1
+grep -Fq 'already current' "$root/current-install-second.log"
+[[ ! -e $current_profile/.zed-kask-cli-plugin.tar.gz ]]
+[[ $(cat "$current_profile/.zed-kask-cli-plugin-enable") == "0.0.6" ]]
+[[ ! -s $FAKE_CLI_CALL_LOG ]]
 
 # The source and release installer must build/carry the host, not only zed.
 grep -Fq -- '--package zed --package zed_ardia_host' "$script_dir/install.sh"

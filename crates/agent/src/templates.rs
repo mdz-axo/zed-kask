@@ -282,10 +282,10 @@ mod tests {
             shell: "bash".to_string(),
         };
         let rendered = template.render(&Templates::new()).unwrap();
-        assert_eq!(rendered.len(), 15_717);
+        assert_eq!(rendered.len(), 15_672);
         assert_eq!(
             format!("{:x}", Sha256::digest(rendered.as_bytes())),
-            "3961b7cbc9cde7bd8b1168bfa22148fde8606cba9e409ad0333ea3dd86f6bf63"
+            "eda3081ec846c263788c566504b15e0674a300c39eca5dddb37d70a0df3c6619"
         );
     }
 
@@ -748,10 +748,9 @@ mod tests {
             "resolve it with the `onto_anchor` tool",
             "hkask-bridge-ontology",
             "pinned domain sources including W3C RDF Data Cube → derived concepts → full SUMO upper → full schema.org → published Dublin Core/BIBO/CiTO state-axis senses",
-            "status: unmatched",
-            "no resolution and no anchor",
-            "never invent a private definition",
-            "request an operator ruling",
+            "resolution: null",
+            "proceed without an ontology tag",
+            "never invent a private definition or substitute category",
             "required tool of analysis",
             "ask `onto_anchor` for `relation_query`",
             "Use only the returned typed, sourced edges",
@@ -1763,9 +1762,9 @@ mod tests {
         assert!(!selective.contains("resolve it with the `onto_anchor` tool"));
         assert!(!selective.contains("relation_query"));
         assert!(selective.contains("load-bearing domain terms only"));
-        assert!(selective.contains("status: unmatched"));
-        assert!(selective.contains("no anchor was assigned"));
-        assert!(selective.contains("request an operator ruling"));
+        assert!(selective.contains("resolution` is null"));
+        assert!(selective.contains("proceed without an ontology tag"));
+        assert!(!selective.contains("request an operator ruling"));
     }
 
     #[test]

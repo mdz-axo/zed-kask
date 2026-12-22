@@ -286,7 +286,7 @@ pub struct ListSkillUseIssuesRequest {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReportSkillUseIssueRequest, SkillUseFailureOrigin};
+    use super::{MemoryInsertRequest, ReportSkillUseIssueRequest, SkillUseFailureOrigin};
 
     /// expect: "Skill-use reports cannot invent new ownership categories."
     /// [P8] Motivating: Semantic Grounding — failure ownership is a closed vocabulary.
@@ -326,6 +326,23 @@ mod tests {
         assert!(
             parsed.is_err(),
             "callers must send explicit unknown rather than rely on an omitted legacy field"
+        );
+    }
+
+    #[test]
+    fn memory_insert_rejects_legacy_dimensions() {
+        let request = serde_json::json!({
+            "entity": "example",
+            "attribute": "fact",
+            "value": "null",
+            "evidence_h_mem_id": "h-mem-1",
+            "dimensions": ["what"]
+        });
+        let error = serde_json::from_value::<MemoryInsertRequest>(request)
+            .expect_err("legacy dimensions must not be ignored");
+        assert!(
+            error.to_string().contains("dimensions"),
+            "named legacy-field rejection: {error}"
         );
     }
 

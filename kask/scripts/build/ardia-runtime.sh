@@ -138,6 +138,46 @@ _ardia_cli_plugin_archive_valid() {
     done
 }
 
+# Repair legacy permissions without creating program state or following links.
+_ardia_cli_harden_existing_path() {
+    local path=$1 kind=$2 mode=$3 logical physical owner
+    if [ -L "$path" ]; then
+        log_error "Refusing a symlinked Ardia CLI permission path: $path"
+        return 1
+    fi
+    if [ ! -e "$path" ]; then
+        return 0
+    fi
+    case "$kind" in
+        directory)
+            if [ ! -d "$path" ]; then
+                log_error "Ardia CLI permission path is not a directory: $path"
+                return 1
+            fi
+            ;;
+        file)
+            if [ ! -f "$path" ]; then
+                log_error "Ardia CLI permission path is not a regular file: $path"
+                return 1
+            fi
+            ;;
+        *)
+            log_error "Unknown Ardia CLI permission path kind: $kind"
+            return 1
+            ;;
+    esac
+    logical=$(realpath -s -m -- "$path") || return 1
+    physical=$(realpath -e -- "$path") || return 1
+    if [ "$logical" != "$physical" ]; then
+        log_error "Ardia CLI permission path goes through a symlink: $path"
+        return 1
+    fi
+    owner=$(stat -c %u -- "$path") || return 1
+    if [ "$owner" = "$(id -u)" ]; then
+        chmod "$mode" -- "$path" || return 1
+    fi
+}
+
 _ardia_cli_enable_request() {
     local data_dir=$1 version=$2 request temporary
     request="$data_dir/.zed-kask-cli-plugin-enable"
@@ -249,7 +289,7 @@ verify_external_mcp_servers() {
 install_ardia_command_line() (
     set -euo pipefail
     local data_dir version asset_platform pinned url lock_timeout
-    local staged work archive published recorded_name extra actual
+    local staged work archive published recorded_name extra actual path
     data_dir=$(ardia_embedded_data_dir)
     lock_timeout="${HKASK_ARDIA_CLI_LOCK_TIMEOUT:-120}"
     version="$ARDIA_CLI_VERSION"
@@ -282,7 +322,15 @@ install_ardia_command_line() (
         log_error "Ardia profile is not a real directory: $data_dir"
         return 1
     fi
-    chmod go-w "$data_dir" || return 1
+    for path in "$(dirname "$data_dir")" "$data_dir" \
+        "$data_dir/ProgramsV3" "$data_dir/ProgramsV3/cli" \
+        "${HOME:?HOME is required}/.local/bin"; do
+        _ardia_cli_harden_existing_path "$path" directory go-w || return 1
+    done
+    for path in "$data_dir/.ardia-cli-plugin.lock" \
+        "$data_dir/ProgramsV3/.cli.lock" "$data_dir/ProgramsV3/cli/.lock"; do
+        _ardia_cli_harden_existing_path "$path" file 600 || return 1
+    done
     if [ -L "$staged" ]; then
         log_error "Refusing a symlinked Ardia CLI plugin stage: $staged"
         return 1
@@ -298,6 +346,15 @@ install_ardia_command_line() (
     if ! flock -w "$lock_timeout" 9; then
         log_error "Another Ardia CLI plugin installation holds $data_dir/.ardia-cli-plugin.lock"
         return 1
+    fi
+
+    if _ardia_cli_current_program_valid "$data_dir" "$version" "$pinned"; then
+        if [ -e "$staged" ] && _ardia_cli_plugin_archive_valid "$staged" "$pinned"; then
+            rm -f "$staged" || return 1
+        fi
+        _ardia_cli_enable_request "$data_dir" "$version" || return 1
+        log_success "Ardia Command Line plugin $version is already current; refreshed its default-enable request without downloading an archive; restart the editor for canonical activation and program link; MCP handshake NOT RUN"
+        return 0
     fi
 
     if [ -e "$staged" ] && _ardia_cli_plugin_archive_valid "$staged" "$pinned"; then

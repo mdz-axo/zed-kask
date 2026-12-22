@@ -25,7 +25,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Skills | **69 skills / 10 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
 | Prompt templates | **259 `.j2` / 63 namespaces** | `kask/registry/templates/` |
 | Diataxis sets | **16 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
-| Diagram records | **80 current records / 80 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
+| Diagram records | **81 current records / 81 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
 | Derived ontology registry | **333 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (333 top-level entries; the `v0.42.3` tag has 326, so the corpus must be re-synced before re-cutting the release) |
 | D-seam register | **D1–D144: 96 active + 14 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md) |
@@ -108,7 +108,7 @@ completed or stale plans are removed, with git history as the archive.
 
 | Document | Description |
 | --- | --- |
-| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 80 records / 80 unique IDs: 16 in the two consolidated diagram files and 64 inline. |
+| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 81 records / 81 unique IDs: 16 in the two consolidated diagram files and 65 inline. |
 | [`diagrams/architecture.md`](diagrams/architecture.md) | Cross-cutting architecture, ontology, credential, skill/MCP/Lisp, learning-loop, and MCP-dispatch diagrams. |
 | [`diagrams/ui-widgets.md`](diagrams/ui-widgets.md) | Native UI-widget structures plus task, move-controller, and goal-lifecycle state diagrams. |
 
@@ -168,9 +168,9 @@ seam register.
 **Current pass:** docs gates re-run on the 2026-12-21 tree; peer remediation is validated and the count gate passes. Remaining warnings and citation drift are listed below. Required checks:
 
 - [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 73 (72 Markdown + 1 live `principle-constraints.yaml`), three above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-21 with the Option A Ardia plan, both Rattle research reports, and the logging reference model present
-- [x] frontmatter (72 files), citation sweep (1721 resolved, 0 rotted; 2 line-drift and 35 ambiguous-name warnings elsewhere), citation anchors (128 annotated matched; 219 unannotated grandfathered)
+- [x] frontmatter (72 files), citation sweep (1724 resolved, 0 rotted; 2 line-drift and 35 ambiguous-name warnings elsewhere), citation anchors (128 annotated matched; 220 unannotated grandfathered)
 - [x] citation drift — 0 @sym mismatches; 259 shifted-region and 36 ambiguous-name warnings remain (measured 2026-12-21)
-- [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 80 implementation fences = 80 records = 80 index rows
+- [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 81 implementation fences = 81 records = 81 index rows
 - [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 servers, 0 failed
 - [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — 110 live seams; 96 active + 14 removal records, 34 retired
 - [ ] per-server `tool_surface_pin!` tests and the canonical validation entry points (Phase 2)

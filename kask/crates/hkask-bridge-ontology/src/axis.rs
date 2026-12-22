@@ -358,6 +358,16 @@ mod tests {
     }
 
     #[test]
+    fn legacy_core_anchor_is_rejected() {
+        let error = serde_json::from_value::<OntologyAnchor>(serde_json::json!("core"))
+            .expect_err("the removed core variant must not deserialize");
+        assert!(
+            error.to_string().contains("unknown variant"),
+            "named legacy-variant rejection: {error}"
+        );
+    }
+
+    #[test]
     fn unknown_and_empty_domains_return_none() {
         for domain in ["quantum", "logistics", "somewhere_new", "", "   "] {
             assert_eq!(

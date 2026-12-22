@@ -84,7 +84,7 @@ mod tests {
         std::fs::write(&path, stale.to_string()).expect("stale fixture");
         assert!(read_ontology_tags(&path.to_string_lossy()).is_err());
 
-        let mut inconsistent = base;
+        let mut inconsistent = base.clone();
         inconsistent["classification"] = json!({
             "status": "classified",
             "ontology_protocol": TERM_RESOLUTION_PROTOCOL
@@ -92,5 +92,18 @@ mod tests {
         inconsistent["ontology_tags"] = json!({});
         std::fs::write(&path, inconsistent.to_string()).expect("inconsistent fixture");
         assert!(read_ontology_namespaces(&path.to_string_lossy()).is_err());
+
+        let mut legacy = base;
+        legacy["classification"] = json!({
+            "status": "classified",
+            "ontology_protocol": TERM_RESOLUTION_PROTOCOL
+        });
+        legacy["dimensions"] = json!(["what"]);
+        let error = serde_json::from_value::<TaggedChunk>(legacy)
+            .expect_err("legacy dimensions must not be ignored");
+        assert!(
+            error.to_string().contains("dimensions"),
+            "named legacy-field rejection: {error}"
+        );
     }
 }

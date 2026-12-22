@@ -495,6 +495,34 @@ mod tests {
     }
 
     #[test]
+    fn exactly_at_cap_is_conservatively_incomplete() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let pending = temp.path().join("pending");
+        let journal = temp.path().join("journal");
+        std::fs::create_dir(&pending).expect("pending directory");
+        for index in 0..64 {
+            write_dump(&pending, &format!("report-{index}.dmp"), &[index as u8]);
+        }
+
+        record_inventory(
+            CrashInventorySource::Pending(pending),
+            &journal,
+            &context("session-exact-cap"),
+        )
+        .expect("exact-cap inventory");
+
+        let records = records(&journal);
+        let record = &records[0];
+        assert_eq!(record["status"], "truncated");
+        assert_eq!(record["inventory_complete"], false);
+        assert_eq!(record["examined_entry_count"], 64);
+        assert_eq!(record["observed_artifact_count"], 64);
+        assert_eq!(record["total_artifact_count"], Value::Null);
+        assert_eq!(record["artifact_count"], 64);
+        assert_eq!(record["omitted_count"], Value::Null);
+    }
+
+    #[test]
     fn read_failures_are_returned_and_recorded() {
         let temp = tempfile::tempdir().expect("tempdir");
         let pending = temp.path().join("pending");

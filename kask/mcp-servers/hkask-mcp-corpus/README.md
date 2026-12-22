@@ -387,9 +387,9 @@ re-executed mechanical gate — not to a second model:
   never the answer — carry admission, all at strength 2 by re-execution with
   no compensatory score.
 - Unmatched candidate terms remain raw with no `TermResolution`, ontology tag,
-  or concept (`hkask-bridge-ontology/src/term_resolution.rs`). Load-bearing uses
-  carry an operator-ruling path; unmatched terms are not failures and never
-  receive model-supplied namespaces, concepts, or URIs.
+  or concept (`hkask-bridge-ontology/src/term_resolution.rs`). They are reported
+  as limitations rather than failures and never receive model-supplied
+  namespaces, concepts, URIs, or substitute categories.
 
 The adaptation here is: generator writes candidate → external grounding
 manifest cites canonical source bytes and binds to the candidate's SHA-256 →

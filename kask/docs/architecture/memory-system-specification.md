@@ -1455,7 +1455,7 @@ share one passphrase architecture:
   `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:1198-1207@resolve_db_passphrase`).
 - **Rotation ordering invariant:** `run_pending_db_passphrase_rotation`
   (`kask/crates/kask_bridge/src/passphrase_rotation.rs:303`, called at
-  startup from `crates/zed/src/main.rs:374@run`) must complete — every
+  startup from `crates/zed/src/main.rs:400@run`) must complete — every
   shared-passphrase DB rotated, with rollback of already-rotated DBs on
   failure — before the new passphrase is written to the main keychain slot;
   the keychain write is always last (a partial rotation plus an updated

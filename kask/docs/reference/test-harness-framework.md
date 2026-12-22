@@ -159,11 +159,11 @@ load-bearing anchors resolved through `onto_anchor` are:
 | unit test | `derived:unit_testing` | resolved |
 | falsifiability | `derived:falsifiability` | resolved |
 | improvement kata | `derived:improvement_kata` | resolved |
-| contract test | unmatched; no ontology concept | operator ruling requested |
-| integration test | unmatched; no ontology concept | operator ruling requested |
-| test fixture | unmatched; no ontology concept | operator ruling requested |
+| contract test | `resolution: null` | limitation only; no ontology tag |
+| integration test | `resolution: null` | limitation only; no ontology tag |
+| test fixture | `resolution: null` | limitation only; no ontology tag |
 
-No private definition or no-match concept is assigned to the three unmatched terms. This document
+No private definition or substitute category is assigned to the three unmatched terms. This document
 uses their published senses (Vocke's contract-test guidance; the Rust book's
 integration-test organization; a fixture as test setup/state) only as
 citations, not as a replacement ontology.

@@ -30,6 +30,7 @@ use crate::corpus::ExpertiseLevel;
 /// anchors primarily to the process axis (PKO); a fact anchors primarily to
 /// the state axis (DC+BIBO).
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct HMemOntology {
     // ── State axis: Dublin Core + BIBO (the noun — "what is this?") ───────
     /// Dublin Core / BIBO type (e.g., "bibo:Article", "dcmitype:Dataset",
@@ -188,6 +189,20 @@ impl HMemOntology {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_dimensions_are_rejected() {
+        let legacy = format!(
+            r#"{{"dc_type":"{}","dc_source":"test","dimensions":["what"]}}"#,
+            hkask_bridge_ontology::dc_bibo::NOTE
+        );
+        let error = HMemOntology::from_json_str(&legacy)
+            .expect_err("legacy dimensions must not be ignored");
+        assert!(
+            error.to_string().contains("dimensions"),
+            "named legacy-field rejection: {error}"
+        );
+    }
 
     #[test]
     fn tagged_requires_a_type_and_a_source() {
