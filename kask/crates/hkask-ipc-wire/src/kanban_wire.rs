@@ -31,10 +31,6 @@ pub const GEMBA_WALK_BOARD_NAME: &str = "Gemba walk";
 /// [`GEMBA_WALK_BOARD_NAME`].
 pub const LEGACY_ALGEDONIC_REVIEW_BOARD_NAME: &str = "Algedonic review";
 
-/// Deprecated compatibility alias for the canonical board name.
-#[deprecated(note = "use GEMBA_WALK_BOARD_NAME")]
-pub const ALGEDONIC_BOARD_NAME: &str = GEMBA_WALK_BOARD_NAME;
-
 /// Whether a name exactly identifies the canonical review board or an existing
 /// legacy record. Service validation trims and normalizes new writes before
 /// this predicate; read-side identity matching stays exact so the Lisp gates
@@ -83,11 +79,5 @@ mod tests {
             GEMBA_WALK_BOARD_NAME
         ));
         assert!(!is_legacy_algedonic_review_board_name("Ordinary board"));
-    }
-
-    #[allow(deprecated)]
-    #[test]
-    fn old_constant_name_aliases_the_canonical_value() {
-        assert_eq!(ALGEDONIC_BOARD_NAME, GEMBA_WALK_BOARD_NAME);
     }
 }
