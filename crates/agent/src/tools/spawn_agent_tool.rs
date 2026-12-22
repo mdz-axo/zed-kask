@@ -83,7 +83,7 @@ pub struct SpawnAgentToolInput {
     /// (`full` (default), `without_onto_anchor`, `selective_onto_anchor`).
     /// `without_onto_anchor` removes the `onto_anchor` mandate from the system
     /// prompt and hides the tool from the subagent; `selective_onto_anchor`
-    /// swaps in the selective (load-bearing terms only, `core:5w1h_core` →
+    /// swaps in the selective (load-bearing terms only, `upper_fallback` →
     /// coarse-anchor no-stall) mandate and keeps the tool. Fixed for the
     /// lifetime of the subagent; cannot be changed on resume.
     #[serde(

@@ -1,8 +1,8 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-18
-version: "3.1.0"
+last_updated: 2026-12-21
+version: "3.1.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -25,12 +25,12 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Skills | **69 skills / 10 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
 | Prompt templates | **259 `.j2` / 63 namespaces** | `kask/registry/templates/` |
 | Diataxis sets | **16 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
-| Diagram records | **78 current records / 78 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
+| Diagram records | **80 current records / 80 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
 | Derived ontology registry | **333 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (333 top-level entries; the `v0.42.3` tag has 326, so the corpus must be re-synced before re-cutting the release) |
 | D-seam register | **D1–D144: 96 active + 14 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md) |
 
-**Corpus size (measured 2026-12-19):** 72 files total under `find kask/docs -type f | wc -l` — 71 Markdown documents plus the live `principle-constraints.yaml` inventory, two above the 70-file working target and under the fewer-than-80 cap.
+**Corpus size (measured 2026-12-21):** 72 files total under `find kask/docs -type f | wc -l` — 71 Markdown documents plus the live `principle-constraints.yaml` inventory, two above the 70-file working target and under the fewer-than-80 cap.
 `principle-constraints.yaml` is a live governance inventory consumed by
 `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 Counts are current-state claims: re-run the named source or gate before
@@ -108,7 +108,7 @@ completed or stale plans are removed, with git history as the archive.
 
 | Document | Description |
 | --- | --- |
-| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 78 records / 78 unique IDs: 16 in the two consolidated diagram files and 62 inline. |
+| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 80 records / 80 unique IDs: 16 in the two consolidated diagram files and 64 inline. |
 | [`diagrams/architecture.md`](diagrams/architecture.md) | Cross-cutting architecture, ontology, credential, skill/MCP/Lisp, learning-loop, and MCP-dispatch diagrams. |
 | [`diagrams/ui-widgets.md`](diagrams/ui-widgets.md) | Native UI-widget structures plus task, move-controller, and goal-lifecycle state diagrams. |
 
@@ -164,12 +164,12 @@ seam register.
 
 ## Verification gate
 
-**Current pass:** docs gates re-run on the 2026-12-19 tree; peer remediation is validated and the count gate passes. Remaining warnings and citation drift are listed below. Required checks:
+**Current pass:** docs gates re-run on the 2026-12-21 tree; peer remediation is validated and the count gate passes. Remaining warnings and citation drift are listed below. Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 72 (71 Markdown + 1 live `principle-constraints.yaml`), two above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-19 with the Option A Ardia plan and both untracked Rattle research reports present
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 72 (71 Markdown + 1 live `principle-constraints.yaml`), two above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-21 with the Option A Ardia plan and both untracked Rattle research reports present
 - [x] frontmatter (71 files), citation sweep (1731 resolved, 0 rotted; 2 line-drift and 35 ambiguous-name warnings elsewhere), citation anchors (research-scoped: 1 annotated matched, 11 unannotated grandfathered)
-- [ ] citation drift — 4 pre-existing `@sym` mismatches for `filter_config_env_for_server` in `kask/crates/kask_bridge/src/mcp_servers/env.rs`; re-anchor separately from this test-harness change
-- [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 78 implementation fences = 78 records = 78 index rows
+ - [x] citation drift — 0 @sym mismatches; 239 shifted-region and 36 ambiguous-name warnings remain (measured 2026-12-21)
+- [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 80 implementation fences = 80 records = 80 index rows
 - [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 servers, 0 failed
 - [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — 110 live seams; 96 active + 14 removal records, 34 retired
 - [ ] per-server `tool_surface_pin!` tests and the canonical validation entry points (Phase 2)

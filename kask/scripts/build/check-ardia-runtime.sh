@@ -57,7 +57,7 @@ fi
 [[ -z $(find "${current%/current}" -maxdepth 1 -name '.staging.*' -print -quit) ]]
 
 # Command Line plugin staging uses only local fake packages: no network, real
-# Ardia binary, GUI, shell-profile edit, skill refresh, or background refresh.
+# Ardia binary, GUI, grants write, skill refresh, or background refresh.
 make_cli_fixture() {
     local version=$1 format=${2:-plugin}
     local package_dir="$root/package-$version-$format"
@@ -107,7 +107,10 @@ ARDIA_CLI_SHA256_LINUX_X64=$(make_cli_fixture 0.0.1 plugin)
 export ARDIA_CLI_SHA256_LINUX_X64
 install_ardia_command_line
 staged="$cli_profile/.zed-kask-cli-plugin.tar.gz"
+enable_request="$cli_profile/.zed-kask-cli-plugin-enable"
 [[ -f $staged ]]
+[[ -f $enable_request ]]
+[[ $(cat "$enable_request") == "0.0.1" ]]
 [[ ! -e $cli_profile/ProgramsV3 ]]
 [[ ! -e $cli_profile/ardia ]]
 [[ ! -s $FAKE_CLI_CALL_LOG ]]
@@ -117,6 +120,7 @@ first_digest=$(sha256sum "$staged")
 export HKASK_ARDIA_CLI_URL="file://$root/does-not-exist.tar.gz"
 install_ardia_command_line
 [[ $(sha256sum "$staged") == "$first_digest" ]]
+[[ $(cat "$enable_request") == "0.0.1" ]]
 [[ ! -s $FAKE_CLI_CALL_LOG ]]
 
 # A bad pin and a standalone command tarball leave the verified stage unchanged.
@@ -151,6 +155,7 @@ export ARDIA_CLI_SHA256_LINUX_X64
 install_ardia_command_line
 grep -Fq 'install_ardia_command_line && verify_external_mcp_servers "installed"' "$script_dir/install.sh"
 [[ -f $action_profile/.zed-kask-cli-plugin.tar.gz ]]
+[[ -f $action_profile/.zed-kask-cli-plugin-enable ]]
 verification=$(verify_external_mcp_servers "fixture" 2>&1)
 grep -Fq 'handshake NOT RUN' <<<"$verification"
 rm -f "$action_profile/.zed-kask-cli-plugin.tar.gz"

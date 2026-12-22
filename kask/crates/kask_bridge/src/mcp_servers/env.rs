@@ -437,7 +437,7 @@ pub(super) enum KeychainCredentialRead {
 /// process-global: a cached outcome never outlives the pass that read it.
 ///
 /// The memo is keyed by URL and stores the classified
-/// [`KeychainCredentialRead`]: one keychain URL resolves through exactly one
+/// `KeychainCredentialRead`: one keychain URL resolves through exactly one
 /// env var (the fixed `credential_urls_for_mcp` table), and the injection
 /// trim is env-var-based, so a cached `Loaded` value is the value every
 /// server sharing that URL computes.

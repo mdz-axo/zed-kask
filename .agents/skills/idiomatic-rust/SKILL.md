@@ -154,36 +154,86 @@ any attempt at a fourth.
 Each design problem has one run directory,
 `~/Documents/zk-data/skills/idiomatic-rust/{date}-{run}/` (`{run}` a readable
 slug naming the problem). Create it with `create_directory` (or `terminal`)
-and initialize its six capture files empty:
+and initialize its capture files:
 
 ```
-mkdir -p <run_dir> && touch <run_dir>/baseline.jsonl <run_dir>/proposed.jsonl <run_dir>/unsafe.txt <run_dir>/miri-stacked.txt <run_dir>/miri-tree.txt <run_dir>/experiments.jsonl
+mkdir -p <run_dir> && touch <run_dir>/baseline.jsonl <run_dir>/proposed.jsonl <run_dir>/unsafe.txt <run_dir>/proposal.diff <run_dir>/untracked-files.txt <run_dir>/unsafe-introduced.txt <run_dir>/miri-stacked.txt <run_dir>/miri-tree.txt <run_dir>/experiments.jsonl
+printf 'status=not_run\n' > <run_dir>/capture-status.txt
 ```
 
 | File | Holds | Written |
 |------|-------|---------|
 | `baseline.jsonl` | the existing code's diagnostics | once, before any edit |
 | `proposed.jsonl` | the proposal's diagnostics | after each applied revision |
-| `unsafe.txt` | the proposal's `unsafe` lines | after each applied revision |
-| `miri-stacked.txt` | Miri's Stacked Borrows output | only when `unsafe.txt` is not empty |
-| `miri-tree.txt` | Miri's Tree Borrows output | only when `unsafe.txt` is not empty |
+| `unsafe.txt` | every current `unsafe` line in proposal-touched files, for context | after each applied revision |
+| `proposal.diff` | the tracked HEAD diff plus untracked-file diffs | after each applied revision |
+| `untracked-files.txt` | untracked files inside the explicit proposal pathspec | after each applied revision |
+| `unsafe-introduced.txt` | added lines containing `unsafe`; these drive Miri | after each applied revision |
+| `capture-status.txt` | `not_run`, `failed`, or `ran` for the unsafe captures | initialized and after each capture attempt |
+| `miri-stacked.txt` | Miri's Stacked Borrows output | only when introduced lines exist |
+| `miri-tree.txt` | Miri's Tree Borrows output | only when introduced lines exist |
 | `experiments.jsonl` | the loop's history | one line after each `IR-2` (see *Experiment record*) |
+
+The proposal pathspec is explicit and minimal; never default to a repository-wide
+scan, so other sessions' edits are outside the proposal. Tracked HEAD diff covers
+staged and unstaged edits. Every `unsafe` line in an untracked proposal file,
+including an ignored file inside that explicit pathspec, is introduced. A moved
+or edited line is conservatively introduced; age and unchanged text are never
+safety evidence.
 
 ```
 ./script/clippy -p <crate> --message-format=json > <run_dir>/baseline.jsonl 2> <run_dir>/baseline.err
 ./script/clippy -p <crate> --message-format=json > <run_dir>/proposed.jsonl 2> <run_dir>/proposed.err
-grep -n -w unsafe <each file the proposal changed> > <run_dir>/unsafe.txt
+set -euo pipefail
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "status=failed\n" > <run_dir>/capture-status.txt; fi' EXIT
+git --no-pager diff --no-ext-diff --no-textconv HEAD --unified=0 -- <proposal pathspec> > <run_dir>/proposal.diff
+git ls-files --others -- <proposal pathspec> > <run_dir>/untracked-files.txt
+while IFS= read -r file; do
+  if git --no-pager diff --no-index --no-ext-diff --no-textconv --unified=0 /dev/null "$file" >> <run_dir>/proposal.diff; then
+    :
+  else
+    rc=$?
+    if [ "$rc" -gt 1 ]; then exit "$rc"; fi
+  fi
+done < <run_dir>/untracked-files.txt
+awk '/^\+[^+]/ && $0 ~ /(^|[^[:alnum:]_])unsafe([^[:alnum:]_]|$)/' <run_dir>/proposal.diff > <run_dir>/unsafe-introduced.txt
+if grep -n -w unsafe <each proposal-touched file> > <run_dir>/unsafe.txt; then
+  :
+else
+  rc=$?
+  if [ "$rc" -gt 1 ]; then exit "$rc"; fi
+fi
+printf 'status=ran\n' > <run_dir>/capture-status.txt
 # Miri is opt-in; install it once with script/setup-miri. Both memory models
-# are required for an unsafe design; neither one alone is sufficient.
-cargo +nightly miri test -p <crate> > <run_dir>/miri-stacked.txt 2>&1 && echo miri-exit=0 >> <run_dir>/miri-stacked.txt || echo miri-exit=nonzero >> <run_dir>/miri-stacked.txt
-MIRIFLAGS="-Zmiri-tree-borrows" cargo +nightly miri test -p <crate> > <run_dir>/miri-tree.txt 2>&1 && echo miri-exit=0 >> <run_dir>/miri-tree.txt || echo miri-exit=nonzero >> <run_dir>/miri-tree.txt
+# are required for introduced unsafe; neither one alone is sufficient.
+if ! grep -qx 'status=ran' <run_dir>/capture-status.txt || [ ! -f <run_dir>/unsafe-introduced.txt ]; then
+  printf 'status=failed\n' > <run_dir>/capture-status.txt
+  exit 1
+fi
+if [ -s <run_dir>/unsafe-introduced.txt ]; then
+  cargo +nightly miri test -p <crate> > <run_dir>/miri-stacked.txt 2>&1 && echo miri-exit=0 >> <run_dir>/miri-stacked.txt || echo miri-exit=nonzero >> <run_dir>/miri-stacked.txt
+  MIRIFLAGS="-Zmiri-tree-borrows" cargo +nightly miri test -p <crate> > <run_dir>/miri-tree.txt 2>&1 && echo miri-exit=0 >> <run_dir>/miri-tree.txt || echo miri-exit=nonzero >> <run_dir>/miri-tree.txt
+fi
 ```
 
 The clippy command exits nonzero whenever it reports anything (it denies
 warnings), and `grep` exits 1 when it finds nothing; neither is a failure of
 the capture. An empty `baseline.jsonl`, `proposed.jsonl`, or either Miri
-capture means that tool did not run; an empty `unsafe.txt` means the grep found
-no `unsafe` line or was not run, so run it after every applied revision.
+capture means that tool did not run. For unsafe captures, `capture-status.txt`
+is authoritative: `ran` with an empty introduced file means zero introduced
+lines was measured; `not_run` or `failed` means the capture is invalid. Stop as
+unverified on the latter states—never interpret them as zero and never run Miri
+or `IR-2` on them. The compiler-facts filter also forces the gate's
+`baseline_status` and `proposed_status` to `not_run` for an invalid capture, so
+IR-2's existing `undetermined` branch fires even if a caller mistakenly invokes
+it; top-level build statuses remain unchanged for diagnosis. Recapture after
+every applied revision.
+
+Capture is lexical, not a Rust parser: block comments, strings, macros and
+multiline constructs can misclassify lines, and unusual filenames need care.
+Those limitations stay visible in the report. Target-specific SIMD, inline
+assembly, FFI and unsupported targets are not granted a model-invented Miri
+exemption; required alternative evidence and its limits must be named.
 
 ### Compiler facts
 
@@ -191,7 +241,7 @@ Save the filter below verbatim as `<run_dir>/compiler-facts.jq` when the run
 directory is created, and run it after every capture:
 
 ```
-jq -n --rawfile baseline <run_dir>/baseline.jsonl --rawfile proposed <run_dir>/proposed.jsonl --rawfile unsafe_grep <run_dir>/unsafe.txt --rawfile miri_stacked <run_dir>/miri-stacked.txt --rawfile miri_tree <run_dir>/miri-tree.txt --rawfile record <run_dir>/experiments.jsonl '$ARGS.named' | jq -c -f <run_dir>/compiler-facts.jq > <run_dir>/facts.json
+jq -n --rawfile baseline <run_dir>/baseline.jsonl --rawfile proposed <run_dir>/proposed.jsonl --rawfile unsafe_grep <run_dir>/unsafe.txt --rawfile unsafe_introduced <run_dir>/unsafe-introduced.txt --rawfile capture_status <run_dir>/capture-status.txt --rawfile miri_stacked <run_dir>/miri-stacked.txt --rawfile miri_tree <run_dir>/miri-tree.txt --rawfile record <run_dir>/experiments.jsonl '$ARGS.named' | jq -c -f <run_dir>/compiler-facts.jq > <run_dir>/facts.json
 ```
 
 ```jq
@@ -218,6 +268,14 @@ def miri_overall($a; $b):
   elif $a == "passed" and $b == "passed" then "passed"
   elif $a == "not_run" and $b == "not_run" then "not_run"
   else "failed" end;
+def context_unsafe_lines: split("\n")
+  | map(select(length > 0 and (test("^([^:]+:)?[0-9]+:\\s*//") | not)));
+def introduced_unsafe_lines: split("\n")
+  | map(select(length > 0 and (test("^\\+\\s*//") | not)
+    and (test("^([^:]+:)?[0-9]+:\\s*//") | not)));
+def capture_state:
+  (split("\n") | map(select(length > 0)) | .[0] // "status=not_run")
+  | if . == "status=ran" then "ran" elif . == "status=failed" then "failed" else "not_run" end;
 (.baseline | records) as $b | (.proposed | records) as $p | (.record | records) as $r
 | if all($r | to_entries[]; .value.iteration == .key + 1 and (.value.confirmed | type) == "number")
   then . else error("experiment record out of sequence or without a confirmed count") end
@@ -226,6 +284,9 @@ def miri_overall($a; $b):
 | (if $ps == "ran" then $pd else $bd end) as $current
 | (.miri_stacked | miri_status) as $ms
 | (.miri_tree | miri_status) as $mt
+| (.unsafe_grep | context_unsafe_lines) as $context
+| (.unsafe_introduced | introduced_unsafe_lines) as $introduced
+| (.capture_status | capture_state) as $capture
 | [$bd[] | select(hard | not)] as $bl | [$pd[] | select(hard | not)] as $pl
 | {baseline_status:$bs, proposed_status:$ps,
    open_codes:($current | map(.code) | unique),
@@ -233,14 +294,20 @@ def miri_overall($a; $b):
    compile_errors:(if $ps == "ran" then [$pd[] | select(hard)] else [] end),
    new_lints:(if $ps == "ran" then $pl | beyond($bl | tally) else [] end),
    resolved_lints:(if $ps == "ran" then $bl | beyond($pl | tally) else [] end),
-   unsafe_lines:(.unsafe_grep | split("\n")
-     | map(select(length > 0 and (test("^([^:]+:)?[0-9]+:\\s*//") | not)))),
+   unsafe_capture:$capture,
+   unsafe_lines:$introduced,
+   unsafe_context_lines:$context,
    miri_stacked:$ms,
    miri_tree:$mt,
    miri:(miri_overall($ms; $mt))}
-| . + {gate:{baseline_status, proposed_status, open_codes, miri,
+| . + {gate:{baseline_status:(if $capture == "ran" then $bs else "not_run" end),
+   proposed_status:(if $capture == "ran" then $ps else "not_run" end),
+   open_codes, miri,
    compile_errors:(.compile_errors | length), new_lints:(.new_lints | length),
-   unsafe_lines:(.unsafe_lines | length),
+   unsafe_capture:$capture,
+   unsafe_lines:($introduced | length),
+   pre_existing_unsafe_lines:(if ($context | length) > ($introduced | length)
+     then ($context | length) - ($introduced | length) else 0 end),
    history:($r | map(.confirmed)), iteration:(($r | length) + 1)}}
 ```
 
@@ -249,10 +316,10 @@ def miri_overall($a; $b):
 - `baseline_status`, `proposed_status` — `ran`, `not_run` (the capture is empty or holds no build result), or `unexplained_failure` (the build failed and reported no diagnostic: a toolchain or dependency failure, not a finding).
 - `diagnostics`, `open_codes` — what is reported on the code as it now stands: the proposal's diagnostics once it has run, the baseline's before. With warnings denied every lint arrives at level `error`, so the filter tells compile errors from lints by code (`E` plus four digits, or no code at all), never by level.
 - `compile_errors`, `new_lints` (reported on the proposal more times than on the baseline, matched by code, file and message so that a moved line is not a new lint), `resolved_lints`.
-- `unsafe_lines` (comment lines dropped), `miri_stacked` and `miri_tree`
-  (`not_run`, `passed`, `ub`, or `failed` per memory model), and `miri` (the
-  aggregate: `passed` only when both models pass; `ub` if either reports UB;
-  `not_run` only when neither ran; otherwise `failed`).
+- `unsafe_capture` — `ran`, `not_run`, or `failed` from `capture-status.txt`.
+- `unsafe_lines` — proposal-introduced `unsafe` lines only (added comment lines dropped). This is the count IR-2 uses for Miri.
+- `unsafe_context_lines` — every current `unsafe` line in proposal-touched files, retained as context rather than as automatic findings. `gate.pre_existing_unsafe_lines` is the context count minus the introduced count, floored at zero; moved/edited lines are conservatively introduced.
+- `miri_stacked` and `miri_tree` (`not_run`, `passed`, `ub`, or `failed` per memory model), and `miri` (the aggregate: `passed` only when both models pass; `ub` if either reports UB; `not_run` only when neither ran; otherwise `failed`).
 - `gate` — the statuses, the codes, the counts of the lists above, and `history` and `iteration` read from the experiment record. This object is what the two gates take. The filter refuses a record whose lines are out of sequence or lack a `confirmed` count.
 
 ## Gates
@@ -287,7 +354,7 @@ Type no count, status or code into an env.
 (begin (define codes-of (lambda (rows) (if (is_null rows) (list) (append (assoc! "diagnostic_codes" (car rows)) (codes-of (cdr rows)))))) (define without (lambda (xs ys) (if (is_null xs) (list) (if (member (car xs) ys) (without (cdr xs) ys) (cons (car xs) (without (cdr xs) ys)))))) (define confirmed-in (lambda (rows codes) (if (is_null rows) 0 (+ (if (and (not (is_null (assoc! "diagnostic_codes" (car rows)))) (is_null (without (assoc! "diagnostic_codes" (car rows)) codes))) 1 0) (confirmed-in (cdr rows) codes))))) (define open-in (lambda (rows) (if (is_null rows) (list) (if (member (assoc! "status" (car rows)) (list "fixed" "justified")) (open-in (cdr rows)) (cons (assoc! "guideline" (car rows)) (open-in (cdr rows))))))) (let ((open (assoc! "open_codes" gate)) (findings (append gaps edge_cases)) (history (assoc! "history" gate)) (iteration (assoc! "iteration" gate)) (miri (assoc! "miri" gate)) (has-unsafe (> (assoc! "unsafe_lines" gate) 0))) (let ((confirmed (confirmed-in findings open)) (unsupported (without (codes-of findings) open)) (open-guidelines (open-in guideline_violations))) (let ((series (append history (list confirmed))) (reasons (append (if (> (assoc! "compile_errors" gate) 0) (list "compile_errors") (list)) (if (> (assoc! "new_lints" gate) 0) (list "new_lints") (list)) (if (= (length reference_results) 0) (list "references_not_examined") (list)) (if (is_null open-guidelines) (list) (list "guideline_open")) (if (and has-unsafe (string= miri "ub")) (list "miri_ub") (list)) (if (and has-unsafe (not (string= miri "passed")) (not (string= miri "ub"))) (list "miri_not_passed") (list))))) (let ((n (length series))) (list (list "verdict" (cond ((> iteration 3) "stop_bound") ((or (not (string= (assoc! "baseline_status" gate) "ran")) (not (string= (assoc! "proposed_status" gate) "ran"))) "undetermined") ((and (not (is_null reasons)) (>= iteration 3)) "stop_bound") ((not (is_null reasons)) "continue") ((and (>= n 3) (< (* (- (nth (- n 2) series) (nth (- n 3) series)) (- (nth (- n 1) series) (nth (- n 2) series))) 0)) "oscillating") (t "converged"))) (list "reasons" reasons) (list "iteration" iteration) (list "confirmed" confirmed) (list "unsupported_citations" unsupported) (list "open_guidelines" open-guidelines) (list "notes" (list))))))))
 ```
 
-- env: `{ "gate": <facts.json's gate>, "gaps": <challenge output>, "edge_cases": <challenge output>, "guideline_violations": <design output>, "reference_results": <the list passed to the challenge render> }`
+- env: `{ "gate": <facts.json's gate>, "gaps": <challenge output>, "edge_cases": <challenge output>, "guideline_violations": <design + challenge outputs>, "reference_results": <the list passed to the challenge render> }`
 - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
   ```lisp-receipts
   {"gate":"IR-2","case":"converged","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_lines":0,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"converged","reasons":[],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
@@ -315,6 +382,12 @@ Type no count, status or code into an env.
   {"gate":"IR-2","case":"unsafe-not-run","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_lines":1,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"continue","reasons":["miri_not_passed"],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
   {"gate":"IR-2","case":"unsafe-failed","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"failed","compile_errors":0,"new_lints":0,"unsafe_lines":1,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"continue","reasons":["miri_not_passed"],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
   {"gate":"IR-2","case":"unsafe-passed","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"passed","compile_errors":0,"new_lints":0,"unsafe_lines":1,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"converged","reasons":[],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
+  {"gate":"IR-2","case":"rustdoc-only-preexisting-unsafe","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_capture":"ran","unsafe_lines":0,"pre_existing_unsafe_lines":3,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"converged","reasons":[],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
+  {"gate":"IR-2","case":"changed-unsafe-context-open","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_capture":"ran","unsafe_lines":0,"pre_existing_unsafe_lines":1,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[{"guideline":"unsafe_context:ownership","status":"open"}],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"continue","reasons":["guideline_open"],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":["unsafe_context:ownership"],"notes":[]}}
+  {"gate":"IR-2","case":"changed-unsafe-context-justified","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_capture":"ran","unsafe_lines":0,"pre_existing_unsafe_lines":1,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[{"guideline":"unsafe_context:ownership","status":"justified"}],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"converged","reasons":[],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
+  {"gate":"IR-2","case":"introduced-unsafe-with-preexisting-context","env":{"gate":{"baseline_status":"ran","proposed_status":"ran","open_codes":[],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_capture":"ran","unsafe_lines":1,"pre_existing_unsafe_lines":2,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"continue","reasons":["miri_not_passed"],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
+  {"gate":"IR-2","case":"unsafe-capture-not-run","env":{"gate":{"baseline_status":"not_run","proposed_status":"not_run","open_codes":[],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_capture":"not_run","unsafe_lines":0,"pre_existing_unsafe_lines":0,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"undetermined","reasons":[],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
+  {"gate":"IR-2","case":"unsafe-capture-failed","env":{"gate":{"baseline_status":"not_run","proposed_status":"not_run","open_codes":[],"miri":"not_run","compile_errors":0,"new_lints":0,"unsafe_capture":"failed","unsafe_lines":0,"pre_existing_unsafe_lines":0,"history":[],"iteration":1},"gaps":[],"edge_cases":[],"guideline_violations":[],"reference_results":["Found 3 references to `Queue`"]},"expected":{"verdict":"undetermined","reasons":[],"iteration":1,"confirmed":0,"unsupported_citations":[],"open_guidelines":[],"notes":[]}}
   ```
 - Run it after every challenge. `verdict`, in the form's clause order:
   - `stop_bound` — this would be a fourth iteration, or it is the third and `reasons` is not empty. Stop; report the reasons to the operator.
@@ -323,11 +396,25 @@ Type no count, status or code into an env.
   - `oscillating` — the confirmed-finding count went up then down, or down then up, across the last three iterations. Goes to the operator rather than looping.
   - `converged`.
 - `confirmed` counts the gaps and edge cases whose cited codes are all in `open_codes`; a finding with an empty citation list is unconfirmed. `unsupported_citations` lists cited codes the compiler did not report: those findings are unconfirmed, and the report says so.
-- `notes` is retained as an empty compatibility field. A converged verdict with
-  `unsafe` lines now requires `miri` to be `passed`, which the compiler-facts
-  filter emits only when both memory models pass. `miri_not_passed` and
-  `miri_ub` block convergence instead of producing an `unsafe_not_miri_checked`
-  note.
+- `notes` is retained as an empty compatibility field. `gate.unsafe_lines` now
+  counts only proposal-introduced `unsafe`; a converged verdict with introduced
+  lines requires `miri` to be `passed`, which the compiler-facts filter emits
+  only when both memory models pass. `miri_not_passed` and `miri_ub` block
+  convergence instead of producing an `unsafe_not_miri_checked` note.
+- `gate.pre_existing_unsafe_lines` never independently triggers Miri or deep
+  review. When the diff or references show changed callers, ownership,
+  threading, layout, re-entrancy, target architecture or other safety
+  invariants, the challenge adds an `unsafe_context:*` guideline row. `open`
+  blocks through the existing `guideline_open` reason; `justified` requires
+  inspected evidence and limitations in `reasoning`. No relevant context change
+  means no row and no review solely because old `unsafe` exists.
+- If `gate.unsafe_capture` is not `ran`, stop as unverified before Miri or
+  `IR-2`. Independently, compiler facts forces the gate's build statuses to
+  `not_run` for that input, so the existing `undetermined` branch also fires on
+  accidental invocation; never hand-edit a gate env to bypass it. The gate checks
+  declaration shape, not whether the model found every changed invariant or
+  whether the code is safe. Target-specific SIMD/FFI limitations and alternative
+  evidence remain explicit; no model-granted exemption exists.
 - The gate checks that a `find_references` output was passed, not what it says, and that a guideline row is marked `fixed` or `justified`, not whether the justification is sound. Those remain judgment.
 
 ## Experiment record
@@ -371,16 +458,17 @@ the skill folder.
 ### idiomatic-rust-challenge
 
 1. **Apply the proposal to the crate** with `edit_file`, so the compiler can see it. Applying edits the working tree: do it when the request is to make the change. When the request is for a design only, do not apply — `IR-2` then returns `undetermined`, and the design is delivered as unverified with the offer to apply it.
-2. If preflight found the LSP tools unavailable, do not run this step and do not claim convergence: report `lsp_tools_unavailable` / `unverified` with `reference_results: []`. Otherwise issue together, since none reads another's result: the clippy capture into `proposed.jsonl`, **`find_references`** on each type being changed (pass each output as returned in `reference_results`), and the `unsafe` grep. Then, if `unsafe.txt` is not empty, run Miri under both memory models and record both:
+2. If preflight found the LSP tools unavailable, do not run this step and do not claim convergence: report `lsp_tools_unavailable` / `unverified` with `reference_results: []`. Otherwise issue together, since none reads another's result: the clippy capture into `proposed.jsonl`, **`find_references`** on each type being changed (pass each output as returned in `reference_results`), and the pathspec-scoped unsafe captures. If `capture-status.txt` is not `ran`, stop as unverified; do not run Miri or `IR-2`. If `unsafe-introduced.txt` is not empty, run Miri under both memory models and record both:
 
    - `cargo +nightly miri test -p <crate>` (Stacked Borrows, default)
    - `MIRIFLAGS="-Zmiri-tree-borrows" cargo +nightly miri test -p <crate>`
 
    For allocation-free unsafe cores, add a bounded Kani harness. For FFI-heavy
    code, consider `cargo-careful`. A single Miri configuration is not sufficient
-   evidence for an `unsafe` design. Then run the **Compiler facts** filter.
-   Never substitute grep output for `find_references` output.
-3. Render `idiomatic-rust/idiomatic-rust-challenge` with the new `facts.json` and execute it: find the gaps where the design fails the original problem, misses scenarios or leaves state transitions unhandled, citing specific types or functions and the diagnostic codes that confirm them; test edge cases for each type (empty inputs, maximum values, concurrent access, errors at each step, mid-operation shutdown); challenge the proposal's claims of correctness, performance and safety with counterexamples; connect the design to std types, popular crates, RFCs and API guidelines; produce a refinement directive for each gap or edge case.
+   evidence for introduced `unsafe`. Pre-existing lines in `unsafe.txt` do not
+   independently trigger Miri or deep review. Then run the **Compiler facts**
+   filter. Never substitute grep output for `find_references` output.
+3. Render `idiomatic-rust/idiomatic-rust-challenge` with the new `facts.json` and execute it: find the gaps where the design fails the original problem, misses scenarios or leaves state transitions unhandled, citing specific types or functions and the diagnostic codes that confirm them; test edge cases for each type (empty inputs, maximum values, concurrent access, errors at each step, mid-operation shutdown); challenge the proposal's claims of correctness, performance and safety with counterexamples; connect the design to std types, popular crates, RFCs and API guidelines; produce a refinement directive for each gap or edge case. For pre-existing `unsafe`, inspect the diff and references for changed callers, ownership, threading, layout, re-entrancy, target architecture or other safety invariants. Add an `unsafe_context:*` row to `guideline_violations` only when such context changed: `open` until inspected, then `justified` with evidence and limitations in `reasoning`. Age is not justification, and the declaration is not a semantic safety proof.
 4. Run `IR-2`, then append the experiment record.
 5. If the run ends on anything but `converged` with `compile_errors` among the reasons, the tree must not be left broken: undo your own edits with `edit_file` and say so in the report.
 
@@ -483,8 +571,8 @@ each template's `[inference]` contract:
 The tests evaluate the forms and the filter authored in this file, and render
 the templates:
 
-- `bash kask/scripts/check-skill-lisp-forms.sh` — `IR-1` and `IR-2` through the `lisp-receipts` blocks beside the forms (the receipts carry the cases, the SKILL.md owns them, per the 2026-09-30 ruling): a passing inquiry, an uncited diagnostic code, no invariants, no baseline; a converged proposal, each `continue` reason alone, a finding citing an unmeasured code, an empty citation list, the third-iteration stop, the iteration-four stop, an uncompiled proposal, a tail oscillation, and `unsafe` with and without a Miri result.
-- `bash kask/scripts/cargo-test-nonzero.sh -p agent --lib idiomatic_rust_` — the **Compiler facts** filter over cargo JSON records (a clean build, lints, a type error, a build that fails with no diagnostic, non-JSON lines mixed in, a lint present in both captures, the experiment-record sequence, the three Miri outcomes), and the three templates in their not-run, clean and reported states.
+- `bash kask/scripts/check-skill-lisp-forms.sh` — `IR-1` and `IR-2` through the `lisp-receipts` blocks beside the forms (the receipts carry the cases, the SKILL.md owns them, per the 2026-09-30 ruling): a passing inquiry, an uncited diagnostic code, no invariants, no baseline; a converged proposal, each `continue` reason alone, a finding citing an unmeasured code, an empty citation list, the third-iteration stop, the iteration-four stop, an uncompiled proposal, a tail oscillation, `unsafe` with and without a Miri result, rustdoc-only pre-existing `unsafe`, opened and justified changed-context review, and introduced `unsafe` beside pre-existing context. Invalid capture status stops before Miri; compiler facts forces the gate build statuses to `not_run`, and the invalid-capture receipts expect `undetermined`.
+- `bash kask/scripts/cargo-test-nonzero.sh -p agent --lib idiomatic_rust_` — the **Compiler facts** filter over cargo JSON records (a clean build, lints, a type error, a build that fails with no diagnostic, non-JSON lines mixed in, a lint present in both captures, the experiment-record sequence, the three Miri outcomes), introduced versus pre-existing unsafe counts, capture states, and the three templates in their not-run, clean and reported states.
 - `bash kask/scripts/check-rust-skill-examples.sh` — compiles the Rust patterns this skill teaches from `kask/scripts/rust-skill-examples.json` in a temporary crate, and fails if an example's anchor text has drifted out of the skill or templates. The skill's examples are inline fragments, not fenced blocks, so the harness is curated and drift-checked rather than extracted.
 - Behavioral eval cases live outside the git tree at `~/Documents/zk-data/skills/idiomatic-rust/eval-cases/`; run artifacts and experiment records live under `~/Documents/zk-data/experiments/`. They are experiment instruments, not skill-folder content. The first controlled run (experiment `exp_f4bcf33b2326499787c38476a5de3bef`, 18 runs, 2026-12-06) found: no-skill baseline 0.80 selection / 0.70 held-out; current skill 1.00 / 1.00; a revised challenger 1.00 / 0.95 at higher token cost. The challenger was rejected. The library case is a ceiling smoke test; `compile-clean-bugs` and `compile-clean-bugs-2` are the regression cases for the bug-class guidance.
 
@@ -499,4 +587,5 @@ its result is evidence about one task, not proof of general design quality.
 - The gates read the saved facts and the templates' outputs as returned. Never type a count, a status or a diagnostic code into an env.
 - Without the compiler the skill still produces a design, labelled for what it is: `IR-1` returns `ungrounded` and `IR-2` returns `undetermined`, and the report says the design is unverified.
 - Without the LSP tools the same applies: stop at preflight with `lsp_tools_unavailable`, leave `code_actions` and `reference_results` empty, and report `unverified`. Never substitute another tool's output.
+- Unsafe capture is pathspec-scoped and fail-closed. Introduced lines drive Miri; pre-existing lines drive review only when safety context changed. Age, unchanged text, and a model's say-so are not safety evidence.
 - Run artifacts live in the run directory, never in the skill folder.

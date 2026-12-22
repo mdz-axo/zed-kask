@@ -13,14 +13,12 @@ use serde::{Deserialize, Serialize};
 use crate::published::MatchType;
 #[cfg(test)]
 use crate::sepio;
-#[cfg(test)]
-use crate::sumo;
-use crate::{derived, published};
+use crate::{derived, published, sumo};
 
 /// Protocol stamped on records classified through the published term resolver.
-/// v2 (2026-09-27): resolution walks the full published SUMO and schema.org
-/// vocabularies, so v1 records no longer reconcile and are re-tagged.
-pub const TERM_RESOLUTION_PROTOCOL: &str = "published-term-resolution-v2";
+/// v3 (2026-12-21): unmatched terms use SUMO's published upper fallback, so v2
+/// records no longer reconcile and are re-tagged.
+pub const TERM_RESOLUTION_PROTOCOL: &str = "published-term-resolution-v3";
 
 /// One published or recorded sense of a term.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -48,13 +46,13 @@ pub struct TermSense {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct TermResolution {
     /// Ladder rung: domain_supplement, derived, upper, general_vocabulary,
-    /// state_axis, or core.
+    /// or state_axis. Tool-level failures use `error`.
     pub tier: String,
     /// Candidate term supplied by the caller, trimmed but otherwise preserved.
     pub term: String,
     /// Vocabulary that publishes the canonical concept.
     pub namespace: String,
-    /// Published concept URI, derived term, or the 5W1H core anchor.
+    /// Published concept URI or derived term.
     pub concept: String,
     /// How the primary sense matched the input term.
     pub match_type: MatchType,
@@ -69,7 +67,7 @@ pub struct TermResolution {
     /// for derived rung resolutions; published senses leave this absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub constituents: Option<Vec<String>>,
-    /// Ruling path when resolution reaches the coarse core rung.
+    /// Ruling path when resolution reaches the coarse upper fallback.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     /// The chosen vocabulary's own definition of the concept (for a derived
@@ -91,14 +89,33 @@ pub struct TermResolution {
 }
 
 impl TermResolution {
-    /// The guaranteed final rung, with the ruling path.
-    pub fn core(term: &str, note: String) -> Self {
+    /// The coarse published upper fallback, with the ruling path.
+    pub fn upper_fallback(term: &str, note: String) -> Self {
         Self {
-            tier: "core".to_string(),
+            tier: "upper".to_string(),
             term: term.to_string(),
-            namespace: "core".to_string(),
-            concept: "5w1h_core".to_string(),
-            match_type: MatchType::CoreFallback,
+            namespace: "SUMO".to_string(),
+            concept: sumo::ENTITY.to_string(),
+            match_type: MatchType::UpperFallback,
+            identity: None,
+            authority: None,
+            constituents: None,
+            note: Some(note),
+            definition: None,
+            status: None,
+            source: None,
+            alternatives: Vec::new(),
+        }
+    }
+
+    /// A tool-level failure, explicitly outside term resolution.
+    pub fn error(note: String) -> Self {
+        Self {
+            tier: "error".to_string(),
+            term: String::new(),
+            namespace: "error".to_string(),
+            concept: "error".to_string(),
+            match_type: MatchType::NotApplicable,
             identity: None,
             authority: None,
             constituents: None,
@@ -204,7 +221,7 @@ fn published_senses(tier: &str, namespace: &str, term: &str) -> Vec<Sense> {
 }
 
 /// Walk the fallback ladder. A false specific anchor is worse than the
-/// real but coarse 5W1H ground, so matching is exact plus one bounded
+/// real but coarse SUMO upper fallback, so matching is exact plus one bounded
 /// deterministic normalisation (word-order reversal) — never fuzzy or
 /// statistical. The first sense in ladder order is the resolution; every
 /// other sense found is listed in `alternatives`.
@@ -237,14 +254,14 @@ pub fn resolve_term(term: &str) -> TermResolution {
     senses.retain(|found| seen.insert(found.sense.concept.clone()));
     let mut senses = senses.into_iter();
     let Some(primary) = senses.next() else {
-        return TermResolution::core(
+        return TermResolution::upper_fallback(
             trimmed,
-            "No published or derived concept matched. Anchored on the 5W1H \
-             interrogative ground — a real but coarse anchor. Request a ruling from \
-             the operator to improve it: the ruling is recorded in the derived \
-             registry (hkask-bridge-ontology/src/derived.rs) with its identity and \
-             authority, and the term resolves there ever after. Never assign the \
-             term a private definition in the meantime."
+            "No published or derived concept matched. Anchored on SUMO Entity as a \
+             coarse upper-ontology fallback. Request a ruling from the operator to \
+             improve it: the ruling is recorded in the derived registry \
+             (hkask-bridge-ontology/src/derived.rs) with its identity and authority, \
+             and the term resolves there ever after. Never assign the term a private \
+             definition in the meantime."
                 .to_string(),
         );
     };
@@ -311,7 +328,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolves_each_ladder_rung_and_always_terminates() {
+    fn resolves_each_ladder_rung_and_uses_the_upper_fallback() {
         for (term, tier, namespace, concept) in [
             ("corporation", "upper", "SUMO", sumo::CORPORATION),
             ("assertion", "domain_supplement", "SEPIO", sepio::ASSERTION),
@@ -319,7 +336,7 @@ mod tests {
             ("State", "domain_supplement", "OMC", "omc:State"),
             ("net margin", "derived", "derived", "net_margin"),
             // The derived rung accepts its own namespace-qualified form;
-            // the prefix must not fall through to the coarse core rung.
+            // the prefix must not fall through to the coarse upper fallback.
             ("derived:net_margin", "derived", "derived", "net_margin"),
             (
                 "derived:cybernetic_feedback_loop",
@@ -340,7 +357,7 @@ mod tests {
                 "software_modularity",
             ),
             ("quantity", "upper", "SUMO", "sumo:Quantity"),
-            ("zephyr coefficient", "core", "core", "5w1h_core"),
+            ("zephyr coefficient", "upper", "SUMO", sumo::ENTITY),
             (
                 "instruction-tuned embedding",
                 "derived",
@@ -348,8 +365,8 @@ mod tests {
                 "instruction_tuned_embedding",
             ),
             // Accepted alias loss (stopgap retired 2026-09-20): the derived
-            // aliases died with the entry; core ground, never a false pin.
-            ("cmp term structure", "core", "core", "5w1h_core"),
+            // aliases died with the entry; upper fallback, never a false pin.
+            ("cmp term structure", "upper", "SUMO", sumo::ENTITY),
         ] {
             let resolved = resolve_term(term);
             assert_eq!(resolved.tier, tier, "{term}: {resolved:?}");
@@ -588,7 +605,8 @@ mod tests {
         ] {
             let resolved = resolve_term(constituent);
             assert_ne!(
-                resolved.tier, "core",
+                resolved.match_type,
+                MatchType::UpperFallback,
                 "{constituent} (constituent of a 2026-10-13 ruling): {resolved:?}"
             );
         }
@@ -727,12 +745,11 @@ mod tests {
         );
         assert_eq!(
             canonical.ontology_tags["sumo"],
-            ["sumo:Corporation", "sumo:Quantity"]
+            ["sumo:Corporation", "sumo:Quantity", sumo::ENTITY]
         );
-        assert_eq!(canonical.ontology_tags["core"], ["5w1h_core"]);
         assert_eq!(
             canonical.concepts,
-            ["sumo:Corporation", "sumo:Quantity", "5w1h_core"]
+            ["sumo:Corporation", "sumo:Quantity", sumo::ENTITY]
         );
     }
 
@@ -943,10 +960,10 @@ mod tests {
         assert_eq!(resolved.match_type, MatchType::ExactAlias);
         assert_eq!(resolved.concept, "net_margin");
 
-        // Core fallback
+        // Coarse upper fallback
         let resolved = resolve_term("zephyr coefficient");
-        assert_eq!(resolved.tier, "core");
-        assert_eq!(resolved.match_type, MatchType::CoreFallback);
+        assert_eq!(resolved.tier, "upper");
+        assert_eq!(resolved.match_type, MatchType::UpperFallback);
     }
 
     /// expect: Alternatives also carry their match_type, so the caller can
@@ -964,9 +981,8 @@ mod tests {
         }
     }
 
-    /// expect: The match_type vocabulary is closed — only the eight defined
-    /// values ever appear (five exact/core from Phase 1, three normalized
-    /// from Phase 2).
+    /// expect: The match_type vocabulary is closed — only the defined values
+    /// ever appear.
     #[test]
     fn match_type_uses_closed_vocabulary() {
         const VALID: &[&str] = &[
@@ -977,7 +993,8 @@ mod tests {
             "normalized_name",
             "normalized_label",
             "normalized_alias",
-            "core_fallback",
+            "upper_fallback",
+            "not_applicable",
         ];
         for term in [
             "sumo:Game",
@@ -1053,13 +1070,15 @@ mod tests {
     }
 
     /// expect: The ladder does not singularise — deliberately coarse terms
-    /// stay coarse. "consequences" and "rules" must not resolve above core.
+    /// stay on the upper fallback. "consequences" and "rules" must not gain
+    /// a more specific anchor.
     #[test]
     fn ladder_preserves_deliberately_coarse_terms() {
         for term in ["consequences", "rules"] {
             let resolved = resolve_term(term);
             assert_eq!(
-                resolved.tier, "core",
+                resolved.match_type,
+                MatchType::UpperFallback,
                 "{term} must stay coarse — singularisation must not fire: {resolved:?}"
             );
         }

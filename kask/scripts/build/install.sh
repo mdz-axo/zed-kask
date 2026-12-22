@@ -592,21 +592,22 @@ install_binaries() {
 
     # Stamp build provenance beside the installed binaries so live debugging
     # can tell which commit, upstream base, and profile produced $BIN_DIR.
-    if [ "$HKASK_BINARY_MODE" = "true" ] && [ -f "$workspace_root/.zed-kask-build-info" ]; then
-        cp "$workspace_root/.zed-kask-build-info" "$BIN_DIR/.zed-kask-build-info"
-        return 0
-    fi
     local git_sha upstream_base build_ver
-    git_sha=$(git -C "$workspace_root" rev-parse --short HEAD 2>/dev/null || echo "unknown")
-    upstream_base=$(git -C "$workspace_root" merge-base HEAD upstream/main 2>/dev/null | cut -c1-10 || echo "unknown")
-    build_ver=$(awk -F'"' '/^version *=* "/{print $2; exit}' "$workspace_root/Cargo.toml" 2>/dev/null || echo "unknown")
-    cat > "$BIN_DIR/.zed-kask-build-info" <<EOF
+    if [ "$HKASK_BINARY_MODE" = "true" ] && [ -f "$workspace_root/.zed-kask-build-info" ]; then
+        cp "$workspace_root/.zed-kask-build-info" "$BIN_DIR/.zed-kask-build-info" || return 1
+    else
+        git_sha=$(git -C "$workspace_root" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+        upstream_base=$(git -C "$workspace_root" merge-base HEAD upstream/main 2>/dev/null | cut -c1-10 || echo "unknown")
+        build_ver=$(awk -F'"' '/^version *=* "/{print $2; exit}' "$workspace_root/Cargo.toml" 2>/dev/null || echo "unknown")
+        cat > "$BIN_DIR/.zed-kask-build-info" <<EOF
 commit=$git_sha
 upstream_base=$upstream_base
 version=$build_ver
 profile=${HKASK_BUILD_TYPE:-release}
 built_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
+    fi
+    record_installed_binaries
 }
 
 # release_channel — the release channel the source tree carries
@@ -1020,9 +1021,11 @@ Options:
                         (also provisioned by normal installation) into HKASK_ARDIA_ENGINE_DIR or
                         ~/.cache/zed-kask/ardia-engine. No sudo.
     --ardia-cli         Download, verify, and stage only Ardia's official Command Line
-                        plugin in the embedded profile for canonical installation at editor
-                        startup (also provisioned by normal installation). The ardia launcher
-                        must be on PATH. Settings approval and the MCP handshake remain NOT RUN.
+                        plugin and its default-enable request in the embedded profile for
+                        canonical activation at editor startup (also provisioned by normal
+                        installation). Restart the editor after staging. The ardia launcher
+                        must be on PATH. Canonical activation, program linking, and the MCP
+                        handshake are NOT RUN by the installer.
     --ardia-data-dir DIR Embedded Ardia profile directory (default: \$XDG_DATA_HOME/zed-kask/ardia-browser
                         or \$HOME/.local/share/zed-kask/ardia-browser). Relative values always resolve
                         under the default data root; with --user-data-dir, use an absolute profile here.
@@ -1084,8 +1087,8 @@ Examples:
     # Uninstall with config
     HKASK_REMOVE_CONFIG=true bash install.sh --uninstall
 
-    # Stage only Ardia's official Command Line plugin for canonical installation;
-    # Settings approval and the MCP handshake remain NOT RUN
+    # Stage only Ardia's official Command Line plugin and its default-enable request;
+    # restart the editor for canonical activation and program link; MCP handshake NOT RUN
     bash kask/scripts/build/install.sh --ardia-cli
 
 EOF

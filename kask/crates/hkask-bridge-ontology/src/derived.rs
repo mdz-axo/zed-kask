@@ -2278,7 +2278,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "reference_model",
         aliases: &["reference models", "conceptual reference model"],
         identity: "a named, published, implementation-independent model that provides a common basis for coordinating and describing design in a domain, against which existing practice is placed into perspective",
-        definition: "In the standards tradition a reference model is a published, named, abstract structure independent of any implementation — 'it does not intend to serve as an implementation specification' — that 'provides a common basis for the coordination of standards development... while allowing existing standards to be placed into perspective' (ISO/IEC 7498-1:1994, the OSI Basic Reference Model); the same form is instantiated by ISO/IEC 10746-2 | ITU-T X.902 (RM-ODP, a 'co-ordinating framework for the standardization of open distributed processing') and defined at term level by TOGAF ('a structure which allows the components of a system to be described in a consistent manner'), with the library-science lineage (FRBR -> IFLA LRM) extending it to published conceptual models that downstream rules cite and follow. In zed-kask it is the load-bearing convention that every capability, skill, doc and benchmark is anchored on a named published model cited and followed as design authority instead of a private definition: skills carry Reference-models sections, D-seams name their design-authority reference-model doc (DIVERGENCE.md D86), and the .rules forbid hand-deriving in-conversation what zk-ref-open already carries (sustainable-growth-rate.md, expectations-investing.md). The zk-ref-open corpus instantiates the license-compliant provenance form — Reference model origin plus Stands in for — where an operator-authorized, own-words definitional commentary stands in for the origin work in publisher rights. The enforced negative poles: a surface with no external model must declare that rather than invent one; never fabricate a reference model citation (when a domain term also needs semantic tagging, its ontological anchor via onto_anchor is a separate layer from the reference model, and a coarse 5w1h-core ontology anchor requires its own operator ruling); and a labeled-but-unfollowed model is a false provenance claim. The nameable violation: citing a model the system does not follow.",
+        definition: "In the standards tradition a reference model is a published, named, abstract structure independent of any implementation — 'it does not intend to serve as an implementation specification' — that 'provides a common basis for the coordination of standards development... while allowing existing standards to be placed into perspective' (ISO/IEC 7498-1:1994, the OSI Basic Reference Model); the same form is instantiated by ISO/IEC 10746-2 | ITU-T X.902 (RM-ODP, a 'co-ordinating framework for the standardization of open distributed processing') and defined at term level by TOGAF ('a structure which allows the components of a system to be described in a consistent manner'), with the library-science lineage (FRBR -> IFLA LRM) extending it to published conceptual models that downstream rules cite and follow. In zed-kask it is the load-bearing convention that every capability, skill, doc and benchmark is anchored on a named published model cited and followed as design authority instead of a private definition: skills carry Reference-models sections, D-seams name their design-authority reference-model doc (DIVERGENCE.md D86), and the .rules forbid hand-deriving in-conversation what zk-ref-open already carries (sustainable-growth-rate.md, expectations-investing.md). The zk-ref-open corpus instantiates the license-compliant provenance form — Reference model origin plus Stands in for — where an operator-authorized, own-words definitional commentary stands in for the origin work in publisher rights. The enforced negative poles: a surface with no external model must declare that rather than invent one; never fabricate a reference model citation (when a domain term also needs semantic tagging, its ontological anchor via onto_anchor is a separate layer from the reference model, and a coarse upper-fallback ontology anchor requires its own operator ruling); and a labeled-but-unfollowed model is a false provenance claim. The nameable violation: citing a model the system does not follow.",
         constituents: &[
             "published model",
             "design authority",
@@ -2331,9 +2331,9 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "timeline",
         aliases: &["feed"],
         identity: "a named query and the events it returned, newest first — never a ranking",
-        definition: "The Nostr panel's event view: a named query and the events it returned, newest first, order unchanged by what is shown — a filter over which events appear, or a collapse of a client's records under an exact count, changes neither the order nor the set. 'Feed' is the same concept's alias; the review that proposed the rebuilt view (2026-11-13) found both words resolve only at the core rung, and the operator's ruling names the view 'Timeline'.",
+        definition: "The Nostr panel's event view: a named query and the events it returned, newest first, order unchanged by what is shown — a filter over which events appear, or a collapse of a client's records under an exact count, changes neither the order nor the set. 'Feed' is the same concept's alias; the review that proposed the rebuilt view (2026-11-13) found both words resolve only at the upper fallback rung, and the operator's ruling names the view 'Timeline'.",
         constituents: &["event"],
-        authority: "operator ruling 2026-11-14 (\"please proceed\", keeping 'Timeline' as the panel's word — the timeline review's §6.4 choice, core rung)",
+        authority: "operator ruling 2026-11-14 (\"please proceed\", keeping 'Timeline' as the panel's word — the timeline review's §6.4 choice, upper fallback rung)",
     },
     DerivedConcept {
         term: "relay_server",
@@ -2351,7 +2351,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "organizational cybernetics",
         ],
         identity: "the scientific study and design of control and communication in self-regulating systems through closed-loop feedback, requisite variety, and viable governance",
-        definition: "Norbert Wiener, Cybernetics: Or Control and Communication in the Animal and the Machine (1948), W. Ross Ashby, An Introduction to Cybernetics (1956), and Stafford Beer, Brain of the Firm (1972): the science of steering, communication, and closed-loop regulation across technical, biological, and organizational systems. Neither CSO 3.5 nor SUMO carries a root cybernetics concept, so the bare discipline term previously terminated on 5w1h_core even while its core operational laws (cybernetic_feedback_loop, requisite_variety, good_regulator_theorem, homeostasis, viable_system_model, and algedonic_signal) were anchored on this rung. The nameable violation is open-loop telemetry or blind retry labeled 'cybernetic' when any leg of sense -> compare against set point -> act -> re-sense, variety matching, or policy escalation is absent. In zed-kask it grounds hkask-regulation, the Curator regulator, and the pragmatic-cybernetics skill.",
+        definition: "Norbert Wiener, Cybernetics: Or Control and Communication in the Animal and the Machine (1948), W. Ross Ashby, An Introduction to Cybernetics (1956), and Stafford Beer, Brain of the Firm (1972): the science of steering, communication, and closed-loop regulation across technical, biological, and organizational systems. Neither CSO 3.5 nor SUMO carries a root cybernetics concept, so this derived ruling anchors the discipline and its core operational laws (cybernetic_feedback_loop, requisite_variety, good_regulator_theorem, homeostasis, viable_system_model, and algedonic_signal) on this rung. The nameable violation is open-loop telemetry or blind retry labeled 'cybernetic' when any leg of sense -> compare against set point -> act -> re-sense, variety matching, or policy escalation is absent. In zed-kask it grounds hkask-regulation, the Curator regulator, and the pragmatic-cybernetics skill.",
         constituents: &[
             "cybernetic_feedback_loop",
             "communication",
@@ -2533,7 +2533,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "narratology",
         aliases: &["narrative theory"],
         identity: "the systematic study of narrative structure, discourse ordering, focalization, voice, and storyworld elements across media",
-        definition: "Gerard Genette, Narrative Discourse: An Essay in Method (Cornell University Press, 1980, doi:10.2307/1770890), and Federico Pianzola et al., 'The GOLEM Ontology for Narrative and Fiction', Humanities 14(10):193 (2025, doi:10.3390/h14100193): the analytical discipline modeling how narratives organize events (order, duration, frequency), mood/focalization, voice, characters, and storyworlds. Bare 'narratology' previously fell to 5w1h_core; this derived ruling anchors it to published narratological theory and GOLEM v1.1.",
+        definition: "Gerard Genette, Narrative Discourse: An Essay in Method (Cornell University Press, 1980, doi:10.2307/1770890), and Federico Pianzola et al., 'The GOLEM Ontology for Narrative and Fiction', Humanities 14(10):193 (2025, doi:10.3390/h14100193): the analytical discipline modeling how narratives organize events (order, duration, frequency), mood/focalization, voice, characters, and storyworlds. This derived ruling anchors it to published narratological theory and GOLEM v1.1.",
         constituents: &["narrative", "character", "work"],
         authority: "operator ruling 2026-11-18 (co-composition research study); Genette, Narrative Discourse (1980), doi:10.2307/1770890; Pianzola et al., Humanities 14(10):193 (2025), doi:10.3390/h14100193",
     },
@@ -2541,7 +2541,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "storytelling",
         aliases: &["story craft", "narrative enactment"],
         identity: "the communicative enactment and sequencing of a narrative (derived:narrative) to produce cognitive and emotional effects for an audience",
-        definition: "Federico Pianzola et al., GOLEM Ontology for Narrative and Fiction v1.1 (2024, doi:10.5281/zenodo.14911396; Humanities 14(10):193, 2025): the practice of selecting, ordering (gc:G7_Narrative_Sequence), and presenting storyworld events, characters, social relationships, and settings for an audience. Bare 'storytelling' previously fell to 5w1h_core; this derived ruling links communicative enactment to GOLEM v1.1.",
+        definition: "Federico Pianzola et al., GOLEM Ontology for Narrative and Fiction v1.1 (2024, doi:10.5281/zenodo.14911396; Humanities 14(10):193, 2025): the practice of selecting, ordering (gc:G7_Narrative_Sequence), and presenting storyworld events, characters, social relationships, and settings for an audience. This derived ruling links communicative enactment to GOLEM v1.1.",
         constituents: &["narrative", "character", "writing"],
         authority: "operator ruling 2026-11-18 (co-composition research study); Pianzola et al., GOLEM Ontology v1.1, doi:10.5281/zenodo.14911396; Humanities 14(10):193 (2025), doi:10.3390/h14100193",
     },
@@ -2549,7 +2549,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "rhetoric",
         aliases: &["rhetorical structure", "discourse organization"],
         identity: "the functional organization of discourse relations and genre moves to persuade, explain, or guide reader inference",
-        definition: "William C. Mann & Sandra A. Thompson, 'Rhetorical Structure Theory: Toward a functional theory of text organization', Text 8(3):243-281 (1988, doi:10.1515/text.1.1988.8.3.243), and John M. Swales, Genre Analysis (Cambridge University Press, 1990): coherence in written discourse arises from hierarchical nucleus-satellite relations (e.g., Evidence, Concession, Contrast, Elaboration) and conventionalized rhetorical moves. Bare 'rhetoric' previously fell to 5w1h_core.",
+        definition: "William C. Mann & Sandra A. Thompson, 'Rhetorical Structure Theory: Toward a functional theory of text organization', Text 8(3):243-281 (1988, doi:10.1515/text.1.1988.8.3.243), and John M. Swales, Genre Analysis (Cambridge University Press, 1990): coherence in written discourse arises from hierarchical nucleus-satellite relations (e.g., Evidence, Concession, Contrast, Elaboration) and conventionalized rhetorical moves.",
         constituents: &["writing", "document"],
         authority: "operator ruling 2026-11-18 (co-composition research study); Mann & Thompson, Text 8(3):243-281 (1988), doi:10.1515/text.1.1988.8.3.243; Swales, Genre Analysis (1990)",
     },
@@ -2557,7 +2557,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "prose",
         aliases: &["prose craft", "literary prose", "fictional prose"],
         identity: "continuous non-versified written discourse evaluated through linguistic style, syntactic cohesion, and mind style",
-        definition: "Geoffrey Leech & Mick Short, Style in Fiction: A Linguistic Introduction to English Fictional Prose (Routledge, 2007/2013, doi:10.4324/9781315835525-17), and Joseph M. Williams, Style: Toward Clarity and Grace (University of Chicago Press, 1990): written prose craft encompasses lexical choice, topic/stress syntactic cohesion, speech and thought presentation (including free indirect discourse), and character mind style. Bare 'prose' previously fell to 5w1h_core.",
+        definition: "Geoffrey Leech & Mick Short, Style in Fiction: A Linguistic Introduction to English Fictional Prose (Routledge, 2007/2013, doi:10.4324/9781315835525-17), and Joseph M. Williams, Style: Toward Clarity and Grace (University of Chicago Press, 1990): written prose craft encompasses lexical choice, topic/stress syntactic cohesion, speech and thought presentation (including free indirect discourse), and character mind style.",
         constituents: &["writing", "literature", "document"],
         authority: "operator ruling 2026-11-18 (co-composition research study); Leech & Short, Style in Fiction (2007/2013), doi:10.4324/9781315835525-17; Williams, Style: Toward Clarity and Grace (1990)",
     },
@@ -2565,7 +2565,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "plot",
         aliases: &["syuzhet", "narrative plot"],
         identity: "the discourse-level arrangement (syuzhet) of narrative units, distinct from chronological event order (fabula)",
-        definition: "Federico Pianzola et al., GOLEM Ontology for Narrative and Fiction v1.1 (2024, doi:10.5281/zenodo.14911396, gc:G7_Narrative_Sequence), and Gerard Genette, Narrative Discourse (1980, doi:10.2307/1770890): the authorial sequencing and presentation of narrative units (gc:G9_Narrative_Unit) to shape causality, suspense, and progression, explicitly distinguished from chronological fabula. Bare 'plot' previously fell to 5w1h_core.",
+        definition: "Federico Pianzola et al., GOLEM Ontology for Narrative and Fiction v1.1 (2024, doi:10.5281/zenodo.14911396, gc:G7_Narrative_Sequence), and Gerard Genette, Narrative Discourse (1980, doi:10.2307/1770890): the authorial sequencing and presentation of narrative units (gc:G9_Narrative_Unit) to shape causality, suspense, and progression, explicitly distinguished from chronological fabula.",
         constituents: &["narrative", "character", "work"],
         authority: "operator ruling 2026-11-18 (co-composition research study); Pianzola et al., GOLEM Ontology v1.1, doi:10.5281/zenodo.14911396; Genette, Narrative Discourse (1980), doi:10.2307/1770890",
     },
@@ -3497,7 +3497,7 @@ fn find_derived_by_normalized(
 /// alphanumerics only, separators and case folded away. The registry's own
 /// namespace prefix is accepted, so a namespace-qualified query
 /// (`derived:net_margin`) resolves exactly like the bare term instead of
-/// falling through to the coarse core rung.
+/// falling through to the coarse upper fallback rung.
 ///
 /// Returns the concept paired with how it matched: `ExactName` when the term
 /// field matched, `ExactAlias` when an alias matched.
@@ -3513,7 +3513,7 @@ pub fn resolve_derived_with_match_type(
 /// alphanumerics only, separators and case folded away. The registry's own
 /// namespace prefix is accepted, so a namespace-qualified query
 /// (`derived:net_margin`) resolves exactly like the bare term instead of
-/// falling through to the coarse core rung.
+/// falling through to the coarse upper fallback rung.
 ///
 /// Backward-compatible wrapper over [`resolve_derived_with_match_type`] that
 /// discards match provenance.
@@ -3672,8 +3672,9 @@ mod tests {
             for constituent in concept.constituents {
                 let resolved = crate::term_resolution::resolve_term(constituent);
                 assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} fell to coarse core: {resolved:?}"
+                    resolved.match_type,
+                    crate::published::MatchType::UpperFallback,
+                    "constituent {constituent:?} fell to coarse upper fallback: {resolved:?}"
                 );
             }
         }
@@ -3693,8 +3694,9 @@ mod tests {
             for constituent in concept.constituents {
                 let resolved = crate::term_resolution::resolve_term(constituent);
                 assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} fell to coarse core: {resolved:?}"
+                    resolved.match_type,
+                    crate::published::MatchType::UpperFallback,
+                    "constituent {constituent:?} fell to coarse upper fallback: {resolved:?}"
                 );
             }
         }
@@ -3763,7 +3765,7 @@ mod tests {
     }
 
     /// expect: [P5] The registry accepts its own namespace-qualified form.
-    /// A `derived:` prefix must not fall through to the coarse core rung.
+    /// A `derived:` prefix must not fall through to the coarse upper fallback rung.
     #[test]
     fn namespace_prefixed_terms_resolve() {
         for prefixed in [
@@ -3881,7 +3883,7 @@ mod tests {
     }
 
     /// expect: skill reference models resolve to the operator-named source,
-    /// not the coarse 5W1H core anchor.
+    /// not the coarse upper fallback anchor.
     #[test]
     fn forecasting_skill_reference_models_resolve_with_authority() {
         for (term, marker) in [
@@ -4000,8 +4002,8 @@ mod tests {
     }
 
     /// expect: [P8.3, B.5] The 2026-10-18 ontology-item-3 rulings resolve
-    /// with their published anchors and never fall back to the coarse 5W1H
-    /// core: the security-vulnerability singular maps to CSO 3.5's published
+    /// with their published anchors and specific derived identities: the
+    /// security-vulnerability singular maps to CSO 3.5's published
     /// plural topic, and software modularity is the project-authored
     /// composition over published CSO constituents (no CSO modularity topic
     /// exists — the composition is ours, recorded with provenance).
@@ -4060,7 +4062,7 @@ mod tests {
 
     /// expect: [P5] The 2026-10-19 embedding/ANN ruling resolves both terms
     /// as derived concepts citing their verified primary authorities, and
-    /// every constituent resolves above the coarse core anchor (a derived
+    /// every constituent resolves above the coarse upper fallback anchor (a derived
     /// entry never fabricates a constituent anchor).
     #[test]
     fn embedding_and_ann_rulings_resolve_with_published_authority() {
@@ -4117,7 +4119,7 @@ mod tests {
             "the ANN definition names the approximate-is-not-exact violation"
         );
         // Constituents resolve through the ladder themselves — above the
-        // coarse core anchor. (`index` is deliberately NOT a constituent:
+        // coarse upper fallback anchor. (`index` is deliberately NOT a constituent:
         // the only remaining `index` sense is SUMO's financial benchmark,
         // the FIBO data-structure sense having left the ladder.)
         for (constituent, expected_concept) in [
@@ -4135,8 +4137,9 @@ mod tests {
                 "{constituent}: {resolved:?}"
             );
             assert_ne!(
-                resolved.tier, "core",
-                "{constituent} must resolve above the coarse core anchor"
+                resolved.match_type,
+                crate::published::MatchType::UpperFallback,
+                "{constituent} must resolve above the coarse upper fallback anchor"
             );
         }
     }
@@ -4211,7 +4214,7 @@ mod tests {
     }
 
     /// expect: [P5] The 2026-12-21 measurement rulings resolve with authority
-    /// and with every constituent anchored above the coarse core rung.
+    /// and with every constituent anchored above the coarse upper fallback rung.
     #[test]
     fn measurement_rulings_resolve_with_authority() {
         for (query, expected_term, authority_marker) in [
@@ -4266,8 +4269,9 @@ mod tests {
                 "{constituent}: {resolved:?}"
             );
             assert_ne!(
-                resolved.tier, "core",
-                "{constituent} must resolve above the coarse core anchor"
+                resolved.match_type,
+                crate::published::MatchType::UpperFallback,
+                "{constituent} must resolve above the coarse upper fallback anchor"
             );
         }
     }
@@ -4287,7 +4291,7 @@ mod tests {
     }
 
     #[test]
-    fn listening_research_derived_concepts_resolve_above_core_with_authority() {
+    fn listening_research_derived_concepts_resolve_above_upper_fallback_with_authority() {
         for (query, expected_term) in [
             ("listening post", "listening_post"),
             ("trusted source", "trusted_source"),
@@ -4299,9 +4303,9 @@ mod tests {
             assert!(!concept.authority.is_empty());
             for constituent in concept.constituents {
                 assert_ne!(
-                    crate::term_resolution::resolve_term(constituent).tier,
-                    "core",
-                    "{expected_term} constituent {constituent} must resolve above core"
+                    crate::term_resolution::resolve_term(constituent).match_type,
+                    crate::published::MatchType::UpperFallback,
+                    "{expected_term} constituent {constituent} must resolve above the upper fallback"
                 );
             }
         }
@@ -4309,7 +4313,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 1 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_1_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4356,7 +4360,7 @@ mod tests {
 
     /// expect: [P5] The compaction-pipeline census rulings (2026-10-18)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn compaction_pipeline_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4398,7 +4402,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 2 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_2_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4437,7 +4441,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 3 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_3_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4504,7 +4508,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 4 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_4_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4573,7 +4577,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 5 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_5_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4631,7 +4635,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 6 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_6_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4686,7 +4690,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 7 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_7_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4737,7 +4741,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 8 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_8_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4793,7 +4797,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 9 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_9_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4852,7 +4856,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 10 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_10_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4897,7 +4901,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 11 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_11_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4930,7 +4934,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 12 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_12_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4963,7 +4967,7 @@ mod tests {
 
     /// expect: [P5] The Cohort 13 skill-corpus audit rulings (2026-10-14)
     /// resolve to their published authorities and never fall back to the
-    /// coarse 5W1H core anchor.
+    /// coarse upper fallback anchor.
     #[test]
     fn cohort_13_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -5119,9 +5123,9 @@ mod tests {
         );
     }
 
-    /// expect: [P5] The six goal-system anchor terms that previously fell to
-    /// 5w1h-core resolve as derived concepts under the 2026-11-02 resolution
-    /// directive, with published authority — and the expectations_gap
+    /// expect: [P5] The six goal-system anchor terms resolve as derived
+    /// concepts under the 2026-11-02 resolution directive, with published
+    /// authority — and the expectations_gap
     /// boundary pins survive the new singular entry.
     #[test]
     fn goal_system_anchor_terms_resolve_with_published_authority() {
@@ -5202,7 +5206,7 @@ mod tests {
     /// expect: [P5] The 2026-11-07 LLM-editing operator ruling (the
     /// direct-model-edit audit remediation) resolves the domain term and
     /// its aliases to the derived concept citing its published authorities,
-    /// never the coarse 5W1H core anchor.
+    /// never the coarse upper fallback anchor.
     #[test]
     fn llm_editing_ruling_resolves_with_authority() {
         for (term, marker) in [
@@ -5232,7 +5236,7 @@ mod tests {
     /// expect: [P5] The scenarios mcp-tool-review rulings (2026-11-13, SC-03)
     /// resolve on the derived rung with Tetlock & Gardner as authority:
     /// 'calibration curve' as an alias of forecast_calibration, and the
-    /// dragonfly-eye synthesis under its own entry — never the coarse core
+    /// dragonfly-eye synthesis under its own entry — never the coarse upper fallback
     /// anchor both carried before the ruling.
     #[test]
     fn scenarios_review_rulings_resolve_with_authority() {
@@ -5275,8 +5279,8 @@ mod tests {
     }
 
     /// expect: [P5] The hang-audit anchor rulings (accepted 2026-11-12)
-    /// resolve to the ISO/IEC 25010 published authority — never the coarse
-    /// 5W1H core anchor both terms carried before the ruling.
+    /// resolve to the ISO/IEC 25010 published authority with specific
+    /// derived identities.
     #[test]
     fn hang_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -5354,16 +5358,18 @@ mod tests {
             let resolved = crate::term_resolution::resolve_term(constituent);
             assert_eq!(resolved.concept, concept, "{constituent}: {resolved:?}");
             assert_ne!(
-                resolved.tier, "core",
-                "{constituent} resolves above the coarse core anchor"
+                resolved.match_type,
+                crate::published::MatchType::UpperFallback,
+                "{constituent} resolves above the coarse upper fallback anchor"
             );
         }
     }
 
     /// expect: [P5, P8.3] The 2026-11-18 cybernetics ruling resolves the root
     /// discipline term and its aliases on the derived rung with Wiener, Ashby,
-    /// and Beer as published authorities — never returning to 5w1h_core — and
-    /// every constituent resolves above the coarse core anchor.
+    /// and Beer as published authorities — never returning to the coarse
+    /// upper fallback — and
+    /// every constituent resolves above the coarse upper fallback anchor.
     #[test]
     fn cybernetics_ruling_resolves_with_published_authority() {
         for (term, marker) in [
@@ -5400,8 +5406,9 @@ mod tests {
                 "{constituent}: {resolved:?}"
             );
             assert_ne!(
-                resolved.tier, "core",
-                "{constituent} resolves above the coarse core anchor"
+                resolved.match_type,
+                crate::published::MatchType::UpperFallback,
+                "{constituent} resolves above the coarse upper fallback anchor"
             );
         }
     }
@@ -5410,9 +5417,9 @@ mod tests {
     /// promotions and their aliases resolve on the derived rung (via both
     /// `resolve_derived` and `term_resolution::resolve_term`) with the
     /// 2026-11-18 operator ruling and published primary sources, and every
-    /// constituent resolves above `tier == "core"`.
+    /// constituent resolves without the coarse upper fallback.
     #[test]
-    fn phase_b_audit_coarse_anchor_promotions_resolve_with_authority_and_non_core_constituents() {
+    fn phase_b_audit_coarse_anchor_promotions_resolve_with_authority_and_specific_constituents() {
         let cases: &[(&str, &[&str], &str)] = &[
             (
                 "threat_modeling",
@@ -5550,8 +5557,9 @@ mod tests {
             for constituent in concept.constituents {
                 let resolved = crate::term_resolution::resolve_term(constituent);
                 assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to coarse core: {resolved:?}"
+                    resolved.match_type,
+                    crate::published::MatchType::UpperFallback,
+                    "constituent {constituent:?} of {expected_term} fell to coarse upper fallback: {resolved:?}"
                 );
             }
         }
@@ -5581,7 +5589,8 @@ mod tests {
             for constituent in concept.constituents {
                 let resolved = crate::term_resolution::resolve_term(constituent);
                 assert_ne!(
-                    resolved.tier, "core",
+                    resolved.match_type,
+                    crate::published::MatchType::UpperFallback,
                     "constituent {constituent:?} of {expected_term} fell to core"
                 );
             }
@@ -5589,7 +5598,7 @@ mod tests {
     }
 
     #[test]
-    fn co_composition_rulings_resolve_above_core() {
+    fn co_composition_rulings_resolve_above_upper_fallback() {
         let cases: &[(&str, &[&str])] = &[
             (
                 "literary_composition",
@@ -5609,7 +5618,7 @@ mod tests {
     }
 
     #[test]
-    fn fish_papers_derived_concepts_resolve_above_core_with_authority() {
+    fn fish_papers_derived_concepts_resolve_above_upper_fallback_with_authority() {
         let cases: &[(&str, &[&str])] = &[
             (
                 "commitment",
@@ -5650,7 +5659,7 @@ mod tests {
     }
 
     #[test]
-    fn git_nostr_derived_concepts_resolve_above_core_with_authority() {
+    fn git_nostr_derived_concepts_resolve_above_upper_fallback_with_authority() {
         let cases: &[(&str, &[&str])] = &[
             (
                 "repository_identity",
@@ -5673,7 +5682,7 @@ mod tests {
     }
 
     #[test]
-    fn logic_ruling_2026_11_30_resolves_above_core_with_authority() {
+    fn logic_ruling_2026_11_30_resolves_above_upper_fallback_with_authority() {
         let cases: &[(&str, &[&str])] = &[
             ("deductive_logic", &["deductive logic", "deduction"]),
             (
@@ -5689,7 +5698,7 @@ mod tests {
     }
 
     #[test]
-    fn lot_ruling_2026_12_16_resolves_above_core_with_authority() {
+    fn lot_ruling_2026_12_16_resolves_above_upper_fallback_with_authority() {
         let cases: &[(&str, &[&str])] = &[
             ("language_of_thought", &["language of thought", "mentalese"]),
             (
@@ -5744,7 +5753,7 @@ mod tests {
     }
 
     #[test]
-    fn patterns_ruling_2026_12_01_resolves_above_core_with_authority() {
+    fn patterns_ruling_2026_12_01_resolves_above_upper_fallback_with_authority() {
         let cases: &[(&str, &[&str])] = &[
             (
                 "phase_transition",
@@ -5800,7 +5809,7 @@ mod tests {
     }
 
     #[test]
-    fn batch2_protocol_derived_concepts_resolve_above_core_with_authority() {
+    fn batch2_protocol_derived_concepts_resolve_above_upper_fallback_with_authority() {
         let cases: &[(&str, &[&str])] = &[
             (
                 "cashu",
@@ -5873,7 +5882,8 @@ mod tests {
         for term in ["hard coding", "cutoff", "fixed point"] {
             let resolved = crate::term_resolution::resolve_term(term);
             assert_eq!(
-                resolved.tier, "core",
+                resolved.match_type,
+                crate::published::MatchType::UpperFallback,
                 "{term} is an audit heuristic and must stay coarse, not privately canonicalized: {resolved:?}"
             );
         }
@@ -5881,7 +5891,7 @@ mod tests {
 
     /// expect: [P5, P8.3] The 2026-12-06 Rust-skill anchor rulings resolve on
     /// the derived rung with their published authorities, every constituent
-    /// resolves above `tier == "core"`, and the four methodological labels the
+    /// resolves without the coarse upper fallback, and the four methodological labels the
     /// operator left coarse stay coarse.
     #[test]
     fn rust_skill_anchor_rulings_resolve_as_ruled() {
@@ -5970,8 +5980,9 @@ mod tests {
             for constituent in concept.constituents {
                 let resolved = crate::term_resolution::resolve_term(constituent);
                 assert_ne!(
-                    resolved.tier, "core",
-                    "constituent {constituent:?} of {expected_term} fell to coarse core: {resolved:?}"
+                    resolved.match_type,
+                    crate::published::MatchType::UpperFallback,
+                    "constituent {constituent:?} of {expected_term} fell to coarse upper fallback: {resolved:?}"
                 );
             }
         }
@@ -5984,7 +5995,8 @@ mod tests {
         ] {
             let resolved = crate::term_resolution::resolve_term(term);
             assert_eq!(
-                resolved.tier, "core",
+                resolved.match_type,
+                crate::published::MatchType::UpperFallback,
                 "{term} has no published anchor and stays coarse by the 2026-12-06 ruling: {resolved:?}"
             );
         }
@@ -5993,7 +6005,7 @@ mod tests {
     /// expect: [P5] The 2026-12-10 operator ruling (the listen skill's anchor
     /// ruling, card 340197d4) resolves `thematic analysis` and its phase
     /// aliases to the derived entry with its published authority — never
-    /// the coarse 5W1H core anchor.
+    /// the coarse upper fallback anchor.
     #[test]
     fn thematic_analysis_ruling_resolves_with_published_authority() {
         let concept = resolve_derived("thematic analysis").expect("thematic analysis is defined");

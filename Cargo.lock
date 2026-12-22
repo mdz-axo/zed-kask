@@ -24513,6 +24513,7 @@ dependencies = [
  "gpui_platform",
  "log",
  "serde_json",
+ "smol",
  "zed",
 ]
 

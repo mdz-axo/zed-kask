@@ -1801,8 +1801,9 @@ EOF
         exit 1
     fi
 
-    # A launcher plus a pinned, layout-valid stage is artifact evidence, never a live MCP result.
-    rm -rf "$HKASK_ARDIA_DATA_DIR/ProgramsV3"
+    # A launcher plus a pinned stage is only artifact evidence. The matching
+    # default-enable request and canonical current program are distinct states.
+    rm -rf "$HKASK_ARDIA_DATA_DIR/ProgramsV3" "$HKASK_ARDIA_DATA_DIR/PluginsV3"
     mkdir -p "$fixture/package/cli/bin" "$fixture/package/cli/dist"
     cat > "$fixture/package/cli/plugin.json" <<'EOF'
 {"manifest":3,"id":"cli","name":"Command Line","version":"0.0.1","official":true,"alwaysOn":true,"main":"dist/main.js","capabilities":{"programs":true},"contributes":{"programs":[{"name":"ardia","path":"bin/ardia","claim":true}]}}
@@ -1814,12 +1815,49 @@ EOF
     export ARDIA_CLI_VERSION=0.0.1
     ARDIA_CLI_SHA256_LINUX_X64=$(sha256sum "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin.tar.gz" | awk '{print $1}')
     export ARDIA_CLI_SHA256_LINUX_X64
-    if ! verify_external_mcp_servers "fixture" >"$fixture/staged.log" 2>&1; then
-        fail "B26: pinned, layout-valid staged plugin was rejected"
+    if verify_external_mcp_servers "fixture" >"$fixture/stage-only.log" 2>&1; then
+        fail "B26: a stage without its default-enable request passed verification"
         exit 1
     fi
-    if ! grep -Fq 'handshake NOT RUN' "$fixture/staged.log"; then
-        fail "B26: staged plugin was presented as a live MCP connection"
+    if ! grep -Fq 'default-enable request' "$fixture/stage-only.log"; then
+        fail "B26: stage-only failure did not name the missing default-enable request"
+        exit 1
+    fi
+
+    printf '0.0.1\n' > "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin-enable"
+    if ! verify_external_mcp_servers "fixture" >"$fixture/staged.log" 2>&1; then
+        fail "B26: pinned stage plus default-enable request was rejected"
+        exit 1
+    fi
+    if ! grep -Fq 'restart the editor' "$fixture/staged.log" \
+        || ! grep -Fq 'handshake NOT RUN' "$fixture/staged.log"; then
+        fail "B26: staged request did not report restart-pending and an unrun handshake"
+        exit 1
+    fi
+
+    rm -f "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin.tar.gz" \
+        "$HKASK_ARDIA_DATA_DIR/.zed-kask-cli-plugin-enable"
+    mkdir -p "$HKASK_ARDIA_DATA_DIR/PluginsV3" \
+        "$HKASK_ARDIA_DATA_DIR/ProgramsV3/cli/0.0.1-fixture/bin"
+    jq -n --arg version "$ARDIA_CLI_VERSION" --arg pinned "$ARDIA_CLI_SHA256_LINUX_X64" \
+        '{version:1,plugins:{cli:{version:$version,sha256:$pinned,digest:"fixture"}}}' \
+        > "$HKASK_ARDIA_DATA_DIR/PluginsV3/official.json"
+    cp "$fixture/package/cli/bin/ardia" \
+        "$HKASK_ARDIA_DATA_DIR/ProgramsV3/cli/0.0.1-fixture/bin/ardia"
+    chmod 755 "$HKASK_ARDIA_DATA_DIR/ProgramsV3/cli/0.0.1-fixture/bin/ardia"
+    ln -s "0.0.1-fixture" "$HKASK_ARDIA_DATA_DIR/ProgramsV3/cli/current"
+    if ! verify_external_mcp_servers "fixture" >"$fixture/current.log" 2>&1; then
+        fail "B26: receipt-backed current program was rejected"
+        exit 1
+    fi
+    if ! grep -Fq 'receipt-backed current program artifact present' "$fixture/current.log" \
+        || ! grep -Fq 'handshake NOT RUN' "$fixture/current.log"; then
+        fail "B26: canonical current program was presented as a live MCP connection"
+        exit 1
+    fi
+    rm -f "$HKASK_ARDIA_DATA_DIR/PluginsV3/official.json"
+    if verify_external_mcp_servers "fixture" >"$fixture/no-receipt.log" 2>&1; then
+        fail "B26: an unreceipted current link passed canonical verification"
         exit 1
     fi
 )

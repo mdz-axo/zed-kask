@@ -3,8 +3,9 @@
 # These built-ins are launched by the same governed McpRuntime as the
 # workspace servers, but their executables are packaged outside this Cargo
 # workspace. Ardia's official Command Line plugin is pinned, checksum-verified,
-# and staged for Ardia's canonical install_official_archive path; Settings
-# approval and the MCP handshake are NOT RUN by the installer. Other external
-# executables are verified on PATH. Runtime arguments and the
+# and staged with a default-enable request for Ardia's canonical manager. Restart
+# the editor for activation and program linking; those steps and the MCP handshake
+# are NOT RUN by the installer. Other external executables are verified on PATH.
+# Runtime arguments and the
 # config allowlist remain canonical in kask/crates/kask_bridge/src/mcp_servers/catalog.rs.
 ardia

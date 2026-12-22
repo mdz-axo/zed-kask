@@ -224,7 +224,7 @@ Contents:
 - bin/zed-kask — the editor launcher (CLI-only modes run without the browser)
 - bin/libzed_ardia_host.so — matching Ardia-hosted editor; installation provisions the pinned engine
 - bin/hkask-mcp-* — the ${#mcp_servers[@]} workspace-built MCP servers
-- external MCP executables — ${#mcp_external_servers[@]} (ardia); launcher required on PATH, official Command Line plugin staged for canonical installation by the installer, not bundled, enabled, or executed by packaging; MCP handshake NOT RUN
+- external MCP executables — ${#mcp_external_servers[@]} (ardia); launcher required on PATH, official Command Line plugin staged with a default-enable request by the installer, not bundled or executed by packaging; restart the editor for canonical activation and program link; MCP handshake NOT RUN
 - THIRD-PARTY-LICENSES.md — generated dependency license attribution
 - kask/assets/icons — application icons
 - install.sh and kask/scripts/build/install.sh — install this extracted archive

@@ -12,7 +12,7 @@
 //! The non-descriptive entries are an audit trail for the 2026-12-04
 //! constituent-integrity triage: published synonyms, derived aliases, and
 //! newly added derived concepts. The gate in `derived.rs` verifies that
-//! their targets resolve above the coarse core.
+//! their targets resolve above the coarse upper fallback.
 
 /// The disposition of one constituent phrase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1762,13 +1762,13 @@ mod tests {
     /// The global constituent-integrity gate: a constituent may be coarse
     /// only when it is explicitly classified as descriptive prose. A phrase
     /// classified as a synonym, alias, or new derived concept must actually
-    /// resolve above core; an unclassified coarse constituent fails.
+    /// resolve above the upper fallback; an unclassified coarse constituent fails.
     #[test]
     fn every_coarse_constituent_is_explicitly_descriptive() {
         let mut failures = Vec::new();
         for concept in DERIVED_CONCEPTS {
             for constituent in concept.constituents {
-                if resolve_term(constituent).tier != "core" {
+                if resolve_term(constituent).match_type != crate::published::MatchType::UpperFallback {
                     continue;
                 }
                 match lookup(constituent) {
@@ -1814,9 +1814,9 @@ mod tests {
                     entry.phrase
                 ));
             }
-            if resolve_term(entry.phrase).tier != "core" {
+            if resolve_term(entry.phrase).match_type != crate::published::MatchType::UpperFallback {
                 failures.push(format!(
-                    "{} is descriptive but now resolves above core; remove its triage entry",
+                    "{} is descriptive but now resolves above the upper fallback; remove its triage entry",
                     entry.phrase
                 ));
             }
@@ -1828,7 +1828,7 @@ mod tests {
         );
     }
 
-    /// Every non-descriptive triage target must resolve above core, and the
+    /// Every non-descriptive triage target must resolve above the upper fallback, and the
     /// triage table must not contain duplicate phrases.
     #[test]
     fn triage_targets_resolve_and_phrases_are_unique() {

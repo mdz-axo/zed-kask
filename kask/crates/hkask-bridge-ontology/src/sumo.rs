@@ -8,11 +8,11 @@
 //! SUMO is the universal *upper* ontology that gives those axes a formal
 //! grounding when no domain supplement applies.
 //!
-//! SUMO is the 9th ontology in the bridge and the universal fallback for
-//! `select_ontology_anchor`: unknown domains that previously fell through to
-//! `OntologyAnchor::Core` (bare 5W1H) now route to SUMO when the domain hint
-//! suggests a real entity/process that deserves formal categorization beyond
-//! the interrogative ground.
+//! SUMO is the universal fallback for `select_ontology_anchor` and for term
+//! resolution when no published or derived sense matches. Unknown and empty
+//! domain hints route to SUMO for formal categorization; the no-match result is
+//! explicitly marked `upper_fallback` so callers can distinguish it from an
+//! exact SUMO resolution.
 //!
 //! Reference: <https://github.com/ontologyportal/sumo>
 //! Pease, A. (2010). Ontology: A Practical Guide. Articulate Software Press.

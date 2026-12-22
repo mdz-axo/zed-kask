@@ -94,9 +94,11 @@ impl OntologyGraph {
         for concept in derived::DERIVED_CONCEPTS {
             for constituent in concept.constituents {
                 let resolved = resolve_term(constituent);
-                // All unknown terms share the coarse 5W1H anchor. Joining
+                // All unmatched terms share the coarse upper fallback. Joining
                 // them as graph nodes would manufacture paths between them.
-                if resolved.tier == "core" || resolved.concept == concept.term {
+                if resolved.match_type == published::MatchType::UpperFallback
+                    || resolved.concept == concept.term
+                {
                     continue;
                 }
                 edges.push(RelationEdge {
@@ -153,9 +155,13 @@ impl OntologyGraph {
             ));
             return result;
         }
-        if from.tier == "core" || to.as_ref().is_some_and(|target| target.tier == "core") {
+        if from.match_type == published::MatchType::UpperFallback
+            || to
+                .as_ref()
+                .is_some_and(|target| target.match_type == published::MatchType::UpperFallback)
+        {
             result.status = TraversalStatus::CoarseAnchor;
-            result.note = Some("A core-rung anchor has no distinct concept identity for graph traversal; request a ruling instead of inferring an edge".to_string());
+            result.note = Some("The coarse upper fallback has no distinct concept identity for graph traversal; request a ruling instead of inferring an edge".to_string());
             return result;
         }
         let start = from.concept;
@@ -579,12 +585,17 @@ mod tests {
     }
 
     #[test]
-    fn core_terms_never_connect_via_the_shared_core_anchor() {
+    fn upper_fallback_terms_never_connect_via_the_shared_fallback() {
         let path = graph().traverse("zephyr coefficient", Some("another unknown"), 2);
         assert_eq!(path.status, TraversalStatus::CoarseAnchor);
         assert!(path.edges.is_empty());
         let neighbors = graph().traverse("net margin", None, 1);
-        assert!(neighbors.edges.iter().all(|edge| edge.to != "5w1h_core"));
+        assert!(
+            neighbors
+                .edges
+                .iter()
+                .all(|edge| edge.to != crate::sumo::ENTITY)
+        );
     }
 
     #[test]

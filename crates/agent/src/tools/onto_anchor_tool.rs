@@ -39,7 +39,7 @@ use ui::SharedString;
 ///    formal category is preferred.
 /// 5. **State-axis senses** — published Dublin Core/BIBO/CiTO terms after
 ///    schema.org, so artifact typing does not outrank formal categories.
-/// 6. **Interrogative ground** — the 5W1H core: the guaranteed final rung.
+/// Unmatched terms use SUMO's published Entity as the coarse upper fallback.
 ///
 /// A published resolution carries the ontology's own `definition` when
 /// supplied and its `source` file. Every other sense found on any rung is listed in
@@ -47,10 +47,9 @@ use ui::SharedString;
 /// different vocabularies, and the choice stays visible.
 ///
 /// The invariant (`axis.rs` P8.3): **nothing is ever untagged.** The walk
-/// always terminates on a real anchor; there is no "unanchored" verdict. A
-/// term that lands on the core rung carries the ruling path — the anchor
-/// is real but coarse, and an operator ruling (recorded in the derived
-/// registry) improves it.
+/// always terminates on a real published anchor. A term that reaches the
+/// coarse `upper_fallback` carries the ruling path — the anchor is real but
+/// coarse, and an operator ruling (recorded in the derived registry) improves it.
 ///
 /// Matching is exact on the full prefixed URI, then case/separator-
 /// insensitive on the term name, plus one bounded deterministic
@@ -221,10 +220,9 @@ impl AgentTool for OntoAnchorTool {
     ) -> Task<Result<Self::Output, Self::Output>> {
         cx.background_spawn(async move {
             let input = input.recv().await.map_err(|e| {
-                OntoAnchorToolOutput::from(TermResolution::core(
-                    "",
-                    format!("failed to receive input: {e}"),
-                ))
+                OntoAnchorToolOutput::from(TermResolution::error(format!(
+                    "failed to receive input: {e}"
+                )))
             })?;
             Ok(resolve_onto_anchor(&input))
         })
@@ -481,28 +479,31 @@ mod tests {
         assert_eq!(resolved.concept, "sumo:Quantity");
     }
 
-    /// expect: [P1] Rung 4 — a term no vocabulary publishes still
-    /// terminates on a real anchor (the 5W1H core) with the ruling path.
-    /// The P8.3 invariant: nothing is ever untagged — there is no
-    /// "unanchored" verdict, only a coarse anchor pending its ruling.
+    /// expect: [P1] A term no vocabulary publishes terminates on SUMO's
+    /// real but coarse upper fallback with the ruling path. The P8.3
+    /// invariant: nothing is ever untagged.
     #[test]
-    fn unmatched_terms_terminate_on_the_core_rung() {
+    fn unmatched_terms_use_the_upper_fallback() {
         let resolved = resolve_term("zephyr coefficient");
-        assert_eq!(resolved.tier, "core", "{resolved:?}");
-        assert_eq!(resolved.concept, "5w1h_core");
-        let note = resolved.note.expect("ruling path on the core rung");
+        assert_eq!(resolved.tier, "upper", "{resolved:?}");
+        assert_eq!(resolved.concept, hkask_bridge_ontology::sumo::ENTITY);
+        assert_eq!(
+            resolved.match_type,
+            hkask_bridge_ontology::published::MatchType::UpperFallback
+        );
+        let note = resolved.note.expect("ruling path on the upper fallback");
         assert!(
             note.contains("Request a ruling"),
             "the coarse anchor routes to the operator: {note}"
         );
         assert!(
             note.contains("Never assign"),
-            "the core rung names the fabrication boundary: {note}"
+            "the upper fallback names the fabrication boundary: {note}"
         );
     }
 
     /// expect: [P1] The ladder invariant, walked exhaustively: every
-    /// resolution terminates on a real anchor — tier is one of the six
+    /// resolution terminates on a real anchor — tier is one of the published
     /// rungs and the concept is never empty. Nothing is ever untagged.
     #[test]
     fn the_ladder_always_terminates_on_a_real_anchor() {
@@ -519,12 +520,7 @@ mod tests {
             assert!(
                 matches!(
                     resolved.tier.as_str(),
-                    "domain_supplement"
-                        | "derived"
-                        | "upper"
-                        | "general_vocabulary"
-                        | "state_axis"
-                        | "core"
+                    "domain_supplement" | "derived" | "upper" | "general_vocabulary" | "state_axis"
                 ),
                 "{term}: unrecognized tier {resolved:?}"
             );

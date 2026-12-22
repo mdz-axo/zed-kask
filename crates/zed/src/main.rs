@@ -3970,16 +3970,19 @@ fn changed_env_keys(
 // session's MCP runtime while the tokio reactor is still available.
 fn wire_kask_mcp_shutdown(runtime: std::sync::Arc<hkask_mcp::McpRuntime>, cx: &mut gpui::App) {
     let handle = gpui_tokio::Tokio::handle(cx);
+    let background = cx.background_executor().clone();
     cx.on_app_quit(move |_| {
         let runtime = runtime.clone();
         let handle = handle.clone();
+        let background = background.clone();
         async move {
             // GPUI quit cannot be cancelled from this observer. Do not turn
             // incomplete cleanup into successful observer completion: retry
             // until the registered owners finish so embedded teardown cannot
             // overtake them. Await each attempt and the backoff so pending
             // quit yields to the foreground instead of starving other
-            // observers. Persistent failure stays visible and requires
+            // observers. The GPUI timer also avoids constructing a Tokio timer
+            // outside runtime context on the error path. Persistent failure stays visible and requires
             // operator intervention rather than a silent process leak.
             loop {
                 let shutdown = {
@@ -4002,7 +4005,9 @@ fn wire_kask_mcp_shutdown(runtime: std::sync::Arc<hkask_mcp::McpRuntime>, cx: &m
                         );
                     }
                 }
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                background
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
             }
         }
     })
@@ -6607,8 +6612,12 @@ mod tests {
             "each MCP cleanup attempt must run as an awaited Tokio task"
         );
         assert!(
-            body.contains(concat!("tokio::time::sleep(", "")) && body.contains(").await"),
-            "retry backoff must yield rather than block the foreground executor"
+            !body.contains(concat!("tokio::time::", "sleep(")),
+            "retry backoff must not construct a Tokio timer outside runtime context"
+        );
+        assert!(
+            body.contains("background") && body.contains(".timer(") && body.contains(").await"),
+            "retry backoff must yield on the GPUI background executor"
         );
     }
 

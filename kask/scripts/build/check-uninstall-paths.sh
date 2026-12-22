@@ -160,6 +160,7 @@ seed_installed_state() {
     ln -sf "$fake_home/go/bin/git-nostr" "$BIN_DIR/git-nostr"
     ln -sf "$fake_home/go/bin/git-remote-nostr" "$BIN_DIR/git-remote-nostr"
     write_legacy_manifest "$fake_home/go/bin" git-nostr git-remote-nostr
+    record_installed_binaries
 }
 
 assert_legacy_go_helpers_removed() {
@@ -428,6 +429,12 @@ jq --arg cmd "$nested_bin/hkask-mcp-media" \
     "$XDG_CONFIG_HOME/zed-kask/settings.json" > "$XDG_CONFIG_HOME/zed-kask/settings.json.tmp" \
     && mv "$XDG_CONFIG_HOME/zed-kask/settings.json.tmp" "$XDG_CONFIG_HOME/zed-kask/settings.json"
 BIN_DIR="$other_bin"
+for server in "${MCP_SERVERS[@]}"; do
+    if [ ! -f "$other_bin/$server" ]; then
+        printf 'other %s\n' "$server" > "$other_bin/$server"
+    fi
+done
+record_installed_binaries
 uninstall_hkask >"$sandbox/uninstall-nested-install.log" 2>&1 \
     || { cat "$sandbox/uninstall-nested-install.log"; fail "uninstall failed in the nested-install fixture"; }
 nested_remaining=$(jq -r '.context_servers | has("nested-server")' "$XDG_CONFIG_HOME/zed-kask/settings.json")
@@ -772,6 +779,87 @@ uninstall_hkask >"$log21" 2>&1 \
     || fail "R-07 direct BIN_DIR: git-remote-nostr survived"
 [ ! -e "$BIN_DIR/.zed-kask-build-info" ] && [ ! -L "$BIN_DIR/.zed-kask-build-info" ] \
     || fail "R-07 direct BIN_DIR: manifest survived"
+
+# --- Test 22: an install without current ownership records needs manual cleanup -
+seed_installed_state
+rm -f "$BIN_DIR/.zed-kask-owned-binaries"
+log22="$sandbox/uninstall-no-current-ownership.log"
+set +e
+uninstall_hkask >"$log22" 2>&1
+rc22=$?
+set -e
+[ "$rc22" -ne 0 ] \
+    || fail "uninstall without current ownership records reported success"
+[ -f "$BIN_DIR/zed-kask" ] \
+    || fail "uninstall removed the unrecorded zed-kask binary"
+for server in "${MCP_SERVERS[@]}"; do
+    [ -f "$BIN_DIR/$server" ] \
+        || fail "uninstall removed unrecorded MCP binary: $server"
+done
+grep -qF "manual cleanup required" "$log22" \
+    || fail "unrecorded-install warning did not explain manual cleanup"
+
+# --- Test 23: a modified binary does not match its ownership fingerprint -----
+seed_installed_state
+printf 'user modification\n' >> "$BIN_DIR/zed-kask"
+log23="$sandbox/uninstall-modified-current-binary.log"
+set +e
+uninstall_hkask >"$log23" 2>&1
+rc23=$?
+set -e
+[ "$rc23" -ne 0 ] \
+    || fail "uninstall reported success after a recorded binary was modified"
+[ -f "$BIN_DIR/zed-kask" ] \
+    || fail "uninstall removed a binary whose fingerprint no longer matched"
+[ -f "$BIN_DIR/.zed-kask-owned-binaries" ] \
+    || fail "uninstall destroyed ownership evidence for a modified binary"
+grep -qF "manual cleanup required" "$log23" \
+    || fail "modified-binary warning did not explain manual cleanup"
+
+# --- Test 24: a complete current ownership record permits clean uninstall ----
+seed_installed_state
+if ! record_installed_binaries >"$sandbox/record-current-binaries.log" 2>&1; then
+    cat "$sandbox/record-current-binaries.log"
+    fail "current-binary ownership recorder failed"
+else
+    [ -f "$BIN_DIR/.zed-kask-owned-binaries" ] \
+        || fail "current-binary ownership manifest was not written"
+    grep -qx 'owned_schema=1' "$BIN_DIR/.zed-kask-owned-binaries" \
+        || fail "current-binary ownership schema is missing"
+    grep -qF "owned_zed-kask_path=$BIN_DIR/zed-kask" "$BIN_DIR/.zed-kask-owned-binaries" \
+        || fail "current-binary ownership path was not recorded"
+    log24="$sandbox/uninstall-valid-current-ownership.log"
+    uninstall_hkask >"$log24" 2>&1 \
+        || { cat "$log24"; fail "uninstall failed with valid current ownership records"; }
+    [ ! -e "$BIN_DIR/zed-kask" ] \
+        || fail "validly recorded zed-kask binary survived uninstall"
+    for server in "${MCP_SERVERS[@]}"; do
+        [ ! -e "$BIN_DIR/$server" ] \
+            || fail "validly recorded MCP binary survived uninstall: $server"
+    done
+    [ ! -e "$BIN_DIR/.zed-kask-owned-binaries" ] \
+        || fail "current-binary ownership manifest survived a complete uninstall"
+fi
+install_block="$sandbox/install-binaries-block.sh"
+awk '/^install_binaries\(\)/{f=1} f{print} f&&/^}/{exit}' "$install_sh" > "$install_block"
+grep -q 'record_installed_binaries' "$install_block" \
+    || fail "install_binaries does not invoke the current-binary ownership recorder"
+
+# --- Test 25: manifest records cannot be injected through a newline path ----
+seed_installed_state
+newline_bin="$sandbox/line
+break"
+mkdir -p "$newline_bin"
+for name in zed-kask "${MCP_SERVERS[@]}"; do
+    cp "$BIN_DIR/$name" "$newline_bin/$name"
+done
+BIN_DIR="$newline_bin"
+if record_installed_binaries >"$sandbox/record-newline-path.log" 2>&1; then
+    fail "ownership recorder accepted a newline in a binary path"
+fi
+[ ! -e "$newline_bin/.zed-kask-owned-binaries" ] \
+    || fail "ownership recorder published a manifest for a newline path"
+BIN_DIR="$install_prefix/bin"
 
 if [ "$errors" -gt 0 ]; then
     echo "REGRESSION: $errors uninstall path failure(s) detected." >&2

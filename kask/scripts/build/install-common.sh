@@ -853,26 +853,14 @@ kask_legacy_direct_parent() {
     [ "$canonical_root" = "$root" ] && [ "$canonical_parent" = "$parent" ]
 }
 
-# Legacy ownership uses a local-installer trust boundary, not cryptographic
-# attestation: a regular non-symlink manifest in canonical BIN_DIR, owned by
-# the current UID and not group/other-writable, with exact canonical-path and
-# SHA-256 membership. Same-UID forgery remains possible. Go metadata is only
-# supplementary. Current install.sh emits no legacy entries, so those
-# installations fail closed and retain stale helpers with a warning.
-kask_legacy_go_helper_owned() {
-    local file="$1" tool="$2" root="$3"
-    local bin_root manifest manifest_canonical canonical_path
-    local key_prefix manifest_hash actual_hash build_info
+# Manifest ownership is local-installer evidence, not cryptographic
+# attestation. The manifest must be a regular non-symlink file in canonical
+# BIN_DIR, owned by the current UID and not group/other-writable. Same-UID
+# forgery and check/remove races remain residual local-installer risks.
+kask_manifest_metadata_valid() {
+    local manifest="$1" bin_root="$2" manifest_canonical
     local stat_line manifest_uid manifest_mode current_uid
-    [ -n "$root" ] || return 1
-    [ -f "$file" ] && [ ! -L "$file" ] || return 1
-    kask_legacy_direct_parent "$root" "$file" || return 1
-    canonical_path=$(readlink -m -- "$file") || return 1
-    [ "$canonical_path" = "$file" ] || return 1
-
-    kask_legacy_direct_parent "$BIN_DIR" "$BIN_DIR/.zed-kask-build-info" || return 1
-    bin_root=$(readlink -m -- "$BIN_DIR") || return 1
-    manifest="$bin_root/.zed-kask-build-info"
+    [ -n "$bin_root" ] || return 1
     kask_legacy_direct_parent "$bin_root" "$manifest" || return 1
     [ -f "$manifest" ] && [ ! -L "$manifest" ] || return 1
     manifest_canonical=$(readlink -m -- "$manifest") || return 1
@@ -891,12 +879,21 @@ kask_legacy_go_helper_owned() {
     if (( (16#$manifest_mode & 8#22) != 0 )); then
         return 1
     fi
+}
 
-    case "$tool" in
-        git-nostr) key_prefix='legacy_go_git_nostr' ;;
-        git-remote-nostr) key_prefix='legacy_go_git_remote_nostr' ;;
-        *) return 1 ;;
-    esac
+# Require an exact canonical-path and SHA-256 pair for one file. Missing,
+# duplicate, malformed, or mismatched evidence fails closed.
+kask_manifest_file_owned() {
+    local file="$1" root="$2" manifest="$3" key_prefix="$4"
+    local bin_root canonical_path manifest_hash actual_hash
+    [ -n "$root" ] || return 1
+    [ -f "$file" ] && [ ! -L "$file" ] || return 1
+    kask_legacy_direct_parent "$root" "$file" || return 1
+    canonical_path=$(readlink -m -- "$file") || return 1
+    [ "$canonical_path" = "$file" ] || return 1
+
+    bin_root=$(readlink -m -- "$BIN_DIR") || return 1
+    kask_manifest_metadata_valid "$manifest" "$bin_root" || return 1
     if ! manifest_hash=$(awk -F= \
         -v path_key="${key_prefix}_path" \
         -v hash_key="${key_prefix}_sha256" \
@@ -922,7 +919,22 @@ kask_legacy_go_helper_owned() {
         return 1
     fi
     actual_hash=${actual_hash%% *}
-    [ "$manifest_hash" = "$actual_hash" ] || return 1
+    [ "$manifest_hash" = "$actual_hash" ]
+}
+
+# Retired Go helpers keep their independent build-metadata check in addition
+# to the shared manifest proof. Current installs never fabricate these entries.
+kask_legacy_go_helper_owned() {
+    local file="$1" tool="$2" root="$3"
+    local bin_root manifest key_prefix build_info
+    case "$tool" in
+        git-nostr) key_prefix='legacy_go_git_nostr' ;;
+        git-remote-nostr) key_prefix='legacy_go_git_remote_nostr' ;;
+        *) return 1 ;;
+    esac
+    bin_root=$(readlink -m -- "$BIN_DIR") || return 1
+    manifest="$bin_root/.zed-kask-build-info"
+    kask_manifest_file_owned "$file" "$root" "$manifest" "$key_prefix" || return 1
 
     if ! build_info=$(go version -m "$file" 2>/dev/null); then
         return 1
@@ -933,6 +945,142 @@ kask_legacy_go_helper_owned() {
         $1 == "mod" && $2 == "git-nostr.dev" && $3 == expected_revision { mod_ok = 1 }
         END { exit !(path_ok && mod_ok) }
     ' <<<"$build_info"
+}
+
+kask_recordable_binary_path() {
+    case "$1" in ''|*$'\n'*|*$'\r'*) return 1 ;; esac
+}
+
+# Record the complete current editor+MCP inventory separately from build
+# provenance and retired-helper evidence. A partial inventory or an unverified
+# existing manifest aborts before the new manifest replaces the old one.
+record_installed_binaries() {
+    local bin_root manifest tmp name file canonical hash
+    local inventory=("zed-kask" "${MCP_SERVERS[@]}")
+    if [ -z "${BIN_DIR:-}" ]; then
+        log_error "record_installed_binaries: BIN_DIR is not set"
+        return 1
+    fi
+    if [ "${#MCP_SERVERS[@]}" -eq 0 ]; then
+        log_error "record_installed_binaries: MCP_SERVERS is empty"
+        return 1
+    fi
+    assert_not_zed_owned_path "$BIN_DIR" "ownership recording" || return 1
+    if ! bin_root=$(readlink -m -- "$BIN_DIR"); then
+        log_error "Could not resolve binary directory for ownership recording: $BIN_DIR"
+        return 1
+    fi
+    manifest="$bin_root/.zed-kask-owned-binaries"
+    if [ -e "$manifest" ] || [ -L "$manifest" ]; then
+        if ! kask_manifest_metadata_valid "$manifest" "$bin_root"; then
+            log_error "Refusing to replace unverified ownership manifest: $manifest"
+            return 1
+        fi
+    fi
+
+    # Preflight every name and file before creating the replacement manifest.
+    for name in "${inventory[@]}"; do
+        case "$name" in
+            ''|*[!a-z0-9-]*)
+                log_error "Unsafe binary name for ownership recording: $name"
+                return 1
+                ;;
+        esac
+        file="$bin_root/$name"
+        if [ ! -f "$file" ] || [ -L "$file" ]; then
+            log_error "Cannot record ownership for missing or non-regular binary: $file"
+            return 1
+        fi
+        if ! canonical=$(readlink -m -- "$file") \
+            || ! kask_recordable_binary_path "$canonical" \
+            || [ "$canonical" != "$file" ]; then
+            log_error "Cannot record a non-canonical or multiline binary path: $file"
+            return 1
+        fi
+    done
+
+    if ! tmp=$(mktemp "$bin_root/.zed-kask-owned-binaries.new.XXXXXX"); then
+        log_error "Could not create temporary ownership manifest in $bin_root"
+        return 1
+    fi
+    if ! printf 'owned_schema=1\n' > "$tmp"; then
+        rm -f "$tmp" 2>/dev/null || true
+        log_error "Could not write ownership manifest schema: $tmp"
+        return 1
+    fi
+    for name in "${inventory[@]}"; do
+        file="$bin_root/$name"
+        canonical=$(readlink -m -- "$file") || {
+            rm -f "$tmp" 2>/dev/null || true
+            log_error "Could not resolve binary for ownership recording: $file"
+            return 1
+        }
+        if ! kask_recordable_binary_path "$canonical" || [ "$canonical" != "$file" ]; then
+            rm -f "$tmp" 2>/dev/null || true
+            log_error "Refusing a non-canonical or multiline binary path: $file"
+            return 1
+        fi
+        if ! hash=$(sha256sum "$file"); then
+            rm -f "$tmp" 2>/dev/null || true
+            log_error "Could not hash binary for ownership recording: $file"
+            return 1
+        fi
+        hash=${hash%% *}
+        if ! printf 'owned_%s_path=%s\nowned_%s_sha256=%s\n' \
+            "$name" "$canonical" "$name" "$hash" >> "$tmp"; then
+            rm -f "$tmp" 2>/dev/null || true
+            log_error "Could not write ownership record for: $file"
+            return 1
+        fi
+    done
+    if ! chmod 600 "$tmp" || ! mv -f -- "$tmp" "$manifest"; then
+        rm -f "$tmp" 2>/dev/null || true
+        log_error "Could not publish ownership manifest: $manifest"
+        return 1
+    fi
+    log_success "Recorded ownership for ${#inventory[@]} installed binaries in $manifest"
+}
+
+kask_installed_binary_owned() {
+    local file="$1" name="$2" bin_root manifest
+    case "$name" in ''|*[!a-z0-9-]*) return 1 ;; esac
+    bin_root=$(readlink -m -- "$BIN_DIR") || return 1
+    manifest="$bin_root/.zed-kask-owned-binaries"
+    kask_manifest_metadata_valid "$manifest" "$bin_root" || return 1
+    if ! awk -F= '
+        BEGIN { valid = 1 }
+        $1 == "owned_schema" {
+            count++
+            if (substr($0, index($0, "=") + 1) != "1") valid = 0
+        }
+        END { exit !(count == 1 && valid) }
+    ' "$manifest"; then
+        return 1
+    fi
+    kask_manifest_file_owned "$file" "$bin_root" "$manifest" "owned_$name"
+}
+
+# Missing files need no removal. Every existing file requires proof; there is
+# deliberately no path-only fallback for installations without current records.
+kask_remove_installed_binary() {
+    local file="$1" name="$2"
+    if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+        return 0
+    fi
+    if [ ! -f "$file" ] || [ -L "$file" ]; then
+        log_warning "Keeping unverified installed binary (manual cleanup required): $file"
+        return 1
+    fi
+    if ! kask_installed_binary_owned "$file" "$name"; then
+        log_warning "Keeping installed binary without a matching ownership record (manual cleanup required): $file"
+        return 1
+    fi
+    if rm -f -- "$file" 2>/dev/null; then
+        log "Removed owned binary: $file"
+        return 0
+    fi
+    log_warning "Could not remove owned binary $file (manual cleanup required)"
+    return 1
 }
 
 # uninstall_hkask — remove everything install.sh deploys.
@@ -988,14 +1136,15 @@ uninstall_hkask() {
     if [ -e "$ardia_runtime" ]; then
         rm -rf -- "$ardia_runtime" || return 1
     fi
-    # Remove CLI binary and MCP server binaries
-    if [ -f "$BIN_DIR/zed-kask" ]; then
-        rm -f "$BIN_DIR/zed-kask"
-        log "Removed $BIN_DIR/zed-kask"
+    # Remove current binaries only through their ownership records. Older
+    # installations without records are preserved for manual cleanup.
+    local owned_preserved=false
+    if ! kask_remove_installed_binary "$BIN_DIR/zed-kask" "zed-kask"; then
+        owned_preserved=true
     fi
     for server in "${MCP_SERVERS[@]}"; do
-        if [ -f "$BIN_DIR/$server" ]; then
-            rm -f "$BIN_DIR/$server"
+        if ! kask_remove_installed_binary "$BIN_DIR/$server" "$server"; then
+            owned_preserved=true
         fi
     done
     # Legacy Go Git-Nostr helpers (pre-Rust-native installs). Every manifest,
@@ -1148,7 +1297,28 @@ uninstall_hkask() {
             log_warning "Keeping unverified manifest: $manifest"
         fi
     fi
-    log "Removed MCP server binaries"
+    local owned_manifest="$BIN_DIR/.zed-kask-owned-binaries"
+    if [ "$roots_ok" = true ]; then
+        owned_manifest="$bin_root/.zed-kask-owned-binaries"
+    fi
+    if [ -e "$owned_manifest" ] || [ -L "$owned_manifest" ]; then
+        if [ "$owned_preserved" = true ]; then
+            log_warning "Keeping ownership manifest because installed binaries were preserved: $owned_manifest"
+        elif [ -f "$owned_manifest" ] && [ ! -L "$owned_manifest" ]; then
+            if rm -f -- "$owned_manifest" 2>/dev/null; then
+                log "Removed $owned_manifest"
+            else
+                owned_preserved=true
+                log_warning "Could not remove ownership manifest $owned_manifest (manual cleanup required)"
+            fi
+        else
+            owned_preserved=true
+            log_warning "Keeping unverified ownership manifest: $owned_manifest"
+        fi
+    fi
+    if [ "$owned_preserved" = false ]; then
+        log "Removed MCP server binaries"
+    fi
 
     # Remove the NoDisplay .desktop entry installed by install_desktop_entry
     # (all release channels — dev/stable, nightly, preview) plus the icon.
@@ -1234,6 +1404,10 @@ uninstall_hkask() {
         log "Removed data directory: $data_dir"
     fi
 
+    if [ "$owned_preserved" = true ]; then
+        log_error "zed-kask uninstall incomplete; manual cleanup required for preserved binaries"
+        return 1
+    fi
     log_success "zed-kask uninstalled"
 }
 

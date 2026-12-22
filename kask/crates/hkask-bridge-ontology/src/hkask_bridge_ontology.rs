@@ -38,8 +38,7 @@
 //! The domain-selection logic (`axis`) maps a domain hint to its axis
 //! anchoring: state axis is always Dublin Core; process axis is the domain
 //! ontology when one applies, PKO otherwise. Unknown domains fall back to
-//! SUMO (the upper ontology) rather than the bare 5W1H core, so they get
-//! formal categorization beyond the interrogative ground. The invariant: one
+//! SUMO (the upper ontology) for formal categorization. The invariant: one
 //! axis is always DC or PKO, so every artifact has a common mapping in process
 //! or state space regardless of domain.
 //!
@@ -62,12 +61,12 @@
 //! 4. **General vocabulary** — schema.org, after SUMO.
 //! 5. **State-axis senses** — published Dublin Core, BIBO and CiTO terms,
 //!    after the generalist rungs (artifact-axis dispatch is separate).
-//! 6. **Interrogative ground** — the 5W1H core: the guaranteed final rung.
+//! Unmatched terms use SUMO's published Entity as the coarse upper fallback.
 //! Published resolutions carry the source's own definition when supplied;
 //! an absent definition is never filled with a private gloss.
 //!
-//! The invariant: **nothing is ever untagged.** SUMO and the 5W1H core
-//! exist precisely so the ladder always terminates on a real anchor.
+//! The invariant: **nothing is ever untagged.** SUMO's published upper
+//! fallback ensures the ladder always terminates on a real anchor.
 //!
 //! Architectural invariant (user directive 2026-08-05): ontologies are domain
 //! maps; MCP servers are functional-area maps; these are orthogonal. No
@@ -75,8 +74,6 @@
 //! tagging depends on this crate.
 //!
 //! References:
-//! - 5W1H: Kipling's "six honest serving-men"; the foundational journalism/
-//!   investigation interrogative framework.
 //! - Dublin Core: <https://www.dublincore.org/specifications/dublin-core/dcmi-terms/>
 //! - BIBO: <https://www.dublincore.org/specifications/bibo/>
 //! - CiTO: <https://sparontologies.github.io/cito/current/cito.html>

@@ -72,10 +72,12 @@ ardia_embedded_data_dir() {
     fi
 }
 
-# Stage Ardia's official Command Line **plugin** for the host's canonical
-# install_official_archive path. The manager owns manifest validation, receipts,
-# approval, leases, ProgramsV3 reconciliation, and program linking. This script
-# deliberately does not extract, execute, enable, or link the plugin itself.
+# Stage Ardia's official Command Line **plugin** and a one-time default-enable
+# request for the host's canonical manager path. The manager owns manifest
+# validation, receipts, activation, leases, ProgramsV3 reconciliation, and program
+# linking. Restart the editor after staging; the request is consumed only after
+# the persisted grant, running plugin, and program link are observed. This script
+# never extracts, executes, or writes grants itself.
 ARDIA_CLI_VERSION="0.11.0"
 ARDIA_CLI_SHA256_LINUX_X64="30690396e9e660b433b2144565a7807dfc64ecc450f86d36fd2c7927cdd13ca8"
 ARDIA_CLI_SHA256_LINUX_ARM64="eb581a862885812537a64176d19fe53faa819213fd416e301c529e337342d3df"
@@ -136,8 +138,55 @@ _ardia_cli_plugin_archive_valid() {
     done
 }
 
+_ardia_cli_enable_request() {
+    local data_dir=$1 version=$2 request temporary
+    request="$data_dir/.zed-kask-cli-plugin-enable"
+    if [ -L "$request" ]; then
+        log_error "Refusing a symlinked Ardia CLI enable request: $request"
+        return 1
+    fi
+    temporary=$(mktemp "$data_dir/.zed-kask-cli-plugin-enable.XXXXXX") || return 1
+    if ! printf '%s\n' "$version" > "$temporary"; then
+        rm -f "$temporary"
+        log_error "Could not write the Ardia CLI default-enable request"
+        return 1
+    fi
+    if ! mv -fT "$temporary" "$request"; then
+        rm -f "$temporary"
+        log_error "Could not stage the Ardia CLI default-enable request at $request"
+        return 1
+    fi
+}
+
+_ardia_cli_request_valid() {
+    local data_dir=$1 version=$2 request
+    request="$data_dir/.zed-kask-cli-plugin-enable"
+    [ -f "$request" ] && [ ! -L "$request" ] || return 1
+    [ "$(cat "$request")" = "$version" ]
+}
+
+_ardia_cli_current_program_valid() {
+    local data_dir=$1 version=$2 pinned=$3 receipt current target version_dir
+    receipt="$data_dir/PluginsV3/official.json"
+    current="$data_dir/ProgramsV3/cli/current"
+    [ -f "$receipt" ] && [ ! -L "$receipt" ] || return 1
+    if ! jq -er --arg version "$version" --arg pinned "$pinned" \
+        '.plugins.cli | select(.version == $version and .sha256 == $pinned)' \
+        "$receipt" >/dev/null 2>&1; then
+        return 1
+    fi
+    [ -L "$current" ] || return 1
+    target=$(readlink "$current") || return 1
+    case "$target" in
+        ""|/*|..|../*|*/../*|*/..) return 1 ;;
+    esac
+    version_dir="$data_dir/ProgramsV3/cli/$target"
+    [ -d "$version_dir" ] && [ ! -L "$version_dir" ] || return 1
+    [ -x "$current/bin/ardia" ]
+}
+
 # Externally packaged built-ins share the runtime catalog but not the Cargo
-# build/publish surface. Fixture trees may omit this optional file; the
+# build/publish surface. Fixture trees may omit this optional file;
 # production drift gate requires it and reconciles it with the catalog.
 _HKASK_ARDIA_RUNTIME_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MCP_EXTERNAL_SERVERS_LIST_FILE="${MCP_EXTERNAL_SERVERS_LIST_FILE:-$_HKASK_ARDIA_RUNTIME_DIR/mcp-servers-external.txt}"
@@ -146,8 +195,9 @@ if [ -f "$MCP_EXTERNAL_SERVERS_LIST_FILE" ]; then
     mapfile -t MCP_EXTERNAL_SERVERS < <(grep -vE '^\s*#|^\s*$' "$MCP_EXTERNAL_SERVERS_LIST_FILE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 fi
 
-# Verify external executables and pinned staging artifacts without running them.
-# Program presence is not installed-state proof; Ardia's manager and live acceptance own that result.
+# Verify launchers and Ardia receipt/stage artifacts without running them.
+# Artifact presence is not activation or connectivity proof; Ardia's manager and
+# live acceptance own those results.
 verify_external_mcp_servers() {
     local evidence="${1:-artifact}"
     local server path launcher
@@ -159,7 +209,7 @@ verify_external_mcp_servers() {
                     log_error "[$evidence] Ardia launcher missing or not executable on PATH: $server"
                     continue
                 fi
-                local staged asset_platform pinned
+                local data_dir staged asset_platform pinned
                 if ! asset_platform=$(ardia_cli_asset_platform); then
                     log_error "[$evidence] Ardia Command Line plugin platform is unsupported: $(uname -m)"
                     continue
@@ -167,12 +217,17 @@ verify_external_mcp_servers() {
                 if ! pinned=$(ardia_cli_plugin_pin "$asset_platform"); then
                     continue
                 fi
-                staged="$(ardia_embedded_data_dir)/.zed-kask-cli-plugin.tar.gz"
-                if _ardia_cli_plugin_archive_valid "$staged" "$pinned"; then
+                data_dir=$(ardia_embedded_data_dir)
+                staged="$data_dir/.zed-kask-cli-plugin.tar.gz"
+                if _ardia_cli_current_program_valid "$data_dir" "$ARDIA_CLI_VERSION" "$pinned"; then
                     count=$((count + 1))
-                    log "[$evidence] Ardia Command Line plugin artifact verified: $staged (consumption depends on current state; handshake NOT RUN)"
+                    log "[$evidence] Ardia Command Line receipt-backed current program artifact present: $data_dir/ProgramsV3/cli/current/bin/ardia (activation state and MCP handshake NOT RUN)"
+                elif _ardia_cli_plugin_archive_valid "$staged" "$pinned" \
+                    && _ardia_cli_request_valid "$data_dir" "$ARDIA_CLI_VERSION"; then
+                    count=$((count + 1))
+                    log "[$evidence] Ardia Command Line plugin artifact and default-enable request verified: $staged (restart the editor for canonical activation and program link; MCP handshake NOT RUN)"
                 else
-                    log_error "[$evidence] Ardia Command Line plugin archive missing or invalid for $server; canonical installed-state proof and MCP handshake NOT RUN (launcher $launcher is insufficient)"
+                    log_error "[$evidence] Ardia Command Line plugin receipt-backed current program or verified stage plus default-enable request is missing for $server; launcher $launcher is insufficient and MCP handshake NOT RUN"
                 fi
                 ;;
             *)
@@ -246,7 +301,8 @@ install_ardia_command_line() (
     fi
 
     if [ -e "$staged" ] && _ardia_cli_plugin_archive_valid "$staged" "$pinned"; then
-        log_success "Ardia Command Line plugin $version is already staged at $staged; MCP handshake NOT RUN"
+        _ardia_cli_enable_request "$data_dir" "$version" || return 1
+        log_success "Ardia Command Line plugin $version and its default-enable request are staged at $staged; restart the editor for canonical activation and program link; MCP handshake NOT RUN"
         return 0
     fi
 
@@ -294,5 +350,6 @@ install_ardia_command_line() (
         log_error "Could not stage the Ardia CLI plugin at $staged"
         return 1
     fi
-    log_success "Staged Ardia Command Line plugin $version at $staged; canonical installation and MCP handshake NOT RUN"
+    _ardia_cli_enable_request "$data_dir" "$version" || return 1
+    log_success "Staged Ardia Command Line plugin $version and its default-enable request at $staged; restart the editor for canonical activation and program link; MCP handshake NOT RUN"
 )
