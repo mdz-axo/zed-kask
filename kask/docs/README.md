@@ -166,9 +166,9 @@ seam register.
 
 **Current pass:** docs gates re-run on the 2026-12-21 tree; peer remediation is validated and the count gate passes. Remaining warnings and citation drift are listed below. Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 72 (71 Markdown + 1 live `principle-constraints.yaml`), two above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-21 with the Option A Ardia plan and both untracked Rattle research reports present
-- [x] frontmatter (71 files), citation sweep (1731 resolved, 0 rotted; 2 line-drift and 35 ambiguous-name warnings elsewhere), citation anchors (research-scoped: 1 annotated matched, 11 unannotated grandfathered)
- - [x] citation drift — 0 @sym mismatches; 239 shifted-region and 36 ambiguous-name warnings remain (measured 2026-12-21)
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 72 (71 Markdown + 1 live `principle-constraints.yaml`), two above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-21 with the Option A Ardia plan and both Rattle research reports present
+- [x] frontmatter (71 files), citation sweep (1719 resolved, 0 rotted; 1 line-drift and 35 ambiguous-name warnings elsewhere), citation anchors (128 annotated matched; 219 unannotated grandfathered)
+- [x] citation drift — 0 @sym mismatches; 259 shifted-region and 36 ambiguous-name warnings remain (measured 2026-12-21)
 - [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 80 implementation fences = 80 records = 80 index rows
 - [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 servers, 0 failed
 - [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — 110 live seams; 96 active + 14 removal records, 34 retired
