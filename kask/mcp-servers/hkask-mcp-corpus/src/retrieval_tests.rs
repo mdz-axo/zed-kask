@@ -2592,7 +2592,7 @@ async fn assertion_empty_object_confidence_is_capped() {
     let directory = fixture();
     let port = Arc::new(RecordingPort {
         response: Some(
-            json!({"h_mems": [{"subject":"archive","predicate":"schema:about","object":"","confidence":0.9}]})
+            json!({"h_mems": [{"subject":"archive","predicate":hkask_bridge_ontology::schema_org::ABOUT,"object":"","confidence":0.9}]})
                 .to_string(),
         ),
         ..Default::default()
@@ -2634,7 +2634,7 @@ async fn assertion_empty_object_confidence_is_capped() {
         .expect("empty-object rows");
     let row = rows
         .iter()
-        .find(|row| row.attribute == "schema:about")
+        .find(|row| row.attribute == hkask_bridge_ontology::schema_org::ABOUT)
         .expect("stored assertion");
     assert_eq!(row.value["evidence"]["status"], "unsupported");
     assert_eq!(row.confidence, 0.5.into());
@@ -2642,7 +2642,7 @@ async fn assertion_empty_object_confidence_is_capped() {
     // Legitimate-work control: non-string structured literals keep their existing semantics.
     let port = Arc::new(RecordingPort {
         response: Some(
-            json!({"h_mems": [{"subject":"archive","predicate":"schema:about","object":{"literal":true},"confidence":0.9}]})
+            json!({"h_mems": [{"subject":"archive","predicate":hkask_bridge_ontology::schema_org::ABOUT,"object":{"literal":true},"confidence":0.9}]})
                 .to_string(),
         ),
         ..Default::default()
@@ -2684,7 +2684,7 @@ async fn assertion_empty_object_confidence_is_capped() {
         .expect("structured-object rows");
     let row = rows
         .iter()
-        .find(|row| row.attribute == "schema:about")
+        .find(|row| row.attribute == hkask_bridge_ontology::schema_org::ABOUT)
         .expect("stored structured assertion");
     assert_eq!(row.value["evidence"]["status"], "unknown");
     assert_eq!(row.confidence, 0.9.into());
@@ -2692,7 +2692,7 @@ async fn assertion_empty_object_confidence_is_capped() {
     // A tagged abstract namespace must not make an empty object supported.
     let port = Arc::new(RecordingPort {
         response: Some(
-            json!({"h_mems": [{"subject":"archive","predicate":"gc:GP1i_has_Character","object":"","confidence":0.9}]})
+            json!({"h_mems": [{"subject":"archive","predicate":hkask_bridge_ontology::golem::HAS_CHARACTER,"object":"","confidence":0.9}]})
                 .to_string(),
         ),
         ..Default::default()
@@ -2752,7 +2752,7 @@ async fn assertion_empty_object_confidence_is_capped() {
         .expect("abstract-empty rows");
     let row = rows
         .iter()
-        .find(|row| row.attribute == "gc:GP1i_has_Character")
+        .find(|row| row.attribute == hkask_bridge_ontology::golem::HAS_CHARACTER)
         .expect("stored abstract assertion");
     assert_eq!(row.value["evidence"]["status"], "unsupported");
     assert_eq!(row.confidence, 0.5.into());
@@ -2761,7 +2761,7 @@ async fn assertion_empty_object_confidence_is_capped() {
     // even when its nonempty object is absent from the chunk text.
     let port = Arc::new(RecordingPort {
         response: Some(
-            json!({"h_mems": [{"subject":"archive","predicate":"gc:GP1i_has_Character","object":"external-entity","confidence":0.9}]})
+            json!({"h_mems": [{"subject":"archive","predicate":hkask_bridge_ontology::golem::HAS_CHARACTER,"object":"external-entity","confidence":0.9}]})
                 .to_string(),
         ),
         ..Default::default()
@@ -2795,7 +2795,7 @@ async fn assertion_empty_object_confidence_is_capped() {
         .expect("valid-abstract rows");
     let row = rows
         .iter()
-        .find(|row| row.attribute == "gc:GP1i_has_Character")
+        .find(|row| row.attribute == hkask_bridge_ontology::golem::HAS_CHARACTER)
         .expect("stored valid abstract assertion");
     assert_eq!(row.value["evidence"]["status"], "unsupported");
     assert_eq!(row.confidence, 0.9.into());
@@ -2812,7 +2812,10 @@ async fn assertion_whitespace_object_confidence_is_capped() {
         return;
     }
     let directory = fixture();
-    for (predicate, tagged) in [("schema:about", false), ("gc:GP1i_has_Character", true)] {
+    for (predicate, tagged) in [
+        (hkask_bridge_ontology::schema_org::ABOUT, false),
+        (hkask_bridge_ontology::golem::HAS_CHARACTER, true),
+    ] {
         let entity_ref = format!("corpus:test:whitespace-{tagged}");
         let port = Arc::new(RecordingPort {
             response: Some(
@@ -2901,8 +2904,8 @@ async fn assertion_rejects_over_max_output_before_storage() {
     let port = Arc::new(RecordingPort {
         response: Some(
             json!({"h_mems": [
-                {"subject":"archive","predicate":"schema:about","object":"dataset","confidence":0.9},
-                {"subject":"dataset","predicate":"schema:about","object":"archive","confidence":0.9}
+                {"subject":"archive","predicate":hkask_bridge_ontology::schema_org::ABOUT,"object":"dataset","confidence":0.9},
+                {"subject":"dataset","predicate":hkask_bridge_ontology::schema_org::ABOUT,"object":"archive","confidence":0.9}
             ]})
             .to_string(),
         ),
@@ -2950,7 +2953,7 @@ async fn assertion_rejects_over_max_output_before_storage() {
     // Legitimate-work control: the same boundary accepts exactly max_assertions.
     let port = Arc::new(RecordingPort {
         response: Some(
-            json!({"h_mems": [{"subject":"archive","predicate":"schema:about","object":"dataset","confidence":0.9}]})
+            json!({"h_mems": [{"subject":"archive","predicate":hkask_bridge_ontology::schema_org::ABOUT,"object":"dataset","confidence":0.9}]})
                 .to_string(),
         ),
         ..Default::default()
@@ -3065,7 +3068,7 @@ async fn assertion_prompt_marks_source_text_as_data() {
     let source_text = "The archive is a dataset.";
     let port = Arc::new(RecordingPort {
         response: Some(
-            json!({"h_mems": [{"subject":"archive","predicate":"schema:about","object":"dataset","confidence":0.9}]})
+            json!({"h_mems": [{"subject":"archive","predicate":hkask_bridge_ontology::schema_org::ABOUT,"object":"dataset","confidence":0.9}]})
                 .to_string(),
         ),
         ..Default::default()
@@ -3136,10 +3139,10 @@ async fn assertion_evidence_distinguishes_source_verification_states() {
     let directory = fixture();
     let source_text = "The archive is a dataset. The archive is useful. aaa.";
     let response = json!({"h_mems": [
-        {"subject":"dataset","predicate":"schema:about","object":"dataset","confidence":0.9},
-        {"subject":"missing","predicate":"schema:mentions","object":"dataset","confidence":0.9},
-        {"subject":"archive","predicate":"schema:relatedTo","object":"dataset","confidence":0.9},
-        {"subject":"aa","predicate":"schema:subjectOf","object":"dataset","confidence":0.9}
+        {"subject":"dataset","predicate":hkask_bridge_ontology::schema_org::ABOUT,"object":"dataset","confidence":0.9},
+        {"subject":"missing","predicate":hkask_bridge_ontology::schema_org::MENTIONS,"object":"dataset","confidence":0.9},
+        {"subject":"archive","predicate":hkask_bridge_ontology::schema_org::RELATED_TO,"object":"dataset","confidence":0.9},
+        {"subject":"aa","predicate":hkask_bridge_ontology::schema_org::SUBJECT_OF,"object":"dataset","confidence":0.9}
     ]})
     .to_string();
     let port = Arc::new(RecordingPort {
@@ -3196,7 +3199,10 @@ async fn assertion_evidence_distinguishes_source_verification_states() {
             .value["evidence"]
             .clone()
     };
-    let verified = evidence("corpus:test:spanned", "schema:about");
+    let verified = evidence(
+        "corpus:test:spanned",
+        hkask_bridge_ontology::schema_org::ABOUT,
+    );
     assert_eq!(verified["status"], "verified");
     assert_eq!(
         verified["verification_scope"],
@@ -3209,32 +3215,50 @@ async fn assertion_evidence_distinguishes_source_verification_states() {
     assert_eq!(verified["subject"]["source_byte_span"]["end_byte"], 24);
     assert_eq!(verified["chunk_source_span"]["end_byte"], source_text.len());
 
-    let unsupported = evidence("corpus:test:spanned", "schema:mentions");
+    let unsupported = evidence(
+        "corpus:test:spanned",
+        hkask_bridge_ontology::schema_org::MENTIONS,
+    );
     assert_eq!(unsupported["status"], "unsupported");
     assert_eq!(unsupported["subject"]["match_count"], 0);
     assert!(unsupported["subject"]["source_byte_span"].is_null());
 
-    let ambiguous = evidence("corpus:test:spanned", "schema:relatedTo");
+    let ambiguous = evidence(
+        "corpus:test:spanned",
+        hkask_bridge_ontology::schema_org::RELATED_TO,
+    );
     assert_eq!(ambiguous["status"], "ambiguous");
     assert_eq!(ambiguous["subject"]["match_count"], 2);
     assert!(ambiguous["subject"]["source_byte_span"].is_null());
 
-    let overlapping = evidence("corpus:test:spanned", "schema:subjectOf");
+    let overlapping = evidence(
+        "corpus:test:spanned",
+        hkask_bridge_ontology::schema_org::SUBJECT_OF,
+    );
     assert_eq!(overlapping["status"], "ambiguous");
     assert_eq!(overlapping["subject"]["match_count"], 2);
     assert!(overlapping["subject"]["source_byte_span"].is_null());
 
-    let unknown = evidence("corpus:test:legacy", "schema:about");
+    let unknown = evidence(
+        "corpus:test:legacy",
+        hkask_bridge_ontology::schema_org::ABOUT,
+    );
     assert_eq!(unknown["status"], "unknown");
     assert_eq!(unknown["subject"]["match_count"], 1);
     assert!(unknown["subject"]["source_byte_span"].is_null());
     assert!(unknown["chunk_source_span"].is_null());
     assert_eq!(
-        evidence("corpus:test:legacy", "schema:mentions")["status"],
+        evidence(
+            "corpus:test:legacy",
+            hkask_bridge_ontology::schema_org::MENTIONS,
+        )["status"],
         "unsupported"
     );
     assert_eq!(
-        evidence("corpus:test:legacy", "schema:relatedTo")["status"],
+        evidence(
+            "corpus:test:legacy",
+            hkask_bridge_ontology::schema_org::RELATED_TO,
+        )["status"],
         "ambiguous"
     );
 }
