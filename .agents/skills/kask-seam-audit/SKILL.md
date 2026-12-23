@@ -168,7 +168,7 @@ Patterns checked: `min_w_0()` on flexible text columns; `flex_shrink_0()` on fix
 
 To render a template, call the `render_template` tool with the template ref (e.g., `kask-seam-audit/audit-security`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object. `gate_defects` is omitted on a first render and set on a repair re-run.
 
-Copyable `render_template` context blocks (variable names from each template's `[inference]` contract):
+Copyable `render_template` `context_path` file contents (variable names from each template's `[inference]` contract); write each block below to a file containing one JSON object document and pass its path as `context_path`:
 
 `kask-seam-audit/audit-security`:
 ```json

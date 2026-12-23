@@ -121,7 +121,7 @@ Ashby, *An Introduction to Cybernetics* (1956) — requisite variety; Conant & A
 | `cybernetics-variety-check.j2` | Enumerate the disturbance classes, the regulator's response classes and the classes actually observed (Ashby's Law of Requisite Variety); recommend attenuation or amplification strategies. |
 | `cybernetics-vsm-map.j2` | Map hKask components to VSM S1–S5, report the algedonic channel, and identify unviable components requiring structural intervention. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `pragmatic-cybernetics/cybernetics-analyze-loop`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object..
+To render a template, call the `render_template` tool with the template ref (e.g., `pragmatic-cybernetics/cybernetics-analyze-loop`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Copyable `render_template` context blocks (variable names from each template's `[inference]` contract):
 

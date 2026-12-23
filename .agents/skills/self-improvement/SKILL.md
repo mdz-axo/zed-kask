@@ -391,7 +391,7 @@ The skill implements the paper's safety recommendations (Section 9.1):
 | `gpa-propose-mutations.j2` | GEPA sub-loop step 3: mutation and crossover variants, one hypothesis each. |
 | `si-exec-scaffold-tool.j2` | Scaffolding Improvement pathway — update the agent's tool configuration based on the improvement evaluation. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `self-improvement/si-select-pathway`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object..
+To render a template, call the `render_template` tool with the template ref (e.g., `self-improvement/si-select-pathway`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 ## Regression case
 

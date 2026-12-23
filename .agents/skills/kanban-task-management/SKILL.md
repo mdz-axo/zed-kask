@@ -129,7 +129,7 @@ Durable team work requires a confirmed goal, a board, and task cards before a te
 
 **Phase 2B S3 runtime enforcement:** durable contracts are admitted only when every authority entry has a native boundary we can enforce. The runtime-enforced builtin set is `read_file`, `write_file`, `edit_file`, `list_directory`, `create_directory`, `delete_path`, `move_path`, `copy_path`, `fetch`, and `ask_user`; terminal, MCP, glob-search, LSP/code-action, and other non-introspectable tools are refused before child creation rather than becoming display-only metadata. Paths are resolved through the filesystem (including symlinks and not-yet-created write targets) against the approved read/write roots; reads and writes are separate, and traversal or symlink escape fails closed. `fetch` is checked against the network allowlist at the initial URL and at every redirect through the sandbox authorization seam; `web_search` and arbitrary-host access are not admitted. Action, turn, output-token, retry, and wall-clock budgets are enforced against the durable execution row, with atomic action/turn/resume claims, so concurrent retries cannot duplicate a tool effect. Exhaustion records `budget_exhausted` and stops or suspends execution; continuation requires a successor or a fresh native resume where the state permits it. Before-tool and before-completion checkpoints require a native decision, are recorded once, and apply their `suspend` or `terminate` timeout disposition without silent continuation. A manual checkpoint is requested through the `ask_user` tool, so a contract containing one must grant that tool; the runtime prompts for the native checkpoint decision before the question itself is shown. The additive `delegation_actions` table and checkpoint receipts extend the queryable ledger; no SQL migration is required for S3 because the new execution fields are serde-defaulted in `data_json`. Ephemeral `spawn_agent` calls bypass the runtime unchanged.
 
-Before `configure-spawn`, render `kanban-task-management/classify-delegation` with the complete context:
+Before `configure-spawn`, render `kanban-task-management/classify-delegation` with the complete context. Write the following object to a file containing one JSON object document and pass its path as `context_path`:
 
 ```json
 {
@@ -150,7 +150,7 @@ Use its output only as classified input to `lisp_eval` `BD-1`:
 
 The answer space is `invalid_inputs`, `reclassify_as_durable`, `goal_required`, `board_required`, `task_cards_required`, `contract_required`, `task_link_required`, `envelope_approval_required`, `assignment_approval_required`, `wip_blocked`, or `delegation_admitted`. Anything other than `delegation_admitted` stops before spawn and names the next required condition.
 
-For an admitted request, render `kanban-task-management/configure-delegation` with the complete context:
+For an admitted request, render `kanban-task-management/configure-delegation` with the complete context. Write the following object to a file containing one JSON object document and pass its path as `context_path`:
 
 ```json
 {
@@ -169,7 +169,7 @@ Record approval receipt IDs/digests on the task with `kanban_task_comment` and a
 
 During Operate, keep board status (`backlog`, `ready`, `in_progress`, `review`, `done`) separate from delegation state (proposed, approved, executing, checkpoint_wait, suspended, budget_exhausted, cancelled, completed_worker_report, evidence_joined, assessed). A card may be `in_progress` while its delegation is `checkpoint_wait` or `suspended`; do not add columns to hide missing approval or evidence.
 
-Before `verify-completion`, render `kanban-task-management/review-delegation-receipt` with the complete context:
+Before `verify-completion`, render `kanban-task-management/review-delegation-receipt` with the complete context. Write the following object to a file containing one JSON object document and pass its path as `context_path`:
 
 ```json
 {
@@ -298,7 +298,7 @@ When `pass` is true, the recorded evidence string carries the tier prefix (`[ora
 
 To render a template, call the `render_template` tool with the template ref (e.g., `kanban-task-management/decompose-tasks`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object. Each template's `[inference]` contract is the authoritative input list. The contract audit checks each template's contract-to-body agreement; cross-template producer→consumer seams (one step's output feeding the next step's input) are this skill's own chain to verify at render time.
 
-Copyable `render_template` context blocks (field names and types from each template's `[inference]` contract):
+Copyable `render_template` `context_path` file contents (field names and types from each template's `[inference]` contract); write each block below to a file containing one JSON object document and pass its path as `context_path`:
 
 `kanban-task-management/decompose-tasks`:
 ```json
