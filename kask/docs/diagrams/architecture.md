@@ -638,7 +638,7 @@ Where authority is enforced instead:
   dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1431-1445`),
   fail-closed on a missing narrowing
 - the per-server MCP env/credential allowlists
-  (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`)
+  (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS`)
 
 ## MCP Tool Call — enabled_tools to McpRuntime::invoke to unwrap_tool_envelope
 

@@ -220,7 +220,7 @@ section only defines the resolution precedence.
 `KaskSettings::mcp_env()` emits both `HKASK_DATA_DIR` and
 `HKASK_ARTIFACTS_DIR`; `build_mcp_server_env` filters them through each
 `BuiltinMcpServer.config_env` allowlist before child launch
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:706-724@filter_config_env_for_server`, allowlists at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`). Servers therefore
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:706-724@filter_config_env_for_server`, allowlists at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS`). Servers therefore
 receive only the roots they actually resolve.
 
 ## 2. Artifact-class → path mapping
@@ -249,7 +249,7 @@ status: VERIFIED
 
 | Artifact class | Root | Subdir pattern | Naming rule | Programmatic contract |
 |---|---|---|---|---|
-| MCP servers | `{data_dir}` | `mcp/{server_id}/` | `server_id` matches `BUILT_IN_MCP_SERVERS[].id` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28@BUILT_IN_MCP_SERVERS`); files named `{purpose}.db` | `mcp_server_db(server_id, purpose)` (`kask/crates/hkask-types/src/agent_paths.rs:169`) or `mcp_server_subdir(server_id, subdir)` (`kask/crates/hkask-types/src/agent_paths.rs:188`) |
+| MCP servers | `{data_dir}` | `mcp/{server_id}/` | `server_id` matches `BUILT_IN_MCP_SERVERS[].id` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36@BUILT_IN_MCP_SERVERS`); files named `{purpose}.db` | `mcp_server_db(server_id, purpose)` (`kask/crates/hkask-types/src/agent_paths.rs:169`) or `mcp_server_subdir(server_id, subdir)` (`kask/crates/hkask-types/src/agent_paths.rs:188`) |
 | User skills | `{data_dir}` | `skills/{skill_name}/` | `skill_name` sanitized via `sanitize_name()` (`kask/crates/hkask-types/src/agent_paths.rs:237-267`); files: `SKILL.md`, `*.j2` | `resolve_under_data_dir(Path::new("skills/{skill_name}/"))` |
 | User agent files | `{data_dir}` | `agents/{agent_name}/` | `agent_name` via `sanitize_name()`; the path helper computes `{agent_name}.db`, but the runtime opens only `agents/curator/curator.db` and `curator-private.db`, not a per-user memory DB | `agent_dir(name)` (`kask/crates/hkask-types/src/agent_paths.rs:159`) + `agent_db(name)` (`kask/crates/hkask-types/src/agent_paths.rs:227`) |
 | Archived chat threads | `{data_dir}` | `threads/` | files: `threads.db` (SQLite) | `resolve_under_data_dir(Path::new("threads/threads.db"))` |
