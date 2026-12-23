@@ -433,7 +433,7 @@ Each instruction step should be concrete and tool-oriented. A render call point 
 
 1. Call `render_template` to render the analysis template:
    template_ref: "my-skill/analyze" (resolves to kask/registry/templates/my-skill/analyze.j2)
-   context: "{\"target\":\"{{ target }}\",\"prior_results\":\"<step 2 output>\"}" — complete JSON text, not a wire-format object.
+   context: "{\"target\":\"{{ target }}\",\"prior_results\":{}}" — complete JSON text; replace the empty `prior_results` object with step 2's JSON object output, preserving its structure.
 
 2. Following the template's output schema, analyze the research from
    step 2. Produce a JSON object with the fields specified in the template.

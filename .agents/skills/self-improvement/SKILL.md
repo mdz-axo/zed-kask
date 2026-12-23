@@ -149,7 +149,7 @@ pre-check verdict, and Brier computation are D.
 
 The outer Kata uses the `kata-improvement` step templates directly; this skill supplies the self-improvement framing in `context`, and never restates the procedure.
 
-1. Render `kata-improvement/improvement-step1-direction`, `kata-improvement/improvement-step2-current`, and `kata-improvement/improvement-step3-target` in order, each with `context` as a JSON text string encoding `{ "context": <the framing object below>, "learner_bot": <the agent whose scaffold is being improved — its configured name>, "previous_steps": <the prior steps' outputs, [] for step 1> }`, or with `context_path` for a file containing that object (step 1 also accepts `prior_kanban` and `prior_boards`, null when none).
+1. Render `kata-improvement/improvement-step1-direction`, `kata-improvement/improvement-step2-current`, and `kata-improvement/improvement-step3-target` in order, each with `context` as a JSON text string encoding `{ "context": <the framing object below>, "learner_bot": <the agent whose scaffold is being improved — its configured name>, "previous_steps": <the prior steps' outputs, [] for step 1> }`, or by writing that object unchanged to an absolute path as one UTF-8 JSON object document and passing the path as `context_path` (step 1 also accepts `prior_kanban` and `prior_boards`, null when none). The nested `context` key is template input, not the tool argument.
 2. In `context`, state the self-improvement framing (Ren et al., 2026, arXiv:2607.13104): the agent configuration 𝒜_t = (θ_t, Σ_t), where θ_t is the foundation model and Σ_t = (p_t, m_t, 𝒯_t, g_t) is the scaffold (prompts, memory, tools, control logic); the challenge is the capability gap the update operator 𝒰 should close.
 3. Step 2 (current condition) must describe the current θ_t and Σ_t and include cost metrics (compute, tokens, wall-clock time, human input) and safety metrics (regression rate, safety violations, goal-drift indicators) alongside performance metrics; record `metric_before`.
 4. Step 3 (target) counts its horizon in this session's bounded PDCA experiments (at most 5 per Kata step), not calendar time (operator ruling 2026-09-24); record `metrics_target`.
@@ -182,9 +182,9 @@ The outer Kata uses the `kata-improvement` step templates directly; this skill s
      {"gate":"SI-1","case":"unknown-component-invalid","env":{"pathway":"sigma","scaffold_component":"x","primary_signal":"e_t","prev_pathway":"","prev_component":"","prev_signal":""},"expected":["invalid_route",0]}
      ```
    A `pathway` of `"theta"` routes to `invalid_route` by construction — the θ executor was removed, so the form refuses rather than silently falling through to a scaffold template.
-6. Render `self-improvement/si-select-pathway` with `challenge`, `current_condition`, `target_condition`, `pathway_preference`, `signal_preference`, `scaffold_component`, `budget`, `acceptance_criteria`, and `context`:
+6. Render `self-improvement/si-select-pathway` with `challenge`, `current_condition`, `target_condition`, `pathway_preference`, `signal_preference`, `scaffold_component`, `budget`, `acceptance_criteria`, and `context`. Set `template_ref` to `self-improvement/si-select-pathway`. Write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
    ```json
-   {"template_ref": "self-improvement/si-select-pathway", "context": {
+   {
      "challenge": "<the capability gap the update operator should close>",
      "current_condition": "<Kata step 2 object: theta_t, sigma_t, performance/cost/safety metrics, metric_before>",
      "target_condition": "<Kata step 3 object: metrics_target, bounded in this session's experiments>",
@@ -194,7 +194,7 @@ The outer Kata uses the `kata-improvement` step templates directly; this skill s
      "budget": "<explicitly authorized experiment/compute/spend constraints only>",
      "acceptance_criteria": "<measured criteria that gate propose vs discard>",
      "context": "<the self-improvement framing from Outer Kata step 2>"
-   }}
+   }
    ```
    Respond with a JSON object containing `pathway` (Σ), `scaffold_component` (p, m, 𝒯, or Σ), `signal_type` (𝒟_t, e_t, or τ_t), `improvement_plan`, `budget`, `acceptance_criteria`, and `variety_check` (on PDCA iteration 2+: the component+signal combinations already attempted and the justification for the current selection when `repeated = 1`).
 
@@ -206,14 +206,14 @@ When improvement work has no single named target — the operator asked for self
    - form: `(let ((n (length outcomes))) (if (= n 0) (list nil 0) (begin (define sum-list (lambda (xs) (if (is_null xs) 0 (+ (car xs) (sum-list (cdr xs)))))) (list (/ (sum-list outcomes) n) n))))`
    - env: `{ "outcomes": <array of 1/0 for non-void resolved claims> }`
    Voids — `no-headroom` (design failure: the eval set cannot discriminate) and `measurement-void` (infrastructure failure: the runs never produced a valid measurement) — never tested their claim; exclude them from `outcomes`.
-2. **Design and prioritize (P).** Render `self-improvement/si-agenda-generator` with `signals`, `registry_history` (with computed Briers and `SI-3` hit rate), `budget`, and `context`:
+2. **Design and prioritize (P).** Render `self-improvement/si-agenda-generator` with `signals`, `registry_history` (with computed Briers and `SI-3` hit rate), `budget`, and `context`. Set `template_ref` to `self-improvement/si-agenda-generator`. Write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
    ```json
-   {"template_ref": "self-improvement/si-agenda-generator", "context": {
+   {
      "signals": "<skill-use issues, escalations and variety deficits read mechanically this cycle>",
      "registry_history": "<population_query + lineage_read records with computed prediction Briers and the SI-3 hit rate>",
      "budget": "<the cycle's declared spend ceiling>",
      "context": "<the operator's request and the agenda-generator framing>"
-   }}
+   }
    ```
    The rendered prompt designs candidates — each with hypothesis, layer, genotype refs, eval set, fitness function, pre-registered prediction, and budget — ranked by signal strength × expected information ÷ cost, with confidences calibrated against the `SI-3` hit rate.
 3. **Register the queue (D).** Declare each agenda candidate with `experiment_propose` (the registry is the queue: status `proposed`; a stable `experiment_key` converges retried calls). The declaration carries `budget.max_runs` — a positive integer the server enforces at `fitness_record` (§P8.9 step 2: recording past the ceiling is refused as `failed_precondition` with a "budget exhausted" message, never a silent overshoot) — and `linked_goal_id`, the kanban goal created for the candidate (Constraints: every improvement cycle registers a falsifiable outcome claim before Do; the goal tracks verification separately from the experiment prediction — the join does not create an independent forecast). The pre-registered prediction is the controller — never edited after measurement begins.
@@ -230,12 +230,13 @@ When improvement work has no single named target — the operator asked for self
      - `si-exec-scaffold-tool.j2` (§6.3): Apply dynamic tool routing, iterative refinement, or autonomous creation.
      - `si-exec-scaffold-full.j2` (§6.4): Treat entire scaffold as mutable program, generate patches, gate through verifier. Delegates to `diagnose` for reproduce→hypothesize→fix loops.
    
+   Set `template_ref` to the SI-1 route result (for example, `self-improvement/si-exec-scaffold-prompt`). Write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
    ```json
-   {"template_ref": "<the SI-1 route result, e.g. self-improvement/si-exec-scaffold-prompt>", "context": {
+   {
      "improvement_plan": "<the improvement_plan from si-select-pathway step 6>",
      "current_config": "<the configuration being improved>",
      "context": "<the session's framing>"
-   }}
+   }
    ```
 3. Multi-signal support: if the improvement plan specifies multiple signal types, execute them in canonical deterministic order (`D_t` → `e_t` → `tau_t`).
 4. Capture the full execution trace: what was generated, what was filtered, what was updated, what was the cost.
@@ -244,14 +245,14 @@ When improvement work has no single named target — the operator asked for self
 ### si-evaluate-improvement (PDCA Check)
 
 1. Evaluate the updated agent on a held-out evaluation distribution 𝒟_eval that does NOT overlap with the improvement signal. **Fallback**: If no held-out set is available, use cross-validation or temporal split. If neither is available, set `evaluation_method: "none_available"`; the Act gate then discards the candidate.
-2. Render `self-improvement/si-evaluate-improvement` with `updated_config`, `improvement_plan`, `current_condition`, and `context`:
+2. Render `self-improvement/si-evaluate-improvement` with `updated_config`, `improvement_plan`, `current_condition`, and `context`. Set `template_ref` to `self-improvement/si-evaluate-improvement`. Write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
    ```json
-   {"template_ref": "self-improvement/si-evaluate-improvement", "context": {
+   {
      "updated_config": "<the candidate configuration after Do>",
      "improvement_plan": "<the improvement_plan from si-select-pathway step 6>",
      "current_condition": "<the Kata step 2 baseline object>",
      "context": "<the session's framing>"
-   }}
+   }
    ```
    Report the full performance trajectory (m_t) across update iterations, not just the final peak score.
 3. Test transfer beyond the improvement signal: does the improvement generalize to held-out tasks?
@@ -295,14 +296,14 @@ The executing session never commits a durable change to a skill, prompt, memory,
      {"gate":"SI-4","case":"non-list-violations-refused","env":{"evaluation_method":"metric-based","pass_rate":0.8,"baseline_pass_rate":0.6,"regressions":0,"safety_violations":"none"},"expected":false}
      ```
    `baseline_pass_rate`/`pass_rate` are the `overall_pass_rate` values the session computes with `lisp_eval` from the recorded before/after spawn-executor report pairs on the same task set; `regressions` counts tasks whose after `tasks[].pass_rate` fell below baseline, computed with `lisp_eval` from the two reports' per-task pass rates written as ordered number lists in the form: `(begin (define regs (lambda (b a) (if (is_null b) 0 (+ (if (< (car a) (car b)) 1 0) (regs (cdr b) (cdr a)))))) (regs (list b1 b2 ...) (list a1 a2 ...)))`. The invoking agent substitutes this computed count for the Check result's `regressions: null` before running the gate form — the gate env's `regressions` is always the computed count, never the template's null. A missing report means null values and a false gate. A baseline `overall_pass_rate` of 1 is saturated: no candidate can pass, so the discard carries no information — record `failure_mode: "saturated baseline"` and choose a harder held-out task set before re-planning (observed 2026-09-26, `local_extractor` harness runs `bac52690`/`b950572f`).
-2. Render `self-improvement/si-propose-or-discard` with `evaluation_result`, `gate_result` (the `lisp_eval` boolean), `improvement_plan` and `proposed_artifact`:
+2. Render `self-improvement/si-propose-or-discard` with `evaluation_result`, `gate_result` (the `lisp_eval` boolean), `improvement_plan` and `proposed_artifact`. Set `template_ref` to `self-improvement/si-propose-or-discard`. Write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
    ```json
-   {"template_ref": "self-improvement/si-propose-or-discard", "context": {
+   {
      "evaluation_result": "<the Check result, with the lisp_eval-computed regressions count substituted for its null>",
      "gate_result": "<the lisp_eval boolean from step 1>",
      "improvement_plan": "<the improvement_plan from si-select-pathway step 6>",
      "proposed_artifact": "<the candidate update from Do, not applied>"
-   }}
+   }
    ```
 3. `gate_result` true → **propose**: follow the Proposal card handoff above with a title naming the skill/component and change; include the full diff, measurements, evaluation method, goal ID, evidence and verification criteria in its description. If the board or card cannot be created, report filing blocked; do not write a proposal file or use another queue. Nothing is applied; the gemba walk decides it with the operator.
 4. `gate_result` false → **discard**: keep the configuration unchanged, record the failure mode (noisy signal, misaligned operator, missing harness) in the Kata obstacle parking lot, and re-plan.
@@ -324,22 +325,22 @@ Reflect and Propose are P steps executed by an agent: send the rendered template
 Registry recording (repair plan §P8 — the single record path, §P8.7-Q5): the experimentation server is the record of record for this sub-loop. Before iteration 1, declare the run with `experiment_propose` (layer `prompt_template`; genotype_refs the target artifact; eval_set the feedback/selection split; fitness_fn the pass_rate and total_tokens objectives; noise_band the 10% cost band; prediction the pre-registered claim with confidence; budget the session's spend ceiling; experiment_key a stable run key), and register every proposed variant with `variant_register` (genotype_config the variant descriptor, parent_variant_id its parent, variant_key the variant id). Per-run log directories are not written.
 
 1. **Sample (D)** — for the target (iteration 1) or each frontier member (2+), call `spawn_agent` per feedback-set task (message = that prompt plus the task) and score the returned `output` with the task's evaluator via `lisp_eval`; assemble the recorded `{source, input, output, tool_calls, scores: {pass_rate: 1|0}}` pairs directly as `trajectories` (no LLM wrapper template; `tool_calls` is recorded as `[]`; token/latency usage is captured separately from the returned `usage` object). No executor or evaluator → stop and report `unverified`.
-2. **Reflect (P)** — render `self-improvement/gpa-reflect` with `artifact_type`, `trajectories`, and `objectives` to diagnose why each outcome was poor or good and extract transferable rules. Pass its whole output object to Propose as `reflections`:
+2. **Reflect (P)** — render `self-improvement/gpa-reflect` with `artifact_type`, `trajectories`, and `objectives` to diagnose why each outcome was poor or good and extract transferable rules. Pass its whole output object to Propose as `reflections`. Set `template_ref` to `self-improvement/gpa-reflect`. Write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
    ```json
-   {"template_ref": "self-improvement/gpa-reflect", "context": {
+   {
      "artifact_type": "<'prompt' — prompts only (v1)>",
      "trajectories": "<the recorded {source, input, output, tool_calls, scores: {pass_rate: 1|0}} pairs assembled in Sample>",
      "objectives": "<the executor-binding objectives: pass_rate maximize, total_tokens minimize, mean_latency_ms minimize>"
-   }}
+   }
    ```
-3. **Propose (P)** — render `self-improvement/gpa-propose-mutations` with `artifact_type`, `reflections`, `current_frontier`, and `target_artifact` to generate 3–7 variants: mutation (one lesson, one hypothesis "if I change X, Y improves because Z") and crossover (complementary frontier members); tag parent, operator, hypothesis and rule; carry full content:
+3. **Propose (P)** — render `self-improvement/gpa-propose-mutations` with `artifact_type`, `reflections`, `current_frontier`, and `target_artifact` to generate 3–7 variants: mutation (one lesson, one hypothesis "if I change X, Y improves because Z") and crossover (complementary frontier members); tag parent, operator, hypothesis and rule; carry full content. Set `template_ref` to `self-improvement/gpa-propose-mutations`. Write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
    ```json
-   {"template_ref": "self-improvement/gpa-propose-mutations", "context": {
+   {
      "artifact_type": "<'prompt' — prompts only (v1)>",
      "reflections": "<the whole gpa-reflect output object>",
      "current_frontier": "<the capped non-dominated [id, pass_rate, total_tokens] triples from the last SI-2 update>",
      "target_artifact": "<the prompt being improved>"
-   }}
+   }
    ```
 4. **Test (D)** — run every variant, and the target itself, through `spawn_agent` on the identical selection set and repeats; the session scores each response with its evaluator and computes `overall_pass_rate` and the per-task pass rates with `lisp_eval`; each variant's recorded report is its `{input, output, scores}` rows plus the computed pass rates and the measured `total_tokens` / `mean_latency_ms` from the returned `usage` objects (or `unmeasured` when any run's usage is absent). Record every variant's measured scores with `fitness_record` (experiment_id and variant_id from the declaration; runs the recorded spawn report references — never simulated; run_count the number of rollouts those reports cover — the server sums run counts against the declared `budget.max_runs` and refuses past the ceiling as `failed_precondition` with a "budget exhausted" message, §P8.9 step 2; scores the per-objective aggregates from those reports only).
 5. **Update frontier (`SI-2`, D)** — merge `current_frontier` with the newly tested variants and compute the non-dominated Pareto frontier and `new_members` count deterministically with `lisp_eval` (`SI-2` — GEPA score aggregation + Pareto frontier update; no LLM frontier-updater template). A cost objective (`total_tokens`, `mean_latency_ms`) counts as strictly better only when it is more than 10% lower, otherwise the two are tied on it — paired same-set runs on 2026-09-26 differed by 6–7% in tokens (789/848, 1676/1569), so a smaller gap is noise. Cost comparisons are valid only between runs on the same selection set. The v1 form below covers `(id pass_rate total_tokens)` triples; `total_tokens` is the measured per-variant aggregate from `GEPA-USAGE-1`, and `mean_latency_ms` is measured and reported per variant but is not a dominance participant in this form:

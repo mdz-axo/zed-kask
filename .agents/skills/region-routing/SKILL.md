@@ -66,7 +66,7 @@ the curator as oracles for semantic questions.
    the step list for the remaining sub-steps. Do not let a second render derive
    a different model. If a decomposition was provided, use it unchanged.
 2. For each step, call `render_template` with
-   `template_ref: "pragmatic-semantics/semantics-route-step"` and context:
+   `template_ref: "pragmatic-semantics/semantics-route-step"`. Write the following JSON object document to a UTF-8 file and pass its path as `context_path`; do not pass the object itself as `context`. When using `context` instead, supply the complete JSON text string encoding the same object:
    ```json
    {
      "step_description": "<numeric step id>: <step line>",
@@ -184,7 +184,7 @@ commitment device: deviations become visible against it.
 
 Repeat until termination (max `max_iterations` rounds):
 
-1. **Decompose**: Render `region-routing/decomp-decompose` with context:
+1. **Decompose**: Render `region-routing/decomp-decompose`. Write the following JSON object document to a UTF-8 file and pass its path as `context_path`; do not pass the object itself as `context`. When using `context` instead, supply the complete JSON text string encoding the same object:
    ```json
    {
      "task_description": "<from decomp-state.json>",

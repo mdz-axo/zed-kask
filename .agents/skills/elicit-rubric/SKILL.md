@@ -341,7 +341,10 @@ bounded quality the expert wants to express as two independent binary checks:
    ```
 
 2. Call `render_template` with template_ref `elicit-rubric/wording-screen` and
-   the descriptor array. It normalizes case and punctuation and lists
+   the descriptor array. Write the following JSON object document to a UTF-8
+   file and pass its path as `context_path`; do not pass the object itself as
+   `context`. When using `context` instead, supply the complete JSON text string
+   encoding the same object. It normalizes case and punctuation and lists
    candidate vague/ambiguous terms; it emits no verdict or count. For every
    candidate, the expert rewrites the descriptor or records
    `wording_review_note` and `wording_reviewed_by`.
