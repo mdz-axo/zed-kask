@@ -184,13 +184,13 @@ line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs`.
     `deferred_delete_note` naming the floor (CU-31).
   - `memory_resolve_contradiction`: `forget` deletes the target;
     `update_confidence` sets the target's confidence to `new_confidence`.
-    A `forget` attempts to persist the `reason`, `h_mem_ids` and target id
-    as a `reg.curation` record in the Regulation archive (`reg_query`),
-    never in the memory store — the archive answers "what did the server
-    do to the store?", never "what should I recall?". The response's
-    `audit_persisted` boolean reports that write independently of the
-    deletion: `resolved: true` with `audit_persisted: false` means the row
-    was deleted but its audit record was not persisted.
+    A `forget` records a requested `reg.curation` event before deleting and
+    a terminal event after the outcome in the Regulation archive
+    (`reg_query`), never in the memory store (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:568, 608-655`).
+    If the request audit fails, the row is left intact and a
+    `failed_precondition` error is returned; a delete error or
+    terminal-audit failure returns an internal error reporting the uncertain
+    outcome. On success, `audit_persisted` is `true`.
   - `curator_report_skill_use_issue` stores the report at confidence 0.5
     and returns its `h_mem_id`, which `memory_insert` accepts as evidence.
     The report row carries the CALL's inference provenance (CU-19 a,
