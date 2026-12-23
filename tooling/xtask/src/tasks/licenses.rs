@@ -10,10 +10,12 @@ mod verify;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Read as _,
     path::{Path, PathBuf},
 };
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use cargo_metadata::MetadataCommand;
 use clap::Parser;
 
@@ -21,6 +23,40 @@ use crate::workspace::load_workspace;
 use backend::ProcessBackend;
 use policy::Policy;
 use verify::{FindingCode, Report};
+
+// Measured 2026-12-23 baseline: 1,682,142 bytes. This is an inferred
+// headroom limit (about 5x), not an external standard or upload-service quota.
+pub(crate) const MAX_LICENSE_ARTIFACT_BYTES: u64 = 8 * 1024 * 1024;
+
+pub(crate) fn read_regular_file_bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("cannot inspect license artifact {}", path.display()))?;
+    if !metadata.file_type().is_file() {
+        bail!("license artifact {} is not a regular file", path.display());
+    }
+    if metadata.len() > limit {
+        bail!(
+            "license artifact {} exceeds the {limit}-byte limit",
+            path.display()
+        );
+    }
+    let file = fs::File::open(path)
+        .with_context(|| format!("cannot open license artifact {}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("cannot read license artifact {}", path.display()))?;
+    if u64::try_from(bytes.len())
+        .map_err(|error| anyhow::anyhow!("license artifact length does not fit u64: {error}"))?
+        > limit
+    {
+        bail!(
+            "license artifact {} exceeds the {limit}-byte limit",
+            path.display()
+        );
+    }
+    Ok(bytes)
+}
 
 #[derive(Parser)]
 pub struct LicensesArgs {
@@ -318,5 +354,41 @@ mod tests {
         )
         .expect_err("notice overlap accepted");
         assert!(error.to_string().contains("overlaps registered notice"));
+    }
+}
+
+#[cfg(test)]
+mod bounded_read_tests {
+    use super::*;
+
+    #[test]
+    fn exact_limit_is_accepted_and_limit_plus_one_is_refused() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("licenses.md");
+        std::fs::write(&path, b"1234").expect("exact fixture");
+        assert_eq!(
+            read_regular_file_bounded(&path, 4).expect("exact limit"),
+            b"1234"
+        );
+        std::fs::write(&path, b"12345").expect("overflow fixture");
+        let error = read_regular_file_bounded(&path, 4).expect_err("limit+1 accepted");
+        assert!(error.to_string().contains("exceeds"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_and_missing_file_are_refused() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let target = directory.path().join("target.md");
+        let link = directory.path().join("link.md");
+        std::fs::write(&target, b"content").expect("target");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        assert!(
+            read_regular_file_bounded(&link, 100)
+                .expect_err("symlink accepted")
+                .to_string()
+                .contains("regular file")
+        );
+        assert!(read_regular_file_bounded(&directory.path().join("missing.md"), 100).is_err());
     }
 }

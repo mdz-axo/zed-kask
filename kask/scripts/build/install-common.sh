@@ -31,10 +31,10 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
-log()         { echo -e "${BLUE}[INFO]${NC} $1"; }
-log_success() { echo -e "${GREEN}[SUCCESS]${NC} $1"; }
-log_warning() { echo -e "${YELLOW}[WARNING]${NC} $1"; }
-log_error()   { echo -e "${RED}[ERROR]${NC} $1" >&2; }
+log()         { printf '%b %s\n' "${BLUE}[INFO]${NC}" "$1"; }
+log_success() { printf '%b %s\n' "${GREEN}[SUCCESS]${NC}" "$1"; }
+log_warning() { printf '%b %s\n' "${YELLOW}[WARNING]${NC}" "$1"; }
+log_error()   { printf '%b %s\n' "${RED}[ERROR]${NC}" "$1" >&2; }
 
 # Best-effort desktop refreshes stay non-fatal, but absent tools and failures
 # are always visible and name the affected directory.
@@ -773,7 +773,7 @@ remove_mcp_server_settings() {
     # aliases without treating a nested installation as its parent.
     local bin_dir canonical_bin_dir
     bin_dir="${BIN_DIR%/}"
-    if ! canonical_bin_dir=$(readlink -m -- "$bin_dir" 2>/dev/null); then
+    if ! canonical_bin_dir=$(kask_canonical_recordable_path "$bin_dir" 2>/dev/null); then
         log_warning "Could not resolve BIN_DIR; leaving kask MCP entries in place"
         return 0
     fi
@@ -889,16 +889,16 @@ kask_manifest_file_owned() {
     [ -n "$root" ] || return 1
     [ -f "$file" ] && [ ! -L "$file" ] || return 1
     kask_manifest_direct_parent "$root" "$file" || return 1
-    canonical_path=$(readlink -m -- "$file") || return 1
+    canonical_path=$(kask_canonical_recordable_path "$file") || return 1
     [ "$canonical_path" = "$file" ] || return 1
 
-    bin_root=$(readlink -m -- "$BIN_DIR") || return 1
+    bin_root=$(kask_canonical_recordable_path "$BIN_DIR") || return 1
     kask_manifest_metadata_valid "$manifest" "$bin_root" || return 1
-    if ! manifest_hash=$(awk -F= \
+    # awk -v interprets backslash escapes; ENVIRON preserves literal paths.
+    if ! manifest_hash=$(KASK_EXPECTED_PATH="$canonical_path" awk -F= \
         -v path_key="${key_prefix}_path" \
-        -v hash_key="${key_prefix}_sha256" \
-        -v expected_path="$canonical_path" '
-        BEGIN { path_match = 1; hash_valid = 1 }
+        -v hash_key="${key_prefix}_sha256" '
+        BEGIN { path_match = 1; hash_valid = 1; expected_path = ENVIRON["KASK_EXPECTED_PATH"] }
         $1 == path_key {
             path_count++
             if (substr($0, index($0, "=") + 1) != expected_path) path_match = 0
@@ -932,7 +932,7 @@ kask_legacy_go_helper_owned() {
         git-remote-nostr) key_prefix='legacy_go_git_remote_nostr' ;;
         *) return 1 ;;
     esac
-    bin_root=$(readlink -m -- "$BIN_DIR") || return 1
+    bin_root=$(kask_canonical_recordable_path "$BIN_DIR") || return 1
     manifest="$bin_root/.zed-kask-build-info"
     kask_manifest_file_owned "$file" "$root" "$manifest" "$key_prefix" || return 1
 
@@ -951,6 +951,12 @@ kask_recordable_binary_path() {
     case "$1" in ''|*$'\n'*|*$'\r'*) return 1 ;; esac
 }
 
+# Validate raw path bytes before command substitution can strip trailing CR/LF.
+kask_canonical_recordable_path() {
+    kask_recordable_binary_path "$1" || return 1
+    readlink -m -- "$1"
+}
+
 # Record the complete current editor+MCP inventory separately from build
 # provenance and retired-helper evidence. A partial inventory or an unverified
 # existing manifest aborts before the new manifest replaces the old one.
@@ -966,7 +972,7 @@ record_installed_binaries() {
         return 1
     fi
     assert_not_zed_owned_path "$BIN_DIR" "ownership recording" || return 1
-    if ! bin_root=$(readlink -m -- "$BIN_DIR"); then
+    if ! bin_root=$(kask_canonical_recordable_path "$BIN_DIR"); then
         log_error "Could not resolve binary directory for ownership recording: $BIN_DIR"
         return 1
     fi
@@ -991,7 +997,7 @@ record_installed_binaries() {
             log_error "Cannot record ownership for missing or non-regular binary: $file"
             return 1
         fi
-        if ! canonical=$(readlink -m -- "$file") \
+        if ! canonical=$(kask_canonical_recordable_path "$file") \
             || ! kask_recordable_binary_path "$canonical" \
             || [ "$canonical" != "$file" ]; then
             log_error "Cannot record a non-canonical or multiline binary path: $file"
@@ -1010,7 +1016,7 @@ record_installed_binaries() {
     fi
     for name in "${inventory[@]}"; do
         file="$bin_root/$name"
-        canonical=$(readlink -m -- "$file") || {
+        canonical=$(kask_canonical_recordable_path "$file") || {
             rm -f "$tmp" 2>/dev/null || true
             log_error "Could not resolve binary for ownership recording: $file"
             return 1
@@ -1067,7 +1073,7 @@ kask_owned_manifest_valid() {
 # current catalog. Names are restricted to [a-z0-9-] and must be unique.
 kask_owned_inventory_names() {
     local bin_root manifest
-    bin_root=$(readlink -m -- "$BIN_DIR") || return 1
+    bin_root=$(kask_canonical_recordable_path "$BIN_DIR") || return 1
     manifest="$bin_root/.zed-kask-owned-binaries"
     kask_owned_manifest_valid "$bin_root" "$manifest" || return 1
     awk -F= '
@@ -1088,7 +1094,7 @@ kask_owned_inventory_names() {
 kask_installed_binary_owned() {
     local file="$1" name="$2" bin_root manifest
     case "$name" in ''|*[!a-z0-9-]*) return 1 ;; esac
-    bin_root=$(readlink -m -- "$BIN_DIR") || return 1
+    bin_root=$(kask_canonical_recordable_path "$BIN_DIR") || return 1
     manifest="$bin_root/.zed-kask-owned-binaries"
     kask_owned_manifest_valid "$bin_root" "$manifest" || return 1
     kask_manifest_file_owned "$file" "$bin_root" "$manifest" "owned_$name"
@@ -1105,7 +1111,7 @@ kask_remove_installed_binary() {
         log_warning "Keeping unverified installed binary (manual cleanup required): $file"
         return 1
     fi
-    if ! canonical_file=$(readlink -m -- "$file"); then
+    if ! canonical_file=$(kask_canonical_recordable_path "$file"); then
         log_warning "Keeping installed binary with an unresolvable path (manual cleanup required): $file"
         return 1
     fi
@@ -1113,7 +1119,7 @@ kask_remove_installed_binary() {
         log_warning "Keeping installed binary without a matching ownership record (manual cleanup required): $canonical_file"
         return 1
     fi
-    if ! bin_root=$(readlink -m -- "$BIN_DIR"); then
+    if ! bin_root=$(kask_canonical_recordable_path "$BIN_DIR"); then
         log_warning "Keeping installed binary with an unresolvable parent (manual cleanup required): $canonical_file"
         return 1
     fi
@@ -1189,6 +1195,10 @@ kask_remove_installed_binary() {
 # used by remove_mcp_server_settings and the runtime — NOT `hkask`, which is a
 # stale name that never existed on disk).
 uninstall_hkask() {
+    if ! kask_recordable_binary_path "$BIN_DIR"; then
+        log_error "Refusing a binary directory containing newline or carriage return"
+        return 1
+    fi
     log "Uninstalling zed-kask..."
 
     # Refuse unsafe binary destinations before any removal.
@@ -1278,8 +1288,8 @@ uninstall_hkask() {
     local bin_root go_root manifest roots_ok legacy_preserved
     local legacy bin_candidate go_candidate proof_path target
     roots_ok=true
-    if ! bin_root=$(readlink -m -- "$BIN_DIR"); then roots_ok=false; fi
-    if ! go_root=$(readlink -m -- "$go_bin"); then roots_ok=false; fi
+    if ! bin_root=$(kask_canonical_recordable_path "$BIN_DIR"); then roots_ok=false; fi
+    if ! go_root=$(kask_canonical_recordable_path "$go_bin"); then roots_ok=false; fi
     manifest="$BIN_DIR/.zed-kask-build-info"
     if [ "$roots_ok" = true ]; then manifest="$bin_root/.zed-kask-build-info"; fi
     legacy_preserved=false
@@ -1483,22 +1493,37 @@ uninstall_hkask() {
         refresh_desktop_database "$data_root/applications"
     done
 
-    # Remove PATH entries from shell configs (the `# zed-kask` marker
-    # written by add_to_path).
-    #
-    # Escape `/` in $BIN_DIR before interpolating into the sed regex (sed uses
-    # `/` as its delimiter). Without this, a BIN_DIR like
-    # /home/user/.local/bin produces
-    #   sed: -e expression #1, char N: extra characters after command
-    # which aborts the uninstaller before remove_mcp_server_settings runs,
-    # leaving stale context_servers entries in settings.json.
-    local bin_dir_re
-    bin_dir_re=$(printf '%s' "$BIN_DIR" | sed 's|/|\\/|g')
+    # Remove only the exact marker and export written by add_to_path. ENVIRON
+    # preserves literal path bytes; a marker without its export is incomplete.
+    local path_cleanup_preserved=false
+    local cfg cfg_tmp canonical_bin_dir=""
+    if ! canonical_bin_dir=$(kask_canonical_recordable_path "$BIN_DIR"); then
+        path_cleanup_preserved=true
+        log_warning "Could not resolve BIN_DIR for PATH cleanup (manual cleanup required)"
+    fi
     for cfg in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.zprofile" "$HOME/.profile"; do
         if [ -f "$cfg" ] && grep -qF '# zed-kask' "$cfg" 2>/dev/null; then
-            sed -i -E '/# zed-kask/d' "$cfg"
-            sed -i "/export PATH.*${bin_dir_re}/d" "$cfg"
-            log "Cleaned PATH entry from $cfg"
+            if ! cfg_tmp=$(mktemp "$cfg.kask-clean.XXXXXX"); then
+                path_cleanup_preserved=true
+                log_warning "Could not create PATH cleanup temporary file for $cfg (manual cleanup required)"
+                continue
+            fi
+            if KASK_BIN_DIR="$BIN_DIR" KASK_CANONICAL_BIN_DIR="$canonical_bin_dir" awk '
+                $0 == "# zed-kask" || $0 == "# zed-kask PATH" { next }
+                $0 == "export PATH=\"" ENVIRON["KASK_BIN_DIR"] ":$PATH\"" { found = 1; next }
+                $0 == "export PATH=\"" ENVIRON["KASK_CANONICAL_BIN_DIR"] ":$PATH\"" { found = 1; next }
+                { print }
+                END { if (!found) exit 3 }
+            ' "$cfg" > "$cfg_tmp" && cat "$cfg_tmp" > "$cfg"; then
+                log "Cleaned PATH entry from $cfg"
+            else
+                path_cleanup_preserved=true
+                log_warning "Could not clean PATH entry from $cfg (manual cleanup required)"
+            fi
+            if ! rm -f "$cfg_tmp"; then
+                path_cleanup_preserved=true
+                log_warning "Could not remove PATH cleanup temporary file $cfg_tmp (manual cleanup required)"
+            fi
         fi
     done
 
@@ -1521,6 +1546,10 @@ uninstall_hkask() {
         log "Removed data directory: $data_dir"
     fi
 
+    if [ "$path_cleanup_preserved" = true ]; then
+        log_error "zed-kask uninstall incomplete; manual cleanup required for PATH entries"
+        return 1
+    fi
     if [ "$owned_preserved" = true ]; then
         log_error "zed-kask uninstall incomplete; manual cleanup required for preserved binaries"
         return 1

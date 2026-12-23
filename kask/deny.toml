@@ -6,15 +6,17 @@
 # bare `cargo deny check` here silently falls back to default config and
 # reports the ignored advisories as errors.)
 #
-# Reviewed 2026-12-18 (security-audit R-01): `cargo deny --config
-# kask/deny.toml check` passes (advisories/bans/licenses/sources ok).
-# `cargo audit` now reports 19 unique advisory IDs:
-# 16 are covered by ignore entries below; RUSTSEC-2026-0523/0524
-# (quinn-proto) and RUSTSEC-2026-0538 (quinn-udp) have no ignore entry and
-# are lockfile-only triage, not matches in the built graph. The zip ignore
-# reasons were refreshed from 2.4.2 to 2.6.1 (pptx-to-md); 8.6.0 (docx-rs)
-# remains the other vulnerable copy and calamine uses patched 9.9.0. Every
-# ignore entry carries its own next re-review (2027-03-17), enforced by
+# Reviewed 2026-12-23: `cargo deny --config kask/deny.toml check` passes
+# (advisories/bans/licenses/sources ok) with ammonia 4.1.11, which patches
+# RUSTSEC-2026-0533 and the newly published RUSTSEC-2026-0716. The former
+# 0533 ignore was removed after cargo-deny reported it advisory-not-detected.
+# `cargo audit` reports 18 unique advisory IDs: 15 are covered by ignore
+# entries below; RUSTSEC-2026-0523/0524 (quinn-proto) and RUSTSEC-2026-0538
+# (quinn-udp) have no ignore entry and are lockfile-only triage, not matches
+# in the built graph. The zip ignore reasons were refreshed from 2.4.2 to
+# 2.6.1 (pptx-to-md); 8.6.0 (docx-rs) remains the other vulnerable copy and
+# calamine uses patched 9.9.0. Every ignore entry carries its own next
+# re-review (2027-03-17), enforced by
 # kask/scripts/check-deny-review-freshness.sh.
 
 [graph]
@@ -98,7 +100,7 @@ ignore = [
     { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys 0.30.1 via rusqlite 0.32 (SQLCipher bundled build); pending rusqlite/libsqlite3-sys upgrade. Re-review 2027-03-17." },
     # RUSTSEC-2026-0486 (rustix) removed 2026-12-16: cargo-deny reports it
     # advisory-not-detected in the resolved graph. Re-add only if detected.
-    { id = "RUSTSEC-2026-0533", reason = "ammonia 4.1.8 SVG/MathML mutation XSS; transitive under all-features. Pending upstream bump. Re-review 2027-03-17." },
+
     { id = "RUSTSEC-2026-0542", reason = "humantime 2.3.0 unmaintained; transitive via upstream pet/env_logger. Not kask-introduced. Re-review 2027-03-17." },
     { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained; workspace-wide upstream dependency. Not kask-introduced. Re-review 2027-03-17." },
     { id = "RUSTSEC-2026-0545", reason = "zip AES authentication code check on empty/truncated entries; same read-only corpus usage as 0367–0369 — extract()/AES not used. Pending upstream bump. Re-review 2027-03-17." },

@@ -34,6 +34,26 @@ async fn run(server: &CorpusServer, patch: Value) -> anyhow::Result<Value> {
     ))
 }
 
+#[tokio::test]
+async fn single_tier_response_labels_untrusted_document_text() -> anyhow::Result<()> {
+    let result = run(&server(), json!({})).await?;
+    assert_eq!(
+        result["content_trust"].as_str(),
+        Some(crate::tools::storage::CONTENT_TRUST)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn multi_tier_response_labels_untrusted_document_text() -> anyhow::Result<()> {
+    let result = run(&server(), json!({"multi_tier":true})).await?;
+    assert_eq!(
+        result["content_trust"].as_str(),
+        Some(crate::tools::storage::CONTENT_TRUST)
+    );
+    Ok(())
+}
+
 /// expect: [P4] Invalid effective budgets fail before reading, writing, or choosing any chunk mode.
 #[tokio::test]
 async fn rejects_nonprogress_budgets_before_branches() -> anyhow::Result<()> {
@@ -285,6 +305,10 @@ async fn file_sources_keep_provenance_and_distinct_refs() -> anyhow::Result<()> 
                 "overlap_tokens":2,"coarse_max_tokens":8,"medium_max_tokens":8,"fine_max_tokens":8});
             let first = run(&server, patch.clone()).await?;
             assert_eq!(first["source"], source.to_str().expect("UTF-8 fixture"));
+            assert_eq!(
+                first["content_trust"].as_str(),
+                Some(crate::tools::storage::CONTENT_TRUST)
+            );
             assert_eq!(first, run(&server, patch).await?);
             for field in if multi_tier {
                 &["coarse", "medium", "fine"][..]

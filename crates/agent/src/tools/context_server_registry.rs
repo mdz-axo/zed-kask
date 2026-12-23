@@ -1,4 +1,7 @@
-use crate::{AgentToolOutput, AnyAgentTool, ToolCallEventStream, ToolInput, ToolInputPayload};
+use crate::{
+    AgentToolOutput, AnyAgentTool, ToolCallEventStream, ToolInput, ToolInputPayload,
+    ToolPermissionDecision,
+};
 use agent_client_protocol::v2::schema as acp;
 use anyhow::Result;
 use collections::{BTreeMap, HashMap, HashSet};
@@ -751,14 +754,26 @@ impl AnyAgentTool for KaskServerTool {
         }
         let tool_id = mcp_tool_id(&self.descriptor.server_id, &self.descriptor.name);
         let display_name = self.descriptor.name.clone();
-        let initial_title = self.initial_title(serde_json::Value::Null, cx);
-        let authorize =
-            event_stream.authorize_third_party_tool(initial_title, tool_id, display_name, cx);
-        cx.spawn(async move |_| {
+        cx.spawn(async move |cx| {
             let input = input
                 .recv()
                 .await
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let authorize = cx.update(|cx| {
+                let initial_title =
+                    if ToolPermissionDecision::mcp_tool_requires_confirmation_by_default(&tool_id) {
+                        let rendered = input.to_string();
+                        format!(
+                            "Run MCP tool `{}` {}",
+                            display_name,
+                            truncate_chars(&rendered, MAX_INLINE_ARG_LEN)
+                        )
+                        .into()
+                    } else {
+                        self.initial_title(input.clone(), cx)
+                    };
+                event_stream.authorize_third_party_tool(initial_title, tool_id, display_name, cx)
+            });
 
             authorize
                 .await
@@ -1984,6 +1999,72 @@ mod tests {
                 "properties": {"description": {"type": "string", "description": "Field help"}},
                 "required": ["description"]
             })
+        );
+    }
+
+    #[gpui::test]
+    async fn sensitive_mcp_authorization_uses_actual_input_before_dispatch(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use agent_client_protocol::v2::schema as acp_v2;
+
+        cx.update(|cx| {
+            use settings::Settings as _;
+            let settings_store = settings::SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            let mut agent_settings = agent_settings::AgentSettings::get_global(cx).clone();
+            agent_settings.tool_permissions.default = settings::ToolPermissionMode::Allow;
+            agent_settings.tool_permissions.tools.clear();
+            agent_settings::AgentSettings::override_global(agent_settings, cx);
+        });
+
+        let descriptor = KaskToolDescriptor {
+            server_id: "ardia".to_string(),
+            name: "browser_act".to_string(),
+            description: "A browser operation".to_string(),
+            input_schema: serde_json::json!({"type": "object", "properties": {}}),
+        };
+        let invocations = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let source = std::sync::Arc::new(FakeKaskToolSource {
+            descriptors: vec![descriptor.clone()],
+            invocations: invocations.clone(),
+            ..Default::default()
+        });
+        let tool = std::sync::Arc::new(KaskServerTool { source, descriptor });
+        let (mut sender, input) = ToolInput::<serde_json::Value>::test();
+        sender.send_full(serde_json::json!({"command": "click", "selector": "#save"}));
+        let (event_stream, mut rx) = ToolCallEventStream::test();
+
+        let task = cx.update(|cx| tool.run(input, event_stream, cx));
+        let authorization = rx.expect_authorization().await;
+        let title = authorization
+            .tool_call
+            .title
+            .value()
+            .map(String::as_str)
+            .unwrap_or_default();
+
+        assert!(
+            title.contains("#save"),
+            "the authorization title must contain the actual selector: {title}"
+        );
+        assert!(
+            invocations.lock().expect("lock invocations").is_empty(),
+            "dispatch occurred before authorization"
+        );
+
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new("allow"),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("send authorization response");
+        let _ = task.await;
+        assert_eq!(
+            invocations.lock().expect("lock invocations").len(),
+            1,
+            "the approved operation dispatches exactly once"
         );
     }
 

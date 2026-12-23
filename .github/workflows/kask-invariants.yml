@@ -83,6 +83,7 @@ jobs:
           run_gate "Installer publication — staged atomic publish" bash kask/scripts/build/check-publish-paths.sh
           run_gate "Ardia installed runtime — matching engine and host" bash kask/scripts/build/check-ardia-runtime.sh
           run_gate "Installer uninstall + jq locality" bash kask/scripts/build/check-uninstall-paths.sh
+          run_gate "License workflow — status preservation and target containment" bash kask/scripts/build/check-license-workflow.sh
           run_gate "Build monitor — tree-attributed interval sampling" bash kask/scripts/build/check-build-monitor.sh
           run_gate "Build profile seam — MCP servers build cheap" bash kask/scripts/build/check-build-profile.sh
           run_gate "Lean dependency — pinned toolchain install" bash kask/scripts/build/check-lean-toolchain.sh
@@ -150,32 +151,7 @@ jobs:
           echo "All static, hygiene, citation, duplication, and installer gates passed."
       - name: Unified license verification — strict report
         if: always()
-        run: |
-          mkdir -p target
-          report=target/kask-license-report.json
-          rm -f "$report"
-          set +e
-          cargo run -p xtask -- licenses --json > "$report"
-          rc=$?
-          set -e
-          if ! jq -e '
-            (.policy_version|type == "number") and
-            (.additional_workspaces|type == "array") and
-            all(.additional_workspaces[]; (.metadata_path|type == "string") and (.repository_root|type == "string") and (.required_root_licenses|type == "array") and all(.required_root_licenses[]; type == "string")) and
-            (.inventory_scope|type == "string") and (.inventory_scope|length > 0) and
-            (.excluded_workspaces|type == "array") and
-            all(.excluded_workspaces[]; (.path|type == "string") and (.reason|type == "string") and (.reason|length > 0)) and
-            (.packages_checked|type == "number") and (.notices_checked|type == "number") and
-            (.findings|type == "array") and
-            all(.findings[]; (.severity == "warning" or .severity == "error") and (.code|type == "string") and (.message|type == "string")) and
-            (.backends|type == "array") and
-            all(.backends[]; (.status == "passed" or .status == "warning" or .status == "failed" or .status == "not_compared") and (.name|type == "string") and (.detail|type == "string"))
-          ' "$report" >/dev/null 2>&1; then
-            rm -f "$report"
-            echo "::error::Unified license verifier did not produce a valid JSON report (exit $rc)"
-            exit 1
-          fi
-          exit "$rc"
+        run: bash kask/scripts/build/license-workflow-step.sh
       - name: Summarize gate results
         if: always()
         run: |
@@ -200,7 +176,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kask-license-report
-          path: ${{ github.workspace }}/target/kask-license-report.json
+          path: |
+            ${{ github.workspace }}/target/kask-license-report.json
+            ${{ github.workspace }}/target/kask-license-candidate.md
+            ${{ github.workspace }}/target/kask-license-attribution.diff
           if-no-files-found: warn
 
   gate-selftests:

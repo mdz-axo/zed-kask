@@ -14,6 +14,7 @@
 //! `convert_directory` stays here (on `CorpusServer`) because it recurses
 //! through the `corpus_convert` tool wrapper to preserve per-file Regulation
 //! spans; it does not call the OCR helpers directly.
+use super::storage::CONTENT_TRUST;
 use crate::services::convert::{
     self, ConvertService, ExtractOutcome, extract_text, filter_outcome_to_pages,
 };
@@ -697,6 +698,7 @@ impl CorpusServer {
                 let result = json!({
                     "source": source_label,
                     "multi_tier": true,
+                    "content_trust": CONTENT_TRUST,
                     "overlap_tokens": coarse_bounds.overlap_tokens,
                     "overlap_words": coarse_bounds.overlap_words,
                     "budget_basis": "floor(tokens / 1.33) whitespace words; not a model-token limit",
@@ -753,6 +755,7 @@ impl CorpusServer {
                 let mut result = json!({
                     "source": source_label,
                     "multi_tier": false,
+                    "content_trust": CONTENT_TRUST,
                     "total_passages": total_passages,
                     "passages": serialized,
                     "max_tokens": bounds.max_tokens,

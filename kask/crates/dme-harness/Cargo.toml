@@ -23,6 +23,7 @@ tempfile = { workspace = true }
 # dme-harness stays engine-free; hkask-lisp is the gate oracle, not a
 # parallel gate system.
 hkask-lisp.workspace = true
+log.workspace = true
 # The gate runner's jq subprocess (workspace lint forbids blocking
 # std::process::Command::output).
 smol.workspace = true

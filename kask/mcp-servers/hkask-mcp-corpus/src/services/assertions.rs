@@ -204,7 +204,7 @@ impl AssertionsService {
                 std::collections::HashMap::new();
             vars.insert("limit", max_assertions.to_string());
             vars.insert("namespace", ns);
-            vars.insert("text", chunk_text.clone());
+            vars.insert("text", crate::guard_content(&chunk_text));
             vars.insert("ontology_context", ontology_context);
             let prompt = render_docproc_template("extract-hmems", &vars);
             if prompt.is_empty() {
@@ -212,6 +212,7 @@ impl AssertionsService {
                     "Required extraction template extract-hmems is missing or invalid; check HKASK_TEMPLATE_ROOT and host template deployment, then restart the corpus server — extraction refuses rather than falling back to an inline prompt (CO2-31)",
                 ));
             }
+            let prompt = format!("{}{}", crate::CONTENT_GUARD_INSTRUCTION, prompt);
 
             let handle = tokio::spawn(async move {
                 let slot = limiter.acquire().await;
@@ -258,7 +259,29 @@ impl AssertionsService {
                 // Store assertions as h_mems — preserve subject in value for knowledge graph
                 let mut stored = 0usize;
                 let mut store_failures = 0usize;
-                if let Some(arr) = h_mems.get("h_mems").and_then(|v| v.as_array()) {
+                // Validate before the baseline loop without reindenting its body.
+                let assertions = h_mems.get("h_mems").and_then(|v| v.as_array());
+                if assertions.is_none() {
+                    tracing::warn!(
+                        target: "hkask.mcp.docproc.assertions",
+                        entity = %entity_ref,
+                        "LLM response h_mems was not an array"
+                    );
+                    failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return;
+                }
+                if assertions.is_some_and(|rows| rows.len() > max_assertions) {
+                    tracing::warn!(
+                        target: "hkask.mcp.docproc.assertions",
+                        entity = %entity_ref,
+                        actual = assertions.map_or(0, |rows| rows.len()),
+                        max_assertions,
+                        "LLM response exceeded max_assertions; no assertions stored"
+                    );
+                    failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return;
+                }
+                if let Some(arr) = assertions {
                     for assertion in arr {
                         let subject = assertion
                             .get("subject")

@@ -16,6 +16,7 @@ ROOT="${CHECK_UNTRUSTED_ROOT:-"$(git rev-parse --show-toplevel)"}"
 RESEARCH_TYPES="$ROOT/kask/mcp-servers/hkask-mcp-research/src/research/types.rs"
 RESEARCH_TOOLS="$ROOT/kask/mcp-servers/hkask-mcp-research/src/hkask_mcp_research.rs"
 CORPUS_STORAGE="$ROOT/kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs"
+CORPUS_DOCUMENT="$ROOT/kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs"
 NOSTR_SERVER="$ROOT/kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs"
 
 fail=0
@@ -35,9 +36,10 @@ check_count() {
 check_count 3 'pub content_trust: String' "$RESEARCH_TYPES"
 check_count 3 'content_trust: CONTENT_TRUST.to_string(),' "$RESEARCH_TOOLS"
 check_count 3 '\["content_trust"\] = serde_json::json!(CONTENT_TRUST);' "$RESEARCH_TOOLS"
-# Corpus: corpus_query's response object carries it (the one assembly point
-# for direct and routed queries).
+# Corpus: corpus_query and both passage-returning corpus_chunk modes carry it.
+# Directory mode returns only counts/filenames, not retrieved passages.
 check_count 1 '"content_trust": CONTENT_TRUST' "$CORPUS_STORAGE"
+check_count 2 '"content_trust": CONTENT_TRUST' "$CORPUS_DOCUMENT"
 # The label text is the trust sentence, not an arbitrary string.
 for file in "$RESEARCH_TYPES" "$CORPUS_STORAGE"; do
     if ! grep 'CONTENT_TRUST: &str = ' "$file" | grep -q 'untrusted'; then
@@ -55,4 +57,4 @@ check_count 1 'const CONTENT_TRUST' "$NOSTR_SERVER"
 if [ "$fail" -ne 0 ]; then
     exit 1
 fi
-echo "content_trust labels ok: research (3 typed fields + 3 constructor values + 3 json inserts), corpus_query, nostr precedent"
+echo "content_trust labels ok: research (3 typed fields + 3 constructor values + 3 json inserts), corpus_query, corpus_chunk (2 passage-returning modes), nostr precedent"

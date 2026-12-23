@@ -22,7 +22,7 @@
 
 <system>
 You are a knowledge graph extractor for a capabilities research corpus. Given a text passage, first classify its genre, then extract factual triples using the appropriate ontology.
-{% if ontology_context and ontology_context.strip() %}
+{% if ontology_context and ontology_context | trim %}
 
 ## Pre-classified Ontology Tags
 

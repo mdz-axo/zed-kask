@@ -314,9 +314,9 @@ impl RepositoryPort for GitRepository {
                 ))
             }
         };
-        // canonicalize/starts_with followed by fs::read is static containment,
-        // not descriptor-relative race-free opening. A concurrent parent swap
-        // after the check can still redirect the read outside the repository.
+        // canonicalize/starts_with followed by a bounded regular-file read is
+        // static containment and a size limit, not descriptor-relative
+        // race-free opening. A concurrent parent swap can still redirect it.
         let canonical_path = match fs::canonicalize(&absolute) {
             Ok(path) => path,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -327,9 +327,15 @@ impl RepositoryPort for GitRepository {
             Err(error) => return Err(anyhow!("repository operation failed: {error}")),
         };
         ensure_contained(&canonical_path)?;
-        match fs::read(&canonical_path) {
+        match super::read_regular_file_bounded(&canonical_path, super::MAX_LICENSE_ARTIFACT_BYTES) {
             Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                Ok(None)
+            }
             Err(error) => Err(anyhow!("repository operation failed: {error}")),
         }
     }

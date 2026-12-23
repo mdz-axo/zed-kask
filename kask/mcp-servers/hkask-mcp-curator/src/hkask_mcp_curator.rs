@@ -575,18 +575,18 @@ fn consolidation_floor() -> f64 {
     }
 }
 
-/// CU-25: one durable archive record per deliberate curation action. The
-/// Regulation archive is the audit surface `reg_query` reads; the server's
-/// curation spans were log lines only, so a reg.curation query returned 0
-/// events while the server curated all day. The record is NOT a memory:
-/// nothing is written to the memory store about a deletion, so nothing can
-/// be recalled, embedded, decayed or re-forgotten (operator ruling
-/// 2026-11-14) — the archive answers "what did the server do to the
-/// store?", never "what should I recall?". Only deliberate tool actions
-/// are recorded; the mechanical nightly forgetting pass stays a log line.
-/// Best-effort with a warn, the same contract as the store's own sink
-/// emission. The return value lets destructive tools disclose the audit
-/// outcome independently of the memory mutation.
+/// CU-25: requested and terminal archive records per deliberate curation
+/// action. The Regulation archive is the audit surface `reg_query` reads; the
+/// server's curation spans were log lines only, so a reg.curation query
+/// returned 0 events while the server curated all day. The records are NOT
+/// memories: nothing is written to the memory store about a deletion, so
+/// nothing can be recalled, embedded, decayed or re-forgotten (operator ruling
+/// 2026-11-14) — the archive answers "what did the server do to the store?",
+/// never "what should I recall?". Only deliberate tool actions are recorded;
+/// the mechanical nightly forgetting pass stays a log line. A failed request
+/// audit blocks deletion; a mutation error or failed terminal audit surfaces
+/// an uncertain outcome rather than false success. The return value lets destructive tools
+/// disclose the audit outcome independently of the memory mutation.
 fn persist_curation_record(
     stores: &crate::db::CuratorStores,
     webid: &hkask_types::WebID,

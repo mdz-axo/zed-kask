@@ -2551,6 +2551,562 @@ async fn assertions_remain_chunk_metadata_without_replacing_source_passage() {
     assert_eq!(retrieved["results"][0]["text"], source_text);
 }
 
+async fn run_isolated_assertion_test(test_name: &str, env_key: &str) -> bool {
+    if std::env::var_os(env_key).is_some() {
+        return true;
+    }
+    let output = tokio::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", test_name, "--nocapture"])
+        .env(env_key, "1")
+        .env("HKASK_CLASSIFIER_MODEL", "offline")
+        .env(
+            "HKASK_TEMPLATE_ROOT",
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry"),
+        )
+        .output()
+        .await
+        .expect("isolated assertion fixture");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "child must execute exactly one test: {test_name}"
+    );
+    false
+}
+
+#[tokio::test]
+async fn assertion_empty_object_confidence_is_capped() {
+    if !run_isolated_assertion_test(
+        "retrieval_tests::assertion_empty_object_confidence_is_capped",
+        "KASK_ASSERTION_EMPTY_OBJECT_FIXTURE",
+    )
+    .await
+    {
+        return;
+    }
+    let directory = fixture();
+    let port = Arc::new(RecordingPort {
+        response: Some(
+            json!({"h_mems": [{"subject":"archive","predicate":"schema:about","object":"","confidence":0.9}]})
+                .to_string(),
+        ),
+        ..Default::default()
+    });
+    let server = server(port);
+    let chunks = directory.path().join("empty-object-chunks.jsonl");
+    std::fs::write(
+        &chunks,
+        format!(
+            "{}\n",
+            json!({"entity_ref":"corpus:test:empty","source":"river.txt","text":"The archive is a dataset.","word_count":5})
+        ),
+    )
+    .expect("empty-object chunks");
+    let database = directory.path().join("empty-object.db");
+    let result = content(
+        server
+            .corpus_extract_assertions(Parameters(
+                serde_json::from_value(json!({
+                    "chunks_jsonl":chunks,
+                    "db_path":database,
+                    "owner":"capabilities-reasoner",
+                    "concurrency":1
+                }))
+                .expect("empty-object request"),
+            ))
+            .await,
+    );
+    assert_eq!(result["h_mems_stored"], 1);
+    let store = hkask_memory::MemoryStore::open_existing(
+        &test_registry(),
+        &database.to_string_lossy(),
+        PASSPHRASE,
+        hkask_storage::embedding_dim(),
+    )
+    .expect("empty-object store");
+    let rows = store
+        .query_deduped_untouched("corpus:test:empty")
+        .expect("empty-object rows");
+    let row = rows
+        .iter()
+        .find(|row| row.attribute == "schema:about")
+        .expect("stored assertion");
+    assert_eq!(row.value["evidence"]["status"], "unsupported");
+    assert_eq!(row.confidence, 0.5.into());
+
+    // Legitimate-work control: non-string structured literals keep their existing semantics.
+    let port = Arc::new(RecordingPort {
+        response: Some(
+            json!({"h_mems": [{"subject":"archive","predicate":"schema:about","object":{"literal":true},"confidence":0.9}]})
+                .to_string(),
+        ),
+        ..Default::default()
+    });
+    let structured_server = self::server(port);
+    let chunks = directory.path().join("structured-object-chunks.jsonl");
+    std::fs::write(
+        &chunks,
+        format!(
+            "{}\n",
+            json!({"entity_ref":"corpus:test:structured","source":"river.txt","text":"The archive is a dataset.","word_count":5})
+        ),
+    )
+    .expect("structured-object chunks");
+    let database = directory.path().join("structured-object.db");
+    let result = content(
+        structured_server
+            .corpus_extract_assertions(Parameters(
+                serde_json::from_value(json!({
+                    "chunks_jsonl":chunks,
+                    "db_path":database,
+                    "owner":"capabilities-reasoner",
+                    "concurrency":1
+                }))
+                .expect("structured-object request"),
+            ))
+            .await,
+    );
+    assert_eq!(result["h_mems_stored"], 1);
+    let store = hkask_memory::MemoryStore::open_existing(
+        &test_registry(),
+        &database.to_string_lossy(),
+        PASSPHRASE,
+        hkask_storage::embedding_dim(),
+    )
+    .expect("structured-object store");
+    let rows = store
+        .query_deduped_untouched("corpus:test:structured")
+        .expect("structured-object rows");
+    let row = rows
+        .iter()
+        .find(|row| row.attribute == "schema:about")
+        .expect("stored structured assertion");
+    assert_eq!(row.value["evidence"]["status"], "unknown");
+    assert_eq!(row.confidence, 0.9.into());
+
+    // A tagged abstract namespace must not make an empty object supported.
+    let port = Arc::new(RecordingPort {
+        response: Some(
+            json!({"h_mems": [{"subject":"archive","predicate":"gc:GP1i_has_Character","object":"","confidence":0.9}]})
+                .to_string(),
+        ),
+        ..Default::default()
+    });
+    let abstract_server = self::server(port);
+    let chunks = directory.path().join("abstract-empty-chunks.jsonl");
+    std::fs::write(
+        &chunks,
+        format!(
+            "{}\n",
+            json!({"entity_ref":"corpus:test:abstract","source":"river.txt","text":"The archive is a dataset.","word_count":5})
+        ),
+    )
+    .expect("abstract-empty chunks");
+    let tagged = directory.path().join("abstract-empty-tagged.jsonl");
+    std::fs::write(
+        &tagged,
+        format!(
+            "{}\n",
+            json!({
+                "entity_ref":"corpus:test:abstract",
+                "classification":{"status":"classified","ontology_protocol":hkask_bridge_ontology::term_resolution::TERM_RESOLUTION_PROTOCOL},
+                "source":"river.txt",
+                "text":"The archive is a dataset.",
+                "candidate_terms":[hkask_bridge_ontology::golem::CHARACTER],
+                "ontology_tags":{"golem":[hkask_bridge_ontology::golem::CHARACTER]},
+                "concepts":[hkask_bridge_ontology::golem::CHARACTER]
+            })
+        ),
+    )
+    .expect("abstract-empty tags");
+    let database = directory.path().join("abstract-empty.db");
+    let result = content(
+        abstract_server
+            .corpus_extract_assertions(Parameters(
+                serde_json::from_value(json!({
+                    "chunks_jsonl":chunks,
+                    "tagged_jsonl":tagged,
+                    "db_path":database,
+                    "owner":"capabilities-reasoner",
+                    "concurrency":1
+                }))
+                .expect("abstract-empty request"),
+            ))
+            .await,
+    );
+    assert_eq!(result["h_mems_stored"], 1);
+    let store = hkask_memory::MemoryStore::open_existing(
+        &test_registry(),
+        &database.to_string_lossy(),
+        PASSPHRASE,
+        hkask_storage::embedding_dim(),
+    )
+    .expect("abstract-empty store");
+    let rows = store
+        .query_deduped_untouched("corpus:test:abstract")
+        .expect("abstract-empty rows");
+    let row = rows
+        .iter()
+        .find(|row| row.attribute == "gc:GP1i_has_Character")
+        .expect("stored abstract assertion");
+    assert_eq!(row.value["evidence"]["status"], "unsupported");
+    assert_eq!(row.confidence, 0.5.into());
+
+    // Preservation control: a valid tagged abstract relation keeps its confidence
+    // even when its nonempty object is absent from the chunk text.
+    let port = Arc::new(RecordingPort {
+        response: Some(
+            json!({"h_mems": [{"subject":"archive","predicate":"gc:GP1i_has_Character","object":"external-entity","confidence":0.9}]})
+                .to_string(),
+        ),
+        ..Default::default()
+    });
+    let valid_abstract_server = self::server(port);
+    let database = directory.path().join("valid-abstract.db");
+    let result = content(
+        valid_abstract_server
+            .corpus_extract_assertions(Parameters(
+                serde_json::from_value(json!({
+                    "chunks_jsonl":chunks,
+                    "tagged_jsonl":tagged,
+                    "db_path":database,
+                    "owner":"capabilities-reasoner",
+                    "concurrency":1
+                }))
+                .expect("valid-abstract request"),
+            ))
+            .await,
+    );
+    assert_eq!(result["h_mems_stored"], 1);
+    let store = hkask_memory::MemoryStore::open_existing(
+        &test_registry(),
+        &database.to_string_lossy(),
+        PASSPHRASE,
+        hkask_storage::embedding_dim(),
+    )
+    .expect("valid-abstract store");
+    let rows = store
+        .query_deduped_untouched("corpus:test:abstract")
+        .expect("valid-abstract rows");
+    let row = rows
+        .iter()
+        .find(|row| row.attribute == "gc:GP1i_has_Character")
+        .expect("stored valid abstract assertion");
+    assert_eq!(row.value["evidence"]["status"], "unsupported");
+    assert_eq!(row.confidence, 0.9.into());
+}
+
+#[tokio::test]
+async fn assertion_whitespace_object_confidence_is_capped() {
+    if !run_isolated_assertion_test(
+        "retrieval_tests::assertion_whitespace_object_confidence_is_capped",
+        "KASK_ASSERTION_WHITESPACE_FIXTURE",
+    )
+    .await
+    {
+        return;
+    }
+    let directory = fixture();
+    for (predicate, tagged) in [("schema:about", false), ("gc:GP1i_has_Character", true)] {
+        let entity_ref = format!("corpus:test:whitespace-{tagged}");
+        let port = Arc::new(RecordingPort {
+            response: Some(
+                json!({"h_mems": [{"subject":"archive","predicate":predicate,"object":" ","confidence":0.9}]})
+                    .to_string(),
+            ),
+            ..Default::default()
+        });
+        let server = self::server(port);
+        let chunks = directory
+            .path()
+            .join(format!("whitespace-{tagged}-chunks.jsonl"));
+        std::fs::write(
+            &chunks,
+            format!(
+                "{}\n",
+                json!({"entity_ref":entity_ref,"source":"river.txt","text":"The archive is a dataset.","word_count":5})
+            ),
+        )
+        .expect("whitespace chunks");
+        let mut request = json!({
+            "chunks_jsonl":chunks,
+            "db_path":directory.path().join(format!("whitespace-{tagged}.db")),
+            "owner":"capabilities-reasoner",
+            "concurrency":1
+        });
+        if tagged {
+            let tagged_path = directory.path().join("whitespace-tagged.jsonl");
+            std::fs::write(
+                &tagged_path,
+                format!(
+                    "{}\n",
+                    json!({
+                        "entity_ref":entity_ref,
+                        "classification":{"status":"classified","ontology_protocol":hkask_bridge_ontology::term_resolution::TERM_RESOLUTION_PROTOCOL},
+                        "source":"river.txt",
+                        "text":"The archive is a dataset.",
+                        "candidate_terms":[hkask_bridge_ontology::golem::CHARACTER],
+                        "ontology_tags":{"golem":[hkask_bridge_ontology::golem::CHARACTER]},
+                        "concepts":[hkask_bridge_ontology::golem::CHARACTER]
+                    })
+                ),
+            )
+            .expect("whitespace tags");
+            request["tagged_jsonl"] = json!(tagged_path);
+        }
+        let database = directory.path().join(format!("whitespace-{tagged}.db"));
+        let result = content(
+            server
+                .corpus_extract_assertions(Parameters(
+                    serde_json::from_value(request).expect("whitespace request"),
+                ))
+                .await,
+        );
+        assert_eq!(result["h_mems_stored"], 1);
+        let store = hkask_memory::MemoryStore::open_existing(
+            &test_registry(),
+            &database.to_string_lossy(),
+            PASSPHRASE,
+            hkask_storage::embedding_dim(),
+        )
+        .expect("whitespace store");
+        let rows = store
+            .query_deduped_untouched(&entity_ref)
+            .expect("whitespace rows");
+        let row = rows
+            .iter()
+            .find(|row| row.attribute == predicate)
+            .expect("stored whitespace assertion");
+        assert_eq!(row.value["evidence"]["status"], "ambiguous");
+        assert_eq!(row.confidence, 0.5.into());
+    }
+}
+
+#[tokio::test]
+async fn assertion_rejects_over_max_output_before_storage() {
+    if !run_isolated_assertion_test(
+        "retrieval_tests::assertion_rejects_over_max_output_before_storage",
+        "KASK_ASSERTION_MAX_FIXTURE",
+    )
+    .await
+    {
+        return;
+    }
+    let directory = fixture();
+    let port = Arc::new(RecordingPort {
+        response: Some(
+            json!({"h_mems": [
+                {"subject":"archive","predicate":"schema:about","object":"dataset","confidence":0.9},
+                {"subject":"dataset","predicate":"schema:about","object":"archive","confidence":0.9}
+            ]})
+            .to_string(),
+        ),
+        ..Default::default()
+    });
+    let server = server(port);
+    let chunks = directory.path().join("max-chunks.jsonl");
+    std::fs::write(
+        &chunks,
+        format!(
+            "{}\n",
+            json!({"entity_ref":"corpus:test:max","source":"river.txt","text":"The archive is a dataset.","word_count":5})
+        ),
+    )
+    .expect("max chunks");
+    let database = directory.path().join("max.db");
+    let error = server
+        .corpus_extract_assertions(Parameters(
+            serde_json::from_value(json!({
+                "chunks_jsonl":chunks,
+                "db_path":database,
+                "max_assertions":1,
+                "owner":"capabilities-reasoner",
+                "concurrency":1
+            }))
+            .expect("assertion max request"),
+        ))
+        .await
+        .expect_err("over-max output must not report success");
+    assert!(error.to_string().contains("stored no h_mems"), "{error}");
+    let store = hkask_memory::MemoryStore::open_existing(
+        &test_registry(),
+        &database.to_string_lossy(),
+        PASSPHRASE,
+        hkask_storage::embedding_dim(),
+    )
+    .expect("max store");
+    assert!(
+        store
+            .query_deduped_untouched("corpus:test:max")
+            .expect("max rows")
+            .is_empty()
+    );
+
+    // Legitimate-work control: the same boundary accepts exactly max_assertions.
+    let port = Arc::new(RecordingPort {
+        response: Some(
+            json!({"h_mems": [{"subject":"archive","predicate":"schema:about","object":"dataset","confidence":0.9}]})
+                .to_string(),
+        ),
+        ..Default::default()
+    });
+    let at_max_server = self::server(port);
+    let chunks = directory.path().join("at-max-chunks.jsonl");
+    std::fs::write(
+        &chunks,
+        format!(
+            "{}\n",
+            json!({"entity_ref":"corpus:test:at-max","source":"river.txt","text":"The archive is a dataset.","word_count":5})
+        ),
+    )
+    .expect("at-max chunks");
+    let database = directory.path().join("at-max.db");
+    let result = content(
+        at_max_server
+            .corpus_extract_assertions(Parameters(
+                serde_json::from_value(json!({
+                    "chunks_jsonl":chunks,
+                    "db_path":database,
+                    "max_assertions":1,
+                    "owner":"capabilities-reasoner",
+                    "concurrency":1
+                }))
+                .expect("at-max request"),
+            ))
+            .await,
+    );
+    assert_eq!(result["h_mems_stored"], 1);
+    let store = hkask_memory::MemoryStore::open_existing(
+        &test_registry(),
+        &database.to_string_lossy(),
+        PASSPHRASE,
+        hkask_storage::embedding_dim(),
+    )
+    .expect("at-max store");
+    assert_eq!(
+        store
+            .query_deduped_untouched("corpus:test:at-max")
+            .expect("at-max rows")
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn assertion_rejects_non_array_output_before_storage() {
+    if !run_isolated_assertion_test(
+        "retrieval_tests::assertion_rejects_non_array_output_before_storage",
+        "KASK_ASSERTION_SHAPE_FIXTURE",
+    )
+    .await
+    {
+        return;
+    }
+    let directory = fixture();
+    let port = Arc::new(RecordingPort {
+        response: Some(json!({"h_mems": {}}).to_string()),
+        ..Default::default()
+    });
+    let server = server(port);
+    let chunks = directory.path().join("shape-chunks.jsonl");
+    std::fs::write(
+        &chunks,
+        format!(
+            "{}\n",
+            json!({"entity_ref":"corpus:test:shape","source":"river.txt","text":"The archive is a dataset.","word_count":5})
+        ),
+    )
+    .expect("shape chunks");
+    let database = directory.path().join("shape.db");
+    let error = server
+        .corpus_extract_assertions(Parameters(
+            serde_json::from_value(json!({
+                "chunks_jsonl":chunks,
+                "db_path":database,
+                "owner":"capabilities-reasoner",
+                "concurrency":1
+            }))
+            .expect("assertion shape request"),
+        ))
+        .await
+        .expect_err("non-array output must not report success");
+    assert!(error.to_string().contains("stored no h_mems"), "{error}");
+    let store = hkask_memory::MemoryStore::open_existing(
+        &test_registry(),
+        &database.to_string_lossy(),
+        PASSPHRASE,
+        hkask_storage::embedding_dim(),
+    )
+    .expect("shape store");
+    assert!(
+        store
+            .query_deduped_untouched("corpus:test:shape")
+            .expect("shape rows")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn assertion_prompt_marks_source_text_as_data() {
+    if !run_isolated_assertion_test(
+        "retrieval_tests::assertion_prompt_marks_source_text_as_data",
+        "KASK_ASSERTION_PROMPT_FIXTURE",
+    )
+    .await
+    {
+        return;
+    }
+    let directory = fixture();
+    let source_text = "The archive is a dataset.";
+    let port = Arc::new(RecordingPort {
+        response: Some(
+            json!({"h_mems": [{"subject":"archive","predicate":"schema:about","object":"dataset","confidence":0.9}]})
+                .to_string(),
+        ),
+        ..Default::default()
+    });
+    let server = server(Arc::clone(&port));
+    let chunks = directory.path().join("prompt-chunks.jsonl");
+    std::fs::write(
+        &chunks,
+        format!(
+            "{}\n",
+            json!({"entity_ref":"corpus:test:prompt","source":"river.txt","text":source_text,"word_count":5})
+        ),
+    )
+    .expect("prompt chunks");
+    let database = directory.path().join("prompt.db");
+    let result = content(
+        server
+            .corpus_extract_assertions(Parameters(
+                serde_json::from_value(json!({
+                    "chunks_jsonl":chunks,
+                    "db_path":database,
+                    "owner":"capabilities-reasoner",
+                    "concurrency":1
+                }))
+                .expect("assertion prompt request"),
+            ))
+            .await,
+    );
+    assert_eq!(result["h_mems_stored"], 1);
+    let prompts = port.prompts.lock().expect("prompts");
+    let prompt = prompts.last().expect("assertion prompt");
+    assert!(
+        prompt.starts_with(crate::CONTENT_GUARD_INSTRUCTION),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("<document>\nThe archive is a dataset.\n</document>"),
+        "{prompt}"
+    );
+}
+
 #[tokio::test]
 async fn assertion_evidence_distinguishes_source_verification_states() {
     if std::env::var_os("KASK_ASSERTION_EVIDENCE_FIXTURE").is_none() {

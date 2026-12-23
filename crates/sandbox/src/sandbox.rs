@@ -2392,9 +2392,7 @@ impl GrantableWriteDir {
             let mut eagerly_created = Vec::new();
             if let Err(error) = create_missing_dirs(path, &mut eagerly_created) {
                 // Roll back any partial creation so a failure leaves no litter.
-                for dir in eagerly_created.iter().rev() {
-                    let _ = std::fs::remove_dir(dir);
-                }
+                remove_created_dirs(&eagerly_created);
                 return Err(error);
             }
             let canonical_path = pinned_canonical_path(path)?;
@@ -2448,8 +2446,17 @@ impl GrantableWriteDir {
     /// is denied. Best-effort; `rmdir` leaves non-empty dirs and swapped-in
     /// symlinks untouched.
     pub fn discard(self) {
-        for dir in self.eagerly_created.iter().rev() {
-            let _ = std::fs::remove_dir(dir);
+        remove_created_dirs(&self.eagerly_created);
+    }
+}
+
+fn remove_created_dirs(dirs: &[PathBuf]) {
+    for dir in dirs.iter().rev() {
+        if let Err(error) = std::fs::remove_dir(dir) {
+            log::warn!(
+                "could not remove created directory {}: {error}",
+                dir.display()
+            );
         }
     }
 }
@@ -2487,6 +2494,35 @@ fn pinned_canonical_path(path: &Path) -> std::io::Result<PathBuf> {
 mod grantable_write_dir_tests {
     use super::GrantableWriteDir;
     use std::fs;
+    use std::sync::{Mutex, Once};
+
+    static LOGGER_INIT: Once = Once::new();
+    static LOG_RECORDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    struct TestLogger;
+
+    impl log::Log for TestLogger {
+        fn enabled(&self, _metadata: &log::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            LOG_RECORDS
+                .lock()
+                .expect("lock log records")
+                .push(format!("{}", record.args()));
+        }
+
+        fn flush(&self) {}
+    }
+
+    fn init_logger() {
+        LOGGER_INIT.call_once(|| {
+            log::set_logger(&TestLogger).expect("install test logger");
+            log::set_max_level(log::LevelFilter::Warn);
+        });
+        LOG_RECORDS.lock().expect("lock log records").clear();
+    }
 
     #[test]
     fn creates_missing_dirs_and_discard_removes_only_those() {
@@ -2544,5 +2580,34 @@ mod grantable_write_dir_tests {
 
         prepared.discard();
         assert!(!real.join("child").exists());
+    }
+
+    #[test]
+    fn rollback_cleanup_error_is_visible() {
+        init_logger();
+        let root = tempfile::tempdir().unwrap();
+        let existing = root.path().join("existing");
+        fs::create_dir(&existing).unwrap();
+        let target = existing.join("a").join("b").join("c");
+        let prepared = GrantableWriteDir::prepare(&target).unwrap();
+        let blocked_dir = existing.join("a").join("b");
+        let blocker = blocked_dir.join("keep.txt");
+        fs::write(&blocker, b"nonempty").unwrap();
+
+        prepared.discard();
+
+        let records = LOG_RECORDS.lock().expect("lock log records").clone();
+        assert!(existing.is_dir(), "the pre-existing ancestor was removed");
+        assert!(
+            blocker.is_file(),
+            "the nonempty created directory was removed"
+        );
+        assert!(
+            records.iter().any(|line| {
+                line.contains("could not remove created directory")
+                    && line.contains(blocked_dir.to_string_lossy().as_ref())
+            }),
+            "the cleanup failure was not logged: {records:?}"
+        );
     }
 }

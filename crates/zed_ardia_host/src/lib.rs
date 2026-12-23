@@ -374,17 +374,22 @@ fn ignored_archive_key(
     data_dir: &std::path::Path,
     archive: FileFingerprint,
     catalog_sha256: &str,
-) -> Option<IgnoredArchiveKey> {
-    let receipts =
-        cli_plugin_path_fingerprint(&ardia_app::plugins::v3::official::receipts_path(data_dir))
-            .ok()??;
-    let plugin_dir = cli_plugin_path_fingerprint(&manager.official_root().join("cli")).ok()??;
-    Some(IgnoredArchiveKey {
+) -> Result<Option<IgnoredArchiveKey>, String> {
+    let Some(receipts) =
+        cli_plugin_path_fingerprint(&ardia_app::plugins::v3::official::receipts_path(data_dir))?
+    else {
+        return Ok(None);
+    };
+    let Some(plugin_dir) = cli_plugin_path_fingerprint(&manager.official_root().join("cli"))?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(IgnoredArchiveKey {
         archive,
         receipts,
         plugin_dir,
         catalog_sha256: catalog_sha256.to_owned(),
-    })
+    }))
 }
 
 #[cfg(target_os = "linux")]
@@ -457,14 +462,18 @@ fn reconcile_cli_plugin_locked(
         })?;
     }
 
-    let untouched_outcome = |archive_fingerprint: Option<FileFingerprint>| {
-        archive_fingerprint
-            .filter(|_| current)
-            .and_then(|fp| ignored_archive_key(manager.as_ref(), data_dir, fp, catalog_sha256))
-            .map_or(
-                CliReconcileOutcome::Done,
-                CliReconcileOutcome::UntouchedCurrentArchive,
-            )
+    let untouched_outcome = |archive_fingerprint: Option<FileFingerprint>| match archive_fingerprint
+        .filter(|_| current)
+    {
+        Some(fp) => {
+            ignored_archive_key(manager.as_ref(), data_dir, fp, catalog_sha256).map(|key| {
+                key.map_or(
+                    CliReconcileOutcome::Done,
+                    CliReconcileOutcome::UntouchedCurrentArchive,
+                )
+            })
+        }
+        None => Ok(CliReconcileOutcome::Done),
     };
 
     if !enable_requested {
@@ -477,7 +486,7 @@ fn reconcile_cli_plugin_locked(
                 "Ardia Command Line plugin archive consumed canonically; activation left unchanged and MCP handshake NOT RUN"
             );
         }
-        return Ok(untouched_outcome(archive_fingerprint));
+        return untouched_outcome(archive_fingerprint);
     }
 
     let ready = current || (archive_present && manager.is_verified_official("cli"));
@@ -581,7 +590,7 @@ fn reconcile_cli_plugin_locked(
     log::info!(
         "Ardia Command Line default enablement linked through the canonical manager; MCP handshake NOT RUN"
     );
-    Ok(untouched_outcome(archive_fingerprint))
+    untouched_outcome(archive_fingerprint)
 }
 
 #[cfg(target_os = "linux")]
@@ -1471,6 +1480,32 @@ mod tests {
     }
 
     #[gpui::test]
+    fn fingerprint_errors_are_not_collapsed_into_reconciliation_success(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (data_dir, coordinator) = test_coordinator_with_scratch("fingerprint-error", true);
+        cx.update(|cx| prepare_coordinator(cx, &coordinator, data_dir.clone()));
+        let manager = coordinator
+            .plugins_v3()
+            .expect("custom-host startup must initialize the plugin manager");
+        let archive_path = data_dir.join("archive.tar.gz");
+        std::fs::write(&archive_path, b"archive").expect("write archive fixture");
+        let archive = FileFingerprint::from_metadata(
+            &std::fs::metadata(&archive_path).expect("read archive metadata"),
+        );
+        let too_long = data_dir.join("a".repeat(5000));
+
+        let outcome = ignored_archive_key(manager.as_ref(), &too_long, archive, "catalog-sha");
+        let rendered = format!("{outcome:?}");
+        cleanup_coordinator(data_dir, &coordinator);
+
+        assert!(
+            rendered.starts_with("Err"),
+            "a metadata failure must propagate as Err, not collapse into Done: {rendered}"
+        );
+    }
+
+    #[gpui::test]
     fn staged_cli_plugin_verifies_copy_without_changing_activation(cx: &mut gpui::TestAppContext) {
         let (data_dir, coordinator) = test_coordinator_with_scratch("plugin-install", true);
         cx.update(|cx| prepare_coordinator(cx, &coordinator, data_dir.clone()));
@@ -1535,6 +1570,20 @@ mod tests {
     fn default_enable_request_turns_on_and_links_the_official_cli(cx: &mut gpui::TestAppContext) {
         use std::os::unix::fs::PermissionsExt as _;
 
+        fn pump_until_request_consumed(
+            cx: &mut gpui::TestAppContext,
+            coordinator: &Arc<AppCoordinator>,
+            request: &std::path::Path,
+        ) -> bool {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while request.exists() && std::time::Instant::now() < deadline {
+                cx.run_until_parked();
+                cx.update(|cx| pump_coordinator(cx, coordinator));
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            request.exists()
+        }
+
         let (data_dir, coordinator) = test_coordinator_with_scratch("plugin-enable", true);
         cx.update(|cx| prepare_coordinator(cx, &coordinator, data_dir.clone()));
         let manager = coordinator
@@ -1559,23 +1608,15 @@ mod tests {
         reconcile_cli_plugin(&coordinator, &data_dir).expect("canonical default enablement");
         let request = data_dir.join(".zed-kask-cli-plugin-enable");
         let pending_before_pump = request.exists();
-        let mut request_exists = pending_before_pump;
-        let mut linked = manager.linked_programs("cli");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while request_exists && std::time::Instant::now() < deadline {
-            cx.run_until_parked();
-            cx.update(|cx| pump_coordinator(cx, &coordinator));
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            linked = manager.linked_programs("cli");
-            request_exists = request.exists();
-        }
+        let request_exists = pump_until_request_consumed(cx, &coordinator, &request);
+        let linked = manager.linked_programs("cli");
 
         let current = data_dir.join("ProgramsV3/cli/current");
         std::fs::remove_file(&current).expect("remove the current link to force an on-disk relink");
         std::fs::write(&request, format!("{}\n", entry.version))
             .expect("write the on-disk relink request");
         let relink = reconcile_cli_plugin(&coordinator, &data_dir);
-        let relink_request_exists = request.exists();
+        let relink_request_exists = pump_until_request_consumed(cx, &coordinator, &request);
 
         let external = data_dir.join("bin/ardia");
         assert!(
@@ -1587,7 +1628,7 @@ mod tests {
         std::fs::write(&request, format!("{}\n", entry.version))
             .expect("write the external-launcher relink request");
         let external_relink = reconcile_cli_plugin(&coordinator, &data_dir);
-        let external_request_exists = request.exists();
+        let external_request_exists = pump_until_request_consumed(cx, &coordinator, &request);
         let external_restored = std::fs::symlink_metadata(&external)
             .is_ok_and(|metadata| metadata.file_type().is_symlink());
 
@@ -1650,7 +1691,8 @@ mod tests {
         );
         assert!(
             !external_request_exists,
-            "the external-launcher request must be consumed only after repair"
+            "the external-launcher request must be consumed only after repair: \
+             external_relink={external_relink:?}, running={running}, link_state={link_state:?}"
         );
         assert!(
             external_restored,

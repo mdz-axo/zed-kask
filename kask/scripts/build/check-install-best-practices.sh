@@ -61,7 +61,7 @@ fi
 # the tree (not a filename list):
 #   - `set -euo pipefail` (the default discipline), or
 #   - `set -uo pipefail` with an adjacent NOT-set-e justification comment
-#     (a sampler must survive bad samples — the documented deviation), or
+#     (documented deviations such as status capture or a sampler surviving bad samples), or
 #   - the HKASK_INSTALL_COMMON_LOADED double-source guard (a sourced
 #     library governed by the sourcing script's errexit).
 for f in "$IBP_SCRIPTS_DIR"/*.sh; do

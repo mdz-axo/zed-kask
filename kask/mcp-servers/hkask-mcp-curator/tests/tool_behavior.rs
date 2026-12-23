@@ -1128,8 +1128,8 @@ async fn memory_insert_stores_the_citation_and_reassertion_sees_it() {
     );
 }
 
-/// A missing archive does not roll back the existing best-effort deletion,
-/// but the caller must be able to observe that its accountability record is absent.
+/// A missing archive refuses the forget before deletion: without the durable
+/// accountability record, the row must remain intact and the failure visible.
 #[tokio::test]
 async fn forget_reports_when_curation_audit_is_unavailable() {
     let (server, memory) = make_server_without_regulation_archive();
@@ -1146,26 +1146,429 @@ async fn forget_reports_when_curation_audit_is_unavailable() {
         "source".to_string(),
     );
 
-    let resolved = invoke_tool!(
-        server,
-        memory_resolve_contradiction,
-        wire(serde_json::json!({
+    let error = server
+        .memory_resolve_contradiction(Parameters(wire(serde_json::json!({
             "h_mem_ids": [evidence_id], "strategy": "forget",
             "target_h_mem_id": target_id, "reason": "the report contradicts it"
-        }))
-    );
+        }))))
+        .await
+        .expect_err("a missing curation archive must refuse the forget");
 
-    assert_eq!(resolved["resolved"], true, "{resolved}");
-    assert_eq!(
-        resolved["audit_persisted"], false,
-        "the missing archive is explicit in the response: {resolved}"
+    assert!(
+        matches!(error.kind, hkask_types::McpErrorKind::FailedPrecondition),
+        "the missing audit is a failed precondition: {error:?}"
     );
     let recall = invoke_tool!(
         server,
         curator_memory_recall,
         wire(serde_json::json!({"entity": "zz-probe:audit-unavailable"}))
     );
-    assert_eq!(recall["count"], 0, "the deletion still completes: {recall}");
+    assert_eq!(
+        recall["count"], 1,
+        "the row survives the refused deletion: {recall}"
+    );
+}
+
+#[tokio::test]
+async fn prune_and_dedup_refuse_when_request_audit_is_unavailable() {
+    let (server, memory) = make_server_without_regulation_archive();
+    let mut aged = hkask_storage::HMem::new_fixture(
+        "curator:thread:zz-prune-audit",
+        "fact",
+        serde_json::Value::String("aged".to_string()),
+        WebID::new(),
+    );
+    aged.observed_at = chrono::Utc::now() - chrono::Duration::days(30);
+    let aged_id = aged.id;
+    memory.store(aged).expect("seed aged row");
+
+    let error = server
+        .curator_memory_prune(Parameters(wire(serde_json::json!({"max_age_days": 1}))))
+        .await
+        .expect_err("missing request audit must refuse prune");
+    assert!(
+        matches!(error.kind, hkask_types::McpErrorKind::FailedPrecondition),
+        "request audit failure is a failed precondition: {error:?}"
+    );
+    assert!(
+        memory.get_by_id(&aged_id).expect("aged row").is_some(),
+        "request audit failure leaves the row intact"
+    );
+
+    let high = hkask_storage::HMem::new_fixture(
+        "zz-probe:dedup-audit",
+        "fact",
+        serde_json::Value::String("duplicate".to_string()),
+        WebID::new(),
+    )
+    .with_confidence(hkask_types::Confidence::new(0.8));
+    let low = hkask_storage::HMem::new_fixture(
+        "zz-probe:dedup-audit",
+        "fact",
+        serde_json::Value::String("duplicate".to_string()),
+        WebID::new(),
+    )
+    .with_confidence(hkask_types::Confidence::new(0.6));
+    let high_id = high.id;
+    let low_id = low.id;
+    memory.store(high).expect("seed high-confidence duplicate");
+    memory.store(low).expect("seed low-confidence duplicate");
+
+    let error = server
+        .curator_memory_dedup(Parameters(wire(serde_json::json!({}))))
+        .await
+        .expect_err("missing request audit must refuse dedup");
+    assert!(
+        matches!(error.kind, hkask_types::McpErrorKind::FailedPrecondition),
+        "request audit failure is a failed precondition: {error:?}"
+    );
+    assert!(
+        memory.get_by_id(&high_id).expect("high row").is_some()
+            && memory.get_by_id(&low_id).expect("low row").is_some(),
+        "request audit failure leaves both duplicates intact"
+    );
+}
+
+#[tokio::test]
+async fn prune_and_dedup_report_uncertain_outcome_when_completion_audit_fails() {
+    let make_server = || {
+        let driver = SqliteDriver::in_memory_driver();
+        let regulation = Arc::new(
+            RegulationArchive::from_driver(Arc::clone(&driver)).expect("regulation archive"),
+        );
+        let memory = Arc::new(
+            hkask_memory::MemoryStore::try_new_without_embeddings(HMemStore::from_driver(
+                Arc::clone(&driver),
+            ))
+            .expect("memory store")
+            .with_ledger(regulation.clone()),
+        );
+        driver
+            .execute_batch(
+                "CREATE TRIGGER fail_second_curation_record \
+                 BEFORE INSERT ON reg_records \
+                 WHEN NEW.span_path LIKE 'reg.curation.%' \
+                 AND (SELECT COUNT(*) FROM reg_records WHERE span_path LIKE 'reg.curation.%') >= 1 \
+                 BEGIN \
+                 SELECT RAISE(FAIL, 'completion audit unavailable'); \
+                 END;",
+            )
+            .expect("completion failure trigger");
+        let server = CuratorServer::new(
+            WebID::new(),
+            Arc::new(CuratorDb::from_stores(CuratorStores {
+                regulation_store: Some(regulation),
+                memory: Some(memory.clone()),
+            })),
+            failing_inference_port(),
+        );
+        (server, memory)
+    };
+
+    let (server, memory) = make_server();
+    let mut aged = hkask_storage::HMem::new_fixture(
+        "curator:thread:zz-prune-completion",
+        "fact",
+        serde_json::Value::String("aged".to_string()),
+        WebID::new(),
+    );
+    aged.observed_at = chrono::Utc::now() - chrono::Duration::days(30);
+    let aged_id = aged.id;
+    memory.store(aged).expect("seed aged row");
+    let error = server
+        .curator_memory_prune(Parameters(wire(serde_json::json!({"max_age_days": 1}))))
+        .await
+        .expect_err("completion audit failure must not report prune success");
+    assert!(
+        matches!(error.kind, hkask_types::McpErrorKind::Internal)
+            && error.to_string().contains("outcome is uncertain"),
+        "completion failure reports an uncertain outcome: {error:?}"
+    );
+    assert!(
+        memory.get_by_id(&aged_id).expect("aged row").is_none(),
+        "the mutation happened before the uncertain completion result"
+    );
+
+    let (server, memory) = make_server();
+    let high = hkask_storage::HMem::new_fixture(
+        "zz-probe:dedup-completion",
+        "fact",
+        serde_json::Value::String("duplicate".to_string()),
+        WebID::new(),
+    )
+    .with_confidence(hkask_types::Confidence::new(0.8));
+    let low = hkask_storage::HMem::new_fixture(
+        "zz-probe:dedup-completion",
+        "fact",
+        serde_json::Value::String("duplicate".to_string()),
+        WebID::new(),
+    )
+    .with_confidence(hkask_types::Confidence::new(0.6));
+    let high_id = high.id;
+    let low_id = low.id;
+    memory.store(high).expect("seed high-confidence duplicate");
+    memory.store(low).expect("seed low-confidence duplicate");
+    let error = server
+        .curator_memory_dedup(Parameters(wire(serde_json::json!({}))))
+        .await
+        .expect_err("completion audit failure must not report dedup success");
+    assert!(
+        matches!(error.kind, hkask_types::McpErrorKind::Internal)
+            && error.to_string().contains("outcome is uncertain"),
+        "completion failure reports an uncertain outcome: {error:?}"
+    );
+    assert!(
+        memory.get_by_id(&high_id).expect("high row").is_some()
+            && memory.get_by_id(&low_id).expect("low row").is_none(),
+        "dedup mutation happened before the uncertain completion result"
+    );
+}
+
+fn later_store_fixture() -> (
+    CuratorServer,
+    Arc<hkask_memory::MemoryStore>,
+    Arc<hkask_memory::MemoryStore>,
+    Arc<dyn hkask_storage::DatabaseDriver>,
+) {
+    let public_driver = SqliteDriver::in_memory_driver();
+    let public_memory = Arc::new(
+        hkask_memory::MemoryStore::try_new_without_embeddings(HMemStore::from_driver(Arc::clone(
+            &public_driver,
+        )))
+        .expect("public memory store"),
+    );
+    let public_regulation = Arc::new(
+        RegulationArchive::from_driver(Arc::clone(&public_driver)).expect("public regulation"),
+    );
+    let private_driver = SqliteDriver::in_memory_driver();
+    let private_memory = Arc::new(
+        hkask_memory::MemoryStore::try_new_without_embeddings(HMemStore::from_driver(Arc::clone(
+            &private_driver,
+        )))
+        .expect("private memory store"),
+    );
+    let private_regulation = Arc::new(
+        RegulationArchive::from_driver(Arc::clone(&private_driver)).expect("private regulation"),
+    );
+    let server = CuratorServer::new(
+        WebID::new(),
+        Arc::new(CuratorDb::from_split_stores(
+            CuratorStores {
+                regulation_store: Some(public_regulation),
+                memory: Some(Arc::clone(&public_memory)),
+            },
+            CuratorStores {
+                regulation_store: Some(private_regulation),
+                memory: Some(Arc::clone(&private_memory)),
+            },
+        )),
+        failing_inference_port(),
+    );
+    (server, private_memory, public_memory, public_driver)
+}
+
+fn seed_aged_row(
+    memory: &Arc<hkask_memory::MemoryStore>,
+    entity: &str,
+    provenance: hkask_types::InferenceProvenance,
+) -> hkask_storage::HMemId {
+    let mut row = hkask_storage::HMem::new_fixture(
+        entity,
+        "fact",
+        serde_json::Value::String("aged".to_string()),
+        WebID::new(),
+    )
+    .with_inference_provenance(provenance);
+    row.observed_at = chrono::Utc::now() - chrono::Duration::days(30);
+    let id = row.id;
+    memory.store(row).expect("seed aged row");
+    id
+}
+
+async fn assert_uncertain_audit(server: &CuratorServer, operation: &str) {
+    let curation = hkask_mcp_server::with_call_provenance(
+        hkask_types::InferenceProvenance::PrivateInference,
+        server.reg_query(Parameters(wire(serde_json::json!({
+            "namespace": "reg.curation",
+            "window_seconds": 3600
+        })))),
+    )
+    .await
+    .expect("curation query");
+    let curation = parse_envelope(&curation);
+    let expected_path = format!("reg.curation.{operation}");
+    assert!(
+        curation["events"].as_array().is_some_and(|events| {
+            events.iter().any(|event| {
+                event["path"] == expected_path
+                    && event["observation"]["outcome"] == "uncertain"
+                    && event["observation"]["counts_are_partial"] == true
+            })
+        }),
+        "missing durable uncertain outcome for {operation}: {curation}"
+    );
+}
+
+#[tokio::test]
+async fn prune_reports_uncertain_outcome_when_a_later_store_fails() {
+    let (server, private_memory, public_memory, public_driver) = later_store_fixture();
+    let private_aged_id = seed_aged_row(
+        &private_memory,
+        "curator:thread:zz-prune-later-store",
+        hkask_types::InferenceProvenance::PrivateInference,
+    );
+    seed_aged_row(
+        &public_memory,
+        "curator:thread:zz-prune-later-store-public",
+        hkask_types::InferenceProvenance::PublicProvider,
+    );
+
+    // The private store is processed first. Removing the public table then
+    // forces the later store's scan to fail after the private mutation.
+    public_driver
+        .execute_batch("DROP TABLE hmems")
+        .expect("force later-store scan failure");
+    let error = hkask_mcp_server::with_call_provenance(
+        hkask_types::InferenceProvenance::PrivateInference,
+        server.curator_memory_prune(Parameters(wire(serde_json::json!({"max_age_days": 1})))),
+    )
+    .await
+    .expect_err("later-store failure must not report success");
+    assert!(
+        error.to_string().contains("outcome is uncertain"),
+        "a later-store failure after mutation must report an uncertain outcome: {error:?}"
+    );
+    assert!(
+        private_memory
+            .get_by_id(&private_aged_id)
+            .expect("private aged row")
+            .is_none(),
+        "the fixture must prove mutation preceded the later-store failure"
+    );
+    assert_uncertain_audit(&server, "memory_prune_outcome_uncertain").await;
+}
+
+#[tokio::test]
+async fn dedup_reports_uncertain_outcome_when_a_later_store_fails() {
+    let (server, private_memory, _public_memory, public_driver) = later_store_fixture();
+    let high = hkask_storage::HMem::new_fixture(
+        "zz-probe:dedup-later-store",
+        "fact",
+        serde_json::Value::String("duplicate".to_string()),
+        WebID::new(),
+    )
+    .with_confidence(hkask_types::Confidence::new(0.8))
+    .with_inference_provenance(hkask_types::InferenceProvenance::PrivateInference);
+    let low = hkask_storage::HMem::new_fixture(
+        "zz-probe:dedup-later-store",
+        "fact",
+        serde_json::Value::String("duplicate".to_string()),
+        WebID::new(),
+    )
+    .with_confidence(hkask_types::Confidence::new(0.6))
+    .with_inference_provenance(hkask_types::InferenceProvenance::PrivateInference);
+    let high_id = high.id;
+    let low_id = low.id;
+    private_memory
+        .store(high)
+        .expect("seed high-confidence row");
+    private_memory.store(low).expect("seed low-confidence row");
+
+    public_driver
+        .execute_batch("DROP TABLE hmems")
+        .expect("force later-store scan failure");
+    let error = hkask_mcp_server::with_call_provenance(
+        hkask_types::InferenceProvenance::PrivateInference,
+        server.curator_memory_dedup(Parameters(wire(serde_json::json!({})))),
+    )
+    .await
+    .expect_err("later-store failure must not report success");
+    assert!(
+        error.to_string().contains("outcome is uncertain"),
+        "a later-store failure after mutation must report an uncertain outcome: {error:?}"
+    );
+    assert!(
+        private_memory
+            .get_by_id(&high_id)
+            .expect("high row")
+            .is_some()
+            && private_memory
+                .get_by_id(&low_id)
+                .expect("low row")
+                .is_none(),
+        "the fixture must prove dedup mutation preceded the later-store failure"
+    );
+    assert_uncertain_audit(&server, "memory_dedup_outcome_uncertain").await;
+}
+
+#[tokio::test]
+async fn forget_reports_uncertain_outcome_when_delete_fails() {
+    let driver = SqliteDriver::in_memory_driver();
+    let memory = Arc::new(
+        hkask_memory::MemoryStore::try_new_without_embeddings(HMemStore::from_driver(Arc::clone(
+            &driver,
+        )))
+        .expect("memory store"),
+    );
+    let regulation = Arc::new(RegulationArchive::from_driver(Arc::clone(&driver)).expect("reg"));
+    let server = CuratorServer::new(
+        WebID::new(),
+        Arc::new(CuratorDb::from_stores(CuratorStores {
+            regulation_store: Some(regulation),
+            memory: Some(Arc::clone(&memory)),
+        })),
+        failing_inference_port(),
+    );
+    let target = hkask_storage::HMem::new_fixture(
+        "zz-probe:forget-delete-error",
+        "fact",
+        serde_json::Value::String("target".to_string()),
+        WebID::new(),
+    );
+    let target_id = target.id;
+    memory.store(target).expect("seed forget target");
+    driver
+        .execute_batch(
+            "CREATE TRIGGER fail_forget_delete \
+             BEFORE DELETE ON hmems \
+             BEGIN \
+             SELECT RAISE(FAIL, 'injected delete failure'); \
+             END;",
+        )
+        .expect("delete failure trigger");
+
+    let error = server
+        .memory_resolve_contradiction(Parameters(wire(serde_json::json!({
+            "h_mem_ids": [target_id],
+            "strategy": "forget",
+            "target_h_mem_id": target_id,
+            "reason": "the delete failure must have a visible terminal outcome"
+        }))))
+        .await
+        .expect_err("delete failure must not report success");
+    assert!(
+        matches!(error.kind, hkask_types::McpErrorKind::Internal)
+            && error.to_string().contains("outcome is uncertain"),
+        "delete failure reports an uncertain outcome: {error:?}"
+    );
+    assert!(
+        memory.get_by_id(&target_id).expect("target row").is_some(),
+        "the trigger preserves the row while the terminal outcome remains visible"
+    );
+    let curation = invoke_tool!(
+        server,
+        reg_query,
+        wire(serde_json::json!({"namespace": "reg.curation", "window_seconds": 3600}))
+    );
+    assert!(
+        curation["events"].as_array().is_some_and(|events| {
+            events.iter().any(|event| {
+                event["path"] == "reg.curation.contradiction_forget_outcome_uncertain"
+                    && event["observation"]["outcome"] == "uncertain"
+            })
+        }),
+        "missing durable forget uncertainty record: {curation}"
+    );
 }
 
 /// CU-25 + CU-23: the server's deliberate curation actions are durable in
@@ -1207,7 +1610,7 @@ async fn curation_actions_are_audited_not_remembered() {
         "store writes are recorded in the archive (CU-25): {writes}"
     );
 
-    // The forget half (CU-23): the record carries the reason and the ids.
+    // The forget half (CU-23): requested and completed records carry the reason and ids.
     let resolved = invoke_tool!(
         server,
         memory_resolve_contradiction,
@@ -1226,25 +1629,42 @@ async fn curation_actions_are_audited_not_remembered() {
         reg_query,
         wire(serde_json::json!({"namespace": "reg.curation", "window_seconds": 3600}))
     );
-    let forgotten: Vec<&serde_json::Value> = curation["events"]
-        .as_array()
-        .expect("events")
+    let events = curation["events"].as_array().expect("events");
+    let requested: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|e| e["path"] == "reg.curation.contradiction_forget_requested")
+        .collect();
+    let forgotten: Vec<&serde_json::Value> = events
         .iter()
         .filter(|e| e["path"] == "reg.curation.contradiction_forgotten")
         .collect();
-    assert_eq!(forgotten.len(), 1, "one record per action: {curation}");
-    let observation = &forgotten[0]["observation"];
-    assert_eq!(observation["target_h_mem_id"], inserted_id, "{curation}");
     assert_eq!(
-        observation["reason"], "the report contradicts it",
-        "the reason is durable with the deletion (CU-23): {curation}"
+        requested.len(),
+        1,
+        "one request record per action: {curation}"
     );
-    assert!(
-        observation["contradicting_h_mem_ids"]
-            .as_array()
-            .is_some_and(|ids| ids.len() == 1),
-        "the contradicting ids are durable with the deletion: {curation}"
+    assert_eq!(
+        forgotten.len(),
+        1,
+        "one completion record per action: {curation}"
     );
+    let request_observation = &requested[0]["observation"];
+    let completion_observation = &forgotten[0]["observation"];
+    assert_eq!(request_observation["outcome"], "requested", "{curation}");
+    assert_eq!(completion_observation["outcome"], "completed", "{curation}");
+    for observation in [request_observation, completion_observation] {
+        assert_eq!(observation["target_h_mem_id"], inserted_id, "{curation}");
+        assert_eq!(
+            observation["reason"], "the report contradicts it",
+            "the reason is durable with the deletion (CU-23): {curation}"
+        );
+        assert!(
+            observation["contradicting_h_mem_ids"]
+                .as_array()
+                .is_some_and(|ids| ids.len() == 1),
+            "the contradicting ids are durable with the deletion: {curation}"
+        );
+    }
 
     // The NON-CIRCULARITY half: the memory store holds no tombstone — the
     // deleted entity recalls nothing.
@@ -1258,26 +1678,64 @@ async fn curation_actions_are_audited_not_remembered() {
         "no row about a deletion is recallable (operator ruling 2026-11-14): {recall}"
     );
 
-    // Prune and dedup record once per action, with their counts.
+    // Prune and dedup record request and completion once per action, with counts.
     let pruned = invoke_tool!(
         server,
         curator_memory_prune,
         wire(serde_json::json!({"max_age_days": 365}))
     );
     assert_eq!(pruned["pruned"], true, "{pruned}");
+    assert_eq!(pruned["audit_persisted"], true, "{pruned}");
     let deduped = invoke_tool!(server, curator_memory_dedup, wire(serde_json::json!({})));
     assert_eq!(deduped["deduped"], true, "{deduped}");
+    assert_eq!(deduped["audit_persisted"], true, "{deduped}");
     let curation = invoke_tool!(
         server,
         reg_query,
         wire(serde_json::json!({"namespace": "reg.curation", "window_seconds": 3600}))
     );
-    for path in ["reg.curation.memory_pruned", "reg.curation.memory_deduped"] {
+    for path in [
+        "reg.curation.memory_prune_requested",
+        "reg.curation.memory_pruned",
+        "reg.curation.memory_dedup_requested",
+        "reg.curation.memory_deduped",
+    ] {
         assert!(
             curation["events"]
                 .as_array()
                 .is_some_and(|events| { events.iter().any(|e| e["path"] == path) }),
             "the archive records the {path} action with its counts: {curation}"
+        );
+    }
+    for path in [
+        "reg.curation.memory_prune_requested",
+        "reg.curation.memory_pruned",
+    ] {
+        let event = curation["events"]
+            .as_array()
+            .expect("curation events")
+            .iter()
+            .find(|event| event["path"] == path)
+            .expect("prune audit event");
+        assert_eq!(
+            event["observation"]["prefixes"],
+            serde_json::json!(["curator:thread:"]),
+            "the audit records the effective default scope, not a null request field: {curation}"
+        );
+    }
+    for path in [
+        "reg.curation.memory_dedup_requested",
+        "reg.curation.memory_deduped",
+    ] {
+        let event = curation["events"]
+            .as_array()
+            .expect("curation events")
+            .iter()
+            .find(|event| event["path"] == path)
+            .expect("dedup audit event");
+        assert_eq!(
+            event["observation"]["limit"], 10_000,
+            "the audit records the effective default limit, not a null or missing request field: {curation}"
         );
     }
 }

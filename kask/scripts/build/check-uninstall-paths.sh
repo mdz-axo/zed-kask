@@ -119,6 +119,23 @@ write_legacy_manifest() {
     chmod 600 "$BIN_DIR/.zed-kask-build-info"
 }
 
+# --- Test 0: diagnostics preserve literal escape-like bytes ---------------
+literal_log=$(log 'before\cafter')
+case "$literal_log" in
+    *'before\cafter'*) ;;
+    *) fail "log interpreted a literal backslash-c: $literal_log" ;;
+esac
+literal_log=$(log 'tab\tpath')
+case "$literal_log" in
+    *'tab\tpath'*) ;;
+    *) fail "log interpreted a literal backslash-t: $literal_log" ;;
+esac
+literal_log=$(log 'percent%s')
+case "$literal_log" in
+    *'percent%s'*) ;;
+    *) fail "log interpreted a percent format: $literal_log" ;;
+esac
+
 # --- (re)build the installed state ---------------------------------------
 seed_installed_state() {
     mkdir -p \
@@ -861,6 +878,30 @@ fi
     || fail "ownership recorder published a manifest for a newline path"
 BIN_DIR="$install_prefix/bin"
 
+# A trailing newline must be rejected before command substitution can strip it.
+seed_installed_state
+trailing_bin="$sandbox/trailing"$'\n'
+stripped_bin="$sandbox/trailing"
+mkdir -p "$stripped_bin"
+for name in zed-kask "${MCP_SERVERS[@]}"; do
+    cp "$BIN_DIR/$name" "$stripped_bin/$name"
+done
+BIN_DIR="$trailing_bin"
+if record_installed_binaries >"$sandbox/record-trailing-newline.log" 2>&1; then
+    fail "ownership recorder accepted a trailing newline in BIN_DIR"
+fi
+[ ! -e "$stripped_bin/.zed-kask-owned-binaries" ] \
+    || fail "ownership recorder published a manifest in the stripped-name decoy"
+set +e
+uninstall_hkask >"$sandbox/uninstall-trailing-newline.log" 2>&1
+rc25_trailing=$?
+set -e
+[ "$rc25_trailing" -ne 0 ] \
+    || fail "uninstall accepted a trailing newline in BIN_DIR"
+[ -f "$stripped_bin/zed-kask" ] \
+    || fail "uninstall deleted the stripped-name decoy binary"
+BIN_DIR="$install_prefix/bin"
+
 # --- Test 26: the same BIN_DIR alias round-trips through record and removal --
 seed_installed_state
 alias_bin="$sandbox/current-install-alias"
@@ -876,26 +917,47 @@ set -e
     || fail "valid ownership records did not uninstall through the same BIN_DIR alias"
 [ ! -e "$install_prefix/bin/zed-kask" ] \
     || fail "aliased uninstall preserved the validly recorded zed-kask binary"
+if grep -qF "export PATH=\"$install_prefix/bin:\$PATH\"" "$fake_home/.bashrc"; then
+    fail "canonical PATH export survived aliased uninstall"
+fi
 BIN_DIR="$install_prefix/bin"
 
-# --- Test 27: backslash paths have valid fingerprints and uninstall cleanly --
-seed_installed_state
-backslash_bin="$sandbox/back\slash"
-mkdir -p "$backslash_bin"
-for name in zed-kask "${MCP_SERVERS[@]}"; do
-    cp "$BIN_DIR/$name" "$backslash_bin/$name"
+# --- Test 27: literal path bytes survive recording and uninstall ------------
+for path_name in 'back\slash' 'tab\tpath' 'regex[1]*$^' $'actual\ttab'; do
+    escape_bin="$sandbox/$path_name"
+    mkdir -p "$escape_bin"
+    BIN_DIR="$escape_bin"
+    seed_installed_state
+    set +e
+    uninstall_hkask >"$sandbox/uninstall-escape.log" 2>&1
+    rc27=$?
+    set -e
+    [ "$rc27" -eq 0 ] \
+        || fail "valid escaped-path ownership records did not uninstall cleanly: $path_name"
+    [ ! -e "$escape_bin/zed-kask" ] \
+        || fail "escaped-path zed-kask binary survived valid uninstall: $path_name"
+    if grep -qF '# zed-kask' "$fake_home/.bashrc"; then
+        fail "PATH marker survived uninstall for: $path_name"
+    fi
+    if grep -qF "export PATH=\"$escape_bin:\$PATH\"" "$fake_home/.bashrc"; then
+        fail "exact PATH export survived uninstall for: $path_name"
+    fi
 done
-BIN_DIR="$backslash_bin"
-record_installed_binaries >"$sandbox/record-backslash.log" 2>&1 \
-    || { cat "$sandbox/record-backslash.log"; fail "ownership recording failed for a backslash path"; }
+BIN_DIR="$install_prefix/bin"
+
+# A marker without its matching export is incomplete, not successful cleanup.
+seed_installed_state
+printf '# zed-kask\nexport PATH="/unrelated:$PATH"\n' > "$fake_home/.bashrc"
 set +e
-uninstall_hkask >"$sandbox/uninstall-backslash.log" 2>&1
-rc27=$?
+uninstall_hkask >"$sandbox/uninstall-path-no-match.log" 2>&1
+rc27_no_match=$?
 set -e
-[ "$rc27" -eq 0 ] \
-    || fail "valid backslash-path ownership records did not uninstall cleanly"
-[ ! -e "$backslash_bin/zed-kask" ] \
-    || fail "backslash-path zed-kask binary survived valid uninstall"
+[ "$rc27_no_match" -ne 0 ] \
+    || fail "marker without a matching PATH export reported successful uninstall"
+grep -qF 'manual cleanup required' "$sandbox/uninstall-path-no-match.log" \
+    || fail "marker without a matching PATH export produced no manual-cleanup warning"
+grep -qF 'export PATH="/unrelated:$PATH"' "$fake_home/.bashrc" \
+    || fail "unrelated PATH export was removed during no-match cleanup"
 BIN_DIR="$install_prefix/bin"
 
 # --- Test 28: replacement after the first proof is not deleted ---------------

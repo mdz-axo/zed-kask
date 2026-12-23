@@ -171,6 +171,49 @@ async fn run(
     (summary, rows, port)
 }
 
+#[tokio::test]
+async fn tagging_prompt_marks_source_text_as_data() {
+    if std::env::var_os("KASK_TAG_GUARD_TEST").is_none() {
+        let registry = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry");
+        let output =
+            tokio::process::Command::new(std::env::current_exe().expect("test executable"))
+                .args([
+                    "--exact",
+                    "tools::tagging::tests::tagging_prompt_marks_source_text_as_data",
+                    "--nocapture",
+                ])
+                .env("KASK_TAG_GUARD_TEST", "1")
+                .env("HKASK_CLASSIFIER_MODEL", "offline")
+                .env("HKASK_TEMPLATE_ROOT", registry)
+                .output()
+                .await
+                .expect("isolated tagging guard test");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "child must actually run the tagging prompt test"
+        );
+        return;
+    }
+
+    let (_, _, port) = run(&["a"], json!([tags("item-0")]).to_string(), 1, false).await;
+    let prompts = port.prompts.lock().expect("prompts");
+    let prompt = prompts.last().expect("tagging prompt");
+    assert!(
+        prompt.starts_with(crate::CONTENT_GUARD_INSTRUCTION),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("<document>\nEvidence explains the method.\n</document>"),
+        "{prompt}"
+    );
+}
+
 /// expect: "Each unique input has exactly one ID-correlated, visible terminal outcome, including task panic."
 #[tokio::test]
 async fn public_tagging_identity_contract() {
@@ -581,6 +624,94 @@ fn utf8_preview_respects_byte_budget() {
     assert_eq!(utf8_prefix("é", 1), "");
     assert_eq!(utf8_prefix("", 500), "");
     assert_eq!(utf8_prefix("short", 500), "short");
+}
+
+#[tokio::test]
+async fn blank_text_never_infers_even_with_content_guard() {
+    if std::env::var_os("KASK_BLANK_TEXT_GUARD_TEST").is_none() {
+        let registry = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry");
+        let output =
+            tokio::process::Command::new(std::env::current_exe().expect("test executable"))
+                .args([
+                    "--exact",
+                    "tools::tagging::tests::blank_text_never_infers_even_with_content_guard",
+                    "--nocapture",
+                ])
+                .env("KASK_BLANK_TEXT_GUARD_TEST", "1")
+                .env("HKASK_CLASSIFIER_MODEL", "offline")
+                .env("HKASK_TEMPLATE_ROOT", registry)
+                .output()
+                .await
+                .expect("isolated blank-text guard test");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "child must actually run the blank-text test"
+        );
+        return;
+    }
+
+    for text in ["", "   "] {
+        for dry_run in [false, true] {
+            let directory = fixture();
+            let input = directory.path().join("input.jsonl");
+            let output = directory.path().join("output.jsonl");
+            std::fs::write(
+                &input,
+                format!(
+                    "{}\n",
+                    json!({"entity_ref":"a","source":"s","text":text,"word_count":0})
+                ),
+            )
+            .expect("blank input");
+            let port = Arc::new(MockPort {
+                response: json!([tags("item-0")]).to_string(),
+                panic: false,
+                prompts: Mutex::new(Vec::new()),
+            });
+            let result = server(Arc::clone(&port))
+                .corpus_tag_chunks(Parameters(TagChunksRequest {
+                    chunks_jsonl: input.to_string_lossy().into_owned(),
+                    output: output.to_string_lossy().into_owned(),
+                    concurrency: 1,
+                    tag_batch_size: 1,
+                    dry_run,
+                }))
+                .await
+                .expect("tool result");
+            let summary = hkask_types::tool_response::unwrap_tool_envelope(
+                serde_json::from_str(&result).expect("summary"),
+            );
+            assert!(
+                port.prompts.lock().expect("prompts").is_empty(),
+                "blank text must not reach inference"
+            );
+            if dry_run {
+                assert_eq!(summary["total_chunks"], 1, "{summary}");
+                assert_eq!(summary["dry_run"], true, "{summary}");
+                assert!(!output.exists());
+            } else {
+                assert_eq!(summary["failed"], 1, "blank text must fail: {summary}");
+                let rows: Vec<Value> = std::fs::read_to_string(output)
+                    .expect("output")
+                    .lines()
+                    .map(|line| serde_json::from_str(line).expect("row"))
+                    .collect();
+                assert!(
+                    rows[0]["classification"]["reason"]
+                        .as_str()
+                        .expect("reason")
+                        .contains("blank text"),
+                    "blank-text reason must remain visible: {rows:?}"
+                );
+            }
+        }
+    }
 }
 
 /// expect: "Duplicate or blank input references are rejected before inference, including dry-run."
