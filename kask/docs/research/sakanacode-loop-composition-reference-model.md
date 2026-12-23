@@ -72,7 +72,7 @@ run the tool batch in parallel — with all complexity behind `Session`.
 
 Working four-leg cycle (sense → compare-against-set-point → act → re-sense;
 the project's task-anchored definition; `derived:cybernetic_feedback_loop`
-resolves coarse):
+resolves on the derived rung):
 
 | Leg | SakanaCode behavior | Anchor |
 |-----|---------------------|--------|

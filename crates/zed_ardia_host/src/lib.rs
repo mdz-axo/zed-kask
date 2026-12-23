@@ -24,6 +24,8 @@ use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserStore, DataDir};
 use ardia_ui::UiHost;
 use gpui_platform::{attached_linux_application, wayland_shell_surfaces};
+#[cfg(target_os = "linux")]
+use rustix::fs::OFlags;
 use zed::stop_hosted;
 
 #[cfg(target_os = "linux")]
@@ -222,17 +224,58 @@ fn cli_plugin_enable_requested(
 }
 
 #[cfg(target_os = "linux")]
+fn open_no_follow(
+    path: &std::path::Path,
+    flags: OFlags,
+    mode: u32,
+) -> std::io::Result<std::fs::File> {
+    let fd = rustix::fs::openat2(
+        rustix::fs::CWD,
+        path,
+        flags | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        rustix::fs::Mode::from_bits_retain(mode),
+        rustix::fs::ResolveFlags::NO_SYMLINKS,
+    )
+    .map_err(|error| {
+        let error = std::io::Error::from(error);
+        std::io::Error::new(
+            error.kind(),
+            format!(
+                "could not open {} without following symlinks: {error}",
+                path.display()
+            ),
+        )
+    })?;
+    Ok(std::fs::File::from(fd))
+}
+
+#[cfg(target_os = "linux")]
 fn try_lock_cli_plugin(data_dir: &std::path::Path) -> Result<Option<std::fs::File>, String> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
     let path = data_dir.join(".ardia-cli-plugin.lock");
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
+    let file = open_no_follow(&path, OFlags::RDWR | OFlags::CREATE, 0o600).map_err(|error| {
+        format!(
+            "could not open the Command Line plugin install lock {}: {error}",
+            path.display()
+        )
+    })?;
+    let metadata = file.metadata().map_err(|error| {
+        format!(
+            "could not inspect the Command Line plugin install lock {}: {error}",
+            path.display()
+        )
+    })?;
+    if !metadata.is_file() || metadata.uid() != current_uid() || metadata.nlink() != 1 {
+        return Err(format!(
+            "Command Line plugin install lock is not a private single-link regular file: {}",
+            path.display()
+        ));
+    }
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))
         .map_err(|error| {
             format!(
-                "could not open the Command Line plugin install lock {}: {error}",
+                "could not set private permissions on the Command Line plugin install lock {}: {error}",
                 path.display()
             )
         })?;
@@ -246,7 +289,57 @@ fn try_lock_cli_plugin(data_dir: &std::path::Path) -> Result<Option<std::fs::Fil
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    static CLI_CURRENT_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileFingerprint {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+#[cfg(target_os = "linux")]
+impl FileFingerprint {
+    fn from_metadata(metadata: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt as _;
+
+        Self {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            len: metadata.len(),
+            mtime: metadata.mtime(),
+            mtime_nsec: metadata.mtime_nsec(),
+            ctime: metadata.ctime(),
+            ctime_nsec: metadata.ctime_nsec(),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct IgnoredArchiveKey {
+    archive: FileFingerprint,
+    receipts: FileFingerprint,
+    plugin_dir: FileFingerprint,
+    catalog_sha256: String,
+}
+
+#[cfg(target_os = "linux")]
+enum CliReconcileOutcome {
+    Done,
+    Pending,
+    UntouchedCurrentArchive(IgnoredArchiveKey),
+}
+
+#[cfg(all(test, target_os = "linux"))]
 fn reconcile_cli_plugin(
     coordinator: &Arc<AppCoordinator>,
     data_dir: &std::path::Path,
@@ -255,15 +348,66 @@ fn reconcile_cli_plugin(
         return Ok(true);
     };
     reconcile_cli_plugin_locked(coordinator, data_dir)
+        .map(|outcome| matches!(outcome, CliReconcileOutcome::Pending))
+}
+
+#[cfg(target_os = "linux")]
+fn cli_plugin_path_fingerprint(path: &std::path::Path) -> Result<Option<FileFingerprint>, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(FileFingerprint::from_metadata(&metadata))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!(
+            "could not inspect Command Line plugin path {}: {error}",
+            path.display()
+        )),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn cli_plugin_path_present(path: &std::path::Path) -> Result<bool, String> {
+    cli_plugin_path_fingerprint(path).map(|fingerprint| fingerprint.is_some())
+}
+
+#[cfg(target_os = "linux")]
+fn ignored_archive_key(
+    manager: &ardia_app::plugins::v3::Manager,
+    data_dir: &std::path::Path,
+    archive: FileFingerprint,
+    catalog_sha256: &str,
+) -> Option<IgnoredArchiveKey> {
+    let receipts =
+        cli_plugin_path_fingerprint(&ardia_app::plugins::v3::official::receipts_path(data_dir))
+            .ok()??;
+    let plugin_dir = cli_plugin_path_fingerprint(&manager.official_root().join("cli")).ok()??;
+    Some(IgnoredArchiveKey {
+        archive,
+        receipts,
+        plugin_dir,
+        catalog_sha256: catalog_sha256.to_owned(),
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn cli_plugin_current(
+    manager: &ardia_app::plugins::v3::Manager,
+    data_dir: &std::path::Path,
+) -> bool {
+    #[cfg(test)]
+    CLI_CURRENT_CHECKS.with(|checks| checks.set(checks.get() + 1));
+
+    let catalog = manager.official_catalog();
+    let receipts = ardia_app::plugins::v3::official::read_receipts(data_dir);
+    ardia_app::plugins::v3::official::up_to_date(&catalog, &receipts, "cli")
+        && manager.is_verified_official("cli")
 }
 
 #[cfg(target_os = "linux")]
 fn reconcile_cli_plugin_locked(
     coordinator: &Arc<AppCoordinator>,
     data_dir: &std::path::Path,
-) -> Result<bool, String> {
+) -> Result<CliReconcileOutcome, String> {
     let archive = data_dir.join(".zed-kask-cli-plugin.tar.gz");
-    let archive_present = match std::fs::symlink_metadata(&archive) {
+    let archive_fingerprint = match std::fs::symlink_metadata(&archive) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err(format!(
                 "refusing a symlinked Command Line plugin archive: {}",
@@ -276,8 +420,8 @@ fn reconcile_cli_plugin_locked(
                 archive.display()
             ));
         }
-        Ok(_) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Ok(metadata) => Some(FileFingerprint::from_metadata(&metadata)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
             return Err(format!(
                 "could not inspect the Command Line plugin archive {}: {error}",
@@ -285,24 +429,24 @@ fn reconcile_cli_plugin_locked(
             ));
         }
     };
+    let archive_present = archive_fingerprint.is_some();
 
     let manager = coordinator
         .plugins_v3()
         .ok_or_else(|| "the Ardia plugin manager is not initialized".to_owned())?;
     let catalog = manager.official_catalog();
-    let expected_version = catalog
+    let cli_entry = catalog
         .iter()
         .find(|entry| entry.name == "cli")
-        .map(|entry| entry.version.as_str())
         .ok_or_else(|| "the Ardia catalog does not offer Command Line".to_owned())?;
+    let expected_version = cli_entry.version.as_str();
+    let catalog_sha256 = cli_entry.sha256.as_str();
     let enable_requested = cli_plugin_enable_requested(data_dir, expected_version)?;
     if !archive_present && !enable_requested {
-        return Ok(false);
+        return Ok(CliReconcileOutcome::Done);
     }
 
-    let receipts = ardia_app::plugins::v3::official::read_receipts(data_dir);
-    let current = ardia_app::plugins::v3::official::up_to_date(&catalog, &receipts, "cli")
-        && manager.is_verified_official("cli");
+    let current = cli_plugin_current(manager.as_ref(), data_dir);
     if archive_present && !current {
         manager.install_official_archive("cli", &archive)?;
         std::fs::remove_file(&archive).map_err(|error| {
@@ -312,6 +456,16 @@ fn reconcile_cli_plugin_locked(
             )
         })?;
     }
+
+    let untouched_outcome = |archive_fingerprint: Option<FileFingerprint>| {
+        archive_fingerprint
+            .filter(|_| current)
+            .and_then(|fp| ignored_archive_key(manager.as_ref(), data_dir, fp, catalog_sha256))
+            .map_or(
+                CliReconcileOutcome::Done,
+                CliReconcileOutcome::UntouchedCurrentArchive,
+            )
+    };
 
     if !enable_requested {
         if archive_present && current {
@@ -323,7 +477,7 @@ fn reconcile_cli_plugin_locked(
                 "Ardia Command Line plugin archive consumed canonically; activation left unchanged and MCP handshake NOT RUN"
             );
         }
-        return Ok(false);
+        return Ok(untouched_outcome(archive_fingerprint));
     }
 
     let ready = current || (archive_present && manager.is_verified_official("cli"));
@@ -333,6 +487,8 @@ fn reconcile_cli_plugin_locked(
                 .to_owned(),
         );
     }
+    harden_cli_program_paths(data_dir, manager.programs().places().ok().as_ref())
+        .map_err(|error| format!("could not harden Ardia Command Line program paths: {error}"))?;
     let detail_enabled = manager
         .official_detail("cli")
         .is_some_and(|detail| detail.enabled);
@@ -362,12 +518,23 @@ fn reconcile_cli_plugin_locked(
             .join(ardia_app::plugins::v3::programs::STORE)
             .join("cli")
             .join(ardia_app::plugins::programs::CURRENT);
-        let program_linked = std::fs::symlink_metadata(&current)
+        let store_linked = std::fs::symlink_metadata(&current)
             .is_ok_and(|metadata| metadata.file_type().is_symlink())
             && std::fs::metadata(current.join("bin/ardia")).is_ok_and(|metadata| {
                 metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
             });
-        (manager_linked, program_linked)
+        let external_linked = manager.programs().places().is_ok_and(|places| {
+            let launcher = places.bin_dir.join("ardia");
+            let target = ardia_app::plugins::programs::link_target(&launcher);
+            target.is_some_and(|target| {
+                ardia_app::plugins::programs::launcher_owner(target.as_bytes(), &places.store)
+                    .as_deref()
+                    == Some("cli")
+            }) && std::fs::metadata(&launcher).is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            })
+        });
+        (manager_linked, store_linked && external_linked)
     };
     let (mut manager_linked, mut program_linked) = link_observed();
     if grant_enabled && detail_enabled && running && !(manager_linked && program_linked) {
@@ -396,12 +563,12 @@ fn reconcile_cli_plugin_locked(
     }
     if manager_linked && !program_linked {
         return Err(
-            "Ardia reports a Command Line program link but its current executable is missing; request retained"
+            "Ardia reports a Command Line program link but its current executable or external launcher is missing; request retained"
                 .to_owned(),
         );
     }
     if !grant_enabled || !detail_enabled || !running || !manager_linked || !program_linked {
-        return Ok(true);
+        return Ok(CliReconcileOutcome::Pending);
     }
 
     let request = data_dir.join(".zed-kask-cli-plugin-enable");
@@ -414,7 +581,209 @@ fn reconcile_cli_plugin_locked(
     log::info!(
         "Ardia Command Line default enablement linked through the canonical manager; MCP handshake NOT RUN"
     );
-    Ok(false)
+    Ok(untouched_outcome(archive_fingerprint))
+}
+
+#[cfg(target_os = "linux")]
+const CLI_RECONCILE_INITIAL_BACKOFF: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(target_os = "linux")]
+const CLI_RECONCILE_MAX_BACKOFF: std::time::Duration = std::time::Duration::from_secs(300);
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct CliPluginPumpState {
+    last_error: Option<String>,
+    next_retry_at: Option<std::time::Instant>,
+    retry_delay: std::time::Duration,
+    ignored_archive: Option<IgnoredArchiveKey>,
+}
+
+#[cfg(target_os = "linux")]
+impl CliPluginPumpState {
+    fn should_attempt(&self, now: std::time::Instant) -> bool {
+        self.next_retry_at.is_none_or(|next| now >= next)
+    }
+
+    fn retry_after(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.next_retry_at
+            .map(|next| next.saturating_duration_since(now))
+    }
+
+    fn clear_ignored_archive(&mut self) {
+        self.ignored_archive = None;
+    }
+
+    fn clear_retry(&mut self) {
+        self.last_error = None;
+        self.next_retry_at = None;
+        self.retry_delay = std::time::Duration::ZERO;
+    }
+
+    fn record_pending(&mut self, now: std::time::Instant) {
+        self.last_error = None;
+        self.next_retry_at = Some(now + std::time::Duration::from_secs(1));
+        self.retry_delay = std::time::Duration::ZERO;
+        self.ignored_archive = None;
+    }
+
+    fn record_success(&mut self) {
+        self.clear_retry();
+        self.ignored_archive = None;
+    }
+
+    fn record_ignored_archive(&mut self, key: IgnoredArchiveKey) {
+        self.clear_retry();
+        self.ignored_archive = Some(key);
+    }
+
+    /// Returns `true` when this exact staged archive was already observed while
+    /// the installed CLI plugin was verified current, avoiding repeated
+    /// foreground directory hashing (`official::tree_pinned`) on every wake.
+    fn is_ignored_archive(
+        &self,
+        coordinator: &Arc<AppCoordinator>,
+        data_dir: &std::path::Path,
+        archive: FileFingerprint,
+    ) -> bool {
+        let Some(ignored) = &self.ignored_archive else {
+            return false;
+        };
+        if ignored.archive != archive {
+            return false;
+        }
+        let Some(manager) = coordinator.plugins_v3() else {
+            return false;
+        };
+        let catalog = manager.official_catalog();
+        let Some(catalog_sha256) = catalog
+            .iter()
+            .find(|entry| entry.name == "cli")
+            .map(|entry| entry.sha256.as_str())
+        else {
+            return false;
+        };
+        if ignored.catalog_sha256 != catalog_sha256 {
+            return false;
+        }
+        let Ok(Some(receipts)) =
+            cli_plugin_path_fingerprint(&ardia_app::plugins::v3::official::receipts_path(data_dir))
+        else {
+            return false;
+        };
+        if ignored.receipts != receipts {
+            return false;
+        }
+        let Ok(Some(plugin_dir)) =
+            cli_plugin_path_fingerprint(&manager.official_root().join("cli"))
+        else {
+            return false;
+        };
+        ignored.plugin_dir == plugin_dir
+    }
+
+    /// Records a reconciliation error and advances exponential backoff.
+    /// Returns `true` only when the error changed from the last recorded error,
+    /// preventing repeated wakes from spamming identical log lines.
+    fn record_error(&mut self, problem: String, now: std::time::Instant) -> bool {
+        let should_log = self.last_error.as_deref() != Some(problem.as_str());
+        let next_delay = if self.retry_delay.is_zero() {
+            CLI_RECONCILE_INITIAL_BACKOFF
+        } else {
+            (self.retry_delay * 2).min(CLI_RECONCILE_MAX_BACKOFF)
+        };
+        self.retry_delay = next_delay;
+        self.next_retry_at = Some(now + next_delay);
+        self.last_error = Some(problem);
+        self.ignored_archive = None;
+        should_log
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+enum PumpWait {
+    Wake,
+    Retry,
+    Closed,
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_for_pump<S, F, T>(
+    wakes: &mut S,
+    retry_after: Option<std::time::Duration>,
+    timer: F,
+) -> PumpWait
+where
+    S: futures::Stream<Item = ()> + futures::stream::FusedStream + Unpin,
+    F: FnOnce(std::time::Duration) -> T,
+    T: std::future::Future<Output = ()>,
+{
+    use futures::{FutureExt as _, StreamExt as _};
+
+    if retry_after.is_some_and(|delay| delay.is_zero()) {
+        return PumpWait::Retry;
+    }
+
+    let retry = async move {
+        if let Some(delay) = retry_after {
+            timer(delay).await;
+        } else {
+            futures::future::pending::<()>().await;
+        }
+    }
+    .fuse();
+    futures::pin_mut!(retry);
+    futures::select_biased! {
+        wake = wakes.next() => {
+            if wake.is_some() { PumpWait::Wake } else { PumpWait::Closed }
+        }
+        _ = retry => PumpWait::Retry,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reconcile_cli_plugin_into_state(
+    coordinator: &Arc<AppCoordinator>,
+    data_dir: &std::path::Path,
+    cli_state: &mut CliPluginPumpState,
+    now: std::time::Instant,
+) -> bool {
+    let lock = match try_lock_cli_plugin(data_dir) {
+        Ok(lock) => lock,
+        Err(problem) => {
+            if cli_state.record_error(
+                format!("could not lock Command Line plugin work: {problem}"),
+                now,
+            ) {
+                log::error!("could not lock Command Line plugin work: {problem}");
+            }
+            return false;
+        }
+    };
+    let Some(_lock) = lock else {
+        cli_state.record_pending(now);
+        return true;
+    };
+    match reconcile_cli_plugin_locked(coordinator, data_dir) {
+        Ok(CliReconcileOutcome::Pending) => {
+            cli_state.record_pending(now);
+            true
+        }
+        Ok(CliReconcileOutcome::Done) => {
+            cli_state.record_success();
+            false
+        }
+        Ok(CliReconcileOutcome::UntouchedCurrentArchive(key)) => {
+            cli_state.record_ignored_archive(key);
+            false
+        }
+        Err(problem) => {
+            if cli_state.record_error(problem.clone(), now) {
+                log::error!("could not reconcile the staged Ardia Command Line plugin: {problem}");
+            }
+            false
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -422,12 +791,17 @@ fn start_coordinator(
     cx: &mut gpui::App,
     coordinator: &Arc<AppCoordinator>,
     data_dir: std::path::PathBuf,
-) {
+) -> CliPluginPumpState {
     prepare_coordinator(cx, coordinator, data_dir.clone());
-    if let Err(problem) = reconcile_cli_plugin(coordinator, &data_dir) {
-        log::error!("could not reconcile the staged Ardia Command Line plugin: {problem}");
-    }
+    let mut cli_state = CliPluginPumpState::default();
+    reconcile_cli_plugin_into_state(
+        coordinator,
+        &data_dir,
+        &mut cli_state,
+        std::time::Instant::now(),
+    );
     coordinator.start();
+    cli_state
 }
 
 #[cfg(target_os = "linux")]
@@ -472,8 +846,19 @@ fn route_quit_effect(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn pump_coordinator(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) -> bool {
+    let mut cli_state = CliPluginPumpState::default();
+    pump_coordinator_with_state(cx, coordinator, &mut cli_state, std::time::Instant::now())
+}
+
+#[cfg(target_os = "linux")]
+fn pump_coordinator_with_state(
+    cx: &mut gpui::App,
+    coordinator: &Arc<AppCoordinator>,
+    cli_state: &mut CliPluginPumpState,
+    now: std::time::Instant,
+) -> bool {
     let report = coordinator.pump();
     route_quit_effect(cx, coordinator);
     route_quit_downloads_effect(cx, coordinator);
@@ -494,25 +879,43 @@ fn pump_coordinator(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) -> bo
         }
     }
     let Some(data_dir) = coordinator.config().data_dir.clone() else {
+        cli_state.record_success();
         return false;
     };
-    let lock = match try_lock_cli_plugin(&data_dir) {
-        Ok(lock) => lock,
-        Err(problem) => {
-            log::error!("could not lock Command Line plugin work: {problem}");
-            return true;
-        }
-    };
-    let Some(_lock) = lock else {
-        return true;
-    };
-    match reconcile_cli_plugin_locked(coordinator, &data_dir) {
-        Ok(pending) => pending,
-        Err(problem) => {
-            log::error!("could not reconcile the staged Ardia Command Line plugin: {problem}");
-            true
-        }
+    let archive_fingerprint =
+        match cli_plugin_path_fingerprint(&data_dir.join(".zed-kask-cli-plugin.tar.gz")) {
+            Ok(fingerprint) => fingerprint,
+            Err(problem) => {
+                if cli_state.record_error(problem.clone(), now) {
+                    log::error!("{problem}");
+                }
+                return false;
+            }
+        };
+    if archive_fingerprint.is_none() {
+        cli_state.clear_ignored_archive();
     }
+    let enable_present =
+        match cli_plugin_path_present(&data_dir.join(".zed-kask-cli-plugin-enable")) {
+            Ok(present) => present,
+            Err(problem) => {
+                if cli_state.record_error(problem.clone(), now) {
+                    log::error!("{problem}");
+                }
+                return false;
+            }
+        };
+    let archive_needs_work = archive_fingerprint
+        .is_some_and(|fp| !cli_state.is_ignored_archive(coordinator, &data_dir, fp));
+    let work_present = enable_present || archive_needs_work;
+    if !work_present {
+        cli_state.clear_retry();
+        return false;
+    }
+    if !cli_state.should_attempt(now) {
+        return false;
+    }
+    reconcile_cli_plugin_into_state(coordinator, &data_dir, cli_state, now)
 }
 
 #[cfg(target_os = "linux")]
@@ -525,11 +928,17 @@ fn engine_quit_callback(engine: Arc<dyn BrowserEngine>) -> impl Fn() {
 }
 
 #[cfg(target_os = "linux")]
-fn remove_group_other_write(data_dir: &std::path::Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
+fn current_uid() -> u32 {
+    unsafe { libc::geteuid() }
+}
 
-    let metadata = std::fs::symlink_metadata(data_dir)?;
-    if !metadata.file_type().is_dir() {
+#[cfg(target_os = "linux")]
+fn remove_group_other_write(data_dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    let file = open_no_follow(data_dir, OFlags::RDONLY | OFlags::DIRECTORY, 0)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_dir() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!(
@@ -538,15 +947,154 @@ fn remove_group_other_write(data_dir: &std::path::Path) -> std::io::Result<()> {
             ),
         ));
     }
+    if metadata.uid() != current_uid() {
+        return Ok(());
+    }
     let mut permissions = metadata.permissions();
     let mode = permissions.mode();
     if mode & 0o022 != 0 {
         permissions.set_mode(mode & !0o022);
-        std::fs::set_permissions(data_dir, permissions)?;
+        file.set_permissions(permissions)?;
         log::info!(
-            "removed group/other write bits from Ardia control-socket directory {}",
+            "removed group/other write bits from Ardia directory {}",
             data_dir.display()
         );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn harden_directory_chain(
+    dir: &std::path::Path,
+    confined: Option<&std::path::Path>,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    remove_group_other_write(dir)?;
+    let me = current_uid();
+    for ancestor in dir.ancestors().skip(1) {
+        if let Some(bound) = confined
+            && !ancestor.starts_with(bound)
+        {
+            break;
+        }
+        let file = open_no_follow(ancestor, OFlags::RDONLY | OFlags::DIRECTORY, 0)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "Ardia ancestor path is not a real directory: {}",
+                    ancestor.display()
+                ),
+            ));
+        }
+        if metadata.uid() != me {
+            break;
+        }
+        let mode = metadata.permissions().mode();
+        if mode & 0o1000 != 0 {
+            continue;
+        }
+        if mode & 0o022 != 0 {
+            let mut permissions = metadata.permissions();
+            permissions.set_mode(mode & !0o022);
+            file.set_permissions(permissions)?;
+            log::info!(
+                "removed group/other write bits from Ardia ancestor directory {}",
+                ancestor.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn harden_private_file_if_present(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    let file = match open_no_follow(path, OFlags::RDONLY, 0) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "Ardia private file path is not a regular file: {}",
+                path.display()
+            ),
+        ));
+    }
+    if metadata.uid() != current_uid() {
+        return Ok(());
+    }
+    let mut permissions = metadata.permissions();
+    let mode = permissions.mode();
+    if mode & 0o077 != 0 {
+        permissions.set_mode(mode & !0o077);
+        file.set_permissions(permissions)?;
+        log::info!(
+            "removed group/other permission bits from Ardia private file {}",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn harden_existing_or_ancestor_dir_chain(
+    path: &std::path::Path,
+    confined: Option<&std::path::Path>,
+) -> std::io::Result<()> {
+    let mut candidate = Some(path);
+    while let Some(dir) = candidate {
+        if let Some(bound) = confined
+            && !dir.starts_with(bound)
+        {
+            return Ok(());
+        }
+        match std::fs::symlink_metadata(dir) {
+            Ok(_) => return harden_directory_chain(dir, confined),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                candidate = dir.parent();
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn harden_cli_program_paths(
+    data_dir: &std::path::Path,
+    places: Option<&ardia_app::plugins::programs::Places>,
+) -> std::io::Result<()> {
+    let confined = places.and_then(|places| places.confined.as_deref());
+    harden_directory_chain(data_dir, confined)?;
+    let store = places.map_or_else(
+        || data_dir.join(ardia_app::plugins::v3::programs::STORE),
+        |places| places.store.clone(),
+    );
+    for dir in [store.clone(), store.join("cli")] {
+        match std::fs::symlink_metadata(&dir) {
+            Ok(_) => harden_directory_chain(&dir, confined)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    for lock in [store.join(".cli.lock"), store.join("cli/.lock")] {
+        harden_private_file_if_present(&lock)?;
+    }
+    let bin_dir = places.map(|places| places.bin_dir.clone()).or_else(|| {
+        std::env::var_os("HOME")
+            .filter(|home| !home.is_empty())
+            .map(|home| std::path::PathBuf::from(home).join(".local/bin"))
+    });
+    if let Some(bin_dir) = bin_dir {
+        harden_existing_or_ancestor_dir_chain(&bin_dir, confined)?;
     }
     Ok(())
 }
@@ -584,7 +1132,7 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
 
     let data_dir = ardia_browser::embedded_data_dir();
     std::fs::create_dir_all(&data_dir)?;
-    remove_group_other_write(&data_dir)?;
+    harden_cli_program_paths(&data_dir, None)?;
     if !engine.is_started() {
         engine.run_with_args(&LaunchOptions::new(&data_dir).to_args())?;
     }
@@ -634,52 +1182,30 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
     zed::run_hosted(app, browser, startup);
     let mut wakes_rx = wakes_rx;
     let hosted = zed::with_hosted_app(move |cx| {
-        start_coordinator(cx, &coordinator_for_start, data_dir);
+        let mut cli_state = start_coordinator(cx, &coordinator_for_start, data_dir);
         let executor = cx.background_executor().clone();
         cx.spawn(async move |cx| {
-            use futures::{FutureExt as _, StreamExt as _};
-
-            // Bound file-retry work; durable requests still retry on every
-            // coordinator wake and the next startup instead of polling forever.
-            const RETRY_BUDGET: u8 = 3;
-            let mut retries = RETRY_BUDGET;
+            // The CLI state owns pending retries and error backoff. Wakes always
+            // pump the coordinator, but cannot reset that schedule.
             'pump: loop {
                 wake_pending.store(false, Ordering::Release);
-                let mut woke = false;
+                let retry_after = cli_state.retry_after(std::time::Instant::now());
+                match wait_for_pump(&mut wakes_rx, retry_after, |delay| executor.timer(delay)).await
                 {
-                    let retry = async {
-                        if retries > 0 {
-                            executor.timer(std::time::Duration::from_secs(1)).await;
-                        } else {
-                            futures::future::pending::<()>().await;
-                        }
-                    }
-                    .fuse();
-                    futures::pin_mut!(retry);
-                    futures::select_biased! {
-                        wake = wakes_rx.next() => {
-                            if wake.is_none() {
-                                break 'pump;
-                            }
-                            woke = true;
-                        }
-                        _ = retry => {}
-                    }
-                }
-                // A wake is a fresh observation, not a timer retry. Failed
-                // starts no longer reapply, so they cannot reset this budget.
-                if woke {
-                    retries = RETRY_BUDGET;
+                    PumpWait::Closed => break 'pump,
+                    PumpWait::Wake | PumpWait::Retry => {}
                 }
                 let Some(coordinator) = coordinator_for_pump.upgrade() else {
                     break;
                 };
-                let pending = cx.update(|app| pump_coordinator(app, &coordinator));
-                if !pending {
-                    retries = 0;
-                } else if !woke {
-                    retries = retries.saturating_sub(1);
-                }
+                cx.update(|app| {
+                    pump_coordinator_with_state(
+                        app,
+                        &coordinator,
+                        &mut cli_state,
+                        std::time::Instant::now(),
+                    )
+                });
             }
         })
         .detach();
@@ -1051,6 +1577,20 @@ mod tests {
         let relink = reconcile_cli_plugin(&coordinator, &data_dir);
         let relink_request_exists = request.exists();
 
+        let external = data_dir.join("bin/ardia");
+        assert!(
+            std::fs::symlink_metadata(&external)
+                .is_ok_and(|metadata| metadata.file_type().is_symlink()),
+            "the fixture must start with an external launcher"
+        );
+        std::fs::remove_file(&external).expect("remove only the external launcher");
+        std::fs::write(&request, format!("{}\n", entry.version))
+            .expect("write the external-launcher relink request");
+        let external_relink = reconcile_cli_plugin(&coordinator, &data_dir);
+        let external_request_exists = request.exists();
+        let external_restored = std::fs::symlink_metadata(&external)
+            .is_ok_and(|metadata| metadata.file_type().is_symlink());
+
         let detail = manager
             .official_detail("cli")
             .expect("official plugin detail after default enablement");
@@ -1103,6 +1643,18 @@ mod tests {
         assert!(
             program_executable,
             "the canonical current ardia program must exist and be executable"
+        );
+        assert!(
+            external_relink.is_ok(),
+            "the external-launcher relink must succeed: {external_relink:?}"
+        );
+        assert!(
+            !external_request_exists,
+            "the external-launcher request must be consumed only after repair"
+        );
+        assert!(
+            external_restored,
+            "a missing external launcher must be restored before request consumption"
         );
     }
 
@@ -1638,6 +2190,120 @@ mod tests {
     }
 
     #[test]
+    fn cli_plugin_lock_is_private_and_refuses_links() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let data_dir = std::env::temp_dir().join(format!(
+            "zed-ardia-host-install-lock-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).expect("create lock test profile");
+        let _cleanup = RemoveTestDir(data_dir.clone());
+        let lock = try_lock_cli_plugin(&data_dir)
+            .expect("open the install lock")
+            .expect("acquire the install lock");
+        assert_eq!(
+            lock.metadata()
+                .expect("read install lock metadata")
+                .permissions()
+                .mode()
+                & 0o077,
+            0,
+            "the install lock must not be accessible by group or others"
+        );
+        drop(lock);
+
+        let target = data_dir.join("target");
+        std::fs::write(&target, b"keep").expect("write link target");
+        let path = data_dir.join(".ardia-cli-plugin.lock");
+        std::fs::remove_file(&path).expect("remove the regular lock");
+        std::os::unix::fs::symlink(&target, &path).expect("create a symlinked lock");
+        assert!(
+            try_lock_cli_plugin(&data_dir).is_err(),
+            "a symlinked install lock must be refused"
+        );
+        assert_eq!(
+            std::fs::read(&target).expect("read symlink target"),
+            b"keep",
+            "refusing a symlink must not modify its target"
+        );
+
+        std::fs::remove_file(&path).expect("remove the symlinked lock");
+        std::fs::hard_link(&target, &path).expect("create a hard-linked lock");
+        assert!(
+            try_lock_cli_plugin(&data_dir).is_err(),
+            "a hard-linked install lock must be refused"
+        );
+    }
+
+    #[test]
+    fn open_no_follow_descriptor_is_not_redirected_by_path_replacement() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = std::env::temp_dir().join(format!(
+            "zed-ardia-host-descriptor-replacement-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let original = root.join("original");
+        let target = root.join("target");
+        std::fs::create_dir_all(&original).expect("create original directory");
+        std::fs::create_dir_all(&target).expect("create replacement target");
+        let _cleanup = RemoveTestDir(root.clone());
+        for dir in [&original, &target] {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o775))
+                .expect("set initial directory mode");
+        }
+        let file = open_no_follow(&original, OFlags::RDONLY | OFlags::DIRECTORY, 0)
+            .expect("open original directory");
+        let moved = root.join("moved");
+        std::fs::rename(&original, &moved).expect("move original directory");
+        std::os::unix::fs::symlink(&target, &original).expect("replace path with symlink");
+
+        let mut permissions = file.metadata().expect("stat open directory").permissions();
+        permissions.set_mode(0o755);
+        file.set_permissions(permissions)
+            .expect("chmod open directory");
+        let opened_mode = file
+            .metadata()
+            .expect("restat open directory")
+            .permissions()
+            .mode()
+            & 0o777;
+        let moved_mode = std::fs::metadata(&moved)
+            .expect("stat moved directory")
+            .permissions()
+            .mode()
+            & 0o777;
+        let target_mode = std::fs::metadata(&target)
+            .expect("stat replacement target")
+            .permissions()
+            .mode()
+            & 0o777;
+
+        assert_eq!(opened_mode, 0o755);
+        assert_eq!(moved_mode, 0o755, "the opened object must be hardened");
+        assert_eq!(target_mode, 0o775, "the replacement target must not change");
+    }
+
+    #[test]
+    fn cli_plugin_path_presence_preserves_metadata_errors() {
+        let data_dir =
+            std::env::temp_dir().join(format!("zed-ardia-host-path-error-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).expect("create path error test profile");
+        let _cleanup = RemoveTestDir(data_dir.clone());
+        let parent = data_dir.join("not-a-directory");
+        std::fs::write(&parent, b"file").expect("write non-directory parent");
+
+        assert!(
+            cli_plugin_path_present(&parent.join("request")).is_err(),
+            "metadata failures must not be collapsed into an idle no-work result"
+        );
+    }
+
+    #[test]
     fn control_socket_directory_hardening_preserves_non_write_bits() {
         use std::os::unix::fs::PermissionsExt as _;
 
@@ -1669,5 +2335,514 @@ mod tests {
             "a symlinked profile must not be chmodded through"
         );
         std::fs::remove_file(link).expect("remove profile symlink");
+    }
+
+    #[test]
+    fn harden_directory_chain_hardens_owned_ancestors_and_refuses_symlinks() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root =
+            std::env::temp_dir().join(format!("zed-ardia-host-chain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let child = root.join("parent/child");
+        std::fs::create_dir_all(&child).expect("create nested dirs");
+        let _cleanup = RemoveTestDir(root.clone());
+
+        for dir in [&root, &root.join("parent"), &child] {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o775))
+                .expect("set group-writable mode");
+        }
+        harden_directory_chain(&child, Some(&root)).expect("harden directory chain");
+        for dir in [&root, &root.join("parent"), &child] {
+            assert_eq!(
+                std::fs::metadata(dir)
+                    .expect("stat dir")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o755,
+                "{} must be hardened to 0755",
+                dir.display()
+            );
+        }
+
+        let lock = child.join(".lock");
+        std::fs::write(&lock, "").expect("create lock");
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o664))
+            .expect("set loose lock mode");
+        harden_private_file_if_present(&lock).expect("harden private file");
+        assert_eq!(
+            std::fs::metadata(&lock)
+                .expect("stat lock")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+
+        let symlink_lock = child.join(".symlink-lock");
+        std::os::unix::fs::symlink(&lock, &symlink_lock).expect("create symlink lock");
+        assert!(
+            harden_private_file_if_present(&symlink_lock).is_err(),
+            "a symlinked private file must not be chmodded through"
+        );
+    }
+
+    #[test]
+    fn permission_hardening_refuses_symlinked_ancestors() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = std::env::temp_dir().join(format!(
+            "zed-ardia-host-symlinked-ancestor-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let actual = root.join("actual");
+        let child = actual.join("child");
+        std::fs::create_dir_all(&child).expect("create target directories");
+        let _cleanup = RemoveTestDir(root.clone());
+        for dir in [&root, &actual, &child] {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o775))
+                .expect("set target directory mode");
+        }
+        let lock = child.join(".lock");
+        std::fs::write(&lock, b"keep").expect("create target lock");
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o664))
+            .expect("set target lock mode");
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&actual, &link).expect("create ancestor symlink");
+
+        let linked_child = link.join("child");
+        let dir_result = remove_group_other_write(&linked_child);
+        let file_result = harden_private_file_if_present(&linked_child.join(".lock"));
+        let dir_mode = std::fs::metadata(&child)
+            .expect("stat target directory")
+            .permissions()
+            .mode()
+            & 0o777;
+        let file_mode = std::fs::metadata(&lock)
+            .expect("stat target lock")
+            .permissions()
+            .mode()
+            & 0o777;
+
+        assert!(dir_result.is_err(), "a symlinked ancestor must be refused");
+        assert!(file_result.is_err(), "a symlinked ancestor must be refused");
+        assert_eq!(dir_mode, 0o775, "the target directory mode must not change");
+        assert_eq!(file_mode, 0o664, "the target lock mode must not change");
+    }
+
+    #[gpui::test]
+    fn default_enable_request_retains_request_when_hardening_fails(cx: &mut gpui::TestAppContext) {
+        let (data_dir, coordinator) =
+            test_coordinator_with_scratch("plugin-enable-hardening-failure", true);
+        cx.update(|cx| prepare_coordinator(cx, &coordinator, data_dir.clone()));
+        let manager = coordinator
+            .plugins_v3()
+            .expect("custom-host startup must initialize the plugin manager");
+        let entry = write_staged_cli_plugin(&data_dir, "0.11.0", false);
+        manager.set_official_catalog(vec![entry.clone()]);
+        let bin_dir = data_dir.join("bin");
+        let store_cli = data_dir.join("ProgramsV3/cli");
+        std::fs::create_dir_all(&bin_dir).expect("create bin directory");
+        std::fs::create_dir_all(&store_cli).expect("create program store");
+        let target = data_dir.join("lock-target");
+        std::fs::write(&target, b"keep").expect("create lock target");
+        std::os::unix::fs::symlink(&target, store_cli.join(".lock"))
+            .expect("create symlinked program lock");
+        let mut places =
+            ardia_app::plugins::programs::Places::new(data_dir.join("Programs"), bin_dir);
+        places.confined = Some(data_dir.clone());
+        places.shadowable = Vec::new();
+        manager.set_program_places(Ok(ardia_app::plugins::v3::programs::v3_places(places)));
+        let request = data_dir.join(".zed-kask-cli-plugin-enable");
+        std::fs::write(&request, format!("{}\n", entry.version))
+            .expect("write default-enable request");
+
+        let outcome = reconcile_cli_plugin(&coordinator, &data_dir);
+        if outcome.is_ok() {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while request.exists() && std::time::Instant::now() < deadline {
+                cx.run_until_parked();
+                cx.update(|cx| {
+                    pump_coordinator(cx, &coordinator);
+                });
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+        let request_exists = request.exists();
+        let target_bytes = std::fs::read(&target).expect("read lock target");
+        cleanup_coordinator(data_dir, &coordinator);
+
+        assert!(outcome.is_err(), "hardening failure must reach the caller");
+        assert!(request_exists, "hardening failure must retain the request");
+        assert_eq!(target_bytes, b"keep", "the symlink target must not change");
+    }
+
+    #[gpui::test]
+    fn default_enable_request_hardens_group_writable_bin_and_store_paths(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (data_dir, coordinator) = test_coordinator_with_scratch("plugin-enable-bin-mode", true);
+        cx.update(|cx| prepare_coordinator(cx, &coordinator, data_dir.clone()));
+        let manager = coordinator
+            .plugins_v3()
+            .expect("custom-host startup must initialize the plugin manager");
+        let entry = write_staged_cli_plugin(&data_dir, "0.11.0", false);
+        manager.set_official_catalog(vec![entry.clone()]);
+        let bin_dir = data_dir.join("local/bin");
+        let store_cli = data_dir.join("ProgramsV3/cli");
+        std::fs::create_dir_all(&bin_dir).expect("create bin_dir");
+        std::fs::create_dir_all(&store_cli).expect("create ProgramsV3/cli");
+        let lock = store_cli.join(".lock");
+        std::fs::write(&lock, "").expect("create loose lock file");
+        for dir in [
+            data_dir.as_path(),
+            data_dir.join("local").as_path(),
+            bin_dir.as_path(),
+            data_dir.join("ProgramsV3").as_path(),
+            store_cli.as_path(),
+        ] {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o775))
+                .expect("simulate Ubuntu umask 0002 permissions");
+        }
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o664))
+            .expect("simulate loose lock permissions");
+
+        let mut places =
+            ardia_app::plugins::programs::Places::new(data_dir.join("Programs"), bin_dir.clone());
+        places.confined = Some(data_dir.clone());
+        places.shadowable = Vec::new();
+        manager.set_program_places(Ok(ardia_app::plugins::v3::programs::v3_places(places)));
+        let request = data_dir.join(".zed-kask-cli-plugin-enable");
+        std::fs::write(&request, format!("{}\n", entry.version))
+            .expect("write default-enable request");
+
+        reconcile_cli_plugin(&coordinator, &data_dir).expect("start canonical default enablement");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while request.exists() && std::time::Instant::now() < deadline {
+            cx.run_until_parked();
+            cx.update(|cx| {
+                pump_coordinator(cx, &coordinator);
+            });
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let linked = manager.linked_programs("cli");
+        let request_exists = request.exists();
+        let bin_mode = std::fs::metadata(&bin_dir)
+            .expect("stat bin_dir")
+            .permissions()
+            .mode()
+            & 0o777;
+        let lock_mode = std::fs::metadata(&lock)
+            .expect("stat lock")
+            .permissions()
+            .mode()
+            & 0o777;
+        cleanup_coordinator(data_dir, &coordinator);
+
+        assert_eq!(bin_mode, 0o755, "bin_dir must be hardened to 0755");
+        assert_eq!(lock_mode, 0o600, "ProgramsV3/cli/.lock must be 0600");
+        assert!(
+            !linked.is_empty(),
+            "hardening group-writable paths must allow canonical ardia linking"
+        );
+        assert!(
+            !request_exists,
+            "the default-enable request must be consumed once linked"
+        );
+    }
+
+    #[gpui::test]
+    fn pump_coordinator_backs_off_and_deduplicates_refused_program_links(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (data_dir, coordinator) = test_coordinator_with_scratch("plugin-enable-backoff", true);
+        cx.update(|cx| prepare_coordinator(cx, &coordinator, data_dir.clone()));
+        let manager = coordinator
+            .plugins_v3()
+            .expect("custom-host startup must initialize the plugin manager");
+        let entry = write_staged_cli_plugin(&data_dir, "0.11.0", false);
+        manager.set_official_catalog(vec![entry.clone()]);
+        let system = data_dir.join("system");
+        std::fs::create_dir_all(&system).expect("create shadow directory");
+        let shadow = system.join("ardia");
+        std::fs::write(&shadow, "#!/bin/sh\nexit 0\n").expect("write conflicting launcher");
+        let mut permissions = std::fs::metadata(&shadow)
+            .expect("read conflicting launcher metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&shadow, permissions).expect("make launcher executable");
+        let mut places = ardia_app::plugins::programs::Places::new(
+            data_dir.join("Programs"),
+            data_dir.join("bin"),
+        );
+        places.confined = Some(data_dir.clone());
+        places.shadowable = vec![system];
+        manager.set_program_places(Ok(ardia_app::plugins::v3::programs::v3_places(places)));
+        let request = data_dir.join(".zed-kask-cli-plugin-enable");
+        std::fs::write(&request, format!("{}\n", entry.version))
+            .expect("write default-enable request");
+
+        reconcile_cli_plugin(&coordinator, &data_dir).expect("start canonical default enablement");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut refused = false;
+        while std::time::Instant::now() < deadline {
+            cx.run_until_parked();
+            if manager.is_running("cli")
+                && matches!(
+                    manager.programs().state("cli"),
+                    Some(ardia_app::plugins::v3::programs::LinkState::Failed(_))
+                        | Some(ardia_app::plugins::v3::programs::LinkState::Linked { .. })
+                )
+                && manager.linked_programs("cli").is_empty()
+            {
+                refused = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(refused, "fixture must reach a real program-link refusal");
+
+        let t0 = std::time::Instant::now();
+        let mut state = CliPluginPumpState::default();
+        let pending_first =
+            cx.update(|cx| pump_coordinator_with_state(cx, &coordinator, &mut state, t0));
+        assert!(
+            !pending_first,
+            "a refused link must not keep the 1s fast-retry timer spinning"
+        );
+        assert!(state.last_error.is_some());
+        assert_eq!(state.retry_delay, CLI_RECONCILE_INITIAL_BACKOFF);
+        assert!(
+            !state.should_attempt(t0 + std::time::Duration::from_millis(100)),
+            "wakes within the cooldown window must not re-run relink"
+        );
+
+        // Repeated wakes inside cooldown must not change retry_delay or re-attempt.
+        for ms in [50, 150, 500, 1000] {
+            let pending = cx.update(|cx| {
+                pump_coordinator_with_state(
+                    cx,
+                    &coordinator,
+                    &mut state,
+                    t0 + std::time::Duration::from_millis(ms),
+                )
+            });
+            assert!(!pending);
+            assert_eq!(state.retry_delay, CLI_RECONCILE_INITIAL_BACKOFF);
+        }
+
+        // Retrying after cooldown with the same refusal doubles backoff and deduplicates logging.
+        let t1 = t0 + CLI_RECONCILE_INITIAL_BACKOFF;
+        let previous_error = state.last_error.clone().expect("recorded error");
+        assert!(
+            !state.record_error(previous_error, t1),
+            "an unchanged refusal must not be re-logged"
+        );
+        assert_eq!(state.retry_delay, CLI_RECONCILE_INITIAL_BACKOFF * 2);
+
+        // Once the refusal cause is resolved and the cooldown elapses, the pump consumes the request.
+        let mut places = ardia_app::plugins::programs::Places::new(
+            data_dir.join("Programs"),
+            data_dir.join("bin"),
+        );
+        places.confined = Some(data_dir.clone());
+        places.shadowable = Vec::new();
+        manager.set_program_places(Ok(ardia_app::plugins::v3::programs::v3_places(places)));
+
+        let t2 = t1 + state.retry_delay;
+        let pending_recovered =
+            cx.update(|cx| pump_coordinator_with_state(cx, &coordinator, &mut state, t2));
+        let linked = manager.linked_programs("cli");
+        let request_exists = request.exists();
+        cleanup_coordinator(data_dir, &coordinator);
+
+        assert!(!pending_recovered);
+        assert!(
+            state.last_error.is_none(),
+            "recovery must clear error state"
+        );
+        assert!(
+            state.next_retry_at.is_none(),
+            "recovery must clear retry backoff"
+        );
+        assert!(!linked.is_empty(), "recovery must link the ardia program");
+        assert!(!request_exists, "recovery must consume the enable request");
+    }
+
+    #[gpui::test]
+    fn pump_coordinator_does_not_reverify_an_untouched_current_archive_on_repeated_wakes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (data_dir, coordinator) = test_coordinator_with_scratch("plugin-untouched-cache", true);
+        cx.update(|cx| prepare_coordinator(cx, &coordinator, data_dir.clone()));
+        let manager = coordinator
+            .plugins_v3()
+            .expect("custom-host startup must initialize the plugin manager");
+        let entry = write_staged_cli_plugin(&data_dir, "0.11.0", false);
+        manager.set_official_catalog(vec![entry]);
+        reconcile_cli_plugin(&coordinator, &data_dir).expect("initial canonical install");
+
+        // Stage a different archive while the installed plugin is already current.
+        write_staged_cli_plugin(&data_dir, "0.0.2", false);
+        let archive = data_dir.join(".zed-kask-cli-plugin.tar.gz");
+        let t0 = std::time::Instant::now();
+        let mut state = CliPluginPumpState::default();
+
+        CLI_CURRENT_CHECKS.with(|checks| checks.set(0));
+        let pending = cx.update(|cx| pump_coordinator_with_state(cx, &coordinator, &mut state, t0));
+        assert!(!pending);
+        assert_eq!(
+            CLI_CURRENT_CHECKS.with(|checks| checks.get()),
+            1,
+            "the first observation of a staged archive must verify currentness once"
+        );
+        assert!(
+            state.ignored_archive.is_some(),
+            "the untouched archive must be cached in pump state"
+        );
+        assert_eq!(state.retry_after(t0), None);
+
+        // Repeated wakes must not re-run cli_plugin_current / tree_pinned.
+        CLI_CURRENT_CHECKS.with(|checks| checks.set(0));
+        for ms in [50, 250, 500, 1000, 5000] {
+            let pending = cx.update(|cx| {
+                pump_coordinator_with_state(
+                    cx,
+                    &coordinator,
+                    &mut state,
+                    t0 + std::time::Duration::from_millis(ms),
+                )
+            });
+            assert!(!pending);
+        }
+        assert_eq!(
+            CLI_CURRENT_CHECKS.with(|checks| checks.get()),
+            0,
+            "repeated wakes with an unchanged untouched archive must not re-hash the plugin tree"
+        );
+        assert!(
+            archive.exists(),
+            "the untouched archive must remain on disk"
+        );
+
+        // Replacing the staged archive invalidates the cache and triggers one re-check.
+        std::fs::remove_file(&archive).expect("remove first untouched archive");
+        write_staged_cli_plugin(&data_dir, "0.0.3", false);
+        let t1 = t0 + std::time::Duration::from_secs(6);
+        let pending = cx.update(|cx| pump_coordinator_with_state(cx, &coordinator, &mut state, t1));
+        assert!(!pending);
+        assert_eq!(
+            CLI_CURRENT_CHECKS.with(|checks| checks.get()),
+            1,
+            "replacing the staged archive must re-verify once"
+        );
+        let pending = cx.update(|cx| {
+            pump_coordinator_with_state(
+                cx,
+                &coordinator,
+                &mut state,
+                t1 + std::time::Duration::from_millis(250),
+            )
+        });
+        assert!(!pending);
+        assert_eq!(
+            CLI_CURRENT_CHECKS.with(|checks| checks.get()),
+            1,
+            "subsequent wakes for the replacement archive must stay cached"
+        );
+
+        // A catalog update invalidates the cache so the new matching archive is installed.
+        let newer = write_staged_cli_plugin(&data_dir, "0.12.0", false);
+        manager.set_official_catalog(vec![newer]);
+        let t2 = t1 + std::time::Duration::from_secs(1);
+        let pending = cx.update(|cx| pump_coordinator_with_state(cx, &coordinator, &mut state, t2));
+        assert!(!pending);
+        assert!(
+            !archive.exists(),
+            "a catalog upgrade must invalidate the ignored-archive cache and consume the archive"
+        );
+        assert!(
+            state.ignored_archive.is_none(),
+            "consuming the archive must clear ignored_archive"
+        );
+
+        // Error backoff must also skip cli_plugin_current during cooldown wakes.
+        let target = data_dir.join("symlink-target");
+        std::fs::write(&target, b"not-an-archive").expect("write symlink target");
+        std::os::unix::fs::symlink(&target, &archive).expect("stage symlinked archive");
+        CLI_CURRENT_CHECKS.with(|checks| checks.set(0));
+        let t3 = t2 + std::time::Duration::from_secs(1);
+        let pending = cx.update(|cx| pump_coordinator_with_state(cx, &coordinator, &mut state, t3));
+        assert!(!pending);
+        assert!(state.last_error.is_some());
+        for ms in [50, 250, 500, 1000] {
+            let pending = cx.update(|cx| {
+                pump_coordinator_with_state(
+                    cx,
+                    &coordinator,
+                    &mut state,
+                    t3 + std::time::Duration::from_millis(ms),
+                )
+            });
+            assert!(!pending);
+        }
+        assert_eq!(
+            CLI_CURRENT_CHECKS.with(|checks| checks.get()),
+            0,
+            "backoff wakes for a refused archive must not hash the plugin tree"
+        );
+
+        cleanup_coordinator(data_dir, &coordinator);
+    }
+
+    #[gpui::test]
+    async fn pump_wait_retry_progresses_with_continuously_ready_wakes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let executor = cx.background_executor.clone();
+        let mut wakes = futures::stream::repeat(());
+        let started = executor.now();
+        let delay = std::time::Duration::from_millis(10);
+        let mut wake_count = 0;
+        let outcome = loop {
+            let remaining = delay.saturating_sub(executor.now().duration_since(started));
+            match wait_for_pump(&mut wakes, Some(remaining), |delay| executor.timer(delay)).await {
+                PumpWait::Wake => {
+                    wake_count += 1;
+                    cx.executor()
+                        .advance_clock(std::time::Duration::from_millis(1));
+                    assert!(wake_count < 1_000, "retry timer was starved by wakes");
+                }
+                PumpWait::Retry => break PumpWait::Retry,
+                PumpWait::Closed => panic!("infinite wake stream closed"),
+            }
+        };
+        assert_eq!(outcome, PumpWait::Retry);
+        assert!(wake_count > 0, "fixture must exercise ready wakes");
+        assert!(executor.now().duration_since(started) >= delay);
+    }
+
+    #[test]
+    fn cli_pump_state_owns_pending_and_backoff_retry_schedule() {
+        let t0 = std::time::Instant::now();
+        let mut state = CliPluginPumpState::default();
+        state.record_error("refused".to_owned(), t0);
+        assert!(!state.should_attempt(t0));
+        assert_eq!(state.retry_after(t0), Some(CLI_RECONCILE_INITIAL_BACKOFF));
+
+        state.record_pending(t0);
+        assert_eq!(
+            state.retry_after(t0),
+            Some(std::time::Duration::from_secs(1))
+        );
+        state.record_success();
+        assert_eq!(state.retry_after(t0), None);
     }
 }

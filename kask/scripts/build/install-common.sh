@@ -842,8 +842,8 @@ remove_mcp_server_settings() {
 }
 
 # Accept only a direct, already-canonical parent. Symlinked and .. parents
-# fail closed for this legacy cleanup rather than being treated as aliases.
-kask_legacy_direct_parent() {
+# fail closed for manifest cleanup rather than being treated as aliases.
+kask_manifest_direct_parent() {
     local root="${1%/}" path="$2" parent canonical_root canonical_parent
     [ -n "$root" ] || root='/'
     parent=$(dirname -- "$path") || return 1
@@ -861,7 +861,7 @@ kask_manifest_metadata_valid() {
     local manifest="$1" bin_root="$2" manifest_canonical
     local stat_line manifest_uid manifest_mode current_uid
     [ -n "$bin_root" ] || return 1
-    kask_legacy_direct_parent "$bin_root" "$manifest" || return 1
+    kask_manifest_direct_parent "$bin_root" "$manifest" || return 1
     [ -f "$manifest" ] && [ ! -L "$manifest" ] || return 1
     manifest_canonical=$(readlink -m -- "$manifest") || return 1
     [ "$manifest_canonical" = "$manifest" ] || return 1
@@ -888,7 +888,7 @@ kask_manifest_file_owned() {
     local bin_root canonical_path manifest_hash actual_hash
     [ -n "$root" ] || return 1
     [ -f "$file" ] && [ ! -L "$file" ] || return 1
-    kask_legacy_direct_parent "$root" "$file" || return 1
+    kask_manifest_direct_parent "$root" "$file" || return 1
     canonical_path=$(readlink -m -- "$file") || return 1
     [ "$canonical_path" = "$file" ] || return 1
 
@@ -915,7 +915,7 @@ kask_manifest_file_owned() {
     ' "$manifest"); then
         return 1
     fi
-    if ! actual_hash=$(sha256sum "$file"); then
+    if ! actual_hash=$(sha256sum < "$file"); then
         return 1
     fi
     actual_hash=${actual_hash%% *}
@@ -1020,7 +1020,7 @@ record_installed_binaries() {
             log_error "Refusing a non-canonical or multiline binary path: $file"
             return 1
         fi
-        if ! hash=$(sha256sum "$file"); then
+        if ! hash=$(sha256sum < "$file"); then
             rm -f "$tmp" 2>/dev/null || true
             log_error "Could not hash binary for ownership recording: $file"
             return 1
@@ -1033,6 +1033,15 @@ record_installed_binaries() {
             return 1
         fi
     done
+    # Validate every generated path and digest before publishing the manifest.
+    for name in "${inventory[@]}"; do
+        file="$bin_root/$name"
+        if ! kask_manifest_file_owned "$file" "$bin_root" "$tmp" "owned_$name"; then
+            rm -f "$tmp" 2>/dev/null || true
+            log_error "Generated ownership manifest failed validation for: $file"
+            return 1
+        fi
+    done
     if ! chmod 600 "$tmp" || ! mv -f -- "$tmp" "$manifest"; then
         rm -f "$tmp" 2>/dev/null || true
         log_error "Could not publish ownership manifest: $manifest"
@@ -1041,29 +1050,54 @@ record_installed_binaries() {
     log_success "Recorded ownership for ${#inventory[@]} installed binaries in $manifest"
 }
 
-kask_installed_binary_owned() {
-    local file="$1" name="$2" bin_root manifest
-    case "$name" in ''|*[!a-z0-9-]*) return 1 ;; esac
-    bin_root=$(readlink -m -- "$BIN_DIR") || return 1
-    manifest="$bin_root/.zed-kask-owned-binaries"
+kask_owned_manifest_valid() {
+    local bin_root="$1" manifest="$2"
     kask_manifest_metadata_valid "$manifest" "$bin_root" || return 1
-    if ! awk -F= '
+    awk -F= '
         BEGIN { valid = 1 }
         $1 == "owned_schema" {
             count++
             if (substr($0, index($0, "=") + 1) != "1") valid = 0
         }
         END { exit !(count == 1 && valid) }
-    ' "$manifest"; then
-        return 1
-    fi
+    ' "$manifest"
+}
+
+# The manifest is the uninstall worklist, including servers retired from the
+# current catalog. Names are restricted to [a-z0-9-] and must be unique.
+kask_owned_inventory_names() {
+    local bin_root manifest
+    bin_root=$(readlink -m -- "$BIN_DIR") || return 1
+    manifest="$bin_root/.zed-kask-owned-binaries"
+    kask_owned_manifest_valid "$bin_root" "$manifest" || return 1
+    awk -F= '
+        $1 ~ /^owned_.*_path$/ {
+            name = $1
+            sub(/^owned_/, "", name)
+            sub(/_path$/, "", name)
+            if (name !~ /^[a-z0-9-]+$/) exit 1
+            if (seen[name]++) exit 1
+            if (name == "zed-kask") zed = 1
+            print name
+            count++
+        }
+        END { if (count < 2 || !zed) exit 1 }
+    ' "$manifest"
+}
+
+kask_installed_binary_owned() {
+    local file="$1" name="$2" bin_root manifest
+    case "$name" in ''|*[!a-z0-9-]*) return 1 ;; esac
+    bin_root=$(readlink -m -- "$BIN_DIR") || return 1
+    manifest="$bin_root/.zed-kask-owned-binaries"
+    kask_owned_manifest_valid "$bin_root" "$manifest" || return 1
     kask_manifest_file_owned "$file" "$bin_root" "$manifest" "owned_$name"
 }
 
 # Missing files need no removal. Every existing file requires proof; there is
 # deliberately no path-only fallback for installations without current records.
 kask_remove_installed_binary() {
-    local file="$1" name="$2"
+    local file="$1" name="$2" canonical_file bin_root quarantine_dir quarantined
     if [ ! -e "$file" ] && [ ! -L "$file" ]; then
         return 0
     fi
@@ -1071,15 +1105,72 @@ kask_remove_installed_binary() {
         log_warning "Keeping unverified installed binary (manual cleanup required): $file"
         return 1
     fi
-    if ! kask_installed_binary_owned "$file" "$name"; then
-        log_warning "Keeping installed binary without a matching ownership record (manual cleanup required): $file"
+    if ! canonical_file=$(readlink -m -- "$file"); then
+        log_warning "Keeping installed binary with an unresolvable path (manual cleanup required): $file"
         return 1
     fi
-    if rm -f -- "$file" 2>/dev/null; then
-        log "Removed owned binary: $file"
+    if ! kask_installed_binary_owned "$canonical_file" "$name"; then
+        log_warning "Keeping installed binary without a matching ownership record (manual cleanup required): $canonical_file"
+        return 1
+    fi
+    if ! bin_root=$(readlink -m -- "$BIN_DIR"); then
+        log_warning "Keeping installed binary with an unresolvable parent (manual cleanup required): $canonical_file"
+        return 1
+    fi
+    if ! quarantine_dir=$(mktemp -d "$bin_root/.zed-kask-uninstall.XXXXXX"); then
+        log_warning "Could not create quarantine for $canonical_file (manual cleanup required)"
+        return 1
+    fi
+    quarantined="$quarantine_dir/$name"
+    if ! mv -- "$canonical_file" "$quarantined"; then
+        rmdir "$quarantine_dir" 2>/dev/null || true
+        log_warning "Could not quarantine owned binary $canonical_file (manual cleanup required)"
+        return 1
+    fi
+
+    # Recreate a hard link at the recorded path so the exact path+hash proof
+    # can be repeated against the quarantined inode before either link is removed.
+    if ! ln -- "$quarantined" "$canonical_file"; then
+        mv -n -- "$quarantined" "$canonical_file" 2>/dev/null || true
+        rmdir "$quarantine_dir" 2>/dev/null || true
+        log_warning "Could not revalidate owned binary $canonical_file (manual cleanup required)"
+        return 1
+    fi
+    if ! kask_installed_binary_owned "$canonical_file" "$name"; then
+        rm -f -- "$quarantined" 2>/dev/null || true
+        rmdir "$quarantine_dir" 2>/dev/null || true
+        log_warning "Keeping installed binary after post-proof replacement (manual cleanup required): $canonical_file (quarantine: $quarantine_dir)"
+        return 1
+    fi
+    # Acquire the final directory entry and compare its device/inode with the
+    # validated quarantined inode before deleting either link.
+    local final_entry="$quarantine_dir/final-$name" final_identity quarantined_identity
+    if ! mv -- "$canonical_file" "$final_entry"; then
+        log_warning "Could not acquire final directory entry for $canonical_file (manual cleanup required; quarantine: $quarantine_dir)"
+        return 1
+    fi
+    if [ -e "$canonical_file" ] || [ -L "$canonical_file" ]; then
+        log_warning "Keeping unexpected replacement at $canonical_file (manual cleanup required; quarantine: $quarantine_dir)"
+        return 1
+    fi
+    if ! final_identity=$(stat -c '%d:%i' -- "$final_entry") \
+        || ! quarantined_identity=$(stat -c '%d:%i' -- "$quarantined"); then
+        log_warning "Could not verify final binary identity for $canonical_file (manual cleanup required; quarantine: $quarantine_dir)"
+        return 1
+    fi
+    if [ "$final_identity" != "$quarantined_identity" ]; then
+        mv -n -- "$final_entry" "$canonical_file" 2>/dev/null || true
+        log_warning "Keeping post-proof replacement at $canonical_file (manual cleanup required; original quarantine: $quarantined)"
+        return 1
+    fi
+    if rm -f -- "$final_entry" "$quarantined" 2>/dev/null \
+        && rmdir "$quarantine_dir" 2>/dev/null; then
+        log "Removed owned binary: $canonical_file"
         return 0
     fi
-    log_warning "Could not remove owned binary $file (manual cleanup required)"
+    # The final entry is identity-checked before deletion. Same-UID changes
+    # within the private quarantine remain a residual, not a guarantee.
+    log_warning "Could not completely remove owned binary $canonical_file (manual cleanup required; quarantine: $quarantine_dir)"
     return 1
 }
 
@@ -1139,11 +1230,37 @@ uninstall_hkask() {
     # Remove current binaries only through their ownership records. Older
     # installations without records are preserved for manual cleanup.
     local owned_preserved=false
-    if ! kask_remove_installed_binary "$BIN_DIR/zed-kask" "zed-kask"; then
-        owned_preserved=true
+    local owned_names=() owned_inventory name listed listed_name
+    if owned_inventory=$(kask_owned_inventory_names); then
+        mapfile -t owned_names <<< "$owned_inventory"
     fi
-    for server in "${MCP_SERVERS[@]}"; do
-        if ! kask_remove_installed_binary "$BIN_DIR/$server" "$server"; then
+    # Reject the complete worklist before the first removal if any name crosses
+    # the existing binary-destination membrane.
+    for name in "${owned_names[@]}"; do
+        if ! assert_kask_binary_destination "$BIN_DIR/$name"; then
+            log_error "Refusing ownership worklist entry outside the binary destination membrane: $BIN_DIR/$name"
+            owned_preserved=true
+        fi
+    done
+    if [ "$owned_preserved" = false ]; then
+        for name in "${owned_names[@]}"; do
+            if ! kask_remove_installed_binary "$BIN_DIR/$name" "$name"; then
+                owned_preserved=true
+            fi
+        done
+    fi
+    # A partial or invalid manifest must not make a current binary disappear
+    # from the cleanup report merely because it is absent from the worklist.
+    for name in zed-kask "${MCP_SERVERS[@]}"; do
+        listed=false
+        for listed_name in "${owned_names[@]}"; do
+            if [ "$listed_name" = "$name" ]; then
+                listed=true
+                break
+            fi
+        done
+        if [ "$listed" = false ] && { [ -e "$BIN_DIR/$name" ] || [ -L "$BIN_DIR/$name" ]; }; then
+            log_warning "Keeping installed binary absent from ownership manifest (manual cleanup required): $BIN_DIR/$name"
             owned_preserved=true
         fi
     done
@@ -1183,7 +1300,7 @@ uninstall_hkask() {
 
         if [ -L "$bin_candidate" ]; then
             # Validate the link and its target before removing either one.
-            if ! kask_legacy_direct_parent "$BIN_DIR" "$bin_candidate"; then
+            if ! kask_manifest_direct_parent "$BIN_DIR" "$bin_candidate"; then
                 legacy_preserved=true
                 log_warning "Keeping unverified legacy Go helper: $bin_candidate"
                 if [ -e "$go_candidate" ] || [ -L "$go_candidate" ]; then
@@ -1199,7 +1316,7 @@ uninstall_hkask() {
                 continue
             fi
             if [ "$proof_path" != "$target" ] \
-                || ! kask_legacy_direct_parent "$go_bin" "$proof_path" \
+                || ! kask_manifest_direct_parent "$go_bin" "$proof_path" \
                 || [ ! -f "$go_candidate" ] || [ -L "$go_candidate" ] \
                 || [ ! -f "$proof_path" ] || [ -L "$proof_path" ]; then
                 legacy_preserved=true
@@ -1230,7 +1347,7 @@ uninstall_hkask() {
         fi
 
         if [ -f "$bin_candidate" ]; then
-            if ! kask_legacy_direct_parent "$BIN_DIR" "$bin_candidate"; then
+            if ! kask_manifest_direct_parent "$BIN_DIR" "$bin_candidate"; then
                 legacy_preserved=true
                 log_warning "Keeping unverified legacy Go helper: $bin_candidate"
             else
@@ -1257,7 +1374,7 @@ uninstall_hkask() {
             legacy_preserved=true
             log_warning "Keeping unverified legacy Go helper: $go_candidate"
         elif [ -f "$go_candidate" ]; then
-            if ! kask_legacy_direct_parent "$go_bin" "$go_candidate"; then
+            if ! kask_manifest_direct_parent "$go_bin" "$go_candidate"; then
                 legacy_preserved=true
                 log_warning "Keeping unverified legacy Go helper: $go_candidate"
             else

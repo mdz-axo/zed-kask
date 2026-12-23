@@ -1,6 +1,6 @@
 ---
 name: region-routing
-description: Classify a task's steps into the syntax-semantic x deterministic-probabilistic 2x2 regions and emit a routing plan — named tools, a deterministic gate per generating step, and human/curator role assignments with checkpoints at semantic and dependency boundaries. Optionally execute the plan as a DECOMP-style iterative controller (arXiv:2210.02406): a decomposer generates sub-queries routed to region-typed handlers until [EOQ]. Use when planning, reviewing, or dynamically executing a multi-step task whose work spans formal and semantic regions.
+description: "Classify a task's steps into the syntax-semantic x deterministic-probabilistic 2x2 regions and emit a routing plan with named tools, gates or verification states, and human/curator checkpoints. Use when planning, reviewing, or dynamically executing multi-step work; optional DECOMP-style iterative control routes sub-queries to region-typed handlers until [EOQ] (arXiv:2210.02406)."
 audience: platform
 ---
 
@@ -140,8 +140,26 @@ commitment device: deviations become visible against it.
 
 ### Step 5a: Initialize DECOMP controller (only when `execution_mode: "decomp_controller"`)
 
-1. Create the run directory `~/Documents/zk-data/skills/region-routing/{date}-{run}/` (via `create_directory`).
-2. Write `decomp-state.json`:
+1. Resolve the effective artifacts root from `kask.artifacts_dir` and
+   `HKASK_ARTIFACTS_DIR` (`AGENTS.md` §Local Settings); do not hardcode
+   `~/Documents/zk-data`. Create
+   `{artifacts_dir}/skills/region-routing/{YYYY-MM-DD}-{subject}/` via
+   `create_directory`, using a readable subject and de-duplicating same-day
+   names.
+2. Write `manifest.json` via `write_file`:
+   ```json
+   {
+     "skill": "region-routing",
+     "thread": "<current thread id>",
+     "time": "<RFC 3339 start timestamp>",
+     "inputs": {
+       "task_description": "<the task>",
+       "execution_mode": "decomp_controller"
+     },
+     "outputs": []
+   }
+   ```
+3. Write `decomp-state.json` via `write_file`:
    ```json
    {
      "routing_plan": <the RR-1-validated routing_plan>,
@@ -151,7 +169,7 @@ commitment device: deviations become visible against it.
      "task_description": "<the task>"
    }
    ```
-3. Write `decomp-config.json`:
+4. Write `decomp-config.json` via `write_file`:
    ```json
    {
      "max_iterations": 20,
@@ -210,18 +228,20 @@ Repeat until termination (max `max_iterations` rounds):
    }
    ```
 
-8. **Health check**: Run `RR-4` (D — `lisp_eval` below) over `{ "decomp_state": <updated state>, "config": <from decomp-config.json> }`. If `health` is `"unhealthy"`, stop and surface the `detail`.
+8. **Health check**: Run `RR-4` (D — `lisp_eval` below) over `{ "decomp_state": <updated state>, "config": <from decomp-config.json> }`. If `health` is `"unhealthy"`, stop and surface the `errors`.
 
 9. Increment `iteration` in `decomp-state.json`, persist, loop to step 1.
 
 ### Step 5c: Finalize DECOMP execution (only when `execution_mode: "decomp_controller"`)
 
-1. Write `decomp-trace.jsonl` — one line per history entry.
-2. Extract the final answer from the last history entry.
-3. Write `decomp-result.json`:
+1. Write `decomp-trace.jsonl` via `write_file` — one line per history entry.
+2. Extract the final answer from the last history entry. When history is
+   empty, use `null` and surface the termination reason; never invent an
+   answer.
+3. Write `decomp-result.json` via `write_file`:
    ```json
    {
-     "final_answer": "<last history answer>",
+     "final_answer": "<last history answer, or null when no answer exists>",
      "iterations_used": <final iteration>,
      "termination": "eoq|max_iterations|unhealthy|operator_escalation",
      "trace_path": "<path to decomp-trace.jsonl>"
@@ -229,7 +249,9 @@ Repeat until termination (max `max_iterations` rounds):
    ```
 4. Convert history entries to `outcomes.jsonl` format for Step 6 (RR-2):
    each entry becomes `{"step": <handler_step>, "region": <region>, "overridden": false}`.
-5. Proceed to Step 6.
+5. Update `manifest.json` so `outputs` lists every retained file. Proceed to
+   Step 6 and report that the run directory is deliberately retained as the
+   DECOMP audit trace; delete any other scratch state.
 
 ### Step 6: Close the loop
 
@@ -249,8 +271,12 @@ time, never anchored in code.
 
 Validates one decomposer output before execution. Checks: `sub_query` is
 non-blank (unless `is_eoq`), `handler_step` exists in `routing_plan`,
-`depends_on_answers` reference valid history iterations, `is_eoq` is boolean,
-and when not EOQ the handler's region is compatible with the sub-query.
+`depends_on_answers` reference valid history iterations, and `is_eoq` is
+boolean. The handler answer space is the numeric step ids in `routing_plan`;
+RR-3 checks membership and dependencies. It returns `handler_region` but does
+not prove semantic compatibility with the sub-query: that matching remains
+the decomposer's P judgment, critiqued by the selected handler's gate and the
+Step 6 deviation record.
 
 - form: `(begin (define nonblank (lambda (v) (and (stringp v) (> (length v) 0)))) (define find-row (lambda (n rows) (if (is_null rows) nil (if (and (listp (car rows)) (numberp (assoc "step" (car rows))) (= n (assoc "step" (car rows)))) (car rows) (find-row n (cdr rows)))))) (define find-hist (lambda (n hist) (if (is_null hist) nil (if (and (listp (car hist)) (numberp (assoc "iteration" (car hist))) (= n (assoc "iteration" (car hist)))) (car hist) (find-hist n (cdr hist)))))) (define deps-ok (lambda (deps hist) (if (is_null deps) true (and (numberp (car deps)) (not (is_null (find-hist (car deps) hist))) (deps-ok (cdr deps) hist))))) (define rp (if (listp routing_plan) routing_plan (list))) (define hist (if (listp history) history (list))) (define ds (if (listp decomp_step) decomp_step (list))) (define sq (assoc "sub_query" ds)) (define hs (assoc "handler_step" ds)) (define deps (assoc "depends_on_answers" ds)) (define eoq (assoc "is_eoq" ds)) (define is-eoq (eq eoq t)) (define row (if (numberp hs) (find-row hs rp) nil)) (define e1 (if (and (not is-eoq) (not (nonblank sq))) (list "sub_query_blank") (list))) (define e2 (if (not (or (eq eoq t) (eq eoq nil) (eq eoq false))) (list "is_eoq_not_boolean") (list))) (define e3 (if (and (not is-eoq) (not (numberp hs))) (list "handler_step_not_numeric") (list))) (define e4 (if (and (not is-eoq) (numberp hs) (is_null row)) (list "handler_step_not_in_plan") (list))) (define e5 (if (and (not is-eoq) (not (is_null row)) (not (listp (assoc "tools" row)))) (list "handler_has_no_tools") (list))) (define e6 (if (and (listp deps) (not (deps-ok deps hist))) (list "depends_on_unsatisfied") (list))) (define errors (append e1 e2 e3 e4 e5 e6)) (list (list "valid" (is_null errors)) (list "errors" errors) (list "handler_region" (if (is_null row) nil (assoc "region" row)))))`
 - env: `{ "decomp_step": <from decomp-decompose template>, "routing_plan": <from decomp-state.json>, "history": <from decomp-state.json> }`
@@ -285,8 +311,9 @@ valid, and termination conditions.
 
 The improvement signal is external: steps routed as-planned versus
 re-routed or overridden, counted from observed outcomes at task end. Keep
-the run's `outcomes.jsonl` under
-`~/Documents/zk-data/skills/region-routing/{date}-{run}/`: one line per
+the run's `outcomes.jsonl` under the same effective
+`{artifacts_dir}/skills/region-routing/{YYYY-MM-DD}-{subject}/` run directory:
+one line per
 plan step as it finished, `{"step": <the plan's step number>, "region":
 <the region the step was actually executed in>, "overridden": <true when
 the operator overrode the route>}`, and `iterations.jsonl` with one line
@@ -315,9 +342,9 @@ from the recorded outcomes, never from the model scoring its own plan.
 | 3 Check invariants | D | `PS-3` for the tag table, then `RR-1` for the plan in `lisp_eval` |
 | 4 Place checkpoints | P | the operator's actual confirmations — asked, not assumed |
 | 5 Deliver and execute | P/D per the plan's own assignments | the named gates |
-| 5a Initialize DECOMP controller | D | file writes; `decomp-state.json` shape |
+| 5a Initialize DECOMP controller | D | file writes; `manifest.json` and `decomp-state.json` shapes |
 | 5b DECOMP execution loop | P (decomposer sub-query generation) + D (`RR-3`, `RR-4`) | `RR-3` per sub-query; `RR-4` per iteration; handler gates |
-| 5c Finalize DECOMP execution | D | `decomp-result.json` shape; trace completeness |
+| 5c Finalize DECOMP execution | D | `decomp-result.json` and `manifest.json` shapes; trace completeness; retention report |
 | 6 Close the loop | P (deviation counts are observed) + D (ratio check) | recorded deviations; gemba walk |
 
 ## Registry Templates
@@ -326,7 +353,7 @@ from the recorded outcomes, never from the model scoring its own plan.
 |----------|---------|
 | `route.j2` | Combine PS's per-step D/P tags with the syntactic/semantic axis and emit the routing plan: region, tools, gate, and role per step. |
 | `decomp-decompose.j2` | DECOMP decomposer — given the routing plan (handler library) and execution history, generate the next sub-query and handler assignment, or [EOQ] to terminate. (arXiv:2210.02406) |
-| `decomp-execute.j2` | DECOMP execution controller — guide for the iterative execute loop that routes sub-queries to handlers and collects answers. |
+| `decomp-execute.j2` | Optional DECOMP execution-controller guide; Step 5b and RR-3/RR-4 remain authoritative. |
 
 Template context variables (from the template's [inference] contract):
 - `route.j2`: `task_description`, `steps`, `available_oracles`, `step_tags`
@@ -343,7 +370,8 @@ Copyable `render_template` context:
 
 ## Regression case
 
-All receipts executed live through `lisp_eval` (2026-10-01, batch-11 audit):
+The receipts below were re-executed through
+`bash kask/scripts/check-skill-lisp-forms.sh` on 2026-12-22:
 
 - Structural invariant, green: three sequential rows with valid regions,
   dependencies, tools, gates, roles, one scope-changing Sem-P checkpoint and
@@ -363,6 +391,10 @@ All receipts executed live through `lisp_eval` (2026-10-01, batch-11 audit):
 - DECOMP `RR-4` (its `lisp-receipts` block beside the form): a healthy running state with well-formed history → `health: "healthy"`; iteration exceeding max → `health: "unhealthy"` with `iteration_exceeded`; duplicate iteration numbers in history → `health: "degraded"` with `duplicate_iterations`; an invalid status value → `health: "degraded"` with `invalid_status`; a malformed history entry (blank sub_query) → `health: "degraded"` with `malformed_history_entry`.
 
 The skill's forms are executed at use time, never anchored in code.
+Front-matter parsing is pinned by
+`cargo test -p agent_skills --lib shipped_skill_seed_all_parse_without_errors`;
+the three registry templates were rendered with their copyable contexts on
+2026-12-22.
 
 ## Constraints
 

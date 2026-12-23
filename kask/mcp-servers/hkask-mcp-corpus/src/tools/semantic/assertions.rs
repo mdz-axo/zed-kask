@@ -1,11 +1,145 @@
-//! Assertion extraction helper — RDF predicate → 5W1H dimension mapping.
+//! Assertion extraction helpers — ontology namespace and confidence guards.
 //!
 //! Used by `corpus_extract_assertions` in `semantic.rs`.
 
-use hkask_bridge_ontology::dc_bibo;
 use hkask_bridge_ontology::golem;
-use hkask_bridge_ontology::schema_org;
-use hkask_bridge_ontology::sepio;
+use hkask_memory::text_chunking::SourceSpan;
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EvidenceStatus {
+    Verified,
+    Unsupported,
+    Ambiguous,
+    Unknown,
+}
+
+impl EvidenceStatus {
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::Verified => 0,
+            Self::Unsupported => 1,
+            Self::Ambiguous => 2,
+            Self::Unknown => 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+struct ByteSpan {
+    start_byte: usize,
+    end_byte: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct MentionEvidence {
+    status: EvidenceStatus,
+    match_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chunk_byte_span: Option<ByteSpan>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_byte_span: Option<ByteSpan>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct AssertionEvidence {
+    pub(crate) status: EvidenceStatus,
+    verification_scope: &'static str,
+    subject: MentionEvidence,
+    object: MentionEvidence,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chunk_source_span: Option<SourceSpan>,
+}
+
+fn validate_mention(
+    mention: &str,
+    chunk_text: &str,
+    source_span: Option<SourceSpan>,
+) -> MentionEvidence {
+    let mut match_count = 0usize;
+    let mut first_match = None;
+    if !mention.is_empty() {
+        for (start, window) in chunk_text.as_bytes().windows(mention.len()).enumerate() {
+            if window == mention.as_bytes() {
+                match_count = match_count.saturating_add(1);
+                if first_match.is_none() {
+                    first_match = Some(start);
+                }
+            }
+        }
+    }
+    let chunk_byte_span = if match_count == 1 {
+        first_match.map(|start| ByteSpan {
+            start_byte: start,
+            end_byte: start + mention.len(),
+        })
+    } else {
+        None
+    };
+    let source_byte_span = match (chunk_byte_span, source_span) {
+        (Some(local), Some(source)) if source.matches_chunk(chunk_text) => source
+            .start_byte
+            .checked_add(local.start_byte)
+            .zip(source.start_byte.checked_add(local.end_byte))
+            .map(|(start_byte, end_byte)| ByteSpan {
+                start_byte,
+                end_byte,
+            }),
+        _ => None,
+    };
+    let status = match match_count {
+        0 => EvidenceStatus::Unsupported,
+        1 if source_byte_span.is_some() => EvidenceStatus::Verified,
+        1 => EvidenceStatus::Unknown,
+        _ => EvidenceStatus::Ambiguous,
+    };
+    MentionEvidence {
+        status,
+        match_count,
+        chunk_byte_span,
+        source_byte_span,
+    }
+}
+
+pub(crate) fn assertion_evidence(
+    subject: &str,
+    object: &serde_json::Value,
+    chunk_text: &str,
+    source_span: Option<SourceSpan>,
+) -> AssertionEvidence {
+    let subject = validate_mention(
+        subject.strip_prefix("doc:").unwrap_or(subject),
+        chunk_text,
+        source_span,
+    );
+    let object = match object {
+        serde_json::Value::String(mention) => validate_mention(mention, chunk_text, source_span),
+        _ => MentionEvidence {
+            status: EvidenceStatus::Unknown,
+            match_count: 0,
+            chunk_byte_span: None,
+            source_byte_span: None,
+        },
+    };
+    let status = match (subject.status, object.status) {
+        (EvidenceStatus::Unsupported, _) | (_, EvidenceStatus::Unsupported) => {
+            EvidenceStatus::Unsupported
+        }
+        (EvidenceStatus::Ambiguous, _) | (_, EvidenceStatus::Ambiguous) => {
+            EvidenceStatus::Ambiguous
+        }
+        (EvidenceStatus::Unknown, _) | (_, EvidenceStatus::Unknown) => EvidenceStatus::Unknown,
+        _ => EvidenceStatus::Verified,
+    };
+    AssertionEvidence {
+        status,
+        verification_scope: "exact_match_and_supplied_span_consistency",
+        subject,
+        object,
+        chunk_source_span: source_span,
+    }
+}
 
 /// Map an abstract-namespace predicate prefix to the chunk-tag namespace
 /// key it must have been tagged with to bypass the subject/object-in-text
@@ -24,74 +158,6 @@ pub(crate) fn abstract_namespace_tag_key(pred_ns: &str) -> Option<&'static str> 
         "other" => Some("other"),
         _ => None,
     }
-}
-
-/// Map an RDF predicate to a 5W1H dimension.
-///
-/// Migrated from the CLI binary's `predicate_to_dimension` function.
-/// Used by `corpus_extract_assertions` to assign a Dimension to each stored h_mem.
-pub(crate) fn predicate_to_dimension(predicate: &str) -> hkask_types::Dimension {
-    use hkask_types::Dimension::*;
-    let p = predicate.to_lowercase();
-
-    // Curated mapping — every entry is a published-source-backed bridge constant,
-    // compared case-insensitively (LLM-emitted predicates arrive in any
-    // case; the constants carry the canonical mixed-case local names).
-    // The comparison must be case-insensitive on BOTH sides: matching a
-    // lowercased predicate against the raw constant silently drops every
-    // mixed-case arm (the former SEPIO arms were dead code — `SEPIO:0000189`
-    // never equals `sepio:0000189`).
-    //
-    // The fabricated schema.org predicates this table replaced
-    // (`schema:causes`, `schema:resultOf`, `schema:uses`, `schema:method`)
-    // exist nowhere in the published vocabulary — schema.org publishes no
-    // general causation or method predicate — so their arms were dropped,
-    // not re-termed. The Why/How dimensions survive via the SEPIO constants
-    // below; everything else falls to the default `What` arm.
-    // `rdf:creator` was also fabricated (RDF 1.1 publishes no creator
-    // property); the real term is `dcterms:creator`.
-    for (canonical, dimension) in [
-        // Who — agents, authors, characters, creators
-        (golem::HAS_CHARACTER, Who),
-        (schema_org::AUTHOR, Who),
-        (schema_org::CREATOR, Who),
-        (schema_org::CONTRIBUTOR, Who),
-        (schema_org::ACTOR, Who),
-        (dc_bibo::CREATOR, Who),
-        // Who — SEPIO epistemic agents (disputing evidence lines are
-        // independent arguments — agents of the debate)
-        (sepio::HAS_DISPUTING_EVIDENCE_LINE, Who),
-        // When — temporal
-        (schema_org::DATE_CREATED, When),
-        (schema_org::DATE_MODIFIED, When),
-        (schema_org::DATE_PUBLISHED, When),
-        (dc_bibo::CREATED, When),
-        (dc_bibo::ISSUED, When),
-        // When — SEPIO temporal epistemic
-        (sepio::HAS_CONFIDENCE_LEVEL, When),
-        // Where — spatial
-        (schema_org::LOCATION, Where),
-        (dc_bibo::SPATIAL, Where),
-        // Why — causation, motivation, interpretive reference
-        (golem::REFERS_TO, Why),
-        // Why — SEPIO epistemic causation
-        (sepio::CONTRADICTS, Why),
-        (sepio::HAS_DISPUTING_EVIDENCE, Why),
-        (sepio::HAS_SUPPORTING_EVIDENCE, Why),
-        (sepio::ASSERTS_PROPOSITION, Why),
-        // How — methods, processes
-        (sepio::WAS_SPECIFIED_BY, How),
-        (sepio::HAS_EVIDENCE, How),
-        // What — features
-        (golem::HAS_FEATURE, What),
-    ] {
-        if p == canonical.to_lowercase() {
-            return dimension;
-        }
-    }
-
-    // What — default for everything else
-    What
 }
 
 /// Hallucination guard for LLM-extracted assertions.

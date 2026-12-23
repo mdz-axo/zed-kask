@@ -78,9 +78,10 @@ narrative generation loop.
    - Chunk: word-bounded passages (30–400 words) via
      `hkask_memory::chunk_text` — one h_mem per chunk under
      `curator:thread:{thread_id}`, attribute `chunk:{turn_ms}:{index}` (turn-scoped)
-   - Tag: structural 5W1H dimensions (who/when/where/how) deterministically;
-     content dimensions (what/why), subjects, domain concepts, and
-     expertise via one batched classifier-model call per turn. Since
+   - Tag: `dc_type`, `dc_source`, subjects, published candidate-term
+     resolution, and expertise via one batched classifier-model call per turn.
+     The classifier returns correlation ID, candidate terms, and expertise;
+     the server derives canonical ontology tags. Since
      2026-11-30 the ontology also carries `author` (the producing agent's
      lowercased id, e.g. `curator` for the Curator, `zed agent` for the
      stock agent) for the recall-exclusion pilot below
@@ -200,7 +201,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-ARCH
 verified_date: 2026-12-09
-verified_against: kask/crates/kask_bridge/src/memory.rs:86-119,219-275; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69,174-275,405-425; kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/hkask-memory/src/memory_store.rs:292; kask/crates/hkask-memory/src/curator_store.rs:171-341; kask/crates/kask_bridge/src/settings.rs:1113@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/connection.rs:361-411,896-935; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8 — shared CuratorStoreHandle and process registry added 2026-12-07: one store set per canonical path, memory + regulation archive together
+verified_against: kask/crates/kask_bridge/src/memory.rs:86-119,219-275; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69,174-275,405-425; kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/hkask-memory/src/memory_store.rs:292; kask/crates/hkask-memory/src/curator_store.rs:171-341; kask/crates/kask_bridge/src/settings.rs:1127@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/connection.rs:361-411,896-935; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8 — shared CuratorStoreHandle and process registry added 2026-12-07: one store set per canonical path, memory + regulation archive together
 status: VERIFIED
 -->
 
@@ -247,7 +248,7 @@ passes `--drop-memory-links`, which removes the retired table.
 | `perspective` | TEXT    | The WebID of the agent who wrote this          |
 | `visibility`  | TEXT    | `private` / `shared` / `public` (default `private`) |
 | `owner_webid` | TEXT    | The owning WebID                               |
-| `ontology`    | TEXT    | JSON blob: dual-axis anchoring (PKO process + DC state). `NOT NULL` with a CHECK mirroring `HMemOntology::is_tagged`: at least one 5W1H dimension, a `dc_type`, and a `dc_source`; `HMemStore` refuses untagged writes |
+| `ontology`    | TEXT    | JSON blob: dual-axis anchoring (PKO process + DC state). `NOT NULL` with a CHECK mirroring `HMemOntology::is_tagged`: a nonempty `dc_type` and `dc_source`; `HMemStore` refuses untagged writes |
 | `provenance`  | TEXT    | How the value was obtained (`NOT NULL DEFAULT 'model_inference'`): `tool_observed` or `model_inference`. Surfaced in `curator_memory_recall` / `curator_semantic_search` output. |
 | `inference_provenance` | TEXT | Privacy routing mark (`NOT NULL DEFAULT 'public_provider'`): `public_provider` or `private_inference` (D100 / FR-4). |
 
@@ -609,16 +610,17 @@ status: VERIFIED
    by being repeated. Confidence is an injector threshold and a
    consolidation gate, never a ranking term (§5). The schema default is
    0.5 as well (`HMem::new`, `Confidence::neutral`, `schema.sql`).
-7. **Every persisted h_mem is tagged at the write boundary.** The floor is
-   structural: at least one 5W1H dimension, a `dc_type`, and a `dc_source`
-   (`HMemOntology::is_tagged`). Three layers hold it: production writers
-   attach the ontology; `HMemStore::insert` / `insert_on` refuse untagged
-   rows (`HMemError::Untagged`, `tagged_ontology(h_mem)?`); and the
-   `hmems.ontology` `NOT NULL` CHECK mirrors the predicate. The MCP boundary
-   maps `Untagged` to an internal error. Curator-written knowledge
-   (`memory_insert`, distilled lessons, private notes) carries structural
-   tags only — content-level model tagging at write time is a cost decision,
-   not an enforced behavior.
+7. **Every persisted h_mem is tagged at the write boundary.** The floor is a
+   nonempty `dc_type` and `dc_source` (`HMemOntology::is_tagged`). Three layers
+   hold it: production writers attach the ontology; `HMemStore::insert` /
+   `insert_on` refuse untagged rows (`HMemError::Untagged`,
+   `tagged_ontology(h_mem)?`); and the `hmems.ontology` `NOT NULL` CHECK
+   mirrors the predicate. The MCP boundary maps `Untagged` to an internal
+   error. Curator-written knowledge (`memory_insert`, distilled lessons,
+   private notes) carries the required type/source metadata; content-level
+   candidate-term tagging at write time is a cost decision, not an enforced
+   behavior. Candidate terms resolve through the shared published-ontology
+   resolver.
 
 ## 5. Recall
 
@@ -890,7 +892,7 @@ so lessons survive the session without anyone choosing to save them.
   with the same ruling that removed the consolidation cap).
 - **Configuration.** `kask.memory.distillation_cadence_secs` (default
   600, 0 = disabled) and `kask.memory.distillation_idle_secs` (default
-  300) — `kask/crates/kask_bridge/src/settings.rs:237-291@KaskMemorySettings`, defaults in `Default` (`kask/crates/kask_bridge/src/settings.rs:294-309@KaskMemorySettings::default`), emitted to
+  300) — `kask/crates/kask_bridge/src/settings.rs:251-305@KaskMemorySettings`, defaults in `Default` (`kask/crates/kask_bridge/src/settings.rs:308-323@KaskMemorySettings::default`), emitted to
   the curator server only via `emit_curator_distillation_env`
   (`kask/crates/kask_bridge/src/mcp_env.rs:62`), allowlisted at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:121-122`, read from
   `HKASK_MEMORY_DISTILLATION_CADENCE_SECS` /
@@ -1453,7 +1455,7 @@ share one passphrase architecture:
   `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:1198-1207@resolve_db_passphrase`).
 - **Rotation ordering invariant:** `run_pending_db_passphrase_rotation`
   (`kask/crates/kask_bridge/src/passphrase_rotation.rs:303`, called at
-  startup from `crates/zed/src/main.rs:374@run`) must complete — every
+  startup from `crates/zed/src/main.rs:400@run`) must complete — every
   shared-passphrase DB rotated, with rollback of already-rotated DBs on
   failure — before the new passphrase is written to the main keychain slot;
   the keychain write is always last (a partial rotation plus an updated
@@ -1466,8 +1468,8 @@ share one passphrase architecture:
 
 ### Settings (`kask.memory` section in settings.json)
 
-Defined in `kask/crates/kask_bridge/src/settings.rs:237-291@KaskMemorySettings`; defaults at
-`kask/crates/kask_bridge/src/settings.rs:294-309@KaskMemorySettings::default`:
+Defined in `kask/crates/kask_bridge/src/settings.rs:251-305@KaskMemorySettings`; defaults at
+`kask/crates/kask_bridge/src/settings.rs:308-323@KaskMemorySettings::default`:
 
 | Setting                      | Default | Description                                           |
 | ---------------------------- | ------- | ----------------------------------------------------- |
@@ -1500,7 +1502,7 @@ already exposes this field; no UI omission is intended.
 | --------------------------------- | ------------------------------------- | -------------------------------------- |
 | `HKASK_MEMORY_INGEST_CONCURRENCY`  | 1                                     | Ingestion semaphore permits (`kask/crates/kask_bridge/src/memory.rs:400-417@parse_ingest_concurrency`) |
 | `HKASK_EMBEDDING_MODEL`            | `OpenRouter/qwen/qwen3-embedding-8b` | Effective embedding model, resolved from `kask.models.embedding_model` → `kask.corpus.embedding_model` → `DEFAULT_EMBEDDING_MODEL` (`kask/crates/kask_bridge/src/settings.rs:367-380`; `kask/crates/hkask-inference/src/model_constants.rs:435`). An explicitly empty models-layer value does not shadow the corpus default |
-| `HKASK_PRIVATE_EMBEDDING_MODEL`    | `ollama/qwen3-embedding:0.6b`         | Private-lane local Ollama embedding model (`kask.private_inference.embedding_model`, `kask/crates/kask_bridge/src/settings.rs:974-999@KaskPrivateInferenceSettings`) |
+| `HKASK_PRIVATE_EMBEDDING_MODEL`    | `ollama/qwen3-embedding:0.6b`         | Private-lane local Ollama embedding model (`kask.private_inference.embedding_model`, `kask/crates/kask_bridge/src/settings.rs:988-1013@KaskPrivateInferenceSettings`) |
 | `HKASK_EMBEDDING_DIM`             | 1024                                  | Embedding vector dimension — the width embed requests ask MRL models for (`kask/crates/hkask-storage/src/core/connection.rs:105-116`) |
 | `HKASK_CURATOR_DB`                | `agents/curator/curator.db` under data dir | Public Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:63-68`) |
 | `HKASK_CURATOR_PRIVATE_DB`        | `agents/curator/curator-private.db` under data dir | Private Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:70-76`) |

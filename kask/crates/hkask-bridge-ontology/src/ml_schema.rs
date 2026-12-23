@@ -90,7 +90,7 @@ mod tests {
             published > ALL_CONCEPTS.len(),
             "full ML-Schema vocabulary: {published}"
         );
-        let run = crate::term_resolution::resolve_term("mls:Run");
+        let run = crate::term_resolution::expect_resolution("mls:Run");
         assert_eq!(run.concept, RUN);
         assert_eq!(run.namespace, "ML-Schema");
         assert!(

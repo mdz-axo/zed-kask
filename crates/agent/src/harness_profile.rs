@@ -12,8 +12,8 @@
 /// rendering. `WithoutOntoAnchor` drops the `onto_anchor` mandate from the
 /// system prompt *and* hides the tool from the subagent's toolset;
 /// `SelectiveOntoAnchor` replaces the mandate with the selective (load-bearing
-/// terms only, `upper_fallback` → coarse-anchor no-stall) wording and keeps
-/// the tool. Used by experiment `exp_27ab456db14949adb6b8609f4820b7f9`
+/// terms only; null resolutions carry no anchor or substitute category) wording
+/// and keeps the tool. Used by experiment `exp_27ab456db14949adb6b8609f4820b7f9`
 /// (slice 1, arms A–C); resolved at subagent creation and immutable for the
 /// subagent's lifetime.
 #[derive(
@@ -34,8 +34,8 @@ pub enum PromptVariant {
     Full,
     /// No `onto_anchor` mandate in the prompt and no `onto_anchor` tool.
     WithoutOntoAnchor,
-    /// Selective mandate: anchor the 1–2 load-bearing terms only; a
-    /// `upper_fallback` (`coarse_anchor`) result is flagged, not stalled on.
+    /// Selective mandate: anchor the 1–2 load-bearing terms only; a null
+    /// resolution means proceeding without an ontology tag.
     SelectiveOntoAnchor,
 }
 

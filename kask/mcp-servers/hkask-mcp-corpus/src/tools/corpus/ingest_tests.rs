@@ -725,9 +725,9 @@ async fn grounding_manifest_requires_bijective_row_coverage() -> anyhow::Result<
     Ok(())
 }
 
-/// expect: Ontology resolutions are recomputed at the gate; a tampered
-/// resolution fails closed, while a coarse 5w1h_core ruling is an honest
-/// record that ingests.
+/// expect: Ontology resolutions are recomputed at the gate; an unmatched term
+/// has no resolution while its raw candidate remains, and a fabricated
+/// resolution fails closed.
 #[tokio::test]
 async fn grounding_gate_recomputes_ontology_resolutions() -> anyhow::Result<()> {
     let directory = fixture()?;
@@ -735,18 +735,20 @@ async fn grounding_gate_recomputes_ontology_resolutions() -> anyhow::Result<()> 
     let rows = [flat(0, ANSWERS[0]).to_string()];
     write_candidates_and_ground(&server, directory.path(), &rows).await?;
 
-    // The fixture term resolves coarsely — an honest core anchor, not a failure.
+    // The unmatched fixture term has no resolution; its raw candidate remains.
     let bundle_rows = read_bundle_rows(directory.path())?;
-    let resolution = &bundle_rows[0]["term_resolutions"][0];
-    assert_eq!(resolution["tier"], "core");
-    assert_eq!(resolution["namespace"], "core");
-    assert_eq!(resolution["concept"], "5w1h_core");
+    assert_eq!(bundle_rows[0]["term_resolutions"], json!([null]));
     assert_eq!(bundle_rows[0]["candidate_terms"], json!(["test concept"]));
 
-    // Tamper the resolution; the gate recomputes and fails the comparison.
+    // A fabricated resolution for that unmatched term fails the comparison.
     let mut forged = bundle_rows;
-    forged[0]["term_resolutions"][0]["concept"] = json!("http://forged.example/private-concept");
-    forged[0]["term_resolutions"][0]["tier"] = json!("domain_supplement");
+    forged[0]["term_resolutions"][0] = json!({
+        "tier": "domain_supplement",
+        "term": "test concept",
+        "namespace": "forged",
+        "concept": "http://forged.example/private-concept",
+        "match_type": "exact_name"
+    });
     write_forged_bundle(directory.path(), &forged)?;
     let error = server
         .corpus_ingest_qa(Parameters(request(directory.path(), false)))
@@ -1167,7 +1169,11 @@ async fn exact_source_grounded_qa_round_trips_with_manifest() -> anyhow::Result<
             Some(hkask_bridge_ontology::term_resolution::TERM_RESOLUTION_PROTOCOL)
         );
         assert_eq!(ontology.candidate_terms, vec!["test concept".to_string()]);
-        assert!(ontology.ontology_tags.contains_key("core"));
+        assert_eq!(ontology.dc_subject, vec!["test concept".to_string()]);
+        assert!(
+            ontology.ontology_tags.is_empty(),
+            "unmatched candidate terms must not gain canonical tags"
+        );
     }
     let sources = directory.path().join("sources.jsonl");
     std::fs::write(

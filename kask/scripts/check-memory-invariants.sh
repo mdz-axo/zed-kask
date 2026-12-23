@@ -176,8 +176,6 @@ check_all() {
     [ -f "$schema" ] || fail "MI-7 missing schema: $schema"
     for required in \
         "ontology TEXT NOT NULL CHECK (json_valid(ontology)" \
-        "json_type(ontology, '\$.dimensions') IS 'array'" \
-        "COALESCE(json_array_length(ontology, '\$.dimensions'), 0) > 0" \
         "COALESCE(length(json_extract(ontology, '\$.dc_type')), 0) > 0" \
         "COALESCE(length(json_extract(ontology, '\$.dc_source')), 0) > 0"; do
         grep -qF "$required" "$schema" || fail "MI-7 schema lacks the tagging floor: $required"

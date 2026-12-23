@@ -113,7 +113,8 @@ pub(crate) struct QaGroundingRow {
     chunk_ref: String,
     source: String,
     candidate_terms: Vec<String>,
-    term_resolutions: Vec<TermResolution>,
+    /// One resolution slot per candidate; `None` means no published/derived match.
+    term_resolutions: Vec<Option<TermResolution>>,
     claims: Vec<QaClaim>,
     findings: Vec<String>,
 }
@@ -187,7 +188,7 @@ pub struct GroundQaRequest {
     /// prompt_id; skip and error rows fail closed.
     pub generated_jsonl: String,
     /// Canonical tagged-chunk JSONL. Every chunk must be classified under the
-    /// current published-ontology protocol (`published-term-resolution-v2`)
+    /// current published-ontology protocol (`published-term-resolution-v4`)
     /// with reconciling candidate terms.
     pub source_chunks_jsonl: String,
     /// Destination directory for the bundle. Must not already exist; the
@@ -275,6 +276,20 @@ mod tests {
             error.to_string().contains("belongs to source 'source.txt'"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn ground_row_preserves_unmatched_terms_without_a_resolution() {
+        let chunks = vec![chunk("c1", "source.txt", "text")];
+        let index = chunk_index(&chunks);
+        let mut query = qa("c1", "source.txt");
+        query.concepts = vec!["corporation".to_string(), "test concept".to_string()];
+
+        let row = ground_row(1, &query, &index).expect("grounding row");
+
+        assert_eq!(row.candidate_terms, ["corporation", "test concept"]);
+        assert!(row.term_resolutions[0].is_some());
+        assert!(row.term_resolutions[1].is_none());
     }
 }
 
@@ -589,7 +604,7 @@ pub(crate) fn ground_row(
         }),
     });
 
-    let term_resolutions: Vec<TermResolution> =
+    let term_resolutions: Vec<Option<TermResolution>> =
         qa.concepts.iter().map(|term| resolve_term(term)).collect();
     let findings = claims
         .iter()

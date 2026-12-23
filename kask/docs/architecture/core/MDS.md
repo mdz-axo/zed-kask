@@ -62,7 +62,7 @@ The ontology is re-anchored to the **29 surviving top-level kask crate entries**
 
 ### 1.3 Service and runtime subsystems
 
-**Crate:** the last `hkask-services-*` crate (`hkask-services-core`) was folded into `hkask-mcp-corpus` (2026-10-13) — it had exactly one consumer and failed the deletion test. Corpus retains the live settings reader in `src/settings.rs`; style operations return the shared MCP tool-error type directly. The editor process owns one `McpRuntime`; it spawns the 12 MCP binaries as child processes over stdio, discovers their tools, and governs dispatch (`kask/crates/hkask-mcp/src/runtime.rs`; registry at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`). There is no daemon or `KaskCore` singleton.
+**Crate:** the last `hkask-services-*` crate (`hkask-services-core`) was folded into `hkask-mcp-corpus` (2026-10-13) — it had exactly one consumer and failed the deletion test. Corpus retains the live settings reader in `src/settings.rs`; style operations return the shared MCP tool-error type directly. The editor process owns one `McpRuntime`; it spawns the 12 MCP binaries as child processes over stdio, discovers their tools, and governs dispatch (`kask/crates/hkask-mcp/src/runtime.rs`; registry at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS`). There is no daemon or `KaskCore` singleton.
 
 The deleted subcrates (`hkask-services-chat`, `hkask-services-onboarding`, `hkask-services-skill`, `hkask-services-wallet`) are **removed**. Their jobs moved to zed-kask surfaces:
 
@@ -538,7 +538,7 @@ other than the caller being checked; the rows below satisfy that.
 |----------|-------------|-----------|
 | Delegated tool dispatch | The parent-held grant (`kask/crates/kask_bridge/src/delegation_grants.rs:28`) intersected with the request's tool narrowing at the inference IPC `create_worktree_thread` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1431-1445`), fail-closed on a missing narrowing, enforced before the sibling thread is created | P4 |
 | Per-agent tool reach | The granted ceiling derived from the parent grant and the requested narrowing (`kask/crates/kask_bridge/src/delegation_grants.rs:108` `worktree_tools`) — an empty list deliberately creates an inference-only child, never grant-all | P4 |
-| Per-server credentials | Per-server MCP env / credential allowlists (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS` and `kask/crates/kask_bridge/src/mcp_servers/env.rs:315@build_mcp_server_env`) | P1 |
+| Per-server credentials | Per-server MCP env / credential allowlists (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS` and `kask/crates/kask_bridge/src/mcp_servers/env.rs:315@build_mcp_server_env`) | P1 |
 | Information flow | **Not enforced by default.** Defense Layer 5 is not a production control: S1 sensors are observe-only (`kask/crates/hkask-mcp/src/runtime.rs:1951`, `crates/agent/src/tools/tool_permissions.rs:25`) and the prototype sanitizer is default-off (`kask/crates/kask_bridge/src/settings.rs:115-118,1565-1569`). Treat tool paths as unenforced unless the operator explicitly enables the prototype | P4 |
 | MCP server isolation | Child processes over stdio, owned by `McpRuntime`; server crates do not link Zed crates (`kask/crates/hkask-mcp/src/runtime.rs`) | P1 |
 | Runaway-loop bounds | Per-window call ceiling charged in `McpRuntime::invoke` (`EnergyBudgetExceeded`, fail-open on an unseeded agent). Breakers and meters, **not** authorization. | P4 |

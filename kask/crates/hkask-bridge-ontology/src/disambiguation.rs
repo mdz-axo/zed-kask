@@ -118,8 +118,7 @@ fn push_concept(concepts: &mut Vec<String>, concept: &str) {
 fn candidate_concepts(term: &str, context: &[String]) -> Vec<String> {
     let mut concepts = Vec::new();
 
-    let exact = resolve_term(term);
-    if exact.match_type != crate::published::MatchType::UpperFallback {
+    if let Some(exact) = resolve_term(term) {
         push_concept(&mut concepts, &exact.concept);
         for alternative in &exact.alternatives {
             push_concept(&mut concepts, &alternative.concept);
@@ -136,8 +135,7 @@ fn candidate_concepts(term: &str, context: &[String]) -> Vec<String> {
             format!("{context_term} {term}"),
             format!("{term} ({context_term})"),
         ] {
-            let resolved = resolve_term(&qualified);
-            if resolved.match_type != crate::published::MatchType::UpperFallback {
+            if let Some(resolved) = resolve_term(&qualified) {
                 push_concept(&mut concepts, &resolved.concept);
                 for alternative in &resolved.alternatives {
                     push_concept(&mut concepts, &alternative.concept);
@@ -152,8 +150,7 @@ fn candidate_concepts(term: &str, context: &[String]) -> Vec<String> {
 fn context_concepts(context: &[String]) -> Vec<String> {
     let mut concepts = Vec::new();
     for context_term in context {
-        let resolved = resolve_term(context_term);
-        if resolved.match_type != crate::published::MatchType::UpperFallback {
+        if let Some(resolved) = resolve_term(context_term) {
             push_concept(&mut concepts, &resolved.concept);
             for alternative in &resolved.alternatives {
                 push_concept(&mut concepts, &alternative.concept);
@@ -169,8 +166,8 @@ fn metadata_contains(text: Option<&str>, normalized_context: &str) -> bool {
 
 /// Score one candidate against the context. The score is a selection aid,
 /// never an index mutation: every reason is surfaced for inspection.
-fn score_candidate(term: &str, context: &[String], concept: &str) -> SenseCandidate {
-    let resolution = resolve_term(concept);
+fn score_candidate(term: &str, context: &[String], concept: &str) -> Option<SenseCandidate> {
+    let resolution = resolve_term(concept)?;
     let mut score = 0;
     let mut reasons = Vec::new();
 
@@ -201,8 +198,7 @@ fn score_candidate(term: &str, context: &[String], concept: &str) -> SenseCandid
             format!("{context_term} {term}"),
             format!("{term} ({context_term})"),
         ] {
-            let resolved = resolve_term(&qualified);
-            if resolved.match_type != crate::published::MatchType::UpperFallback && resolved.concept == concept {
+            if resolve_term(&qualified).is_some_and(|resolved| resolved.concept == concept) {
                 score += 2;
                 reasons.push(format!("qualified form: {qualified}"));
             }
@@ -226,11 +222,11 @@ fn score_candidate(term: &str, context: &[String], concept: &str) -> SenseCandid
 
         if let Some(derived_concept) = derived::resolve_derived(concept) {
             let constituent_matches = derived_concept.constituents.iter().any(|constituent| {
-                let resolved = resolve_term(constituent);
-                resolved.match_type != crate::published::MatchType::UpperFallback
-                    && term_concepts
+                resolve_term(constituent).is_some_and(|resolved| {
+                    term_concepts
                         .iter()
                         .any(|candidate| candidate == &resolved.concept)
+                })
             });
             if constituent_matches {
                 score += 1;
@@ -253,11 +249,11 @@ fn score_candidate(term: &str, context: &[String], concept: &str) -> SenseCandid
         }
     }
 
-    SenseCandidate {
+    Some(SenseCandidate {
         resolution,
         score,
         reasons,
-    }
+    })
 }
 
 /// Disambiguate `term` in `context` without mutating or overriding the exact
@@ -281,7 +277,7 @@ pub fn disambiguate(term: &str, context: &[&str]) -> Disambiguation {
 
     let mut candidates: Vec<SenseCandidate> = concepts
         .iter()
-        .map(|concept| score_candidate(term, &context, concept))
+        .filter_map(|concept| score_candidate(term, &context, concept))
         .collect();
 
     candidates.sort_by(|left, right| {
@@ -291,12 +287,22 @@ pub fn disambiguate(term: &str, context: &[&str]) -> Disambiguation {
             .then_with(|| left.resolution.concept.cmp(&right.resolution.concept))
     });
 
+    let Some((top_score, top_resolution)) = candidates
+        .first()
+        .map(|candidate| (candidate.score, candidate.resolution.clone()))
+    else {
+        return Disambiguation::Unresolved {
+            term: term.to_string(),
+            context,
+        };
+    };
+
     if context.is_empty() {
         return if candidates.len() == 1 {
             Disambiguation::Resolved {
                 term: term.to_string(),
                 context,
-                selected: candidates[0].resolution.clone(),
+                selected: top_resolution,
                 candidates,
             }
         } else {
@@ -308,7 +314,6 @@ pub fn disambiguate(term: &str, context: &[&str]) -> Disambiguation {
         };
     }
 
-    let top_score = candidates[0].score;
     let top_count = candidates
         .iter()
         .filter(|candidate| candidate.score == top_score)
@@ -318,7 +323,7 @@ pub fn disambiguate(term: &str, context: &[&str]) -> Disambiguation {
         Disambiguation::Resolved {
             term: term.to_string(),
             context,
-            selected: candidates[0].resolution.clone(),
+            selected: top_resolution,
             candidates,
         }
     } else {
@@ -397,10 +402,19 @@ mod tests {
             "sumo:Rust",
         );
         assert_eq!(
-            baseline.score, with_noise.score,
+            baseline.as_ref().map(|candidate| candidate.score),
+            with_noise.as_ref().map(|candidate| candidate.score),
             "an unrelated context term must not award points: {with_noise:?}"
         );
-        assert_eq!(baseline.reasons, with_noise.reasons);
+        assert_eq!(
+            baseline.as_ref().map(|candidate| &candidate.reasons),
+            with_noise.as_ref().map(|candidate| &candidate.reasons)
+        );
+    }
+
+    #[test]
+    fn unresolved_candidate_is_skipped() {
+        assert_eq!(score_candidate("Rust", &[], "zzz:not-published"), None);
     }
 
     #[test]
@@ -409,7 +423,10 @@ mod tests {
         let _ = disambiguate("Rust", &["programming language"]);
         let after = resolve_term("Rust");
         assert_eq!(before, after);
-        assert_eq!(after.concept, "sumo:Rust");
+        assert_eq!(
+            after.as_ref().map(|resolved| resolved.concept.as_str()),
+            Some("sumo:Rust")
+        );
     }
 
     #[test]

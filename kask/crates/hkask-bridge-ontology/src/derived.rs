@@ -1,26 +1,19 @@
-//! Derived concepts — the derived rung of the fallback ladder (P8.3):
-//! recorded compositions over anchored constituents, sitting between the
-//! domain supplements (rung 1) and the SUMO upper ontology (rung 3) in
-//! term resolution (operator ruling 2026-09-10).
+//! Derived concepts — recorded compositions in term resolution (P8.3),
+//! sitting between the domain supplements and the broader published
+//! vocabularies (operator ruling 2026-09-10).
 //!
 //! A derived concept is NOT a fabricated ontology URI: it is a recorded
 //! composition whose identity is machine-checkable and whose authority is
 //! cited (an operator ruling with its date, or a published standard).
-//! Constituents resolve through the ladder themselves — published term,
-//! another derived concept, or a ruling — so a derived entry never
-//! fabricates a constituent anchor.
+//! Ontology-term constituents resolve through the ladder themselves;
+//! intentionally descriptive prose is classified separately in constituent
+//! triage. A derived entry never fabricates a constituent anchor.
 //!
-//! The ladder invariant (axis.rs P8.3): nothing is ever untagged. A term
-//! with no published anchor resolves here; a term with no derived entry
-//! either is pending its first ruling (a routing state, never a terminal
-//! verdict) or falls to the upper/general layers. "Unanchored" as a
-//! terminal state is the failure mode this registry exists to close
-//! (observed 2026-09-10: "net margin" — the most-used term in the
-//! financial-analysis vocabulary — resolved to a void because the then-loaded
-//! FIBO rung published no ratio terms, and a pre-interest operating formula
-//! wore the label through three operator corrections).
+//! Term resolution returns `None` when no published or derived entry matches.
+//! This registry records actual derived matches; it does not manufacture a
+//! concept for an unmatched input.
 
-/// A derived concept: a recorded composition over anchored constituents.
+/// A derived concept: a recorded composition with cited authority.
 pub struct DerivedConcept {
     /// Canonical term name (snake_case).
     pub term: &'static str,
@@ -31,7 +24,7 @@ pub struct DerivedConcept {
     pub identity: &'static str,
     /// The load-bearing semantics, stated so a violation is nameable.
     pub definition: &'static str,
-    /// Constituent term names, each resolved through the ladder itself.
+    /// Constituent term names; descriptive prose is triaged separately.
     pub constituents: &'static [&'static str],
     /// The authority record: an operator ruling (with date) or a
     /// published standard. An entry with no resolvable authority fails
@@ -2131,7 +2124,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "a learned map from a discrete object (word, sentence, document, image) to a fixed-width real-valued vector such that semantic similarity between objects corresponds to geometric proximity between their vectors",
         definition: "Tomas Mikolov, Kai Chen, Greg Corrado & Jeffrey Dean, 'Efficient Estimation of Word Representations in Vector Space', arXiv:1301.3781 (2013): a dense, low-dimensional continuous vector representation learned so that objects used in similar contexts map to nearby points, making semantic similarity computable as a geometric distance (cosine similarity or Euclidean). In zed-kask it grounds the embeddings store and every semantic-recall path (curator_semantic_search, corpus_query, embed_for_semantic_recall). The nameable violation is treating an embedding as interpretable per-dimension or as a stable identifier: the coordinates are not features, and they change wholesale when the model or its width changes, so vectors from different models are not comparable and must never be mixed in one KNN index.",
         constituents: &["vector space model", "neural network", "cosine similarity"],
-        authority: "operator ruling 2026-10-19 (card 75d2211b: resolve the coarse embedding/ANN vocabulary); Mikolov, Chen, Corrado & Dean, arXiv:1301.3781 (2013)",
+        authority: "operator ruling 2026-10-19 (card 75d2211b: resolve the broad embedding/ANN vocabulary); Mikolov, Chen, Corrado & Dean, arXiv:1301.3781 (2013)",
     },
     DerivedConcept {
         term: "approximate_nearest_neighbor_search",
@@ -2151,7 +2144,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "data compression",
             "metric space",
         ],
-        authority: "operator ruling 2026-10-19 (card 75d2211b: resolve the coarse embedding/ANN vocabulary); Malkov & Yashunin, arXiv:1603.09320 (2016/2018); Gao & Long, SIGMOD 2024, arXiv:2405.12497",
+        authority: "operator ruling 2026-10-19 (card 75d2211b: resolve the broad embedding/ANN vocabulary); Malkov & Yashunin, arXiv:1603.09320 (2016/2018); Gao & Long, SIGMOD 2024, arXiv:2405.12497",
     },
     DerivedConcept {
         term: "tokenization",
@@ -2171,7 +2164,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "manual examination of source code to identify security vulnerabilities that automated tools often miss, with defect detection separated from correction",
         definition: "The OWASP Code Review Guide v2 (Conklin & Robinson, OWASP Foundation) and the OWASP Secure Code Review Cheat Sheet (cheatsheetseries.owasp.org): the process of manually examining source code to identify security vulnerabilities — analyzing application logic, data flow, and implementation details where human expertise and contextual judgment are required, complementing (never replacing) automated testing. In zed-kask it grounds the security-audit skill's review method and code-review's inline security pass. The nameable violation is presenting a security review as a comprehensive audit or certification: a review is evidence-bounded (checked / not_checked / residual_risk), and a clean pass never proves absence of vulnerabilities.",
         constituents: &["code review", "security vulnerability"],
-        authority: "operator ruling 2026-10-24 (card 8f69c30d: resolve the coarse security-review vocabulary under the operator's resolution grant); OWASP Code Review Guide v2 (Conklin & Robinson, OWASP Foundation); OWASP Secure Code Review Cheat Sheet, cheatsheetseries.owasp.org",
+        authority: "operator ruling 2026-10-24 (card 8f69c30d: resolve the broad security-review vocabulary under the operator's resolution grant); OWASP Code Review Guide v2 (Conklin & Robinson, OWASP Foundation); OWASP Secure Code Review Cheat Sheet, cheatsheetseries.owasp.org",
     },
     DerivedConcept {
         term: "defense_in_depth",
@@ -2179,7 +2172,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "an information security strategy integrating people, technology, and operations capabilities to establish variable barriers across multiple layers, so the failure of one control does not leave the asset unprotected",
         definition: "NIST CSRC glossary 'defense-in-depth' (from CNSSI 4009 via NIST SP 800-30 Rev. 1; also NIST SP 800-39), csrc.nist.gov/glossary/term/defense_in_depth: 'Information security strategy integrating people, technology, and operations capabilities to establish variable barriers across multiple layers and missions of the organization.' In zed-kask it grounds the security-audit skill's defense-layer catalog. The nameable violation is counting a layer whose machinery is inert: a layer is live only with a live enforcement point, a de-advertised layer is recorded as a recorded absence, and a re-advertised layer names its new live enforcement point in the same change.",
         constituents: &["information security"],
-        authority: "operator ruling 2026-10-24 (card 8f69c30d: resolve the coarse security-review vocabulary under the operator's resolution grant); NIST CSRC glossary 'defense-in-depth' (CNSSI 4009 via NIST SP 800-30 Rev. 1; NIST SP 800-39), csrc.nist.gov/glossary/term/defense_in_depth",
+        authority: "operator ruling 2026-10-24 (card 8f69c30d: resolve the broad security-review vocabulary under the operator's resolution grant); NIST CSRC glossary 'defense-in-depth' (CNSSI 4009 via NIST SP 800-30 Rev. 1; NIST SP 800-39), csrc.nist.gov/glossary/term/defense_in_depth",
     },
     DerivedConcept {
         term: "inpainting",
@@ -2196,7 +2189,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
     },
     // The six goal-system anchor terms of the 2026-11-02 resolution
     // directive (operator: 'research and resolve definitions for the items
-    // we have only coarse anchors for, in the correct context'); research
+    // we have only broad anchors for, in the correct context'); research
     // runs d3849fff80a39c01, c36dc5cc569b7c0b, 6a7935055b4c560a,
     // 4aade80f023a1962, consolidated in the anchor-rulings proposal of the
     // goal recomposition session.
@@ -2278,7 +2271,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "reference_model",
         aliases: &["reference models", "conceptual reference model"],
         identity: "a named, published, implementation-independent model that provides a common basis for coordinating and describing design in a domain, against which existing practice is placed into perspective",
-        definition: "In the standards tradition a reference model is a published, named, abstract structure independent of any implementation — 'it does not intend to serve as an implementation specification' — that 'provides a common basis for the coordination of standards development... while allowing existing standards to be placed into perspective' (ISO/IEC 7498-1:1994, the OSI Basic Reference Model); the same form is instantiated by ISO/IEC 10746-2 | ITU-T X.902 (RM-ODP, a 'co-ordinating framework for the standardization of open distributed processing') and defined at term level by TOGAF ('a structure which allows the components of a system to be described in a consistent manner'), with the library-science lineage (FRBR -> IFLA LRM) extending it to published conceptual models that downstream rules cite and follow. In zed-kask it is the load-bearing convention that every capability, skill, doc and benchmark is anchored on a named published model cited and followed as design authority instead of a private definition: skills carry Reference-models sections, D-seams name their design-authority reference-model doc (DIVERGENCE.md D86), and the .rules forbid hand-deriving in-conversation what zk-ref-open already carries (sustainable-growth-rate.md, expectations-investing.md). The zk-ref-open corpus instantiates the license-compliant provenance form — Reference model origin plus Stands in for — where an operator-authorized, own-words definitional commentary stands in for the origin work in publisher rights. The enforced negative poles: a surface with no external model must declare that rather than invent one; never fabricate a reference model citation (when a domain term also needs semantic tagging, its ontological anchor via onto_anchor is a separate layer from the reference model, and a coarse upper-fallback ontology anchor requires its own operator ruling); and a labeled-but-unfollowed model is a false provenance claim. The nameable violation: citing a model the system does not follow.",
+        definition: "In the standards tradition a reference model is a published, named, abstract structure independent of any implementation — 'it does not intend to serve as an implementation specification' — that 'provides a common basis for the coordination of standards development... while allowing existing standards to be placed into perspective' (ISO/IEC 7498-1:1994, the OSI Basic Reference Model); the same form is instantiated by ISO/IEC 10746-2 | ITU-T X.902 (RM-ODP, a 'co-ordinating framework for the standardization of open distributed processing') and defined at term level by TOGAF ('a structure which allows the components of a system to be described in a consistent manner'), with the library-science lineage (FRBR -> IFLA LRM) extending it to published conceptual models that downstream rules cite and follow. In zed-kask it is the load-bearing convention that every capability, skill, doc and benchmark is anchored on a named published model cited and followed as design authority instead of a private definition: skills carry Reference-models sections, D-seams name their design-authority reference-model doc (DIVERGENCE.md D86), and the .rules forbid hand-deriving in-conversation what zk-ref-open already carries (sustainable-growth-rate.md, expectations-investing.md). The zk-ref-open corpus instantiates the license-compliant provenance form — Reference model origin plus Stands in for — where an operator-authorized, own-words definitional commentary stands in for the origin work in publisher rights. The enforced negative poles: a surface with no external model must declare that rather than invent one; never fabricate a reference model citation (when a domain term also needs semantic tagging, its ontological anchor via onto_anchor is a separate layer from the reference model, and an unmatched domain term returns no ontology concept); and a labeled-but-unfollowed model is a false provenance claim. The nameable violation: citing a model the system does not follow.",
         constituents: &[
             "published model",
             "design authority",
@@ -2331,9 +2324,9 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "timeline",
         aliases: &["feed"],
         identity: "a named query and the events it returned, newest first — never a ranking",
-        definition: "The Nostr panel's event view: a named query and the events it returned, newest first, order unchanged by what is shown — a filter over which events appear, or a collapse of a client's records under an exact count, changes neither the order nor the set. 'Feed' is the same concept's alias; the review that proposed the rebuilt view (2026-11-13) found both words resolve only at the upper fallback rung, and the operator's ruling names the view 'Timeline'.",
+        definition: "The Nostr panel's event view: a named query and the events it returned, newest first, order unchanged by what is shown — a filter over which events appear, or a collapse of a client's records under an exact count, changes neither the order nor the set. 'Feed' is the same concept's alias; the review that proposed the rebuilt view (2026-11-13) found neither word had a published or derived match, and the operator's ruling names the view 'Timeline'.",
         constituents: &["event"],
-        authority: "operator ruling 2026-11-14 (\"please proceed\", keeping 'Timeline' as the panel's word — the timeline review's §6.4 choice, upper fallback rung)",
+        authority: "operator ruling 2026-11-14 (\"please proceed\", keeping 'Timeline' as the panel's word — the timeline review's §6.4 choice, with no prior published or derived match)",
     },
     DerivedConcept {
         term: "relay_server",
@@ -2370,7 +2363,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "security_vulnerability",
             "information security",
         ],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); Shostack, Threat Modeling: Designing for Security (Wiley, 2014); NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); Shostack, Threat Modeling: Designing for Security (Wiley, 2014); NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
     },
     DerivedConcept {
         term: "server_side_request_forgery",
@@ -2378,7 +2371,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "inducing a server-side component to dispatch an HTTP or network request to an unintended internal, loopback, link-local, or credentialed destination",
         definition: "OWASP Top 10 A10:2021 (Server-Side Request Forgery) and Roy T. Fielding, Mark Nottingham & Julian Reschke, RFC 9110 (HTTP Semantics, 2022): an application accepts or follows a URI without validating its scheme, authority, credentials, and resolved network destination, allowing an untrusted caller or redirect hop to reach internal services or cloud metadata endpoints using the server's network privilege. In zed-kask it grounds media_fetch_image, fetch, and web_extract host/scheme/IP guards. The nameable violation: dispatching an outbound request or following an HTTP redirect on a caller-influenced URL without enforcing HTTPS/scheme policy, rejecting userinfo credentials, and verifying resolved addresses are public.",
         constituents: &["http", "network security", "security_vulnerability"],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); OWASP Top 10 A10:2021, Server-Side Request Forgery (SSRF); Fielding, Nottingham & Reschke, RFC 9110: HTTP Semantics (2022)",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); OWASP Top 10 A10:2021, Server-Side Request Forgery (SSRF); Fielding, Nottingham & Reschke, RFC 9110: HTTP Semantics (2022)",
     },
     DerivedConcept {
         term: "path_traversal",
@@ -2386,7 +2379,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "resolving a caller-controlled filesystem path outside its intended containment root via parent-directory segments, absolute paths, or symbolic-link indirection",
         definition: "OWASP Path Traversal and Mark Vero et al., 'BaxBench: Can LLMs Generate Correct and Secure Backends?' (arXiv:2502.11844, 2025): an untrusted or model-supplied path escapes an authorized directory boundary through `..` segments, root-resetting absolute paths, encoding tricks, or symlink targets pointing outside the sandbox. In zed-kask it grounds in-project file-tool path resolution, nofollow regular-file checks on goal evidence manifests, and contained corpus/gallery directory boundaries. The nameable violation: validating containment by naive string-prefix check without canonicalization or following symlinks across the containment boundary.",
         constituents: &["file system", "access control", "security_vulnerability"],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); OWASP Path Traversal; Vero et al., 'BaxBench: Can LLMs Generate Correct and Secure Backends?', arXiv:2502.11844 (2025)",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); OWASP Path Traversal; Vero et al., 'BaxBench: Can LLMs Generate Correct and Secure Backends?', arXiv:2502.11844 (2025)",
     },
     DerivedConcept {
         term: "resource_exhaustion",
@@ -2402,7 +2395,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "memory management",
             "security_vulnerability",
         ],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); OWASP LLM Top 10 (2025) LLM10:2025, Unbounded Consumption; Saltzer & Schroeder, 'The Protection of Information in Computer Systems', Proc. IEEE 63(9):1278-1308 (1975)",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); OWASP LLM Top 10 (2025) LLM10:2025, Unbounded Consumption; Saltzer & Schroeder, 'The Protection of Information in Computer Systems', Proc. IEEE 63(9):1278-1308 (1975)",
     },
     DerivedConcept {
         term: "information_disclosure",
@@ -2414,7 +2407,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "exposing confidential data, secrets, passphrases, or private user artifacts across a trust, logging, error-reporting, or external-provider boundary",
         definition: "OWASP LLM Top 10 (2025) LLM02:2025 (Sensitive Information Disclosure) and ISO/IEC 27000 confidentiality (the property that information is not made available or disclosed to unauthorized individuals, entities, or processes — cite-only): unintended exposure of secrets, private corpus/memory records, or local filesystem contents to unauthorized readers or remote inference providers. In zed-kask it grounds private-inference recall/export filters, Debug/log secret redaction, SQLCipher encryption at rest, and explicit human consent before assessor or Blossom sharing. The nameable violation: emitting raw credentials, SQLCipher keys, private h_mem payloads, or unconsented local file contents into logs, error strings, tool responses, or external provider requests.",
         constituents: &["data protection", "personal data", "security_vulnerability"],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); OWASP LLM Top 10 (2025) LLM02:2025, Sensitive Information Disclosure; ISO/IEC 27000, Information security management systems — Overview and vocabulary (confidentiality, cite-only)",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); OWASP LLM Top 10 (2025) LLM02:2025, Sensitive Information Disclosure; ISO/IEC 27000, Information security management systems — Overview and vocabulary (confidentiality, cite-only)",
     },
     DerivedConcept {
         term: "data_exfiltration",
@@ -2422,7 +2415,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "unauthorized outbound transfer of local repository, memory, or user-artifact data across a network, relay, or third-party provider egress channel",
         definition: "MITRE ATLAS v5.1 AML.TA0010 (Exfiltration) and NIST SP 800-53 Rev. 5 SC-7 (Boundary Protection): adversary- or prompt-injection-driven egress of sensitive local state over network requests, encoded URLs, media uploads, or public relays. In zed-kask it grounds sandboxed network host allowlists, fetch host gates, explicit operator-gated Nostr/Blossom publishing, and security-audit egress checks. The nameable violation: transmitting workspace source, memory fragments, or secrets to an unapproved external host, query string, or public relay.",
         constituents: &["network security", "data protection", "intrusion detection"],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); MITRE ATLAS v5.1 AML.TA0010, Exfiltration; NIST SP 800-53 Rev. 5, SC-7 Boundary Protection",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); MITRE ATLAS v5.1 AML.TA0010, Exfiltration; NIST SP 800-53 Rev. 5, SC-7 Boundary Protection",
     },
     DerivedConcept {
         term: "authentication_credential",
@@ -2430,7 +2423,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "secret or cryptographic material bound to a principal and presented to verify identity or authorize capability at a service or storage boundary",
         definition: "NIST SP 800-63B (Digital Identity Guidelines: Authentication and Lifecycle Management): secret authentication factors and bearer/cryptographic authenticators — API keys, session tokens, signing keys, and database passphrases — whose lifecycle requires secure generation, confidential storage, scoped transmission, and revocation. Distinguished from schema:Credential (academic or professional qualification certificates, retained in alternatives). In zed-kask it grounds provider API key handling, SQLCipher passphrase isolation, and Nostr key separation where read-only relay/client servers hold no signing key. The nameable violation: hardcoding a credential in source or committed config, embedding it in a URL, or surfacing its cleartext in diagnostics.",
         constituents: &["authentication", "access control", "cryptography"],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); NIST SP 800-63B, Digital Identity Guidelines: Authentication and Lifecycle Management",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); NIST SP 800-63B, Digital Identity Guidelines: Authentication and Lifecycle Management",
     },
     DerivedConcept {
         term: "race_condition",
@@ -2442,7 +2435,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "parallel programming",
             "software_defect",
         ],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); Netzer & Miller, 'What are race conditions? Some issues and formalizations', ACM LOPLAS 1(1):74-88 (1992), doi:10.1145/130616.130623",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); Netzer & Miller, 'What are race conditions? Some issues and formalizations', ACM LOPLAS 1(1):74-88 (1992), doi:10.1145/130616.130623",
     },
     DerivedConcept {
         term: "resource_leak",
@@ -2450,7 +2443,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "failure to release or cancel an acquired finite system resource — memory, file descriptor, database handle, child process, or background async task — when its owning scope ends",
         definition: "ISO/IEC 25010:2011 (SQuaRE performance efficiency — resource utilization) and IEEE Std 1044-2009 (IEEE Standard Classification for Software Anomalies): unreleased retention of finite OS, runtime, or storage resources across completed, failed, or cancelled operations, degrading capacity over time. In zed-kask it grounds deterministic child-process teardown in job_cancel, temporary-clip cleanup in educt_render_edl, cancellation in corpus_clear_index, and scoped GPUI Task ownership. The nameable violation: detaching a background task, subprocess, open handle, or scratch artifact without a drop guard, cancellation hook, or bounded lifetime.",
         constituents: &["memory management", "operating systems", "software_defect"],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); ISO/IEC 25010:2011, Systems and software engineering — SQuaRE — resource utilization; IEEE Std 1044-2009, IEEE Standard Classification for Software Anomalies",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); ISO/IEC 25010:2011, Systems and software engineering — SQuaRE — resource utilization; IEEE Std 1044-2009, IEEE Standard Classification for Software Anomalies",
     },
     DerivedConcept {
         term: "software_defect",
@@ -2462,7 +2455,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "fault tolerance",
             "scientific_debugging",
         ],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); Avizienis, Laprie, Randell & Landwehr, 'Basic Concepts and Taxonomy of Dependable and Secure Computing', IEEE TDSC 1(1):11-33 (2004), doi:10.1109/TDSC.2004.2; IEEE Std 1044-2009",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); Avizienis, Laprie, Randell & Landwehr, 'Basic Concepts and Taxonomy of Dependable and Secure Computing', IEEE TDSC 1(1):11-33 (2004), doi:10.1109/TDSC.2004.2; IEEE Std 1044-2009",
     },
     DerivedConcept {
         term: "coupling",
@@ -2474,7 +2467,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "separation of concerns",
             "software architecture",
         ],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); Stevens, Myers & Constantine, 'Structured Design', IBM Systems Journal 13(2):115-139 (1974), doi:10.1147/sj.132.0115; Ousterhout, A Philosophy of Software Design (2018)",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); Stevens, Myers & Constantine, 'Structured Design', IBM Systems Journal 13(2):115-139 (1974), doi:10.1147/sj.132.0115; Ousterhout, A Philosophy of Software Design (2018)",
     },
     DerivedConcept {
         term: "idempotency",
@@ -2482,7 +2475,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "the property of an operation whereby applying the same logical request once or multiple times yields the identical persistent state and side-effect boundary",
         definition: "Roy T. Fielding, Mark Nottingham & Julian Reschke, RFC 9110 §9.2.2 (Idempotent Methods, 2022) and Pat Helland, 'Idempotence Is Not a Medical Condition', ACM Queue 10(4) (2012), doi:10.1145/2187671.2187677: under retries, timeouts, and at-least-once tool or message delivery, operations keyed by stable identity or replay token converge to one durable effect and return the original receipt on identical retry while refusing conflicting payloads under the same key. In zed-kask it grounds idempotency_key on kanban_board_create, kanban_task_create, kanban_task_claim_next, and kanban_goal_create, experiment_key/variant_key replay semantics, and gallery album membership tools. The nameable violation: a retried request creating duplicate records or double-claiming tasks, or silently mutating an existing record when a different payload reuses a replay key.",
         constituents: &["http", "distributed systems", "transaction processing"],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); Fielding, Nottingham & Reschke, RFC 9110 §9.2.2: Idempotent Methods (2022); Helland, 'Idempotence Is Not a Medical Condition', ACM Queue 10(4) (2012), doi:10.1145/2187671.2187677",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); Fielding, Nottingham & Reschke, RFC 9110 §9.2.2: Idempotent Methods (2022); Helland, 'Idempotence Is Not a Medical Condition', ACM Queue 10(4) (2012), doi:10.1145/2187671.2187677",
     },
     DerivedConcept {
         term: "atomicity",
@@ -2494,7 +2487,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "concurrency control",
             "fault tolerance",
         ],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); Haerder & Reuter, 'Principles of Transaction-Oriented Database Recovery', ACM Computing Surveys 15(4):287-317 (1983), doi:10.1145/289.291",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); Haerder & Reuter, 'Principles of Transaction-Oriented Database Recovery', ACM Computing Surveys 15(4):287-317 (1983), doi:10.1145/289.291",
     },
     DerivedConcept {
         term: "database_migration",
@@ -2502,7 +2495,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         identity: "a versioned, ordered, invariant-preserving transformation of persistent database schema and existing row representations across software releases",
         definition: "Scott W. Ambler & Pramod J. Sadalage, Refactoring Databases: Evolutionary Database Design (Addison-Wesley, 2006): schema and data transitions are managed as explicit, monotonically versioned steps that preserve stored data semantics, verify target invariants, and fail closed on unknown or corrupted versions. In zed-kask it grounds hkask-storage SQLCipher schema evolution, h_mem ontology column migrations, and versioned store initialization across curator, kanban, media, and experimentation databases. The nameable violation: mutating persistent schema in place without a recorded version step, silently discarding or misinterpreting existing rows during upgrade, or opening a newer incompatible schema version unchecked.",
         constituents: &["database schema", "relational database", "database systems"],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); Ambler & Sadalage, Refactoring Databases: Evolutionary Database Design (Addison-Wesley, 2006)",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); Ambler & Sadalage, Refactoring Databases: Evolutionary Database Design (Addison-Wesley, 2006)",
     },
     DerivedConcept {
         term: "text_chunking",
@@ -2515,7 +2508,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "embedding",
             "document",
         ],
-        authority: "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion); Lewis et al., 'Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks', NeurIPS 2020, arXiv:2005.11401; Salton, Wong & Yang, 'A Vector Space Model for Automatic Indexing', CACM 18(11):613-620 (1975)",
+        authority: "operator ruling 2026-11-18 (Phase B Kask audit term promotion); Lewis et al., 'Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks', NeurIPS 2020, arXiv:2005.11401; Salton, Wong & Yang, 'A Vector Space Model for Automatic Indexing', CACM 18(11):613-620 (1975)",
     },
     DerivedConcept {
         term: "literary_composition",
@@ -3497,7 +3490,7 @@ fn find_derived_by_normalized(
 /// alphanumerics only, separators and case folded away. The registry's own
 /// namespace prefix is accepted, so a namespace-qualified query
 /// (`derived:net_margin`) resolves exactly like the bare term instead of
-/// falling through to the coarse upper fallback rung.
+/// returning no match.
 ///
 /// Returns the concept paired with how it matched: `ExactName` when the term
 /// field matched, `ExactAlias` when an alias matched.
@@ -3513,7 +3506,7 @@ pub fn resolve_derived_with_match_type(
 /// alphanumerics only, separators and case folded away. The registry's own
 /// namespace prefix is accepted, so a namespace-qualified query
 /// (`derived:net_margin`) resolves exactly like the bare term instead of
-/// falling through to the coarse upper fallback rung.
+/// returning no match.
 ///
 /// Backward-compatible wrapper over [`resolve_derived_with_match_type`] that
 /// discards match provenance.
@@ -3670,11 +3663,9 @@ mod tests {
             assert_eq!(concept.term, expected_term);
             assert!(concept.authority.contains("2026-12-14"));
             for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.match_type,
-                    crate::published::MatchType::UpperFallback,
-                    "constituent {constituent:?} fell to coarse upper fallback: {resolved:?}"
+                assert!(
+                    crate::term_resolution::resolve_term(constituent).is_some(),
+                    "constituent {constituent:?} must resolve to an actual concept"
                 );
             }
         }
@@ -3692,11 +3683,9 @@ mod tests {
             assert_eq!(concept.term, "characterization_test");
             assert!(concept.authority.contains("2026-12-04"));
             for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.match_type,
-                    crate::published::MatchType::UpperFallback,
-                    "constituent {constituent:?} fell to coarse upper fallback: {resolved:?}"
+                assert!(
+                    crate::term_resolution::resolve_term(constituent).is_some(),
+                    "constituent {constituent:?} must resolve to an actual concept"
                 );
             }
         }
@@ -3765,7 +3754,7 @@ mod tests {
     }
 
     /// expect: [P5] The registry accepts its own namespace-qualified form.
-    /// A `derived:` prefix must not fall through to the coarse upper fallback rung.
+    /// A `derived:` prefix must resolve directly.
     #[test]
     fn namespace_prefixed_terms_resolve() {
         for prefixed in [
@@ -3883,7 +3872,7 @@ mod tests {
     }
 
     /// expect: skill reference models resolve to the operator-named source,
-    /// not the coarse upper fallback anchor.
+    /// through actual published or derived matches.
     #[test]
     fn forecasting_skill_reference_models_resolve_with_authority() {
         for (term, marker) in [
@@ -4055,14 +4044,14 @@ mod tests {
             ("software design", "cso:software_design"),
             ("software component", "cso:software_component"),
         ] {
-            let resolved = crate::term_resolution::resolve_term(constituent);
+            let resolved = crate::term_resolution::expect_resolution(constituent);
             assert_eq!(resolved.concept, concept, "{constituent}: {resolved:?}");
         }
     }
 
     /// expect: [P5] The 2026-10-19 embedding/ANN ruling resolves both terms
     /// as derived concepts citing their verified primary authorities, and
-    /// every constituent resolves above the coarse upper fallback anchor (a derived
+    /// every constituent resolves to an actual published or derived concept (a derived
     /// entry never fabricates a constituent anchor).
     #[test]
     fn embedding_and_ann_rulings_resolve_with_published_authority() {
@@ -4118,10 +4107,10 @@ mod tests {
                 .contains("bounded-recall"),
             "the ANN definition names the approximate-is-not-exact violation"
         );
-        // Constituents resolve through the ladder themselves — above the
-        // coarse upper fallback anchor. (`index` is deliberately NOT a constituent:
-        // the only remaining `index` sense is SUMO's financial benchmark,
-        // the FIBO data-structure sense having left the ladder.)
+        // Constituents resolve through the ladder themselves to these actual
+        // concepts. (`index` is deliberately NOT a constituent: the only
+        // remaining `index` sense is SUMO's financial benchmark, the FIBO
+        // data-structure sense having left the ladder.)
         for (constituent, expected_concept) in [
             ("vector space model", "cso:vector_space_model"),
             ("neural network", "cso:neural_network"),
@@ -4131,15 +4120,10 @@ mod tests {
             ("metric space", "cso:metric_space"),
             ("embedding", "embedding"),
         ] {
-            let resolved = crate::term_resolution::resolve_term(constituent);
+            let resolved = crate::term_resolution::expect_resolution(constituent);
             assert_eq!(
                 resolved.concept, expected_concept,
                 "{constituent}: {resolved:?}"
-            );
-            assert_ne!(
-                resolved.match_type,
-                crate::published::MatchType::UpperFallback,
-                "{constituent} must resolve above the coarse upper fallback anchor"
             );
         }
     }
@@ -4214,7 +4198,7 @@ mod tests {
     }
 
     /// expect: [P5] The 2026-12-21 measurement rulings resolve with authority
-    /// and with every constituent anchored above the coarse upper fallback rung.
+    /// and with every constituent anchored to an actual published or derived concept.
     #[test]
     fn measurement_rulings_resolve_with_authority() {
         for (query, expected_term, authority_marker) in [
@@ -4241,7 +4225,7 @@ mod tests {
             assert!(!concept.identity.is_empty());
             assert!(!concept.definition.is_empty());
 
-            let resolved = crate::term_resolution::resolve_term(query);
+            let resolved = crate::term_resolution::expect_resolution(query);
             assert_eq!(resolved.tier, "derived", "{query}: {resolved:?}");
             assert_eq!(resolved.concept, expected_term, "{query}: {resolved:?}");
         }
@@ -4263,15 +4247,10 @@ mod tests {
             ("experimental design", "experimental_design"),
             ("language model", "cso:language_model"),
         ] {
-            let resolved = crate::term_resolution::resolve_term(constituent);
+            let resolved = crate::term_resolution::expect_resolution(constituent);
             assert_eq!(
                 resolved.concept, expected_concept,
                 "{constituent}: {resolved:?}"
-            );
-            assert_ne!(
-                resolved.match_type,
-                crate::published::MatchType::UpperFallback,
-                "{constituent} must resolve above the coarse upper fallback anchor"
             );
         }
     }
@@ -4291,7 +4270,7 @@ mod tests {
     }
 
     #[test]
-    fn listening_research_derived_concepts_resolve_above_upper_fallback_with_authority() {
+    fn listening_research_derived_concepts_resolve_with_authority() {
         for (query, expected_term) in [
             ("listening post", "listening_post"),
             ("trusted source", "trusted_source"),
@@ -4302,18 +4281,17 @@ mod tests {
             assert_eq!(concept.term, expected_term);
             assert!(!concept.authority.is_empty());
             for constituent in concept.constituents {
-                assert_ne!(
-                    crate::term_resolution::resolve_term(constituent).match_type,
-                    crate::published::MatchType::UpperFallback,
-                    "{expected_term} constituent {constituent} must resolve above the upper fallback"
+                assert!(
+                    crate::term_resolution::resolve_term(constituent).is_some(),
+                    "{expected_term} constituent {constituent} must resolve to an actual concept"
                 );
             }
         }
     }
 
     /// expect: [P5] The Cohort 1 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_1_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4359,8 +4337,8 @@ mod tests {
     }
 
     /// expect: [P5] The compaction-pipeline census rulings (2026-10-18)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn compaction_pipeline_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4401,8 +4379,8 @@ mod tests {
     }
 
     /// expect: [P5] The Cohort 2 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_2_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4440,8 +4418,8 @@ mod tests {
     }
 
     /// expect: [P5] The Cohort 3 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_3_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4507,8 +4485,8 @@ mod tests {
     }
 
     /// expect: [P5] The Cohort 4 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_4_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4576,8 +4554,8 @@ mod tests {
     }
 
     /// expect: [P5] The Cohort 5 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_5_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4634,8 +4612,8 @@ mod tests {
     }
 
     /// expect: [P5] The Cohort 6 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_6_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4689,8 +4667,8 @@ mod tests {
     }
 
     /// expect: [P5] The Cohort 7 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_7_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4740,8 +4718,8 @@ mod tests {
     }
 
     /// expect: [P5] The Cohort 8 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_8_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4796,8 +4774,8 @@ mod tests {
     }
 
     /// expect: [P5] The Cohort 9 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_9_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4855,8 +4833,8 @@ mod tests {
     }
 
     /// expect: [P5] The Cohort 10 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_10_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4900,8 +4878,8 @@ mod tests {
     }
 
     /// expect: [P5] The Cohort 11 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_11_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4933,8 +4911,8 @@ mod tests {
     }
 
     /// expect: [P5] The Cohort 12 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_12_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -4966,8 +4944,8 @@ mod tests {
     }
 
     /// expect: [P5] The Cohort 13 skill-corpus audit rulings (2026-10-14)
-    /// resolve to their published authorities and never fall back to the
-    /// coarse upper fallback anchor.
+    /// resolve to their published authorities and never resolve without
+    /// an actual published or derived concept.
     #[test]
     fn cohort_13_audit_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -5034,7 +5012,7 @@ mod tests {
     }
 
     /// expect: [P5] The 2026-10-24 security-review rulings resolve both
-    /// coarse terms as derived concepts citing their published authorities,
+    /// broad terms as derived concepts citing their published authorities,
     /// and every constituent resolves through the ladder — a derived entry
     /// never fabricates a constituent anchor.
     #[test]
@@ -5074,7 +5052,7 @@ mod tests {
             resolve_derived("security vulnerability").is_some(),
             "security vulnerability resolves to the 2026-10-18 ruling"
         );
-        let resolved = crate::term_resolution::resolve_term("information security");
+        let resolved = crate::term_resolution::expect_resolution("information security");
         assert_eq!(
             resolved.concept, "cso:information_security",
             "information security resolves to the CSO domain supplement"
@@ -5106,17 +5084,17 @@ mod tests {
             );
         }
         // The constituents each resolve through the ladder — never fabricated.
-        let image = crate::term_resolution::resolve_term("image");
+        let image = crate::term_resolution::expect_resolution("image");
         assert_eq!(
             image.concept, "omc:Image",
             "image resolves to the OMC vocabulary the media server carries"
         );
-        let video = crate::term_resolution::resolve_term("video");
+        let video = crate::term_resolution::expect_resolution("video");
         assert_eq!(
             video.concept, "schema:video",
             "video resolves to the schema.org supplement"
         );
-        let restoration = crate::term_resolution::resolve_term("image restoration");
+        let restoration = crate::term_resolution::expect_resolution("image restoration");
         assert_eq!(
             restoration.concept, "cso:image_restoration",
             "image restoration resolves to the CSO domain supplement"
@@ -5206,7 +5184,7 @@ mod tests {
     /// expect: [P5] The 2026-11-07 LLM-editing operator ruling (the
     /// direct-model-edit audit remediation) resolves the domain term and
     /// its aliases to the derived concept citing its published authorities,
-    /// never the coarse upper fallback anchor.
+    /// with actual published or derived matches.
     #[test]
     fn llm_editing_ruling_resolves_with_authority() {
         for (term, marker) in [
@@ -5236,8 +5214,7 @@ mod tests {
     /// expect: [P5] The scenarios mcp-tool-review rulings (2026-11-13, SC-03)
     /// resolve on the derived rung with Tetlock & Gardner as authority:
     /// 'calibration curve' as an alias of forecast_calibration, and the
-    /// dragonfly-eye synthesis under its own entry — never the coarse upper fallback
-    /// anchor both carried before the ruling.
+    /// dragonfly-eye synthesis under its own entry, with actual derived matches.
     #[test]
     fn scenarios_review_rulings_resolve_with_authority() {
         for (term, expected_term, marker) in [
@@ -5355,21 +5332,15 @@ mod tests {
             ("web server", "cso:web_server"),
             ("store and forward", "cso:store_and_forward"),
         ] {
-            let resolved = crate::term_resolution::resolve_term(constituent);
+            let resolved = crate::term_resolution::expect_resolution(constituent);
             assert_eq!(resolved.concept, concept, "{constituent}: {resolved:?}");
-            assert_ne!(
-                resolved.match_type,
-                crate::published::MatchType::UpperFallback,
-                "{constituent} resolves above the coarse upper fallback anchor"
-            );
         }
     }
 
     /// expect: [P5, P8.3] The 2026-11-18 cybernetics ruling resolves the root
     /// discipline term and its aliases on the derived rung with Wiener, Ashby,
-    /// and Beer as published authorities — never returning to the coarse
-    /// upper fallback — and
-    /// every constituent resolves above the coarse upper fallback anchor.
+    /// and Beer as published authorities. Every constituent resolves to an
+    /// actual published or derived concept.
     #[test]
     fn cybernetics_ruling_resolves_with_published_authority() {
         for (term, marker) in [
@@ -5400,26 +5371,21 @@ mod tests {
             ("requisite_variety", "requisite_variety"),
             ("viable_system_model", "viable_system_model"),
         ] {
-            let resolved = crate::term_resolution::resolve_term(constituent);
+            let resolved = crate::term_resolution::expect_resolution(constituent);
             assert_eq!(
                 resolved.concept, expected_concept,
                 "{constituent}: {resolved:?}"
             );
-            assert_ne!(
-                resolved.match_type,
-                crate::published::MatchType::UpperFallback,
-                "{constituent} resolves above the coarse upper fallback anchor"
-            );
         }
     }
 
-    /// expect: [P5, P8.3] All 15 Phase B Kask audit §4.3 coarse-anchor
+    /// expect: [P5, P8.3] All 15 Phase B Kask audit §4.3 term
     /// promotions and their aliases resolve on the derived rung (via both
     /// `resolve_derived` and `term_resolution::resolve_term`) with the
     /// 2026-11-18 operator ruling and published primary sources, and every
-    /// constituent resolves without the coarse upper fallback.
+    /// constituent resolves to an actual concept.
     #[test]
-    fn phase_b_audit_coarse_anchor_promotions_resolve_with_authority_and_specific_constituents() {
+    fn phase_b_audit_term_promotions_resolve_with_authority_and_specific_constituents() {
         let cases: &[(&str, &[&str], &str)] = &[
             (
                 "threat_modeling",
@@ -5514,9 +5480,9 @@ mod tests {
                     "{candidate} must map to {expected_term}"
                 );
                 assert!(
-                    concept.authority.contains(
-                        "operator ruling 2026-11-18 (Phase B Kask audit coarse-anchor promotion)"
-                    ),
+                    concept
+                        .authority
+                        .contains("operator ruling 2026-11-18 (Phase B Kask audit term promotion)"),
                     "{candidate} authority missing 2026-11-18 ruling stamp: {}",
                     concept.authority
                 );
@@ -5530,7 +5496,7 @@ mod tests {
                     "{candidate} must carry non-empty identity and definition"
                 );
 
-                let resolved = crate::term_resolution::resolve_term(candidate);
+                let resolved = crate::term_resolution::expect_resolution(candidate);
                 assert_eq!(
                     (
                         resolved.tier.as_str(),
@@ -5555,11 +5521,9 @@ mod tests {
                 "{expected_term} must declare constituents"
             );
             for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.match_type,
-                    crate::published::MatchType::UpperFallback,
-                    "constituent {constituent:?} of {expected_term} fell to coarse upper fallback: {resolved:?}"
+                assert!(
+                    crate::term_resolution::resolve_term(constituent).is_some(),
+                    "constituent {constituent:?} of {expected_term} must resolve to an actual concept"
                 );
             }
         }
@@ -5568,7 +5532,7 @@ mod tests {
     fn assert_derived_cases_resolve(cases: &[(&str, &[&str])], authority: Option<&str>) {
         for (expected_term, candidates) in cases {
             for candidate in *candidates {
-                let resolved = crate::term_resolution::resolve_term(candidate);
+                let resolved = crate::term_resolution::expect_resolution(candidate);
                 assert_eq!(
                     (
                         resolved.tier.as_str(),
@@ -5587,18 +5551,16 @@ mod tests {
                 );
             }
             for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.match_type,
-                    crate::published::MatchType::UpperFallback,
-                    "constituent {constituent:?} of {expected_term} fell to core"
+                assert!(
+                    crate::term_resolution::resolve_term(constituent).is_some(),
+                    "constituent {constituent:?} of {expected_term} must resolve to an actual concept"
                 );
             }
         }
     }
 
     #[test]
-    fn co_composition_rulings_resolve_above_upper_fallback() {
+    fn co_composition_rulings_resolve_as_ruled() {
         let cases: &[(&str, &[&str])] = &[
             (
                 "literary_composition",
@@ -5618,7 +5580,7 @@ mod tests {
     }
 
     #[test]
-    fn fish_papers_derived_concepts_resolve_above_upper_fallback_with_authority() {
+    fn fish_papers_derived_concepts_resolve_with_authority() {
         let cases: &[(&str, &[&str])] = &[
             (
                 "commitment",
@@ -5659,7 +5621,7 @@ mod tests {
     }
 
     #[test]
-    fn git_nostr_derived_concepts_resolve_above_upper_fallback_with_authority() {
+    fn git_nostr_derived_concepts_resolve_with_authority() {
         let cases: &[(&str, &[&str])] = &[
             (
                 "repository_identity",
@@ -5682,7 +5644,7 @@ mod tests {
     }
 
     #[test]
-    fn logic_ruling_2026_11_30_resolves_above_upper_fallback_with_authority() {
+    fn logic_ruling_2026_11_30_resolves_with_authority() {
         let cases: &[(&str, &[&str])] = &[
             ("deductive_logic", &["deductive logic", "deduction"]),
             (
@@ -5698,7 +5660,7 @@ mod tests {
     }
 
     #[test]
-    fn lot_ruling_2026_12_16_resolves_above_upper_fallback_with_authority() {
+    fn lot_ruling_2026_12_16_resolves_with_authority() {
         let cases: &[(&str, &[&str])] = &[
             ("language_of_thought", &["language of thought", "mentalese"]),
             (
@@ -5743,7 +5705,7 @@ mod tests {
             ("explanation", "domain_supplement", "pko:Explanation"),
         ];
         for (term, expected_tier, expected_concept) in cases {
-            let resolved = crate::term_resolution::resolve_term(term);
+            let resolved = crate::term_resolution::expect_resolution(term);
             assert_eq!(
                 (resolved.tier.as_str(), resolved.concept.as_str()),
                 (*expected_tier, *expected_concept),
@@ -5753,7 +5715,7 @@ mod tests {
     }
 
     #[test]
-    fn patterns_ruling_2026_12_01_resolves_above_upper_fallback_with_authority() {
+    fn patterns_ruling_2026_12_01_resolves_with_authority() {
         let cases: &[(&str, &[&str])] = &[
             (
                 "phase_transition",
@@ -5809,7 +5771,7 @@ mod tests {
     }
 
     #[test]
-    fn batch2_protocol_derived_concepts_resolve_above_upper_fallback_with_authority() {
+    fn batch2_protocol_derived_concepts_resolve_with_authority() {
         let cases: &[(&str, &[&str])] = &[
             (
                 "cashu",
@@ -5841,7 +5803,7 @@ mod tests {
                 "{term}: {}",
                 concept.authority
             );
-            let resolved = crate::term_resolution::resolve_term(term);
+            let resolved = crate::term_resolution::expect_resolution(term);
             assert_eq!(
                 resolved.tier, "derived",
                 "{term} must resolve on the derived rung: {resolved:?}"
@@ -5851,10 +5813,10 @@ mod tests {
 
     /// The magic-number audit's term ruling (2026-12-04): the two concepts
     /// with a cited authority resolve on the derived rung; the generic
-    /// heuristic labels stay coarse rather than being privately canonicalized.
+    /// heuristic labels remain unmatched rather than being privately canonicalized.
     #[test]
     fn magic_number_audit_terms_resolve_as_ruled() {
-        let magic = crate::term_resolution::resolve_term("magic number");
+        let magic = crate::term_resolution::expect_resolution("magic number");
         assert_eq!(
             (
                 magic.tier.as_str(),
@@ -5868,7 +5830,7 @@ mod tests {
         assert!(magic_concept.authority.contains("Fowler"));
         assert!(magic_concept.authority.contains("2026-12-04"));
 
-        let ssot = crate::term_resolution::resolve_term("single source of truth");
+        let ssot = crate::term_resolution::expect_resolution("single source of truth");
         assert_eq!(
             (
                 ssot.tier.as_str(),
@@ -5880,19 +5842,18 @@ mod tests {
         );
 
         for term in ["hard coding", "cutoff", "fixed point"] {
-            let resolved = crate::term_resolution::resolve_term(term);
             assert_eq!(
-                resolved.match_type,
-                crate::published::MatchType::UpperFallback,
-                "{term} is an audit heuristic and must stay coarse, not privately canonicalized: {resolved:?}"
+                crate::term_resolution::resolve_term(term),
+                None,
+                "{term} is an audit heuristic and must not be privately canonicalized"
             );
         }
     }
 
     /// expect: [P5, P8.3] The 2026-12-06 Rust-skill anchor rulings resolve on
     /// the derived rung with their published authorities, every constituent
-    /// resolves without the coarse upper fallback, and the four methodological labels the
-    /// operator left coarse stay coarse.
+    /// resolves with actual published or derived matches, and the four methodological labels the
+    /// operator left unmatched remain unmatched.
     #[test]
     fn rust_skill_anchor_rulings_resolve_as_ruled() {
         let cases: &[(&str, &[&str], &str)] = &[
@@ -5953,7 +5914,7 @@ mod tests {
                     "{candidate} must carry non-empty identity and definition"
                 );
 
-                let resolved = crate::term_resolution::resolve_term(candidate);
+                let resolved = crate::term_resolution::expect_resolution(candidate);
                 assert_eq!(
                     (
                         resolved.tier.as_str(),
@@ -5978,11 +5939,9 @@ mod tests {
                 "{expected_term} must declare constituents"
             );
             for constituent in concept.constituents {
-                let resolved = crate::term_resolution::resolve_term(constituent);
-                assert_ne!(
-                    resolved.match_type,
-                    crate::published::MatchType::UpperFallback,
-                    "constituent {constituent:?} of {expected_term} fell to coarse upper fallback: {resolved:?}"
+                assert!(
+                    crate::term_resolution::resolve_term(constituent).is_some(),
+                    "constituent {constituent:?} of {expected_term} must resolve to an actual concept"
                 );
             }
         }
@@ -5993,19 +5952,17 @@ mod tests {
             "compile-every-example harness",
             "behavioral with/without eval",
         ] {
-            let resolved = crate::term_resolution::resolve_term(term);
             assert_eq!(
-                resolved.match_type,
-                crate::published::MatchType::UpperFallback,
-                "{term} has no published anchor and stays coarse by the 2026-12-06 ruling: {resolved:?}"
+                crate::term_resolution::resolve_term(term),
+                None,
+                "{term} has no published or derived match under the 2026-12-06 ruling"
             );
         }
     }
 
     /// expect: [P5] The 2026-12-10 operator ruling (the listen skill's anchor
     /// ruling, card 340197d4) resolves `thematic analysis` and its phase
-    /// aliases to the derived entry with its published authority — never
-    /// the coarse upper fallback anchor.
+    /// aliases to the derived entry with its published authority.
     #[test]
     fn thematic_analysis_ruling_resolves_with_published_authority() {
         let concept = resolve_derived("thematic analysis").expect("thematic analysis is defined");
@@ -6028,7 +5985,7 @@ mod tests {
         }
 
         for term in ["thematic analysis", "familiarization"] {
-            let resolved = crate::term_resolution::resolve_term(term);
+            let resolved = crate::term_resolution::expect_resolution(term);
             assert_eq!(
                 resolved.tier, "derived",
                 "{term} must resolve on the derived rung: {resolved:?}"

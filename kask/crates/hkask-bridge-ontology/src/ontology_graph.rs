@@ -45,14 +45,13 @@ pub enum TraversalStatus {
     Neighbors,
     PathFound,
     NoSupportedPath,
-    CoarseAnchor,
     InvalidQuery,
     BudgetExhausted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TraversalResult {
-    pub from: String,
+    pub from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
     pub status: TraversalStatus,
@@ -93,12 +92,10 @@ impl OntologyGraph {
         let mut edges = Vec::new();
         for concept in derived::DERIVED_CONCEPTS {
             for constituent in concept.constituents {
-                let resolved = resolve_term(constituent);
-                // All unmatched terms share the coarse upper fallback. Joining
-                // them as graph nodes would manufacture paths between them.
-                if resolved.match_type == published::MatchType::UpperFallback
-                    || resolved.concept == concept.term
-                {
+                let Some(resolved) = resolve_term(constituent) else {
+                    continue;
+                };
+                if resolved.concept == concept.term {
                     continue;
                 }
                 edges.push(RelationEdge {
@@ -138,9 +135,9 @@ impl OntologyGraph {
         max_hops: u8,
     ) -> TraversalResult {
         let from = resolve_term(from_term);
-        let to = to_term.map(resolve_term);
+        let to = to_term.and_then(resolve_term);
         let mut result = TraversalResult {
-            from: from.concept.clone(),
+            from: from.as_ref().map(|source| source.concept.clone()),
             to: to.as_ref().map(|target| target.concept.clone()),
             status: TraversalStatus::NoSupportedPath,
             edges: Vec::new(),
@@ -148,20 +145,25 @@ impl OntologyGraph {
             max_hops,
             note: None,
         };
-        if !(1..=MAX_HOPS).contains(&max_hops) || (to.is_none() && max_hops != 1) {
+        if !(1..=MAX_HOPS).contains(&max_hops) || (to_term.is_none() && max_hops != 1) {
             result.status = TraversalStatus::InvalidQuery;
             result.note = Some(format!(
                 "max_hops must be 1..={MAX_HOPS} for a path, and 1 for neighbors"
             ));
             return result;
         }
-        if from.match_type == published::MatchType::UpperFallback
-            || to
-                .as_ref()
-                .is_some_and(|target| target.match_type == published::MatchType::UpperFallback)
-        {
-            result.status = TraversalStatus::CoarseAnchor;
-            result.note = Some("The coarse upper fallback has no distinct concept identity for graph traversal; request a ruling instead of inferring an edge".to_string());
+        let Some(from) = from else {
+            result.note = Some(
+                "The source term did not resolve to a published or derived concept; no graph identity is available"
+                    .to_string(),
+            );
+            return result;
+        };
+        if to_term.is_some() && to.is_none() {
+            result.note = Some(
+                "The destination term did not resolve to a published or derived concept; no graph identity is available"
+                    .to_string(),
+            );
             return result;
         }
         let start = from.concept;
@@ -585,17 +587,34 @@ mod tests {
     }
 
     #[test]
-    fn upper_fallback_terms_never_connect_via_the_shared_fallback() {
+    fn unresolved_terms_have_no_graph_identity() {
         let path = graph().traverse("zephyr coefficient", Some("another unknown"), 2);
-        assert_eq!(path.status, TraversalStatus::CoarseAnchor);
+        assert_eq!(path.status, TraversalStatus::NoSupportedPath);
+        assert_eq!(path.from, None);
+        assert_eq!(path.to, None);
         assert!(path.edges.is_empty());
-        let neighbors = graph().traverse("net margin", None, 1);
-        assert!(
-            neighbors
-                .edges
-                .iter()
-                .all(|edge| edge.to != crate::sumo::ENTITY)
-        );
+        assert!(path.note.is_some());
+
+        let missing_destination = graph().traverse("net margin", Some("another unknown"), 2);
+        assert_eq!(missing_destination.status, TraversalStatus::NoSupportedPath);
+        assert_eq!(missing_destination.from.as_deref(), Some("net_margin"));
+        assert_eq!(missing_destination.to, None);
+        assert!(missing_destination.edges.is_empty());
+        assert!(missing_destination.note.is_some());
+
+        let missing_source = graph().traverse("zephyr coefficient", None, 1);
+        assert_eq!(missing_source.status, TraversalStatus::NoSupportedPath);
+        assert_eq!(missing_source.from, None);
+        assert!(missing_source.edges.is_empty());
+    }
+
+    #[test]
+    fn query_validation_uses_the_supplied_destination() {
+        let invalid_neighbors = graph().traverse("zephyr coefficient", None, 2);
+        assert_eq!(invalid_neighbors.status, TraversalStatus::InvalidQuery);
+
+        let unresolved_path = graph().traverse("net margin", Some("another unknown"), 2);
+        assert_eq!(unresolved_path.status, TraversalStatus::NoSupportedPath);
     }
 
     #[test]

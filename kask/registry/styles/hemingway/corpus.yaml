@@ -102,7 +102,7 @@ validation:
   # Maximum number of exemplar passages (prevents context overflow).
   exemplar_count_max: 7
 
-# ── Entity Declarations (5W1H Metadata Layer) ────────────────────────────────────
+# ── Entity Declarations (Style Metadata) ──────────────────────────────────────────
 # These entities drive tagging, salience scoring, and parametric retrieval.
 # Characters/places/events/concepts are matched against passage text via
 # case-insensitive substring matching. Methods are matched against computed

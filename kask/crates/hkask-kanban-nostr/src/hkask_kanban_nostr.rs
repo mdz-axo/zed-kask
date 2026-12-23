@@ -30,9 +30,6 @@ pub use hkask_ipc_wire::kanban_wire::{
     GEMBA_WALK_BOARD_NAME, KANBAN_BOARD_NAME_MAX_CHARS, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME,
     is_gemba_walk_board_name,
 };
-/// Deprecated compatibility alias for the canonical board name.
-#[deprecated(note = "use GEMBA_WALK_BOARD_NAME")]
-pub const ALGEDONIC_REVIEW_BOARD_NAME: &str = GEMBA_WALK_BOARD_NAME;
 
 /// Visibility policy for a Kanban board.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1002,12 +999,6 @@ mod tests {
             encode_board_event(&gated, &sample_policy()),
             Err(KanbanNostrError::ProtectedBoardRefused { .. })
         ));
-    }
-
-    #[allow(deprecated)]
-    #[test]
-    fn old_constant_name_aliases_the_canonical_value() {
-        assert_eq!(ALGEDONIC_REVIEW_BOARD_NAME, GEMBA_WALK_BOARD_NAME);
     }
 
     #[test]

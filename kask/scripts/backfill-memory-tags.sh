@@ -2,11 +2,11 @@
 # D1 offline memory repair: structurally backfill untagged h_mems.
 #
 # The write invariant (memory-system specification invariant 7) requires every
-# persisted h_mem to carry a 5W1H dimension, a dc_type and a dc_source. Rows
-# written before the floor landed are backfilled structurally here — no model
-# call, no content inference, no durable row deletion. Existing dimensions and
-# provenance are preserved; only missing structural fields are filled, using
-# the same shapes the current writers emit.
+# persisted h_mem to carry a dc_type and a dc_source. Rows written before the
+# floor landed are backfilled structurally here — no model call, no content
+# inference, no durable row deletion. Existing provenance and other ontology
+# metadata are preserved; only missing required type/source fields are filled,
+# using the same shapes the current writers emit.
 #
 # The retired `memory_links` table is dropped only with the explicit
 # `--drop-memory-links` flag. Nothing is deleted by default.
@@ -33,7 +33,7 @@ CURATOR_DB="${HKASK_CURATOR_DB:-$DATA_DIR/agents/curator/curator.db}"
 PRIVATE_DB="${HKASK_CURATOR_PRIVATE_DB:-$DATA_DIR/agents/curator/curator-private.db}"
 KANBAN_DB="${HKASK_KANBAN_DB:-$DATA_DIR/mcp/kata-kanban/kanban.db}"
 
-UNTAGGED="NOT (json_valid(ontology) AND json_type(ontology, '\$.dimensions') IS 'array' AND COALESCE(json_array_length(ontology, '\$.dimensions'), 0) > 0 AND COALESCE(length(json_extract(ontology, '\$.dc_type')), 0) > 0 AND COALESCE(length(json_extract(ontology, '\$.dc_source')), 0) > 0)"
+UNTAGGED="NOT (json_valid(ontology) AND COALESCE(length(json_extract(ontology, '\$.dc_type')), 0) > 0 AND COALESCE(length(json_extract(ontology, '\$.dc_source')), 0) > 0)"
 
 command -v sqlcipher >/dev/null 2>&1 || {
     echo "sqlcipher is required" >&2
@@ -168,7 +168,7 @@ backup_db "$KANBAN_DB" kanban.db
 # Shared structural expressions: preserve a valid existing value, otherwise
 # fill the field with the current writer's shape.
 BASE="CASE WHEN json_valid(ontology) AND json_type(ontology) = 'object' THEN ontology ELSE '{}' END"
-DIMS_PRESENT="json_valid(ontology) AND json_type(ontology, '\$.dimensions') = 'array' AND COALESCE(json_array_length(ontology, '\$.dimensions'), 0) > 0"
+
 TYPE_PRESENT="json_valid(ontology) AND COALESCE(length(json_extract(ontology, '\$.dc_type')), 0) > 0"
 SOURCE_PRESENT="json_valid(ontology) AND COALESCE(length(json_extract(ontology, '\$.dc_source')), 0) > 0"
 
@@ -182,7 +182,6 @@ BEGIN IMMEDIATE;
 
 UPDATE hmems SET ontology = json_set(
     $BASE,
-    '\$.dimensions', CASE WHEN $DIMS_PRESENT THEN json(json_extract(ontology, '\$.dimensions')) ELSE json('["how","when"]') END,
     '\$.dc_type', CASE WHEN $TYPE_PRESENT THEN json_extract(ontology, '\$.dc_type') ELSE 'pko:StepExecution' END,
     '\$.dc_source', CASE WHEN $SOURCE_PRESENT THEN json_extract(ontology, '\$.dc_source') ELSE 'curator-mcp:distillation' END,
     '\$.pko_procedure', 'distillation',
@@ -191,21 +190,18 @@ UPDATE hmems SET ontology = json_set(
 
 UPDATE hmems SET ontology = json_set(
     $BASE,
-    '\$.dimensions', CASE WHEN $DIMS_PRESENT THEN json(json_extract(ontology, '\$.dimensions')) ELSE json('["what"]') END,
     '\$.dc_type', CASE WHEN $TYPE_PRESENT THEN json_extract(ontology, '\$.dc_type') ELSE 'SEPIO:0000001' END,
     '\$.dc_source', CASE WHEN $SOURCE_PRESENT THEN json_extract(ontology, '\$.dc_source') ELSE 'curator-mcp:skill-use-issue:' || substr(entity, length('skill_use_issue:') + 1) END
 ) WHERE entity LIKE 'skill_use_issue:%' AND $UNTAGGED;
 
 UPDATE hmems SET ontology = json_set(
     $BASE,
-    '\$.dimensions', CASE WHEN $DIMS_PRESENT THEN json(json_extract(ontology, '\$.dimensions')) ELSE json('["what","when"]') END,
     '\$.dc_type', CASE WHEN $TYPE_PRESENT THEN json_extract(ontology, '\$.dc_type') ELSE 'dcmitype:Dataset' END,
     '\$.dc_source', CASE WHEN $SOURCE_PRESENT THEN json_extract(ontology, '\$.dc_source') ELSE 'kask-bridge:goal-projection' END
 ) WHERE entity LIKE 'curator:goal:%' AND $UNTAGGED;
 
 UPDATE hmems SET ontology = json_set(
     $BASE,
-    '\$.dimensions', CASE WHEN $DIMS_PRESENT THEN json(json_extract(ontology, '\$.dimensions')) ELSE json('["what"]') END,
     '\$.dc_type', CASE WHEN $TYPE_PRESENT THEN json_extract(ontology, '\$.dc_type') ELSE 'SEPIO:0000001' END,
     '\$.dc_source', CASE
         WHEN $SOURCE_PRESENT THEN json_extract(ontology, '\$.dc_source')
@@ -219,7 +215,6 @@ UPDATE hmems SET ontology = json_set(
 
 UPDATE hmems SET ontology = json_set(
     $BASE,
-    '\$.dimensions', CASE WHEN $DIMS_PRESENT THEN json(json_extract(ontology, '\$.dimensions')) ELSE json('["what"]') END,
     '\$.dc_type', CASE WHEN $TYPE_PRESENT THEN json_extract(ontology, '\$.dc_type') ELSE 'SEPIO:0000001' END,
     '\$.dc_source', CASE WHEN $SOURCE_PRESENT THEN json_extract(ontology, '\$.dc_source') ELSE 'curator:backfill:d1' END
 ) WHERE entity LIKE 'curator:%'
@@ -240,7 +235,6 @@ if [ -f "$KANBAN_DB" ]; then
 BEGIN IMMEDIATE;
 UPDATE hmems SET ontology = json_set(
     $BASE,
-    '\$.dimensions', CASE WHEN $DIMS_PRESENT THEN json(json_extract(ontology, '\$.dimensions')) ELSE json('["how","when"]') END,
     '\$.dc_type', CASE WHEN $TYPE_PRESENT THEN json_extract(ontology, '\$.dc_type') ELSE 'pko:StepExecution' END,
     '\$.dc_source', CASE WHEN $SOURCE_PRESENT THEN json_extract(ontology, '\$.dc_source') ELSE 'kanban:changes-counter' END,
     '\$.pko_procedure', 'kanban',

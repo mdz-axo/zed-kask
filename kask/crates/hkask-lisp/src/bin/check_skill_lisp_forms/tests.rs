@@ -80,13 +80,12 @@ fn alist_key_lint_flags_mixed_keys_only() {
     );
 }
 
-/// The `PS-1` modifier values are stated in prose in the skill body and in
-/// three companion templates. That prose drifted once already (domain +0.10 /
-/// SUMO +0.05 / unanchored -0.15 survived a gate edit to +0.05 / +0.03 /
-/// -0.10), so the documented values are pinned to the *gate's own* values
-/// rather than to literals: each modifier is derived by evaluating the live
-/// form with exactly one flag set, and the prose must contain the derived
-/// spelling. A gate edit that is not carried into the prose fails here.
+/// The three positive `PS-1` modifier values are stated in prose in the skill
+/// body and in three companion templates. The documented values are pinned to
+/// the *gate's own* values rather than to literals: each modifier is derived by
+/// evaluating the live form with exactly one flag set, and the prose must
+/// contain the derived spelling. A gate edit not carried into the prose fails
+/// here.
 #[test]
 fn pragmatic_semantics_modifier_prose_matches_the_ps1_gate() {
     let gate = skill_candidate("pragmatic-semantics", "domain_anchored");
@@ -99,8 +98,7 @@ fn pragmatic_semantics_modifier_prose_matches_the_ps1_gate() {
             "provenance": "runtime",
             "domain_anchored": false,
             "sumo_anchored": false,
-            "spec_checked": false,
-            "unanchored": false
+            "spec_checked": false
         });
         env[flag] = json!(true);
         eval_sandboxed(&gate, &env)
@@ -122,8 +120,7 @@ fn pragmatic_semantics_modifier_prose_matches_the_ps1_gate() {
             "provenance": "runtime",
             "domain_anchored": true,
             "sumo_anchored": false,
-            "spec_checked": false,
-            "unanchored": false
+            "spec_checked": false
         }),
     )
     .expect("mutated PS-1 evaluates")
@@ -134,21 +131,15 @@ fn pragmatic_semantics_modifier_prose_matches_the_ps1_gate() {
     let domain = derive("domain_anchored");
     let sumo = derive("sumo_anchored");
     let spec = derive("spec_checked");
-    let unanchored = derive("unanchored");
     assert_ne!(
         mutated_domain, domain,
         "the control must be discriminating: a mutated gate must derive a different modifier"
     );
 
-    // The positive modifiers are the ones that drifted; the unanchored
-    // penalty is checked on its magnitude because the templates use the
-    // typographic minus (U+2212) and the skill body the ASCII hyphen.
     let positive = |value: f64| format!("+{value:.2}");
     let domain_text = positive(domain);
     let sumo_text = positive(sumo);
     let spec_text = positive(spec);
-    assert!(unanchored < 0.0, "the unanchored modifier is a penalty");
-    let unanchored_magnitude = format!("{:.2}", unanchored.abs());
 
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let read = |relative: &str| {
@@ -160,9 +151,8 @@ fn pragmatic_semantics_modifier_prose_matches_the_ps1_gate() {
     let body = read(".agents/skills/pragmatic-semantics/SKILL.md");
     // The carrier names the flag as the gate's env key does (`domain_anchored`),
     // so a flag rename must be carried into both the gate and this spelling.
-    let expected_constraint_line = format!(
-        "domain_anchored {domain_text}, SUMO {sumo_text}, spec_checked {spec_text}, unanchored -{unanchored_magnitude}"
-    );
+    let expected_constraint_line =
+        format!("domain_anchored {domain_text}, SUMO {sumo_text}, spec_checked {spec_text})");
     assert!(
         body.contains(&expected_constraint_line),
         "SKILL.md must state the gate's own modifiers ({expected_constraint_line}); \
@@ -200,7 +190,9 @@ fn pragmatic_semantics_modifier_prose_matches_the_ps1_gate() {
         "semantics-classify-statement.j2 must carry the gate's domain modifier ({domain_text})"
     );
     assert!(
-        classify.contains(&format!("| **SUMO** (upper ontology) | {sumo_text} |")),
+        classify.contains(&format!(
+            "| **SUMO** (upper rung, legitimate concept match) | {sumo_text} |"
+        )),
         "semantics-classify-statement.j2 must carry the gate's SUMO modifier ({sumo_text})"
     );
 }

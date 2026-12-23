@@ -52,8 +52,6 @@ pub enum ExpertiseMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PassageTaggingRequest {
     passages: Vec<Passage>,
-    model_dimensions: Vec<String>,
-    server_dimensions: Vec<String>,
     expertise_mode: ExpertiseMode,
 }
 
@@ -62,8 +60,6 @@ impl PassageTaggingRequest {
     /// before any model call.
     pub fn new(
         passages: Vec<Passage>,
-        model_dimensions: Vec<impl Into<String>>,
-        server_dimensions: Vec<impl Into<String>>,
         expertise_mode: ExpertiseMode,
     ) -> Result<Self, PassageTaggingError> {
         if passages.is_empty() {
@@ -87,25 +83,8 @@ impl PassageTaggingRequest {
                 )));
             }
         }
-        let model_dimensions = normalized_unique(model_dimensions, "model dimensions")?;
-        if model_dimensions.is_empty() {
-            return Err(PassageTaggingError::InvalidRequest(
-                "at least one model dimension is required".to_string(),
-            ));
-        }
-        let server_dimensions = normalized_unique(server_dimensions, "server dimensions")?;
-        if model_dimensions
-            .iter()
-            .any(|dimension| server_dimensions.contains(dimension))
-        {
-            return Err(PassageTaggingError::InvalidRequest(
-                "model and server dimensions must be disjoint".to_string(),
-            ));
-        }
         Ok(Self {
             passages,
-            model_dimensions,
-            server_dimensions,
             expertise_mode,
         })
     }
@@ -123,7 +102,6 @@ impl PassageTaggingRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PassageTag {
     pub correlation_id: String,
-    pub dimensions: Vec<String>,
     pub candidate_terms: Vec<String>,
     pub expertise: Option<ExpertiseLevel>,
 }
@@ -274,8 +252,6 @@ fn render_tag_prompt(
 ) -> Result<String, PassageTaggingError> {
     let context = serde_json::json!({
         "passages": request.passages,
-        "model_dimensions": request.model_dimensions,
-        "server_dimensions": request.server_dimensions,
         "expertise_mode": request.expertise_mode,
     });
     let rendered = template
@@ -289,9 +265,9 @@ fn render_tag_prompt(
 }
 
 #[derive(Debug, Deserialize)]
-struct WireTag(String, Vec<String>, Vec<String>, Option<String>);
+struct WireTag(String, Vec<String>, Option<String>);
 
-/// Validate and correlate one model response. The outer array and four-field
+/// Validate and correlate one model response. The outer array and three-field
 /// tuple are mandatory; singleton objects and positional compatibility are not
 /// accepted.
 pub fn parse_tagging_response(
@@ -301,7 +277,7 @@ pub fn parse_tagging_response(
     let extracted = hkask_types::json_extract::extract_json_from_response(response);
     let wire: Vec<WireTag> = serde_json::from_str(&extracted).map_err(|error| {
         PassageTaggingError::InvalidResponse(format!(
-            "expected an array of four-field tuples: {error}"
+            "expected an array of three-field tuples: {error}"
         ))
     })?;
     if wire.len() != request.passages.len() {
@@ -318,7 +294,7 @@ pub fn parse_tagging_response(
         .map(|passage| passage.correlation_id.as_str())
         .collect();
     let mut correlated = HashMap::with_capacity(wire.len());
-    for WireTag(correlation_id, dimensions, candidate_terms, expertise) in wire {
+    for WireTag(correlation_id, candidate_terms, expertise) in wire {
         if !expected.contains(correlation_id.as_str()) {
             return Err(PassageTaggingError::InvalidResponse(format!(
                 "unknown correlation ID '{correlation_id}'"
@@ -329,14 +305,12 @@ pub fn parse_tagging_response(
                 "duplicate correlation ID '{correlation_id}'"
             )));
         }
-        let dimensions = validate_dimensions(dimensions, &request.model_dimensions)?;
         let candidate_terms = validate_candidate_terms(candidate_terms)?;
         let expertise = validate_expertise(expertise, request.expertise_mode)?;
         correlated.insert(
             correlation_id.clone(),
             PassageTag {
                 correlation_id,
-                dimensions,
                 candidate_terms,
                 expertise,
             },
@@ -369,50 +343,6 @@ fn validate_correlation_id(id: &str) -> Result<(), PassageTaggingError> {
         )));
     }
     Ok(())
-}
-
-fn normalized_unique(
-    values: Vec<impl Into<String>>,
-    field: &str,
-) -> Result<Vec<String>, PassageTaggingError> {
-    let values: Vec<String> = values
-        .into_iter()
-        .map(Into::into)
-        .map(|value| value.trim().to_string())
-        .collect();
-    if values.iter().any(String::is_empty) {
-        return Err(PassageTaggingError::InvalidRequest(format!(
-            "{field} contain a blank value"
-        )));
-    }
-    let unique: HashSet<&str> = values.iter().map(String::as_str).collect();
-    if unique.len() != values.len() {
-        return Err(PassageTaggingError::InvalidRequest(format!(
-            "{field} contain duplicates"
-        )));
-    }
-    Ok(values)
-}
-
-fn validate_dimensions(
-    dimensions: Vec<String>,
-    allowlist: &[String],
-) -> Result<Vec<String>, PassageTaggingError> {
-    let dimensions: Vec<String> = dimensions
-        .into_iter()
-        .map(|value| value.trim().to_string())
-        .collect();
-    let unique: HashSet<&str> = dimensions.iter().map(String::as_str).collect();
-    if unique.len() != dimensions.len()
-        || dimensions
-            .iter()
-            .any(|dimension| !allowlist.contains(dimension))
-    {
-        return Err(PassageTaggingError::InvalidResponse(
-            "dimensions must be unique members of the requested allowlist".to_string(),
-        ));
-    }
-    Ok(dimensions)
 }
 
 fn validate_candidate_terms(
@@ -465,8 +395,6 @@ mod tests {
                 Passage::new("p0", "first passage"),
                 Passage::new("p1", "second passage"),
             ],
-            vec!["what", "why"],
-            vec!["how"],
             mode,
         )
         .expect("valid request")
@@ -480,7 +408,7 @@ mod tests {
     #[test]
     fn reordered_results_correlate_by_exact_id() {
         let request = request(ExpertiseMode::ServerDerived);
-        let response = r#"[["p1",["what"],["second","passage","result"],null],["p0",["why"],["first","passage","result"],null]]"#;
+        let response = r#"[["p1",["second","passage","result"],null],["p0",["first","passage","result"],null]]"#;
         let tags = parse_tagging_response(&request, response).expect("response correlates");
         assert_eq!(
             tags.iter()
@@ -496,9 +424,9 @@ mod tests {
     fn exact_id_set_and_tuple_shape_are_mandatory() {
         let request = request(ExpertiseMode::ServerDerived);
         for response in [
-            r#"[["p0",[],["a","b","c"],null],["invented",[],["a","b","c"],null]]"#,
-            r#"[["p0",[],["a","b","c"],null],["p0",[],["a","b","c"],null]]"#,
-            r#"[["p0",[],["a","b","c"],null]]"#,
+            r#"[["p0",["a","b","c"],null],["invented",["a","b","c"],null]]"#,
+            r#"[["p0",["a","b","c"],null],["p0",["a","b","c"],null]]"#,
+            r#"[["p0",["a","b","c"],null]]"#,
             r#"{"correlation_id":"p0"}"#,
             r#"[[[],["a","b","c"],null],[[],["a","b","c"],null]]"#,
         ] {
@@ -510,26 +438,19 @@ mod tests {
     }
 
     #[test]
-    fn dimensions_candidates_and_expertise_obey_request_policy() {
+    fn candidate_terms_and_expertise_obey_request_policy() {
         let server = request(ExpertiseMode::ServerDerived);
         assert!(
             parse_tagging_response(
                 &server,
-                r#"[["p0",["who"],["a","b","c"],null],["p1",[],["d","e","f"],null]]"#
+                r#"[["p0",["a","b"],null],["p1",["d","e","f"],null]]"#
             )
             .is_err()
         );
         assert!(
             parse_tagging_response(
                 &server,
-                r#"[["p0",[],["a","b"],null],["p1",[],["d","e","f"],null]]"#
-            )
-            .is_err()
-        );
-        assert!(
-            parse_tagging_response(
-                &server,
-                r#"[["p0",[],["a","b","c"],"analyst"],["p1",[],["d","e","f"],null]]"#
+                r#"[["p0",["a","b","c"],"analyst"],["p1",["d","e","f"],null]]"#
             )
             .is_err()
         );
@@ -537,14 +458,14 @@ mod tests {
         let model = request(ExpertiseMode::ModelAssigned);
         let tags = parse_tagging_response(
             &model,
-            r#"[["p0",[],["a","b","c"],"researcher"],["p1",[],["d","e","f"],"analyst"]]"#,
+            r#"[["p0",["a","b","c"],"researcher"],["p1",["d","e","f"],"analyst"]]"#,
         )
         .expect("valid model expertise");
         assert_eq!(tags[0].expertise, Some(ExpertiseLevel::Researcher));
         assert!(
             parse_tagging_response(
                 &model,
-                r#"[["p0",[],["a","b","c"],null],["p1",[],["d","e","f"],"analyst"]]"#
+                r#"[["p0",["a","b","c"],null],["p1",["d","e","f"],"analyst"]]"#
             )
             .is_err()
         );
@@ -654,8 +575,6 @@ mod tests {
                 Passage::new("chunk-0", "first delegation chunk"),
                 Passage::new("chunk-1", "second delegation chunk"),
             ],
-            vec!["what", "why"],
-            vec!["how"],
             ExpertiseMode::ModelAssigned,
         )
         .expect("valid request");

@@ -33,7 +33,6 @@ use hkask_ipc_wire::kanban_wire::{
     is_gemba_walk_board_name, is_legacy_algedonic_review_board_name,
 };
 use hkask_storage::{HMem, HMemError, HMemStore, TxnReads};
-use hkask_types::Dimension;
 use hkask_types::HMemOntology;
 use hkask_types::NotFound;
 use hkask_types::WebID;
@@ -374,7 +373,6 @@ impl KanbanService {
         let value = serde_json::to_value(board)
             .map_err(|error| KanbanError::Internal(format!("serialization failed: {error}")))?;
         let ontology = HMemOntology {
-            dimensions: vec![Dimension::How.as_str().to_string()],
             dc_type: hkask_bridge_ontology::pko::PROCEDURE.to_string(),
             dc_source: "kanban".to_string(),
             pko_procedure: Some(board.id.to_string()),

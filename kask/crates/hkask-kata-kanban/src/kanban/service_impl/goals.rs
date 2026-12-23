@@ -391,7 +391,6 @@ impl KanbanService {
         let value =
             serde_json::to_value(&goal).map_err(|e| KanbanError::Internal(e.to_string()))?;
         let ontology = hkask_types::HMemOntology {
-            dimensions: vec![hkask_types::Dimension::Why.as_str().into()],
             dc_type: hkask_bridge_ontology::pko::STEP.into(),
             dc_source: "kanban".into(),
             pko_procedure: Some(goal.id.to_string()),

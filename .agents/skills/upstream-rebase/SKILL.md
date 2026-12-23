@@ -361,8 +361,9 @@ parent.
 - **PKO / P-Plan**: the re-application is a `pko:Procedure`
   (specification → execution → verification). Each planned functional unit is
   a `pplan:Step`; the DAG is the `pko:StepExecution` order; the pinning test is
-  the `pko:StepVerification`. `pko:Step` resolves only to coarse
-  `core:5w1h_core`, so it is not used as the step anchor.
+  the `pko:StepVerification`. `pko:Step` returns `resolution: null` under the
+  current resolver, so it is not used as the step anchor and no substitute
+  concept is invented.
 - **Pragmatic-semantics**: constraint-force classification (Prohibition/Guardrail/Guideline) determines which units are load-bearing.
 - **Cybernetics**: the verification gate is a feedback loop (compile → test → invariant check → marker count).
 

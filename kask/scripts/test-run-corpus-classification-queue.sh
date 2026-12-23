@@ -72,9 +72,9 @@ if [[ -f "${FAIL_MARKER_DIR}/${unit}" ]]; then
     printf 'simulated transport timeout\n' > "$log"
     exit 0
 fi
-jq -c '. + {classification:{status:"classified",ontology_protocol:"published-term-resolution-v2"},
-          candidate_terms:["one","two","three"],ontology_tags:{core:["5w1h_core"]},
-          concepts:["5w1h_core"]}' "$input" > "$output"
+jq -c '. + {classification:{status:"classified",ontology_protocol:"published-term-resolution-v4"},
+          candidate_terms:["zephyr coefficient","cmp term structure","another unknown"],
+          ontology_tags:{},concepts:[]}' "$input" > "$output"
 summary=$(jq -cn --argjson total "$(wc -l < "$input" | tr -d ' ')" \
     '{total_chunks:$total,tagged:$total,failed:0}')
 # The queue unwraps: text -> fromjson -> .content (the summary object).

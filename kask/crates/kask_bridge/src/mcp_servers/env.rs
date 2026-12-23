@@ -136,8 +136,7 @@ pub async fn build_mcp_server_env_with_sweep(
     env.insert(hkask_storage::DATABASE_CATALOG_ENV.into(), catalog);
     // Update authority before credential awaits: an older env-building future
     // must not re-grant access after a newer settings pass revoked it.
-    let loaded =
-        settings.mcp.load_default && *settings.mcp.overrides.get(server_id).unwrap_or(&true);
+    let loaded = settings.mcp.server_loaded(server_id);
     let tools = settings
         .mcp
         .delegated_tools

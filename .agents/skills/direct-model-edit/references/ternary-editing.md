@@ -66,7 +66,7 @@ The PTQ1_0 and PQ2_0 full artifacts are not bound. Do not infer their serving or
 - The edit fails to beat a qualified sham/random control beyond the sealed per-file noise band, or DME-2c/DME-2d/DME-3 refuse or return null.
 - llama.cpp cannot load or activate the adapter, or the adapter route has no measured preservation/attribution advantage.
 
-`ternary weight network` is a coarse 5W1H ontology anchor; it is used as the literature's term pending an operator ruling, not privately redefined.
+`ternary weight network` returns `resolution: null` under the current resolver; it remains the literature's term and a coverage limitation, with no ontology tag, private redefinition, or substitute category.
 
 ## References
 

@@ -21,7 +21,6 @@
 //! durable quit-flush failure signal (an unclean end whose final batch
 //! may be lost).
 
-use std::io::Write;
 use std::path::Path;
 
 use gpui::profiler::hang::SerializedHangIncident;
@@ -30,13 +29,7 @@ use gpui::profiler::hang::SerializedHangIncident;
 /// body beneath every record kind. The `.jsonl` extension keeps the file
 /// outside the task-trace cleanup's `json`/`miniprof` filter.
 fn append_line(dir: &Path, line: serde_json::Value) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("hang-incidents.jsonl"))?;
-    file.write_all(line.to_string().as_bytes())?;
-    file.write_all(b"\n")
+    zlog::JsonlAppender::new(dir.join("hang-incidents.jsonl")).append(&line)
 }
 
 /// Append one batch record to `hang-incidents.jsonl` under `dir`.

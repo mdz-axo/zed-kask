@@ -6,17 +6,15 @@
 //! Full, pinned published vocabularies are compiled into `published` by
 //! `build.rs`; the modules below offer named constants, not term inventories.
 //!
-//! Two universal axes (P5.4):
+//! Two universal axes (P5.4), available for artifact annotation:
 //! - **State axis** — Dublin Core + BIBO + CiTO (`dc_bibo`): the "what is this"
-//!   noun dimension. Always available; every artifact carries a state identity.
+//!   noun dimension.
 //! - **Process axis** — PKO (`pko`): the "how did this come to be" verb dimension.
-//!   Always available; every artifact carries a process identity.
 //!
-//! Upper ontology (universal fallback):
-//! - **SUMO** (`sumo`): the Suggested Upper Merged Ontology. The general-purpose
-//!   fallback for domains that don't map to a specific supplement. Provides
-//!   the foundational categories (Entity, Process, Object, Agent, Relation)
-//!   that all domain supplements specialize.
+//! Upper ontology:
+//! - **SUMO** (`sumo`): the Suggested Upper Merged Ontology, providing published
+//!   foundational categories (Entity, Process, Object, Agent, Relation) when an
+//!   actual term or explicit domain mapping selects them.
 //!
 //! Domain supplements (P8.1) — layered on top where the universal axes aren't
 //! specific enough for a domain:
@@ -35,38 +33,25 @@
 //! - **RDF 1.1** (`rdf`): the pipeline uses `rdf:type`; complete RDF/RDFS
 //!   namespace documents are pinned in `sources/rdf-11/`.
 //!
-//! The domain-selection logic (`axis`) maps a domain hint to its axis
-//! anchoring: state axis is always Dublin Core; process axis is the domain
-//! ontology when one applies, PKO otherwise. Unknown domains fall back to
-//! SUMO (the upper ontology) for formal categorization. The invariant: one
-//! axis is always DC or PKO, so every artifact has a common mapping in process
-//! or state space regardless of domain.
+//! The domain-selection logic (`axis`) maps explicit domain hints to an axis
+//! or domain supplement. Unknown and empty hints return `None`.
 //!
-//! ## The fallback ladder (P8.3)
+//! ## Term resolution (P8.3)
 //!
-//! Ontology anchoring is a scope-broadening walk, never a single pick.
-//! When a concept has no fit in the narrowest applicable ontology, the
-//! anchor falls to progressively broader scopes until one fits:
+//! Term resolution consults actual published and derived senses in stable order:
 //!
-//! 1. **Domain supplement** — the domain's specific ontology, when the
-//!    concept exists in its published vocabulary. Never force a concept
-//!    into an ontology that has no place for it in its graph.
-//! 2. **Derived concepts** (term resolution only) — recorded compositions
-//!    over anchored constituents (`derived`), each carrying its identity
-//!    and its authority citation. Operator rulings become durable anchors
-//!    on this rung. Applies when resolving a TERM's meaning (the
-//!    `onto_anchor` tool); artifact anchoring (`select_ontology_anchor`)
-//!    skips this rung.
+//! 1. **Domain supplement** — the domain's specific published vocabulary.
+//! 2. **Derived concepts** — recorded compositions (`derived`), each carrying
+//!    its identity and authority citation. Artifact anchoring does not use this
+//!    rung.
 //! 3. **Upper ontology** — the full SUMO distribution (tier `upper`).
 //! 4. **General vocabulary** — schema.org, after SUMO.
-//! 5. **State-axis senses** — published Dublin Core, BIBO and CiTO terms,
-//!    after the generalist rungs (artifact-axis dispatch is separate).
-//! Unmatched terms use SUMO's published Entity as the coarse upper fallback.
-//! Published resolutions carry the source's own definition when supplied;
-//! an absent definition is never filled with a private gloss.
+//! 5. **State-axis senses** — published Dublin Core, BIBO and CiTO terms.
 //!
-//! The invariant: **nothing is ever untagged.** SUMO's published upper
-//! fallback ensures the ladder always terminates on a real anchor.
+//! Only an actual published or derived match produces a `TermResolution`;
+//! blank and unmatched terms return `None`. Published resolutions carry the
+//! source's own definition when supplied; an absent definition is never filled
+//! with a private gloss.
 //!
 //! Architectural invariant (user directive 2026-08-05): ontologies are domain
 //! maps; MCP servers are functional-area maps; these are orthogonal. No

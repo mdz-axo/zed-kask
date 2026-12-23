@@ -8,6 +8,7 @@ mod env;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use catalog::find_server;
 pub use catalog::{
     BUILT_IN_MCP_SERVERS, BuiltinMcpServer, builtin_mcp_server_ids, builtin_mcp_server_pairs,
     remove_shadowing_context_server_entries, shadowed_context_server_entry_ids,

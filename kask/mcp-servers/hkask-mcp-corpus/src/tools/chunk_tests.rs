@@ -134,6 +134,37 @@ async fn explicit_overlap_reconstructs_with_word_bounds() -> anyhow::Result<()> 
     Ok(())
 }
 
+/// expect: every MCP passage carries additive offsets that independently reconstruct its text from the normalized source.
+#[tokio::test]
+async fn source_spans_reconstruct_normalized_passages() -> anyhow::Result<()> {
+    let server = server();
+    let text = "The archive is a dataset. λ evidence stays grounded. The archive is useful.";
+    let result = run(
+        &server,
+        json!({"text":text,"max_tokens":8,"overlap_tokens":2}),
+    )
+    .await?;
+    let max_words = crate::tokens_to_words(8);
+    let normalized = hkask_memory::text_chunking::normalize_chunk_words(text, max_words, ".!? ");
+    let passages = result["passages"].as_array().expect("passages");
+    assert!(passages.len() > 1, "fixture must exercise overlap");
+    for row in passages {
+        assert!(
+            row.get("source_span").is_some(),
+            "source_span missing: {row}"
+        );
+        let span = &row["source_span"];
+        let start_byte = usize::try_from(span["start_byte"].as_u64().expect("start_byte"))?;
+        let end_byte = usize::try_from(span["end_byte"].as_u64().expect("end_byte"))?;
+        let start_word = usize::try_from(span["start_word"].as_u64().expect("start_word"))?;
+        let end_word = usize::try_from(span["end_word"].as_u64().expect("end_word"))?;
+        let passage = row["text"].as_str().expect("passage text");
+        assert_eq!(normalized.get(start_byte..end_byte), Some(passage));
+        assert_eq!(end_word - start_word, passage.split_whitespace().count());
+    }
+    Ok(())
+}
+
 /// expect: [P3] Explicit overlap applies to each requested tier rather than being silently ignored.
 #[tokio::test]
 async fn overlap_applies_to_all_tiers() -> anyhow::Result<()> {

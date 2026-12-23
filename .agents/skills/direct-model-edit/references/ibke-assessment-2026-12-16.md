@@ -126,10 +126,10 @@ is unresolved. This is a capability gap, not a negative efficacy result.
 ## Ontology
 
 `direct model editing` is anchored to derived `llm_editing`; `low-rank
-adaptation` to `cso:low-rank_adaptation`. `information bottleneck` resolves
-only to a coarse 5W1H anchor at present; it is used here as the paper's named
-method, not as a privately defined load-bearing design term. An operator ruling
-is required before using it as one.
+adaptation` to `cso:low-rank_adaptation`. `information bottleneck` returns
+`resolution: null`. It remains the paper's named method and a stated coverage
+limitation; proceed without an ontology tag for it and do not invent a private
+definition or substitute category.
 
 ## Reference
 

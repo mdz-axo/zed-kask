@@ -226,7 +226,7 @@ while IFS= read -r line; do
                     chunks=$(jq -r '.chunks_jsonl' <<<"$arguments")
                     output=$(jq -r '.output' <<<"$arguments")
                     total=$(wc -l < "$chunks" | tr -d ' ')
-                    jq -c '. + {classification:{status:"classified",ontology_protocol:"published-term-resolution-v1"},candidate_terms:["one","two","three"],ontology_tags:{core:["5w1h_core"]},concepts:["5w1h_core"]}' "$chunks" > "$output"
+                    jq -c '. + {classification:{status:"classified",ontology_protocol:"published-term-resolution-v4"},candidate_terms:["zephyr coefficient","cmp term structure","another unknown"],ontology_tags:{},concepts:[]}' "$chunks" > "$output"
                     respond "$id" "$(jq -cn --argjson total "$total" '{total_chunks:$total,tagged:$total,failed:0}')"
                     ;;
                 *)
@@ -255,7 +255,7 @@ jq -n --arg input "$tmp/tag-input.jsonl" --arg output "$tmp/tag-output.jsonl" \
     '{chunks_jsonl:$input,output:$output,concurrency:1,tag_batch_size:1,dry_run:false}' > "$tmp/tag-args.json"
 "$host_call" corpus_tag_chunks "$tmp/tag-args.json" "$tmp/tag-response.json" "$tmp/tag.log"
 [[ $(wc -l < "$tmp/tag-output.jsonl") -eq 1 ]]
-jq -e '.classification.status == "classified" and .classification.ontology_protocol == "published-term-resolution-v1"' "$tmp/tag-output.jsonl" >/dev/null
+jq -e '.classification.status == "classified" and .classification.ontology_protocol == "published-term-resolution-v4" and .candidate_terms == ["zephyr coefficient","cmp term structure","another unknown"] and .ontology_tags == {} and .concepts == []' "$tmp/tag-output.jsonl" >/dev/null
 
 "$runner" "$tmp/run-spec.json" "$tmp/run"
 jq -e '

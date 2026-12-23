@@ -83,7 +83,7 @@ validation:
   exemplar_count_min: 3
   exemplar_count_max: 7
 
-# ── Entity Declarations (5W1H Metadata Layer) ────────────────────────────────────
+# ── Entity Declarations (Style Metadata) ──────────────────────────────────────────
 
 entities:
   characters:

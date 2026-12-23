@@ -3,6 +3,8 @@
 //! Turn-memory ingestion uses the no-overlap `chunk_text` entry point;
 //! corpus processing supplies explicit overlap to the same window engine.
 
+pub use hkask_types::corpus::SourceSpan;
+
 /// Threshold: if control characters exceed 0.5% of total characters, the
 /// PDF font encoding is corrupted and the text should be re-extracted via
 /// OCR rather than used as-is.
@@ -128,6 +130,7 @@ impl<'a> ChunkConfig<'a> {
 pub struct TextChunk {
     pub entity_ref: String,
     pub text: String,
+    pub source_span: SourceSpan,
 }
 
 /// Deterministic accounting for one chunking operation.
@@ -153,17 +156,14 @@ pub fn chunk_text_with_config(
     config: ChunkConfig<'_>,
 ) -> ChunkingOutput {
     let source_words = sanitize_text(text).split_whitespace().count();
-    let chunks: Vec<TextChunk> = chunk_windows(
+    let chunks = chunk_windows(
         text,
         entity_ref_prefix,
         config.min_words,
         config.max_words,
         config.sentence_boundary,
         config.overlap_words,
-    )
-    .into_iter()
-    .map(|(entity_ref, text)| TextChunk { entity_ref, text })
-    .collect();
+    );
     let emitted_words = chunks
         .iter()
         .map(|chunk| chunk.text.split_whitespace().count())
@@ -270,7 +270,7 @@ fn chunk_windows(
     max_words: usize,
     sentence_boundary: &str,
     overlap_words: usize,
-) -> Vec<(String, String)> {
+) -> Vec<TextChunk> {
     let effective_max_words = max_words.max(1);
     let effective_overlap = overlap_words.min(effective_max_words.saturating_sub(1));
     let effective_min_words = min_words
@@ -283,6 +283,13 @@ fn chunk_windows(
         .collect();
     let (words, structural_ends) =
         tokenize_for_chunking(text, effective_max_words, sentence_boundary);
+    let mut byte_starts = Vec::with_capacity(words.len());
+    let mut next_byte = 0usize;
+    for word in &words {
+        byte_starts.push(next_byte);
+        next_byte = next_byte.saturating_add(word.len()).saturating_add(1);
+    }
+    let normalized_len = next_byte.saturating_sub(1);
     let mut passages = Vec::new();
     let mut start = 0usize;
     while start < words.len() {
@@ -317,10 +324,22 @@ fn chunk_windows(
         }
         .max(start + 1)
         .min(words.len());
-        passages.push((
-            format!("{entity_ref_prefix}:{}", passages.len()),
-            words[start..end].join(" "),
-        ));
+        let start_byte = byte_starts[start];
+        let end_byte = if end == words.len() {
+            normalized_len
+        } else {
+            byte_starts[end].saturating_sub(1)
+        };
+        passages.push(TextChunk {
+            entity_ref: format!("{entity_ref_prefix}:{}", passages.len()),
+            text: words[start..end].join(" "),
+            source_span: SourceSpan {
+                start_word: start,
+                end_word: end,
+                start_byte,
+                end_byte,
+            },
+        });
         if end == words.len() {
             break;
         }
@@ -2144,6 +2163,51 @@ mod tests {
             "expected inline_data_image exclusion: {:?}",
             filtered.exclusions
         );
+    }
+
+    #[test]
+    fn source_span_reexport_preserves_memory_path() {
+        let span = hkask_types::corpus::SourceSpan {
+            start_word: 0,
+            end_word: 2,
+            start_byte: 0,
+            end_byte: 11,
+        };
+        let chunk = TextChunk {
+            entity_ref: "reexport".into(),
+            text: "λ evidence".into(),
+            source_span: span,
+        };
+        assert_eq!(chunk.source_span, span);
+        assert!(span.matches_chunk(&chunk.text));
+    }
+
+    #[test]
+    fn source_spans_reconstruct_normalized_source_with_unicode() -> anyhow::Result<()> {
+        let text = format!(
+            "The archive is a dataset. λ evidence stays grounded. {}",
+            "漢字".repeat(40)
+        );
+        for max_words in 1..=12 {
+            for overlap_words in 0..max_words {
+                let config = ChunkConfig::new(1, max_words, overlap_words, ".!?")?;
+                let output = chunk_text_with_config(&text, "span", config);
+                let normalized = normalize_chunk_words(&text, max_words, ".!?");
+                for chunk in output.chunks {
+                    let span = chunk.source_span;
+                    assert_eq!(
+                        normalized.get(span.start_byte..span.end_byte),
+                        Some(chunk.text.as_str())
+                    );
+                    assert_eq!(
+                        span.end_word.checked_sub(span.start_word),
+                        Some(chunk.text.split_whitespace().count())
+                    );
+                    assert!(span.matches_chunk(&chunk.text));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Pins S206-F02 & cursor-progress invariant: `chunk_windows` guarantees

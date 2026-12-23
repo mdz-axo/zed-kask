@@ -254,7 +254,7 @@ pub fn f16_to_f32(bits: u16) -> f32 {
 
 /// Round-to-nearest via an f64 intermediate (round-trip error measured
 /// ~2.1e-4 relative on the real `blk.15.ffn_down.weight` values).
-pub fn f32_to_f16_bits(x: f32) -> u16 {
+fn f32_to_f16_bits(x: f32) -> u16 {
     let x = x as f64;
     if x.is_nan() {
         return 0x7e00;
@@ -294,7 +294,7 @@ pub fn bf16_to_f32(bits: u16) -> f32 {
     f32::from_bits((((bits as u32) & 0x8000) << 16) | (((bits as u32) & 0x7fff) << 16))
 }
 
-pub fn f32_to_bf16_bits(x: f32) -> u16 {
+fn f32_to_bf16_bits(x: f32) -> u16 {
     let b = x.to_bits();
     let mut out = b >> 16;
     let round = b & 0xffff;
@@ -305,11 +305,6 @@ pub fn f32_to_bf16_bits(x: f32) -> u16 {
 }
 
 // ---------- raw tensor IO (the byte-exact patch primitive) ----------
-
-/// Absolute file offset of a tensor's data region.
-pub fn tensor_offset(meta: &GgufMeta, t: &GgufTensor) -> u64 {
-    meta.data_start + t.offset
-}
 
 /// Streaming SHA-256 of a file (receipt provenance).
 pub fn sha256_file(path: &Path) -> Result<String, GgufError> {
@@ -324,7 +319,7 @@ pub fn read_tensor_bytes(
 ) -> Result<Vec<u8>, GgufError> {
     let mut f = std::fs::File::open(path)?;
     let mut raw = vec![0u8; t.nbytes()? as usize];
-    f.seek(SeekFrom::Start(tensor_offset(meta, t)))?;
+    f.seek(SeekFrom::Start(meta.data_start + t.offset))?;
     f.read_exact(&mut raw)?;
     Ok(raw)
 }
@@ -360,15 +355,15 @@ pub fn write_tensor_bytes(
         });
     }
     let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
-    f.seek(SeekFrom::Start(tensor_offset(meta, t)))?;
+    f.seek(SeekFrom::Start(meta.data_start + t.offset))?;
     f.write_all(bytes)?;
     Ok(())
 }
 
 // ---------- codecs ----------
 
-pub const Q8_BLOCK: usize = 32;
-pub const Q8_BLOCK_BYTES: usize = 2 + Q8_BLOCK;
+const Q8_BLOCK: usize = 32;
+const Q8_BLOCK_BYTES: usize = 2 + Q8_BLOCK;
 
 pub fn dequant_q8_0(data: &[u8], n_elem: usize) -> Vec<f32> {
     let n_blocks = n_elem.div_ceil(Q8_BLOCK);

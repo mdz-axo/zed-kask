@@ -50,7 +50,6 @@ fn server(port: Arc<MockPort>) -> CorpusServer {
 fn tags(correlation_id: &str) -> Value {
     json!([
         correlation_id,
-        ["who", "why"],
         ["procedure", "assertion", "zephyr coefficient"],
         null
     ])
@@ -154,14 +153,19 @@ async fn run(
                 "{row}"
             );
             assert_eq!(
-                row["ontology_tags"]["pko"],
-                json!([hkask_bridge_ontology::pko::PROCEDURE])
+                row["ontology_tags"],
+                json!({
+                    "pko": [hkask_bridge_ontology::pko::PROCEDURE],
+                    "sepio": [hkask_bridge_ontology::sepio::ASSERTION]
+                })
             );
             assert_eq!(
-                row["ontology_tags"]["sepio"],
-                json!([hkask_bridge_ontology::sepio::ASSERTION])
+                row["concepts"],
+                json!([
+                    hkask_bridge_ontology::pko::PROCEDURE,
+                    hkask_bridge_ontology::sepio::ASSERTION
+                ])
             );
-            assert_eq!(row["ontology_tags"]["core"], json!(["5w1h_core"]));
         }
     }
     (summary, rows, port)
@@ -234,12 +238,12 @@ async fn public_tagging_identity_contract() {
     );
 
     for response in [
-        json!({"dimensions":["what"]}),
-        json!([{"dimensions":["what"]}]),
+        json!({"candidate_terms":["what"]}),
+        json!([{"candidate_terms":["what"]}]),
         json!({"correlation_id":"item-0"}),
         json!({
             "correlation_id":"item-0",
-            "dimensions":["what"],
+            "candidate_terms":["procedure", "assertion", "zephyr coefficient"],
             "dc_type":hkask_bridge_ontology::dc_bibo::DOCUMENT,
             "dc_subject":[],
             "ontology_tags":{"sumo":["Corporation"]},
@@ -264,10 +268,10 @@ async fn public_tagging_identity_contract() {
         (json!([tags("item-0"), tags("item-unknown")]), "unknown"),
         (json!([tags("item-0"), tags("item-0")]), "duplicate"),
         (
-            json!([{"dimensions":["what"]}, tags("item-1")]),
-            "four-field tuples",
+            json!([{"candidate_terms":["what"]}, tags("item-1")]),
+            "three-field tuples",
         ),
-        (tags("item-0"), "four-field tuples"),
+        (tags("item-0"), "three-field tuples"),
     ] {
         let (summary, rows, _) = run(&["a", "b"], response.to_string(), 2, false).await;
         assert_eq!(summary["failed"], 2, "{response}");
@@ -311,7 +315,7 @@ async fn public_tagging_identity_contract() {
             .contains("passage-tagging response")
     );
     let mut unicode = tags("item-0");
-    unicode[2] = json!([
+    unicode[1] = json!([
         "procedure",
         "assertion",
         "zephyr coefficient",
@@ -324,7 +328,141 @@ async fn public_tagging_identity_contract() {
         assert!(!term.is_empty() && term.len() <= 80);
         assert_eq!(term, "界".repeat(26));
     }
-    assert_eq!(rows[0]["ontology_tags"]["core"], json!(["5w1h_core"]));
+    assert_eq!(
+        rows[0]["ontology_tags"],
+        json!({
+            "pko": [hkask_bridge_ontology::pko::PROCEDURE],
+            "sepio": [hkask_bridge_ontology::sepio::ASSERTION]
+        })
+    );
+}
+
+#[tokio::test]
+async fn tagging_preserves_source_span_and_consolidated_from() {
+    if std::env::var_os("KASK_TAG_PROVENANCE_FIXTURE").is_none() {
+        let output =
+            tokio::process::Command::new(std::env::current_exe().expect("test executable"))
+                .args([
+                    "--exact",
+                    "tools::tagging::tests::tagging_preserves_source_span_and_consolidated_from",
+                    "--nocapture",
+                ])
+                .env("KASK_TAG_PROVENANCE_FIXTURE", "1")
+                .env("HKASK_CLASSIFIER_MODEL", "offline")
+                .env(
+                    "HKASK_TEMPLATE_ROOT",
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry"),
+                )
+                .output()
+                .await
+                .expect("isolated provenance test");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let directory = fixture();
+    let input = directory.path().join("provenance-input.jsonl");
+    let output = directory.path().join("provenance-output.jsonl");
+    let span = json!({"start_word":2,"end_word":6,"start_byte":7,"end_byte":36});
+    let rows = [
+        json!({
+            "entity_ref":"a", "source":"test.txt", "text":"Evidence explains the method.",
+            "word_count":4, "source_span":span.clone(),
+            "consolidated_from":["parent:0","parent:1"]
+        }),
+        json!({
+            "entity_ref":"b", "source":"test.txt", "text":"Evidence explains the method.",
+            "word_count":4
+        }),
+        json!({
+            "entity_ref":"c", "source":"test.txt", "text":"Evidence explains the method.",
+            "word_count":4,
+            "source_span":{"start_word":0,"end_word":99,"start_byte":0,"end_byte":999},
+            "consolidated_from":["parent:2"]
+        }),
+    ];
+    std::fs::write(
+        &input,
+        rows.iter()
+            .map(|row| row.to_string())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .expect("provenance input");
+    let port = Arc::new(MockPort {
+        response: json!([tags("item-0"), tags("item-1"), tags("item-2")]).to_string(),
+        panic: false,
+        prompts: Mutex::new(Vec::new()),
+    });
+    server(Arc::clone(&port))
+        .corpus_tag_chunks(Parameters(TagChunksRequest {
+            chunks_jsonl: input.to_string_lossy().into_owned(),
+            output: output.to_string_lossy().into_owned(),
+            concurrency: 1,
+            tag_batch_size: 2,
+            dry_run: false,
+        }))
+        .await
+        .expect("tagging result");
+
+    let saved: Vec<Value> = std::fs::read_to_string(output)
+        .expect("saved output")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("saved row"))
+        .collect();
+    assert_eq!(saved.len(), 3);
+    assert_eq!(saved[0]["source_span"], span);
+    assert_eq!(
+        saved[0]["consolidated_from"],
+        json!(["parent:0", "parent:1"])
+    );
+    assert_eq!(
+        saved[0]["ontology"]["pko_extracted_from"],
+        json!(["parent:0", "parent:1"])
+    );
+    assert!(
+        !saved[1]
+            .as_object()
+            .expect("legacy row")
+            .contains_key("source_span")
+    );
+    assert!(
+        !saved[1]
+            .as_object()
+            .expect("legacy row")
+            .contains_key("consolidated_from")
+    );
+
+    let typed: TaggedChunk = serde_json::from_value(saved[0].clone()).expect("typed provenance");
+    assert_eq!(
+        typed.source_span,
+        Some(hkask_types::corpus::SourceSpan {
+            start_word: 2,
+            end_word: 6,
+            start_byte: 7,
+            end_byte: 36,
+        })
+    );
+    assert_eq!(typed.consolidated_from, ["parent:0", "parent:1"]);
+    let legacy: TaggedChunk = serde_json::from_value(saved[1].clone()).expect("typed legacy");
+    assert!(legacy.source_span.is_none());
+    assert!(legacy.consolidated_from.is_empty());
+    assert!(
+        !saved[2]
+            .as_object()
+            .expect("inconsistent row")
+            .contains_key("source_span")
+    );
+    assert_eq!(saved[2]["consolidated_from"], json!(["parent:2"]));
+    let inconsistent: TaggedChunk =
+        serde_json::from_value(saved[2].clone()).expect("typed inconsistent row");
+    assert!(inconsistent.source_span.is_none());
+    assert_eq!(inconsistent.consolidated_from, ["parent:2"]);
 }
 
 #[test]
@@ -344,12 +482,13 @@ fn missing_outer_array_bracket_is_repaired_but_partial_semantics_are_rejected() 
         source: "test".to_string(),
         text: "passage".to_string(),
         word_count: 1,
+        source_span: None,
         origin_provider: None,
         consolidated_from: Vec::new(),
     }];
     for partial in [
-        r#"[["item-0",[],["unfinished"#,
-        r#"[["item-0",[],["one","two","three"],null"#,
+        r#"[["item-0",["unfinished"#,
+        r#"[["item-0",["one","two","three"],null"#,
     ] {
         assert!(
             correlate_tags(partial, &chunks).is_err(),
@@ -359,7 +498,7 @@ fn missing_outer_array_bracket_is_repaired_but_partial_semantics_are_rejected() 
 }
 
 #[test]
-fn salience_uses_descriptive_candidates_when_anchors_are_coarse() {
+fn salience_uses_descriptive_candidates_without_canonical_anchors() {
     let tagged = [
         vec!["alpha", "bridge"],
         vec!["bridge", "gamma"],
@@ -368,7 +507,7 @@ fn salience_uses_descriptive_candidates_when_anchors_are_coarse() {
     ]
     .map(|candidate_terms| TaggedChunk {
         candidate_terms: candidate_terms.into_iter().map(String::from).collect(),
-        concepts: vec!["5w1h_core".to_string()],
+        concepts: Vec::new(),
         ..Default::default()
     });
 

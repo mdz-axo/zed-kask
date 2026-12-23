@@ -26,6 +26,9 @@ fn chunked(
     let text = words.join(" ");
     chunk_structure(&text, "t", min_words, max_words, ".!?", overlap_words)
         .expect("valid budgets chunk")
+        .into_iter()
+        .map(|chunk| (chunk.entity_ref, chunk.text))
+        .collect()
 }
 
 proptest! {
@@ -92,8 +95,7 @@ proptest! {
         overlap_words in 0usize..=7,
     ) {
         let text = words.join(" ");
-        let chunks = chunk_structure(&text, "t", 1, max_words, ".!?", overlap_words)
-            .expect("valid budgets chunk");
+        let chunks = chunked(&words, 1, max_words, overlap_words);
         let source = hkask_memory::text_chunking::sanitize_text(&text)
             .split_whitespace()
             .count();
@@ -152,6 +154,39 @@ proptest! {
         }
         // Rejection paths are pinned by the unit tests; the property is
         // totality: any combination yields Ok or Err, never a panic.
+    }
+
+    /// Hypothesis: every shared span independently reconstructs its chunk from normalized source.
+    #[test]
+    fn source_spans_reconstruct_generated_budgets(
+        words in proptest::collection::vec("[a-z]{1,12}", 1..80),
+        max_words in 1usize..=16,
+        overlap_words in 0usize..=16,
+    ) {
+        prop_assume!(overlap_words < max_words);
+        let text = words.join(" ");
+        let config = hkask_memory::text_chunking::ChunkConfig::new(
+            1,
+            max_words,
+            overlap_words,
+            ".!?",
+        )
+        .expect("valid generated config");
+        let output = hkask_memory::text_chunking::chunk_text_with_config(&text, "span", config);
+        let normalized =
+            hkask_memory::text_chunking::normalize_chunk_words(&text, max_words, ".!?");
+        for chunk in output.chunks {
+            let span = chunk.source_span;
+            prop_assert_eq!(
+                normalized.get(span.start_byte..span.end_byte),
+                Some(chunk.text.as_str())
+            );
+            prop_assert_eq!(
+                span.end_word.checked_sub(span.start_word),
+                Some(chunk.text.split_whitespace().count())
+            );
+            prop_assert!(span.matches_chunk(&chunk.text));
+        }
     }
 
     /// Hypothesis: the token→word conversion is weakly monotone — a larger

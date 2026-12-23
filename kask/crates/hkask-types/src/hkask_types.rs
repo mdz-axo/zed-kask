@@ -79,8 +79,6 @@ pub use tool_schema::{
 };
 
 pub use hmem_ontology::HMemOntology;
-pub use visibility::{
-    Confidence, Dimension, InferenceProvenance, META_INFERENCE_PROVENANCE, Visibility,
-};
+pub use visibility::{Confidence, InferenceProvenance, META_INFERENCE_PROVENANCE, Visibility};
 
 pub use ports::*;

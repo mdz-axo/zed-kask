@@ -251,7 +251,7 @@ The **concept model and server implementation already satisfy** R1 (partially
 - `kanban_task_create` requires a `board_id`
   (`kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:841@KanbanServer::kanban_task_create`),
   and the board index prefix `BOARD_TASKS_PREFIX`
-  (`kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:91@BOARD_TASKS_PREFIX`) ties tasks to their board.
+  (`kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:90@BOARD_TASKS_PREFIX`) ties tasks to their board.
 - The panel's create-board form is name-first (placeholder "Board name",
   `crates/kanban_panel/src/kanban_panel.rs:1622`; submit trims and refuses an
   all-whitespace or over-cap name client-side,
@@ -266,9 +266,9 @@ The **concept model and server implementation already satisfy** R1 (partially
 - The board h_mem is ontology-anchored as the PKO procedure root
   (`service_impl/service.rs:373-388@board_h_mem`), with tasks carrying step identifiers —
   the in-tree vocabulary for R5. (Note: `onto_anchor("kanban board")` itself
-  currently lands on the coarse 5W1H core rung; this document deliberately
-  assigns no private definition — the PKO mapping above is the in-tree
-  anchor.)
+  is unmatched under the current resolver; this document deliberately assigns
+  no private definition or no-match concept — the PKO mapping above is the
+  in-tree anchor.)
 - Live evidence (2026-09-18): `kanban_board_list` returned four named boards,
   so the model layer functions end to end. The mismatch the operator
   reported lives in the **panel presentation layer**, not the model.

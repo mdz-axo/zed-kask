@@ -145,9 +145,6 @@ mod gemba_walk_board;
 #[cfg(test)]
 mod gemba_walk_board_real_tests;
 pub use gemba_walk_board::{BoardAlertEscalationSink, GEMBA_WALK_BOARD_NAME};
-/// Deprecated compatibility alias for the canonical board name.
-#[deprecated(note = "use GEMBA_WALK_BOARD_NAME")]
-pub const ALGEDONIC_BOARD_NAME: &str = GEMBA_WALK_BOARD_NAME;
 
 // The credential namespace constant lives in the `credentials` module;
 // re-exported here to preserve the historical public surface

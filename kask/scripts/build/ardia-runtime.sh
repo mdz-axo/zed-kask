@@ -75,9 +75,10 @@ ardia_embedded_data_dir() {
 # Stage Ardia's official Command Line **plugin** and a one-time default-enable
 # request for the host's canonical manager path. The manager owns manifest
 # validation, receipts, activation, leases, ProgramsV3 reconciliation, and program
-# linking. Restart the editor after staging; the request is consumed only after
-# the persisted grant, running plugin, and program link are observed. This script
-# never extracts, executes, or writes grants itself.
+# linking. The host owns permission hardening at startup. Restart the editor after
+# staging; the request is consumed only after the persisted grant, running plugin,
+# and program link are observed. This script never extracts, executes, writes
+# grants, or chmods profile/program paths itself.
 ARDIA_CLI_VERSION="0.11.0"
 ARDIA_CLI_SHA256_LINUX_X64="30690396e9e660b433b2144565a7807dfc64ecc450f86d36fd2c7927cdd13ca8"
 ARDIA_CLI_SHA256_LINUX_ARM64="eb581a862885812537a64176d19fe53faa819213fd416e301c529e337342d3df"
@@ -137,6 +138,7 @@ _ardia_cli_plugin_archive_valid() {
         fi
     done
 }
+
 
 _ardia_cli_enable_request() {
     local data_dir=$1 version=$2 request temporary
@@ -282,7 +284,6 @@ install_ardia_command_line() (
         log_error "Ardia profile is not a real directory: $data_dir"
         return 1
     fi
-    chmod go-w "$data_dir" || return 1
     if [ -L "$staged" ]; then
         log_error "Refusing a symlinked Ardia CLI plugin stage: $staged"
         return 1
@@ -298,6 +299,15 @@ install_ardia_command_line() (
     if ! flock -w "$lock_timeout" 9; then
         log_error "Another Ardia CLI plugin installation holds $data_dir/.ardia-cli-plugin.lock"
         return 1
+    fi
+
+    if _ardia_cli_current_program_valid "$data_dir" "$version" "$pinned"; then
+        if [ -e "$staged" ] && _ardia_cli_plugin_archive_valid "$staged" "$pinned"; then
+            rm -f "$staged" || return 1
+        fi
+        _ardia_cli_enable_request "$data_dir" "$version" || return 1
+        log_success "Ardia Command Line plugin $version is already current; refreshed its default-enable request without downloading an archive; restart the editor for canonical activation and program link; MCP handshake NOT RUN"
+        return 0
     fi
 
     if [ -e "$staged" ] && _ardia_cli_plugin_archive_valid "$staged" "$pinned"; then

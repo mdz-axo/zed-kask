@@ -9,19 +9,15 @@ pub(crate) fn render_mcp_servers_page(
     _window: &mut Window,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let raw = raw_kask_settings(cx);
-    // Resolve via `From` so the UI shows the same defaults the runtime uses.
-    let mcp: kask_bridge::KaskMcpSettings =
-        raw.and_then(|c| c.mcp).map(Into::into).unwrap_or_default();
+    let mcp = effective_kask_mcp_settings(cx);
     let load_default = mcp.load_default;
-    let overrides = &mcp.overrides;
 
     let master_toggle = kask_toggle(
         "kask-mcp-load-default",
         Some("Load Default MCP Servers"),
         Some(
-            "When enabled, all built-in kask MCP servers are loaded unless \
-             individually overridden below. Disable to load no kask MCP servers."
+            "When enabled, default-loading built-in kask MCP servers are loaded unless \
+             individually overridden below. Ardia requires explicit opt-in. Disable to load no kask MCP servers."
                 .into(),
         ),
         load_default,
@@ -38,7 +34,7 @@ pub(crate) fn render_mcp_servers_page(
 
     let mut server_rows: Vec<AnyElement> = Vec::new();
     for (server_id, description) in builtin_mcp_servers() {
-        let loaded = load_default && *overrides.get(server_id).unwrap_or(&true);
+        let loaded = mcp.server_loaded(server_id);
         server_rows.push(render_mcp_server_toggle(
             server_id,
             description,
@@ -63,7 +59,7 @@ pub(crate) fn render_mcp_servers_page(
                 .child(
                     Label::new(
                         "Toggle which of the built-in kask MCP servers are loaded. \
-                         Individual overrides take precedence over the master toggle.",
+                         The master toggle gates every server; individual overrides apply when it is enabled.",
                     )
                     .size(LabelSize::Small)
                     .color(Color::Muted),

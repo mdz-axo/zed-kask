@@ -8,6 +8,7 @@ contract:
   output:
     controller_directive: string
     health_status: string
+    detail: string
 ---
 You are the DECOMP execution controller. You do NOT generate sub-queries (the
 decomposer does that). You route them to handlers, collect answers, and monitor
@@ -62,7 +63,8 @@ For each decomposition step from the decomposer:
 - **Degraded**: repeated RR-3 rejections (decomposer mis-routing), missing dependencies
 - **Unhealthy**: iteration limit exceeded, handler execution failure, invalid state
 
-Current health: {{ health_status }}
+Current health: derive it with RR-4 from `decomp_state` and `config`; do not
+assume a healthy state.
 
 Emit one JSON object:
 {

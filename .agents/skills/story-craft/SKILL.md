@@ -30,11 +30,11 @@ embedded ontology ladder (`onto_anchor` verified 2026-11-18):
   never as a live drafting slot-filler.
 - **SUMO / CSO anchors:** `sumo:Literature` (literary merit of
   `FictionalText` vs. mechanical plot), `cso:ontology`.
-- **Bare-term rulings:** `narratology` and `plot` resolve on the derived rung
-  (verified 2026-12-14); bare `focalization`, `fabula`, and `setting` remain
-  coarse `5w1h_core` pending operator rulings. This skill addresses GOLEM via
-  prefixed `gc:` URIs and `derived:narrative` until those rulings are added to
-  `hkask-bridge-ontology/src/derived.rs`.
+- **Bare-term anchors:** `narratology` and `plot` resolve on the derived rung
+  (verified 2026-12-14); bare `focalization`, `fabula`, and `setting` return
+  `resolution: null`. This skill proceeds without ontology tags for those terms
+  and does not invent definitions or substitute categories. It addresses GOLEM
+  via prefixed `gc:` URIs and `derived:narrative`.
 - **Flower & Hayes (1981)** (`doi:10.58680/ccc198115885`): recursive
   *Planning*, *Translating*, *Reviewing*, and *Monitoring* — never mix
   Translating with Reviewing in one pass.

@@ -329,6 +329,10 @@ const KASK_PANEL_CALL_CAP: u32 = 10_000;
 /// `force_capture()` ignores `RUST_BACKTRACE` so the trace is always recorded
 /// on the crash path (the cost is fine for a rare, fatal panic).
 fn install_panic_hook() {
+    install_panic_hook_with_flush(zlog::flush);
+}
+
+fn install_panic_hook_with_flush(flush: impl Fn() + Send + Sync + 'static) {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let location = info
@@ -344,9 +348,53 @@ fn install_panic_hook() {
             "<non-string panic payload>".to_string()
         };
         let backtrace = std::backtrace::Backtrace::force_capture();
-        log::error!("PANIC at {location}: {msg}\nbacktrace:\n{backtrace}");
-        default_hook(info);
+        record_panic_and_chain(&location, &msg, &backtrace, &flush, &|| {
+            default_hook(info);
+        });
     }));
+}
+
+fn record_panic_and_chain(
+    location: &str,
+    message: &str,
+    backtrace: &std::backtrace::Backtrace,
+    flush: &dyn Fn(),
+    chained: &dyn Fn(),
+) {
+    log::error!("PANIC at {location}: {message}\nbacktrace:\n{backtrace}");
+    flush();
+    chained();
+}
+
+#[cfg(test)]
+mod panic_hook_tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::record_panic_and_chain;
+
+    #[test]
+    fn panic_record_flushes_before_chaining() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let flush_events = Arc::clone(&events);
+        let chain_events = Arc::clone(&events);
+
+        record_panic_and_chain(
+            "probe.rs:1:1",
+            "flush probe",
+            &std::backtrace::Backtrace::force_capture(),
+            &move || {
+                flush_events.lock().expect("flush event lock").push("flush");
+            },
+            &move || {
+                chain_events.lock().expect("chain event lock").push("chain");
+            },
+        );
+
+        assert_eq!(
+            *events.lock().expect("event log lock"),
+            vec!["flush", "chain"]
+        );
+    }
 }
 
 pub fn run(hosted: bool) {
@@ -1426,21 +1474,11 @@ pub fn run(hosted: bool) {
             );
         }
 
-        let servers_to_start: Vec<String> = if kask_settings_for_mcp.mcp.load_default {
-            kask_bridge::BUILT_IN_MCP_SERVERS
-                .iter()
-                .filter(|s| {
-                    *kask_settings_for_mcp
-                        .mcp
-                        .overrides
-                        .get(s.id)
-                        .unwrap_or(&true)
-                })
-                .map(|s| s.id.to_string())
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let servers_to_start: Vec<String> = kask_bridge::BUILT_IN_MCP_SERVERS
+            .iter()
+            .filter(|server| kask_settings_for_mcp.mcp.server_loaded(server.id))
+            .map(|server| server.id.to_string())
+            .collect();
 
         let user_agent = format!(
             "Zed/{} ({}; {})",
@@ -2756,11 +2794,13 @@ pub fn run(hosted: bool) {
         // the user's real Zed installation. Updates are CLI-installer-only.
         watcher_debug::init(app_state.clone(), cx);
         dap_adapters::init(cx);
+        let reliability_session_id = app_state.session.read(cx).id().to_owned();
         reliability::init(
             client.clone(),
             app_state.workspace_store.clone(),
             context_server_health_source_for_poller,
             mcp_runtime_for_startup,
+            &reliability_session_id,
             cx,
         );
         extension_host::init(
@@ -4056,9 +4096,8 @@ fn sync_kask_mcp_runtime_servers(
     cx: &mut gpui::App,
 ) {
     let server_ids: Vec<&'static str> = kask_bridge::builtin_mcp_server_ids();
-    // The load set, resolved from the same settings source the deferred
-    // launch loop reads (`KaskSettings::get_global`), with the same
-    // expression: `load_default && overrides.get(id).unwrap_or(true)`.
+    // The load set, resolved from the same settings source and effective
+    // policy the deferred launch loop reads (`KaskSettings::get_global`).
     let kask_settings = kask_bridge::KaskSettings::get_global(cx);
     agent_skills::set_global_skills_dir_override(Some(
         kask_settings
@@ -4069,12 +4108,7 @@ fn sync_kask_mcp_runtime_servers(
     let kask_mcp = kask_settings.mcp.clone();
     let load_states: Vec<(&'static str, bool)> = server_ids
         .iter()
-        .map(|server_id| {
-            (
-                *server_id,
-                kask_mcp.load_default && *kask_mcp.overrides.get(*server_id).unwrap_or(&true),
-            )
-        })
+        .map(|server_id| (*server_id, kask_mcp.server_loaded(server_id)))
         .collect();
     cx.spawn(async move |cx| {
         // Build the changed-server list on the foreground — `kask_server_env`

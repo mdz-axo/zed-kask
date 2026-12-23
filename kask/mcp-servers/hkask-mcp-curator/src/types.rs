@@ -286,7 +286,7 @@ pub struct ListSkillUseIssuesRequest {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReportSkillUseIssueRequest, SkillUseFailureOrigin};
+    use super::{MemoryInsertRequest, ReportSkillUseIssueRequest, SkillUseFailureOrigin};
 
     /// expect: "Skill-use reports cannot invent new ownership categories."
     /// [P8] Motivating: Semantic Grounding — failure ownership is a closed vocabulary.
@@ -326,6 +326,23 @@ mod tests {
         assert!(
             parsed.is_err(),
             "callers must send explicit unknown rather than rely on an omitted legacy field"
+        );
+    }
+
+    #[test]
+    fn memory_insert_rejects_unknown_fields() {
+        let request = serde_json::json!({
+            "entity": "example",
+            "attribute": "fact",
+            "value": "null",
+            "evidence_h_mem_id": "h-mem-1",
+            "unexpected_field": true
+        });
+        let error = serde_json::from_value::<MemoryInsertRequest>(request)
+            .expect_err("unknown fields must not be ignored");
+        assert!(
+            error.to_string().contains("unexpected_field"),
+            "named rejection: {error}"
         );
     }
 
@@ -406,14 +423,30 @@ pub struct MemoryInsertRequest {
     /// memory. Stored in the h_mem's value as a `_note` field; a value that
     /// is not a JSON object is stored as `{"value": ..., "_note": ...}`.
     pub note: Option<String>,
-    /// Optional 5W1H dimensions for content-level tagging. Validated
-    /// against the closed `Dimension` set; the structural `what` dimension
-    /// is always present regardless.
-    #[serde(default)]
-    pub dimensions: Vec<String>,
     /// Optional descriptive candidate terms (maximum 5, 80 characters
     /// each). Canonicalization is local; the caller never supplies
     /// namespaces or URIs.
+    ///
+    /// Capability tags: a term of the form "capability:{name}" marks a
+    /// memory capability this h_mem serves, using the PrisMem taxonomy
+    /// (Chen et al., "Capability-Driven Self-Evolution of Agent Memory",
+    /// arXiv:2610.06361, Table 1). Recognized names:
+    /// - factual_retrieval: preserve and retrieve explicit facts, values,
+    ///   and localized details.
+    /// - temporal_tracking: order events, determine recency, track states
+    ///   and knowledge updates.
+    /// - preference_extraction: recover and apply user preferences,
+    ///   instructions, and constraints.
+    /// - multi_session_synthesis: aggregate and synthesize evidence across
+    ///   multiple sessions or events.
+    /// - adversarial: abstain when evidence is lacking, or identify and
+    ///   resolve contradictory evidence.
+    ///
+    /// Capability tags are ordinary candidate terms: they carry no special
+    /// validation and are preserved even when the ontology resolver finds
+    /// no match. Recall them through the existing dc_subject axis, e.g.
+    /// curator_memory_recall with ontology_axis "dc_subject" and
+    /// ontology_value "capability:temporal_tracking".
     #[serde(default)]
     pub candidate_terms: Vec<String>,
     /// Optional expertise level for the candidate terms:

@@ -28,16 +28,10 @@ to progressively broader scopes until one fits:
 3. **Upper ontology** — the full pinned SUMO distribution (tier `upper`).
 4. **General vocabulary** — the full schema.org release (tier `general_vocabulary`), after SUMO so a formal category is preferred.
 5. **State-axis published senses** — Dublin Core, BIBO and CiTO (tier `state_axis`), after the general vocabulary so artifact-typing terms do not outrank formal categories.
-6. **Interrogative ground** — `5w1h_core`, the guaranteed real but coarse term anchor.
 
-`term_resolution::resolve_term` walks domain → derived → SUMO → schema.org → state axis → core without fuzzy matching (`kask/crates/hkask-bridge-ontology/src/term_resolution.rs:110-135,186-233`). The first matching sense is primary; the rest appear in `alternatives` with source and definition when the published source supplies one. `axis::select_ontology_anchor` is the separate artifact/domain-hint selector (`kask/crates/hkask-bridge-ontology/src/axis.rs`).
+`term_resolution::resolve_term(term) -> Option<TermResolution>` walks domain → derived → SUMO → schema.org → state axis without fuzzy matching (`kask/crates/hkask-bridge-ontology/src/term_resolution.rs`). The first actual matching sense is primary; the rest appear in `alternatives` with source and definition when the published source supplies one. Blank and unmatched terms return `None`. Only actual published/derived matches receive a `TermResolution`; `MatchType` contains real match kinds only. `canonicalize_terms` preserves raw unmatched candidate terms but emits no ontology tag or concept for them. For an unmatched term the agent returns `resolution: null`; this is a coverage limitation, so work proceeds without an ontology tag and without a private definition or substitute category. Legitimate exact SUMO matches remain valid and traversable.
 
-The invariant: **nothing is ever untagged.** SUMO and the 5W1H core exist
-precisely so the ladder always terminates on a real anchor. Skipping rungs
-to force a fit, or stopping above a rung that fits (emitting no tag), both
-violate the ladder. `select_ontology_anchor` implements the ladder in
-dispatch form (rungs named in its doc comment);
-`fallback_ladder_terminates_on_a_real_anchor` (`axis.rs` tests) pins it.
+`axis::select_ontology_anchor` is the separate artifact/domain-hint selector (`kask/crates/hkask-bridge-ontology/src/axis.rs`); empty and unknown hints return `None`, while an explicit `sumo` hint selects `sumo:Entity` legitimately. Current source pins are `blank_and_unmatched_terms_return_none` and `canonicalization_preserves_raw_terms_but_never_model_namespaces` (`term_resolution.rs` tests), plus `unknown_and_empty_domains_return_none` (`axis.rs` tests).
 
 ## Modules
 
@@ -51,11 +45,11 @@ Declared in `kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs`: `a
 
 ### `ontology_graph` — bounded sourced concept traversal
 
-`graph().traverse(from_term, to_term, max_hops)` performs deterministic directed BFS. Omit `to_term` with one hop to inspect outgoing edges; supply it for a shortest supported path (up to four hops). Each edge carries `from`, `relation`, `to`, and `authority`; `no_supported_path`, `coarse_anchor`, `invalid_query`, and `budget_exhausted` are distinct states. Edges: distinctly resolved constituents of recorded derived concepts (`has_constituent`), and from the full published sources every directly stated parent (`has_parent`: SUMO subclass/instance/subrelation/subAttribute, schema.org subTypeOf/subPropertyOf/enumeration type) and inverse property (`inverse_of`), each citing its source file. No inferred or transitive edge is added; edges link vocabulary terms, **not** individual instances. A missing path is never a proof of falsity (`kask/crates/hkask-bridge-ontology/src/ontology_graph.rs`).
+`graph().traverse(from_term, to_term, max_hops)` performs deterministic directed BFS. Omit `to_term` with one hop to inspect outgoing edges; supply it for a shortest supported path (up to four hops). Each edge carries `from`, `relation`, `to`, and `authority`; `neighbors`, `path_found`, `no_supported_path`, `invalid_query`, and `budget_exhausted` are distinct states. An unresolved endpoint has no graph identity and yields `no_supported_path` with no edges. Edges: distinctly resolved constituents of recorded derived concepts (`has_constituent`), and from the full published sources every directly stated parent (`has_parent`: SUMO subclass/instance/subrelation/subAttribute, schema.org subTypeOf/subPropertyOf/enumeration type) and inverse property (`inverse_of`), each citing its source file. No inferred or transitive edge is added; edges link vocabulary terms, **not** individual instances. A missing path is never a proof of falsity (`kask/crates/hkask-bridge-ontology/src/ontology_graph.rs`).
 
-The agent's `onto_anchor` accepts optional `relation_query` (`to`, `max_hops`); omitted queries preserve its resolution-only JSON. Petgraph's [BFS visitor and graph-trait reference](https://docs.rs/petgraph/0.8.3/petgraph/visit/) and [BFS source](https://docs.rs/petgraph/0.8.3/src/petgraph/visit/traversal.rs.html#275-309) informed the non-recursive queue and visited-set design; no dependency was added for this bounded static graph.
+The agent's `onto_anchor` accepts optional `relation_query` (`to`, `max_hops`). Its output carries top-level `term` and nested `resolution`; no match has `resolution: null`, and input failures use an `error` string. Existing optional `traversal` (the relation-query result), `disambiguation`, and `validation` fields remain. Only an actual published or derived match nests a `TermResolution`. Petgraph's [BFS visitor and graph-trait reference](https://docs.rs/petgraph/0.8.3/petgraph/visit/) and [BFS source](https://docs.rs/petgraph/0.8.3/src/petgraph/visit/traversal.rs.html#275-309) informed the non-recursive queue and visited-set design; no dependency was added for this bounded static graph.
 
-**Reasoning contract:** the model proposes the relational question and candidate terms; the resolver selects canonical concept identities; the deterministic graph supplies only directed, typed and sourced paths. An answer can use the specific returned edges, not infer an unstated transitive relation or an instance fact from a property-schema edge. The engine orders equal-length paths consistently and distinguishes an absent supported path from a budget limit or an indistinguishable core anchor. This is a capability to obtain graph evidence, not a guarantee that a model always asks for it.
+**Reasoning contract:** the model proposes the relational question and candidate terms; the resolver selects canonical concept identities only for actual matches; the deterministic graph supplies only directed, typed and sourced paths. An answer can use the specific returned edges, not infer an unstated transitive relation or an instance fact from a property-schema edge. The engine orders equal-length paths consistently, returns `no_supported_path` for an absent supported path or unresolved endpoint, and distinguishes a budget limit. This is a capability to obtain graph evidence, not a guarantee that a model always asks for it.
 
 **Coverage and evaluation gates:** the directly stated `has_parent` and `inverse_of` edges and recorded `has_constituent` edges are not a claim of complete ontology relation coverage. Extend it only with reviewed relation assertions and stable source snapshots, not inferred similarity/keyword edges. After deployment, test paired relational tasks across domains with identical labels but a load-bearing edge removed or changed. A supported agent claim must change or become unknown; separately count unnecessary traversals and unsupported claims.
 
@@ -249,13 +243,13 @@ release resolves through `published`). `all_terms_are_official` fails the
 build unless every menu entry is a published property of the loaded release
 (`kask/crates/hkask-bridge-ontology/src/schema_org.rs`).
 
-### `sumo` — SUMO upper ontology (universal fallback)
+### `sumo` — SUMO upper ontology (published upper rung)
 
-The Suggested Upper Merged Ontology — the general-purpose fallback for
-domains that don't map to a specific supplement. Provides foundational
-categories that all domain supplements specialize. Unknown domains route to
-SUMO rather than the bare 5W1H core, so they get formal categorization
-(`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:15-20`).
+The Suggested Upper Merged Ontology provides foundational categories through
+the full pinned distribution. An explicit `sumo` artifact-domain hint selects
+the published SUMO namespace and `sumo:Entity`; unknown or empty hints return
+`None`, and unmatched term resolution returns `None` rather than a sentinel
+(`kask/crates/hkask-bridge-ontology/src/sumo.rs`).
 
 | Concept | URI |
 |--------|-----|
@@ -267,12 +261,9 @@ SUMO rather than the bare 5W1H core, so they get formal categorization
 
 These are the concepts hKask code names directly (`kask/crates/hkask-bridge-ontology/src/sumo.rs`); the full distribution resolves through `published`, and `named_concepts_are_published` fails the build if a named concept is not in it.
 
-> **Deleted surface:** there is no `five_w_one_h` module. The 5W1H
-> interrogative survives only as the `Core` anchor tier (label
-> `"5w1h_core"`, `kask/crates/hkask-bridge-ontology/src/axis.rs:161-167`) — the
-> ground for artifacts with an empty domain hint. There is also no
-> `research_stage_to_pko` helper (removed with the research-stage mapping;
-`pko.rs` ships only `kanban_status_to_pko_execution`).
+> **Deleted surface:** there is no `research_stage_to_pko` helper (removed
+> with the research-stage mapping; `pko.rs` ships only
+> `kanban_status_to_pko_execution`).
 
 ### `axis` — Domain-selection logic
 
@@ -282,24 +273,24 @@ The core of the system: maps a domain hint to its axis anchoring.
 
 | Type | Description |
 |------|-------------|
-| `OntologyAxis` | `Pko` or `DcBibo` — which axis of the dual-axis framework (`kask/crates/hkask-bridge-ontology/src/axis.rs:32-40`) |
-| `OntologyNamespace` | `Sepio`, `Golem`, `MlSchema`, `DataCube`, `Omc`, `Sumo` — which domain supplement (`kask/crates/hkask-bridge-ontology/src/axis.rs:50-67`). `Fibo` was removed with the FIBO rung |
-| `OntologyAnchor` | `Core`, `DualAxis { axis, concept }`, or `DomainSupplement { namespace, concept }` — the 3-tier anchoring (`kask/crates/hkask-bridge-ontology/src/axis.rs:107-123`) |
+| `OntologyAxis` | `Pko` or `DcBibo` — which axis of the dual-axis framework (`kask/crates/hkask-bridge-ontology/src/axis.rs:27-35`) |
+| `OntologyNamespace` | `Sepio`, `Golem`, `MlSchema`, `DataCube`, `Omc`, `Sumo` — which domain supplement (`kask/crates/hkask-bridge-ontology/src/axis.rs:42-60`). `Fibo` was removed with the FIBO rung |
+| `OntologyAnchor` | `DualAxis { axis, concept }` or `DomainSupplement { namespace, concept }` — the two artifact-anchor forms (`kask/crates/hkask-bridge-ontology/src/axis.rs:95-107`) |
 
 **Functions:**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `select_ontology_anchor` | `(domain: &str) -> OntologyAnchor` (`kask/crates/hkask-bridge-ontology/src/axis.rs:207-217`) | Select the ontology anchoring for a domain. State axis always DC; process axis is the domain ontology or PKO; unknown → SUMO; empty → Core. |
-| `OntologyAnchor::density_factor` | `(&self) -> f64` (`kask/crates/hkask-bridge-ontology/src/axis.rs:132-149`) | Information density expectation. |
-| `OntologyAnchor::axis` | `(&self) -> Option<OntologyAxis>` (`kask/crates/hkask-bridge-ontology/src/axis.rs:152-159`) | Which axis this anchor belongs to. |
-| `OntologyAnchor::tier_label` | `(&self) -> &str` (`kask/crates/hkask-bridge-ontology/src/axis.rs:161-167`) | Human-readable tier label. |
+| `select_ontology_anchor` | `(domain: &str) -> Option<OntologyAnchor>` (`kask/crates/hkask-bridge-ontology/src/axis.rs:150-293`) | Select the ontology anchoring for an explicit domain mapping. Unknown or empty hints return `None`; an explicit `sumo` hint selects `sumo:Entity`. |
+| `OntologyAnchor::density_factor` | `(&self) -> f64` (`kask/crates/hkask-bridge-ontology/src/axis.rs:116-131`) | Information density expectation. |
+| `OntologyAnchor::axis` | `(&self) -> Option<OntologyAxis>` (`kask/crates/hkask-bridge-ontology/src/axis.rs:134-139`) | Which axis this anchor belongs to. |
+| `OntologyAnchor::tier_label` | `(&self) -> &str` (`kask/crates/hkask-bridge-ontology/src/axis.rs:142-147`) | Human-readable tier label. |
 
-Keyword matching is token-aware (`kask/crates/hkask-bridge-ontology/src/axis.rs`): the hint must equal the keyword, start with it, or contain it preceded by `_` or space — so `company_profile` matches `company` but `logistics` does not match `log`.
+Keyword matching is token-aware (`kask/crates/hkask-bridge-ontology/src/axis.rs`): the hint must equal the keyword, start with it, or contain it preceded by `_` or space — so `kanban_board` matches `kanban` but `logistics` does not match `log`.
 
 ### `derived` and `term_resolution` — exact term anchoring
 
-`derived::DERIVED_CONCEPTS` stores 333 reviewed compositions with a canonical term, identity, and authority on current `HEAD` (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-3438@DERIVED_CONCEPTS`). The `v0.42.3` tag has 326; the corpus must be re-synced before the release is re-cut. `term_resolution::resolve_term` returns `TermResolution { tier, term, namespace, concept, identity, authority, note, definition, status, source, alternatives }`: `identity`/`authority` are present on the derived rung, `definition` on derived resolutions and only when supplied by a published source, `status` on published deprecation/supersession, `source` on published ones, and `alternatives` lists every other sense found (`TermSense { tier, namespace, concept, definition, status, source }`).
+`derived::DERIVED_CONCEPTS` stores 333 reviewed compositions with a canonical term, identity, and authority on current `HEAD` (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-3438@DERIVED_CONCEPTS`). The `v0.42.3` tag has 326; the corpus must be re-synced before the release is re-cut. `term_resolution::resolve_term` returns `Option<TermResolution>`: actual matches carry `{ tier, term, namespace, concept, match_type, identity, authority, constituents, definition, status, source, alternatives }`; blank and unmatched terms return `None`. `identity`/`authority`/`constituents` are present on the derived rung, `definition` on derived resolutions and only when supplied by a published source, `status` on published deprecation/supersession, `source` on published ones, and `alternatives` lists every other sense found (`TermSense { tier, namespace, concept, match_type, definition, status, source }`). The agent's top-level output has `term`, nested `resolution`, and an optional `error` string.
 
 The sealed reference-model corpus is now run
 `9dcda277e6758724da218da273f2413cfb1581eb0e1db9671e1a2f3f89ba0a1c`
@@ -314,7 +305,17 @@ operator-approved follow-up contraction removed
 `swarm-orchestration-model.md`; federated recall confirms it is absent. Release
 upload is deferred.
 
-`TERM_RESOLUTION_PROTOCOL` remains `published-term-resolution-v2`. The current resolver includes W3C RDF Data Cube; v1 records do not reconcile, and v2 records whose stored tags no longer match current canonicalization are rejected for re-tagging (`kask/crates/hkask-types/src/corpus.rs:328-336`). `canonicalize_terms` preserves trimmed candidate terms, deduplicates them, and derives grouped ontology tags and concept unions through the same resolver (`kask/crates/hkask-bridge-ontology/src/term_resolution.rs:17-20`, `kask/crates/hkask-bridge-ontology/src/term_resolution.rs:186-280`). The built-in `onto_anchor` tool is the agent-facing wrapper over this authority (`crates/agent/src/tools/onto_anchor_tool.rs`).
+`TERM_RESOLUTION_PROTOCOL` is `published-term-resolution-v4`. Stale records
+and records whose stored tags no longer match current canonicalization are
+rejected for re-tagging, not given a compatibility upgrade
+(`kask/crates/hkask-types/src/corpus.rs`). `canonicalize_terms` preserves and
+deduplicates trimmed candidate terms, including unmatched terms, and derives
+grouped ontology tags and concept unions only for actual matches through the
+same resolver (`kask/crates/hkask-bridge-ontology/src/term_resolution.rs:18-20,240-280`). Unmatched candidates receive no ontology tag or concept. The
+built-in `onto_anchor` tool is the agent-facing wrapper over this authority
+(`crates/agent/src/tools/onto_anchor_tool.rs`), with the top-level
+`term`/nested-`resolution` output envelope and optional `error` string
+described above.
 
 ## Domain → ontology mapping
 
@@ -323,7 +324,7 @@ Verified against `select_ontology_anchor` (`kask/crates/hkask-bridge-ontology/sr
 | Domain hint keywords | Namespace | State axis | Process axis |
 |---------------------|-----------|------------|--------------|
 | `data_cube`, `data-cube`, `statistical_cube` | RDF Data Cube | DC | RDF Data Cube (`qb:DataSet`) |
-| `economic`, `fred`, `dbnomics`, `worldbank`, `indicator`, `timeseries` without an explicit cube shape | SUMO fallback | DC | SUMO (`sumo:Entity`) |
+| `economic`, `fred`, `dbnomics`, `worldbank`, `indicator`, `timeseries` without an explicit cube shape | No explicit mapping | — | `None` |
 | `forecast`, `scenario` | (PKO) | DC | PKO |
 | `science`, `research`, `hypothesis`, `evidence` | SEPIO | DC | SEPIO |
 | `narrative`, `literature`, `persona`, `author`, `corpus` | GOLEM | DC | GOLEM |
@@ -331,8 +332,8 @@ Verified against `select_ontology_anchor` (`kask/crates/hkask-bridge-ontology/sr
 | `media`, `image`, `video`, `audio`, `gallery`, `face`, `speech`, `voice`, `transcribe`, `meme`, `collage`, `album`, `gif` | OMC | DC | OMC |
 | `kanban`, `board`, `task`, `spec`, `skill`, `docproc`, `curator`, `kata`, `condenser` | (PKO) | DC | PKO |
 | `file`, `web`, `registry` | (DC+BIBO) | DC | DC+BIBO |
-| (empty) | (Core) | — | — |
-| (unknown, non-empty) | SUMO | DC | SUMO |
+| Explicit `sumo` hint | SUMO | DC | SUMO (`sumo:Entity`) |
+| (empty or unknown) | No explicit mapping | — | `None` |
 
 > The OMC arm (`kask/crates/hkask-bridge-ontology/src/axis.rs:299-329`) was added so the condenser's tool-name-derived
 > anchors route media tools to their domain ontology instead of SUMO;
@@ -392,7 +393,7 @@ exposes only `pub` modules plus two root re-exports, `DcConcept` and
 **Pick the right entry point.** Three surfaces have different contracts:
 
 1. **Vocabulary constants** — use a published URI when the concept is already known.
-2. **`term_resolution::resolve_term`** — resolve a domain term exactly through published, derived, upper, and core rungs; the agent-facing `onto_anchor` tool uses this path.
+2. **`term_resolution::resolve_term`** — resolve a domain term exactly through published, derived, upper, general-vocabulary, and state-axis rungs; blank and unmatched terms return `None`. The agent-facing `onto_anchor` tool returns `resolution: null` for those terms; proceed without an ontology tag and do not invent a resolution.
 3. **`axis::select_ontology_anchor`** — select state/process anchoring for an artifact or domain hint. It is not the term resolver.
 
 **Step 1 — universal vocabulary directly.** The state axis (Dublin Core +
@@ -427,30 +428,29 @@ let run = ml_schema::RUN;                 // "mls:Run" (module is ml_schema, not
 **Step 3 — let the crate pick the anchor from a domain hint.**
 `select_ontology_anchor` maps the hint to an `OntologyAnchor` using
 token-aware keyword matching (the hint must equal the keyword, start with
-it, or contain it preceded by `_` or space — `"company_profile"` matches
-`company` but `"logistics"` does not match `log`; `matches_kw` at
+it, or contain it preceded by `_` or space — `"kanban_board"` matches
+`kanban` but `"logistics"` does not match `log`; `matches_kw` at
 `kask/crates/hkask-bridge-ontology/src/axis.rs:208-219`):
 
 ```rust
 use hkask_bridge_ontology::axis::select_ontology_anchor;
 
-select_ontology_anchor("company_profile")  // → DomainSupplement { Sumo, "sumo:Entity" }
-select_ontology_anchor("kanban_board")      // → DualAxis { Pko, "pko:Procedure" }
-select_ontology_anchor("some-unknown-domain") // → DomainSupplement { Sumo, "sumo:Entity" }
-select_ontology_anchor("")                  // → Core (5W1H ground)
+select_ontology_anchor("company_profile")    // → None
+select_ontology_anchor("kanban_board")        // → Some(DualAxis { Pko, "pko:Procedure" })
+select_ontology_anchor("sumo")                // → Some(DomainSupplement { Sumo, "sumo:Entity" })
+select_ontology_anchor("some-unknown-domain") // → None
+select_ontology_anchor("")                    // → None
 ```
 
-Dispatch order is implemented in `kask/crates/hkask-bridge-ontology/src/axis.rs`: explicit RDF Data Cube → SEPIO → GOLEM → ML-Schema → OMC → PKO dual-axis → DC+BIBO dual-axis → SUMO fallback, with `Core` for an empty hint. First matching keyword set wins. **Fallback discipline:** if
-a domain mapping fails or the domain ontology can't place the concept,
-fall back to the generalists (DC + PKO) or SUMO — never force a domain
-ontology where it doesn't fit. An unknown non-empty domain returns SUMO's
-`sumo:Entity`, not an error; an empty hint returns `Core` (`kask/crates/hkask-bridge-ontology/src/axis.rs:378-390`).
+Dispatch order is implemented in `kask/crates/hkask-bridge-ontology/src/axis.rs`: explicit SUMO → explicit RDF Data Cube → SEPIO → GOLEM → ML-Schema → OMC → PKO dual-axis → DC+BIBO dual-axis → `None`. First matching keyword set wins. **No-match discipline:** if no explicit domain mapping fits, return `None` — never force a domain ontology or invent a generalist anchor. Unknown and empty domains return `None`, not an error and not a sentinel (`kask/crates/hkask-bridge-ontology/src/axis.rs:150-293`).
 
-**Step 4 — read the anchor's tier metadata.** The condenser and other
-regulation-loop consumers read derived fields off the anchor for
-domain-aware saliency weighting — use these instead of re-deriving per
-consumer: `density_factor()` (ML-Schema/RDF Data Cube 1.1, others
-1.0, `kask/crates/hkask-bridge-ontology/src/axis.rs:132-149`), `tier_label()` (`kask/crates/hkask-bridge-ontology/src/axis.rs:161-167`).
+**Step 4 — read the anchor's tier metadata.** When selection returns
+`Some(anchor)`, the condenser and other regulation-loop consumers read derived
+fields off the anchor for domain-aware saliency weighting — use these instead
+of re-deriving per consumer: `density_factor()` (ML-Schema/RDF Data Cube 1.1,
+others 1.0, `kask/crates/hkask-bridge-ontology/src/axis.rs:116-131`),
+`tier_label()` (`kask/crates/hkask-bridge-ontology/src/axis.rs:142-147`).
+`None` carries no tier metadata and contributes no ontology-anchor bonus.
 
 **Step 5 — re-export the shared vocabulary in your server.** Keep
 server-specific dispatch (mapping your server's tool names or provider
@@ -478,7 +478,11 @@ above). There is no crate-root ontology→explain-tool dispatcher for the
 other namespaces; widgets that dispatch on non-OMC ontology tags implement
 their own mapping today.
 
-**Phantom-API warnings (verified 2026-09-15):** there is no `five_w_one_h` module; the term resolver returns `5w1h_core` at its coarse final rung (`kask/crates/hkask-bridge-ontology/src/term_resolution.rs:83-95`). There is no bridge-level framework wrapper that semantically decorates every tool execution. `research_stage_to_pko` is absent. `explain_tool_for` lives in `kask/crates/hkask-bridge-ontology/src/omc.rs` and dispatches OMC media concepts only.
+**API boundaries:** there is no bridge-level framework wrapper that
+semantically decorates every tool execution. `research_stage_to_pko` is
+absent. `explain_tool_for` lives in
+`kask/crates/hkask-bridge-ontology/src/omc.rs` and dispatches OMC media
+concepts only.
 
 ## Dependencies
 

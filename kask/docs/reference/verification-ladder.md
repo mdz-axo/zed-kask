@@ -136,19 +136,20 @@ becomes a constant named after the meaning. No dedicated magic-number model
 exists in `zk-ref-open`; that gap is disclosed, not filled with an invented
 citation.
 
-### Term ruling (2026-12-04)
+### Term rulings and no-match contract
 
-The audit's vocabulary is split deliberately:
+The audit's vocabulary is split deliberately. Derived rows cite their ruling
+authority; unmatched rows describe the current resolver contract:
 
 | Term | Resolution | Authority |
 | --- | --- | --- |
 | `magic_number` | derived | operator ruling 2026-12-04; Fowler, *Refactoring* 2nd ed. (2018), "Replace Magic Number with Symbolic Constant" |
 | `single_source_of_truth` | derived | operator ruling 2026-12-04; Hunt & Thomas, *The Pragmatic Programmer* (1999), DRY |
-| `hard coding` | coarse `core:5w1h_core` | audit heuristic only; not canonicalized |
-| `cutoff` | coarse `core:5w1h_core` | audit heuristic only; not canonicalized |
-| `fixed point` | coarse `core:5w1h_core` | audit heuristic only; not canonicalized |
+| `hard coding` | unmatched; no ontology concept | audit heuristic only; no domain concept canonicalized |
+| `cutoff` | unmatched; no ontology concept | audit heuristic only; no domain concept canonicalized |
+| `fixed point` | unmatched; no ontology concept | audit heuristic only; no domain concept canonicalized |
 
-The last three stay coarse because they are generic, high-collision words.
+The last three stay unmatched because they are generic, high-collision words.
 `fixed point` in particular already carries mathematical and physical senses
 (including the derived registry's renormalization-group entries); promoting an
 audit-specific sense would shadow those published meanings. `hard coding`

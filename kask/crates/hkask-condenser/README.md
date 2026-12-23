@@ -65,19 +65,22 @@ novelty, and brevity. Selected for `FileContents`, `StructuredData`, `Unknown`.
 
 ## Ontology Anchoring (P5.4/P8.1)
 
-The condenser derives the ontology anchor from the `tool_name` — every MCP
-server links against the same bridge crates, so no wire-protocol fields
-are needed.
+The condenser derives the optional ontology anchor from the `tool_name` through
+`select_ontology_anchor` — every MCP server links against the same bridge
+crates, so no wire-protocol fields are needed. Unknown and empty hints return
+`None`; no anchor is invented.
 
-| Tool prefix | Ontology tier | Domain bridge |
+| Tool prefix or hint | Ontology tier | Domain bridge |
 |-------------|--------------|---------------|
-| `corpus_*`, `media_*` | Domain supplement | GOLEM / OMC |
-| `memory_*` | Domain supplement | SUMO |
-| `replica_*`, `author_*` | Domain supplement | GOLEM |
+| `corpus_*` | Domain supplement | GOLEM |
+| `media_*` | Domain supplement | OMC |
+| `author_*` | Domain supplement | GOLEM |
+| `research_*` | Domain supplement | SEPIO |
 | `training_*`, `adapter_*`, `sweep_*` | Domain supplement | ML-Schema |
-| `kanban_*`, `task_*`, `spec_*`, `research_*`, `skill_*` | Dual-axis (PKO) | — |
-| `file_*`, `web_*`, `registry_*`, `wallet_*` | Dual-axis (DC+BIBO) | — |
-| Everything else | Core (5W1H) | — |
+| `kanban_*`, `task_*`, `spec_*`, `skill_*` | Dual-axis (PKO) | — |
+| `file_*`, `web_*`, `registry_*` | Dual-axis (DC+BIBO) | — |
+| Explicit `sumo` hint | Domain supplement | SUMO (`sumo:Entity`) |
+| Everything else, including empty hints, `memory_*`, `replica_*`, and `wallet_*` | No anchor | `None` |
 
 The ontology graph encodes concept relationships (e.g., `sumo:encoding` →
 `Precedes` → `sumo:recall`) and serves as a saliency

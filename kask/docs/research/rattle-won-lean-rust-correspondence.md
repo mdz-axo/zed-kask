@@ -29,14 +29,15 @@ The original research was read-only. The later operator instruction authorized s
 
 ### Fresh ontology receipts
 
-These are this resumed session's `onto_anchor` returns. They constrain terminology; they do not validate code.
+These receipts constrain terminology; they do not validate code. Unmatched-term
+rows state the current resolver contract, not a new live call.
 
-| Requested term | Returned tier / concept | Source and ambiguity |
+| Requested term | Tier / concept | Source and ambiguity |
 |---|---|---|
 | verification | `domain_supplement`, `dpv:Verification` | DPV 2.3 `dpv.ttl`, `w3c-cg/dpv@cbcd21567808812677eeb3bb0f05b2ff2c2211a5`: “Purposes association with verification e.g. information, identity, integrity.” Alternative `cso:verification`, CSO 3.5 (2025-07-29). The returned privacy-purpose sense does not define software correctness. |
 | conditions of satisfaction | `derived`, `conditions_of_satisfaction` | Operator ruling 2026-11-25, fish-papers Gate 1/A1; Winograd & Flores (1986); Labra & Pfeifer (2026). Returned identity: deterministic gates + explicit disqualifiers + visible expert rubric declared before execution. This is a local derived ruling, not evidence Rattle uses that framework. |
-| code graph | `core`, `core:5w1h_core` | No matching published/derived concept. Coarse: operator ruling requested before formal category claims. The diagram below is only a source-trace hypothesis. |
-| proof of work | `core`, `core:5w1h_core` | Same coarse limitation. Do not equate computational proof-of-work, delivery evidence, theorem checking, and human satisfaction. No formal definition is asserted here; operator ruling requested. |
+| code graph | `unmatched`; no `TermResolution` or ontology concept | Current v4 source contract when no published/derived concept matches; not a new live call. Operator ruling requested before formal category claims. The diagram below is only a source-trace hypothesis. |
+| proof of work | `unmatched`; no `TermResolution` or ontology concept | Same no-match limitation. Do not equate computational proof-of-work, delivery evidence, theorem checking, and human satisfaction. No formal definition is asserted here; operator ruling requested. |
 
 `onto_anchor("verification", relation_query={to:"conditions of satisfaction",max_hops:2})` returned `no_supported_path`, **zero edges**, one visited node. This is not evidence the relation is false. No ontological implication between these categories is claimed. Diagram arrows below report source-level dependencies or documented procedures, not ontology edges.
 

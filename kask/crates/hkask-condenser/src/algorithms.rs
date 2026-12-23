@@ -345,7 +345,6 @@ pub(crate) fn domain_saliency(line: &str, anchor: Option<&OntologyAnchor>) -> f6
 /// Returns 0.15 per matched neighbor label, capped at 0.5.
 fn graph_adjacency_bonus(line: &str, anchor: &OntologyAnchor) -> f64 {
     let concept = match anchor {
-        OntologyAnchor::Core => return 0.0,
         OntologyAnchor::DualAxis { concept, .. }
         | OntologyAnchor::DomainSupplement { concept, .. } => concept.as_str(),
     };
@@ -938,14 +937,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn graph_adjacency_bonus_returns_zero_for_core_anchor() {
-        assert_eq!(
-            graph_adjacency_bonus("any line with process and entity", &OntologyAnchor::Core),
-            0.0
-        );
-    }
-
-    #[test]
     fn graph_adjacency_bonus_uses_bridge_ontology_neighbors() {
         let anchor = OntologyAnchor::DualAxis {
             axis: crate::types::OntologyAxis::DcBibo,
@@ -1305,9 +1296,9 @@ mod tests {
         );
     }
 
-    /// Core anchor (no domain) produces baseline results — no bonus applied.
+    /// An absent domain anchor preserves structural log bonuses.
     #[test]
-    fn core_anchor_no_domain_bonus() {
+    fn absent_anchor_preserves_structural_log_bonus() {
         let input = concat!(
             "System Log\n",
             "error: database connection timeout\n",
@@ -1321,23 +1312,16 @@ mod tests {
             "debug: garbage collection completed\n",
         );
         let algo = WordRankAlgorithm;
-        // Core anchor — no domain bonus, but error structural bonus (2.0) and warning bonus (1.0) apply
-        let (result, _) = algo.compress(
-            input,
-            Profile::Soft,
-            ContextCategory::LogOutput,
-            Some(OntologyAnchor::Core).as_ref(),
-        );
+        let (result, _) = algo.compress(input, Profile::Soft, ContextCategory::LogOutput, None);
         // Errors (2.0 structural bonus) and warnings (1.0 bonus) always preserved regardless of anchor
         assert!(
             result.contains("error"),
-            "error lines must be preserved even with core anchor"
+            "error lines must be preserved without a domain anchor"
         );
         assert!(
             result.contains("warning"),
             "warning lines must be preserved: {result}"
         );
-        // No domain-specific bonuses expected with core anchor
         assert!(result.lines().count() <= 30);
     }
 
@@ -1349,10 +1333,10 @@ mod tests {
         let anchor = select_ontology_anchor(tool_name);
         assert_eq!(
             anchor,
-            OntologyAnchor::DomainSupplement {
+            Some(OntologyAnchor::DomainSupplement {
                 namespace: OntologyNamespace::Golem,
                 concept: hkask_bridge_ontology::golem::WORK.to_string()
-            }
+            })
         );
 
         let input = "The character enters the scene, and the narrative turns on that event.";
@@ -1361,7 +1345,7 @@ mod tests {
             input,
             Profile::Normal,
             ContextCategory::StructuredData,
-            Some(&anchor),
+            anchor.as_ref(),
         );
         // With the GOLEM narrative anchor, narrative vocabulary is high-signal.
         // Normal profile (20% retention): short enough to pass through

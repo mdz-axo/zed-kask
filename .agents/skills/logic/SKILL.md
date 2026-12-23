@@ -113,9 +113,10 @@ gate.
 ### Step 0 — Anchor (D for the tool call, P for term choice)
 
 Call `onto_anchor` for every load-bearing domain term in the request
-before analysis. Record the rung of each anchor. If a term resolves only
-to the coarse `5w1h_core` anchor and it is load-bearing, say so in the
-output — do not invent a private definition.
+before analysis. Record the rung of each actual match. If a term returns
+`resolution: null` and is load-bearing, state that limitation and proceed
+without an ontology tag — do not invent a private definition or substitute
+category.
 
 ### Step 1 — Route (P, checked by LOG-1)
 
@@ -516,8 +517,8 @@ Copyable `render_template` context blocks (field names and types verified agains
 - **Ontology honesty.** `deductive_logic`, `category_theory`,
   `inductive_inference` are derived-rung concepts (operator ruling
   2026-11-30), and `abductive_inference` is derived (operator ruling
-  2026-12-16). `non_monotonic_logic` remains on the coarse `5w1h_core`
-  anchor until a separate ruling — do not cite it as an anchored term.
+  2026-12-16). `non_monotonic_logic` returns `resolution: null` — do not cite
+  it as a domain-anchored term or assign it a substitute concept.
   `description_logic` resolves to `cso:description_logic`.
 - The gates verify structure (modes, acyclicity, composability). They say
   nothing about whether the content is wise; that is the operator's.

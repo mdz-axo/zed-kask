@@ -11,7 +11,7 @@
 //! one vision call, returned empty-as-success for book-sized inputs, and
 //! wrote multi-MB base64 IPC lines.
 //!
-//! Follows the `AssertionsService` / `ConsolidationService` pattern: a service struct
+//! Follows the `AssertionsService` pattern: a service struct
 //! holding the shared inference router (plus OCR pipeline + index state), async
 //! methods returning `Result<Value, McpToolError>`, `#[must_use]` on the public
 //! methods, and thin `#[tool]` wrappers in `tools/document.rs` that construct the
@@ -44,7 +44,7 @@ use crate::{
     max_concurrency,
 };
 use hkask_memory::text_chunking::{
-    filter_boilerplate_pages_with_report, has_corrupted_font_encoding,
+    TextChunk, filter_boilerplate_pages_with_report, has_corrupted_font_encoding,
 };
 
 /// A passage-indexing failure, structured by kind. `index_passages`
@@ -593,10 +593,14 @@ impl<'a> ConvertService<'a> {
     /// was empty" from "embedding provider is down."
     pub async fn index_passages(
         &self,
-        passages: &[(String, String)],
+        passages: &[TextChunk],
         source_label: &str,
     ) -> Result<usize, PassageIndexError> {
-        let texts: Vec<String> = passages.iter().map(|(_, t)| t.clone()).collect();
+        let index_rows: Vec<(String, String)> = passages
+            .iter()
+            .map(|chunk| (chunk.entity_ref.clone(), chunk.text.clone()))
+            .collect();
+        let texts: Vec<String> = index_rows.iter().map(|(_, text)| text.clone()).collect();
         if texts.is_empty() {
             return Ok(0);
         }
@@ -614,7 +618,7 @@ impl<'a> ConvertService<'a> {
             .index
             .begin_ephemeral(
                 source_label,
-                passages
+                index_rows
                     .iter()
                     .map(|(reference, _)| reference.clone())
                     .collect(),
@@ -652,7 +656,7 @@ impl<'a> ConvertService<'a> {
         crate::index::validate_vectors(&batch.vectors, passages.len())
             .map_err(PassageIndexError::Publication)?;
         self.index
-            .publish_ephemeral(&publication, passages, batch.vectors, &durable_model)
+            .publish_ephemeral(&publication, &index_rows, batch.vectors, &durable_model)
             .map_err(PassageIndexError::Publication)
     }
 
@@ -1206,12 +1210,13 @@ impl<'a> ConvertService<'a> {
             }
 
             use std::io::Write as _;
-            for (entity_ref, passage_text) in &passages {
+            for chunk in &passages {
                 let mut row = json!({
-                    "entity_ref": entity_ref,
+                    "entity_ref": chunk.entity_ref,
                     "source": file_name,
-                    "text": passage_text,
-                    "word_count": passage_text.split_whitespace().count(),
+                    "text": chunk.text,
+                    "word_count": chunk.text.split_whitespace().count(),
+                    "source_span": chunk.source_span,
                 });
                 // Provenance stamp (task c1d65229): the originating search
                 // provider rides onto every chunk row so the

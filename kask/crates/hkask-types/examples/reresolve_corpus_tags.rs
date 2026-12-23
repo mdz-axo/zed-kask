@@ -14,20 +14,19 @@
 //! Usage: reresolve_corpus_tags <input.jsonl> <output.jsonl> [--force]
 //!
 //! Identity fields are preserved verbatim: only the resolver-derived fields
-//! (`ontology_tags`, `concepts`; `candidate_terms` only if normalization
-//! itself changed it) are updated. Rows whose classification is not
+//! (`ontology_tags`, `concepts`, the protocol stamp, and `candidate_terms`
+//! when normalization changes it) are updated, and the retired dimensions
+//! field is removed. Rows whose classification is not
 //! `classified`, or that carry no `candidate_terms`, pass through untouched
 //! — there is nothing to re-resolve. The output is refused if it exists
 //! unless `--force` is passed, and the run fails closed if any classified
 //! row fails `TaggedChunk::has_current_canonical_terms` after mutation.
 //!
-//! Verified live 2026-10-19 over the capabilities-researcher corpus
-//! (67,177 rows): the run dropped the removed `fibo` namespace's 5,081
-//! stale tags and re-anchored 6,284 additional rows onto non-core
-//! namespaces (18,403 → 24,687 rich rows), gaining the newly pinned `cso`
-//! (10,833 rows) and `dpv` (1,222 rows) rung-1 anchors.
+//! The rich-row metric counts rows with at least one ontology tag. Unmatched
+//! raw candidate terms remain preserved without tags; every emitted tag comes
+//! from an actual published or derived resolution.
 
-use hkask_bridge_ontology::term_resolution::canonicalize_terms;
+use hkask_bridge_ontology::term_resolution::{TERM_RESOLUTION_PROTOCOL, canonicalize_terms};
 use hkask_types::corpus::TaggedChunk;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -70,6 +69,18 @@ fn same_file(input_path: &str, input: &std::fs::File, output_path: &str) -> bool
             _ => false,
         }
     }
+}
+
+fn has_ontology_tags(tags: &Value) -> bool {
+    tags.as_object().is_some_and(|map| {
+        map.values().any(|value| {
+            value.as_array().is_some_and(|concepts| {
+                concepts
+                    .iter()
+                    .any(|concept| concept.as_str().is_some_and(|concept| !concept.is_empty()))
+            })
+        })
+    })
 }
 
 fn run(args: &[String]) -> ExitCode {
@@ -166,17 +177,8 @@ fn run(args: &[String]) -> ExitCode {
         let canonical = canonicalize_terms(&terms);
 
         let tags_before = row.get("ontology_tags").cloned().unwrap_or(Value::Null);
-        if let Some(map) = tags_before.as_object() {
-            if map.keys().any(|k| k != "core")
-                || map.values().any(|v| {
-                    v.as_array().is_some_and(|a| {
-                        a.iter()
-                            .any(|t| t.as_str().is_some_and(|s| s != "5w1h_core"))
-                    })
-                })
-            {
-                rich_before += 1;
-            }
+        if has_ontology_tags(&tags_before) {
+            rich_before += 1;
         }
         for ns in tags_before.as_object().into_iter().flat_map(|m| m.keys()) {
             *ns_before.entry(ns.clone()).or_default() += 1;
@@ -190,21 +192,17 @@ fn run(args: &[String]) -> ExitCode {
         row["ontology_tags"] =
             serde_json::to_value(&canonical.ontology_tags).expect("ontology tags serialize");
         row["concepts"] = serde_json::to_value(&canonical.concepts).expect("concepts serialize");
+        row["classification"]["ontology_protocol"] =
+            Value::String(TERM_RESOLUTION_PROTOCOL.to_string());
+        row.as_object_mut()
+            .expect("tagged row is a JSON object")
+            .remove("dimensions");
 
         let tags_after = row.get("ontology_tags").cloned().unwrap_or(Value::Null);
         if tags_after != tags_before {
             changed += 1;
         }
-        let rich = tags_after.as_object().is_some_and(|map| {
-            map.keys().any(|k| k != "core")
-                || map.values().any(|v| {
-                    v.as_array().is_some_and(|a| {
-                        a.iter()
-                            .any(|t| t.as_str().is_some_and(|s| s != "5w1h_core"))
-                    })
-                })
-        });
-        if rich {
+        if has_ontology_tags(&tags_after) {
             rich_after += 1;
         }
         for ns in tags_after.as_object().into_iter().flat_map(|m| m.keys()) {

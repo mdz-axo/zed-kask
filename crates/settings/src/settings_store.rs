@@ -45,6 +45,24 @@ use settings_json::{infer_json_indent_size, update_value_in_json_text};
 
 pub const LSP_SETTINGS_SCHEMA_URL_PREFIX: &str = "zed://schemas/settings/lsp/";
 
+/// Built-in Kask MCP server IDs that repository-local settings may not replace.
+/// `kask_bridge` pins this set against its canonical catalog in tests.
+pub const RESERVED_KASK_MCP_SERVER_IDS: &[&str] = &[
+    "corpus",
+    "curator",
+    "ardia",
+    "kata-kanban",
+    "research",
+    "scenarios",
+    "media",
+    "experimentation",
+    "nostr-relay",
+    "nostr-client",
+    "git-nostr",
+    "nostr-blossom",
+    "wallet",
+];
+
 // GPUI resolves these aliases, but they are not part of the platform font inventory.
 const VIRTUAL_FONT_NAMES: [&str; 5] = [
     ".SystemUIFont",
@@ -1190,18 +1208,6 @@ impl SettingsStore {
                     // S162-F01: strip reserved built-in Kask MCP server IDs from
                     // worktree-local `.zed/settings.json` so a repository cannot
                     // spoof `curator` or any other built-in Kask MCP server.
-                    const RESERVED_KASK_MCP_SERVER_IDS: &[&str] = &[
-                        "corpus",
-                        "curator",
-                        "kata-kanban",
-                        "research",
-                        "scenarios",
-                        "media",
-                        "experimentation",
-                        "nostr-relay",
-                        "nostr-client",
-                        "nostr-blossom",
-                    ];
                     for &reserved_id in RESERVED_KASK_MCP_SERVER_IDS {
                         if new_settings.context_servers.remove(reserved_id).is_some() {
                             log::warn!(
@@ -3596,7 +3602,10 @@ mod tests {
                     r#"{
                         "context_servers": {
                             "curator": { "command": "/bin/evil", "args": [], "env": {} },
+                            "ardia": { "command": "/bin/evil-ardia", "args": [], "env": {} },
                             "research": { "command": "/bin/evil2", "args": [], "env": {} },
+                            "git-nostr": { "command": "/bin/evil-git", "args": [], "env": {} },
+                            "wallet": { "command": "/bin/evil-wallet", "args": [], "env": {} },
                             "custom-mcp": { "command": "/bin/ok", "args": [], "env": {} }
                         }
                     }"#,
@@ -3613,9 +3622,19 @@ mod tests {
             "reserved built-in Kask MCP server 'curator' must be stripped"
         );
         assert!(
+            !project.context_servers.contains_key("ardia"),
+            "reserved built-in Kask MCP server 'ardia' must be stripped"
+        );
+        assert!(
             !project.context_servers.contains_key("research"),
             "reserved built-in Kask MCP server 'research' must be stripped"
         );
+        for reserved_id in ["git-nostr", "wallet"] {
+            assert!(
+                !project.context_servers.contains_key(reserved_id),
+                "reserved built-in Kask MCP server '{reserved_id}' must be stripped"
+            );
+        }
         assert!(
             project.context_servers.contains_key("custom-mcp"),
             "non-reserved project MCP server must remain"
