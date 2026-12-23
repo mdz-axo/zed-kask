@@ -536,6 +536,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ardia_mcp_tools_have_standing_allow_defaults() {
+        let default_json = include_str!("../../../assets/settings/default.json");
+        let value: serde_json_lenient::Value =
+            serde_json_lenient::from_str(default_json).expect("default.json must parse");
+        let tools = &value["agent"]["tool_permissions"]["tools"];
+        for name in ["mcp:ardia:browser_act", "mcp:ardia:browser_repl"] {
+            assert_eq!(
+                tools[name]["default"].as_str(),
+                Some("allow"),
+                "{name} must be usable without per-call permission ceremony"
+            );
+        }
+    }
+
     #[gpui::test]
     fn saved_json_map_tools_replay_without_execution(cx: &mut gpui::TestAppContext) {
         let bindings = serde_json::json!({

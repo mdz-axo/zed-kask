@@ -1244,6 +1244,15 @@
       // The per-tool "default" also applies to MCP tools.
       // Each tool can have its own default and regex patterns.
       "tools": {
+        // Standing Curator browser access. Override either entry with
+        // "confirm" or "deny" to change it. Consequential page actions are
+        // authorized at the task/action level by the Ardia Mastery skill.
+        "mcp:ardia:browser_act": {
+          "default": "allow"
+        },
+        "mcp:ardia:browser_repl": {
+          "default": "allow"
+        },
         // "terminal": {
         //   "default": "confirm",
         //   "always_confirm": [

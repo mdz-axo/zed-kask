@@ -274,7 +274,7 @@ One pass per tool per cycle. For each tool:
 ## Bounded passes and termination
 
 - One review pass per tool per cycle. Cycle budget declared before the run (default: 1 review cycle + at most 2 fix-verify cycles per server).
-- Termination is structural: the inventory is finite (walk count N), passes are bounded (N per cycle), cycles are bounded (declared budget), and every `lisp_eval` call carries a `max_steps` budget. Formal obligation (stated): the review loop is a fold over a finite `List Tool`; structural recursion terminates. `lean_check` on the obligation requires operator approval per its tool contract — run when granted; until then the `lisp_eval` budget is the executed guard.
+- Termination is structural: the inventory is finite (walk count N), passes are bounded (N per cycle), cycles are bounded (declared budget), and every `lisp_eval` call carries a `max_steps` budget. Formal obligation (stated): the review loop is a fold over a finite `List Tool`; structural recursion terminates. `lean_check` on the obligation uses ordinary tool permission — run when allowed; until then the `lisp_eval` budget is the executed guard.
 - Progress signal per server: enumerated / reviewed / findings counts emitted in the artifact.
 
 ## Self-reference safety

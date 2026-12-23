@@ -60,16 +60,15 @@ pub enum ToolPermissionDecision {
 }
 
 impl ToolPermissionDecision {
-    /// Whether this MCP tool requires native confirmation under global Allow
-    /// when no explicit rule authorizes the call.
+    /// Whether this destructive Curator-memory MCP tool requires native
+    /// confirmation under global Allow when no explicit rule authorizes the call.
     pub(crate) fn mcp_tool_requires_confirmation_by_default(tool_name: &str) -> bool {
-        tool_name.starts_with("mcp:ardia:")
-            || matches!(
-                tool_name,
-                "mcp:curator:memory_resolve_contradiction"
-                    | "mcp:curator:curator_memory_prune"
-                    | "mcp:curator:curator_memory_dedup"
-            )
+        matches!(
+            tool_name,
+            "mcp:curator:memory_resolve_contradiction"
+                | "mcp:curator:curator_memory_prune"
+                | "mcp:curator:curator_memory_dedup"
+        )
     }
 
     /// Determines the permission decision for a tool invocation based on configured rules.
@@ -84,8 +83,8 @@ impl ToolPermissionDecision {
     ///    the user is prompted for confirmation.
     /// 4. **`always_allow`** - If any allow pattern matches (and no deny/confirm matched),
     ///    the tool call proceeds without prompting.
-    /// 5. **Sensitive MCP confirmation** - Under global Allow, Ardia operations and
-    ///    knowledge-layer deletion require confirmation when no explicit rule authorizes them.
+    /// 5. **Sensitive MCP confirmation** - Under global Allow, knowledge-layer
+    ///    deletion requires confirmation when no explicit rule authorizes it.
     /// 6. **Tool-specific `default`** - If no patterns match and the tool has an explicit
     ///    `default` configured, that mode is used.
     /// 7. **Global `default`** - Falls back to `tool_permissions.default` when no
@@ -150,10 +149,10 @@ impl ToolPermissionDecision {
         let rules = match rules {
             Some(rules) => rules,
             None => {
-                // Browser operations and knowledge-layer deletion require an
-                // explicit native decision under global Allow. Global Deny and
-                // Confirm keep their existing meanings; explicit per-tool rules
-                // are evaluated below and remain authoritative.
+                // Knowledge-layer deletion requires an explicit native decision
+                // under global Allow. Global Deny and Confirm keep their existing
+                // meanings; explicit per-tool rules are evaluated below and remain
+                // authoritative.
                 return match permissions.default {
                     ToolPermissionMode::Allow => {
                         if Self::mcp_tool_requires_confirmation_by_default(tool_name) {
@@ -882,10 +881,8 @@ mod tests {
     }
 
     #[test]
-    fn sensitive_mcp_tools_default_to_confirm_under_global_allow() {
+    fn destructive_memory_tools_default_to_confirm_under_global_allow() {
         for tool in [
-            "mcp:ardia:browser_repl",
-            "mcp:ardia:browser_act",
             "mcp:curator:memory_resolve_contradiction",
             "mcp:curator:curator_memory_prune",
             "mcp:curator:curator_memory_dedup",
@@ -923,10 +920,8 @@ mod tests {
     }
 
     #[test]
-    fn sensitive_mcp_tools_preserve_global_deny_without_a_tool_entry() {
+    fn destructive_memory_tools_preserve_global_deny_without_a_tool_entry() {
         for tool in [
-            "mcp:ardia:browser_repl",
-            "mcp:ardia:browser_act",
             "mcp:curator:memory_resolve_contradiction",
             "mcp:curator:curator_memory_prune",
             "mcp:curator:curator_memory_dedup",
@@ -948,7 +943,7 @@ mod tests {
     }
 
     #[test]
-    fn sensitive_mcp_tools_confirm_for_empty_or_nonmatching_entries() {
+    fn destructive_memory_tools_confirm_for_empty_or_nonmatching_entries() {
         let nonmatching = ToolRules {
             always_deny: vec![CompiledRegex {
                 pattern: "^does-not-match$".to_string(),
@@ -957,7 +952,10 @@ mod tests {
             }],
             ..Default::default()
         };
-        for tool in ["mcp:ardia:browser_act", "mcp:curator:curator_memory_prune"] {
+        for tool in [
+            "mcp:curator:memory_resolve_contradiction",
+            "mcp:curator:curator_memory_prune",
+        ] {
             for rules in [ToolRules::default(), nonmatching.clone()] {
                 let mut tools = collections::HashMap::default();
                 tools.insert(Arc::from(tool), rules);
@@ -981,7 +979,7 @@ mod tests {
 
     #[test]
     fn explicit_sensitive_tool_rule_still_wins() {
-        let tool = "mcp:ardia:browser_act";
+        let tool = "mcp:curator:memory_resolve_contradiction";
         let mut tools = collections::HashMap::default();
         tools.insert(
             Arc::from(tool),
@@ -1004,6 +1002,26 @@ mod tests {
             ToolPermissionDecision::Allow,
             "an explicit per-tool grant remains authoritative"
         );
+    }
+
+    #[test]
+    fn ardia_tools_follow_the_global_default_without_forced_confirmation() {
+        for tool in ["mcp:ardia:browser_repl", "mcp:ardia:browser_act"] {
+            let decision = ToolPermissionDecision::from_input(
+                tool,
+                &[String::new()],
+                &ToolPermissions {
+                    default: ToolPermissionMode::Allow,
+                    tools: collections::HashMap::default(),
+                },
+                ShellKind::Posix,
+            );
+            assert_eq!(
+                decision,
+                ToolPermissionDecision::Allow,
+                "Ardia access must not have a special confirmation gate"
+            );
+        }
     }
 
     #[test]
