@@ -169,11 +169,10 @@ fn render_server_list(
 // semantics (a stopped server is not resurrected; a started one gets
 // retry/backoff + the health supervisor).
 
-/// The load state of a kask managed server — the same expression the
-/// deferred launch loop and the settings-change observer use
-/// (`kask.mcp.load_default` + per-server override, defaulting to loaded).
+/// The load state of a kask managed server — the same effective policy the
+/// deferred launch loop and the settings-change observer use.
 fn kask_server_loaded(mcp: &kask_bridge::KaskMcpSettings, server_id: &str) -> bool {
-    mcp.load_default && *mcp.overrides.get(server_id).unwrap_or(&true)
+    mcp.server_loaded(server_id)
 }
 
 /// `Running` requires both a discovered tool and a live transport. An
@@ -217,12 +216,7 @@ fn kask_server_snapshot() -> (HashMap<String, usize>, Option<Vec<String>>) {
 }
 
 fn render_kask_managed_servers_section(cx: &App) -> AnyElement {
-    // Resolve via `From` so the UI shows the same defaults the runtime uses
-    // (the same resolution pattern as the Kask settings page).
-    let mcp: kask_bridge::KaskMcpSettings = super::kask_page::raw_kask_settings(cx)
-        .and_then(|content| content.mcp)
-        .map(Into::into)
-        .unwrap_or_default();
+    let mcp = super::kask_page::effective_kask_mcp_settings(cx);
     let (live_tool_counts, running_server_ids) = kask_server_snapshot();
 
     let mut server_rows: Vec<AnyElement> = Vec::new();
@@ -1649,15 +1643,18 @@ mod tests {
         assert!(!counts.contains_key("media"));
     }
 
-    /// The load expression must match the deferred launch loop and the
-    /// settings-change observer exactly (`load_default && override,
-    /// defaulting to true`) — a drift here makes the page's toggle disagree
-    /// with what actually runs.
+    /// The load state must match the deferred launch loop and the
+    /// settings-change observer through their shared effective policy.
     #[test]
     fn kask_server_loaded_follows_master_toggle_and_overrides() {
         let mut mcp = kask_bridge::KaskMcpSettings::default();
         mcp.load_default = true;
         assert!(kask_server_loaded(&mcp, "research"));
+        assert!(!kask_server_loaded(&mcp, "ardia"));
+        mcp.overrides.insert("ardia".to_string(), true);
+        assert!(kask_server_loaded(&mcp, "ardia"));
+        mcp.overrides.insert("ardia".to_string(), false);
+        assert!(!kask_server_loaded(&mcp, "ardia"));
 
         mcp.overrides.insert("research".to_string(), false);
         assert!(!kask_server_loaded(&mcp, "research"));
@@ -1669,6 +1666,34 @@ mod tests {
         mcp.overrides.insert("curator".to_string(), true);
         mcp.load_default = false;
         assert!(!kask_server_loaded(&mcp, "curator"));
+    }
+
+    #[gpui::test]
+    fn mcp_ui_uses_the_same_effective_load_state_as_runtime(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let mut store = settings::SettingsStore::new(cx, &settings::default_settings());
+            store.update_default_settings(cx, |content| {
+                content
+                    .kask
+                    .get_or_insert_default()
+                    .mcp
+                    .get_or_insert_default()
+                    .overrides
+                    .insert("ardia".to_string(), true);
+            });
+            store
+                .set_user_settings("{}", cx)
+                .expect("empty user settings");
+            cx.set_global(store);
+
+            let effective = crate::pages::kask_page::effective_kask_mcp_settings(cx);
+            assert!(kask_server_loaded(&effective, "ardia"));
+            let raw: kask_bridge::KaskMcpSettings = crate::pages::kask_page::raw_kask_settings(cx)
+                .and_then(|content| content.mcp)
+                .map(Into::into)
+                .unwrap_or_default();
+            assert!(!kask_server_loaded(&raw, "ardia"));
+        });
     }
 
     #[test]

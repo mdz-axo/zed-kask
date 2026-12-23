@@ -202,6 +202,20 @@ impl Default for KaskMcpSettings {
     }
 }
 
+impl KaskMcpSettings {
+    /// Whether the named server is loaded under the effective settings.
+    #[must_use]
+    pub fn server_loaded(&self, server_id: &str) -> bool {
+        let default_loaded = crate::mcp_servers::find_server(server_id)
+            .map_or(true, |server| server.default_loaded());
+        self.load_default
+            && self
+                .overrides
+                .get(server_id)
+                .map_or(default_loaded, |loaded| *loaded)
+    }
+}
+
 /// Curator configuration.
 ///
 /// `Default` is the single source of truth for defaults — `From<Content>` reads

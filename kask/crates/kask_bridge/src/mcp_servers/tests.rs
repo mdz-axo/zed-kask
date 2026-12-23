@@ -47,11 +47,81 @@ fn ardia_registration_entry_is_pinned() {
             .any(|(id, description)| *id == "ardia" && *description == server.description),
         "Settings → Kask → MCP Servers derives its rows from this catalog"
     );
-    let settings = crate::KaskSettings::default();
-    assert!(
-        settings.mcp.load_default && *settings.mcp.overrides.get("ardia").unwrap_or(&true),
-        "ardia follows the default-on built-in policy"
-    );
+}
+
+#[test]
+fn reserved_server_ids_cover_the_canonical_catalog() {
+    let mut reserved = settings::RESERVED_KASK_MCP_SERVER_IDS.to_vec();
+    reserved.sort_unstable();
+    let mut catalog = builtin_mcp_server_ids();
+    catalog.sort_unstable();
+    assert_eq!(reserved, catalog);
+}
+
+#[test]
+fn ardia_is_default_off_but_explicitly_opt_inable() {
+    let mut settings = crate::KaskMcpSettings::default();
+    assert!(!settings.server_loaded("ardia"));
+    assert!(settings.server_loaded("research"));
+    assert!(settings.server_loaded("unknown-server"));
+
+    settings.overrides.insert("ardia".to_string(), true);
+    assert!(settings.server_loaded("ardia"));
+    settings.overrides.insert("ardia".to_string(), false);
+    assert!(!settings.server_loaded("ardia"));
+
+    settings.overrides.insert("research".to_string(), true);
+    settings.load_default = false;
+    assert!(!settings.server_loaded("research"));
+    assert!(!settings.server_loaded("ardia"));
+}
+
+#[tokio::test]
+async fn default_off_ardia_receives_no_delegated_tool_grant() {
+    let _guard = ENV_TEST_LOCK.lock().await;
+    crate::revoke_delegation_grant("ardia");
+    let mut settings = crate::KaskSettings::default();
+    settings
+        .mcp
+        .delegated_tools
+        .insert("ardia".to_string(), vec!["ardia/status".to_string()]);
+    let provider = FakeCredentialsProvider::default();
+    let cx = gpui::TestAppContext::single().to_async();
+
+    let default_env = build_mcp_server_env_with_sweep(
+        "ardia",
+        &settings,
+        &provider,
+        None,
+        None,
+        Some(std::path::Path::new("/tmp/ardia profile")),
+        &CredentialSweep::new(),
+        &cx,
+    )
+    .await;
+    let default_grant = default_env
+        .get(hkask_ipc_wire::inference_ipc::TOOL_GRANT_ENV)
+        .map(str::to_owned);
+    crate::revoke_delegation_grant("ardia");
+    assert!(default_grant.is_none());
+
+    settings.mcp.overrides.insert("ardia".to_string(), true);
+    let opted_in_env = build_mcp_server_env_with_sweep(
+        "ardia",
+        &settings,
+        &provider,
+        None,
+        None,
+        Some(std::path::Path::new("/tmp/ardia profile")),
+        &CredentialSweep::new(),
+        &cx,
+    )
+    .await;
+    let opted_in_grant = opted_in_env
+        .get(hkask_ipc_wire::inference_ipc::TOOL_GRANT_ENV)
+        .map(str::to_owned);
+    crate::revoke_delegation_grant("ardia");
+    assert!(opted_in_grant.is_some());
 }
 
 #[tokio::test]

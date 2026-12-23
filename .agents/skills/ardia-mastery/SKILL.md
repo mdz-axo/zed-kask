@@ -161,11 +161,14 @@ outside this initial slice even if an approval is ambiguous.
 ### 4. Check result and cleanup (Check)
 
 1. For CLI, preserve the exact command, effective data directory, exit status,
-   stdout, stderr, and stable error code. Exit `2` means unreachable or
-   disconnected; a drop after a request may have an unknown outcome, so inspect
-   before any retry. For MCP, preserve the raw result, including `isError`,
-   text/image content, stable error code, and actual URL/key rows. Missing
-   expected rows means the recipe did not meet its evidence condition.
+   stdout, stderr, and stable error code. Interpret exit status using the
+   command's own help: `ardia call` distinguishes invalid params/options (exit
+   `2` with nothing sent) from unreachable/disconnected or indeterminate
+   outcomes; `browse` and `tabs` document their own contracts. A drop after a
+   request may have an unknown outcome, so inspect before any retry. For MCP,
+   preserve the raw result, including `isError`, text/image content, stable
+   error code, and actual URL/key rows. Missing expected rows means the recipe
+   did not meet its evidence condition.
 2. Read back `ardia tabs --json` for CLI or `listTabs()` for MCP. Close only tabs
    owned by this session, then read again. `withTab`/`withTabs` and `--close`
    cleanup are expected from the installed reference but must be observed, not
@@ -397,6 +400,7 @@ Copyable `ardia-mastery/run-plan` context (all fields required by the contract):
   must return raw `https://example.com` / `Example Domain` evidence and leave no
   unwanted session-owned tab. In the 2026-12-22 authoring session, direct CLI
   `ardia 0.11.0` and MCP `browser_repl`/`browser_act` were discovered, but the
-  read-only browser probe is **blocked / NOT RUN** because Ardia's native
-  `control_doorbell` prompt ended `Left`. Help and version discovery are not live
+  read-only browser probe was **attempted / blocked / outcome and cleanup
+  unknown** because Ardia's native `control_doorbell` prompt ended `Left` after
+  the `listTabs` call timed out. Help and version discovery are not live
   acceptance.

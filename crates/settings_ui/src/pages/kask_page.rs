@@ -47,7 +47,7 @@ use std::sync::{Arc, Mutex};
 use collections::HashSet;
 use credentials_provider::CredentialsProvider;
 use gpui::{AppContext, ElementId, ReadGlobal as _, ScrollHandle, Task, prelude::*};
-use settings::SettingsStore;
+use settings::{Settings as _, SettingsStore};
 use ui::{Button, ButtonLink, ConfiguredApiCard, Divider, SwitchField, ToggleState, prelude::*};
 use zed_credentials_provider as zed_credentials;
 
@@ -499,6 +499,11 @@ pub(crate) fn raw_kask_settings(cx: &App) -> Option<settings::KaskSettingsConten
     SettingsStore::global(cx)
         .raw_user_settings()
         .and_then(|user| user.content.kask.clone())
+}
+
+/// Read the merged effective MCP settings used by the runtime.
+pub(crate) fn effective_kask_mcp_settings(cx: &App) -> kask_bridge::KaskMcpSettings {
+    kask_bridge::KaskSettings::get_global(cx).mcp.clone()
 }
 
 // ---------------------------------------------------------------------------
