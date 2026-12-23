@@ -337,6 +337,134 @@ async fn public_tagging_identity_contract() {
     );
 }
 
+#[tokio::test]
+async fn tagging_preserves_source_span_and_consolidated_from() {
+    if std::env::var_os("KASK_TAG_PROVENANCE_FIXTURE").is_none() {
+        let output =
+            tokio::process::Command::new(std::env::current_exe().expect("test executable"))
+                .args([
+                    "--exact",
+                    "tools::tagging::tests::tagging_preserves_source_span_and_consolidated_from",
+                    "--nocapture",
+                ])
+                .env("KASK_TAG_PROVENANCE_FIXTURE", "1")
+                .env("HKASK_CLASSIFIER_MODEL", "offline")
+                .env(
+                    "HKASK_TEMPLATE_ROOT",
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry"),
+                )
+                .output()
+                .await
+                .expect("isolated provenance test");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let directory = fixture();
+    let input = directory.path().join("provenance-input.jsonl");
+    let output = directory.path().join("provenance-output.jsonl");
+    let span = json!({"start_word":2,"end_word":6,"start_byte":7,"end_byte":36});
+    let rows = [
+        json!({
+            "entity_ref":"a", "source":"test.txt", "text":"Evidence explains the method.",
+            "word_count":4, "source_span":span.clone(),
+            "consolidated_from":["parent:0","parent:1"]
+        }),
+        json!({
+            "entity_ref":"b", "source":"test.txt", "text":"Evidence explains the method.",
+            "word_count":4
+        }),
+        json!({
+            "entity_ref":"c", "source":"test.txt", "text":"Evidence explains the method.",
+            "word_count":4,
+            "source_span":{"start_word":0,"end_word":99,"start_byte":0,"end_byte":999},
+            "consolidated_from":["parent:2"]
+        }),
+    ];
+    std::fs::write(
+        &input,
+        rows.iter()
+            .map(|row| row.to_string())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .expect("provenance input");
+    let port = Arc::new(MockPort {
+        response: json!([tags("item-0"), tags("item-1"), tags("item-2")]).to_string(),
+        panic: false,
+        prompts: Mutex::new(Vec::new()),
+    });
+    server(Arc::clone(&port))
+        .corpus_tag_chunks(Parameters(TagChunksRequest {
+            chunks_jsonl: input.to_string_lossy().into_owned(),
+            output: output.to_string_lossy().into_owned(),
+            concurrency: 1,
+            tag_batch_size: 2,
+            dry_run: false,
+        }))
+        .await
+        .expect("tagging result");
+
+    let saved: Vec<Value> = std::fs::read_to_string(output)
+        .expect("saved output")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("saved row"))
+        .collect();
+    assert_eq!(saved.len(), 3);
+    assert_eq!(saved[0]["source_span"], span);
+    assert_eq!(
+        saved[0]["consolidated_from"],
+        json!(["parent:0", "parent:1"])
+    );
+    assert_eq!(
+        saved[0]["ontology"]["pko_extracted_from"],
+        json!(["parent:0", "parent:1"])
+    );
+    assert!(
+        !saved[1]
+            .as_object()
+            .expect("legacy row")
+            .contains_key("source_span")
+    );
+    assert!(
+        !saved[1]
+            .as_object()
+            .expect("legacy row")
+            .contains_key("consolidated_from")
+    );
+
+    let typed: TaggedChunk = serde_json::from_value(saved[0].clone()).expect("typed provenance");
+    assert_eq!(
+        typed.source_span,
+        Some(hkask_types::corpus::SourceSpan {
+            start_word: 2,
+            end_word: 6,
+            start_byte: 7,
+            end_byte: 36,
+        })
+    );
+    assert_eq!(typed.consolidated_from, ["parent:0", "parent:1"]);
+    let legacy: TaggedChunk = serde_json::from_value(saved[1].clone()).expect("typed legacy");
+    assert!(legacy.source_span.is_none());
+    assert!(legacy.consolidated_from.is_empty());
+    assert!(
+        !saved[2]
+            .as_object()
+            .expect("inconsistent row")
+            .contains_key("source_span")
+    );
+    assert_eq!(saved[2]["consolidated_from"], json!(["parent:2"]));
+    let inconsistent: TaggedChunk =
+        serde_json::from_value(saved[2].clone()).expect("typed inconsistent row");
+    assert!(inconsistent.source_span.is_none());
+    assert_eq!(inconsistent.consolidated_from, ["parent:2"]);
+}
+
 #[test]
 fn missing_outer_array_bracket_is_repaired_but_partial_semantics_are_rejected() {
     let complete = json!([tags("item-0")]).to_string();
@@ -354,6 +482,7 @@ fn missing_outer_array_bracket_is_repaired_but_partial_semantics_are_rejected() 
         source: "test".to_string(),
         text: "passage".to_string(),
         word_count: 1,
+        source_span: None,
         origin_provider: None,
         consolidated_from: Vec::new(),
     }];

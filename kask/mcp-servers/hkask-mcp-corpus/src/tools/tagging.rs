@@ -16,7 +16,7 @@ use hkask_inference::passage_tagging::{
     ExpertiseMode, Passage, PassageTag, PassageTaggingError, PassageTaggingRequest,
     parse_tagging_response, render_deployed_tagging_prompt,
 };
-use hkask_types::corpus::{ClassificationOutcome, ExpertiseLevel, TaggedChunk};
+use hkask_types::corpus::{ClassificationOutcome, ExpertiseLevel, SourceSpan, TaggedChunk};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -37,6 +37,8 @@ struct InputChunk {
     text: String,
     #[serde(default)]
     word_count: usize,
+    #[serde(default)]
+    source_span: Option<SourceSpan>,
     /// Originating search provider stamped by `chunk_directory` (task
     /// c1d65229); carried onto the published `TaggedChunk` so the
     /// QA export stages can exclude Brave-derived content; an export could
@@ -170,6 +172,17 @@ fn read_input_chunks(path: &str) -> Result<Vec<InputChunk>, McpToolError> {
     // files that were created before sanitize_text was added to chunk_text.
     for chunk in &mut chunks {
         chunk.text = hkask_memory::text_chunking::sanitize_text(&chunk.text);
+        if chunk
+            .source_span
+            .is_some_and(|span| !span.matches_chunk(&chunk.text))
+        {
+            tracing::warn!(
+                target: "hkask.mcp.docproc.tag_chunks",
+                entity_ref = %chunk.entity_ref,
+                "source_span is inconsistent with sanitized chunk text; clearing provenance"
+            );
+            chunk.source_span = None;
+        }
     }
     Ok(chunks)
 }
@@ -254,7 +267,7 @@ fn normalize_and_cap_concept_list(raw: &[String]) -> Vec<String> {
 #[tool_router(router = tagging_router, vis = "pub")]
 impl CorpusServer {
     #[tool(
-        description = "Classify chunks with model-extracted descriptive candidate terms. The server supplies document type and default expertise, resolves published ontology anchors, and computes candidate-term graph salience."
+        description = "Classify chunks with model-extracted descriptive candidate terms. The server supplies document type and default expertise, resolves published ontology anchors, and computes candidate-term graph salience. Valid source_span and consolidated_from provenance are preserved exactly; legacy rows without source_span remain valid and omit it on output. Spans inconsistent with sanitized chunk text are cleared with a warning rather than emitted as misleading provenance."
     )]
     pub async fn corpus_tag_chunks(
         &self,
@@ -461,6 +474,7 @@ impl CorpusServer {
                         source: chunk.source.clone(),
                         text: chunk.text.clone(),
                         word_count: chunk.word_count,
+                        source_span: chunk.source_span,
                         origin_provider: chunk.origin_provider.clone(),
                         dc_type: tags.dc_type,
                         dc_subject: tags.dc_subject,

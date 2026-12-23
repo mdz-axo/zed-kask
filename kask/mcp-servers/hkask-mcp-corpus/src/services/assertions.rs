@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use hkask_mcp_server::server::McpToolError;
+use hkask_memory::text_chunking::SourceSpan;
 use hkask_types::HMemOntology;
 use hkask_types::InferencePort;
 use hkask_types::Visibility;
@@ -15,7 +16,8 @@ use serde_json::json;
 use crate::batch::{AdaptiveLimiter, MAX_RETRIES, retry_with_backoff};
 use crate::helpers::read_jsonl;
 use crate::tools::semantic::{
-    abstract_namespace_tag_key, assertion_confidence, read_ontology_namespaces, read_ontology_tags,
+    EvidenceStatus, abstract_namespace_tag_key, assertion_confidence, assertion_evidence,
+    read_ontology_namespaces, read_ontology_tags,
 };
 use crate::{extract_json_from_response, owner_webid, render_docproc_template};
 
@@ -82,8 +84,8 @@ impl AssertionsService {
 
         let chunks_values = read_jsonl::<serde_json::Value>(&chunks_path, "chunks_jsonl")?;
 
-        // Parse chunks: each line has entity_ref and text
-        let mut chunks: Vec<(String, String)> = Vec::new();
+        // Parse chunks: each line has entity_ref, text, and optional normalized-source provenance.
+        let mut chunks: Vec<(String, String, Option<SourceSpan>)> = Vec::new();
         let mut skipped_invalid_rows = 0usize;
         for (i, v) in chunks_values.iter().enumerate() {
             let entity_ref = v
@@ -105,7 +107,18 @@ impl AssertionsService {
                 skipped_invalid_rows += 1;
                 continue;
             }
-            chunks.push((entity_ref, chunk_text));
+            let source_span = match v.get("source_span") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(value) => Some(serde_json::from_value::<SourceSpan>(value.clone()).map_err(
+                    |error| {
+                        McpToolError::invalid_argument(format!(
+                            "chunks_jsonl line {} has invalid source_span: {error}",
+                            i + 1
+                        ))
+                    },
+                )?),
+            };
+            chunks.push((entity_ref, chunk_text, source_span));
         }
 
         let total_chunks = chunks.len();
@@ -160,9 +173,13 @@ impl AssertionsService {
         let succeeded = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let failed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let h_mems_stored = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let evidence_counts: Arc<[std::sync::atomic::AtomicUsize; 4]> =
+            Arc::new(std::array::from_fn(|_| {
+                std::sync::atomic::AtomicUsize::new(0)
+            }));
 
         let mut handles = Vec::with_capacity(total_chunks);
-        for (entity_ref, chunk_text) in chunks {
+        for (entity_ref, chunk_text, source_span) in chunks {
             let router = Arc::clone(&router);
             let limiter = limiter.clone();
             let store = Arc::clone(&store);
@@ -171,6 +188,7 @@ impl AssertionsService {
             let succeeded = Arc::clone(&succeeded);
             let failed = Arc::clone(&failed);
             let h_mems_stored = Arc::clone(&h_mems_stored);
+            let evidence_counts = Arc::clone(&evidence_counts);
             let ontology_map = Arc::clone(&ontology_map);
             let namespace_map = Arc::clone(&namespace_map);
 
@@ -297,11 +315,16 @@ impl AssertionsService {
                             );
                         }
 
+                        let evidence =
+                            assertion_evidence(subject, &object, &chunk_text, source_span);
+                        let evidence_status = evidence.status;
+
                         // Keep assertions as chunk-anchored relational metadata.
                         // They must not replace the original source passage in retrieval.
                         let value = json!({
                             "subject": subject,
                             "object": object,
+                            "evidence": evidence,
                         });
                         // Accepted predicates remain descriptive candidates
                         // resolved by the shared authority. Retired unverified
@@ -323,7 +346,11 @@ impl AssertionsService {
                             .with_confidence(confidence)
                             .with_ontology(ontology);
                         match store.store(h_mem) {
-                            Ok(()) => stored += 1,
+                            Ok(()) => {
+                                stored += 1;
+                                evidence_counts[evidence_status.index()]
+                                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            }
                             Err(e) => {
                                 store_failures += 1;
                                 tracing::warn!(
@@ -373,6 +400,12 @@ impl AssertionsService {
             "succeeded": succeeded,
             "failed": failed,
             "h_mems_stored": h_mems_stored,
+            "evidence_counts": {
+                "verified": evidence_counts[EvidenceStatus::Verified.index()].load(std::sync::atomic::Ordering::Relaxed),
+                "unsupported": evidence_counts[EvidenceStatus::Unsupported.index()].load(std::sync::atomic::Ordering::Relaxed),
+                "ambiguous": evidence_counts[EvidenceStatus::Ambiguous.index()].load(std::sync::atomic::Ordering::Relaxed),
+                "unknown": evidence_counts[EvidenceStatus::Unknown.index()].load(std::sync::atomic::Ordering::Relaxed),
+            },
             "record_role": "chunk_anchored_assertions",
             "embeddings_generated": 0,
             "retrieval_note": "Assertions are relational metadata under the source chunk; this operation does not index synthesized assertions as source passages.",

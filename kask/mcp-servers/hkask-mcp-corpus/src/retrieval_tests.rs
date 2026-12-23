@@ -2124,7 +2124,16 @@ async fn retrieval_origin_isolation_and_path_aliases() {
     );
     crate::services::convert::ConvertService::from_corpus(&server)
         .index_passages(
-            &[("corpus:test:1".into(), "ephemeral text".into())],
+            &[hkask_memory::text_chunking::TextChunk {
+                entity_ref: "corpus:test:1".into(),
+                text: "ephemeral text".into(),
+                source_span: hkask_memory::text_chunking::SourceSpan {
+                    start_word: 0,
+                    end_word: 2,
+                    start_byte: 0,
+                    end_byte: 14,
+                },
+            }],
             "river.txt",
         )
         .await
@@ -2540,6 +2549,138 @@ async fn assertions_remain_chunk_metadata_without_replacing_source_passage() {
     );
     assert_eq!(retrieved["total_indexed"], 1);
     assert_eq!(retrieved["results"][0]["text"], source_text);
+}
+
+#[tokio::test]
+async fn assertion_evidence_distinguishes_source_verification_states() {
+    if std::env::var_os("KASK_ASSERTION_EVIDENCE_FIXTURE").is_none() {
+        let output = tokio::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "retrieval_tests::assertion_evidence_distinguishes_source_verification_states",
+                "--nocapture",
+            ])
+            .env("KASK_ASSERTION_EVIDENCE_FIXTURE", "1")
+            .env("HKASK_CLASSIFIER_MODEL", "offline")
+            .env(
+                "HKASK_TEMPLATE_ROOT",
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry"),
+            )
+            .output()
+            .await
+            .expect("isolated assertion evidence fixture");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let directory = fixture();
+    let source_text = "The archive is a dataset. The archive is useful. aaa.";
+    let response = json!({"h_mems": [
+        {"subject":"dataset","predicate":"schema:about","object":"dataset","confidence":0.9},
+        {"subject":"missing","predicate":"schema:mentions","object":"dataset","confidence":0.9},
+        {"subject":"archive","predicate":"schema:relatedTo","object":"dataset","confidence":0.9},
+        {"subject":"aa","predicate":"schema:subjectOf","object":"dataset","confidence":0.9}
+    ]})
+    .to_string();
+    let port = Arc::new(RecordingPort {
+        response: Some(response),
+        ..Default::default()
+    });
+    let server = server(Arc::clone(&port));
+    let chunks = directory.path().join("evidence-chunks.jsonl");
+    let spanned = json!({
+        "entity_ref":"corpus:test:spanned", "source":"river.txt", "text":source_text,
+        "word_count":10,
+        "source_span":{"start_word":0,"end_word":10,"start_byte":0,"end_byte":source_text.len()}
+    });
+    let legacy = json!({
+        "entity_ref":"corpus:test:legacy", "source":"river.txt", "text":source_text,
+        "word_count":10
+    });
+    std::fs::write(&chunks, format!("{spanned}\n{legacy}\n")).expect("evidence chunks");
+    let database = directory.path().join("evidence.db");
+    let result = content(
+        server
+            .corpus_extract_assertions(Parameters(
+                serde_json::from_value(json!({
+                    "chunks_jsonl":chunks,
+                    "db_path":database,
+                    "owner":"capabilities-reasoner",
+                    "concurrency":1
+                }))
+                .expect("assertion evidence request"),
+            ))
+            .await,
+    );
+    assert_eq!(result["total_chunks"], 2);
+    assert_eq!(result["h_mems_stored"], 8);
+    assert_eq!(result["evidence_counts"]["verified"], 1);
+    assert_eq!(result["evidence_counts"]["unsupported"], 2);
+    assert_eq!(result["evidence_counts"]["ambiguous"], 4);
+    assert_eq!(result["evidence_counts"]["unknown"], 1);
+
+    let store = hkask_memory::MemoryStore::open_existing(
+        &test_registry(),
+        &database.to_string_lossy(),
+        PASSPHRASE,
+        hkask_storage::embedding_dim(),
+    )
+    .expect("stored evidence");
+    let evidence = |entity: &str, predicate: &str| {
+        let rows = store
+            .query_deduped_untouched(entity)
+            .expect("chunk metadata");
+        rows.into_iter()
+            .find(|row| row.attribute == predicate)
+            .expect("assertion row")
+            .value["evidence"]
+            .clone()
+    };
+    let verified = evidence("corpus:test:spanned", "schema:about");
+    assert_eq!(verified["status"], "verified");
+    assert_eq!(
+        verified["verification_scope"],
+        "exact_match_and_supplied_span_consistency"
+    );
+    assert_eq!(verified["subject"]["match_count"], 1);
+    assert_eq!(verified["subject"]["chunk_byte_span"]["start_byte"], 17);
+    assert_eq!(verified["subject"]["chunk_byte_span"]["end_byte"], 24);
+    assert_eq!(verified["subject"]["source_byte_span"]["start_byte"], 17);
+    assert_eq!(verified["subject"]["source_byte_span"]["end_byte"], 24);
+    assert_eq!(verified["chunk_source_span"]["end_byte"], source_text.len());
+
+    let unsupported = evidence("corpus:test:spanned", "schema:mentions");
+    assert_eq!(unsupported["status"], "unsupported");
+    assert_eq!(unsupported["subject"]["match_count"], 0);
+    assert!(unsupported["subject"]["source_byte_span"].is_null());
+
+    let ambiguous = evidence("corpus:test:spanned", "schema:relatedTo");
+    assert_eq!(ambiguous["status"], "ambiguous");
+    assert_eq!(ambiguous["subject"]["match_count"], 2);
+    assert!(ambiguous["subject"]["source_byte_span"].is_null());
+
+    let overlapping = evidence("corpus:test:spanned", "schema:subjectOf");
+    assert_eq!(overlapping["status"], "ambiguous");
+    assert_eq!(overlapping["subject"]["match_count"], 2);
+    assert!(overlapping["subject"]["source_byte_span"].is_null());
+
+    let unknown = evidence("corpus:test:legacy", "schema:about");
+    assert_eq!(unknown["status"], "unknown");
+    assert_eq!(unknown["subject"]["match_count"], 1);
+    assert!(unknown["subject"]["source_byte_span"].is_null());
+    assert!(unknown["chunk_source_span"].is_null());
+    assert_eq!(
+        evidence("corpus:test:legacy", "schema:mentions")["status"],
+        "unsupported"
+    );
+    assert_eq!(
+        evidence("corpus:test:legacy", "schema:relatedTo")["status"],
+        "ambiguous"
+    );
 }
 
 /// expect: With the embedding model configured but no generation model, corpus_compose

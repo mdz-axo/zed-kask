@@ -12,6 +12,17 @@ pub(crate) fn read_tagged_chunks(path: &str) -> Result<(Vec<TaggedChunk>, usize)
     let (mut chunks, dropped) = read_jsonl_lenient::<TaggedChunk>(path, "tagged_jsonl")?;
     for chunk in &mut chunks {
         chunk.text = hkask_memory::text_chunking::sanitize_text(&chunk.text);
+        if chunk
+            .source_span
+            .is_some_and(|span| !span.matches_chunk(&chunk.text))
+        {
+            tracing::warn!(
+                target: "hkask.mcp.docproc.tagged_chunks",
+                entity_ref = %chunk.entity_ref,
+                "source_span is inconsistent with sanitized chunk text; clearing provenance"
+            );
+            chunk.source_span = None;
+        }
     }
     Ok((chunks, dropped))
 }

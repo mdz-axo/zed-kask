@@ -2,6 +2,7 @@
 
 use crate::{HkaskSettings, json};
 use hkask_mcp_server::server::McpToolError;
+use hkask_memory::text_chunking::TextChunk;
 use hkask_types::template::LLMParameters;
 use serde::de::DeserializeOwned;
 
@@ -566,11 +567,17 @@ pub(crate) fn chunk_word_bounds(
     Ok(bounds)
 }
 
-/// Serialize (entity_ref, text) pair slice into json.
-pub(crate) fn serialize_passages(passages: &[(String, String)]) -> Vec<serde_json::Value> {
+/// Serialize typed passages and their normalized-source spans into JSON.
+pub(crate) fn serialize_passages(passages: &[TextChunk]) -> Vec<serde_json::Value> {
     passages
         .iter()
-        .map(|(entity_ref, passage_text)| json!({"entity_ref": entity_ref, "text": passage_text}))
+        .map(|chunk| {
+            json!({
+                "entity_ref": chunk.entity_ref,
+                "text": chunk.text,
+                "source_span": chunk.source_span,
+            })
+        })
         .collect()
 }
 
@@ -584,7 +591,7 @@ pub(crate) fn chunk_structure(
     max_words: usize,
     boundary: &str,
     overlap_words: usize,
-) -> Result<Vec<(String, String)>, McpToolError> {
+) -> Result<Vec<TextChunk>, McpToolError> {
     let config = hkask_memory::text_chunking::ChunkConfig::new(
         min_words,
         max_words,
@@ -592,13 +599,7 @@ pub(crate) fn chunk_structure(
         boundary,
     )
     .map_err(|error| McpToolError::invalid_argument(error.to_string()))?;
-    Ok(
-        hkask_memory::text_chunking::chunk_text_with_config(text, entity_ref_prefix, config)
-            .chunks
-            .into_iter()
-            .map(|chunk| (chunk.entity_ref, chunk.text))
-            .collect(),
-    )
+    Ok(hkask_memory::text_chunking::chunk_text_with_config(text, entity_ref_prefix, config).chunks)
 }
 
 // ── Test seam ─────────────────────────────────────────────────────────────

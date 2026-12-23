@@ -27,7 +27,9 @@ use serde::Deserialize;
 
 // Re-export helpers used by other tool modules (corpus.rs imports these) and
 // make them available within this module via the module path.
-pub(crate) use assertions::{abstract_namespace_tag_key, assertion_confidence};
+pub(crate) use assertions::{
+    EvidenceStatus, abstract_namespace_tag_key, assertion_confidence, assertion_evidence,
+};
 pub(crate) use ontology_io::read_ontology_namespaces;
 pub(crate) use ontology_io::read_ontology_tags;
 
@@ -187,7 +189,7 @@ impl CorpusServer {
     }
 
     #[tool(
-        description = "Extract assertions (subject, predicate, object) from corpus chunks using the inference engine. Uses the canonical classifier model (HKASK_CLASSIFIER_MODEL; unset is a typed permission_denied naming the setting — kask never falls back to a hidden code constant) with 3-attempt retry. Reads chunks from chunks_jsonl, processes them concurrently, and stores each assertion as a chunk-anchored h_mem (entity=entity_ref, attribute=predicate, value={subject, object}) in the memory DB. When tagged_jsonl is provided, ontology tags from the tagging step are injected to guide predicate selection (GOLEM for narrative, schema.org for expository). Returns a summary (total_chunks, succeeded, failed, h_mems_stored); rows with an empty entity_ref or text are skipped and counted in skipped_invalid_rows."
+        description = "Extract assertions (subject, predicate, object) from corpus chunks using the inference engine. Uses the canonical classifier model (HKASK_CLASSIFIER_MODEL; unset is a typed permission_denied naming the setting — kask never falls back to a hidden code constant) with 3-attempt retry. Reads chunks from chunks_jsonl, processes them concurrently, and stores each assertion as a chunk-anchored h_mem (entity=entity_ref, attribute=predicate, value={subject, object, evidence}). Evidence records exact case-sensitive subject/object match counts (including overlapping candidates), chunk/source byte spans when uniquely verified, and a closed status: verified, unsupported, ambiguous, or unknown. Verified means exact local matching plus supplied-span length consistency, not independent normalized-source authentication. Source offsets address the normalized canonical source; legacy rows without source_span remain valid but cannot be source-verified, and malformed span JSON is invalid_argument. Existing confidence capping is unchanged. When tagged_jsonl is provided, ontology tags guide predicate selection. Returns total_chunks, succeeded, failed, h_mems_stored, evidence_counts, and skipped_invalid_rows."
     )]
     pub async fn corpus_extract_assertions(
         &self,

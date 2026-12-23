@@ -3,6 +3,143 @@
 //! Used by `corpus_extract_assertions` in `semantic.rs`.
 
 use hkask_bridge_ontology::golem;
+use hkask_memory::text_chunking::SourceSpan;
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EvidenceStatus {
+    Verified,
+    Unsupported,
+    Ambiguous,
+    Unknown,
+}
+
+impl EvidenceStatus {
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::Verified => 0,
+            Self::Unsupported => 1,
+            Self::Ambiguous => 2,
+            Self::Unknown => 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+struct ByteSpan {
+    start_byte: usize,
+    end_byte: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct MentionEvidence {
+    status: EvidenceStatus,
+    match_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chunk_byte_span: Option<ByteSpan>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_byte_span: Option<ByteSpan>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct AssertionEvidence {
+    pub(crate) status: EvidenceStatus,
+    verification_scope: &'static str,
+    subject: MentionEvidence,
+    object: MentionEvidence,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chunk_source_span: Option<SourceSpan>,
+}
+
+fn validate_mention(
+    mention: &str,
+    chunk_text: &str,
+    source_span: Option<SourceSpan>,
+) -> MentionEvidence {
+    let mut match_count = 0usize;
+    let mut first_match = None;
+    if !mention.is_empty() {
+        for (start, window) in chunk_text.as_bytes().windows(mention.len()).enumerate() {
+            if window == mention.as_bytes() {
+                match_count = match_count.saturating_add(1);
+                if first_match.is_none() {
+                    first_match = Some(start);
+                }
+            }
+        }
+    }
+    let chunk_byte_span = if match_count == 1 {
+        first_match.map(|start| ByteSpan {
+            start_byte: start,
+            end_byte: start + mention.len(),
+        })
+    } else {
+        None
+    };
+    let source_byte_span = match (chunk_byte_span, source_span) {
+        (Some(local), Some(source)) if source.matches_chunk(chunk_text) => source
+            .start_byte
+            .checked_add(local.start_byte)
+            .zip(source.start_byte.checked_add(local.end_byte))
+            .map(|(start_byte, end_byte)| ByteSpan {
+                start_byte,
+                end_byte,
+            }),
+        _ => None,
+    };
+    let status = match match_count {
+        0 => EvidenceStatus::Unsupported,
+        1 if source_byte_span.is_some() => EvidenceStatus::Verified,
+        1 => EvidenceStatus::Unknown,
+        _ => EvidenceStatus::Ambiguous,
+    };
+    MentionEvidence {
+        status,
+        match_count,
+        chunk_byte_span,
+        source_byte_span,
+    }
+}
+
+pub(crate) fn assertion_evidence(
+    subject: &str,
+    object: &serde_json::Value,
+    chunk_text: &str,
+    source_span: Option<SourceSpan>,
+) -> AssertionEvidence {
+    let subject = validate_mention(
+        subject.strip_prefix("doc:").unwrap_or(subject),
+        chunk_text,
+        source_span,
+    );
+    let object = match object {
+        serde_json::Value::String(mention) => validate_mention(mention, chunk_text, source_span),
+        _ => MentionEvidence {
+            status: EvidenceStatus::Unknown,
+            match_count: 0,
+            chunk_byte_span: None,
+            source_byte_span: None,
+        },
+    };
+    let status = match (subject.status, object.status) {
+        (EvidenceStatus::Unsupported, _) | (_, EvidenceStatus::Unsupported) => {
+            EvidenceStatus::Unsupported
+        }
+        (EvidenceStatus::Ambiguous, _) | (_, EvidenceStatus::Ambiguous) => {
+            EvidenceStatus::Ambiguous
+        }
+        (EvidenceStatus::Unknown, _) | (_, EvidenceStatus::Unknown) => EvidenceStatus::Unknown,
+        _ => EvidenceStatus::Verified,
+    };
+    AssertionEvidence {
+        status,
+        verification_scope: "exact_match_and_supplied_span_consistency",
+        subject,
+        object,
+        chunk_source_span: source_span,
+    }
+}
 
 /// Map an abstract-namespace predicate prefix to the chunk-tag namespace
 /// key it must have been tagged with to bypass the subject/object-in-text

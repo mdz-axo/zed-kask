@@ -2,7 +2,8 @@
 //! and pipeline tools.
 //!
 //! Single source of truth for the TaggedChunk type that flows through the
-//! pipeline: tag → dedup → consolidate → build-prompts → ingest-qa.
+//! pipeline: tag → build-prompts / ingest-qa. Consolidation tools are retired;
+//! consolidated_from is pass-through provenance only.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -30,6 +31,30 @@ pub const BRAVE_ORIGIN: &str = "brave";
 /// Whether an originating-provider value is Brave (case-insensitive).
 pub fn is_brave_origin(provider: &str) -> bool {
     provider.trim().eq_ignore_ascii_case(BRAVE_ORIGIN)
+}
+
+/// Half-open word and UTF-8 byte offsets into the normalized canonical source.
+///
+/// The source is `normalize_chunk_words` output under the same policy; these
+/// are not offsets into the raw document or its original whitespace.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SourceSpan {
+    pub start_word: usize,
+    pub end_word: usize,
+    pub start_byte: usize,
+    pub end_byte: usize,
+}
+
+impl SourceSpan {
+    /// Whether the span's lengths are consistent with this exact chunk text.
+    #[must_use]
+    pub fn matches_chunk(&self, text: &str) -> bool {
+        self.start_word < self.end_word
+            && self.start_byte < self.end_byte
+            && self.end_word - self.start_word == text.split_whitespace().count()
+            && self.end_byte - self.start_byte == text.len()
+    }
 }
 
 /// A source-attributed, exact quotation. This records a citation, not a verdict
@@ -230,10 +255,9 @@ pub enum ClassificationOutcome {
 ///
 /// Pipeline flow:
 ///   tag-chunks → writes TaggedChunk to JSONL
-///   dedup-chunks → reads TaggedChunk, writes subset
-///   consolidate-chunks → reads TaggedChunk, writes merged TaggedChunk
 ///   build-prompts → reads TaggedChunk, generates QA prompts
 ///   ingest-qa → reads TaggedChunk metadata for sidecar annotations
+/// Consolidation tools are retired; consolidated_from is pass-through only.
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct TaggedChunk {
@@ -252,6 +276,11 @@ pub struct TaggedChunk {
     /// metrics and display; not consumed by the current retrieval path.
     #[serde(default)]
     pub word_count: usize,
+
+    /// Optional half-open offsets into the normalized canonical source.
+    /// Legacy rows without this field deserialize as None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_span: Option<SourceSpan>,
 
     /// Originating search provider for search-derived content (see
     /// [`ORIGIN_PROVIDER_FIELD`]). Recorded at ingestion from the cache
@@ -297,13 +326,13 @@ pub struct TaggedChunk {
     #[serde(default)]
     pub salience: f32,
 
-    // ── Consolidation provenance ─────────────────────────────────────────
-    /// Original chunk refs this chunk was consolidated from (pko:wasExtractedFrom).
-    /// Empty for pass-through (singleton) chunks.
+    // ── Pass-through provenance ──────────────────────────────────────────
+    /// Original chunk refs preserved from earlier consolidation (pko:wasExtractedFrom).
+    /// Empty for pass-through (singleton) chunks; no consolidation tool is active.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub consolidated_from: Vec<String>,
 
-    /// Dublin Core + PKO metadata and method signals from tagging/consolidation.
+    /// Dublin Core + PKO metadata and method signals from tagging/pass-through provenance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ontology: Option<ChunkOntology>,
 }
@@ -326,5 +355,39 @@ impl TaggedChunk {
         canonical.candidate_terms == self.candidate_terms
             && canonical.ontology_tags == self.ontology_tags
             && canonical.concepts == self.concepts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn tagged_chunk_source_span_round_trips_and_legacy_stays_unspanned() {
+        let mut populated = serde_json::to_value(TaggedChunk::default()).expect("populated row");
+        populated["source_span"] = json!({
+            "start_word": 2,
+            "end_word": 5,
+            "start_byte": 7,
+            "end_byte": 20
+        });
+        let tagged: TaggedChunk =
+            serde_json::from_value(populated.clone()).expect("populated source_span");
+        assert_eq!(
+            serde_json::to_value(tagged).expect("populated round trip"),
+            populated
+        );
+
+        let legacy_json = serde_json::to_value(TaggedChunk::default()).expect("legacy row");
+        let legacy: TaggedChunk = serde_json::from_value(legacy_json).expect("legacy row");
+        let serialized = serde_json::to_value(legacy).expect("legacy serialization");
+        assert!(
+            !serialized
+                .as_object()
+                .expect("serialized object")
+                .contains_key("source_span"),
+            "legacy input must not gain provenance: {serialized}"
+        );
     }
 }

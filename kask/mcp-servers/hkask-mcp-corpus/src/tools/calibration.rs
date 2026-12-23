@@ -2,8 +2,9 @@
 
 use crate::{CorpusServer, McpToolError, Parameters, execute_tool, tool, tool_router};
 use hkask_memory::text_chunking::{
-    ChunkConfig, TextChunk, chunk_text_with_config, filter_boilerplate_pages_with_report,
-    normalize_chunk_words, retained_boilerplate_signals, sanitize_text,
+    ChunkConfig, SourceSpan, TextChunk, chunk_text_with_config,
+    filter_boilerplate_pages_with_report, normalize_chunk_words, retained_boilerplate_signals,
+    sanitize_text,
 };
 use hkask_memory::{BundleAsset, BundleManifest};
 use schemars::JsonSchema;
@@ -101,6 +102,8 @@ struct RepresentationRow {
     source: String,
     text: String,
     word_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_span: Option<SourceSpan>,
     provenance: Provenance,
 }
 
@@ -1289,8 +1292,8 @@ fn build_source(
         &format!("{}:parent:{encoded_source}", request.entity_ref_prefix),
         &request.parent_policy,
     )?;
-    let child_spans = spans(&child_chunks, request.fine_policy.overlap_words)?;
-    let parent_spans = spans(&parent_chunks, request.parent_policy.overlap_words)?;
+    let child_spans = spans(&child_chunks);
+    let parent_spans = spans(&parent_chunks);
     let children = rows(accepted, &provenance, child_chunks);
     let parents = rows(accepted, &provenance, parent_chunks);
     let mut child_parent_map = Vec::with_capacity(children.len());
@@ -1365,6 +1368,8 @@ fn merge_reference_tail(chunks: &mut Vec<TextChunk>) {
         if let Some(previous) = chunks.last_mut() {
             previous.text.push(' ');
             previous.text.push_str(&last.text);
+            previous.source_span.end_word = last.source_span.end_word;
+            previous.source_span.end_byte = last.source_span.end_byte;
         }
     }
 }
@@ -1380,28 +1385,21 @@ fn rows(
             entity_ref: chunk.entity_ref,
             source: accepted.source.clone(),
             word_count: word_count(&chunk.text),
+            source_span: Some(chunk.source_span),
             text: chunk.text,
             provenance: provenance.clone(),
         })
         .collect()
 }
 
-fn spans(chunks: &[TextChunk], overlap_words: usize) -> Result<Vec<WordSpan>, McpToolError> {
-    let mut result = Vec::with_capacity(chunks.len());
-    let mut previous_end = 0usize;
-    for (index, chunk) in chunks.iter().enumerate() {
-        let start = if index == 0 {
-            0
-        } else {
-            previous_end.checked_sub(overlap_words).ok_or_else(|| {
-                McpToolError::failed_precondition("chunk overlap exceeds previous passage")
-            })?
-        };
-        let end = start.saturating_add(word_count(&chunk.text));
-        result.push(WordSpan { start, end });
-        previous_end = end;
-    }
-    Ok(result)
+fn spans(chunks: &[TextChunk]) -> Vec<WordSpan> {
+    chunks
+        .iter()
+        .map(|chunk| WordSpan {
+            start: chunk.source_span.start_word,
+            end: chunk.source_span.end_word,
+        })
+        .collect()
 }
 
 fn reconstructs(
