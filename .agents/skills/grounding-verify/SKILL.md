@@ -899,8 +899,7 @@ Renders (declared contexts): `grounding-verify/extract-claims` with `target_text
 | `compile-error-log.j2` | Compile the graduated-sanctions error log from all findings — `hallucination_findings` (class E), `rounding_notes` (class W), `source_conflicts` (class N) — into one append-only table with class, claim, description, prior value, corrected value, severity, disposition, and a materiality `why`. The caller's `grounding-verify-error-log-ids.sh` assigns E/W/N IDs and reconciles totals; the model does not. |
 
 To render a template, call `render_template` with the template ref (e.g.,
-`grounding-verify/extract-claims`) and a context object with the required
-variables.
+`grounding-verify/extract-claims`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 ## Composition
 

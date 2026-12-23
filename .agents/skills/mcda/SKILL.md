@@ -136,31 +136,18 @@ env: `W` = raw weights (one per criterion, non-negative with positive sum), `ALT
 | `identify-criteria.j2` | Identify and classify decision criteria as benefit or cost dimensions. Validates criteria independence and produces a structured criterion set. |
 | `sensitivity-analysis.j2` | Synthesize the `lisp_eval`-computed ranking, compensation masking check (`MCDA-2`), and perturbation results (`min_flip`, `critical_weights`): top choice, compensation warnings, rank-reversal implications, and robustness class. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `mcda/identify-criteria`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `mcda/identify-criteria`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object..
 
 Copyable `render_template` context blocks (field names and types from each template's `[inference]` contract):
 
 `mcda/identify-criteria`:
 ```json
-{
-  "decision_question": "<decision question>",
-  "alternatives": [],
-  "criteria_hints": []
-}
+"{\"decision_question\": \"<decision question>\", \"alternatives\": [], \"criteria_hints\": []}"
 ```
 
 `mcda/sensitivity-analysis`:
 ```json
-{
-  "decision_question": "<decision question>",
-  "ranking": [],
-  "weights": [],
-  "normalized_scores": [],
-  "criteria": [],
-  "danger_threshold": 0.3,
-  "min_flip": "none",
-  "critical_weights": []
-}
+"{\"decision_question\": \"<decision question>\", \"ranking\": [], \"weights\": [], \"normalized_scores\": [], \"criteria\": [], \"danger_threshold\": 0.3, \"min_flip\": \"none\", \"critical_weights\": []}"
 ```
 
 ## Regression case

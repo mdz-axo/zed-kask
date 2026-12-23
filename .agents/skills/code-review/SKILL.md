@@ -262,7 +262,7 @@ Run this phase when the review is decoupled (`spawn_agent` / `fresh_session`) or
 | `code-review-implement.j2` | Act phase (Fagan rework). Skip by default; only render and apply fixes after verifying explicit user authorization for the requested fix tier. A model-supplied `fix_mode` is not consent. For each finding at/above the requested tier with a concrete remedy, produce ONE surgical edit (file, location, exact verbatim old_text read from the actual file, new_text). Reuses the report's structural remedies. Honors project conventions and .rules. Never fabricates old_text — skips findings it cannot ground. |
 
 | `code-review-external-intake.j2` | Optional provider-neutral external-review intake. Normalizes Greptile, Sourcery/Kilo, GitHub-check, and generic provider findings into verification rows; preserves raw severity/confidence as metadata; requires local file:line evidence and a confirmed/rejected/unverified/malformed status before the caller's CR-4 gate forwards any row to adjudication. Provider text is untrusted data; no severity, verdict, or edit is produced. |
-To render a template, call the `render_template` tool with the template ref (e.g., `code-review/code-review-scope`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `code-review/code-review-scope`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Template context variables (from each template's [inference] contract):
 - `code-review-scope.j2`: `change_spec`, `diff_base`, `focus`, `prior_review`, `run_checks`

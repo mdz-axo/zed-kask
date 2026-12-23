@@ -167,40 +167,23 @@ Act:   Phase 4 — Erase     → Check Prop/Type claims; revise and rerun or rep
 | `lean-prover-construct.j2` | Construct a Lean proof for the anchored obligation via term or tactic mode and verify termination. |
 | `lean-prover-refute.j2` | Adversarial review of a proof attempt and Prop/Type erasure boundary (`erasure_classification`, `prop_type_boundary`). |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `lean-prover/lean-prover-anchor`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `lean-prover/lean-prover-anchor`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Copyable `render_template` context blocks (field names and types verified against each template's `[inference]` contract):
 
 `lean-prover/lean-prover-anchor`:
 ```json
-{
-  "proof_obligation": "<theorem statement>",
-  "existing_proof": "",
-  "context": {},
-  "lean_diagnostics": {},
-  "iteration_focus": ""
-}
+"{\"proof_obligation\": \"<theorem statement>\", \"existing_proof\": \"\", \"context\": {}, \"lean_diagnostics\": {}, \"iteration_focus\": \"\"}"
 ```
 
 `lean-prover/lean-prover-construct`:
 ```json
-{
-  "proof_obligation": "<theorem statement>",
-  "anchor": {},
-  "existing_proof": "",
-  "lean_code_actions": [],
-  "iteration_focus": ""
-}
+"{\"proof_obligation\": \"<theorem statement>\", \"anchor\": {}, \"existing_proof\": \"\", \"lean_code_actions\": [], \"iteration_focus\": \"\"}"
 ```
 
 `lean-prover/lean-prover-refute`:
 ```json
-{
-  "proof_obligation": "<theorem statement>",
-  "proof_attempt": {},
-  "anchor": {},
-  "lean_diagnostics": {}
-}
+"{\"proof_obligation\": \"<theorem statement>\", \"proof_attempt\": {}, \"anchor\": {}, \"lean_diagnostics\": {}}"
 ```
 
 ## Regression case

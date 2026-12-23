@@ -121,23 +121,23 @@ Ashby, *An Introduction to Cybernetics* (1956) — requisite variety; Conant & A
 | `cybernetics-variety-check.j2` | Enumerate the disturbance classes, the regulator's response classes and the classes actually observed (Ashby's Law of Requisite Variety); recommend attenuation or amplification strategies. |
 | `cybernetics-vsm-map.j2` | Map hKask components to VSM S1–S5, report the algedonic channel, and identify unviable components requiring structural intervention. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `pragmatic-cybernetics/cybernetics-analyze-loop`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `pragmatic-cybernetics/cybernetics-analyze-loop`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object..
 
 Copyable `render_template` context blocks (variable names from each template's `[inference]` contract):
 
 `pragmatic-cybernetics/cybernetics-analyze-loop`:
 ```json
-{ "loop_description": "<the loop: what senses, decides, acts, and how the effect is sensed again>", "system_context": "<surrounding system, or an empty string>" }
+"{\"loop_description\": \"<the loop: what senses, decides, acts, and how the effect is sensed again>\", \"system_context\": \"<surrounding system, or an empty string>\"}"
 ```
 
 `pragmatic-cybernetics/cybernetics-variety-check`:
 ```json
-{ "loop_analysis": { "<the whole analyze-loop output>": "" }, "system_context": "<surrounding system, or an empty string>" }
+"{\"loop_analysis\": { \"<the whole analyze-loop output>\": \"\" }, \"system_context\": \"<surrounding system, or an empty string>\"}"
 ```
 
 `pragmatic-cybernetics/cybernetics-vsm-map`:
 ```json
-{ "loop_analysis": { "<the whole analyze-loop output>": "" }, "system_context": "<surrounding system, or an empty string>" }
+"{\"loop_analysis\": { \"<the whole analyze-loop output>\": \"\" }, \"system_context\": \"<surrounding system, or an empty string>\"}"
 ```
 
 ## Regression case

@@ -124,33 +124,33 @@ Popper, *The Logic of Scientific Discovery* (1959); Platt, "Strong Inference", *
 | `falsifiability-discriminate.j2` | Platt discriminating-test design. Design tests whose outcome rules out at least one hypothesis — not one test per hypothesis. Map each test to the hypotheses it can falsify. Flag hypothesis pairs no available test can discriminate as irreducible and surface them for the user. |
 | `falsifiability-eliminate.j2` | Apply evidence and eliminate. Hypotheses whose falsifiable predictions fail are ruled out — hard elimination, not Bayesian down-weighting (that is superforecasting's concern). Survivors are corroborated, never confirmed. Record which test eliminated which hypothesis and the falsifying observation. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `falsifiability/falsifiability-admit`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `falsifiability/falsifiability-admit`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Copyable `render_template` context blocks (field names and types from each template's `[inference]` contract):
 
 `falsifiability/falsifiability-admit`:
 ```json
-{ "target": "<claim or question>", "domain": "<domain>", "context": {} }
+"{\"target\": \"<claim or question>\", \"domain\": \"<domain>\", \"context\": {}}"
 ```
 
 `falsifiability/falsifiability-hypothesize`:
 ```json
-{ "admitted_target": "<admitted claim or question>", "domain": "<domain>", "context": {} }
+"{\"admitted_target\": \"<admitted claim or question>\", \"domain\": \"<domain>\", \"context\": {}}"
 ```
 
 `falsifiability/falsifiability-counterfactual`:
 ```json
-{ "hypotheses": [], "admitted_target": "<admitted claim or question>", "domain": "<domain>" }
+"{\"hypotheses\": [], \"admitted_target\": \"<admitted claim or question>\", \"domain\": \"<domain>\"}"
 ```
 
 `falsifiability/falsifiability-discriminate`:
 ```json
-{ "hypotheses": [], "counterfactuals": [], "domain": "<domain>" }
+"{\"hypotheses\": [], \"counterfactuals\": [], \"domain\": \"<domain>\"}"
 ```
 
 `falsifiability/falsifiability-eliminate`:
 ```json
-{ "hypotheses": [], "discriminating_tests": [], "observations": {}, "prior_eliminated": [], "irreducible": [], "irreducible_pairs": [] }
+"{\"hypotheses\": [], \"discriminating_tests\": [], \"observations\": {}, \"prior_eliminated\": [], \"irreducible\": [], \"irreducible_pairs\": []}"
 ```
 
 ## Regression case

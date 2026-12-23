@@ -308,34 +308,23 @@ Installation is an operator decision; this skill recommends, it never installs.
 | `skill-discovery-detect-gap.j2` | DETECT-GAP — classify gaps (coverage, feature, automation, knowledge, governance, quality, epistemic) and prioritize by impact. Recommends actions including `route_to_existing_skill`. |
 | `skill-discovery-evaluate.j2` | EVALUATE — score a candidate skill against format, quality, and safety criteria (Magna Carta compliance, Regulation span validity) and produce a scored recommendation. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `skill-discovery/skill-discovery-route`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `skill-discovery/skill-discovery-route`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Copyable `render_template` context blocks (field names and types verified against each template's `[inference]` contract):
 
 `skill-discovery/skill-discovery-route`:
 ```json
-{
-  "task_description": "<task description>",
-  "task_context": "<context>",
-  "skill_catalog": [],
-  "max_recommendations": 3,
-  "epistemic_state": {}
-}
+"{\"task_description\": \"<task description>\", \"task_context\": \"<context>\", \"skill_catalog\": [], \"max_recommendations\": 3, \"epistemic_state\": {}}"
 ```
 
 `skill-discovery/skill-discovery-detect-gap`:
 ```json
-{
-  "task_patterns": [],
-  "skill_catalog": []
-}
+"{\"task_patterns\": [], \"skill_catalog\": []}"
 ```
 
 `skill-discovery/skill-discovery-evaluate`:
 ```json
-{
-  "candidate_skill_content": "<SKILL.md content>"
-}
+"{\"candidate_skill_content\": \"<SKILL.md content>\"}"
 ```
 
 ## Regression case

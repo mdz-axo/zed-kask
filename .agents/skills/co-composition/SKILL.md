@@ -121,21 +121,17 @@ a single unseparated pass.
    codex into `private_blocks`, remove the blocks from any notes passed to a
    template (leave a `<!-- human-private blocks omitted -->` placeholder), and
    keep the original codex for the final write. Before every
-   `render_template` call in any stage, serialize the exact context object
-   being passed as `rendered_context` and run Gate `CC-4` (below); if it
+   `render_template` call in any stage, serialize the exact context as
+   complete JSON text for the tool's `context` string, record that same
+   serialization as `rendered_context`, and run Gate `CC-4` (below); if it
    returns `false`, stop — do not render or write.
 
 ### Stage 1 — Non-Constraining Structural Plan (Optional / Recursive)
 
 1. Call `render_template` with `template_ref: "co-composition/plan-structure"`
-   and this complete context shape:
+   and this complete context as a JSON text string:
    ```json
-   {
-     "mode": "fiction",
-     "author_brief": "<author's premise, scene goal, or thesis>",
-     "existing_state_summary": "<compact summary of relevant prior chapters/sections, or 'none'>",
-     "active_constraints": ["<genre, audience, POV, or length constraint>"]
-   }
+   "{\"mode\": \"fiction\", \"author_brief\": \"<author's premise, scene goal, or thesis>\", \"existing_state_summary\": \"<compact summary of relevant prior chapters/sections, or 'none'>\", \"active_constraints\": [\"<genre, audience, POV, or length constraint>\"]}"
    ```
 2. Present the `structural_plan`, `open_questions`, and
    `divergent_alternatives` to the author for selection before drafting.
@@ -163,22 +159,18 @@ a single unseparated pass.
 2. Collect human-authored lines from the sanitized notes into
    `human_authored_lines`. Never collect a line from a `private_blocks` entry,
    and never pass `private_blocks` to a template.
-3. Build the complete render context as the exact JSON object passed to
-   `co-composition/extract-state` (`chapter_or_section_id`, `draft_text`,
-   `existing_codex_notes`, and `human_authored_lines`), serialize it as
+3. Build the complete render context as the exact JSON text encoding the
+   object passed as `context` to `co-composition/extract-state`
+   (`chapter_or_section_id`, `draft_text`, `existing_codex_notes`, and
+   `human_authored_lines`), record that same serialization as
    `rendered_context`, and run Gate `CC-4` (below) over it before rendering.
    The same pre-render rule applies to every Stage 1 and Stage 5 render: the
    gate sees the exact context, not a sanitized subset. If it returns `false`,
    stop; do not render or write.
 4. Call `render_template` with `template_ref: "co-composition/extract-state"`
-   and this complete context shape:
+   and this complete context as a JSON text string:
    ```json
-   {
-     "chapter_or_section_id": "ch-02",
-     "draft_text": "<finished chapter or section text>",
-     "existing_codex_notes": "<sanitized Markdown codex content, or ''>",
-     "human_authored_lines": ["<exact human-typed line to preserve verbatim>"]
-   }
+   "{\"chapter_or_section_id\": \"ch-02\", \"draft_text\": \"<finished chapter or section text>\", \"existing_codex_notes\": \"<sanitized Markdown codex content, or ''>\", \"human_authored_lines\": [\"<exact human-typed line to preserve verbatim>\"]}"
    ```
 5. Present `entity_updates`, `relationship_updates`, `timeline_entries`,
    `fact_updates`, `thread_updates`, `continuity_debts`, the advisory
@@ -404,16 +396,9 @@ a single unseparated pass.
 ### Stage 5 — Decoupled Craft Review
 
 1. Call `render_template` with `template_ref: "co-composition/craft-review"`
-   and this complete context shape:
+   and this complete context as a JSON text string:
    ```json
-   {
-     "mode": "fiction",
-     "draft_text": "<finished chapter or section text>",
-     "continuity_findings": [],
-     "author_voice_goals": "<author's stated register, rhythm, or voice goals>",
-     "review_mode": "standard",
-     "author_review_axes": ["<author-owned review axis>"]
-   }
+   "{\"mode\": \"fiction\", \"draft_text\": \"<finished chapter or section text>\", \"continuity_findings\": [], \"author_voice_goals\": \"<author's stated register, rhythm, or voice goals>\", \"review_mode\": \"standard\", \"author_review_axes\": [\"<author-owned review axis>\"]}"
    ```
    `review_mode` (`standard`, `adversarial`, `brief`, or `adversarial+brief`)
    and `author_review_axes` are optional; when omitted, the template uses the

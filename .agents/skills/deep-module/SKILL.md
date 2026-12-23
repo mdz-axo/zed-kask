@@ -116,7 +116,7 @@ does not compute from the counted items is not a score.
 | `deep-module-delete.j2` | Execute the deletion test in both directions: caller's perspective (complexity reappears?) and module's perspective (complexity vanishes?). Produce a definitive keep/extract/don't create recommendation. |
 | `deep-module-design.j2` | Design a deep module interface from deletion test results. Minimize public surface, hide information, design for caller mental model, unify config and errors. Produce a module specification with ≤7 public functions. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `deep-module/deep-module-assess`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `deep-module/deep-module-assess`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Template context variables (from each template's [inference] contract):
 - `deep-module-assess.j2`: `module_path`, `module_source`, `caller_paths`, `codebase_context`
@@ -125,9 +125,9 @@ Template context variables (from each template's [inference] contract):
 
 Copyable `render_template` contexts:
 
-- `deep-module/deep-module-assess`: `{"module_path": "src/client.rs", "module_source": "pub fn fetch() {}", "caller_paths": ["src/main.rs"], "codebase_context": {"callers": {}, "dependencies": {}, "structure": []}}`
-- `deep-module/deep-module-delete`: `{"module_assessment": {"interface_inventory": [], "behavior_estimate": {}, "depth_ratio": "120"}, "caller_code": {}, "dependency_code": {}, "codebase_context": {"callers": {}, "dependencies": {}, "structure": []}}`
-- `deep-module/deep-module-design`: `{"deletion_test_result": {"recommendation": "DEEPEN", "rationale": "Callers duplicate retry logic"}, "domain_requirements": "Reliable HTTP fetch with bounded retries", "dependency_interfaces": ["HttpClient"], "constraint_classification": "guideline"}`
+- `deep-module/deep-module-assess`: `"{\"module_path\": \"src/client.rs\", \"module_source\": \"pub fn fetch() {}\", \"caller_paths\": [\"src/main.rs\"], \"codebase_context\": {\"callers\": {}, \"dependencies\": {}, \"structure\": []}}"`
+- `deep-module/deep-module-delete`: `"{\"module_assessment\": {\"interface_inventory\": [], \"behavior_estimate\": {}, \"depth_ratio\": \"120\"}, \"caller_code\": {}, \"dependency_code\": {}, \"codebase_context\": {\"callers\": {}, \"dependencies\": {}, \"structure\": []}}"`
+- `deep-module/deep-module-design`: `"{\"deletion_test_result\": {\"recommendation\": \"DEEPEN\", \"rationale\": \"Callers duplicate retry logic\"}, \"domain_requirements\": \"Reliable HTTP fetch with bounded retries\", \"dependency_interfaces\": [\"HttpClient\"], \"constraint_classification\": \"guideline\"}"`
 
 
 ## Constraints

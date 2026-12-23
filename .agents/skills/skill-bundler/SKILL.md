@@ -76,14 +76,14 @@ Reference model: Dietterich, "Ensemble Methods in Machine Learning" (LNCS 1857, 
 |----------|---------|
 | `bundler-merge.j2` | Merge the outputs of N concurrently-executed skills into a single cohesive report with per-skill summaries, cross-skill insights, conflict surfacing, and prioritized recommendations. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `skill-bundler/bundler-merge`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `skill-bundler/bundler-merge`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object..
 
 Template context variables (from the template's [inference] contract):
 - `bundler-merge.j2`: `skill_names`, `task`, `skill_outputs`
 
 Copyable `render_template` context:
 
-- `skill-bundler/bundler-merge`: `{"skill_names": ["code-review", "security-audit", "deep-module"], "task": "Audit parser crate", "skill_outputs": [{"skill": "code-review", "status": "ok", "summary": "No spec drift"}, {"skill": "security-audit", "status": "ok", "summary": "No untrusted input issues"}, {"skill": "deep-module", "status": "ok", "summary": "Depth score 120 (Deep)"}]}`
+- `skill-bundler/bundler-merge`: `"{\"skill_names\": [\"code-review\", \"security-audit\", \"deep-module\"], \"task\": \"Audit parser crate\", \"skill_outputs\": [{\"skill\": \"code-review\", \"status\": \"ok\", \"summary\": \"No spec drift\"}, {\"skill\": \"security-audit\", \"status\": \"ok\", \"summary\": \"No untrusted input issues\"}, {\"skill\": \"deep-module\", \"status\": \"ok\", \"summary\": \"Depth score 120 (Deep)\"}]}"`
 
 ## Regression case
 

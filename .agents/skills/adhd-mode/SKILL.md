@@ -94,13 +94,13 @@ draft.
    content obligations must all be delivered. When the turn has a known type (assess,
    verify, code-answer) and you are not yet fluent in its shape,
    call `render_template` with template `adhd-mode/turn-shape` and context
-   `{"turn_type": "<type>", "content_obligations": []}` (populate `content_obligations`
+   `"{\"turn_type\": \"<type>\", \"content_obligations\": []}"` (populate `content_obligations`
    from the active process skill when one is active), and compose following the rendered shape
    spec. On repeat turns of the same type, compose from the internalized spec
    without re-rendering.
 
 2. Call `render_template` with template `adhd-mode/pre-send-gate` and context
-   `{"turn_type": "<type>", "content_obligations": []}` (same obligations array).
+   `"{\"turn_type\": \"<type>\", \"content_obligations\": []}"` (same obligations array).
    The rendered checklist defines the gate fields to extract from the draft.
 
 3. Extract the gate fields from the draft following the rendered checklist.
@@ -182,7 +182,7 @@ env: `required` (the active process skill's content obligations), `sections`
 | `turn-shape.j2` | Per-turn-type shape spec (assess, verify, code-answer), generic over the active process skill's content obligations. |
 | `caveman-compress.j2` | Compression pass for the compressed variant: drop articles, filler, pleasantries, and empty hedging from the connective prose between structural elements while preserving real-uncertainty hedges, technical substance, sacred text (code, errors, URLs), and the structural elements. Absorbed from the caveman skill 2026-09-09. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `adhd-mode/pre-send-gate`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `adhd-mode/pre-send-gate`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Template context variables (from each template's [inference] contract):
 - `pre-send-gate.j2`: `turn_type`, `content_obligations`
@@ -191,9 +191,9 @@ Template context variables (from each template's [inference] contract):
 
 Copyable `render_template` contexts:
 
-- `adhd-mode/pre-send-gate`: `{"turn_type": "verify", "content_obligations": ["what changed", "validation", "files"]}`
-- `adhd-mode/turn-shape`: `{"turn_type": "verify", "content_obligations": ["what changed", "validation", "files"]}`
-- `adhd-mode/caveman-compress`: `{"draft_response": "Run cargo test now. The parser fix passed all 12 tests.", "context_topic": "parser bug fix"}`
+- `adhd-mode/pre-send-gate`: `"{\"turn_type\": \"verify\", \"content_obligations\": [\"what changed\", \"validation\", \"files\"]}"`
+- `adhd-mode/turn-shape`: `"{\"turn_type\": \"verify\", \"content_obligations\": [\"what changed\", \"validation\", \"files\"]}"`
+- `adhd-mode/caveman-compress`: `"{\"draft_response\": \"Run cargo test now. The parser fix passed all 12 tests.\", \"context_topic\": \"parser bug fix\"}"`
 
 
 ## Regression case

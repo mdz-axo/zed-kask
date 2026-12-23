@@ -118,59 +118,28 @@ Charter design, crate-model description, the probe step-0 prediction (`predicted
 | `bug-hunt-report.j2` | Compile charter, `evaluated_findings`, and `oracle_summary` (`BH-1`) into a structured JSON bug report written to `~/Documents/zk-data/skills/bug-hunt/{date}-{run}/bug-hunt-report.json`. Emits `lessons_learned`, `pattern_signatures`, and `next_charter_focus` fields that the next expedition's charter consumes to close the feedback loop. |
 
 
-To render a template, call the `render_template` tool with the template ref (e.g., `bug-hunt/bug-hunt-charter`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `bug-hunt/bug-hunt-charter`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Copyable `render_template` context blocks (field names and types verified against each template's `[inference]` contract):
 
 `bug-hunt/bug-hunt-charter`:
 ```json
-{
-  "target": { "crate": "<crate>", "path": "<path>" },
-  "quality_criteria": "<user quality criteria>",
-  "prior_expedition": null,
-  "mutation_report": {},
-  "precomputed_analysis": null,
-  "crate_model": null
-}
+"{\"target\": {\"crate\": \"<crate>\", \"path\": \"<path>\"}, \"quality_criteria\": \"<user quality criteria>\", \"prior_expedition\": null, \"mutation_report\": {}, \"precomputed_analysis\": null, \"crate_model\": null}"
 ```
 
 `bug-hunt/bug-hunt-probe`:
 ```json
-{
-  "charter": { "charter_statement": "<statement>", "target_area": "<area>", "strategy": "<HTSM>", "beizer_focus": ["coding"] },
-  "probe_findings": null,
-  "probe_depth": "static",
-  "files_read": 0,
-  "tests_run": 0,
-  "probes_executed": 0,
-  "crates_examined": ["<crate>"]
-}
+"{\"charter\": {\"charter_statement\": \"<statement>\", \"target_area\": \"<area>\", \"strategy\": \"<HTSM>\", \"beizer_focus\": [\"coding\"]}, \"probe_findings\": null, \"probe_depth\": \"static\", \"files_read\": 0, \"tests_run\": 0, \"probes_executed\": 0, \"crates_examined\": [\"<crate>\"]}"
 ```
 
 `bug-hunt/bug-hunt-oracle`:
 ```json
-{
-  "charter": { "charter_statement": "<statement>", "target_area": "<area>" },
-  "probe_findings": "<structured probe findings>",
-  "quality_criteria": "<user quality criteria>"
-}
+"{\"charter\": {\"charter_statement\": \"<statement>\", \"target_area\": \"<area>\"}, \"probe_findings\": \"<structured probe findings>\", \"quality_criteria\": \"<user quality criteria>\"}"
 ```
 
 `bug-hunt/bug-hunt-report`:
 ```json
-{
-  "charter": { "charter_statement": "<statement>", "target_area": "<area>" },
-  "evaluated_findings": [],
-  "oracle_summary": { "confirmed_bugs": 0, "potential_bugs": 0, "contract_gaps": 0, "rejected_findings": 0, "by_category": {}, "by_severity": {} },
-  "quality_criteria": "<user quality criteria>",
-  "probes_executed": 1,
-  "files_read": 1,
-  "tests_run": 0,
-  "crates_examined": ["<crate>"],
-  "prior_expedition": null,
-  "predicted_findings": 0,
-  "predicted_category": "coding"
-}
+"{\"charter\": {\"charter_statement\": \"<statement>\", \"target_area\": \"<area>\"}, \"evaluated_findings\": [], \"oracle_summary\": {\"confirmed_bugs\": 0, \"potential_bugs\": 0, \"contract_gaps\": 0, \"rejected_findings\": 0, \"by_category\": {}, \"by_severity\": {}}, \"quality_criteria\": \"<user quality criteria>\", \"probes_executed\": 1, \"files_read\": 1, \"tests_run\": 0, \"crates_examined\": [\"<crate>\"], \"prior_expedition\": null, \"predicted_findings\": 0, \"predicted_category\": \"coding\"}"
 ```
 
 ## Regression case

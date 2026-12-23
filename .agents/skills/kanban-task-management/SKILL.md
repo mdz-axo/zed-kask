@@ -296,7 +296,7 @@ When `pass` is true, the recorded evidence string carries the tier prefix (`[ora
 | `verify-completion.j2` | Assess evidence criterion by criterion; comment and return failed work without a pass signal, and call `kanban_task_verify` only after `KTM-2` passes and operator-confirmed Review success. |
 | `escalate.j2` | Convert unresolved issues into human-operator-ready escalations. Includes post-step instructions for the agent to call kanban_task_comment. Phase: operate. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `kanban-task-management/decompose-tasks`) and a context object with the required variables — each template's `[inference]` contract is the authoritative input list. The contract audit checks each template's contract-to-body agreement; cross-template producer→consumer seams (one step's output feeding the next step's input) are this skill's own chain to verify at render time.
+To render a template, call the `render_template` tool with the template ref (e.g., `kanban-task-management/decompose-tasks`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object. Each template's `[inference]` contract is the authoritative input list. The contract audit checks each template's contract-to-body agreement; cross-template producer→consumer seams (one step's output feeding the next step's input) are this skill's own chain to verify at render time.
 
 Copyable `render_template` context blocks (field names and types from each template's `[inference]` contract):
 

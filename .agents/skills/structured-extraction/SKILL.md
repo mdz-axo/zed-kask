@@ -115,7 +115,7 @@ Gate — call `lisp_eval` with:
 | `identify-entities.j2` | Identify entities in unstructured text against a target schema with extraction hints and track `unmapped_text`. `entity_count` is computed deterministically by `SE-2` (`lisp_eval`). |
 | `map-to-schema.j2` | Map extracted entities and relations to a target schema. Resolves field mappings, infers missing fields from context (`inferred_fields`), and reports `unresolved_fields`. `field_coverage` is computed deterministically by `SE-3` (`lisp_eval`). |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `structured-extraction/extract-relations`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `structured-extraction/extract-relations`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Template context variables (from each template's [inference] contract):
 - `identify-entities.j2`: `source_text`, `target_schema`, `extraction_hints`
@@ -124,9 +124,9 @@ Template context variables (from each template's [inference] contract):
 
 Copyable `render_template` contexts:
 
-- `structured-extraction/identify-entities`: `{"source_text": "Acme Corp reported revenue of $12M in 2024.", "target_schema": {"company": "string", "revenue": "string", "year": "number"}, "extraction_hints": ["organization", "money", "date"]}`
-- `structured-extraction/extract-relations`: `{"source_text": "Acme Corp reported revenue of $12M in 2024.", "entities": [{"entity_text": "Acme Corp", "type": "organization"}, {"entity_text": "$12M", "type": "money"}]}`
-- `structured-extraction/map-to-schema`: `{"source_text": "Acme Corp reported revenue of $12M in 2024.", "target_schema": {"company": "string", "revenue": "string", "year": "number"}, "entities": [{"entity_text": "Acme Corp", "type": "organization"}], "relations": [{"subject": "Acme Corp", "relation": "reported", "object": "$12M"}], "unmapped_text": []}`
+- `structured-extraction/identify-entities`: `"{\"source_text\": \"Acme Corp reported revenue of $12M in 2024.\", \"target_schema\": {\"company\": \"string\", \"revenue\": \"string\", \"year\": \"number\"}, \"extraction_hints\": [\"organization\", \"money\", \"date\"]}"`
+- `structured-extraction/extract-relations`: `"{\"source_text\": \"Acme Corp reported revenue of $12M in 2024.\", \"entities\": [{\"entity_text\": \"Acme Corp\", \"type\": \"organization\"}, {\"entity_text\": \"$12M\", \"type\": \"money\"}]}"`
+- `structured-extraction/map-to-schema`: `"{\"source_text\": \"Acme Corp reported revenue of $12M in 2024.\", \"target_schema\": {\"company\": \"string\", \"revenue\": \"string\", \"year\": \"number\"}, \"entities\": [{\"entity_text\": \"Acme Corp\", \"type\": \"organization\"}], \"relations\": [{\"subject\": \"Acme Corp\", \"relation\": \"reported\", \"object\": \"$12M\"}], \"unmapped_text\": []}"`
 
 ## Regression case
 

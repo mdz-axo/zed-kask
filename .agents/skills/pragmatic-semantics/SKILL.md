@@ -175,29 +175,29 @@ Gate — call `lisp_eval` with:
 | `semantics-conflict-resolve.j2` | Classify each conflicting statement on the five OT tiers and propose a resolution strategy. `PS-2` ranks them, names the winner and decides escalation. |
 | `semantics-route-step.j2` | Classify a computation step into its D/P regime per P8.4 (entropy-matched routing): D (named oracle), P:propose-verify (named gate), P:probabilistic (named server), P:forecast (named resolution mechanism). Emits the step tag and flags both mismatch diseases. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `pragmatic-semantics/semantics-classify-statement`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `pragmatic-semantics/semantics-classify-statement`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object..
 
 Copyable `render_template` context blocks (variable names from each template's `[inference]` contract):
 
 `pragmatic-semantics/semantics-classify-statement`:
 ```json
-{ "statement": "<the statement>", "system_context": "<surrounding context, or an empty string>" }
+"{\"statement\": \"<the statement>\", \"system_context\": \"<surrounding context, or an empty string>\"}"
 ```
 
 `pragmatic-semantics/semantics-provenance-trace`:
 ```json
-{ "classification_result": { "<the whole classify output>": "" }, "statement": "<the statement>", "system_context": "<surrounding context, or an empty string>" }
+"{\"classification_result\": { \"<the whole classify output>\": \"\" }, \"statement\": \"<the statement>\", \"system_context\": \"<surrounding context, or an empty string>\"}"
 ```
 
 `pragmatic-semantics/semantics-conflict-resolve`:
 ```json
-{ "provenance_result": { "<the whole trace output>": "" }, "classification_result": { "<the whole classify output>": "" }, "statements": null }
+"{\"provenance_result\": { \"<the whole trace output>\": \"\" }, \"classification_result\": { \"<the whole classify output>\": \"\" }, \"statements\": null}"
 ```
-For the multi-statement case, `statements` is an array of `{ "id": "S1", "statement": "<text>" }` objects instead of `null`.
+For the multi-statement case, pass complete JSON text such as `"{\"provenance_result\": { \"<the whole trace output>\": \"\" }, \"classification_result\": { \"<the whole classify output>\": \"\" }, \"statements\": [{ \"id\": \"S1\", \"statement\": \"<text>\" }]}"` instead of the `null` example.
 
 `pragmatic-semantics/semantics-route-step`:
 ```json
-{ "step_description": "<the step, with its id>", "available_oracles": "<the oracles on hand, or an empty string>" }
+"{\"step_description\": \"<the step, with its id>\", \"available_oracles\": \"<the oracles on hand, or an empty string>\"}"
 ```
 
 ## Regression case

@@ -170,63 +170,38 @@ Field-mapping route: render `gradient-hunter/gradient-prior` with `target_region
 | `gradient-hypothesize.j2` | For each gradient, generate multiple hypotheses for why it exists. Use the seven-class reason taxonomy: intentional boundary (MCAR), explainable gap (MAR), forgotten wire (MNAR), stale refactor (MNAR drift), scope creep (MNAR missing abstraction), metastable trap (spin glass non-ergodic), broken allosteric coupling (ensemble redistribution). Delegates to falsifiability for counterfactual hypothesis discrimination ("if this desert were intentional, what else would be true?") and to metacognition for prior perspective rotation (different priors surface different gradients). |
 | `gradient-report.j2` | Compile detected gradients into a structured report. Each gradient entry includes location, shape, ontology anchor, scale, domain, fractal recurrence, prior, populated side, desert side, magnitude, reason hypotheses, recommended reason, and action. Prioritizes by reason class (broken allosteric coupling > metastable trap > MNAR > MAR > MCAR), then magnitude. Emits lessons_learned and pattern_signatures for the next iteration's prior (feedback loop closure). |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `gradient-hunter/gradient-prior`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `gradient-hunter/gradient-prior`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Copyable `render_template` context blocks (field names and types from each template's `[inference]` contract):
 
 `gradient-hunter/gradient-prior`:
 ```json
-{
-  "target_region": {},
-  "field_type": "<tests|spans|error_branches>",
-  "prior_iteration": null
-}
+"{\"target_region\": {}, \"field_type\": \"<tests|spans|error_branches>\", \"prior_iteration\": null}"
 ```
 
 `gradient-hunter/gradient-map`:
 ```json
-{
-  "target_region": {},
-  "field_type": "<tests|spans|error_branches>",
-  "prior": {}
-}
+"{\"target_region\": {}, \"field_type\": \"<tests|spans|error_branches>\", \"prior\": {}}"
 ```
 
 `gradient-hunter/gradient-detect`:
 ```json
-{
-  "prior": {},
-  "actual_field": {},
-  "target_region": {}
-}
+"{\"prior\": {}, \"actual_field\": {}, \"target_region\": {}}"
 ```
 
 `gradient-hunter/gradient-hypothesize`:
 ```json
-{
-  "gradients": [],
-  "prior": {}
-}
+"{\"gradients\": [], \"prior\": {}}"
 ```
 
 `gradient-hunter/gradient-report`:
 ```json
-{
-  "gradients": [],
-  "gradient_hypotheses": [],
-  "prior": {}
-}
+"{\"gradients\": [], \"gradient_hypotheses\": [], \"prior\": {}}"
 ```
 
 `gradient-hunter/expectation-inquiry`:
 ```json
-{
-  "active_goal": "<user's stated outcome>",
-  "operator_feedback": null,
-  "expectation": {},
-  "observation": {},
-  "probe_results": []
-}
+"{\"active_goal\": \"<user's stated outcome>\", \"operator_feedback\": null, \"expectation\": {}, \"observation\": {}, \"probe_results\": []}"
 ```
 
 

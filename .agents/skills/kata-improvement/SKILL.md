@@ -167,38 +167,23 @@ Render `kata-improvement/improvement-step4-experiment` with `context`, `learner_
 | `improvement-step3-target.j2` | Step 3 of the Improvement Kata — establish a measurable next target condition bounded in experiments, not calendar time. |
 | `improvement-step4-experiment.j2` | Step 4 of the Improvement Kata — define next experiment with testable predictions toward the target. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `kata-improvement/beginner-observation-drill`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `kata-improvement/beginner-observation-drill`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Copyable `render_template` context blocks (field names and types from each template's `[inference] contract` — the 11 templates share a uniform base shape with two exceptions):
 
 `kata-improvement/beginner-observation-drill`, `kata-improvement/beginner-pdca-cycle`, `kata-improvement/improvement-step2-current`, `kata-improvement/improvement-step3-target`, `kata-improvement/improvement-step4-experiment` (base shape):
 ```json
-{
-  "context": {},
-  "learner_bot": "<learner name>",
-  "previous_steps": []
-}
+"{\"context\": {}, \"learner_bot\": \"<learner name>\", \"previous_steps\": []}"
 ```
 
 `kata-improvement/coaching-q1-target`, `kata-improvement/coaching-q2-actual`, `kata-improvement/coaching-q3-obstacles`, `kata-improvement/coaching-q4-experiment`, `kata-improvement/coaching-q5-learn` (base shape + `learner_answer` — required for the ASSESS render; the ASK phase emits fixed D question text directly):
 ```json
-{
-  "context": {},
-  "learner_bot": "<learner name>",
-  "previous_steps": [],
-  "learner_answer": "<the learner's answer to this coach question>"
-}
+"{\"context\": {}, \"learner_bot\": \"<learner name>\", \"previous_steps\": [], \"learner_answer\": \"<the learner's answer to this coach question>\"}"
 ```
 
 `kata-improvement/improvement-step1-direction` (base shape + `prior_kanban` (`object|null`) + `prior_boards` (`object|null`)):
 ```json
-{
-  "context": {},
-  "prior_kanban": { "tasks": [ { "title": "<prior task title>", "status": "<status>" } ] },
-  "prior_boards": { "boards": [ { "name": "<board name>", "board_id": "<board id>", "column_count": 0 } ] },
-  "learner_bot": "<learner name>",
-  "previous_steps": []
-}
+"{\"context\": {}, \"prior_kanban\": { \"tasks\": [ { \"title\": \"<prior task title>\", \"status\": \"<status>\" } ] }, \"prior_boards\": { \"boards\": [ { \"name\": \"<board name>\", \"board_id\": \"<board id>\", \"column_count\": 0 } ] }, \"learner_bot\": \"<learner name>\", \"previous_steps\": []}"
 ```
 
 ## Regression case

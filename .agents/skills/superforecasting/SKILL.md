@@ -334,9 +334,9 @@ when all four are >= 0.60 (a below-threshold dimension returns `gate_pass` false
 | `stage_7_record.j2` | Synthesize reasoning and assumptions; the caller assembles the original record fields and actual declaration evidence deterministically. |
 | `forecast-quality-gate.j2` | Independent quality gate that evaluates forecast calibration realism, confidence justification, evidence trail completeness, and record quality without self-assessment bias. Receives calibration and record outputs and emits only raw criterion scores plus findings; `SF-3` (`lisp_eval`) computes the weighted totals and the pass rule, never the model. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `superforecasting/stage_0_triage`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `superforecasting/stage_0_triage`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
-Copyable `render_template` context blocks (variable names from each template's `[inference] contract`):
+Copyable `render_template` `context_path` file contents (variable names from each template's `[inference] contract`); write each block below to a file containing one JSON object document and pass its path as `context_path`:
 
 `superforecasting/stage_0_triage`:
 ```json

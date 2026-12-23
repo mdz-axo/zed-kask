@@ -157,12 +157,12 @@ admitted target for root-cause elimination.
 | `diagnose-instrument.j2` | Instrument the code with targeted probes mapped to specific hypotheses. Change one variable at a time. Use tagged diagnostic logs or breakpoints. |
 | `diagnose-fix.j2` | Apply fix with regression test (before the fix). Verify original repro no longer reproduces. Clean up instrumentation. Write post-mortem. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `diagnose/diagnose-spec-anchor`) and a context object with the required variables. Every render carries the same `bug_description` (the user's report, verbatim) and, where asked, the same `crate_scope` (the crate under diagnosis):
+To render a template, call the `render_template` tool with the template ref (e.g., `diagnose/diagnose-spec-anchor`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object. Every render carries the same `bug_description` (the user's report, verbatim) and, where asked, the same `crate_scope` (the crate under diagnosis):
 
-- `diagnose/diagnose-spec-anchor`: `{"bug_description": "Parser panics on empty input", "symptom": "panic at index out of bounds", "target_file": "src/parser.rs", "symbol_name": "parse_tokens", "blast_radius": ["src/lib.rs:42"]}`
-- `diagnose/diagnose-loop`: `{"bug_description": "Parser panics on empty input", "crate_scope": "parser", "symptom": "panic at index out of bounds", "code_context": "parse_tokens called from lib.rs:42"}`
-- `diagnose/diagnose-instrument`: `{"bug_description": "Parser panics on empty input", "hypotheses": [{"hypothesis": "Empty slice indexed at 0", "prediction": "guarding len==0 stops panic", "falsifier": "panic persists with len==0 guard", "likelihood": "high"}], "selected_hypothesis": "Empty slice indexed at 0", "crate_scope": "parser"}`
-- `diagnose/diagnose-fix`: `{"bug_description": "Parser panics on empty input", "hypothesis": "Empty slice indexed at 0", "fix_description": "Return Ok(Vec::new()) when input is empty", "crate_scope": "parser", "has_correct_seam": true}`
+- `diagnose/diagnose-spec-anchor`: `"{\"bug_description\": \"Parser panics on empty input\", \"symptom\": \"panic at index out of bounds\", \"target_file\": \"src/parser.rs\", \"symbol_name\": \"parse_tokens\", \"blast_radius\": [\"src/lib.rs:42\"]}"`
+- `diagnose/diagnose-loop`: `"{\"bug_description\": \"Parser panics on empty input\", \"crate_scope\": \"parser\", \"symptom\": \"panic at index out of bounds\", \"code_context\": \"parse_tokens called from lib.rs:42\"}"`
+- `diagnose/diagnose-instrument`: `"{\"bug_description\": \"Parser panics on empty input\", \"hypotheses\": [{\"hypothesis\": \"Empty slice indexed at 0\", \"prediction\": \"guarding len==0 stops panic\", \"falsifier\": \"panic persists with len==0 guard\", \"likelihood\": \"high\"}], \"selected_hypothesis\": \"Empty slice indexed at 0\", \"crate_scope\": \"parser\"}"`
+- `diagnose/diagnose-fix`: `"{\"bug_description\": \"Parser panics on empty input\", \"hypothesis\": \"Empty slice indexed at 0\", \"fix_description\": \"Return Ok(Vec::new()) when input is empty\", \"crate_scope\": \"parser\", \"has_correct_seam\": true}"`
 
 ## Regression case
 

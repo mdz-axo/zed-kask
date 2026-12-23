@@ -212,60 +212,28 @@ The selected markers are the ones off target in `original_scores`. A selected ma
 | `predictive-markers.j2` | Shared fragment, never rendered directly: the predictive twelve's id, name, direction and description, and the failing-marker macro the templates above import. Generated from `eqm-catalog.yaml`. |
 | `eqm-catalog.yaml` | Reference: the paper's full 60 EQM definitions from Karvetski et al. (2026, arXiv:2606.30987) Appendix A.4, verbatim, organized by the paper's six theory-informed families. The 12 markers selected for the live scorer are marked `predictive: true` — a hypothesis-faithful curation (the paper's Appendix C training experiment supports the helps-picks; the directional hypotheses are the paper's), NOT a paper-licensed top-12 ranking: the paper's LASSO tables (A.7/A.9) weight several of the chosen 12 near zero while excluding stronger patterns. The equal-weight composite (Σhelps − Σhurts) is likewise a skill-side simplification of the paper's LASSO-weighted composite — disclosed here, not presented under the paper's umbrella. Single source of truth for EQM definitions as published; the MCP tool's KEY_EQMS const carries the predictive 12's operational scoring descriptions. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `eqm/eqm-aggregate`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `eqm/eqm-aggregate`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Copyable `render_template` context blocks (variable names from each template's `[inference] contract`):
 
 `eqm/eqm-aggregate`:
 ```json
-{
-  "per_rationale_scores": [
-    {
-      "rationale_index": 0,
-      "question": "<the question being forecast>",
-      "forecaster_id": "<optional grouping key>",
-      "composite_score": 0,
-      "scores": [{ "id": "<eqm id>", "score": 0 }],
-      "missing_eqms": []
-    }
-  ]
-}
+"{\"per_rationale_scores\": [{\"rationale_index\": 0, \"question\": \"<the question being forecast>\", \"forecaster_id\": \"<optional grouping key>\", \"composite_score\": 0, \"scores\": [{\"id\": \"<eqm id>\", \"score\": 0}], \"missing_eqms\": []}]}"
 ```
 
 `eqm/eqm-validate`:
 ```json
-{
-  "forecaster_level_composite": [
-    { "forecaster_id": "<id>", "mean_composite": 0, "red_flag_frequency": 0, "green_flag_frequency": 0, "rationale_count": 0 }
-  ],
-  "realized_outcomes": [
-    { "question": "<the question>", "forecast_probability": 0.5, "outcome": true, "forecaster_id": "<id>" }
-  ],
-  "outcome_statistics": {
-    "forecasters_resolved": 0,
-    "brier_by_forecaster": { "<forecaster_id>": 0.0 },
-    "composite_accuracy_r": "Undetermined"
-  }
-}
+"{\"forecaster_level_composite\": [{\"forecaster_id\": \"<id>\", \"mean_composite\": 0, \"red_flag_frequency\": 0, \"green_flag_frequency\": 0, \"rationale_count\": 0}], \"realized_outcomes\": [{\"question\": \"<the question>\", \"forecast_probability\": 0.5, \"outcome\": true, \"forecaster_id\": \"<id>\"}], \"outcome_statistics\": {\"forecasters_resolved\": 0, \"brier_by_forecaster\": {\"<forecaster_id>\": 0.0}, \"composite_accuracy_r\": \"Undetermined\"}}"
 ```
 
 `eqm/eqm-imp-predict`:
 ```json
-{
-  "scores": [{ "id": "<eqm id>", "score": 0 }],
-  "current_composite": 0
-}
+"{\"scores\": [{\"id\": \"<eqm id>\", \"score\": 0}], \"current_composite\": 0}"
 ```
 
 `eqm/eqm-imp-experiment`:
 ```json
-{
-  "rationale": "<the written reasoning>",
-  "forecast_probability": 0.5,
-  "question": "<the question being forecast>",
-  "prediction": { "hypothesis": "<intervention X raises marker Y from A to B>", "intervention_type": "<type>", "delegation_target": "<source of real evidence, or null>" },
-  "scores": [{ "id": "<eqm id>", "score": 0 }]
-}
+"{\"rationale\": \"<the written reasoning>\", \"forecast_probability\": 0.5, \"question\": \"<the question being forecast>\", \"prediction\": {\"hypothesis\": \"<intervention X raises marker Y from A to B>\", \"intervention_type\": \"<type>\", \"delegation_target\": \"<source of real evidence, or null>\"}, \"scores\": [{\"id\": \"<eqm id>\", \"score\": 0}]}"
 ```
 
 ## Regression case

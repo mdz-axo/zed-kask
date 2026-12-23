@@ -105,7 +105,7 @@ The skill runs as a 4-step process (`inventory-components` → `classify-evoluti
 | `synthesize-recommendations.j2` | Identify strategic movement (`movements`, `movement_summary`, including drift from optional `previous_map`) and synthesize actionable strategic recommendations (commoditize, invest, divest, ecosystem, alignment) traceable to components. |
 | `present-map.j2` | Rendering template — surfaces the quadrant chart (from `classify-evolution`) and strategic recommendations (from `synthesize-recommendations`) as a single markdown string containing a fenced ```mermaid block. Deterministic (no LLM call). |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `wardley-mapper/inventory-components`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `wardley-mapper/inventory-components`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Template context variables (from each template's [inference] contract):
 - `inventory-components.j2`: `target_system`, `component_inventory`, `user_need`
@@ -115,10 +115,10 @@ Template context variables (from each template's [inference] contract):
 
 Copyable `render_template` contexts (field names from each contract):
 
-- `wardley-mapper/inventory-components`: `{"target_system": "<system name or scope>", "component_inventory": "<raw component list or notes>", "user_need": "<the user need the map must serve>"}`
-- `wardley-mapper/classify-evolution`: `{"components": [{"name": "API", "type": "service", "dependencies": ["DB"], "description": "Public API"}], "user_need": "<the user need the map must serve>"}`
-- `wardley-mapper/synthesize-recommendations`: `{"current_map": [{"name": "API", "evolution": "Product", "x": 0.6, "y": 0.9, "links": ["DB"]}], "user_need": "<the user need the map must serve>", "previous_map": null}`
-- `wardley-mapper/present-map`: `{"map_diagram": "quadrantChart\nAPI: [0.6, 0.9]", "user_need": "<the user need the map must serve>", "recommendations": [{"category": "commoditize", "component": "API", "recommendation": "Adopt managed gateway", "priority": "high", "confidence": 0.8, "rationale": "Commodity infrastructure"}], "rationale": "Focus differentiation on core workflows."}`
+- `wardley-mapper/inventory-components`: `"{\"target_system\": \"<system name or scope>\", \"component_inventory\": \"<raw component list or notes>\", \"user_need\": \"<the user need the map must serve>\"}"`
+- `wardley-mapper/classify-evolution`: `"{\"components\": [{\"name\": \"API\", \"type\": \"service\", \"dependencies\": [\"DB\"], \"description\": \"Public API\"}], \"user_need\": \"<the user need the map must serve>\"}"`
+- `wardley-mapper/synthesize-recommendations`: `"{\"current_map\": [{\"name\": \"API\", \"evolution\": \"Product\", \"x\": 0.6, \"y\": 0.9, \"links\": [\"DB\"]}], \"user_need\": \"<the user need the map must serve>\", \"previous_map\": null}"`
+- `wardley-mapper/present-map`: `"{\"map_diagram\": \"quadrantChart\\nAPI: [0.6, 0.9]\", \"user_need\": \"<the user need the map must serve>\", \"recommendations\": [{\"category\": \"commoditize\", \"component\": \"API\", \"recommendation\": \"Adopt managed gateway\", \"priority\": \"high\", \"confidence\": 0.8, \"rationale\": \"Commodity infrastructure\"}], \"rationale\": \"Focus differentiation on core workflows.\"}"`
 
 
 ## Regression case
