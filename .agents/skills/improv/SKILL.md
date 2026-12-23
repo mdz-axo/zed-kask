@@ -171,7 +171,7 @@ Johnstone, *Impro: Improvisation and the Theatre* (1979) — accepting and build
 | `improv-freestyling.j2` | Freestyling — Rapid collaborative short-response cycling among participants. Time-bounded, no single owner, round-robin turns. | `participants`, `session`, `time_bound` |
 | `improv-riffing.j2` | Riffing — Solo divergent exploration from a seed contribution. May return to group with synthesis or spawn a new thread. | `seed`, `steps_taken`, `return_policy` |
 
-Call `render_template` with the selected `template_ref` and `context` as complete JSON text. Substitute actual context values into these copyable shapes; template rendering supplies instructions, not a generated contribution or a Check verdict. Keep computed bounds in the caller's handoff; the mode templates do not compute them.
+Call `render_template` with the selected `template_ref`. For each copyable shape below, write the JSON object document to a UTF-8 file and pass its path as `context_path`, or pass the complete JSON text string encoding the same object as `context`; do not pass a wire-format object. Substitute actual context values into these shapes; template rendering supplies instructions, not a generated contribution or a Check verdict. Keep computed bounds in the caller's handoff; the mode templates do not compute them.
 
 `improv/improv-select` (`active_mode` is a string; use `""` when unset):
 ```json

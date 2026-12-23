@@ -111,7 +111,7 @@ does not justify a detour.
 
 ### 2. Render the approval scope (Plan)
 
-Render `ardia-mastery/run-plan` with the complete context shape:
+Render `ardia-mastery/run-plan` with the complete context shape. Write the following JSON object document to a UTF-8 file and pass its path as `context_path`; do not pass the object itself as `context`. When using `context` instead, supply the complete JSON text string encoding the same object:
 
 ```json
 {
@@ -374,7 +374,7 @@ or at the top level of the artifacts tree.
 |----------|---------|
 | `run-plan.j2` | Render an Ardia Mastery run plan that preserves the operator's approval scope, evidence requirements, NOT RUN status, and cleanup contract. Deterministic (no LLM call). |
 
-Copyable `ardia-mastery/run-plan` context (all fields required by the contract):
+Copyable `ardia-mastery/run-plan` context document (all fields required by the contract). Write the block to a UTF-8 JSON file and pass its path as `context_path`, or pass the complete JSON text string encoding the same object as `context`:
 
 ```json
 {

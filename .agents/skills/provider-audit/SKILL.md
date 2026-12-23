@@ -174,7 +174,7 @@ Call `lisp_eval` (`PA-4`) over the renders and the run's re-entry log (`<run_dir
 | `outbound.j2` | Read one vendor's outbound alignment — stale docs, unconsumed capabilities, churn, degradation honesty — against the tree, distinguishing recorded choice from silent gap. |
 | `findings.j2` | Compose the audit's findings artifact with severity, file:line or URL evidence, routing, and the retrodictive calibration receipts. |
 
-Copyable `render_template` context blocks (field names and nested shapes verified against each template's `[inference]` contract and Jinja body):
+Copyable context documents (field names and nested shapes verified against each template's `[inference]` contract and Jinja body). Write each block below to a UTF-8 JSON file and pass its path as `context_path`, not as a wire-format `context` object; when using `context`, pass the complete JSON text string encoding the same object.
 
 `provider-audit/inbound`:
 ```json

@@ -360,7 +360,7 @@ Template context variables (from the template's [inference] contract):
 - `decomp-decompose.j2`: `task_description`, `routing_plan`, `history`, `iteration`, `max_iterations`
 - `decomp-execute.j2`: `routing_plan`, `decomp_state`, `config`
 
-Copyable `render_template` context:
+Copyable context documents. Write each example below to a UTF-8 JSON file and pass its path as `context_path`, not as a wire-format `context` object; when using `context`, pass the complete JSON text string encoding the same object.
 
 - `region-routing/route`: `{"task_description": "Audit and refactor a crate", "steps": ["Read module", "Propose edits", "Run tests"], "available_oracles": ["read_file", "edit_file", "cargo test", "operator"], "step_tags": [{"step": 1, "regime": "D", "oracle": "read_file", "critique": "file read result", "mismatch_diseases": [], "reasoning": "the source bytes are pinned"}, {"step": 2, "regime": "P:propose-verify", "oracle": "cargo test", "critique": "compiler and tests", "mismatch_diseases": [], "reasoning": "the model proposes an edit against messy source and the toolchain collapses it"}, {"step": 3, "regime": "D", "oracle": "cargo test", "critique": "test exit status", "mismatch_diseases": [], "reasoning": "the test result is pinned"}]}`
 

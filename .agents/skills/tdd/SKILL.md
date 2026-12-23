@@ -189,7 +189,7 @@ Template context variables (from each template's `[inference]` contract):
 - `tdd-seams.j2`: `task`, `crate_scope`, `public_interface` (optional)
 - `tdd-cycle.j2`: `behavior`, `seam`, `layer`, `falsifier`, `oracle`, `crate_scope`
 
-Copyable `render_template` contexts (field names from each contract):
+Copyable context documents (field names from each contract). Write each example below to a UTF-8 JSON file and pass its path as `context_path`, not as a wire-format `context` object; when using `context`, pass the complete JSON text string encoding the same object.
 
 - `tdd/tdd-seams`: `{"task": "<behavior to add or bug to fix>", "crate_scope": "<crate or module path>", "public_interface": "<optional public API signature>"}`
 - `tdd/tdd-cycle`: `{"behavior": "<single observable behavior>", "seam": "<confirmed public seam>", "layer": "example", "falsifier": "<how the test can fail>", "oracle": "literal", "crate_scope": "<crate or module path>"}`

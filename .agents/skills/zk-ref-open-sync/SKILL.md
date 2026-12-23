@@ -142,10 +142,19 @@ re-enter per the gate — never silently bypass a failed tool.
      NOT contract without explicit operator confirmation).
 4. Render the operator approval table via `render_template`:
 
+Pass `template_ref` as shown. Write the file document below to a UTF-8 JSON file and pass its path as `context_path`; do not pass a wire-format `context` object. When using `context` instead, pass the complete JSON text string encoding the same object.
+
+Tool arguments:
 ```json
 {
   "template_ref": "zk-ref-open-sync/delta-plan",
-  "context": {
+  "context_path": "<path to the JSON object document>"
+}
+```
+
+File document:
+```json
+{
     "revision_label": "<short-slug-YYYY-MM-DD>",
     "current_run_id": "<active run_id from bundle.json>",
     "additions": [
@@ -178,7 +187,6 @@ re-enter per the gate — never silently bypass a failed tool.
     ],
     "proposed_release_in_scope": true,
     "open_questions": ["<any ambiguous licensing or scope rulings>"]
-  }
 }
 ```
 
@@ -377,10 +385,19 @@ Act on the verdict:
   before Step 5 sealed a run), and `open_failures` listing every open failure,
   then stop for operator decision.
 
+Pass `template_ref` as shown. Write the file document below to a UTF-8 JSON file and pass its path as `context_path`; do not pass a wire-format `context` object. When using `context` instead, pass the complete JSON text string encoding the same object.
+
+Tool arguments:
 ```json
 {
   "template_ref": "zk-ref-open-sync/sync-report",
-  "context": {
+  "context_path": "<path to the JSON object document>"
+}
+```
+
+File document:
+```json
+{
     "revision_label": "<short-slug-YYYY-MM-DD>",
     "prior_run_id": "<prior run_id>",
     "final_run_id": "<new sealed run_id; omit if halted before Step 5>",
@@ -412,7 +429,6 @@ Act on the verdict:
     "pre_copy_snapshots": ["<path1>"],
     "open_failures": ["<only populated on stop-and-report; omit or [] on done>"],
     "convergence_verdict": "done"
-  }
 }
 ```
 

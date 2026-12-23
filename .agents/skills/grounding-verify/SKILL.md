@@ -204,7 +204,7 @@ verified: the counts and the floor are facts for the reader, not a verdict.
 0. **Predict before extracting (calibration, P).** From the target text's length and the number of source outputs alone, state the expected number of load-bearing claims and the expected number that will fail mechanical verification (Step 3), with one sentence of basis. Record both before rendering; Step 7 reconciles them.
 1. Call `render_template` to render the claim extraction template:
    - template_ref: `grounding-verify/extract-claims`
-   - context: `{ "target_text": "{{ target_text }}", "source_outputs": {{ source_outputs }} }`
+   - context: a JSON text string encoding `{ "target_text": "{{ target_text }}", "source_outputs": {{ source_outputs }} }`; serialize the complete object before passing it, or write it to a file and pass the path as `context_path`.
    - `source_outputs` is an array of `{ tool_name, description, output_key }`
      objects — one per MCP tool output; this is the shape `extract-claims.j2`
      renders (it reads `source.tool_name`, `source.description`,
@@ -273,7 +273,7 @@ verified: the counts and the floor are facts for the reader, not a verdict.
 
 1. Call `render_template` to render the provenance assignment template:
    - template_ref: `grounding-verify/assign-provenance`
-   - context: `{ "claims": {{ step_1_result.claims }}, "source_outputs": {{ source_outputs }}, "pipeline_tool_log": {{ pipeline_tool_log }}, "congruence_rules": {{ congruence_rules }} }`
+   - context: a JSON text string encoding `{ "claims": {{ step_1_result.claims }}, "source_outputs": {{ source_outputs }}, "pipeline_tool_log": {{ pipeline_tool_log }}, "congruence_rules": {{ congruence_rules }} }`; serialize the complete object before passing it, or write it to a file and pass the path as `context_path`.
    - `congruence_rules` (optional, pass `[]` when none): an array of
      `{ quantity, primary_source, cross_check_sources, tolerance, resolution }`
      objects declaring which source is authoritative for which quantity and
@@ -837,7 +837,7 @@ floor.
 
 3. Compile the error log: call `render_template` with
    - template_ref: `grounding-verify/compile-error-log`
-   - context: `{ "hallucination_findings": {{ hallucination_findings }}, "rounding_notes": {{ rounding_notes }}, "source_conflicts": {{ source_conflicts }} }`
+   - context: a JSON text string encoding `{ "hallucination_findings": {{ hallucination_findings }}, "rounding_notes": {{ rounding_notes }}, "source_conflicts": {{ source_conflicts }} }`; serialize the complete object before passing it, or write it to a file and pass the path as `context_path`.
    The log is append-only within the run — a correction records both
    the prior and the corrected value; it never erases the original. After the
    render, number the entries and compute the totals deterministically:

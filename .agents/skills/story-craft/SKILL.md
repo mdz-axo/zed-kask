@@ -144,7 +144,10 @@ Act:   Phase 5 (author-declared convergence; author Final Say & Local Rule-Break
 ### Phase 1 — Plan (Flower & Hayes Planning + Genette Posture)
 
 1. Render `story-craft/episode-brief` with `render_template` using this
-   complete context shape:
+   complete context shape. Write the following JSON object document to a UTF-8
+   file and pass its path as `context_path`; do not pass the object itself as
+   `context`. When using `context` instead, supply the complete JSON text string
+   encoding the same object:
 
 ```json
 {
@@ -170,7 +173,7 @@ Act:   Phase 5 (author-declared convergence; author Final Say & Local Rule-Break
 1. When an outline or draft touches hard science, engineering, or
    historical specifics, first retrieve primary sources via
    `corpus_query`, `web_search`, or `resolve_paper`.
-2. Render `story-craft/knowledge-gaps` with `render_template`:
+2. Render `story-craft/knowledge-gaps` with `render_template`. Write the following JSON object document to a UTF-8 file and pass its path as `context_path`; do not pass the object itself as `context`. When using `context` instead, supply the complete JSON text string encoding the same object:
 
 ```json
 {
@@ -195,7 +198,7 @@ Act:   Phase 5 (author-declared convergence; author Final Say & Local Rule-Break
    local models such as `Arete-27B` vs. `Muse-Glimmer-30B` /
    `Gemma-4-26B-A4B`). If centroid-validated curated style transfer is
    requested, delegate to `skill` (`name: "writing-style"`).
-2. Render `story-craft/voice-contrast` with `render_template`:
+2. Render `story-craft/voice-contrast` with `render_template`. Write the following JSON object document to a UTF-8 file and pass its path as `context_path`; do not pass the object itself as `context`. When using `context` instead, supply the complete JSON text string encoding the same object:
 
 ```json
 {
@@ -237,7 +240,10 @@ Act:   Phase 5 (author-declared convergence; author Final Say & Local Rule-Break
 
 1. Render `story-craft/ellipsis-audit` with `render_template` (prefer a
    **different model family** than any model used in Phase 3 to avoid
-   shared blind spots):
+   shared blind spots). Write the following JSON object document to a UTF-8
+   file and pass its path as `context_path`; do not pass the object itself as
+   `context`. When using `context` instead, supply the complete JSON text string
+   encoding the same object:
 
 ```json
 {

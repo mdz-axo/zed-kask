@@ -322,7 +322,7 @@ Render `mcp-tool-review/findings-artifact` for the JSON shape. Load-bearing fiel
 |---|---|
 | `findings-artifact.j2` | The findings artifact contract: the JSON shape (reconciliation, per-tool records, findings with citations, gated-pending list, citation-check receipt, ask-first record). `render_template` supplies the shape's contract only — the artifact bytes are the same context serialized by `instruments/serialize-artifact.jq`, which the citation script verifies. |
 
-Copyable `mcp-tool-review/findings-artifact` context (JSON-encode as the outer context string; replace these initial/not-run values with actual records and receipts):
+Copyable `mcp-tool-review/findings-artifact` context document (replace these initial/not-run values with actual records and receipts). Write the block to a UTF-8 JSON file and pass its path as `context_path`, or serialize the complete object as the JSON text string for `context`; never pass a wire-format object:
 ```json
 {
   "server":"<server id>", "run_date":"<YYYY-MM-DD>",

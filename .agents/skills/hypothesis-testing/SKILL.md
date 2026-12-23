@@ -111,7 +111,7 @@ Calibration, single-arm measurement, observational estimation and practical equi
 
 ### 4. Declare, baseline and seal (HT-R compatible designs only)
 
-Render `hypothesis-testing/registry-declaration` only after HT-R returned `compatible_binary` or `compatible_scientific`, passing the arm it returned:
+Render `hypothesis-testing/registry-declaration` only after HT-R returned `compatible_binary` or `compatible_scientific`, passing the arm it returned. Write the following JSON object document to a UTF-8 file and pass its path as `context_path`; do not pass the object itself as `context`. When using `context` instead, supply the complete JSON text string encoding the same object:
 
 ```json
 {
@@ -259,7 +259,7 @@ Simple reconfirmation keeps the prior conclusion. At most three rejected updates
 | `report.j2` | Produce the hypothesis-testing study report from sealed design, real run reports, FindingsSpec, registry lineage and audit results, with proposed checks separated from executed checks. |
 | `conclusions.j2` | Apply HT-1 to update the distilled conclusion only on contradiction, new category, recommendation flip or meaningful refinement; reconfirmation keeps the prior text. |
 
-Copy these complete contexts at render call sites; do not reconstruct them from prose.
+Copy these complete context documents at render call sites; do not reconstruct them from prose. Write each block to a UTF-8 JSON file and pass its path as `context_path`, or pass the complete JSON text string encoding the same object as `context`.
 
 `hypothesis-testing/registry-adapter`:
 

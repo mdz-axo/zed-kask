@@ -433,7 +433,7 @@ Each instruction step should be concrete and tool-oriented. A render call point 
 
 1. Call `render_template` to render the analysis template:
    template_ref: "my-skill/analyze" (resolves to kask/registry/templates/my-skill/analyze.j2)
-   context: { "target": "{{ target }}", "prior_results": <step 2 output> }
+   context: "{\"target\":\"{{ target }}\",\"prior_results\":\"<step 2 output>\"}" — complete JSON text, not a wire-format object.
 
 2. Following the template's output schema, analyze the research from
    step 2. Produce a JSON object with the fields specified in the template.
@@ -601,7 +601,7 @@ Render `create-skill/scaffold` with a one-line `skill_description` (e.g. "a chun
 | `scaffold.j2` | Scaffold a complete skill (SKILL.md body carrying the PDCA loop + .j2 step-leaf templates) from a description, with goals stamped from the Registry Templates rows and typed `[inference]` contracts; validation is left to the Phase 3 scripts and Phase 4. |
 | `translate.j2` | Translate a classified source skill from another agent system into a SKILL.md body plus .j2 templates under the same artifact contract, marking concepts with no kask equivalent as unresolved. |
 
-Copyable `render_template` context blocks (field names and types from each template's `[inference]` contract):
+Copyable context documents (field names and types from each template's `[inference]` contract). Write each block below to a UTF-8 JSON file and pass its path as `context_path`, not as a wire-format `context` object; when using `context`, pass the complete JSON text string encoding the same object.
 
 `create-skill/scaffold`:
 ```json

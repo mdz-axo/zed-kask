@@ -695,7 +695,9 @@ rendering logic.
 | `wording-screen.j2` | Normalize case and punctuation in analytic descriptors and surface candidate vague/ambiguous terms and normalized A+/B identity collisions for expert review. Deterministic; no model call and no verdict. |
 
 
-Copyable `render_template` context for `elicit-rubric/draft`:
+For every copyable context in this section, write the JSON object document to a UTF-8 file and pass its path as `context_path`, or pass the complete JSON text string encoding the same object as `context`.
+
+Copyable context document for `elicit-rubric/draft`:
 
 ```json
 {

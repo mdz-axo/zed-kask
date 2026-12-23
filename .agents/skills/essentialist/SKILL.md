@@ -71,7 +71,7 @@ Create the run directory `~/Documents/zk-data/skills/essentialist/{date}-{run}/`
 |----------|---------|
 | `essentialist-flow.j2` | The three gate definitions, the finding shape and the reduction actions, rendered once as the interrogator's reference. Context: `artifact` (name and source), `code_context` (callers, dependencies, module structure), `mode` (`advisory` or `autonomous`, the caller's claim — `ESS-1` resolves it), `scope` (`auto`, `public`, `internal`, or an explicit path). |
 
-`render_template` contexts (field names from each contract):
+`render_template` context documents (field names from each contract). Write each example below to a UTF-8 JSON file and pass its path as `context_path`, not as a wire-format `context` object; when using `context`, pass the complete JSON text string encoding the same object.
 
 `essentialist/essentialist-flow`: `{ "artifact": { "name": "<name>", "source": "<source>" }, "code_context": { "callers": {}, "dependencies": {}, "structure": [] }, "mode": "advisory", "scope": "auto" }`
 
