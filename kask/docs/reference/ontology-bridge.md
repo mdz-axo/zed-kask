@@ -1,8 +1,8 @@
 ---
 title: "Ontology Bridge — API Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-23
-version: "0.46.1"
+last_updated: 2026-12-24
+version: "0.46.2"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, curation]
@@ -290,11 +290,11 @@ Keyword matching is token-aware (`kask/crates/hkask-bridge-ontology/src/axis.rs`
 
 ### `derived` and `term_resolution` — exact term anchoring
 
-`derived::DERIVED_CONCEPTS` stores 335 reviewed compositions with a canonical term, identity, and authority on current `HEAD` (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-3458@DERIVED_CONCEPTS`). The `v0.42.3` tag has 326; the corpus must be re-synced before the release is re-cut. `term_resolution::resolve_term` returns `Option<TermResolution>`: actual matches carry `{ tier, term, namespace, concept, match_type, identity, authority, constituents, definition, status, source, alternatives }`; blank and unmatched terms return `None`. `identity`/`authority`/`constituents` are present on the derived rung, `definition` on derived resolutions and only when supplied by a published source, `status` on published deprecation/supersession, `source` on published ones, and `alternatives` lists every other sense found (`TermSense { tier, namespace, concept, match_type, definition, status, source }`). The agent's top-level output has `term`, nested `resolution`, and an optional `error` string.
+`derived::DERIVED_CONCEPTS` stores 335 reviewed compositions with a canonical term, identity, and authority on current `HEAD` (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-3458@DERIVED_CONCEPTS`). `v0.42.3` peels to `d6d76f2cb8` and carries the same 335 entries. `term_resolution::resolve_term` returns `Option<TermResolution>`: actual matches carry `{ tier, term, namespace, concept, match_type, identity, authority, constituents, definition, status, source, alternatives }`; blank and unmatched terms return `None`. `identity`/`authority`/`constituents` are present on the derived rung, `definition` on derived resolutions and only when supplied by a published source, `status` on published deprecation/supersession, `source` on published ones, and `alternatives` lists every other sense found (`TermSense { tier, namespace, concept, match_type, definition, status, source }`). The agent's top-level output has `term`, nested `resolution`, and an optional `error` string.
 
 The sealed reference-model corpus is now run
-`9dcda277e6758724da218da273f2413cfb1581eb0e1db9671e1a2f3f89ba0a1c`
-(310,721 passages), with the two-component memory model registered at
+`118577007ee4be206912d9be90e57bfd221054532442040d90af8a74d551ff2b`
+(311,606 passages), with the two-component memory model registered at
 `corpus:zk-ref-open::fine:utf8-776f7a6e69616b2d676f727a656c616e637a796b2d313939352d74776f2d636f6d706f6e656e74732e706466:0`;
 the analytic-rubric and rubric-anatomy commentary records are registered at
 `corpus:zk-ref-open::fine:utf8-6e65696c2d6261747461676c69612d646576696e63656e7a692d323032322d72756272696361732d616e616c6974696361732e6d64:0`

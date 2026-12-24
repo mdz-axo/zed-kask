@@ -1,8 +1,8 @@
 ---
 title: "Native Ontologies — Comprehensive Inventory"
 audience: [developers, operators, agents]
-last_updated: 2026-12-23
-version: "1.2.1"
+last_updated: 2026-12-24
+version: "1.2.2"
 status: "Active"
 domain: "Ontology"
 mds_categories: [domain, trust, lifecycle]
@@ -33,8 +33,7 @@ inventory.
 Current counts on `HEAD`: **89 pinned files across 19 source directories** —
 18 indexed vocabularies plus one non-RDF authority pin — and **335 derived
 concepts** in `DERIVED_CONCEPTS` (335 top-level `DerivedConcept` entries).
-The `v0.42.3` tag has 326; the corpus must be re-synced before the release is
-re-cut.
+`v0.42.3` peels to `d6d76f2cb8` and carries the same 335 entries.
 
 ## 2. The resolution ladder in functional terms
 
@@ -171,8 +170,8 @@ discipline; resolution is exact under the same normalization
 (`resolve_derived`, `kask/crates/hkask-bridge-ontology/src/derived.rs:3513@resolve_derived`).
 
 The reference-model corpus was refreshed on 2026-12-09 to sealed run
-`9dcda277e6758724da218da273f2413cfb1581eb0e1db9671e1a2f3f89ba0a1c`
-(310,721 passages). Its additions include the two-component memory model
+`118577007ee4be206912d9be90e57bfd221054532442040d90af8a74d551ff2b`
+(311,606 passages). Its additions include the two-component memory model
 (`corpus:zk-ref-open::fine:utf8-776f7a6e69616b2d676f727a656c616e637a796b2d313939352d74776f2d636f6d706f6e656e74732e706466:0`,
 CC BY 4.0), which grounds `forgetting_curve`, and two operator-owned
 commentary records for the analytic-rubric and rubric-anatomy models

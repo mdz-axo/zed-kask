@@ -11,6 +11,7 @@ contract:
     machine_checks: object
     delegate_bug_hunt: boolean
     delegate_architecture: boolean
+    predictions: object
   output:
     raw_findings: array
     delegate_instructions: array
@@ -64,16 +65,27 @@ The delegates run between this step and adjudicate. On every path the agent
 folds their returned findings into raw_findings with `source` set to the
 delegate name — one fold, one owner; do not double-count or re-verdict them.
 
-## Step 0 — Predict before detecting (calibration)
+## Step 0 — Consume the recorded prediction (calibration)
 
-From the change model alone — BEFORE reading any hunk — state:
-- `predicted_findings`: the expected number of raw findings
-- `predicted_blockers`: the expected number of Blockers
-- one sentence of basis (size class, critical paths, prior review)
+The prediction is recorded once, in scope, before any hunk is read — that is what
+makes it evidence rather than hindsight. Echo the supplied object verbatim into
+`predicted_findings` / `predicted_blockers`:
 
-Record both numbers before detection begins; the report step 0 reconciles
-them against the found counts. A wrong prediction is not a defect — an
-unrecorded one is.
+`{{ predictions | default('not supplied') | tojson }}`
+
+Do NOT re-derive the numbers after reading the diff. A number revised once the
+code is visible is not a prediction, and the report's `prediction_gap` would be
+measuring nothing.
+
+{% if not predictions %}
+**STOP — `predictions_missing`.** No `predictions` object was supplied. Do not
+walk the axes, do not read hunks, and do not invent numbers here — inventing them
+at this point is exactly the hindsight the requirement exists to prevent. Return
+`raw_findings: []`, `delegate_instructions: []`, `predicted_findings: null`,
+`predicted_blockers: null`, and state `predictions_missing` in place of a
+detection summary. The caller re-runs scope with
+`{predicted_findings, predicted_blockers, basis}`.
+{% endif %}
 
 ## Step 1 — Fold machine findings, then read surrounding code
 
@@ -148,6 +160,11 @@ addyosmani five-axis where relevant.
   Are edge cases covered? Would they catch a regression?
 - Does the build pass? Is there a before/after?
 - Production code should not contain logic that exists only to support tests.
+- **Cross-layer regression matrix (behavior changes):** when the change alters
+  tool permission, approval, or routing behavior, read the owning skill's
+  Regression Cases and record whether the new branch is pinned. A behavior
+  change with an unchanged matrix is a raw finding cited to the matrix's
+  file:line — the skill then advertises coverage it no longer has.
 - Behavior-changing edit to an untested change point: is there
   characterization/safety-net evidence — a test that pins the current
   behavior before the edit (Feathers 2004)? If the change point had no
@@ -264,6 +281,10 @@ Respond with a JSON object:
   size_class; the agent folds delegate findings into raw_findings on every
   path — no double-counting, no re-verdicting.
 - Machine findings fold first with source "machine".
+- `predictions` come from scope and are echoed, never re-derived after reading
+  the diff; absent predictions stop detection with `predictions_missing`.
+- A behavior-changing permission/approval/routing edit requires the owning
+  skill's regression matrix to be read; an unchanged matrix is a raw finding.
 - The Feathers (2004) safety-net and Nygard (2018) integration checks are
   detection prompts only; adjudication and severity stay in CR-1. Wondel's
   `working-with-legacy-code` and `release-it` skills (MIT) are

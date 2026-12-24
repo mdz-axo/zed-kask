@@ -1,8 +1,8 @@
 ---
 title: "hKask Diagram Index — Mermaid Verification Registry"
 audience: [architects, developers, agents]
-last_updated: 2026-12-23
-version: "2.20.1"
+last_updated: 2026-12-24
+version: "2.20.2"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [curation, composition]
@@ -130,11 +130,12 @@ The governing requirements are in [`architecture/DOCUMENTATION_STANDARDS.md`](./
 ## Reference-model key
 
 Entity refs are resolvable in the sealed `zk-ref-open` corpus (`fine` index);
-the `corpus:zk-ref-open::fine:` prefix is elided below. The release-tag sealed run
-is `80afd001ac95ef1f3bea17cdbdb3828c9824b1db887933e475a49e18ad0a13ed`
-(311,354 passages, recorded in `kask/registry/zk-ref-open/bundle.json`).
-Current `HEAD` has four additional derived concepts; the corpus must be
-re-synced before the release is re-cut. Citations
+the `corpus:zk-ref-open::fine:` prefix is elided below. The sealed run is
+`118577007ee4be206912d9be90e57bfd221054532442040d90af8a74d551ff2b`
+(311,606 passages, recorded in `kask/registry/zk-ref-open/bundle.json`).
+The derived-concept registry is code, not a corpus passage count:
+`DERIVED_CONCEPTS` has 335 top-level entries on `HEAD` and at `v0.42.3`
+(peeled commit `d6d76f2cb8`). Citations
 marked `commentary` are operator-authorized own-words definitional records that
 stand in for their named origin works; the origin works themselves are cited
 where resolvable.

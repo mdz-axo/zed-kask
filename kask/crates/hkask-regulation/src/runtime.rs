@@ -383,14 +383,18 @@ pub(crate) struct OutcomeTracker {
     error_kinds: HashMap<String, u64>,
     window_start: Instant,
     window_duration: Duration,
-    /// Success-rate estimate that survives the observation-window reset — the
-    /// same failure mode `VarietyTracker::ema` solves for variety, where the
-    /// hard reset would otherwise erase the signal and a reader could only
-    /// see a reading mid-burst. `None` until the first tool-fault outcome.
-    rel_ema: Option<f64>,
-    /// Outcomes folded into `rel_ema`, before recency decay.
-    rel_samples: u64,
-    /// When `rel_ema` last absorbed an outcome; drives the read-time decay.
+    /// The last `RELIABILITY_ESTIMATE_SAMPLE_CAP` tool-fault outcomes, oldest
+    /// first (`true` = success). This is the estimate that survives the
+    /// observation-window reset — the same failure mode `VarietyTracker::ema`
+    /// solves for variety, where the hard reset would otherwise erase the
+    /// signal so a reader sees a reading only mid-burst.
+    ///
+    /// A bounded ring rather than an EMA: an EMA seeded on the first outcome is
+    /// badly biased while the sample is small — one failure then four successes
+    /// reads 0.34 against an observed 0.80 — which inflates an alert's severity
+    /// in exactly the quiet-window regime the five-sample floor exists to guard.
+    rel_recent: VecDeque<bool>,
+    /// When `rel_recent` last absorbed an outcome; drives the read-time decay.
     rel_updated: Option<Instant>,
 }
 
@@ -403,8 +407,7 @@ impl OutcomeTracker {
             error_kinds: HashMap::new(),
             window_start: Instant::now(),
             window_duration: Duration::from_secs(OBSERVATION_WINDOW_SECS),
-            rel_ema: None,
-            rel_samples: 0,
+            rel_recent: VecDeque::new(),
             rel_updated: None,
         }
     }
@@ -413,7 +416,7 @@ impl OutcomeTracker {
         self.check_window();
         self.total += 1;
         self.successes += 1;
-        self.absorb_into_estimate(1.0);
+        self.absorb_into_estimate(true);
     }
 
     pub(crate) fn record_failure(&mut self, error_kind: &str) {
@@ -434,7 +437,7 @@ impl OutcomeTracker {
             // The surviving estimate follows the same exclusion as the live
             // rate: a not-tool-fault kind is not evidence that the tool is
             // unreliable, so it must not pull the estimate down either.
-            self.absorb_into_estimate(0.0);
+            self.absorb_into_estimate(false);
         }
         *self.error_kinds.entry(error_kind.to_string()).or_insert(0) += 1;
     }
@@ -466,19 +469,14 @@ impl OutcomeTracker {
         self.failures
     }
 
-    /// Fold one outcome into the estimate that survives window resets.
-    /// α = 0.1 matches `VarietyTracker`'s EMA decay: recent outcomes dominate
-    /// without the estimate ever fully forgetting what came before.
-    fn absorb_into_estimate(&mut self, outcome: f64) {
-        const ALPHA: f64 = 0.1;
-        self.rel_ema = Some(match self.rel_ema {
-            Some(prev) => (1.0 - ALPHA) * prev + ALPHA * outcome,
-            None => outcome,
-        });
-        self.rel_samples = self
-            .rel_samples
-            .saturating_add(1)
-            .min(RELIABILITY_ESTIMATE_SAMPLE_CAP);
+    /// Record one tool-fault outcome in the estimate that survives window
+    /// resets. Callers apply the not-tool-fault exclusion themselves, so this
+    /// estimate follows the same population as the live rate.
+    fn absorb_into_estimate(&mut self, success: bool) {
+        if self.rel_recent.len() == RELIABILITY_ESTIMATE_SAMPLE_CAP as usize {
+            self.rel_recent.pop_front();
+        }
+        self.rel_recent.push_back(success);
         self.rel_updated = Some(Instant::now());
     }
 
@@ -489,10 +487,14 @@ impl OutcomeTracker {
     /// recency gate lives in [`Self::estimate_effective_samples`], so a stale
     /// estimate loses weight instead of the signal disappearing entirely.
     pub(crate) fn reliability_estimate(&self) -> Option<f64> {
-        self.rel_ema
+        if self.rel_recent.is_empty() {
+            return None;
+        }
+        let successes = self.rel_recent.iter().filter(|success| **success).count();
+        Some(successes as f64 / self.rel_recent.len() as f64)
     }
 
-    /// `rel_ema`'s sample count decayed by how long ago it last absorbed an
+    /// `rel_recent`'s length decayed by how long ago it last absorbed an
     /// outcome. A domain that stops reporting decays below the
     /// minimum-sample floor and drops out of the aggregate, so the same rule
     /// that excludes small samples also retires stale ones.
@@ -500,9 +502,12 @@ impl OutcomeTracker {
         let Some(updated) = self.rel_updated else {
             return 0.0;
         };
+        if self.rel_recent.is_empty() {
+            return 0.0;
+        }
         let half_lives =
             updated.elapsed().as_secs_f64() / reliability_estimate_half_life().as_secs_f64();
-        self.rel_samples as f64 * 0.5_f64.powf(half_lives)
+        self.rel_recent.len() as f64 * 0.5_f64.powf(half_lives)
     }
 
     /// Per-error-kind counts for diagnosis, most frequent first, then by

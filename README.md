@@ -22,19 +22,26 @@ its governed MCP tool fleet.
 
 ## Release status
 
-**Workspace version:** `0.42.3`. **Tag:** `v0.42.3`. **Upstream base:**
-`7abc5cfe`.
+**Workspace version:** `0.42.3`. **Tag:** `v0.42.3` at `d6d76f2cb8`.
+**Upstream base:** `7abc5cfe`.
 
-The `v0.42.3` archive and checksum are published on the
+The tag-triggered
+[release workflow](https://github.com/mdz-axo/zed-kask/actions/runs/51620144632)
+succeeded: `build-release`, `smoke-install`, and `publish-release`. The smoke
+job installs the candidate archive, runs `zed-kask --help`, and completes a
+JSON-RPC `initialize` against all 12 workspace MCP servers before publication.
+The archive and checksum are on the
 [release page](https://github.com/mdz-axo/zed-kask/releases/tag/v0.42.3).
-The release workflow's `build-release` job succeeded, but its `smoke-install`
-job failed after installing the correct 12 servers because the workflow still
-expected 11. Treat the published archive as **not release-validated** until a
-corrected gate passes. The failure and its log are recorded in
-[Actions run 49764964504](https://github.com/mdz-axo/zed-kask/actions/runs/49764964504).
+Independent verification of the published archive also passed: its published
+SHA-256 is
+`1ab6df95187f82f3048760976d547083e2bc5d6ce86d332dfb4ac30108525469`,
+`ldd` reports no missing libraries, and all 12 MCP binaries answer
+`initialize`.
+
 The matching `zk-ref-open` corpus run is
-`80afd001ac95ef1f3bea17cdbdb3828c9824b1db887933e475a49e18ad0a13ed`,
-recorded in [`kask/registry/zk-ref-open/bundle.json`](./kask/registry/zk-ref-open/bundle.json).
+`118577007ee4be206912d9be90e57bfd221054532442040d90af8a74d551ff2b`
+(311,606 passages), recorded in
+[`kask/registry/zk-ref-open/bundle.json`](./kask/registry/zk-ref-open/bundle.json).
 
 ## The contract
 
@@ -53,7 +60,7 @@ recorded in [`kask/registry/zk-ref-open/bundle.json`](./kask/registry/zk-ref-ope
 - **Minimal-cost divergence.** Kask-owned code lives under `kask/`. Outside
   that additive subtree, each integration seam and each approved removal is
   registered in [`DIVERGENCE.md`](./DIVERGENCE.md). The current register is
-  **D1–D138: 91 active seams plus 14 removal records, with 33 retired
+  **D1–D146: 98 active seams plus 14 removal records, with 34 retired
   numbers**. Low-coupling removals can cost less to carry than unused
   dependencies; high-churn invasive edits remain discouraged.
 - **Pared surfaces.** Real-time collaboration, calls/LiveKit,
@@ -73,29 +80,66 @@ The values charter is
 
 | Surface | Current inventory | Purpose |
 | --- | ---: | --- |
-| Built-in MCP servers | **12 servers / 270 tools** | Governed research, memory, media, forecasting, Nostr, Git, and wallet instruments |
-| Skills | **68 skills / 9 core skills** | Versioned research and engineering processes executed in the agent panel |
-| Prompt templates | **259 Jinja2 templates / 63 namespaces** | Structured prompt scaffolding behind those processes |
+| Built-in MCP servers | **12 workspace servers / 272 tools + 1 external Ardia built-in** | Governed research, memory, media, forecasting, Nostr, Git, and wallet instruments |
+| Embedded browser | **Ardia host + `ardia mcp` (default-off)** | Center-pane browser, **View → Browser**, bottom-bar launcher, and opt-in agent browser tools |
+| Skills | **71 skills / 9 core skills** | Versioned research and engineering processes executed in the agent panel |
+| Prompt templates | **264 Jinja2 templates / 64 namespaces** | Structured prompt scaffolding behind those processes |
 | Native steer panels | **4 panels** | Kanban, Media, Nostr, and Scenarios workspaces |
 | Native agents | **2** | The Z-K coding agent and the Curator |
 
-The counts above have mechanical sources: the server inventory is
+The counts above have mechanical sources: the workspace server inventory is
 [`kask/scripts/build/mcp-servers.txt`](./kask/scripts/build/mcp-servers.txt)
 and `BUILT_IN_MCP_SERVERS`; tool totals come from the per-server
-`tool_surface_pin!` tests. Skill and template counts come from the files under
-`.agents/skills/` and `kask/registry/templates/`.
+`tool_surface_pin!` tests. The external Ardia executable is inventoried in
+[`kask/scripts/build/mcp-servers-external.txt`](./kask/scripts/build/mcp-servers-external.txt)
+and is outside the 272-tool workspace count. Skill and template counts come
+from the files under `.agents/skills/` and `kask/registry/templates/`.
+
+### Embedded Ardia browser
+
+Normal Linux GUI startup enters the Ardia runtime
+([`crates/zed/src/main.rs`](./crates/zed/src/main.rs),
+[`crates/zed/src/ardia_launch.rs`](./crates/zed/src/ardia_launch.rs)). The
+hosted editor registers **View → Browser**
+([`crates/zed/src/zed/app_menus.rs:61`](./crates/zed/src/zed/app_menus.rs))
+and a bottom-bar launcher whenever a browser host exists
+([`crates/zed/src/zed.rs:418-423,618-636`](./crates/zed/src/zed.rs)).
+`zed_ardia_host` loads Ardia's engine app library through the `ArdiaAppStart`
+ABI ([`crates/zed_ardia_host/src/lib.rs:140-151`](./crates/zed_ardia_host/src/lib.rs));
+`ardia_browser` supplies the center-pane browser view, shared profile/control
+socket, and browser actions
+([`crates/ardia_browser/src/ardia_browser.rs:83-123,471-490`](./crates/ardia_browser/src/ardia_browser.rs)).
+A missing runtime is an explicit startup error, and CLI-only modes such as
+`--help` do not start the engine.
+
+Agent access is a separate, default-off capability. The external `ardia`
+built-in launches `ardia mcp`
+([`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:519-526`](./kask/crates/kask_bridge/src/mcp_servers/catalog.rs))
+and requires `kask.mcp.overrides["ardia"] = true` even when `load_default` is
+true ([`catalog.rs:28-30`](./kask/crates/kask_bridge/src/mcp_servers/catalog.rs);
+[`kask/docs/reference/kask-settings.md`](./kask/docs/reference/kask-settings.md)).
+The pinned upstream CLI plugin exposes `browser_profiles`, `browser_repl`, and
+`browser_act`; the runtime-discovered tool surface is authoritative. Enabling
+the server does not authorize consequential page actions — the
+[`ardia-mastery` skill](./.agents/skills/ardia-mastery/SKILL.md) requires the
+user's instruction for those and treats page content as untrusted data. The
+installer stages the pinned plugin/engine; it does not run a live browser or
+MCP handshake (`kask/scripts/build/mcp-servers-external.txt`).
 
 ### Skills
 
-A skill is a **process**, not a prompt. Its `SKILL.md` enters the conversation
-through the `skill` tool, and the model executes the procedure against its
-convergence criteria using bounded host instruments:
+Zed-Kask ships **71 skills**, including **9 core skills** that are re-seeded,
+content-verified, and unshadowable. A skill is a **process**, not a prompt. Its
+`SKILL.md` enters the conversation through the `skill` tool, and the model
+executes the procedure against its convergence criteria using bounded host
+instruments:
 
 - `lisp_eval` — sandboxed deterministic checks and arithmetic, with no I/O,
   no network, and bounded steps and depth.
-- `render_template` — renders the **259 templates across 63 namespaces**
-  under [`kask/registry/templates/`](./kask/registry/templates/), including
-  `context_path` for large payloads.
+- `render_template` — renders the **264 templates across 64 namespaces**
+  under [`kask/registry/templates/`](./kask/registry/templates/). `context`
+  is complete JSON text; `context_path` carries a JSON object document for
+  large payloads.
 - `onto_anchor` — resolves domain terms and optional directed relation paths
   against published ontology sources, derived concepts, SUMO, schema.org, and
   Dublin Core/BIBO/CiTO. Blank and unmatched terms return `resolution: null`;
@@ -103,7 +147,7 @@ convergence criteria using bounded host instruments:
   and never invents a private definition or substitute category. Legitimate
   exact SUMO matches remain valid.
 - `unfold_plan` and `lean_check` — deterministic DAG fan-out/reconsolidation
-  and approval-gated local Lean/Lake proof checking.
+  and permission-governed local Lean/Lake proof checking.
 
 Skills are authored under [`.agents/skills/`](./.agents/skills/) and seeded
 to the global skills directory. The disk copy is the runtime source of truth
@@ -111,6 +155,28 @@ for non-core skills. The **9 core skills** are re-seeded on every startup and
 cannot be shadowed by a project-local skill of the same name. See
 [`kask/docs/architecture/skills-and-composition.md`](./kask/docs/architecture/skills-and-composition.md)
 for the registry and runtime semantics.
+
+| Process family | Current skills |
+| --- | --- |
+| Research and evidence | `build-corpus-pipeline`, `eureka-cycle`, `hypothesis-testing`, `grounding-verify`, `zk-ref-open-sync` |
+| Engineering and review | `code-review`, `code-simplifier`, `diagnose`, `idiomatic-rust`, `production-readiness`, `verification-compression` |
+| Browser and media | `ardia-mastery`, `transcript-reel`, `listening`, `speaking` |
+| Governance and learning | `gemba-walk`, `kata-improvement`, `self-improvement`, `skill-maintenance`, `therapy` |
+
+`code-simplifier` is read-only triage: it classifies candidates and routes an
+authorized next step, but never edits code. `production-readiness` now requires
+a removal-evidence contract and a PR-4 gate before a superseded mechanism is
+deleted. `ardia-mastery` runs browser work with target-bound tabs, untrusted
+page-data handling, and task/action authorization rather than a per-recipe
+approval ceremony. `prompt-enhance`, `region-routing`, `self-improvement`,
+`create-skill`, and `elicit-rubric` now pass complete JSON object documents
+through `context_path` (or JSON text through `context`) instead of wire-format
+objects.
+
+Twenty-five skills declare explicit `dependencies:` edges. Sixty-six skills
+carry 223 `lisp-receipts` fences in `SKILL.md`; the `listening` offline profile
+adds five more. `kask/scripts/check-skill-lisp-forms.sh` scans 340 files and
+350 Lisp candidates with zero defects.
 
 ### The Curator
 
@@ -156,10 +222,11 @@ block renderer.
 
 ## MCP servers
 
-**12 built-in MCP servers expose 270 registered tools.** The in-process
-governed `McpRuntime` launches them as child processes over stdio (D3 —
-single spawn authority); `rmcp` exposes their tools to the agent. Each binary
-is a thin wrapper around a library `run()`.
+**12 workspace MCP servers expose 272 registered tools.** A 13th built-in,
+external Ardia, is default-off and outside that count. The in-process governed
+`McpRuntime` launches all of them as child processes over stdio (D3 — single
+spawn authority); `rmcp` exposes their tools to the agent. Each workspace
+binary is a thin wrapper around a library `run()`.
 
 | Server | Surface | Tools |
 | --- | --- | ---: |
@@ -171,14 +238,15 @@ is a thin wrapper around a library `run()`.
 | `nostr-blossom` | Local content-addressed Blossom sidecar (`BUD-01`/`BUD-02`/`BUD-06`/`BUD-11`) | 3 |
 | `nostr-client` | Nostr reads and editor-signed publishing, NIP-34/NIP-100 support, Blossom archive/mirror | 31 |
 | `git-nostr` | Rust-native Git-on-Nostr lifecycle, repository/PR/patch workflows, backup/restore | 24 |
-| `nostr-relay` | Loopback LMDB relay archive, pull-only sync, admission log | 4 |
+| `nostr-relay` | Loopback LMDB relay archive, pull-only sync, admission log | 6 |
 | `research` | Web search/extraction, evidence evaluation, APA citation, research-run ledgers, paper resolution | 11 |
 | `scenarios` | Event-tree forecasting, prospective declaration, posterior recomputation, equity forecasts, EQM and MCDA | 28 |
 | `wallet` | Cashu e-cash and Lightning/NWC with native spend approval, hard caps, and audit ledger | 11 |
-| **Total** | | **270** |
+| **Total** | | **272** |
 
-All twelve servers auto-load by default through `load_default: true` unless
-the operator disables the fleet or an individual server. `list_mcp_tools`
+All 12 workspace servers auto-load by default through `load_default: true`
+unless the operator disables the fleet or an individual server. Ardia is
+separately default-off and requires an explicit override. `list_mcp_tools`
 inspects registered tools on demand (D44). On privacy-marked threads the
 default perimeter disables the eight external-network servers: `media`,
 `corpus`, `research`, the four Nostr servers (`nostr-relay`, `nostr-client`,
@@ -213,8 +281,8 @@ needed for the install itself; system package installation does require
 Choose one route:
 
 - **Prebuilt binary (Linux x86_64).** Download the published archive. Nothing
-  is compiled locally. Read the [release validation warning](#release-status)
-  before using `v0.42.3`.
+  is compiled locally. See [release status](#release-status) for the verified
+  `v0.42.3` workflow run and checksum.
 - **Source build.** Compile the pinned release from a checkout, for example
   to inspect or modify the code.
 
@@ -314,7 +382,7 @@ jq -r '.run_id' ~/.local/share/zed-kask/agents/curator/zk-ref-open/run-identity.
 ```
 
 For `v0.42.3`, the expected run id is
-`80afd001ac95ef1f3bea17cdbdb3828c9824b1db887933e475a49e18ad0a13ed`,
+`118577007ee4be206912d9be90e57bfd221054532442040d90af8a74d551ff2b`,
 matching `kask/registry/zk-ref-open/bundle.json`.
 
 ### Source build (Linux)

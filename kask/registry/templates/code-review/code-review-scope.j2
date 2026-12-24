@@ -7,8 +7,10 @@ contract:
     focus: array
     prior_review: object
     run_checks: string
+    predictions: object
   output:
     change_model: object
+    predictions: object
     scope_summary: string
     size_class: string
     critical_paths: array
@@ -53,6 +55,28 @@ This is iteration N+1. The previous pass produced these signals; consume them.
 {% else %}
 ## Prior Review Feedback
 No prior review — this is a first pass. Scope from scratch.
+{% endif %}
+
+## Step 0 — Record the prediction (before any hunk is read)
+
+Detection without a recorded prediction cannot be scored, so a review that skips
+this step destroys its own calibration signal. Before computing or reading the
+diff, record:
+
+```json
+{"predicted_findings": <int>, "predicted_blockers": <int>, "basis": "<what you are reasoning from>"}
+```
+
+The counts are your honest expectation for this change at this size and in these
+paths — not a promise. A miss is useful data, not a failure. `basis` names what
+you reasoned from (size class, critical paths, prior-review focus, or a recurring
+defect class). A prediction supplied by the caller is used as-is; one invented
+after reading hunks is worthless and must not be recorded. Supplied:
+`{{ predictions | default('not supplied') | tojson }}`
+
+{% if not predictions %}
+No `predictions` input was supplied. Record your own here and echo it in the
+output — `code-review-perspectives` refuses to run without it.
 {% endif %}
 
 ## Step 1 — Compute the real diff (do not estimate)
@@ -153,6 +177,7 @@ Respond with a JSON object:
 
 ```json
 {
+  "predictions": {"predicted_findings": 0, "predicted_blockers": 0, "basis": "..."},
   "change_model": {
     "what_changed": "...",
     "intent_vs_spec": "...",
@@ -182,4 +207,5 @@ Respond with a JSON object:
   files; do not fabricate. If you could not read the diff, state so and
   proceed with an empty characteristics list.
 - Machine checks degrade visibly: `machine_checks.skipped` names the reason; never silently skip. `reviewer_is_author` is recorded even when unknown.
+- `predictions` is recorded BEFORE any hunk is read. A prediction backfilled after detection is not evidence and must not be presented as one.
 - Handle missing variables gracefully (leave as-is or use default).

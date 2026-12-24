@@ -1,8 +1,8 @@
 ---
 title: "zed-kask — Minimal-Cost Divergence Fork Architecture & Migration Plan"
 audience: [architects, integrators]
-last_updated: 2026-12-23
-version: "0.50.1"
+last_updated: 2026-12-24
+version: "0.50.2"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [composition, trust, lifecycle]
@@ -414,13 +414,13 @@ Everything hKask lives under one top-level dir so "ours" is isolated from "upstr
 
 ```
 zed-kask/
-├── .agents/skills/    # 70 executable SKILL.md specifications
+├── .agents/skills/    # 71 executable SKILL.md specifications
 ├── crates/            # upstream zed + isolated D-seam edits
 ├── extensions/        # upstream
 └── kask/              # ── OURS (additive; upstream never touches here) ──
     ├── crates/        # 29 top-level entries (26 hkask-* + dme-harness + kask_bridge + wa-read)
     ├── mcp-servers/   # the 12 on-disk servers (272 tools; curator may be unloaded via override)
-    ├── registry/      # 63 prompt-template directories (261 .j2 templates) under registry/templates/
+    ├── registry/      # 64 prompt-template directories (264 .j2 templates) under registry/templates/
     ├── scripts/       # check-hkask-no-zed-deps.sh + hKask admin/build scripts
     └── docs/          # ← documentation home (see 14.3)
 ```

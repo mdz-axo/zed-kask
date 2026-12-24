@@ -1,8 +1,8 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-23
-version: "3.1.2"
+last_updated: 2026-12-24
+version: "3.1.3"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -13,24 +13,26 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 > **zed-kask** is a **minimal-cost divergence** fork of the
 > [Zed editor](https://zed.dev) with the hKask agent platform compiled
 > in-process. The agent runtime, skills, Regulation nervous system, and
-> sovereign memory are native editor surfaces. Twelve managed MCP servers run
-> as child processes over stdio under the governed `McpRuntime` (D3).
+> sovereign memory are native editor surfaces. Twelve managed workspace MCP
+> servers run as child processes over stdio under the governed `McpRuntime`
+> (D3), alongside the default-off external Ardia browser built-in.
 
 ## Current state
 
 | Surface | Current inventory | Authority |
 | --- | ---: | --- |
 | Documentation corpus | **73 files: 72 Markdown + 1 YAML** | `find kask/docs -type f` |
-| MCP fleet | **12 servers / 272 tools** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `tool_surface_pin!` |
-| Skills | **70 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
-| Prompt templates | **261 `.j2` / 63 namespaces** | `kask/registry/templates/` |
+| MCP fleet | **12 workspace servers / 272 tools + external Ardia** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `mcp-servers-external.txt`; `tool_surface_pin!` |
+| Embedded browser | **Ardia host + external `ardia mcp` (default-off)** | `crates/zed_ardia_host/src/lib.rs`; `crates/zed/src/zed/app_menus.rs:61`; `crates/zed/src/zed.rs:418-423,618-636`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-30,519-526` |
+| Skills | **71 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
+| Prompt templates | **264 `.j2` / 64 namespaces** | `kask/registry/templates/` |
 | Diataxis sets | **16 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
 | Diagram records | **81 current records / 81 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
-| Derived ontology registry | **335 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (335 top-level entries; the `v0.42.3` tag has 326, so the corpus must be re-synced before re-cutting the release) |
+| Derived ontology registry | **335 derived concepts on `HEAD` and at `v0.42.3`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (335 top-level `DerivedConcept` entries; the tag peels to `d6d76f2cb8`) |
 | D-seam register | **D1–D146: 98 active + 14 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md); `check-d-seam-audit-ledger.sh` |
 
-**Corpus size (measured 2026-12-21):** 73 files total under `find kask/docs -type f | wc -l` — 72 Markdown documents plus the live `principle-constraints.yaml` inventory, three above the 70-file working target and under the fewer-than-80 cap.
+**Corpus size (measured 2026-12-24):** 73 files total under `find kask/docs -type f | wc -l` — 72 Markdown documents plus the live `principle-constraints.yaml` inventory, three above the 70-file working target and under the fewer-than-80 cap.
 `principle-constraints.yaml` is a live governance inventory consumed by
 `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 Counts are current-state claims: re-run the named source or gate before
@@ -61,7 +63,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) | **Canonical architecture** — composition root, current crate inventory, 13-built-in load set (12 workspace packages plus external Ardia), and §15 private-inference/memory-privacy contract. |
 | [`standardized-artifact-storage.md`](architecture/standardized-artifact-storage.md) | **D28** — canonical path layout for persistent Kask databases (`data_dir`) and visible artifacts (`artifacts_dir`). |
 | [`memory-system-specification.md`](architecture/memory-system-specification.md) | Dual-lane `curator.db` + `curator-private.db`, INT8 vector schema, ingestion, recall, consolidation, decay, hygiene, and sovereignty. |
-| [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system and skill registry** — prompt surfaces, skill anatomy and injection, composition, the 70-skill registry, 261 templates, and compact-Curator verification. |
+| [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system and skill registry** — prompt surfaces, skill anatomy and injection, composition, the 71-skill registry, 264 templates, and compact-Curator verification. |
 | [`functional-interaction-spec.md`](architecture/functional-interaction-spec.md) | Functional interaction design record. The four-moves prompt implementation was retired on 2026-10-31; §9's user–Curator dyad levels remain live. |
 | [`compaction-pipeline-spec.md`](architecture/compaction-pipeline-spec.md) | Three entry points and the always-succeed, deterministic-stage-first compaction contract. |
 | [`longitudinal-agent-harness-bindings.md`](architecture/longitudinal-agent-harness-bindings.md) | Runtime authority, memory legibility, and non-delegable human PI closure mapped to Adoption Bar Conditions 2, 3, and 6. |
@@ -101,7 +103,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`reference/kask-settings.md`](reference/kask-settings.md) | Kask settings and environment reference. |
 | [`reference/lisp-eval-dialect.md`](reference/lisp-eval-dialect.md) | Sandboxed `lisp_eval` dialect and `form`/`env` contract. |
 | [`reference/ontology-bridge.md`](reference/ontology-bridge.md) | Published-vocabulary bridge, exact term resolver, and `onto_anchor` ladder. |
-| [`reference/native-ontologies.md`](reference/native-ontologies.md) | 89 pinned ontology source files, 335 derived concepts on `HEAD` (326 at `v0.42.3`), and ladder tiers. |
+| [`reference/native-ontologies.md`](reference/native-ontologies.md) | 89 pinned ontology source files, 335 derived concepts on `HEAD` and at `v0.42.3`, and ladder tiers. |
 | [`reference/upstream-rebase-process.md`](reference/upstream-rebase-process.md) | Upstream rebase process and removal principles for numbered D-seams. |
 
 ## Diagrams
